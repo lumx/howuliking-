@@ -1,0 +1,32 @@
+spring:
+  datasource:
+    url: ${RATING_JDBC_URL:jdbc:postgresql://127.0.0.1:${RATING_PGDOG_PORT:6432}/${RATING_DB_NAME:howuliking}}
+    username: ${RATING_DB_USER:howuliking}
+    password: ${RATING_DB_PASSWORD:local-development}
+  flyway:
+    url: ${RATING_MIGRATION_JDBC_URL:${RATING_JDBC_URL:jdbc:postgresql://127.0.0.1:${RATING_DB_PORT:5437}/${RATING_DB_NAME:howuliking}}}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${RATING_JWT_ISSUER:http://127.0.0.1:4433/}
+          jwk-set-uri: ${RATING_JWT_JWKS:http://127.0.0.1:${PORT:8080}/.well-known/local-auth-jwks.json}
+rating:
+  public-url: ${RATING_PUBLIC_URL:http://localhost:8080}
+  app-scheme: howuliking-local
+  support-email: ${RATING_SUPPORT_EMAIL:support@howuliking.test}
+  storage-endpoint: http://127.0.0.1:9090
+  storage-region: us-east-1
+  storage-bucket: howuliking-local
+  storage-access-key: local-development
+  storage-secret-key: local-development
+logging:
+  file:
+    name: ${RATING_LOG_FILE:.data/logs/backend.log}
+  pattern:
+    level: "%5p [requestId=%X{requestId:-}]"
+  logback:
+    rollingpolicy:
+      max-file-size: 5MB
+      max-history: 7
+      total-size-cap: 30MB

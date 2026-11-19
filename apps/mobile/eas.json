@@ -1,0 +1,24 @@
+{
+  "build": {
+    "local": {
+      "environment": "development",
+      "developmentClient": true,
+      "distribution": "internal",
+      "ios": { "simulator": true },
+      "env": {
+        "APP_PROFILE": "local",
+        "EXPO_PUBLIC_API_URL": "http://localhost:8080"
+      }
+    },
+    "dev": {
+      "environment": "preview",
+      "distribution": "internal",
+      "env": { "APP_PROFILE": "dev", "EXPO_NO_DOTENV": "1" }
+    },
+    "prod": {
+      "environment": "production",
+      "distribution": "store",
+      "env": { "APP_PROFILE": "prod", "EXPO_NO_DOTENV": "1" }
+    }
+  }
+}

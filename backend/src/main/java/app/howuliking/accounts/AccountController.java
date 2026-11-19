@@ -1,0 +1,56 @@
+package app.howuliking.accounts;
+
+import java.util.UUID;
+
+import app.howuliking.AccountDeletionService;
+import app.howuliking.generated.api.AccountsApi;
+import app.howuliking.generated.model.Profile;
+import app.howuliking.generated.model.ProfileInput;
+import app.howuliking.generated.model.TermsAcceptance;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.RestController;
+
+/** HTTP adapter for the generated account contract. */
+@RestController
+public class AccountController implements AccountsApi {
+    private final AccountService accounts;
+    private final AccountDeletionService deletion;
+    private final AccountProfileMapper profiles;
+
+    public AccountController(AccountService accounts, AccountDeletionService deletion, AccountProfileMapper profiles) {
+        this.accounts = accounts;
+        this.deletion = deletion;
+        this.profiles = profiles;
+    }
+
+    private UUID user() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return CurrentUser.accountId(authentication, accounts);
+    }
+
+    @Override
+    public ResponseEntity<Profile> getMe() {
+        return ResponseEntity.ok(profiles.toProfile(accounts.profile(user())));
+    }
+
+    @Override
+    public ResponseEntity<Profile> saveProfile(ProfileInput input) {
+        AccountProfile value = accounts.update(user(), new UpdateProfileRequest(
+            input.getUsername(), input.getDisplayName(), input.getAvatarId()));
+        return ResponseEntity.ok(profiles.toProfile(value));
+    }
+
+    @Override
+    public ResponseEntity<Void> acceptTerms(TermsAcceptance request) {
+        accounts.acceptTerms(user(), request.getVersion());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteAccount() {
+        deletion.delete(user());
+        return ResponseEntity.noContent().build();
+    }
+}

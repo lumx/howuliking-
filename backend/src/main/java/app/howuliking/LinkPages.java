@@ -1,0 +1,172 @@
+package app.howuliking;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import app.howuliking.accounts.AccountService;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.servlet.ModelAndView;
+
+@Controller
+class LinkPages {
+    private final JdbcClient jdbc;
+    private final String installUrl;
+    private final String email;
+    private final String appId;
+    private final String appScheme;
+    private final String androidPackage;
+    private final String androidCertificate;
+
+    LinkPages(JdbcClient jdbc, @Value("${rating.install-url}") String installUrl,
+            @Value("${rating.support-email}") String email, @Value("${rating.ios-app-id}") String appId,
+            @Value("${rating.app-scheme}") String appScheme,
+            @Value("${rating.android-package-id}") String androidPackage,
+            @Value("${rating.android-cert-sha256}") String androidCertificate) {
+        this.jdbc = jdbc;
+        this.installUrl = installUrl;
+        this.email = email;
+        this.appId = appId;
+        this.appScheme = appScheme;
+        this.androidPackage = androidPackage;
+        this.androidCertificate = androidCertificate.toUpperCase(Locale.ROOT);
+    }
+
+    @GetMapping(value = "/.well-known/assetlinks.json", produces = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<List<Map<String, Object>>> androidAssociation() {
+        if (!androidPackage.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+                || !androidCertificate.matches("[0-9A-F]{2}(:[0-9A-F]{2}){31}")) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(List.of(Map.of(
+                "relation", List.of("delegate_permission/common.handle_all_urls"),
+                "target", Map.of("namespace", "android_app", "package_name", androidPackage,
+                        "sha256_cert_fingerprints", List.of(androidCertificate)))));
+    }
+
+    @GetMapping(value = "/.well-known/apple-app-site-association", produces = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<Map<String, Object>> siteAssociation() {
+        if (appId.isBlank()) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(Map.of("applinks", Map.of("details", List.of(
+                Map.of("appIDs", List.of(appId), "components", List.of(
+                        Map.of("/", "/f/*"), Map.of("/", "/r/*"), Map.of("/", "/t/*")))))));
+    }
+
+    @GetMapping("/f/{token:[a-zA-Z0-9_-]{8,128}}")
+    ModelAndView friend(@PathVariable String token, jakarta.servlet.http.HttpServletResponse response) {
+        privatePage(response);
+        return page("A friend invitation", "Open the app to review the invitation.",
+                appLink("/f/" + token), "Open invitation");
+    }
+
+    @GetMapping("/r/{id:[a-fA-F0-9-]{36}}")
+    ModelAndView round(@PathVariable String id, jakarta.servlet.http.HttpServletResponse response) {
+        privatePage(response);
+        return page("You’re invited", "Open the app and sign in with the account your friend invited.",
+                appLink("/r/" + id), "Open how u liking?");
+    }
+
+    @GetMapping("/t/{shareId:[a-zA-Z0-9_-]{8,128}}")
+    ModelAndView template(@PathVariable String shareId, jakarta.servlet.http.HttpServletResponse response) {
+        privatePage(response);
+        var prompts = jdbc.sql("""
+                select t.name, q.prompt from templates t
+                join accounts a on a.id = t.owner_id and a.deleted_at is null and a.suspended_at is null
+                join template_questions q on q.template_id = t.id
+                where t.public_token = :token and t.visibility = 'PUBLIC'
+                order by q.position
+                """).param("token", shareId).query((row, index) -> new Prompt(row.getString(1), row.getString(2))).list();
+        if (prompts.isEmpty()) {
+            var page = page("Template unavailable", "This template is no longer shared.", null, null);
+            page.setStatus(HttpStatus.NOT_FOUND);
+            return page;
+        }
+        return page(prompts.getFirst().title(), "Make a copy to use these questions in your own round.",
+                appLink("/t/" + shareId), "Use template")
+                .addObject("questions", prompts.stream().map(Prompt::question).toList());
+    }
+
+    @GetMapping("/support")
+    ModelAndView support() {
+        return page("Support", """
+                To report a round, account, or public template, use Report in the app. Blocking limits contact
+                and sharing with an account. If you cannot report from the app or need help signing in,
+                email support. Include the content link or username and a short description.
+                """,
+                email.isBlank() ? null : "mailto:" + email, "Email support");
+    }
+
+    @GetMapping("/terms")
+    ModelAndView terms() {
+        return page("Terms of use", """
+                Version %d. Use how u liking? to share activities with friends. Keep rounds and questions
+                focused on the shared activity. Rating people’s appearance, humiliating people, bullying,
+                threats, hate, sexual content, and other abusive or illegal content are prohibited.
+                Share only photos you have permission to use and share. Get permission from the people
+                shown before uploading. Private rounds are available to the host and invited accounts.
+                If you publish a template, anyone with its link can see its title and questions.
+                Use Report to flag a round, account, or public template, or email support. You can block
+                another account. We may remove content and suspend accounts that violate these terms.
+                You can stop using the service and request deletion of your account at any time.
+                """.formatted(AccountService.TERMS_VERSION), "/support", "Contact support");
+    }
+
+    @GetMapping("/delete-account")
+    ModelAndView deleteAccount() {
+        return page("Delete your how u liking? account", """
+                In the app, open Profile, Settings and privacy, then Delete account. A fresh email code
+                confirms your request. You can also request deletion by email without installing the app.
+                Send the request from the email address on your account, or include that address if you
+                need help recovering access. Support will verify account ownership before processing your
+                request. Never send a verification code.
+                Deletion removes your account, profile, hosted rounds, votes, templates and uploaded photos.
+                Moderation reports expire 90 days after submission, and operational backups expire after 30 days.
+                """, email.isBlank() ? null : "mailto:" + email + "?subject=Delete%20my%20how%20u%20liking%20account",
+                "Request account deletion by email");
+    }
+
+    @GetMapping("/privacy")
+    ModelAndView privacy() {
+        return page("Privacy", """
+                How u liking? uses your email for sign-in and stores the profile, friends, rounds, photos and ratings
+                you submit. We also process reports, terms acceptance, notification preferences and a device
+                push token if you enable notifications. Round access is limited to the host and invited accounts.
+                Hosts see who submitted each
+                ballot. Voters see their own scores and can see averages after three ballots count. Public template
+                links show the shared questions. Blocking removes votes between the two accounts. You can delete your
+                account from Settings or request deletion on this website. We use service providers for hosting,
+                email delivery, photo screening and push notifications. Moderation reports are retained for
+                90 days after submission. Operational backups have a 30-day retention period.
+                """, email.isBlank() ? null : "mailto:" + email, "Contact support");
+    }
+
+    private ModelAndView page(String heading, String description, String action, String actionLabel) {
+        return new ModelAndView("link")
+                .addObject("heading", heading).addObject("description", description)
+                .addObject("action", action).addObject("actionLabel", actionLabel)
+                .addObject("installUrl", action != null && action.startsWith(appScheme + ":") && !installUrl.isBlank()
+                        ? installUrl : null);
+    }
+
+    private String appLink(String path) {
+        return appScheme + "://" + path;
+    }
+
+    private static void privatePage(jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", CacheControl.noStore().getHeaderValue());
+        response.setHeader("Referrer-Policy", "no-referrer");
+        response.setHeader("X-Robots-Tag", "noindex, nofollow");
+    }
+
+    private record Prompt(String title, String question) {}
+}

@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import { createPublicKey, randomUUID, verify } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const auth = 'http://127.0.0.1:4433';
+const admin = 'http://127.0.0.1:4434';
+const mail = 'http://127.0.0.1:18025';
+const api = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_API_PORT || 8080)}`;
+const seedReview = process.argv.includes('--seed-review');
+const suffix = randomUUID().slice(0, 8);
+const email = seedReview ? `review-host-${suffix}@howuliking.test` : `local-check-${randomUUID()}@howuliking.test`;
+const lastMessageByAddress = new Map();
+const profileTokens = new Map();
+let identity;
+let voterIdentity;
+let outsiderIdentity;
+let seeded = false;
+
+function provider(path, { body, token, method } = {}) {
+  return fetch(auth + path, {
+    method: method ?? (body ? 'POST' : 'GET'),
+    headers: {
+      accept: 'application/json',
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...(token ? { 'X-Session-Token': token } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    redirect: 'error',
+  });
+}
+
+async function nextCode(address = email) {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const search = new URL('/api/v1/search', mail);
+    search.searchParams.set('query', `to:${address}`);
+    const inbox = await fetch(search).then((response) => response.json());
+    const message = inbox.messages?.[0];
+    if (message && message.ID !== lastMessageByAddress.get(address)) {
+      lastMessageByAddress.set(address, message.ID);
+      const details = await fetch(`${mail}/api/v1/message/${message.ID}`).then((response) => response.json());
+      const code = (details.Text || details.HTML).match(/\b\d{6}\b/)?.[0];
+      if (code) return code;
+    }
+    await delay(1_000);
+  }
+  throw new Error('Mailpit did not receive a new one-time code.');
+}
+
+async function completeCodeFlow(flow, payload, token, address = email) {
+  const options = { token, body: { method: 'code', ...payload } };
+  const initiated = await provider(flow, options);
+  assert.equal((await initiated.json()).state, 'sent_email');
+  const code = await nextCode(address);
+  const confirmed = await provider(flow, { ...options, body: { ...options.body, code } });
+  assert.equal(confirmed.status, 200);
+  const session = await confirmed.json();
+  assert.equal(typeof session.session_token, 'string');
+  return session;
+}
+
+async function bearer(sessionToken) {
+  const response = await provider('/sessions/whoami?tokenize_as=api', { token: sessionToken });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(typeof result.tokenized, 'string');
+  return result.tokenized;
+}
+
+function request(path, jwt, init = {}) {
+  return fetch(api + path, {
+    ...init,
+    headers: { ...(jwt ? { authorization: `Bearer ${jwt}` } : {}), ...init.headers },
+    redirect: 'error',
+  });
+}
+
+function profile(jwt, init) {
+  return request('/v1/me', jwt, init);
+}
+
+async function jsonRequest(path, jwt, expectedStatus, method, body, headers = {}) {
+  const response = await request(path, jwt, {
+    method,
+    ...(body && { body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } }),
+  });
+  assert.equal(response.status, expectedStatus, `${method ?? 'GET'} ${path.split('/').slice(0, 3).join('/')}`);
+  return expectedStatus === 204 ? undefined : response.json();
+}
+
+async function register(address) {
+  const flow = await provider('/self-service/registration/api').then((response) => response.json());
+  return completeCodeFlow(`/self-service/registration?flow=${flow.id}`, { traits: { email: address } }, undefined, address);
+}
+
+function revoke(sessionToken) {
+  return provider('/self-service/logout/api', { method: 'DELETE', body: { session_token: sessionToken } });
+}
+
+try {
+  const jwks = await fetch(api + '/.well-known/local-auth-jwks.json');
+  assert.equal(jwks.status, 200, `Run the local Spring backend at ${api}.`);
+  const { keys } = await jwks.json();
+  assert.ok(keys.length > 0 && keys.every((key) => key.kty === 'RSA' && !('d' in key)));
+
+  const registered = await register(email);
+  identity = registered.session.identity.id;
+  const accessToken = await bearer(registered.session_token);
+  profileTokens.set(identity, accessToken);
+  const [header, payload, signature] = accessToken.split('.');
+  const { kid, alg } = JSON.parse(Buffer.from(header, 'base64url'));
+  assert.equal(alg, 'RS256');
+  const key = createPublicKey({ key: keys.find((candidate) => candidate.kid === kid), format: 'jwk' });
+  assert.ok(verify('sha256', Buffer.from(`${header}.${payload}`), key, Buffer.from(signature, 'base64url')));
+  const claims = JSON.parse(Buffer.from(payload, 'base64url'));
+  assert.equal(claims.sub, identity);
+  assert.equal(claims.email, email);
+  assert.deepEqual(claims.aud, ['authenticated']);
+  assert.ok(claims.email_code_at.length > 0);
+  assert.equal((await profile(accessToken)).status, 404, 'A valid JWT may reach the profile endpoint.');
+  const denied = await profile(registered.session_token);
+  assert.equal(denied.status, 401, 'An opaque Kratos token is rejected by Spring.');
+  const problem = await denied.json();
+  assert.equal(problem.code, 'AUTH_REQUIRED');
+  assert.ok(denied.headers.get('x-request-id'));
+  assert.equal(problem.requestId, denied.headers.get('x-request-id'));
+  assert.ok(!JSON.stringify(problem).includes(registered.session_token));
+  await jsonRequest('/v1/me/terms', accessToken, 204, 'PUT', { version: 1 });
+  const saved = await profile(accessToken, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: `fixture_${identity.slice(0, 8)}`, displayName: seedReview ? 'Jules' : 'Local Auth Check' }),
+  });
+  assert.ok(saved.ok, `Profile setup returned ${saved.status}.`);
+  assert.equal((await profile(accessToken)).status, 200);
+  console.log('Registration, signature checks and API profile setup passed.');
+
+  const voterEmail = seedReview ? `review-voter-${suffix}@howuliking.test` : `local-check-${randomUUID()}@howuliking.test`;
+  const voter = await register(voterEmail);
+  voterIdentity = voter.session.identity.id;
+  const voterToken = await bearer(voter.session_token);
+  profileTokens.set(voterIdentity, voterToken);
+  await jsonRequest('/v1/me/terms', voterToken, 204, 'PUT', { version: 1 });
+  const voterProfile = await jsonRequest('/v1/me', voterToken, 200, 'PATCH', {
+    username: `fixture_${voterIdentity.slice(0, 8)}`, displayName: seedReview ? 'Sam' : 'Local Voter',
+  });
+  const friend = await jsonRequest('/v1/friend-requests', accessToken, 200, 'POST', { recipientId: voterProfile.id });
+  await jsonRequest(`/v1/friend-requests/${friend.id}/decision`, voterToken, 200, 'POST', { decision: 'ACCEPT' });
+
+  const picture = seedReview
+    ? await readFile(new URL('../apps/mobile/store/artwork/review-karaoke.jpg', import.meta.url))
+    : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a++cAAAAASUVORK5CYII=', 'base64');
+  const uploadKey = randomUUID();
+  async function upload(token, key = uploadKey) {
+    const format = seedReview ? 'jpeg' : 'png';
+    const form = new FormData();
+    form.set('file', new Blob([picture], { type: `image/${format}` }), `local-fixture.${format}`);
+    const response = await request('/v1/media', token, {
+      method: 'POST', body: form, headers: { 'Idempotency-Key': key },
+    });
+    assert.equal(response.status, 201, 'The protected image upload succeeds.');
+    return (await response.json()).id;
+  }
+  const [assetId, concurrentRetry] = await Promise.all([upload(accessToken), upload(accessToken)]);
+  assert.equal(concurrentRetry, assetId);
+  assert.equal(await upload(accessToken), assetId);
+  assert.notEqual(await upload(voterToken), assetId, 'Upload keys are scoped to the signed-in account.');
+  const draft = {
+    title: seedReview ? 'Karaoke comeback' : 'Local round', assetId, questions: ['Song choice', 'Stage presence'],
+    recipients: { friendIds: [voterProfile.id], groupIds: [] },
+  };
+  const headers = { 'Idempotency-Key': randomUUID() };
+  const round = await jsonRequest('/v1/rounds', accessToken, 200, 'POST', draft, headers);
+  const replay = await jsonRequest('/v1/rounds', accessToken, 200, 'POST', draft, headers);
+  assert.equal(replay.id, round.id, 'An explicit retry returns the original round.');
+  assert.equal((await request(`/v1/media/${assetId}`)).status, 401);
+  const photo = await request(`/v1/media/${assetId}`, voterToken);
+  assert.equal(photo.status, 200);
+  assert.equal(photo.headers.get('content-type'), 'image/jpeg');
+  assert.ok((await photo.arrayBuffer()).byteLength > 0);
+  const activity = await jsonRequest('/v1/activity', voterToken, 200);
+  assert.ok(activity.some((item) => item.kind === 'ROUND_INVITE' && item.entityId === round.id && item.pending));
+  const ballot = { scores: round.questions.map((question, index) => ({ questionId: question.id, score: index * 5 })) };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const vote = await jsonRequest(`/v1/rounds/${round.id}/ballot`, voterToken, 200, 'PUT', ballot);
+    assert.equal(vote.summary.votedCount, 1);
+  }
+  const ownResult = await jsonRequest(`/v1/rounds/${round.id}/results`, voterToken, 200);
+  assert.equal(ownResult.ownBallot.scores[0].score, 0);
+  const hostResult = await jsonRequest(`/v1/rounds/${round.id}/results`, accessToken, 200);
+  assert.equal(hostResult.summary.average, 2.5);
+  console.log('Protected photo retries, round publication retry, local Activity and zero-star ballot passed.');
+
+  if (seedReview) {
+    const outsiderEmail = `review-outsider-${suffix}@howuliking.test`;
+    const outsider = await register(outsiderEmail);
+    outsiderIdentity = outsider.session.identity.id;
+    const outsiderToken = await bearer(outsider.session_token);
+    profileTokens.set(outsiderIdentity, outsiderToken);
+    await jsonRequest('/v1/me/terms', outsiderToken, 204, 'PUT', { version: 1 });
+    await jsonRequest('/v1/me', outsiderToken, 200, 'PATCH', {
+      username: `fixture_${outsiderIdentity.slice(0, 8)}`, displayName: 'Alex',
+    });
+    assert.equal((await request(`/v1/rounds/${round.id}`, outsiderToken)).status, 404);
+    assert.equal((await request(`/v1/media/${assetId}`, outsiderToken)).status, 404);
+    const pending = await jsonRequest('/v1/rounds', accessToken, 200, 'POST', {
+      ...draft,
+      title: 'Last song of the night',
+      assetId: await upload(accessToken, randomUUID()),
+    }, { 'Idempotency-Key': randomUUID() });
+    for (const session of [registered, voter, outsider]) {
+      assert.equal((await revoke(session.session_token)).status, 204);
+    }
+    seeded = true;
+    console.log(`Host ${email}\nVoter ${voterEmail}\nOutsider ${outsiderEmail}`);
+    console.log(`Voted round ${api}/r/${round.id}\nOpen round ${api}/r/${pending.id}`);
+  } else {
+    const login = await provider('/self-service/login/api').then((response) => response.json());
+    const signedIn = await completeCodeFlow(`/self-service/login?flow=${login.id}`, { identifier: email });
+    assert.equal(signedIn.session.identity.id, identity);
+    const freshFlow = await provider('/self-service/login/api?refresh=true', { token: signedIn.session_token })
+      .then((response) => response.json());
+    const fresh = await completeCodeFlow(`/self-service/login?flow=${freshFlow.id}`, { identifier: email }, signedIn.session_token);
+    const changedEmail = `local-check-${randomUUID()}@howuliking.test`;
+    const settings = await provider('/self-service/settings/api', { token: fresh.session_token }).then((response) => response.json());
+    const updated = await provider(`/self-service/settings?flow=${settings.id}`, {
+      token: fresh.session_token, body: { method: 'profile', traits: { email: changedEmail } },
+    });
+    assert.equal(updated.status, 200);
+    const emailClaim = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).email;
+    assert.equal(emailClaim(await bearer(fresh.session_token)), undefined, 'An unverified address is absent from JWT claims.');
+    const verification = await provider('/self-service/verification/api', { token: fresh.session_token })
+      .then((response) => response.json());
+    const verifyPath = `/self-service/verification?flow=${verification.id}`;
+    const challenge = await provider(verifyPath, {
+      token: fresh.session_token, body: { method: 'code', email: changedEmail },
+    });
+    assert.equal((await challenge.json()).state, 'sent_email');
+    const verified = await provider(verifyPath, {
+      token: fresh.session_token, body: { method: 'code', code: await nextCode(changedEmail) },
+    });
+    assert.equal(verified.status, 200);
+    const freshAccessToken = await bearer(fresh.session_token);
+    profileTokens.set(identity, freshAccessToken);
+    assert.equal(emailClaim(freshAccessToken), changedEmail, 'The verified address appears in a newly issued JWT.');
+    console.log('Fresh reauthentication and verified address change passed.');
+
+    const logout = await provider('/self-service/logout/api', {
+      method: 'DELETE', body: { session_token: registered.session_token },
+    });
+    assert.equal(logout.status, 204);
+    assert.equal((await provider('/sessions/whoami?tokenize_as=api', { token: registered.session_token })).status, 401);
+    assert.equal((await profile(freshAccessToken, { method: 'DELETE' })).status, 204);
+    assert.equal((await profile(freshAccessToken)).status, 403, 'A deleted account cannot use its still-valid JWT.');
+    const identityUrl = `${admin}/admin/identities/${identity}`;
+    let removed = false;
+    for (let attempt = 0; attempt < 45; attempt++) {
+      if ((await fetch(identityUrl)).status === 404) {
+        removed = true;
+        break;
+      }
+      await delay(1000);
+    }
+    assert.ok(removed, 'Spring scheduled cleanup removes the provider identity.');
+    assert.equal((await provider('/sessions/whoami?tokenize_as=api', { token: fresh.session_token })).status, 401);
+    assert.equal((await profile(voterToken, { method: 'DELETE' })).status, 204);
+    console.log('Sign-in, fresh code, session revocation and scheduled identity deletion passed.');
+  }
+} finally {
+  for (const id of (seeded ? [] : [identity, voterIdentity, outsiderIdentity].filter(Boolean))) {
+    const token = profileTokens.get(id);
+    if (token) await profile(token, { method: 'DELETE' }).catch(() => {});
+    const cleanup = await fetch(`${admin}/admin/identities/${id}`, { method: 'DELETE' });
+    assert.ok(cleanup.ok || cleanup.status === 404, `Fixture identity cleanup returned ${cleanup.status}.`);
+  }
+}

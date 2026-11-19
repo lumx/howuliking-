@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "how u liking?",
+    "slug": "how-u-liking",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "howuliking",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/app-icon.png",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.howuliking.app"
+    },
+    "android": {
+      "package": "com.howuliking.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#A53E31"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      ["expo-image-picker", {
+        "photosPermission": "Choose a photo for a round or your profile.",
+        "cameraPermission": "Take a photo of a shared moment for a private round.",
+        "microphonePermission": false
+      }],
+      "expo-secure-store",
+      "expo-status-bar"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

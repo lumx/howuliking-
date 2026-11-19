@@ -1,0 +1,23 @@
+import { useState } from 'react';
+import { Alert, FlatList, Pressable, Text } from 'react-native';
+import { router } from 'expo-router';
+import { Button, Card, Header, Screen, TextField } from '@/components/ui';
+import { themedStyles, spacing, typography } from '@/theme';
+import { useData } from '@/state';
+
+export default function Groups() {
+  const styles = useStyles();
+  const { groups, people, addGroup, saveGroup, deleteGroup } = useData();
+  const [name, setName] = useState('');
+  const [editing, setEditing] = useState<string>();
+  const [editName, setEditName] = useState('');
+  const [memberIds, setMemberIds] = useState<string[]>([]);
+  const [working, setWorking] = useState(false);
+  async function create() { if (!name.trim()) return; try { await addGroup(name.trim()); setName(''); Alert.alert('Group created', 'You can add members below.'); } catch (cause) { Alert.alert('Could not create group', cause instanceof Error ? cause.message : 'Try again in a moment.'); } }
+  function beginEdit(id: string) { const group = groups.find((value) => value.id === id); if (!group) return; setEditing(id); setEditName(group.name); setMemberIds(group.memberIds); }
+  async function save() { if (!editing || !editName.trim()) return; setWorking(true); try { await saveGroup(editing, editName.trim(), memberIds); setEditing(undefined); } catch (cause) { Alert.alert('Could not save group', cause instanceof Error ? cause.message : 'Try again in a moment.'); } finally { setWorking(false); } }
+  async function remove() { if (!editing) return; const id = editing; Alert.alert('Delete group?', 'This does not remove your friends.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => { try { await deleteGroup(id); setEditing(undefined); } catch (cause) { Alert.alert('Could not delete group', cause instanceof Error ? cause.message : 'Try again in a moment.'); } } }]); }
+  return <Screen><FlatList data={groups} keyExtractor={(item) => item.id} contentContainerStyle={{ paddingBottom: 100 }} ListHeaderComponent={<><Header title="Manage groups" subtitle="Save the people you send to together" right={<Pressable onPress={() => router.back()}><Text style={styles.close}>Done</Text></Pressable>} /><TextField label="New group" value={name} onChangeText={setName} onSubmitEditing={create} placeholder="Friday crew" /><Button label="Create group" onPress={create} /></>} renderItem={({ item }) => editing === item.id ? <Card><TextField label="Group name" value={editName} onChangeText={setEditName} /><Text style={styles.memberTitle}>Members</Text>{people.map((person) => <Pressable key={person.id} onPress={() => setMemberIds((current) => current.includes(person.id) ? current.filter((id) => id !== person.id) : [...current, person.id])} style={[styles.member, memberIds.includes(person.id) && styles.memberSelected]}><Text style={styles.memberText}>{memberIds.includes(person.id) ? '✓ ' : ''}{person.displayName} <Text style={styles.username}>@{person.username}</Text></Text></Pressable>)}<Button label={working ? 'Saving…' : 'Save group'} onPress={save} disabled={working} /><Button label="Delete group" variant="danger" onPress={remove} /><Button label="Cancel" variant="ghost" onPress={() => setEditing(undefined)} /></Card> : <Pressable onPress={() => beginEdit(item.id)}><Card style={styles.group}><Text style={styles.groupName}>{item.name}</Text><Text style={styles.members}>{item.members.length} {item.members.length === 1 ? 'friend' : 'friends'}</Text><Text style={styles.chevron}>›</Text></Card></Pressable>} ListEmptyComponent={<Text style={styles.empty}>Create your first group.</Text>} /></Screen>;
+}
+
+const useStyles = themedStyles((colors) => ({ close: { ...typography.caption, color: colors.coral }, group: { flexDirection: 'row', alignItems: 'center' }, groupName: { color: colors.ink, ...typography.body, fontWeight: '800', flex: 1 }, members: { ...typography.caption, color: colors.muted, marginRight: 10 }, chevron: { fontSize: 25, color: colors.muted }, empty: { ...typography.body, color: colors.muted, textAlign: 'center', padding: spacing.xl }, memberTitle: { ...typography.caption, textTransform: 'uppercase', letterSpacing: 1, color: colors.muted, marginBottom: spacing.xs }, member: { borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: spacing.sm, marginBottom: spacing.xs }, memberSelected: { borderColor: colors.coral, backgroundColor: colors.coralSoft }, memberText: { color: colors.ink, ...typography.body, fontWeight: '700' }, username: { ...typography.caption, color: colors.muted, fontWeight: '400' } }));

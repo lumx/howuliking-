@@ -1,0 +1,159 @@
+package app.howuliking.people;
+
+import java.util.List;
+import java.util.UUID;
+
+import app.howuliking.accounts.AccountService;
+import app.howuliking.accounts.CurrentUser;
+import app.howuliking.generated.api.GroupsApi;
+import app.howuliking.generated.api.PeopleApi;
+import app.howuliking.generated.model.FriendDecision;
+import app.howuliking.generated.model.FriendLink;
+import app.howuliking.generated.model.FriendRequest;
+import app.howuliking.generated.model.FriendRequestInput;
+import app.howuliking.generated.model.Group;
+import app.howuliking.generated.model.GroupInput;
+import app.howuliking.generated.model.Person;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.RestController;
+
+/** HTTP adapter for the generated people and groups contracts. */
+@RestController
+public class PeopleController implements PeopleApi, GroupsApi {
+    private final PeopleService people;
+    private final AccountService accounts;
+
+    @Value("${rating.public-url}")
+    private String publicUrl;
+
+    public PeopleController(PeopleService people, AccountService accounts) {
+        this.people = people;
+        this.accounts = accounts;
+    }
+
+    private UUID user() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return CurrentUser.accountId(authentication, accounts);
+    }
+
+    @Override
+    public ResponseEntity<Person> lookupPerson(String username) {
+        return people.lookup(user(), username).stream().findFirst()
+            .map(PeopleController::person)
+            .map(ResponseEntity::ok)
+            .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @Override
+    public ResponseEntity<List<Person>> listFriends() {
+        return ResponseEntity.ok(people.friends(user()).stream().map(PeopleController::person).toList());
+    }
+
+    @Override
+    public ResponseEntity<List<FriendRequest>> listFriendRequests() {
+        return ResponseEntity.ok(people.requests(user()).stream().map(PeopleController::friendRequest).toList());
+    }
+
+    @Override
+    public ResponseEntity<FriendRequest> sendFriendRequest(FriendRequestInput input) {
+        return ResponseEntity.ok(friendRequest(people.request(user(), input.getRecipientId())));
+    }
+
+    @Override
+    public ResponseEntity<FriendRequest> decideFriendRequest(UUID id, FriendDecision decision) {
+        UUID actor = user();
+        people.decide(actor, id, decision.getDecision().getValue());
+        return ResponseEntity.ok(friendRequest(people.findRequest(actor, id)));
+    }
+
+    @Override
+    public ResponseEntity<Void> removeFriend(UUID id) {
+        people.removeFriend(user(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<List<Person>> listBlocks() {
+        return ResponseEntity.ok(people.blocked(user()).stream().map(PeopleController::person).toList());
+    }
+
+    @Override
+    public ResponseEntity<Void> blockPerson(UUID id) {
+        people.block(user(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> unblockPerson(UUID id) {
+        people.unblock(user(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<FriendLink> createFriendLink() {
+        FriendLinkView link = people.createFriendLink(user(), trimTrailingSlash(publicUrl));
+        return ResponseEntity.ok(new FriendLink(link.url(), link.expiresAt()));
+    }
+
+    @Override
+    public ResponseEntity<Person> getFriendLink(String token) {
+        return ResponseEntity.ok(person(people.friendLink(user(), token).creator()));
+    }
+
+    @Override
+    public ResponseEntity<Person> acceptFriendLink(String token) {
+        return ResponseEntity.ok(person(people.acceptFriendLink(user(), token).creator()));
+    }
+
+    @Override
+    public ResponseEntity<List<Group>> listGroups() {
+        return ResponseEntity.ok(people.groups(user()).stream().map(PeopleController::group).toList());
+    }
+
+    @Override
+    public ResponseEntity<Group> createGroup(GroupInput input) {
+        UUID owner = accounts.requireTerms(user());
+        return ResponseEntity.ok(group(people.createGroup(owner, new GroupRequest(input.getName(), input.getMemberIds()))));
+    }
+
+    @Override
+    public ResponseEntity<Group> getGroup(UUID id) {
+        return ResponseEntity.ok(group(people.getGroup(user(), id)));
+    }
+
+    @Override
+    public ResponseEntity<Group> saveGroup(UUID id, GroupInput input) {
+        UUID owner = accounts.requireTerms(user());
+        return ResponseEntity.ok(group(people.updateGroup(owner, id, new GroupRequest(input.getName(), input.getMemberIds()))));
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteGroup(UUID id) {
+        people.deleteGroup(user(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    private static Person person(PersonView value) {
+        return new Person(value.id(), value.displayName(), value.username());
+    }
+
+    private static FriendRequest friendRequest(FriendRequestView value) {
+        String state = "BLOCKED".equals(value.state()) ? "DECLINED" : value.state();
+        return new FriendRequest(value.id(), person(value.sender()), person(value.recipient()),
+            FriendRequest.StateEnum.fromValue(state), value.createdAt());
+    }
+
+    private static Group group(GroupView value) {
+        return new Group(value.id(), value.name(), value.memberIds());
+    }
+
+    private static String trimTrailingSlash(String value) {
+        if (value == null || value.isBlank()) return "http://localhost:8080";
+        int end = value.length();
+        while (end > 0 && value.charAt(end - 1) == '/') end--;
+        return value.substring(0, end);
+    }
+}

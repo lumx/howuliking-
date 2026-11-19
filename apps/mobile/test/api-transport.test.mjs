@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ApiSessionError, createApiTransport } from '../src/api-transport.ts';
+
+const origin = 'https://api.example.test';
+const session = { sessionId: 'first-session' };
+const path = origin + '/v1/me';
+
+function fixture(handle) {
+  let currentSession = session.sessionId;
+  let token = 'initial';
+  let refreshCount = 0;
+  const requests = [];
+  const auth = {
+    isCurrent: (id) => id === currentSession,
+    getAccessToken: async () => token,
+    refreshAccessToken: async () => {
+      refreshCount += 1;
+      token = 'refreshed';
+      return token;
+    },
+  };
+  const fetchApi = createApiTransport(origin, (url, init) => {
+    requests.push({ url, ...init });
+    return handle(init);
+  }, () => auth);
+  return {
+    fetchApi,
+    requests,
+    switchAccount: () => { currentSession = 'second-session'; token = 'other-account'; },
+    refreshCount: () => refreshCount,
+  };
+}
+
+test('concurrent unauthorized reads share refresh and preserve request options', async () => {
+  const { fetchApi, requests, refreshCount } = fixture(async ({ headers }) =>
+    new Response(null, { status: headers.get('authorization') === 'Bearer initial' ? 401 : 204 }));
+  const controller = new AbortController();
+  const init = { signal: controller.signal, headers: { 'If-None-Match': '"fixture"' } };
+  const results = await Promise.all([fetchApi(path, init, session), fetchApi(path, init, session)]);
+  assert.deepEqual(results.map((result) => result.status), [204, 204]);
+  assert.equal(refreshCount(), 1);
+  assert.equal(requests.length, 4);
+  for (const request of requests) {
+    assert.equal(request.headers.get('if-none-match'), '"fixture"');
+    assert.equal(request.signal, controller.signal);
+    assert.equal(request.redirect, 'error');
+    assert.equal(request.credentials, 'omit');
+  }
+});
+
+test('a failed upload is returned to the caller without replay', async () => {
+  const { fetchApi, requests, refreshCount } = fixture(async () => new Response(null, { status: 401 }));
+  const init = { method: 'POST', body: 'synthetic image', headers: { 'Idempotency-Key': 'fixture-key' } };
+  assert.equal((await fetchApi(path, init, session)).status, 401);
+  assert.equal(refreshCount(), 1);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].headers.get('idempotency-key'), 'fixture-key');
+});
+
+test('a second 401, a fresh deletion token and non-auth status codes are not retried', async () => {
+  for (const status of [401, 403, 429, 503]) {
+    const { fetchApi, requests, refreshCount } = fixture(async () => new Response(null, { status }));
+    assert.equal((await fetchApi(path, {}, session)).status, status);
+    assert.equal(requests.length, status === 401 ? 2 : 1);
+    assert.equal(refreshCount(), status === 401 ? 1 : 0);
+  }
+  const { fetchApi, requests, refreshCount } = fixture(async () => new Response(null, { status: 401 }));
+  await fetchApi(path, { method: 'DELETE' }, { ...session, freshToken: 'fresh-otp' });
+  assert.equal(requests[0].headers.get('authorization'), 'Bearer fresh-otp');
+  assert.equal(requests.length, 1);
+  assert.equal(refreshCount(), 0);
+});
+
+test('an old request cannot retry with a different account or deliver a stale response body', async () => {
+  const pending = Promise.withResolvers();
+  const f = fixture(() => pending.promise);
+  const request = f.fetchApi(path, {}, session);
+  await Promise.resolve();
+  f.switchAccount();
+  pending.resolve(new Response(null, { status: 401 }));
+  await assert.rejects(request, ApiSessionError);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.refreshCount(), 0);
+
+  const body = fixture(async () => Response.json({ value: 'private' }));
+  const response = await body.fetchApi(path, {}, session);
+  body.switchAccount();
+  await assert.rejects(response.json(), ApiSessionError);
+});
+
+test('abort prevents recovery, while anonymous and untrusted URLs never receive a bearer', async () => {
+  const pending = Promise.withResolvers();
+  const f = fixture(() => pending.promise);
+  const controller = new AbortController();
+  const request = f.fetchApi(path, { signal: controller.signal }, session);
+  await Promise.resolve();
+  controller.abort();
+  pending.resolve(new Response(null, { status: 401 }));
+  await assert.rejects(request, { name: 'AbortError' });
+  assert.equal(f.refreshCount(), 0);
+  await assert.rejects(f.fetchApi('https://other.example.test/', {}, session), /origin/);
+  await assert.rejects(f.fetchApi('https://user@api.example.test/', {}, session), /origin/);
+  await f.fetchApi(path, { headers: { Authorization: 'Bearer fixture' } }, { anonymous: true });
+  assert.equal(f.requests.at(-1).headers.has('authorization'), false);
+});

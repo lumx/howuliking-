@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+load_local_env() {
+    if [[ -f .env ]]; then
+        set -a
+        source .env
+        set +a
+    fi
+}
+
+validate_profile() {
+    case "$1" in
+        local|dev|prod) ;;
+        *) echo "Unknown profile '$1'. Use local, dev, or prod." >&2; exit 2 ;;
+    esac
+}
+
+compose() {
+    podman compose -f compose.yaml "$@"
+}
+
+maven() {
+    (cd backend && ./mvnw --batch-mode --no-transfer-progress "$@")
+}
+
+case "${1:-}" in
+    up)
+        load_local_env
+        compose up -d
+        for ((attempt = 0; attempt < 40; attempt++)); do
+            if compose exec -T -e PGPASSWORD="${RATING_DB_PASSWORD:-local-development}" postgres \
+                psql -h pgdog -p 6432 -U "${RATING_DB_USER:-howuliking}" -d "${RATING_DB_NAME:-howuliking}" \
+                -X -qAt -v ON_ERROR_STOP=1 -c 'select 1' >/dev/null 2>&1 \
+                && curl --fail --silent --max-time 2 --noproxy '*' http://127.0.0.1:9090/howuliking-local >/dev/null; then
+                exit 0
+            fi
+            sleep 1
+        done
+        compose logs --tail=12 postgres pgdog s3mock
+        echo "PostgreSQL through PgDog or the local S3 bucket did not become ready." >&2
+        exit 1
+        ;;
+    down) load_local_env; compose down ;;
+    auth:up|auth:down)
+        auth_dir="$PWD/.data/auth"
+        if [[ "$1" == auth:up ]]; then
+            node scripts/local-auth-keys.mjs "$auth_dir"
+            podman compose -f compose.auth.yaml up -d
+        else
+            podman compose -f compose.auth.yaml down
+        fi
+        ;;
+    status) load_local_env; compose ps ;;
+    logs)
+        load_local_env
+        compose logs --tail=30 -f postgres pgdog s3mock 2>&1 |
+            awk 'tolower($0) ~ /(^|[^[:alpha:]])(error|fatal|panic)([^[:alpha:]]|$)/ { print; fflush() }'
+        ;;
+    api:generate)
+        maven generate-sources org.openapitools:openapi-generator-maven-plugin:generate@generate-typescript
+        ;;
+    backend)
+        profile="${2:-${SPRING_PROFILES_ACTIVE:-local}}"
+        validate_profile "$profile"
+        if [[ "$profile" == local ]]; then
+            load_local_env
+            export RATING_LOCAL_AUTH_JWKS_FILE="${RATING_LOCAL_AUTH_JWKS_FILE:-$PWD/.data/auth/public.jwks.json}"
+            export RATING_AUTH_ADMIN_URL="${RATING_AUTH_ADMIN_URL:-http://127.0.0.1:4434}"
+        fi
+        SPRING_PROFILES_ACTIVE="$profile" maven spring-boot:run
+        ;;
+    backend:verify) maven verify ;;
+    mobile|ios|android)
+        export APP_PROFILE="${2:-${APP_PROFILE:-local}}"
+        validate_profile "$APP_PROFILE"
+        if [[ "$APP_PROFILE" != local ]]; then
+            export EXPO_NO_DOTENV=1
+        fi
+        if [[ "$1" == ios ]]; then
+            pnpm --filter @howuliking/mobile exec expo run:ios
+        elif [[ "$1" == android ]]; then
+            if [[ "$APP_PROFILE" == local ]]; then
+                adb -e reverse tcp:8080 tcp:8080
+                adb -e reverse tcp:4433 tcp:4433
+            fi
+            pnpm --filter @howuliking/mobile exec expo run:android
+        else
+            pnpm --filter @howuliking/mobile exec expo start --dev-client
+        fi
+        ;;
+    check)
+        "$0" api:generate
+        "$0" backend:verify
+        pnpm typecheck
+        ;;
+    *)
+        echo "Usage: $0 {up|down|auth:up|auth:down|status|logs|api:generate|backend:verify|check} or $0 {backend|mobile|ios|android} [local|dev|prod]" >&2
+        exit 2
+        ;;
+esac

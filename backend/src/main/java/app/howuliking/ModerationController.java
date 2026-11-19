@@ -1,0 +1,149 @@
+package app.howuliking;
+
+import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import app.howuliking.generated.api.ModerationApi;
+import app.howuliking.generated.model.ReportInput;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+class ModerationController implements ModerationApi {
+    private final JdbcClient jdbc;
+    private final AccountDeletionService deletions;
+    private final Set<UUID> moderators;
+
+    ModerationController(JdbcClient jdbc, AccountDeletionService deletions,
+            @Value("${rating.moderator-ids}") String moderators) {
+        this.jdbc = jdbc;
+        this.deletions = deletions;
+        this.moderators = Arrays.stream(moderators.split(",")).map(String::strip).filter(id -> !id.isEmpty())
+                .map(UUID::fromString).collect(Collectors.toUnmodifiableSet());
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteVerifiedAccount(UUID id) {
+        deletions.deleteVerified(id, requireModerator());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> submitReport(ReportInput input) {
+        UUID reporter = CurrentAccount.id();
+        UUID target = input.getTargetId();
+        String targetQuery = switch (input.getTargetType()) {
+            case ROUND -> """
+                    select id from rounds r where r.id = :target and r.status <> 'DELETED'
+                        and (r.owner_id = :reporter or exists (select 1 from round_recipients rr
+                            where rr.round_id = r.id and rr.user_id = :reporter and rr.status <> 'BLOCKED'
+                                and not exists (select 1 from blocks b where
+                                    (b.blocker_id = :reporter and b.blocked_id = r.owner_id)
+                                    or (b.blocked_id = :reporter and b.blocker_id = r.owner_id))))
+                    """;
+            case TEMPLATE -> """
+                    select t.id from templates t join accounts owner on owner.id = t.owner_id
+                    where t.public_token = cast(:target as text) and t.visibility = 'PUBLIC' and t.owner_id <> :reporter
+                        and owner.deleted_at is null and owner.suspended_at is null
+                    """;
+            case ACCOUNT -> "select id from accounts where id = :target and deleted_at is null and id <> :reporter";
+        };
+        String reason = input.getReason().strip();
+        if (reason.isEmpty()) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "REPORT_REASON_REQUIRED", "Tell us why you’re reporting this.");
+        }
+        int inserted = jdbc.sql("""
+                insert into reports (reporter_id, target_type, target_id, reason)
+                select a.id, :type, t.id, :reason
+                from accounts a cross join (%s) t
+                where a.id = :reporter and a.deleted_at is null
+                """.formatted(targetQuery)).param("reporter", reporter).param("target", target)
+                .param("type", input.getTargetType().name()).param("reason", reason).update();
+        if (inserted == 0) {
+            throw new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_TARGET_UNAVAILABLE", "This item is unavailable.");
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/v1/moderation/reports")
+    List<Report> reports() {
+        requireModerator();
+        return jdbc.sql("""
+                select id, target_type, target_id, reason, created_at
+                from reports where resolved_at is null order by created_at, id limit 100
+                """).query((row, index) -> new Report(row.getObject(1, UUID.class), row.getString(2),
+                        row.getObject(3, UUID.class), row.getString(4), row.getObject(5, OffsetDateTime.class))).list();
+    }
+
+    @PatchMapping("/v1/moderation/reports/{id}")
+    @Transactional
+    public ResponseEntity<Void> resolve(@PathVariable UUID id, @RequestBody @Valid Resolution payload) {
+        UUID moderator = requireModerator();
+        var target = jdbc.sql("""
+                update reports set resolved_at = now(), resolved_by = :moderator, action = :action
+                where id = :id and resolved_at is null returning target_type, target_id
+                """).param("moderator", moderator).param("action", payload.action().name()).param("id", id)
+                .query((row, index) -> new Target(row.getString(1), row.getObject(2, UUID.class))).optional()
+                .orElseThrow(() -> new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_UNAVAILABLE", "This report is unavailable."));
+        if (payload.action() == Action.REMOVE) {
+            switch (target.type()) {
+                case "ROUND" -> {
+                    jdbc.sql("update rounds set status = 'DELETED', updated_at = now() where id = :id")
+                            .param("id", target.id()).update();
+                    jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ROUND_CLOSED')")
+                            .param("id", target.id()).update();
+                }
+                case "TEMPLATE" -> jdbc.sql("update templates set visibility = 'UNPUBLISHED', updated_at = now() where id = :id")
+                        .param("id", target.id()).update();
+                case "ACCOUNT" -> {
+                    jdbc.sql("update accounts set suspended_at = now() where id = :id").param("id", target.id()).update();
+                    jdbc.sql("update rounds set status = 'DELETED', updated_at = now() where owner_id = :id")
+                            .param("id", target.id()).update();
+                    jdbc.sql("update templates set visibility = 'UNPUBLISHED', updated_at = now() where owner_id = :id and visibility = 'PUBLIC'")
+                            .param("id", target.id()).update();
+                    jdbc.sql("delete from push_devices where user_id = :id").param("id", target.id()).update();
+                }
+                default -> throw new IllegalStateException("Unsupported report target type");
+            }
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    @Scheduled(fixedDelay = 86_400_000L, initialDelay = 60_000L)
+    @Transactional
+    void purgeExpiredReports() {
+        jdbc.sql("""
+                delete from reports
+                where created_at <= now() - interval '90 days'
+                """).update();
+    }
+
+    private UUID requireModerator() {
+        UUID account = CurrentAccount.id();
+        if (!moderators.contains(account) || !"aal2".equals(CurrentAccount.jwt().getClaimAsString("aal"))) {
+            throw new ApiFailure(HttpStatus.FORBIDDEN, "MODERATOR_REQUIRED", "Moderator access requires multi-factor sign-in.");
+        }
+        return account;
+    }
+
+    enum Action { DISMISS, REMOVE }
+
+    record Resolution(@NotNull Action action) {}
+    record Report(UUID id, String targetType, UUID targetId, String reason, OffsetDateTime createdAt) {}
+    private record Target(String type, UUID id) {}
+}

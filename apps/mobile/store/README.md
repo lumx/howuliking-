@@ -1,0 +1,75 @@
+# how u liking? store materials
+
+## English listing
+
+**App name**
+
+how u liking?
+
+**Apple subtitle**
+
+Private ratings with friends
+
+**Google Play short description**
+
+Share a moment, ask playful questions, and get ratings from invited friends.
+
+**Description**
+
+Who picked the best karaoke song? How creative was the group costume? Turn a shared moment into a private round with friends.
+
+Take or choose a photo, add your own questions, and invite friends to score the moment from zero to five stars. See who voted and how the round scored. Save a set of questions as a template so you can run another round in a few taps.
+
+Round photos and ballots stay with the host and invited participants. Public template links share the template title and questions. You can report a round, account, or public template and block accounts from the app.
+
+**Apple keywords**
+
+party,game,friends,karaoke,score,photos,rounds,group,questions
+
+**Suggested categories**
+
+Entertainment on Apple and Google Play.
+
+## Links and art
+
+Use the production HTTPS origin with `/support` as the support URL, `/privacy` as the privacy policy URL, and `/delete-account` as the Google Play account deletion URL. The in-app terms are served from `/terms`.
+
+- [App icon](../assets/app-icon.png) · [Play icon](artwork/google-play-icon.png) · [Play feature graphic](artwork/google-play-feature.png).
+- iPhone screenshots from the local build at 1206 × 2622 px. [Home](artwork/screenshots/iphone/iphone-01-home.png) · [Host results](artwork/screenshots/iphone/iphone-02-results.png) · [New round](artwork/screenshots/iphone/iphone-03-create.png) · [Apple screenshot sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/).
+- Android screenshots from the local build at 1344 × 2992 px. [Activity](artwork/screenshots/android/android-01-activity.png) · [Ballot](artwork/screenshots/android/android-02-vote.png) · [Saved ratings](artwork/screenshots/android/android-03-results.png) · [Google Play listing artwork](https://support.google.com/googleplay/android-developer/answer/9866151).
+
+The screenshots use synthetic accounts and a [karaoke photo](artwork/review-karaoke.jpg) made with the built-in image generation tool.
+
+> Photorealistic editorial lifestyle photo for a synthetic private karaoke round in a mobile app. A single handheld karaoke microphone resting on the corner of a wooden stage stool in a small warm karaoke room, with softly defocused amber and magenta stage lights in the background. Candid phone-camera feel, recognizable silhouette, clean detail, warm and playful. Landscape 3:2 composition with the microphone centered so it survives a center crop. No people, text, brand marks, or watermark.
+
+## Privacy declarations
+
+Reconcile this inventory against the actual production build, service agreements, support practices and SDK configuration before certifying either form.
+
+| Data | Apple App Privacy | Google Play Data safety | Purposes and visibility |
+| --- | --- | --- | --- |
+| Email, display name, username, account identifier | Email Address, Name, User ID | Email address, Name, User IDs | Core account management and app functionality. Display name and username support friend lookup. |
+| Round photos and optional profile avatars | Photos or Videos | Photos | Optional upload for app functionality. Round images go to permitted accounts. Hosted image screening sends uploaded images to the configured moderation provider. |
+| Round titles, questions, ballots, templates, and report text | Other User Content; Customer Support for support requests | Other user-generated content | App functionality, safety and moderation. Scores and participation are visible according to the round's access rules. Public template links show the title and questions. |
+| Friend graph, group names and membership, rounds joined, preferences, and terms acceptance | Other User Content or Product Interaction, as applicable | App interactions or Other actions, as applicable | App functionality and account management. The app stores in-app friendships and groups. |
+| FCM installation identifier and push token when push is configured | Device ID | Device or other IDs | App functionality. The backend uses the registered token to deliver opted-in notifications. Check SDK-level collection for the enabled Firebase build. |
+
+Treat data associated with the account as linked. Review service-provider and user-directed disclosure exceptions against actual contracts and data flows when deciding what counts as shared on Play. Photo screening, push, email, hosting and storage providers may process data. The app uses neither advertising SDKs nor cross-app tracking. Use the public deletion URL and verify transport encryption against the hosted build before marking either claim in Play.
+
+[Apple App Privacy](https://developer.apple.com/app-store/app-privacy-details/) · [Google Play Data safety](https://support.google.com/googleplay/android-developer/answer/10787469) · [Firebase disclosure guidance](https://firebase.google.com/docs/ios/app-store-data-collection).
+
+## Age and content questionnaire
+
+Declare user-generated content, accepted friends, invited photo rounds, numerical ballots, and user-published templates accessible through links. Describe these features in the direct-communication and social-media questions as defined by each form. The app has no free-form direct or group chat, public photo feed, ads, purchases, or wagering. Terms and starter prompts focus on activities and prohibit appearance rating and abusive content. The app provides reporting, blocking, and a support contact. Record the console-generated ratings for the intended territories once the forms are completed.
+
+[Apple age rating definitions](https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions/) · [Apple review guidelines](https://developer.apple.com/app-store/review/guidelines/) · [Google Play UGC rules](https://support.google.com/googleplay/android-developer/answer/18265346).
+
+## Reviewer notes
+
+> This is a party game for invited friends. Rounds rate a shared activity. Use the voter account to open Activity, select the pending karaoke invitation, and submit a score. Use the host account to open the completed round and see the ratings. Use the outsider account to try the same private round link and observe the denied view. Open a round or account menu to report or block. Account deletion is under Profile → Settings and privacy → Delete account. Use a separate disposable account for deletion.
+
+For local review, `node scripts/test-local-auth.mjs --seed-review` prepares the accounts and rounds. Use fresh Mailpit codes. For store review, prepare synthetic accounts with reusable access as required by the stores, verify the sign-in procedure from a clean install, and provide the credentials privately in the review forms. Google expects reusable access when the normal sign-in flow uses one-time codes. The production reviewer access mechanism still needs to be provisioned and tested. [Apple review access](https://developer.apple.com/help/app-review/before-submitting-for-review/complete-review/) · [Google review access](https://support.google.com/googleplay/android-developer/answer/15748846).
+
+The local artifacts use the loopback API and auth service. The store builds require the production profile, real HTTPS domains, distribution signing, and the matching associated-domain files. Verify the signed iPhone build in TestFlight and the signed AAB in Play testing. If the Play account falls under the new personal-account testing requirement, complete its closed test before requesting production access.
+
+[Apple SDK requirements](https://developer.apple.com/news/upcoming-requirements/) · [Android target API](https://developer.android.com/google/play/requirements/target-sdk) · [Android 16 KB compatibility](https://developer.android.com/guide/practices/page-sizes) · [Google Play personal-account testing](https://support.google.com/googleplay/android-developer/answer/14151465).

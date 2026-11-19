@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: how-u-liking
+  threads:
+    virtual:
+      enabled: true
+  main:
+    keep-alive: true
+  profiles:
+    default: local
+    group:
+      dev: deployed
+      prod: deployed
+  datasource:
+    url: ${RATING_JDBC_URL}
+    username: ${RATING_DB_USER}
+    password: ${RATING_DB_PASSWORD}
+    hikari:
+      schema: ${RATING_DB_SCHEMA:howuliking}
+      maximum-pool-size: ${RATING_DB_POOL_SIZE:8}
+      minimum-idle: 0
+      connection-timeout: 3000
+      validation-timeout: 1000
+  flyway:
+    url: ${RATING_MIGRATION_JDBC_URL:${spring.datasource.url}}
+    schemas: ${RATING_DB_SCHEMA:howuliking}
+    default-schema: ${RATING_DB_SCHEMA:howuliking}
+    user: ${RATING_MIGRATION_USER:${spring.datasource.username}}
+    password: ${RATING_MIGRATION_PASSWORD:${spring.datasource.password}}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${RATING_JWT_ISSUER}
+          jwk-set-uri: ${RATING_JWT_JWKS:${spring.security.oauth2.resourceserver.jwt.issuer-uri}/.well-known/jwks.json}
+          jws-algorithms: ${RATING_JWT_SIGNING_ALGORITHMS:RS256}
+          audiences:
+            - authenticated
+  servlet:
+    multipart:
+      max-file-size: 8MB
+      max-request-size: 9MB
+  mvc:
+    problemdetails:
+      enabled: true
+server:
+  port: ${PORT:8080}
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+  endpoints:
+    web:
+      exposure:
+        include: health
+rating:
+  public-url: ${RATING_PUBLIC_URL}
+  app-scheme: howuliking
+  install-url: ${RATING_INSTALL_URL:}
+  support-email: ${RATING_SUPPORT_EMAIL:}
+  ios-app-id: ${RATING_IOS_APP_ID:}
+  android-package-id: ${RATING_ANDROID_PACKAGE_ID:}
+  android-cert-sha256: ${RATING_ANDROID_CERT_SHA256:}
+  screened-terms: ${RATING_SCREENED_TERMS:hot or not,ugliest,rate my body,rate my looks,rate my face,rate their appearance,rate their looks,rate their face,rate their body,how attractive,rank their looks,prettiest friend,who is hotter}
+  auth-admin-url: ${RATING_AUTH_ADMIN_URL:}
+  auth-admin-token: ${RATING_AUTH_ADMIN_TOKEN:}
+  moderator-ids: ${RATING_MODERATOR_IDS:}

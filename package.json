@@ -1,0 +1,10 @@
+{
+  "name": "how-u-liking",
+  "private": true,
+  "packageManager": "pnpm@12.4.1",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "api:generate": "./scripts/dev api:generate",
+    "typecheck": "pnpm --filter @howuliking/mobile typecheck"
+  }
+}

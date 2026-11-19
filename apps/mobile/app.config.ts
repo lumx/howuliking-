@@ -1,0 +1,94 @@
+import type { ConfigContext, ExpoConfig } from 'expo/config';
+
+const variants = {
+  local: { suffix: '.local', scheme: 'howuliking-local', label: ' (Local)' },
+  dev: { suffix: '.dev', scheme: 'howuliking-dev', label: ' (Dev)' },
+  prod: { suffix: '', scheme: 'howuliking', label: '' },
+} as const;
+
+type Profile = keyof typeof variants;
+
+function isProfile(value: string): value is Profile {
+  return value === 'local' || value === 'dev' || value === 'prod';
+}
+
+function endpoint(name: string, value: string, local: boolean): URL {
+  const url = URL.parse(value);
+  if (!url?.hostname || url.username || url.password || (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) {
+    throw new Error(`${name} must be an HTTPS URL without credentials. Local also supports HTTP.`);
+  }
+  return url;
+}
+
+export default function appConfig({ config }: ConfigContext): ExpoConfig {
+  const { name, slug, ios, android } = config;
+  if (!name || !slug || !ios?.bundleIdentifier || !android?.package) {
+    throw new Error('Set the app name, slug, and application IDs in app.json.');
+  }
+  const requestedProfile = process.env.APP_PROFILE ?? 'local';
+  if (!isProfile(requestedProfile)) {
+    throw new Error('APP_PROFILE must be local, dev, or prod.');
+  }
+  const profile = requestedProfile;
+  if (profile !== 'local') {
+    for (const name of ['EXPO_PUBLIC_API_URL', 'EXPO_PUBLIC_AUTH_URL']) {
+      if (!process.env[name]?.trim()) {
+        throw new Error(`${name} is required for the ${profile} profile.`);
+      }
+    }
+  }
+  const local = profile === 'local';
+  const api = endpoint('EXPO_PUBLIC_API_URL', process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8080', local);
+  const auth = endpoint('EXPO_PUBLIC_AUTH_URL', process.env.EXPO_PUBLIC_AUTH_URL ?? 'http://127.0.0.1:4433', local);
+  const { suffix, scheme, label } = variants[profile];
+  const firebaseIos = profile === 'local' ? undefined : process.env.GOOGLE_SERVICES_IOS;
+  const firebaseAndroid = profile === 'local' ? undefined : process.env.GOOGLE_SERVICES_ANDROID;
+  const simulatorAppId = `SIMULATOR.${ios.bundleIdentifier}${variants.local.suffix}`;
+  const iosEntitlements = local
+    ? {
+        ...ios.entitlements,
+        'application-identifier': simulatorAppId,
+        'keychain-access-groups': [simulatorAppId],
+      }
+    : firebaseIos ? { ...ios.entitlements, 'aps-environment': 'development' } : ios.entitlements;
+
+  return {
+    ...config,
+    name: name + label,
+    slug,
+    scheme,
+    ios: {
+      ...ios,
+      bundleIdentifier: ios.bundleIdentifier + suffix,
+      googleServicesFile: firebaseIos,
+      associatedDomains: local ? undefined : [`applinks:${api.hostname}`],
+      entitlements: iosEntitlements,
+    },
+    android: {
+      ...android,
+      package: android.package + suffix,
+      googleServicesFile: firebaseAndroid,
+      intentFilters: local ? undefined : [{
+        action: 'VIEW',
+        autoVerify: true,
+        category: ['BROWSABLE', 'DEFAULT'],
+        data: ['/f/', '/r/', '/t/'].map((pathPrefix) => ({ scheme: 'https', host: api.hostname, pathPrefix })),
+      }],
+    },
+    plugins: [
+      ...(config.plugins ?? []),
+      ['expo-build-properties', {
+        ios: { useFrameworks: firebaseIos ? 'dynamic' : undefined },
+        android: { usesCleartextTraffic: local },
+      }],
+      ...(firebaseIos || firebaseAndroid ? ['@react-native-firebase/app', '@react-native-firebase/messaging'] : []),
+    ],
+    extra: {
+      ...config.extra,
+      profile,
+      apiBaseUrl: api.href.replace(/\/$/, ''),
+      authBaseUrl: auth.href.replace(/\/$/, ''),
+      firebasePush: { ios: Boolean(firebaseIos), android: Boolean(firebaseAndroid) },
+    },
+  };
+}

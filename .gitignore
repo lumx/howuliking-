@@ -1,0 +1,15 @@
+/.env*
+!/.env.example
+/.dev/
+/.data/
+/backend/.data/
+/apps/mobile/dist/
+.DS_Store
+node_modules/
+.expo/
+target/
+/apps/mobile/ios/
+/apps/mobile/android/
+/apps/mobile/.env*
+!/apps/mobile/.env.example
+/packages/api-client/generated/

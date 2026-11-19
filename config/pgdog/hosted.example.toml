@@ -1,0 +1,27 @@
+[general]
+pooler_mode = "transaction"
+default_pool_size = 8
+min_pool_size = 1
+read_write_strategy = "conservative"
+# Keep permission checks and read-after-write queries on the primary.
+read_write_split = "prefer_primary"
+tls_verify = "verify_full"
+tls_client_required = true
+# Mount the listener certificate, key, and upstream CA bundle from deployment secrets.
+# tls_certificate = "/run/secrets/pgdog-tls.crt"
+# tls_private_key = "/run/secrets/pgdog-tls.key"
+# tls_server_ca_certificate = "/run/secrets/postgres-ca.crt"
+log_format = "json"
+log_connections = false
+log_disconnections = false
+
+[[databases]]
+name = "howuliking"
+host = "primary.example.invalid"
+role = "primary"
+
+# Add this entry only when the provider has provisioned a read replica.
+# [[databases]]
+# name = "howuliking"
+# host = "replica.example.invalid"
+# role = "replica"

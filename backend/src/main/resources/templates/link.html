@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>how u liking?</title>
+    <style>
+        :root { color-scheme: light; font: 17px/1.55 system-ui, sans-serif; background: #faf8f2; color: #231b30; }
+        main { max-width: 32rem; margin: max(8vh, 2rem) auto; padding: 0 1.25rem; }
+        h1 { line-height: 1.1; font-size: clamp(2rem, 9vw, 3.5rem); }
+        a { color: #49228a; }
+        .action { display: inline-block; background: #49228a; color: white; padding: .7rem 1.15rem;
+                  border-radius: .8rem; font-weight: 700; }
+        footer { margin-top: 3rem; display: flex; flex-wrap: wrap; gap: 1rem; }
+    </style>
+</head>
+<body>
+    <main>
+        <p><strong>how u liking?</strong></p>
+        <h1 th:text="${heading}"></h1>
+        <p th:text="${description}"></p>
+        <ol th:if="${questions != null}">
+            <li th:each="question : ${questions}" th:text="${question}"></li>
+        </ol>
+        <a th:if="${action != null}" class="action" th:href="${action}" th:text="${actionLabel}"></a>
+        <p th:if="${installUrl != null}">
+            <a th:href="${installUrl}">Install the app</a>, then reopen the original link.
+        </p>
+        <footer><a href="/support">Support</a> <a href="/privacy">Privacy</a> <a href="/terms">Terms of use</a>
+            <a href="/delete-account">Delete account</a></footer>
+    </main>
+</body>
+</html>

@@ -1,0 +1,102 @@
+# how u liking? agent guide
+
+## Repository map
+
+| Area | Source |
+| --- | --- |
+| Product behavior and beta status | [PRODUCT_BRIEF.md](PRODUCT_BRIEF.md), [TODO.md](TODO.md) |
+| Run commands and deployment setup | [README.md](README.md), [scripts/dev](scripts/dev), [compose.yaml](compose.yaml) |
+| Backend | [backend](backend), Java 25, Spring Boot 4, Spring Security, JDBC, MapStruct, Flyway, PostgreSQL |
+| iOS-first mobile app | [apps/mobile](apps/mobile), Expo, Expo Router, React Native, pnpm |
+| Shared API contract | [backend/openapi/openapi.yaml](backend/openapi/openapi.yaml), Java server interfaces and DTOs, generated TypeScript Fetch client in [packages/api-client](packages/api-client) |
+
+Keep the implementation small. Prefer Spring Boot auto-configuration, Security's JWT resource server, JDBC transactions and constraints, and Expo's native configuration and navigation. Reuse existing services and conventions. Use MapStruct where an existing mapping fits. Add infrastructure such as Redis only when a demonstrated requirement warrants it. Preserve the user's existing changes and update TODO.md when the user requests progress tracking.
+
+For API changes, update OpenAPI first, regenerate the Java interfaces and DTOs and the TypeScript client through the build, and verify the behavior through the normal API and mobile entry points. Put handwritten adaptations beside callers and keep generated files out of patches. Add forward Flyway migrations for schema changes and preserve migrations already applied in shared environments. Use disposable PostgreSQL for tests that modify data.
+
+## Environments
+
+Run development and its verification on this Mac. Use the local Spring Boot server, Podman PostgreSQL and S3Mock, the Xcode iPhone Simulator, and the Android Emulator. Point app and service endpoints at local processes and containers. Use synthetic accounts and an on-machine mail sink or deterministic fixtures for email flows. Use local fixtures for external integrations such as moderation and push, and keep external delivery disabled in development. A feature's development checks must run without cloud credentials, a remote database, a hosted staging server, an EAS cloud build, or a physical phone.
+
+Run Kratos and Mailpit on this Mac for end-to-end authentication checks. Supabase dependencies and projects are outside this architecture, including self-hosted Supabase. Use synthetic identities. Demo mode is for UI smoke checks. Protected API and session checks require signed local tokens through the normal app and server entry points.
+
+Hetzner is reserved for explicitly requested deployment. Run pre-deployment validation on this Mac. Handle any distribution signing, public-domain, and device-only checks that require release infrastructure as release activities.
+
+| Profile | Spring Boot | Expo |
+| --- | --- | --- |
+| `local` | Default for development. Use local PostgreSQL, S3Mock for media, and disabled external push delivery. | Build for the iPhone Simulator or Android Emulator. Uses the `.local` app ID, `howuliking-local` scheme, and local HTTP. |
+| `dev` | Existing deployment profile. Verify its configuration on this Mac with synthetic values. | Resolve the current `preview` configuration locally. Uses the `.dev` bundle ID and `howuliking-dev` scheme. |
+| `prod` | Hetzner deployment profile. Verify configuration on this Mac with synthetic values. | Store configuration with the unsuffixed bundle ID and `howuliking` scheme. Resolve it locally with synthetic values. |
+
+Use `SPRING_PROFILES_ACTIVE` for the backend and `APP_PROFILE` for Expo. Keep deployment settings isolated from local dotenv files. Verify profile-sensitive changes in both stacks using synthetic values for deployment profiles. Align each environment's JWT issuer, JWKS, database, storage, iOS app identity, and associated domain. Treat every `EXPO_PUBLIC_*` value as readable from the app and keep server credentials server-side.
+
+## Security and correctness
+
+- Enforce authorization server-side. A link can open a neutral landing page. Check the signed-in account and its recipient, ownership or moderation rights before returning private round details, photos, ballots or activity. Respect block, decline, suspension, deletion and unpublishing when changing any affected access path.
+- Keep the JWT issuer, signature, audience and expiry enforced. Keep fresh authentication for account deletion and MFA for allowlisted moderators. Use SecureStore for mobile sessions. Treat authentication and authorization as separate checks and include an appropriate denial case when changing either.
+- Preserve the distinction between zero and unanswered. Check recipient deduplication, question order, retries, concurrent requests and aggregate consistency when changing publication or voting.
+- Keep PostgreSQL-backed Activity functional when Firebase push is off. Recheck notification eligibility and preference before sending. Keep private content out of push text and preserve the API as the source of truth.
+- Use structured logs and request IDs for failures. Keep request bodies, invite tokens, credentials, FCM tokens, email addresses, photos and scores out of logs and agent handoffs. Use bounded, redacted output to investigate failures. Limit launcher environments to the values that the process needs.
+
+## Verification
+
+```sh
+pnpm install --frozen-lockfile
+./scripts/dev up
+./scripts/dev auth:up
+./scripts/dev api:generate
+./scripts/dev backend local
+./scripts/dev ios local
+./scripts/dev android local
+./scripts/dev check
+```
+
+Run the backend and mobile commands in separate terminals when exercising the app. Run `check` for contract and cross-stack changes. It regenerates the client, verifies the backend with disposable PostgreSQL and S3Mock containers, and type-checks the app. Use the Podman socket setup in the README when required. For a running backend, use the README's error-only console filter and the rotating local log when additional evidence is needed.
+
+| Change | Evidence to collect |
+| --- | --- |
+| API or database | Targeted PostgreSQL integration check, then `./scripts/dev check` for shared contracts. For a migration, cover fresh setup and upgrade from a disposable prior schema when relevant. |
+| Expo UI or navigation | Type-check, then exercise the changed path in the relevant iPhone Simulator and Android Emulator builds. Check light and dark appearance and verify native gestures or permission prompts when they are part of the change. |
+| Profiles, auth or release | Resolve all three Expo configs locally with fixture values and verify the corresponding Spring profile behavior on this Mac. Exercise sign-in, refresh, Keychain recovery, relaunch, sign-out, account switching, and protected routes on the iPhone Simulator when affected. Use the local issuer or a loopback fixture to exercise real signed JWT validation. MockMvc's `jwt()` proves application behavior with a supplied principal. Verify link routing with simulator deep links and notification handling with simulator payloads when affected. |
+
+Use the smallest local check that establishes the outcome. Record the command, outcome, and the capabilities exercised by fixtures or the simulator. Record any remaining release-only verification separately from development completion. Keep test runs out of other agents' working processes and clean up task-owned temporary files and services unless the user asked to leave them running.
+
+## Agent roles and dispatch
+
+Keep the selected root model and reasoning effort. When the user has made no selection, follow their Luna / High default. Run work in the root agent by default. Delegate only on explicit user request, using the fewest agents needed. Keep the root responsible for the shared API contract, integration, and final verification. Dispatch leaves only and give each a disjoint slice. Run dependent work in order.
+
+| Host role | Pinned reasoning | Ownership |
+| --- | --- | --- |
+| `explorer`, `code_mapper`, `pr_explorer` | Luna / High | Read-only architecture, flow or change review. Cite the relevant files, symbols and checks. |
+| `worker` | Luna / Extra High | One bounded implementation with explicit file ownership and the smallest relevant check. |
+| `operations_watcher` | Luna / Low | Use one watcher when the user explicitly delegates operations for the root task. Fork without parent history. Supply only the absolute working directory, command or run ID, success condition, timeout and permitted retries. Read its terminal JSON result. Leave polling and verification of that run with the watcher. Use the same compact contract for follow-ups within that task. |
+| `terra_recovery_readonly`, `terra_recovery_worker` | Terra / High | One matching read-only or implementation recovery for a moderate, bounded Luna reasoning failure after separate user approval. |
+
+Keep short checks expected to finish within 60 seconds in the root. Read the actual role pins and available model IDs in the session. Managed roles may use identifiers that differ from the public model picker. Respect the role configuration and preserve the parent's selection for full-history forks. Avoid modes that can spawn agents automatically unless the user has authorized delegation for the task. [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents), [Codex models](https://learn.chatgpt.com/docs/models)
+
+### Prompt and handoff
+
+Put stable role rules first and task details second. Reference files, symbols and commands. Omit full transcripts, historical plans, raw logs and secrets. Include the objective, owned paths, read-only dependencies, invariants, acceptance check and stop condition. When changing a shared boundary, settle the contract before handing work to two sides. Preserve the decision, scope, open question and evidence before handoff.
+
+Example prompt for a delegated worker.
+
+> Own only the Spring round authorization change under `backend/src/main/java/app/howuliking/rounds/` and its focused test. Read the OpenAPI contract and media authorization path as needed. Preserve host access, return the existing denial response for unauthorized recipients and keep the API shape intact. Run the relevant PostgreSQL integration test through `./scripts/dev backend:verify`. Return the changed files, test result and any exact remaining gap. Stop after that result or report the blocking dependency.
+
+Discovery, review and implementation return one status with concise evidence. Use `complete` for a verified result, `needs_terra` for a moderate bounded Luna reasoning or completeness gap and `blocked` for a missing permission, input, tool or environment. A recovery role may return `needs_sol` if its bounded gap remains. Close agents at terminal results. Cancel obsolete work and interrupt a non-watcher after 30 minutes without a state change. Start fresh agents for new root tasks. [Prompting Codex](https://learn.chatgpt.com/docs/prompting), [Prompting GPT-6.2 in Codex](https://learn.chatgpt.com/guides/prompting-gpt-6-2-astra)
+
+### Model promotion
+
+OpenAI recommends GPT-6.2 Sol for most Codex work, GPT-6.2 Astra for demanding work, GPT-6 Luna for focused repeatable work and GPT-6.1 Terra for visual reasoning. The repository keeps the user's defaults above. Use the following as recommendations for an explicit model decision and verify availability in the selected client. [OpenAI model selection](https://developers.openai.com/api/docs/guides/model-selection), [Codex models](https://learn.chatgpt.com/docs/models)
+
+| Situation | Candidate when explicitly selected |
+| --- | --- |
+| Small, known change, code map or local verification | Use the existing Luna role and its pinned effort. |
+| Feature or diagnosis across the API contract, Spring and Expo | GPT-6.2 Sol / Medium as a starting point. Consider High when tracing a defect across boundaries or reconciling uncertain evidence. |
+| Complex privacy, concurrency, migration or cross-stack decisions with interacting failure cases | GPT-6.2 Astra / High. Consider Extra High when several plausible causes must be tested and the client supports it. |
+| Simulator visual review or screenshot interpretation | GPT-6.1 Terra when available. The managed Terra recovery rules still govern recovery roles. |
+
+For a one-off promotion, present the specific gap, evidence, proposed model and effort, and the check that would resolve it. `needs_terra` permits a recommendation only. If the user approves, run the matching recovery once. If it returns `needs_sol`, bring the remaining gap back to the user for a new decision. Missing access, failed infrastructure and unavailable tools are blockers to resolve at their source.
+
+For a lasting change to a project default, compare the current and candidate model on the same representative tasks with the same starting code, constraints, tools and acceptance checks. Include a focused change, a cross-stack integration and a security-sensitive review. Compare correctness, missed findings, pass rate, review rework, time and usage. Propose the lightest model and effort that reliably meets the acceptance bar. Get the user's approval before changing defaults or role pins, then record the reason, scope and rollback choice in the relevant configuration change. [OpenAI model selection](https://developers.openai.com/api/docs/guides/model-selection)
+
+This root file supplies repository-wide instructions. Codex discovers project instructions from the root toward the working directory. Add narrower guidance only for a genuine directory-specific workflow. Use actual Codex configuration to define or pin custom roles when a configuration change is requested. [AGENTS.md discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [Custom agent configuration](https://learn.chatgpt.com/docs/agent-configuration/subagents)

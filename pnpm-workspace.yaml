@@ -1,0 +1,10 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  '@firebase/util': false
+  protobufjs: false
+nodeLinker: hoisted
+overrides:
+  '@expo/fingerprint>minimatch': 11.0.9
+  '@firebase/firestore>@grpc/grpc-js': 1.14.7

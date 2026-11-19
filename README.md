@@ -1,0 +1,142 @@
+# how u liking?
+
+A private game for friends on iPhone and Android. Share a photo from a moment you hosted, ask friends to rate it from 0 to 5, and watch scores update as they vote.
+
+## Run locally
+
+Use Java 25, Node.js 22.13 or newer, pnpm 12, and Podman with a Compose provider. Use Xcode and the iPhone Simulator for iOS. For Android, install Android Studio, an Android phone emulator, Android SDK platform tools with `adb` on your PATH, and the SDK requested by Gradle. Start your Podman machine on macOS before bringing up the local services.
+
+1. Copy [`.env.example`](.env.example) to `.env` and [`apps/mobile/.env.example`](apps/mobile/.env.example) to `apps/mobile/.env` if the files do not exist. The defaults run on this Mac. Replace any existing remote auth overrides with the local settings in the examples.
+2. Install dependencies, start PostgreSQL, S3Mock, and the local auth services, and generate the API client.
+
+   ```sh
+   pnpm install --frozen-lockfile
+   ./scripts/dev up
+   ./scripts/dev auth:up
+   ./scripts/dev api:generate
+   ```
+
+3. Run the backend in one terminal and build the local app in another.
+
+   ```sh
+   ./scripts/dev backend local
+   ```
+
+   ```sh
+   ./scripts/dev ios local
+   ```
+
+   For Android, boot a phone emulator before running the command below. It forwards the local API and auth ports to the emulator.
+
+   ```sh
+   ./scripts/dev android local
+   ```
+
+Create a test account or sign in using a synthetic email address. Read the code in the [local Mailpit inbox](http://127.0.0.1:18025). Kratos listens on port 4433 for the app and on port 4434 for Spring account cleanup. Both ports bind to loopback. `./scripts/dev auth:down` stops Kratos and Mailpit and keeps the local identity volume. Generated signing keys live in the ignored `.data/auth` directory.
+
+The local iOS profile generates a simulator-only Keychain entitlement. If you have a generated iOS project from an earlier checkout, refresh it with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --platform ios` before rebuilding the simulator app.
+
+Local builds leave push delivery off. Notification preferences and the Activity feed still work. Local backend logs rotate under `backend/.data/logs/backend.log`. To surface errors only in the terminal while keeping the full application log:
+
+```sh
+set -o pipefail
+./scripts/dev backend local 2>&1 | awk '/(^\[ERROR\]|[[:space:]]ERROR[[:space:]])/ { print; fflush() }'
+```
+
+API failures include an `X-Request-ID` header. Controller failures and Spring Security denials include the same ID in the Problem Details body. Hosted application logs use Spring Boot’s structured JSON format.
+
+The local backend stores photos in the `howuliking-local` bucket at `http://127.0.0.1:9090` using dummy credentials. S3Mock keeps objects in a named Podman volume across `./scripts/dev down` and `./scripts/dev up`. The backend serves photos through the authenticated media endpoint.
+
+For a checkout with legacy local photos, stop Spring before switching storage. Copy each legacy UUID-named JPEG into the bucket using the same filename as its object key and `image/jpeg` as its content type. Download and compare the copies before starting Spring. Retain the source files.
+
+### Review the local app
+
+Both review builds use the local services above. Android needs `adb reverse` for ports 8080 and 4433, which `./scripts/dev android local` sets up. Use [Mailpit](http://127.0.0.1:18025) for the latest sign-in code for each test account.
+
+```sh
+node scripts/test-local-auth.mjs --seed-review
+```
+
+The command prints local host, voter, and outsider addresses plus links to a round with a saved ballot and a round still open for voting. It leaves the synthetic accounts and rounds available for sign-in and never prints login codes.
+
+1. Sign in as the seeded host or voter using a fresh Mailpit code. Close and reopen each app to check session restore. Open **Karaoke comeback** to see a saved ballot and open **Last song of the night** in the voter's Activity feed to try voting.
+2. As host, take or choose a photo, save and select a template, and send a new round to the voter. Open its link as the outsider and check that it shows an unavailable screen. The seed command sets up the friendship. To test friend requests, register two new synthetic accounts.
+3. As voter, open the round from Activity, submit scores including a zero, and reopen the saved ballot. Check the host's results. Use **More** to report the round and **Friends → Options** to report or block the other account. Check that blocking revokes access to the shared round.
+4. Use a disposable account to read the terms during setup, try the public [deletion page](http://127.0.0.1:8080/delete-account), and check **Profile → Settings and privacy → Delete account** with a fresh Mailpit code.
+
+Flyway creates the `howuliking` schema on startup and connects directly to PostgreSQL at `127.0.0.1:5437`. The app uses PgDog at `127.0.0.1:6432`. Both point to the same local PostgreSQL instance. If you change local credentials to include URL-reserved characters, set `RATING_PGDOG_UPSTREAM_URL` with those characters percent-encoded. Use `./scripts/dev status` and `./scripts/dev logs` to inspect the stack. `./scripts/dev down` stops the services and keeps the data volume. Once the development app is installed, `./scripts/dev mobile local` starts Metro.
+
+## Environment profiles
+
+| Profile | Backend | Expo |
+| --- | --- | --- |
+| `local` | Default. Podman PostgreSQL, Kratos, Mailpit, and S3Mock. | Local development client with app ID `com.howuliking.app.local`. Uses `apps/mobile/.env` and defaults to `http://localhost:8080`. |
+| `dev` | Deployment-only PostgreSQL, Kratos, private S3-compatible object storage, AWS Rekognition, and Firebase Cloud Messaging. | Internal build with app ID `com.howuliking.app.dev`. EAS reads the `preview` environment. |
+| `prod` | Same integrations as dev, with separate production resources and credentials. | Store build with bundle ID `com.howuliking.app`. EAS reads the `production` environment. |
+
+For a hosted backend, set `SPRING_PROFILES_ACTIVE=dev` or `SPRING_PROFILES_ACTIVE=prod` on the same container image. Use local fixtures when verifying these profiles on your Mac. These profiles require `RATING_JDBC_URL`, `RATING_DB_USER`, `RATING_DB_PASSWORD`, `RATING_JWT_ISSUER`, `RATING_PUBLIC_URL`, `RATING_JWT_JWKS`, `RATING_AUTH_ADMIN_URL`, and `RATING_AUTH_ADMIN_TOKEN` for that environment. Configure AWS credentials for Rekognition through the deployment environment.
+
+### Database connections
+
+Java 25 virtual threads handle blocking servlet requests. Spring Boot manages Hikari as a small application pool with up to eight connections (`RATING_DB_POOL_SIZE`), zero minimum idle, and a three-second checkout timeout. This bounds concurrent database work and reuses JDBC connections. PgDog sits between the application and PostgreSQL and pools PostgreSQL server connections, with up to eight per database/user pair in the local config. Keep the combined connection budget below the provider limit with capacity left for Flyway and operations. Readiness checks include a database connection.
+
+Hosted beta can start with `RATING_JDBC_URL` pointing directly at the primary. To use PgDog, adapt [the hosted example](config/pgdog/hosted.example.toml), supply `users.toml` through secret storage, and point `RATING_JDBC_URL` to the private PgDog listener. Enable verified TLS on both connections and set `RATING_MIGRATION_JDBC_URL` to the direct primary JDBC URL. The example supports adding a managed replica. PgDog prefers primary reads so authorization, media access, and live results see the latest commit. Opt in with `/* pgdog_role: replica */` only for a query whose caller can tolerate lag, such as an offline report. Before enabling that route, verify replay lag, recovery and failure behavior in hosted `dev`. [PgDog routing](https://docs.pgdog.dev/features/load-balancer/manual-routing/)
+
+### Hosted photo storage
+
+Use separate private object storage buckets and server-side credentials for `dev` and `prod`. Set `RATING_STORAGE_ENDPOINT` to the regional HTTPS origin, `RATING_STORAGE_REGION` to the bucket region, and provide `RATING_STORAGE_BUCKET`, `RATING_STORAGE_ACCESS_KEY`, and `RATING_STORAGE_SECRET_KEY`. For Hetzner Falkenstein, the endpoint is `https://fsn1.your-objectstorage.com` and the region is `fsn1`. Hosted requests use the bucket name in the hostname. Set `RATING_MODERATION_REGION` independently for AWS Rekognition. It defaults to `eu-central-1`. [Hetzner S3 configuration](https://docs.hetzner.com/storage/object-storage/getting-started/using-s3-api-tools/)
+
+Hosted backend URLs for the public site, Kratos admin proxy, storage, JWT issuer, and JWKS must use HTTPS. The backend container requires exactly one hosted profile. Photo uploads share a PostgreSQL-backed limit of 10 attempts per account per minute. Clients that hit the limit receive HTTP 429 with a `Retry-After` header.
+
+In EAS, set HTTPS URLs for `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_AUTH_URL` separately for `preview` and `production`. Run `eas build --platform ios --profile dev` or `eas build --platform ios --profile prod` from `apps/mobile`. Store only public client settings in Expo.
+
+Use the `local` profile for day-to-day Xcode and Metro work. Release-profile commands skip local Expo dotenv files. Regenerate the iOS project after an Expo SDK upgrade or before switching profiles with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --clean --platform ios`. Substitute the target profile and set `EXPO_NO_DOTENV=1` for dev or prod. This replaces the generated iOS directory.
+
+## Verify
+
+```sh
+./scripts/dev check
+```
+
+This regenerates the API client, runs Spring integration tests against disposable PostgreSQL and S3Mock containers, and type-checks the Expo app. On macOS, Testcontainers uses the Podman machine's Docker-compatible socket. If the machine did not set up `/var/run/docker.sock`, export its socket path before running checks.
+
+```sh
+export DOCKER_HOST="unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')"
+export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+```
+
+Edit [`backend/openapi/openapi.yaml`](backend/openapi/openapi.yaml) to change mobile endpoints. Maven generates Java interfaces and DTOs during the backend build. `./scripts/dev api:generate` also generates the TypeScript Fetch client consumed by `apps/mobile`. Flyway migrations live under `backend/src/main/resources/db/migration`.
+
+With local Kratos, Mailpit, and Spring running on the default ports, run `node scripts/test-local-auth.mjs` to exercise real email codes, verified address changes, signed-token validation, session revocation, and deletion using synthetic accounts.
+
+## Configure store builds
+
+- Set `RATING_INSTALL_URL` to an HTTPS page with links to both stores and set a monitored `RATING_SUPPORT_EMAIL` for each hosted profile. Use the same HTTPS origin for `RATING_PUBLIC_URL` and `EXPO_PUBLIC_API_URL`. The public support, privacy, terms, and account deletion pages live at `/support`, `/privacy`, `/terms`, and `/delete-account`.
+- Set `RATING_IOS_APP_ID` to the Apple Team ID followed by the matching iOS bundle ID. Set `RATING_ANDROID_PACKAGE_ID` to the matching Android application ID and `RATING_ANDROID_CERT_SHA256` to the colon-delimited SHA-256 fingerprint of the app signing certificate. If Play App Signing is in use, take the fingerprint from the app signing certificate in Play Console. Serve `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` directly over HTTPS. Both app profiles derive their associated host from `EXPO_PUBLIC_API_URL`. [Android App Links setup](https://developer.android.com/training/app-links/configure-assetlinks)
+- Give the backend AWS credentials with permission for Rekognition image moderation.
+- Register the iOS bundle ID and Android application ID for each environment in Firebase. Upload the matching APNs key and supply `GoogleService-Info.plist` and `google-services.json` as the EAS file variables `GOOGLE_SERVICES_IOS` and `GOOGLE_SERVICES_ANDROID`. On the backend set `RATING_FIREBASE_PROJECT_ID` and provide Google Application Default Credentials with permission to send FCM messages. For a hosted build without push, omit both service files and set `RATING_PUSH_ENABLED=false` on the backend. [Firebase iOS setup](https://firebase.google.com/docs/cloud-messaging/ios/get-started) · [Firebase Android setup](https://firebase.google.com/docs/cloud-messaging/android/get-started) · [Firebase Admin credentials](https://firebase.google.com/docs/admin/setup)
+- Verify live email and push, account deletion, camera access, and signed Universal Links and App Links before sending builds to reviewers. See [store copy, disclosure and review notes](apps/mobile/store/README.md).
+
+### Support and moderation
+
+Monitor the configured inbox and the in-app report queue. Investigate reports about appearance scoring, bullying, unauthorized photos, or other prohibited content. An allowlisted moderator using a Kratos `aal2` session reads `GET /v1/moderation/reports` and resolves a report with `PATCH /v1/moderation/reports/{id}`. Use `{"action":"DISMISS"}` when a report does not establish a violation or `{"action":"REMOVE"}` to apply the relevant removal or suspension. Keep private content and credentials out of email and logs.
+
+For an emailed deletion request, confirm control of the address on the account. When the user can access the app, guide them to the fresh-code deletion flow. Otherwise, locate the verified identity's UUID in the private identity console. An allowlisted moderator with MFA can call `DELETE /v1/moderation/accounts/{id}` for that UUID. The backend records the operator, revokes access and queues the same photo and identity cleanup used by in-app deletion. Confirm completion once the job has a `completed_at` timestamp in `account_deletions`. Keep encrypted backups for 30 days and moderation reports for 90 days after submission.
+
+Foreground polling refreshes scores using conditional HTTP requests. Firebase delivers event notifications, such as an invitation or the first ballot. PostgreSQL stores the round summary and notification queue.
+
+## Backup retention
+
+On Hetzner, store encrypted backups in a dedicated directory. Back up PostgreSQL, the identity store, and photo storage. Keep any credentials needed to decrypt or restore them in separate secret storage. Name each completed encrypted archive `howuliking-PROFILE-YYYY-MM-DDTHH-mm-ssZ.tar.age` with the `dev` or `prod` profile and its UTC creation time. Verify the backup and a restore before scheduling `node scripts/prune-backups.mjs BACKUP_DIRECTORY` daily. Use `--dry-run` to review the 30-day cutoff. Apply the same retention to offsite copies and monitor backup and prune failures.
+
+## Auth policy and incident runbook
+
+Local Kratos uses RS256, 15-minute JWTs, 30-day provider sessions, and 10-minute email codes. Spring requires a code used in the last five minutes for account deletion. An issued JWT can remain usable through its expiry and Spring Security's 60-second clock tolerance after routine session revocation. Deleted and suspended accounts are denied by the API even when the JWT remains valid. [Spring JWT timestamp validation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html#oauth2resourceserver-jwt-validation)
+
+For Hetzner, provision separate identity stores, signing keys, SMTP settings, and public auth origins for each deployed profile. Use the pinned local Kratos configuration as the starting point. Use production credentials and a persistent identity store, and run outside development mode. Set the Kratos public base URL and Spring `RATING_JWT_ISSUER` to the same exact HTTPS issuer, including the trailing slash. Serve only public JWK material from `RATING_JWT_JWKS` and configure `RATING_JWT_SIGNING_ALGORITHMS` to match. Give Kratos alone access to the private signing keys. Keep the admin listener private behind an HTTPS proxy that validates the backend bearer credential and restricts access to the backend network. The local admin listener relies on loopback. Keep deployed app links, email delivery, and issuer/JWKS verification in the release gate.
+
+- **Affected session or account.** Use Kratos session logout for one current session or revoke sessions through the private Kratos admin API. Verify that revoked sessions cannot mint JWTs. For urgent account-wide API denial, an allowlisted moderator with MFA can resolve an account report with `REMOVE`. Confirm denial with an otherwise valid JWT.
+- **Routine signing-key rollover.** Publish the standby public key, then activate its private key in Kratos. Check that Spring accepts a token signed by each key. After the final old token's lifetime plus clock tolerance has elapsed, remove the old public key and verify the key set served to every instance.
+- **Compromised signing key.** Restrict authenticated traffic at ingress, block direct access, activate a safe key, and remove the compromised public key from the trusted JWKS. Confirm JWKS cache invalidation and restart all API instances. Reopen traffic after every instance returns `401` for a still-valid probe signed by the old key and accepts a replacement token.
+
+Record the environment, build ID, public key IDs, timestamps, request IDs, and pass/fail results in the [release checklist](TODO.md). Keep the probes in memory and omit credentials, JWT claims, account identifiers, and raw SDK responses from the evidence. Check ingress, Spring, device, and crash logs for that same redaction during the rehearsal.

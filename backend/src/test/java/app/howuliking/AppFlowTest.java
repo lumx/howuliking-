@@ -1,0 +1,536 @@
+package app.howuliking;
+
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.time.Instant;
+import java.time.Year;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import javax.imageio.ImageIO;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.WebApplicationContext;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.ObjectMapper;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {
+        "rating.ios-app-id=TEST123456.com.howuliking.app.local",
+        "rating.android-package-id=com.howuliking.app.dev",
+        "rating.android-cert-sha256=ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab",
+        "rating.install-url=https://install.example.test",
+        "logging.file.name="
+})
+@ActiveProfiles("local")
+@Testcontainers
+class AppFlowTest {
+    private static final String PHOTO_BUCKET = "fixture-photos";
+
+    @Container
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+
+    @Container
+    static final GenericContainer<?> objectStorage = new GenericContainer<>("adobe/s3mock:5.2.3")
+            .withEnv("COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS", PHOTO_BUCKET)
+            .withExposedPorts(9090)
+            .waitingFor(Wait.forHttp("/" + PHOTO_BUCKET));
+
+    @DynamicPropertySource
+    static void connect(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", postgres::getJdbcUrl);
+        properties.add("spring.datasource.username", postgres::getUsername);
+        properties.add("spring.datasource.password", postgres::getPassword);
+        properties.add("spring.flyway.url", postgres::getJdbcUrl);
+        properties.add("spring.flyway.user", postgres::getUsername);
+        properties.add("spring.flyway.password", postgres::getPassword);
+        properties.add("rating.storage-endpoint", () -> "http://" + objectStorage.getHost() + ":" + objectStorage.getMappedPort(9090));
+        properties.add("rating.storage-bucket", () -> PHOTO_BUCKET);
+    }
+
+    @Autowired WebApplicationContext context;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcClient jdbc;
+    @Autowired RequestDiagnostics diagnostics;
+    @Autowired AccountDeletionService deletions;
+    @MockitoSpyBean S3Client storage;
+
+    private MockMvc http;
+
+    @BeforeEach
+    void mvc() {
+        http = MockMvcBuilders.webAppContextSetup(context).addFilters(diagnostics).apply(springSecurity()).build();
+    }
+
+    @Test
+    void consentIsRequiredForContentAndLegalPagesAndLinkFilesArePublic() throws Exception {
+        UUID id = UUID.randomUUID();
+        var profile = patch("/v1/me").with(as(id)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"username":"termsfixture","displayName":"Terms Fixture"}
+                    """);
+        http.perform(profile).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
+        http.perform(multipart("/v1/media").file(new MockMultipartFile("file", new byte[]{0})).with(as(id)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
+        http.perform(post("/v1/templates").with(as(id)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"name":"Karaoke","questions":["Stage presence"]}
+                    """)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
+        http.perform(put("/v1/me/terms").with(as(id)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"version":2}
+                    """)).andExpect(status().isConflict());
+        acceptTerms(id);
+        acceptTerms(id);
+        http.perform(profile).andExpect(status().isOk()).andExpect(jsonPath("$.acceptedTermsVersion").value(1));
+        http.perform(post("/v1/templates").with(as(id)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"name":"Party","questions":["Rate my—face"]}
+                    """)).andExpect(status().is(422)).andExpect(jsonPath("$.code").value("TEXT_FLAGGED"));
+        http.perform(get("/terms")).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Version 1")));
+        http.perform(get("/delete-account")).andExpect(status().isOk())
+                .andExpect(content().string(containsString("mailto:support@howuliking.test?subject=")));
+        http.perform(get("/.well-known/assetlinks.json")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].target.package_name").value("com.howuliking.app.dev"))
+                .andExpect(jsonPath("$[0].target.sha256_cert_fingerprints[0]").value("AB:".repeat(31) + "AB"));
+    }
+
+    @Test
+    void photoUploadsAreRateLimitedPerAccountBeforeDecoding() throws Exception {
+        UUID account = profile("limiteduploads");
+        UUID other = profile("anotherupload");
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB), "png", bytes);
+        var photo = new MockMultipartFile("file", "photo.png", "image/png", bytes.toByteArray());
+        for (int attempt = 0; attempt < 10; attempt++) {
+            http.perform(multipart("/v1/media").file(photo).with(as(account))).andExpect(status().isCreated());
+        }
+        var invalid = new MockMultipartFile("file", "invalid.png", "image/png", new byte[]{0});
+        http.perform(multipart("/v1/media").file(invalid).with(as(account)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(result -> assertThat(Long.parseLong(result.getResponse().getHeader("Retry-After")))
+                        .isBetween(1L, 60L))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("MEDIA_UPLOAD_RATE_LIMIT"));
+        http.perform(multipart("/v1/media").file(photo).with(as(other))).andExpect(status().isCreated());
+    }
+
+    @Test
+    void aFailedAccountDeletionIsRetriedWithoutBlockingTheNextAccount() throws Exception {
+        UUID failing = profile("failedcleanup");
+        UUID next = profile("nextcleanup");
+        UUID asset = UUID.randomUUID();
+        String key = asset + ".jpg";
+        storage.putObject(request -> request.bucket(PHOTO_BUCKET).key(key), RequestBody.fromBytes(new byte[]{1, 2, 3}));
+        DeleteObjectRequest blocked = DeleteObjectRequest.builder().bucket(PHOTO_BUCKET).key(key).build();
+        doThrow(SdkClientException.create("Simulated storage interruption")).when(storage).deleteObject(blocked);
+        jdbc.sql("insert into media_assets(id, owner_id) values (:id, :owner)")
+                .param("id", asset).param("owner", failing).update();
+        enqueueDeletion(failing, "2000-01-01T00:00:00Z");
+        enqueueDeletion(next, "2000-01-02T00:00:00Z");
+
+        deletions.finishDeletion();
+        assertThat(deletionState(failing, "completed_at is null and next_attempt_at > now()")).isTrue();
+        deletions.finishDeletion();
+        assertThat(deletionState(next, "completed_at is not null")).isTrue();
+
+        assertThat(storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(key)).contentLength()).isEqualTo(3L);
+        reset(storage);
+        jdbc.sql("update account_deletions set next_attempt_at = created_at where account_id = :id")
+                .param("id", failing).update();
+        deletions.finishDeletion();
+        assertThat(deletionState(failing, "completed_at is not null")).isTrue();
+        assertThatThrownBy(() -> storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(key)))
+                .isInstanceOfSatisfying(S3Exception.class, failure -> assertThat(failure.statusCode()).isEqualTo(404));
+    }
+
+    private void enqueueDeletion(UUID id, String date) {
+        jdbc.sql("update accounts set deleted_at = now() where id = :id").param("id", id).update();
+        jdbc.sql("insert into account_deletions(account_id, created_at, next_attempt_at) values (:id, :due, :due)")
+                .param("id", id).param("due", Instant.parse(date).atOffset(ZoneOffset.UTC)).update();
+    }
+
+    private boolean deletionState(UUID id, String predicate) {
+        return jdbc.sql("select " + predicate + " from account_deletions where account_id = :id")
+                .param("id", id).query(Boolean.class).single();
+    }
+
+    @Test
+    void privateRoundDeduplicatesRecipientsAndVotesAndRemovesDeletedVoter() throws Exception {
+        UUID host = profile("hostsings");
+        UUID voter = profile("friendvotes");
+        UUID stranger = profile("otherfriend");
+        String request = field(http.perform(post("/v1/friend-requests").with(as(host))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("recipientId", voter))))
+                .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(post("/v1/friend-requests/{id}/decision", request).with(as(host))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"decision":"ACCEPT"}
+                        """)).andExpect(status().isForbidden());
+        http.perform(post("/v1/friend-requests/{id}/decision", request).with(as(voter))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"decision":"ACCEPT"}
+                        """)).andExpect(status().isOk());
+
+        String group = field(http.perform(post("/v1/groups").with(as(host))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("name", "Karaoke", "memberIds", List.of(voter)))))
+                .andExpect(status().isOk()).andReturn(), "id");
+
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB), "png", bytes);
+        var picture = new MockMultipartFile("file", "karaoke.png", "image/png", bytes.toByteArray());
+        String uploadKey = UUID.randomUUID().toString();
+        String photo = field(http.perform(multipart("/v1/media").file(picture)
+                        .header("Idempotency-Key", uploadKey).with(as(host)))
+                .andExpect(status().isCreated()).andReturn(), "id");
+        http.perform(multipart("/v1/media").file(picture).header("Idempotency-Key", uploadKey).with(as(host)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(photo));
+        http.perform(multipart("/v1/media").file(picture).header("Idempotency-Key", uploadKey).with(as(stranger)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(not(photo)));
+        var draft = json.writeValueAsString(Map.of("title", "Karaoke comeback", "assetId", photo,
+                "questions", List.of("Song choice", "Stage presence"),
+                "recipients", Map.of("friendIds", List.of(voter), "groupIds", List.of(group))));
+        var published = http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "karaoke-once")
+                .contentType(MediaType.APPLICATION_JSON).content(draft))
+                .andExpect(status().isOk()).andReturn();
+        String round = field(published, "id");
+        http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "karaoke-once")
+                .contentType(MediaType.APPLICATION_JSON).content(draft))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(round));
+
+        http.perform(get("/r/{id}", round)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().string(containsString("Install the app")))
+                .andExpect(content().string(containsString("https://install.example.test")))
+                .andExpect(content().string(not(containsString("Karaoke comeback"))));
+        http.perform(get("/.well-known/apple-app-site-association")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.applinks.details[0].components[1]['/']").value("/r/*"));
+        http.perform(get("/v1/rounds/{id}", round)).andExpect(status().isUnauthorized())
+                .andExpect(header().exists("WWW-Authenticate"))
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"))
+                .andExpect(jsonPath("$.requestId").isNotEmpty());
+        http.perform(get("/v1/rounds/{id}", round).with(as(stranger))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", photo).with(as(stranger))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", photo).with(as(voter))).andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_JPEG));
+        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].entityId").value(contains(round)))
+                .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].label").value(contains("Karaoke comeback")))
+                .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].pending").value(contains(true)));
+        http.perform(get("/v1/activity").with(as(stranger))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().is4xxClientError());
+        assertThat(jdbc.sql("select count(*) from push_deliveries").query(Long.class).single()).isZero();
+
+
+        var questions = json.readTree(published.getResponse().getContentAsString()).get("questions");
+        var ballot = json.writeValueAsString(Map.of("scores", List.of(
+                Map.of("questionId", questions.get(0).get("id").asString(), "score", 0),
+                Map.of("questionId", questions.get(1).get("id").asString(), "score", 5))));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter))
+                    .contentType(MediaType.APPLICATION_JSON).content(ballot)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.summary").exists()).andExpect(jsonPath("$.summary.invitedCount").value(1))
+                    .andExpect(jsonPath("$.summary.votedCount").value(1))
+                    .andExpect(jsonPath("$.summary.average").doesNotExist())
+                    .andExpect(jsonPath("$.summary.questions").isEmpty());
+        }
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.ownBallot.scores[0].score").value(0))
+                .andExpect(jsonPath("$.summary.votedCount").value(1))
+                .andExpect(jsonPath("$.summary.average").doesNotExist())
+                .andExpect(jsonPath("$.summary.questions").isEmpty())
+                .andExpect(jsonPath("$.ballots[0]").doesNotExist());
+        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].pending").value(contains(false)));
+        var result = http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.average").value(2.5))
+                .andExpect(jsonPath("$.summary.questions.length()").value(2))
+                .andExpect(jsonPath("$.ballots[0].voter.id").value(voter.toString())).andReturn();
+        String etag = result.getResponse().getHeader("ETag");
+        assertThat(etag).isNotBlank();
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(host)).header("If-None-Match", etag))
+                .andExpect(status().isNotModified());
+        http.perform(post("/v1/rounds/{id}/close", round).with(as(host))).andExpect(status().isNoContent());
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"))
+                .andExpect(jsonPath("$.summary.votedCount").value(1))
+                .andExpect(jsonPath("$.summary.average").doesNotExist())
+                .andExpect(jsonPath("$.summary.questions").isEmpty())
+                .andExpect(jsonPath("$.ownBallot.scores[1].score").value(5));
+        http.perform(put("/v1/rounds/{id}/hidden", round).with(as(host))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"hidden":true}
+                        """)).andExpect(status().isNoContent());
+        http.perform(get("/v1/me/rounds").with(as(host))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(get("/v1/me/rounds").param("includeHidden", "true").with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(round));
+        int year = Year.now(ZoneOffset.UTC).getValue();
+        http.perform(get("/v1/me/rounds").param("includeHidden", "true").param("year", Integer.toString(year))
+                .with(as(host))).andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(round));
+        http.perform(get("/v1/me/rounds").param("includeHidden", "true").param("year", Integer.toString(year - 1))
+                .with(as(host))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(put("/v1/blocks/{id}", voter).with(as(host))).andExpect(status().isNoContent());
+        http.perform(get("/v1/media/{id}", photo).with(as(voter))).andExpect(status().isNotFound());
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(0))
+                .andExpect(jsonPath("$.ballots").isEmpty());
+        http.perform(delete("/v1/blocks/{id}", voter).with(as(host))).andExpect(status().isNoContent());
+        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+        http.perform(get("/v1/rounds/{id}", round).with(as(voter))).andExpect(status().isNotFound());
+        http.perform(delete("/v1/me").with(as(voter))).andExpect(status().isForbidden());
+        http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(voter.toString()).claim("email_code_at",
+                List.of(Instant.now().toString())))))
+                .andExpect(status().isNoContent());
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(host)).header("If-None-Match", etag))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(0))
+                .andExpect(jsonPath("$.summary.average").doesNotExist());
+        http.perform(get("/v1/me").with(as(voter))).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
+                .andExpect(jsonPath("$.requestId").isNotEmpty());
+    }
+
+    @Test
+    void publicTemplateKeepsOrderedCopiesAfterUnpublishing() throws Exception {
+        UUID author = profile("templateauthor");
+        UUID friend = profile("templatecopy");
+        String template = field(http.perform(post("/v1/templates").with(as(author))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Karaoke & friends","questions":["Second song","First song"]}
+                        """)).andExpect(status().isOk()).andReturn(), "id");
+        String share = field(http.perform(post("/v1/templates/{id}/publish", template).with(as(author)))
+                .andExpect(status().isOk()).andReturn(), "shareId");
+        http.perform(get("/t/{shareId}", share)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Karaoke &amp; friends")))
+                .andExpect(content().string(containsString("howuliking-local:///t/" + share)));
+        http.perform(get("/v1/public/templates/{shareId}", share)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
+        var report = json.writeValueAsString(Map.of("targetType", "TEMPLATE", "targetId", share, "reason", "Report test"));
+        http.perform(post("/v1/reports").with(as(friend)).contentType(MediaType.APPLICATION_JSON).content(report))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.sql("select target_id from reports where reporter_id = :reporter")
+                .param("reporter", friend).query(UUID.class).single()).isEqualTo(UUID.fromString(template));
+        String copy = field(http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend)))
+                .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(delete("/v1/templates/{id}/publish", template).with(as(author))).andExpect(status().isOk());
+        http.perform(get("/v1/public/templates/{shareId}", share)).andExpect(status().isNotFound());
+        http.perform(post("/v1/reports").with(as(friend)).contentType(MediaType.APPLICATION_JSON).content(report))
+                .andExpect(status().isNotFound());
+
+        http.perform(get("/t/{shareId}", share)).andExpect(status().isNotFound());
+        http.perform(get("/v1/templates/{id}", copy).with(as(friend))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
+    }
+
+    @Test
+    void friendLinkIsSingleUseAndUnavailableAfterBlock() throws Exception {
+        UUID host = profile("linkcreator");
+        UUID friend = profile("linkfriend");
+        UUID other = profile("linkother");
+        var created = http.perform(post("/v1/friend-links").with(as(host)))
+                .andExpect(status().isOk()).andReturn();
+        String token = field(created, "url").split("/f/")[1];
+
+        http.perform(get("/f/{token}", token)).andExpect(status().isOk())
+                .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                .andExpect(content().string(containsString("Install the app")))
+                .andExpect(content().string(not(containsString("linkcreator"))));
+        http.perform(get("/v1/friend-links/{token}", token).with(as(friend)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.username").value("linkcreator"));
+        for (int retry = 0; retry < 2; retry++) {
+            http.perform(post("/v1/friend-links/{token}/accept", token).with(as(friend)))
+                    .andExpect(status().isOk());
+        }
+        http.perform(get("/v1/friend-links/{token}", token).with(as(other)))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.instance").value("/v1/friend-links"));
+        http.perform(put("/v1/blocks/{id}", friend).with(as(host))).andExpect(status().isNoContent());
+        http.perform(post("/v1/friend-links/{token}/accept", token).with(as(friend)))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void friendRequestsSupportCancelDeclineBlockRemoveReportAndUnblock() throws Exception {
+        UUID sender = profile("friendactionsender");
+        UUID recipient = profile("friendactionrecipient");
+        UUID cancelRecipient = profile("friendactioncancel");
+        UUID reportTarget = profile("friendactionreport");
+
+        String declined = field(http.perform(post("/v1/friend-requests").with(as(sender))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("recipientId", recipient))))
+                .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(post("/v1/friend-requests/{id}/decision", declined).with(as(recipient))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"DECLINE\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("DECLINED"));
+        http.perform(get("/v1/friends").with(as(sender))).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+
+        String blocked = field(http.perform(post("/v1/friend-requests").with(as(sender))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("recipientId", recipient))))
+                .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(post("/v1/friend-requests/{id}/decision", blocked).with(as(recipient))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"DECLINE_AND_BLOCK\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("DECLINED"));
+        http.perform(get("/v1/blocks").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(sender.toString()));
+        http.perform(get("/v1/people/lookup").param("username", "friendactionsender").with(as(recipient)))
+                .andExpect(status().isNotFound());
+        http.perform(post("/v1/friend-requests").with(as(sender)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("recipientId", recipient))))
+                .andExpect(status().isNotFound());
+        http.perform(delete("/v1/blocks/{id}", sender).with(as(recipient))).andExpect(status().isNoContent());
+
+        String cancelled = field(http.perform(post("/v1/friend-requests").with(as(sender))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("recipientId", cancelRecipient))))
+                .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(post("/v1/friend-requests/{id}/decision", cancelled).with(as(sender))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"CANCEL\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("CANCELLED"));
+        http.perform(get("/v1/friend-requests").with(as(cancelRecipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+
+        String accepted = field(http.perform(post("/v1/friend-requests").with(as(sender))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("recipientId", reportTarget))))
+                .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(post("/v1/friend-requests/{id}/decision", accepted).with(as(reportTarget))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"ACCEPT\"}"))
+                .andExpect(status().isOk());
+        http.perform(get("/v1/friends").with(as(sender))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(reportTarget.toString()));
+        http.perform(delete("/v1/friends/{id}", reportTarget).with(as(sender)))
+                .andExpect(status().isNoContent());
+        http.perform(get("/v1/friends").with(as(sender))).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+
+        http.perform(post("/v1/reports").with(as(sender)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("targetType", "ACCOUNT", "targetId", reportTarget,
+                        "reason", "synthetic local report"))))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.sql("select count(*) from reports where reporter_id = :reporter and target_id = :target")
+                .param("reporter", sender).param("target", reportTarget).query(Long.class).single()).isEqualTo(1L);
+    }
+
+    @Test
+    void localPushIsNoopWhilePreferencesAndActivityWork() throws Exception {
+        UUID voter = profile("localnotifications");
+        UUID host = profile("notificationhost");
+        UUID device = UUID.randomUUID();
+        http.perform(put("/v1/devices/{id}", device).with(as(voter)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"fcmToken":"local-test-device"}
+                        """)).andExpect(status().isNoContent());
+        assertThat(jdbc.sql("select id from push_devices where id = :device")
+                .param("device", device).query(UUID.class).optional()).isEmpty();
+
+        var invalid = http.perform(put("/v1/devices/{id}", device).with(as(voter))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"fcmToken":"has whitespace"}
+                        """)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andReturn();
+        var requestId = invalid.getResponse().getHeader("X-Request-ID");
+        assertThat(requestId).isNotNull().isEqualTo(field(invalid, "requestId"));
+        assertThat(invalid.getResponse().getContentAsString()).doesNotContain("has whitespace");
+
+        http.perform(get("/v1/notification-preferences").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.friendActivity").value(true));
+        http.perform(put("/v1/notification-preferences").with(as(voter)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"friendActivity":false,"roundInvites":true,"roundUpdates":false}
+                        """)).andExpect(status().isOk());
+        http.perform(get("/v1/notification-preferences").with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.friendActivity").value(false)).andExpect(jsonPath("$.roundUpdates").value(false));
+        var request = json.writeValueAsString(Map.of("recipientId", voter));
+        http.perform(post("/v1/friend-requests").with(as(host)).contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isOk());
+        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.kind == 'FRIEND_REQUEST')].pending").value(contains(true)));
+        assertThat(jdbc.sql("select count(*) from push_deliveries").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void databaseOutageUsesCorrelatedProblemWithoutInternalDetail() throws Exception {
+        var failing = MockMvcBuilders.standaloneSetup(new FailingController())
+                .setControllerAdvice(new ApiErrors()).addFilters(diagnostics).build();
+        var result = failing.perform(get("/v1/test-unavailable")).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SERVER_ERROR")).andReturn();
+        assertThat(result.getResponse().getHeader("X-Request-ID"))
+                .isNotNull().isEqualTo(field(result, "requestId"));
+        assertThat(result.getResponse().getContentAsString()).doesNotContain("internal database detail");
+    }
+
+    @RestController
+    static class FailingController {
+        @GetMapping("/v1/test-unavailable")
+        void fail() {
+            throw new CannotGetJdbcConnectionException("internal database detail");
+        }
+    }
+
+    private UUID profile(String username) throws Exception {
+        UUID id = UUID.randomUUID();
+        acceptTerms(id);
+        http.perform(patch("/v1/me").with(as(id)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("displayName", username, "username", username))))
+                .andExpect(status().isOk());
+        return id;
+    }
+
+    private void acceptTerms(UUID id) throws Exception {
+        http.perform(put("/v1/me/terms").with(as(id)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"version":1}
+                    """)).andExpect(status().isNoContent());
+    }
+
+    private String field(MvcResult result, String key) throws Exception {
+        return json.readTree(result.getResponse().getContentAsString()).get(key).asString();
+    }
+
+    private static RequestPostProcessor as(UUID id) {
+        return jwt().jwt(token -> token.subject(id.toString()).claim("email", id + "@example.test"));
+    }
+}

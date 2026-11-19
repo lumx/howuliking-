@@ -1,0 +1,1703 @@
+openapi: "3.0.3"
+info:
+  title: "how u liking? API"
+  version: "1.0.0"
+  description: "Versioned mobile API for private friend rounds."
+security:
+  -
+    bearerAuth: []
+paths:
+  "/v1/me":
+    get:
+      tags:
+        - "Accounts"
+      operationId: "getMe"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Profile"
+        default:
+          "$ref": "#/components/responses/Problem"
+    patch:
+      tags:
+        - "Accounts"
+      operationId: "saveProfile"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ProfileInput"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Profile"
+        default:
+          "$ref": "#/components/responses/Problem"
+    delete:
+      tags:
+        - "Accounts"
+      operationId: "deleteAccount"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/me/terms":
+    put:
+      tags:
+        - "Accounts"
+      operationId: "acceptTerms"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/TermsAcceptance"
+      responses:
+        "204":
+          description: "Accepted the current terms"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/people/lookup":
+    get:
+      tags:
+        - "People"
+      operationId: "lookupPerson"
+      parameters:
+        -
+          name: "username"
+          in: "query"
+          required: true
+          schema:
+            type: "string"
+            pattern: "^[a-zA-Z0-9_]{3,24}$"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Person"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/friends":
+    get:
+      tags:
+        - "People"
+      operationId: "listFriends"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  "$ref": "#/components/schemas/Person"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/friends/{id}":
+    delete:
+      tags:
+        - "People"
+      operationId: "removeFriend"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/friend-requests":
+    get:
+      tags:
+        - "People"
+      operationId: "listFriendRequests"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  "$ref": "#/components/schemas/FriendRequest"
+        default:
+          "$ref": "#/components/responses/Problem"
+    post:
+      tags:
+        - "People"
+      operationId: "sendFriendRequest"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/FriendRequestInput"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/FriendRequest"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/friend-requests/{id}/decision":
+    post:
+      tags:
+        - "People"
+      operationId: "decideFriendRequest"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/FriendDecision"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/FriendRequest"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/blocks":
+    get:
+      tags:
+        - "People"
+      operationId: "listBlocks"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  "$ref": "#/components/schemas/Person"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/blocks/{id}":
+    put:
+      tags:
+        - "People"
+      operationId: "blockPerson"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+    delete:
+      tags:
+        - "People"
+      operationId: "unblockPerson"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/friend-links":
+    post:
+      tags:
+        - "People"
+      operationId: "createFriendLink"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/FriendLink"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/friend-links/{token}":
+    get:
+      tags:
+        - "People"
+      operationId: "getFriendLink"
+      parameters:
+        -
+          name: "token"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Person"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/friend-links/{token}/accept":
+    post:
+      tags:
+        - "People"
+      operationId: "acceptFriendLink"
+      parameters:
+        -
+          name: "token"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Person"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/groups":
+    get:
+      tags:
+        - "Groups"
+      operationId: "listGroups"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  "$ref": "#/components/schemas/Group"
+        default:
+          "$ref": "#/components/responses/Problem"
+    post:
+      tags:
+        - "Groups"
+      operationId: "createGroup"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/GroupInput"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Group"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/groups/{id}":
+    get:
+      tags:
+        - "Groups"
+      operationId: "getGroup"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Group"
+        default:
+          "$ref": "#/components/responses/Problem"
+    put:
+      tags:
+        - "Groups"
+      operationId: "saveGroup"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/GroupInput"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Group"
+        default:
+          "$ref": "#/components/responses/Problem"
+    delete:
+      tags:
+        - "Groups"
+      operationId: "deleteGroup"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/templates":
+    get:
+      tags:
+        - "Templates"
+      operationId: "listTemplates"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  "$ref": "#/components/schemas/Template"
+        default:
+          "$ref": "#/components/responses/Problem"
+    post:
+      tags:
+        - "Templates"
+      operationId: "createTemplate"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/TemplateInput"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Template"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/templates/{id}":
+    get:
+      tags:
+        - "Templates"
+      operationId: "getTemplate"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Template"
+        default:
+          "$ref": "#/components/responses/Problem"
+    put:
+      tags:
+        - "Templates"
+      operationId: "saveTemplate"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/TemplateInput"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Template"
+        default:
+          "$ref": "#/components/responses/Problem"
+    delete:
+      tags:
+        - "Templates"
+      operationId: "deleteTemplate"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/templates/{id}/publish":
+    post:
+      tags:
+        - "Templates"
+      operationId: "publishTemplate"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Template"
+        default:
+          "$ref": "#/components/responses/Problem"
+    delete:
+      tags:
+        - "Templates"
+      operationId: "unpublishTemplate"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Template"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/public/templates/{shareId}":
+    get:
+      tags:
+        - "Templates"
+      operationId: "getPublicTemplate"
+      security: []
+      parameters:
+        -
+          name: "shareId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/PublicTemplate"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/public/templates/{shareId}/copy":
+    post:
+      tags:
+        - "Templates"
+      operationId: "copyPublicTemplate"
+      parameters:
+        -
+          name: "shareId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Template"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/rounds":
+    post:
+      tags:
+        - "Rounds"
+      operationId: "publishRound"
+      parameters:
+        -
+          name: "Idempotency-Key"
+          in: "header"
+          required: true
+          schema:
+            type: "string"
+            maxLength: 100
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/PublishRoundRequest"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Round"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/rounds/{id}":
+    get:
+      tags:
+        - "Rounds"
+      operationId: "getRound"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Round"
+        default:
+          "$ref": "#/components/responses/Problem"
+    delete:
+      tags:
+        - "Rounds"
+      operationId: "deleteRound"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/me/rounds":
+    get:
+      tags:
+        - "Rounds"
+      operationId: "listRounds"
+      parameters:
+        -
+          name: "sort"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            enum:
+              - "DATE"
+              - "COMPLETION"
+              - "AVERAGE"
+        -
+          name: "includeHidden"
+          in: "query"
+          required: false
+          schema:
+            type: "boolean"
+        -
+          name: "month"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            pattern: "^\\d{4}-\\d{2}$"
+        -
+          name: "year"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            minimum: 1970
+            maximum: 9998
+        -
+          name: "timeZone"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        -
+          name: "cursor"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        -
+          name: "If-None-Match"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/RoundPage"
+          headers:
+            ETag:
+              schema:
+                type: "string"
+        "304":
+          description: "Not modified"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/rounds/{id}/invites":
+    post:
+      tags:
+        - "Rounds"
+      operationId: "sendRoundInvites"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        -
+          name: "Idempotency-Key"
+          in: "header"
+          required: true
+          schema:
+            type: "string"
+            maxLength: 100
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/RecipientSelection"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Round"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/rounds/{id}/close":
+    post:
+      tags:
+        - "Rounds"
+      operationId: "closeRound"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/rounds/{id}/decline":
+    post:
+      tags:
+        - "Rounds"
+      operationId: "declineRound"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/rounds/{id}/hidden":
+    put:
+      tags:
+        - "Rounds"
+      operationId: "setRoundHidden"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/HiddenInput"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/rounds/{id}/ballot":
+    put:
+      tags:
+        - "Voting"
+      operationId: "submitBallot"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/BallotInput"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/BallotReceipt"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/rounds/{id}/results":
+    get:
+      tags:
+        - "Voting"
+      operationId: "getRoundResults"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        -
+          name: "If-None-Match"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/RoundResults"
+          headers:
+            ETag:
+              schema:
+                type: "string"
+        "304":
+          description: "Not modified"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/media":
+    post:
+      tags:
+        - "Media"
+      operationId: "uploadMedia"
+      parameters:
+        -
+          name: "Idempotency-Key"
+          in: "header"
+          description: "Optional key for retries of the same photo upload by this account."
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "multipart/form-data":
+            schema:
+              type: "object"
+              properties:
+                file:
+                  type: "string"
+                  format: "binary"
+              required:
+                - "file"
+      responses:
+        "201":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MediaAsset"
+        "429":
+          description: "Photo upload limit reached"
+          headers:
+            "Retry-After":
+              description: "Seconds to wait before uploading another photo"
+              schema:
+                type: "integer"
+                minimum: 1
+          content:
+            "application/problem+json":
+              schema:
+                "$ref": "#/components/schemas/Problem"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/media/{id}":
+    get:
+      tags:
+        - "Media"
+      operationId: "getMedia"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "image/jpeg":
+              schema:
+                type: "string"
+                format: "binary"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/activity":
+    get:
+      tags:
+        - "Activity"
+      operationId: "listActivity"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  "$ref": "#/components/schemas/ActivityItem"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/notification-preferences":
+    get:
+      tags:
+        - "Activity"
+      operationId: "getNotificationPreferences"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/NotificationPreferences"
+        default:
+          "$ref": "#/components/responses/Problem"
+    put:
+      tags:
+        - "Activity"
+      operationId: "saveNotificationPreferences"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/NotificationPreferences"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/NotificationPreferences"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/devices/{id}":
+    put:
+      tags:
+        - "Activity"
+      operationId: "registerDevice"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/DeviceInput"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+    delete:
+      tags:
+        - "Activity"
+      operationId: "unregisterDevice"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/moderation/accounts/{id}":
+    delete:
+      tags:
+        - "Moderation"
+      operationId: "deleteVerifiedAccount"
+      description: "Allowlisted support operator with MFA processes an externally verified deletion request."
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "204":
+          description: "Account deletion accepted"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/reports":
+    post:
+      tags:
+        - "Moderation"
+      operationId: "submitReport"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ReportInput"
+      responses:
+        "204":
+          description: "Success"
+        default:
+          "$ref": "#/components/responses/Problem"
+components:
+  schemas:
+    Problem:
+      type: "object"
+      properties:
+        type:
+          type: "string"
+        title:
+          type: "string"
+        status:
+          type: "integer"
+        detail:
+          type: "string"
+        code:
+          type: "string"
+        requestId:
+          type: "string"
+          format: "uuid"
+      required:
+        - "status"
+        - "title"
+        - "code"
+    Person:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        displayName:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        username:
+          type: "string"
+          pattern: "^[a-zA-Z0-9_]{3,24}$"
+      required:
+        - "id"
+        - "displayName"
+        - "username"
+    Profile:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        displayName:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        username:
+          type: "string"
+          pattern: "^[a-zA-Z0-9_]{3,24}$"
+        avatarId:
+          type: "string"
+          format: "uuid"
+          nullable: true
+        acceptedTermsVersion:
+          type: "integer"
+          format: "int32"
+          minimum: 0
+      required:
+        - "id"
+        - "displayName"
+        - "username"
+    TermsAcceptance:
+      type: "object"
+      properties:
+        version:
+          type: "integer"
+          format: "int32"
+          minimum: 1
+      required:
+        - "version"
+    ProfileInput:
+      type: "object"
+      properties:
+        displayName:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        username:
+          type: "string"
+          pattern: "^[a-zA-Z0-9_]{3,24}$"
+        avatarId:
+          type: "string"
+          format: "uuid"
+          nullable: true
+      required:
+        - "displayName"
+        - "username"
+    FriendRequest:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        sender:
+          "$ref": "#/components/schemas/Person"
+        recipient:
+          "$ref": "#/components/schemas/Person"
+        state:
+          type: "string"
+          enum:
+            - "PENDING"
+            - "ACCEPTED"
+            - "DECLINED"
+            - "CANCELLED"
+        createdAt:
+          type: "string"
+          format: "date-time"
+      required:
+        - "id"
+        - "sender"
+        - "recipient"
+        - "state"
+        - "createdAt"
+    FriendRequestInput:
+      type: "object"
+      properties:
+        recipientId:
+          type: "string"
+          format: "uuid"
+      required:
+        - "recipientId"
+    FriendDecision:
+      type: "object"
+      properties:
+        decision:
+          type: "string"
+          enum:
+            - "ACCEPT"
+            - "DECLINE"
+            - "DECLINE_AND_BLOCK"
+            - "CANCEL"
+      required:
+        - "decision"
+    FriendLink:
+      type: "object"
+      properties:
+        url:
+          type: "string"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+      required:
+        - "url"
+        - "expiresAt"
+    Group:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        memberIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+      required:
+        - "id"
+        - "name"
+        - "memberIds"
+    GroupInput:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        memberIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+      required:
+        - "name"
+        - "memberIds"
+    Template:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        questions:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+            maxLength: 120
+          minItems: 1
+          maxItems: 10
+        shareId:
+          type: "string"
+          format: "uuid"
+          nullable: true
+        builtIn:
+          type: "boolean"
+      required:
+        - "id"
+        - "name"
+        - "questions"
+        - "builtIn"
+    TemplateInput:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        questions:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+            maxLength: 120
+          minItems: 1
+          maxItems: 10
+      required:
+        - "name"
+        - "questions"
+    PublicTemplate:
+      type: "object"
+      properties:
+        shareId:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        questions:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+            maxLength: 120
+          minItems: 1
+          maxItems: 10
+      required:
+        - "shareId"
+        - "name"
+        - "questions"
+    RecipientSelection:
+      type: "object"
+      properties:
+        friendIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+        groupIds:
+          type: "array"
+          items:
+            type: "string"
+            format: "uuid"
+      required:
+        - "friendIds"
+        - "groupIds"
+    PublishRoundRequest:
+      type: "object"
+      properties:
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        assetId:
+          type: "string"
+          format: "uuid"
+        questions:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+            maxLength: 120
+          minItems: 1
+          maxItems: 10
+        recipients:
+          "$ref": "#/components/schemas/RecipientSelection"
+      required:
+        - "title"
+        - "assetId"
+        - "questions"
+        - "recipients"
+    Question:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        label:
+          type: "string"
+          minLength: 1
+          maxLength: 120
+      required:
+        - "id"
+        - "label"
+    Round:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        host:
+          "$ref": "#/components/schemas/Person"
+        assetId:
+          type: "string"
+          format: "uuid"
+        questions:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Question"
+        status:
+          type: "string"
+          enum:
+            - "OPEN"
+            - "CLOSED"
+        role:
+          type: "string"
+          enum:
+            - "HOST"
+            - "VOTER"
+        voted:
+          type: "boolean"
+        declined:
+          type: "boolean"
+        hidden:
+          type: "boolean"
+        openedAt:
+          type: "string"
+          format: "date-time"
+        closesAt:
+          type: "string"
+          format: "date-time"
+        shareUrl:
+          type: "string"
+          nullable: true
+      required:
+        - "id"
+        - "title"
+        - "host"
+        - "assetId"
+        - "questions"
+        - "status"
+        - "role"
+        - "voted"
+        - "declined"
+        - "hidden"
+        - "openedAt"
+        - "closesAt"
+    RoundCard:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        assetId:
+          type: "string"
+          format: "uuid"
+        status:
+          type: "string"
+          enum:
+            - "OPEN"
+            - "CLOSED"
+        hidden:
+          type: "boolean"
+        openedAt:
+          type: "string"
+          format: "date-time"
+        closesAt:
+          type: "string"
+          format: "date-time"
+        invitedCount:
+          type: "integer"
+        votedCount:
+          type: "integer"
+        average:
+          type: "number"
+          format: "double"
+          nullable: true
+      required:
+        - "id"
+        - "title"
+        - "assetId"
+        - "status"
+        - "hidden"
+        - "openedAt"
+        - "closesAt"
+        - "invitedCount"
+        - "votedCount"
+        - "average"
+    RoundPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/RoundCard"
+        nextCursor:
+          type: "string"
+          nullable: true
+      required:
+        - "items"
+    HiddenInput:
+      type: "object"
+      properties:
+        hidden:
+          type: "boolean"
+      required:
+        - "hidden"
+    Score:
+      type: "object"
+      properties:
+        questionId:
+          type: "string"
+          format: "uuid"
+        score:
+          type: "integer"
+          minimum: 0
+          maximum: 5
+      required:
+        - "questionId"
+        - "score"
+    BallotInput:
+      type: "object"
+      properties:
+        scores:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Score"
+          minItems: 1
+          maxItems: 10
+      required:
+        - "scores"
+    Ballot:
+      type: "object"
+      properties:
+        voter:
+          "$ref": "#/components/schemas/Person"
+        scores:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Score"
+        submittedAt:
+          type: "string"
+          format: "date-time"
+      required:
+        - "voter"
+        - "scores"
+        - "submittedAt"
+    QuestionAverage:
+      type: "object"
+      properties:
+        questionId:
+          type: "string"
+          format: "uuid"
+        average:
+          type: "number"
+          format: "double"
+          nullable: true
+      required:
+        - "questionId"
+        - "average"
+    RoundSummary:
+      type: "object"
+      properties:
+        invitedCount:
+          type: "integer"
+        votedCount:
+          type: "integer"
+        average:
+          type: "number"
+          format: "double"
+          nullable: true
+        questions:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/QuestionAverage"
+      required:
+        - "invitedCount"
+        - "votedCount"
+        - "average"
+        - "questions"
+    BallotReceipt:
+      type: "object"
+      properties:
+        scores:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Score"
+        submittedAt:
+          type: "string"
+          format: "date-time"
+        summary:
+          "$ref": "#/components/schemas/RoundSummary"
+      required:
+        - "scores"
+        - "submittedAt"
+        - "summary"
+    RoundResults:
+      type: "object"
+      properties:
+        role:
+          type: "string"
+          enum:
+            - "HOST"
+            - "VOTER"
+        status:
+          type: "string"
+          enum:
+            - "OPEN"
+            - "CLOSED"
+        summary:
+          "$ref": "#/components/schemas/RoundSummary"
+        ownBallot:
+          "$ref": "#/components/schemas/BallotReceipt"
+        ballots:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Ballot"
+      required:
+        - "role"
+        - "status"
+        - "summary"
+    MediaAsset:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+      required:
+        - "id"
+    ActivityItem:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        kind:
+          type: "string"
+          enum:
+            - "FRIEND_REQUEST"
+            - "ROUND_INVITE"
+            - "FIRST_BALLOT"
+            - "ROUND_CLOSED"
+            - "FRIEND_ACCEPTED"
+        entityId:
+          type: "string"
+          format: "uuid"
+        createdAt:
+          type: "string"
+          format: "date-time"
+        pending:
+          type: "boolean"
+        label:
+          type: "string"
+      required:
+        - "id"
+        - "kind"
+        - "entityId"
+        - "createdAt"
+        - "pending"
+    NotificationPreferences:
+      type: "object"
+      properties:
+        friendActivity:
+          type: "boolean"
+        roundInvites:
+          type: "boolean"
+        roundUpdates:
+          type: "boolean"
+      required:
+        - "friendActivity"
+        - "roundInvites"
+        - "roundUpdates"
+    DeviceInput:
+      type: "object"
+      properties:
+        fcmToken:
+          type: "string"
+          minLength: 1
+          maxLength: 1024
+          pattern: '^\S+$'
+      required:
+        - "fcmToken"
+    ReportInput:
+      type: "object"
+      properties:
+        targetType:
+          type: "string"
+          enum:
+            - "ROUND"
+            - "TEMPLATE"
+            - "ACCOUNT"
+        targetId:
+          type: "string"
+          format: "uuid"
+        reason:
+          type: "string"
+          minLength: 1
+          maxLength: 400
+      required:
+        - "targetType"
+        - "targetId"
+        - "reason"
+  securitySchemes:
+    bearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+  responses:
+    Problem:
+      description: "Request failed"
+      content:
+        "application/problem+json":
+          schema:
+            "$ref": "#/components/schemas/Problem"

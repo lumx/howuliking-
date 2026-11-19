@@ -1,0 +1,29 @@
+name: howuliking-auth
+services:
+  mailpit:
+    image: docker.io/axllent/mailpit:v1.28.0
+    ports:
+      - "127.0.0.1:18025:8025"
+  kratos-migrate:
+    image: docker.io/oryd/kratos:v26.2.0
+    command: migrate sql -e --yes --config /etc/kratos/kratos.yaml
+    volumes:
+      - ./config/auth:/etc/kratos:ro
+      - identities:/var/lib/kratos
+  kratos:
+    image: docker.io/oryd/kratos:v26.2.0
+    command: serve --watch-courier --sqa-opt-out --config /etc/kratos/kratos.yaml
+    depends_on:
+      kratos-migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    ports:
+      - "127.0.0.1:4433:4433"
+      - "127.0.0.1:4434:4434"
+    volumes:
+      - ./config/auth:/etc/kratos:ro
+      - ./.data/auth/signing.jwks.json:/run/kratos/signing.jwks.json:ro
+      - identities:/var/lib/kratos
+volumes:
+  identities:

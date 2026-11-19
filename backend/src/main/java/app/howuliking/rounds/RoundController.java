@@ -1,0 +1,74 @@
+package app.howuliking.rounds;
+
+import java.util.UUID;
+
+import app.howuliking.ConditionalResponse;
+import app.howuliking.CurrentAccount;
+import app.howuliking.accounts.AccountService;
+import app.howuliking.generated.api.RoundsApi;
+import app.howuliking.generated.model.HiddenInput;
+import app.howuliking.generated.model.PublishRoundRequest;
+import app.howuliking.generated.model.RecipientSelection;
+import app.howuliking.generated.model.Round;
+import app.howuliking.generated.model.RoundPage;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+class RoundController implements RoundsApi {
+    private final RoundService rounds;
+    private final ConditionalResponse conditional;
+    private final AccountService accounts;
+
+    RoundController(RoundService rounds, ConditionalResponse conditional, AccountService accounts) {
+        this.rounds = rounds;
+        this.conditional = conditional;
+        this.accounts = accounts;
+    }
+
+    @Override
+    public ResponseEntity<Round> publishRound(String idempotencyKey, PublishRoundRequest input) {
+        return ResponseEntity.ok(rounds.publish(accounts.requireTerms(CurrentAccount.id()), idempotencyKey, input));
+    }
+
+    @Override
+    public ResponseEntity<Round> getRound(UUID id) {
+        return ResponseEntity.ok(rounds.get(CurrentAccount.id(), id));
+    }
+
+    @Override
+    public ResponseEntity<RoundPage> listRounds(String sort, Boolean includeHidden,
+            String month, Integer year, String timeZone, String cursor, String ifNoneMatch) {
+        return conditional.of(rounds.list(CurrentAccount.id(), sort, Boolean.TRUE.equals(includeHidden),
+                month, year, timeZone, cursor));
+    }
+
+    @Override
+    public ResponseEntity<Round> sendRoundInvites(UUID id, String idempotencyKey, RecipientSelection input) {
+        return ResponseEntity.ok(rounds.sendInvites(accounts.requireTerms(CurrentAccount.id()), id, idempotencyKey, input));
+    }
+
+    @Override
+    public ResponseEntity<Void> closeRound(UUID id) {
+        rounds.close(CurrentAccount.id(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> setRoundHidden(UUID id, HiddenInput input) {
+        rounds.setHidden(CurrentAccount.id(), id, input.getHidden());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteRound(UUID id) {
+        rounds.delete(CurrentAccount.id(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> declineRound(UUID id) {
+        rounds.decline(CurrentAccount.id(), id);
+        return ResponseEntity.noContent().build();
+    }
+}

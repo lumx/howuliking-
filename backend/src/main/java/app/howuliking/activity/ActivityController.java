@@ -1,0 +1,108 @@
+package app.howuliking.activity;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
+
+import app.howuliking.ApiFailure;
+import app.howuliking.CurrentAccount;
+import app.howuliking.generated.api.ActivityApi;
+import app.howuliking.generated.model.ActivityItem;
+import app.howuliking.generated.model.ActivityItem.KindEnum;
+import app.howuliking.generated.model.DeviceInput;
+import app.howuliking.generated.model.NotificationPreferences;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+class ActivityController implements ActivityApi {
+    private final JdbcClient jdbc;
+
+    private final boolean pushEnabled;
+
+    ActivityController(JdbcClient jdbc, @Value("${rating.push-enabled:false}") boolean pushEnabled) {
+        this.jdbc = jdbc;
+        this.pushEnabled = pushEnabled;
+    }
+
+    @Override
+    public ResponseEntity<List<ActivityItem>> listActivity() {
+        UUID owner = activeUser();
+        return ResponseEntity.ok(jdbc.sql("""
+                select id, kind, entity_id, created_at, label, pending
+                from visible_activity where user_id = :owner
+                order by created_at desc, id
+                limit 100
+                """).param("owner", owner)
+                .query((result, row) -> new ActivityItem(result.getObject("id", UUID.class),
+                        KindEnum.valueOf(result.getString("kind")), result.getObject("entity_id", UUID.class),
+                        result.getObject("created_at", OffsetDateTime.class), result.getBoolean("pending"))
+                        .label(result.getString("label"))).list());
+    }
+
+    @Override
+    public ResponseEntity<NotificationPreferences> getNotificationPreferences() {
+        return ResponseEntity.ok(jdbc.sql("""
+                select friend_activity, round_invites, round_updates
+                from notification_preferences where user_id = :owner
+                """).param("owner", activeUser()).query((result, row) -> new NotificationPreferences(
+                        result.getBoolean(1), result.getBoolean(2), result.getBoolean(3)))
+                .optional().orElseGet(() -> new NotificationPreferences(true, true, true)));
+    }
+
+    @Override
+    public ResponseEntity<NotificationPreferences> saveNotificationPreferences(NotificationPreferences preferences) {
+        jdbc.sql("""
+                insert into notification_preferences (user_id, friend_activity, round_invites, round_updates)
+                values (:owner, :friends, :invites, :updates)
+                on conflict (user_id) do update set friend_activity = excluded.friend_activity,
+                    round_invites = excluded.round_invites, round_updates = excluded.round_updates
+                """).param("owner", activeUser()).param("friends", preferences.getFriendActivity())
+                .param("invites", preferences.getRoundInvites()).param("updates", preferences.getRoundUpdates()).update();
+        return ResponseEntity.ok(preferences);
+    }
+
+    @Override
+    @Transactional
+    public ResponseEntity<Void> registerDevice(UUID id, DeviceInput input) {
+        UUID owner = activeUser();
+        if (!pushEnabled) {
+            return ResponseEntity.noContent().build();
+        }
+        jdbc.sql("delete from push_devices where token = :token and id <> :id")
+                .param("token", input.getFcmToken()).param("id", id).update();
+        int registered = jdbc.sql("""
+                insert into push_devices (id, user_id, token) values (:id, :owner, :token)
+                on conflict(id) do update set user_id = excluded.user_id, token = excluded.token
+                where push_devices.user_id = excluded.user_id or push_devices.token = excluded.token
+                """).param("id", id).param("owner", owner).param("token", input.getFcmToken()).update();
+        if (registered == 0) {
+            throw new ApiFailure(HttpStatus.CONFLICT, "DEVICE_ALREADY_REGISTERED", "Register this device again.");
+        }
+        jdbc.sql("""
+                delete from push_deliveries d using activity_items a
+                where d.device_id = :device and a.id = d.activity_id and a.user_id <> :owner
+                """).param("device", id).param("owner", owner).update();
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> unregisterDevice(UUID id) {
+        jdbc.sql("delete from push_devices where id = :id and user_id = :owner")
+                .param("id", id).param("owner", CurrentAccount.id()).update();
+        return ResponseEntity.noContent().build();
+    }
+
+    private UUID activeUser() {
+        UUID id = CurrentAccount.id();
+        if (jdbc.sql("select id from accounts where id = :id and deleted_at is null")
+                .param("id", id).query(UUID.class).optional().isEmpty()) {
+            throw new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");
+        }
+        return id;
+    }
+}
