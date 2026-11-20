@@ -1,100 +1,86 @@
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, SectionList, Text, View } from 'react-native';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { ActivityRow, RoundRow } from '@/components/feed-cards';
-import {
-  defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type FeedView,
-} from '@/components/feed-filters';
-import { Button, ErrorText, Screen } from '@/components/ui';
+import { FeedList } from '@/components/feed-cards';
+import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type HomeView } from '@/components/feed-filters';
+import { Screen } from '@/components/ui';
 import { useHomeFeed } from '@/use-home-feed';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
 
-const emptyStates = {
-  active: { title: 'No active voting', detail: 'Invites to vote and open rounds you host will appear here.', icon: 'checkbox-outline' },
-  rounds: { title: 'No matching rounds', detail: 'Your rounds will appear here when they match these filters.', icon: 'albums-outline' },
-  todo: { title: 'You’re all caught up', detail: 'Round invites and friend requests will appear here.', icon: 'checkmark-done-outline' },
-  history: { title: 'No recent activity', detail: 'Completed invites and updates will appear here.', icon: 'time-outline' },
-} as const;
+const homeViews = ['active', 'rounds'] as const;
 
 export default function Home() {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
   const { view: viewParam } = useLocalSearchParams<{ view?: string }>();
-  const view: FeedView = viewParam === 'rounds' || viewParam === 'todo' || viewParam === 'history'
-    ? viewParam : 'active';
+  const [view, setView] = useState<HomeView>(viewParam === 'rounds' ? 'rounds' : 'active');
   const [roundFilters, setRoundFilters] = useState(defaultRoundFilters);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const feed = useHomeFeed(view, roundFilters);
-  const summary = view === 'rounds' && roundFilterSummary(roundFilters);
-  const empty = emptyStates[view];
+  const showingRounds = view === 'rounds';
+  const summary = showingRounds ? roundFilterSummary(roundFilters) : '';
+
+  useFocusEffect(useCallback(() => {
+    if (viewParam === 'todo' || viewParam === 'history') {
+      router.setParams({ view });
+      router.push('/activity');
+    } else if (viewParam === 'active' || viewParam === 'rounds') {
+      setView(viewParam);
+    }
+  }, [router, view, viewParam]));
 
   return (
-    <Screen tab style={styles.screen}>
+    <Screen tab>
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.brand}>how u liking?</Text>
+        <Text accessibilityRole="header" style={styles.brand}>
+          how u liking<Text style={styles.questionMark}>?</Text>
+        </Text>
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Filters"
-          testID={testIds.home.filters}
-          accessibilityState={{ expanded: filtersOpen }}
-          onPress={() => setFiltersOpen(true)}
-          style={({ pressed }) => [styles.filter, pressed && styles.pressed]}
+          accessibilityRole="button" accessibilityLabel="Notifications" testID={testIds.home.activity}
+          onPress={() => router.push('/activity')} style={({ pressed }) => [styles.iconAction, pressed && styles.pressed]}
         >
-          <Ionicons accessible={false} name="options-outline" size={20} color={colors.coral} />
-          <Text style={styles.filterLabel}>Filters</Text>
+          <Ionicons accessible={false} name="notifications-outline" size={22} color={colors.ink} />
         </Pressable>
       </View>
-      <View style={styles.feedHeading}>
-        <Text accessibilityRole="header" style={styles.title}>{feedViews[view]}</Text>
-        {summary ? <Text style={styles.caption}>{summary}</Text> : null}
+
+      <View style={styles.feedHeader}>
+        <View accessibilityRole="tablist" style={styles.views}>
+          {homeViews.map((tab) => (
+            <Pressable
+              key={tab}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: view === tab }}
+              onPress={() => router.setParams({ view: tab })}
+              style={[styles.viewTab, view === tab && styles.selected]}
+            >
+              <Text style={[styles.tabLabel, view === tab && styles.selectedLabel]}>{feedViews[tab]}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {showingRounds ? (
+          <Pressable
+            accessibilityRole="button" accessibilityLabel="Filters" testID={testIds.home.filters}
+            accessibilityState={{ expanded: filtersOpen }} onPress={() => setFiltersOpen(true)}
+            style={({ pressed }) => [styles.iconAction, pressed && styles.pressed]}
+          >
+            <Ionicons accessible={false} name="options-outline" size={22} color={summary ? colors.action : colors.ink} />
+          </Pressable>
+        ) : null}
       </View>
-      <SectionList
-        key={feed.listKey}
-        sections={feed.sections}
-        keyExtractor={(item) => `${'kind' in item ? 'activity' : 'round'}:${item.id}`}
-        stickySectionHeadersEnabled={false}
-        contentContainerStyle={styles.list}
-        refreshing={feed.pending && feed.ready}
-        onRefresh={feed.refresh}
-        ListHeaderComponent={feed.error ? (
-          <View style={styles.error}>
-            <ErrorText>{feed.error}</ErrorText>
-            <Button label="Retry" variant="secondary" onPress={feed.retry} disabled={feed.pending} />
-          </View>
-        ) : undefined}
-        ListEmptyComponent={!feed.ready ? (
-          <ActivityIndicator accessibilityLabel="Loading feed" style={styles.spinner} color={colors.coral} />
-        ) : !feed.error ? (
-          <View style={styles.empty}>
-            <View style={styles.emptyIcon}>
-              <Ionicons accessible={false} name={empty.icon} size={29} color={colors.coral} />
-            </View>
-            <Text style={styles.emptyTitle}>{empty.title}</Text>
-            <Text style={styles.emptyDetail}>{empty.detail}</Text>
-          </View>
-        ) : undefined}
-        ListFooterComponent={<>
-          {feed.hasMoreActivity ? (
-            <Button label={view === 'active' ? 'Load more voting invites' : 'Load more activity'}
-              variant="secondary" disabled={feed.pending} onPress={feed.loadMoreActivity} />
-          ) : null}
-          {feed.hasMoreRounds ? (
-            <Button label="Load more rounds" variant="secondary" disabled={feed.pending} onPress={feed.loadMoreRounds} />
-          ) : null}
-        </>}
-        renderSectionHeader={({ section }) => section.title
-          ? <Text accessibilityRole="header" style={styles.section}>{section.title}</Text> : null}
-        renderItem={({ item }) => 'kind' in item
-          ? <ActivityRow item={item} />
-          : <RoundRow round={item} sessionId={feed.sessionId} onChangeVisibility={() => feed.changeVisibility(item)} />}
+      {summary ? <Text style={styles.summary}>{summary}</Text> : null}
+      <FeedList
+        feed={feed}
+        view={view}
+        emptyTitle={showingRounds ? (summary ? 'No matching rounds' : 'No rounds yet') : 'No rounds to vote on'}
+        emptyDetail={showingRounds ? undefined : 'Invitations will appear here.'}
       />
-      {filtersOpen ? (
-        <FeedFilters view={view} filters={roundFilters} onClose={() => setFiltersOpen(false)} onApply={(nextView, nextFilters) => {
+
+      {filtersOpen && showingRounds ? (
+        <FeedFilters filters={roundFilters} onClose={() => setFiltersOpen(false)} onApply={(nextFilters) => {
           setRoundFilters(nextFilters);
-          if (nextView !== view) router.setParams({ view: nextView });
           setFiltersOpen(false);
         }} />
       ) : null}
@@ -103,21 +89,19 @@ export default function Home() {
 }
 
 const useStyles = themedStyles((colors) => ({
-  screen: { paddingHorizontal: 0, paddingTop: spacing.md },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingHorizontal: spacing.lg },
-  brand: { ...typography.title, color: colors.ink, flexShrink: 1 },
-  filter: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: 24, backgroundColor: colors.coralSoft },
-  filterLabel: { ...typography.caption, color: colors.coral, fontWeight: '800' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  brand: { ...typography.title, color: colors.ink, fontWeight: '800', flexShrink: 1 },
+  questionMark: { color: colors.brandGold },
+  feedHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    borderBottomWidth: 1, borderBottomColor: colors.line,
+  },
+  views: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.md, flexShrink: 1 },
+  viewTab: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 2, borderBottomWidth: 2, borderBottomColor: 'transparent', flexShrink: 1 },
+  selected: { borderBottomColor: colors.action },
+  tabLabel: { ...typography.button, color: colors.muted, textAlign: 'center' },
+  selectedLabel: { color: colors.action },
+  iconAction: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
+  summary: { ...typography.caption, color: colors.muted, paddingVertical: spacing.xs },
   pressed: { opacity: 0.65 },
-  feedHeading: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm },
-  title: { ...typography.heading, color: colors.ink },
-  caption: { ...typography.caption, color: colors.muted },
-  list: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
-  section: { ...typography.caption, color: colors.muted, marginTop: spacing.sm, marginBottom: spacing.sm },
-  spinner: { marginTop: spacing.xl },
-  empty: { alignItems: 'center', justifyContent: 'center', gap: spacing.xs, padding: spacing.lg, marginTop: spacing.xl, backgroundColor: colors.paper, borderRadius: 22, borderWidth: 1, borderColor: colors.line },
-  emptyIcon: { alignItems: 'center', justifyContent: 'center', width: 58, height: 58, borderRadius: 20, backgroundColor: colors.coralSoft, marginBottom: spacing.xs },
-  emptyTitle: { ...typography.body, color: colors.ink, fontWeight: '800', textAlign: 'center' },
-  emptyDetail: { ...typography.caption, color: colors.muted, textAlign: 'center' },
-  error: { marginVertical: spacing.sm, gap: spacing.xs },
 }));

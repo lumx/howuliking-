@@ -1,13 +1,18 @@
-import { Alert, Pressable, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { type ComponentProps } from 'react';
+import { ActivityIndicator, Alert, Pressable, SectionList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Redirect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import type { ActivityItem, RoundCard } from '@howuliking/api-client';
+import { DoneButton } from '@/components/done-button';
+import { Button, ErrorState, Header, Notice, Screen } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
-import { Card, Pill } from '@/components/ui';
+import { useSession } from '@/state';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
+import { useHomeFeed, type ActivityView } from '@/use-home-feed';
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const thumbnailWidth = 40;
 
 const activityLabels = {
   FRIEND_REQUEST: { label: 'Friend request', icon: 'person-add-outline' },
@@ -15,114 +20,222 @@ const activityLabels = {
   ROUND_INVITE: { label: 'Round invite', icon: 'mail-outline' },
   FIRST_BALLOT: { label: 'Your round has its first rating', icon: 'star-outline' },
   ROUND_CLOSED: { label: 'Voting ended', icon: 'checkmark-circle-outline' },
-} as const satisfies Record<ActivityItem['kind'], { label: string; icon: string }>;
+} as const satisfies Record<ActivityItem['kind'], { label: string; icon: ComponentProps<typeof Ionicons>['name'] }>;
 
-export function ActivityRow({ item }: { item: ActivityItem }) {
-  const router = useRouter();
-  const styles = useStyles();
-  const colors = useColors();
-  const { label, icon } = activityLabels[item.kind];
-  const inviting = item.kind === 'ROUND_INVITE' && item.pending;
-  const title = item.label || label;
-  const detail = inviting ? 'Vote now' : item.label ? label : undefined;
-  const timestamp = inviting ? undefined : dateTime.format(item.createdAt);
+export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitted' }) {
+  const { user, loading } = useSession();
+  const notifications = view === 'notifications';
+  const title = notifications ? 'Notifications' : 'Your activity';
+  if (loading) return <Screen />;
+  if (!user) return <Redirect href="/" />;
+  if (!user.username) return <Redirect href="/(auth)/profile-setup" />;
 
   return (
-    <Card style={styles.activityCard}>
-      <Pressable accessibilityRole="button" accessibilityLabel={[title, detail, timestamp].filter(Boolean).join(', ')}
-        style={({ pressed }) => [styles.activityRow, pressed && styles.pressed]}
-        onPress={() => {
-          if (item.kind === 'FRIEND_REQUEST' || item.kind === 'FRIEND_ACCEPTED') router.push('/friends');
-          else router.push({ pathname: '/r/[id]', params: { id: item.entityId } });
-        }}>
-        <View style={styles.activityIcon}>
-          <Ionicons accessible={false} name={icon} size={22} color={colors.coral} />
-        </View>
-        <View style={styles.activityCopy}>
-          <Text style={styles.roundTitle}>{title}</Text>
-          {detail ? <Text style={styles.caption}>{detail}</Text> : null}
-          {timestamp ? <Text style={styles.caption}>{timestamp}</Text> : null}
-        </View>
-        <Ionicons accessible={false} name="chevron-forward" size={17} color={colors.muted} />
-      </Pressable>
-    </Card>
+    <Screen>
+      <Header title={title} right={<DoneButton fallback={notifications ? '/(tabs)' : '/(tabs)/profile'} />} />
+      <ActivityFeed view={view} />
+    </Screen>
   );
 }
 
-export function RoundRow({ round, sessionId, onChangeVisibility }: {
+function ActivityFeed({ view }: { view: 'notifications' | 'submitted' }) {
+  const notifications = view === 'notifications';
+  return (
+    <FeedList
+      feed={useHomeFeed(view)}
+      view={view}
+      emptyTitle={notifications ? 'No notifications yet' : 'No submitted votes yet'}
+      emptyDetail={notifications ? 'Friend requests, round invites, and updates will appear here.' : undefined}
+    />
+  );
+}
+
+export function FeedList({ feed, view, emptyTitle, emptyDetail }: {
+  feed: ReturnType<typeof useHomeFeed>;
+  view: ActivityView | 'rounds';
+  emptyTitle: string;
+  emptyDetail?: string;
+}) {
+  const styles = useStyles();
+  const colors = useColors();
+  const retry = { label: 'Try again', onPress: feed.retry };
+  return (
+    <SectionList
+      key={feed.listKey}
+      sections={feed.sections}
+      keyExtractor={(item) => `${'kind' in item ? 'activity' : 'round'}:${item.id}`}
+      stickySectionHeadersEnabled={false}
+      contentContainerStyle={styles.list}
+      refreshing={feed.pending && feed.hasData}
+      onRefresh={feed.refresh}
+      ListHeaderComponent={feed.error && feed.hasData ? <Notice message={feed.error} tone="error" action={retry} /> : undefined}
+      ListEmptyComponent={!feed.ready ? (
+        <ActivityIndicator accessibilityLabel="Loading feed" style={styles.spinner} color={colors.action} />
+      ) : feed.error && !feed.hasData ? (
+        <ErrorState message={feed.error} action={retry} />
+      ) : (
+        <View style={styles.empty}>
+          <Text style={styles.emptyTitle}>{emptyTitle}</Text>
+          {emptyDetail ? <Text style={styles.caption}>{emptyDetail}</Text> : null}
+        </View>
+      )}
+      ListFooterComponent={feed.hasMore ? (
+        <Button label="Load more" variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
+      ) : undefined}
+      renderSectionHeader={({ section }) => section.title
+        ? <Text accessibilityRole="header" style={styles.section}>{section.title}</Text> : null}
+      renderItem={({ item }) => {
+        if (!('kind' in item)) return <RoundRow round={item} sessionId={feed.sessionId} onChangeVisibility={() => feed.changeVisibility(item)} />;
+        return view === 'rounds' ? null : <ActivityRow item={item} view={view} sessionId={feed.sessionId} />;
+      }}
+    />
+  );
+}
+
+function ActivityRow({ item, view, sessionId }: { item: ActivityItem; view: ActivityView; sessionId?: string }) {
+  const router = useRouter();
+  const styles = useStyles();
+  const { fontScale } = useWindowDimensions();
+  const lines = fontScale <= 1 ? 1 : undefined;
+  const { label, icon } = activityLabels[item.kind];
+  const friend = item.kind === 'FRIEND_REQUEST' || item.kind === 'FRIEND_ACCEPTED';
+  const title = item.label || label;
+  const host = item.roundHostName ? `Hosted by ${item.roundHostName}` : undefined;
+  const timestamp = view === 'submitted' && item.submittedAt ? item.submittedAt : item.createdAt;
+  const detail = view === 'notifications'
+    ? [item.label ? label : undefined, dateTime.format(timestamp)]
+    : [host, view === 'submitted' ? `Voted ${dateTime.format(timestamp)}` : 'Vote now'];
+  const [description, suffix] = detail;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[title, ...detail].filter(Boolean).join(', ')}
+      style={({ pressed }) => [styles.row, styles.separator, pressed && styles.pressed]}
+      onPress={() => {
+        if (friend) router.push('/friends');
+        else router.push({ pathname: '/round/[id]', params: { id: item.entityId } });
+      }}
+    >
+      <View style={styles.copy}>
+        <Text numberOfLines={lines} style={styles.title}>{title}</Text>
+        <Text numberOfLines={lines} style={styles.caption}>
+          {view !== 'active' && description ? `${description} · ` : null}
+          <Text style={view === 'active' ? styles.action : undefined}>{suffix}</Text>
+          {view === 'active' && description ? ` · ${description}` : null}
+        </Text>
+      </View>
+      <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />
+    </Pressable>
+  );
+}
+
+function RoundRow({ round, sessionId, onChangeVisibility }: {
   round: RoundCard; sessionId?: string; onChangeVisibility: () => Promise<void>;
 }) {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
+  const { fontScale } = useWindowDimensions();
+  const lines = fontScale <= 1 ? 1 : undefined;
   const label = round.hidden ? 'Unhide' : 'Hide';
+  const average = round.average == null ? 'No ratings yet' : `★ ${round.average.toFixed(1)}`;
+  const status = round.hidden ? 'Hidden' : round.status === 'OPEN' ? 'Open' : 'Closed';
+
   return (
     <Swipeable
       leftThreshold={40}
       renderLeftActions={(_, __, methods) => (
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${label} ${round.title}`}
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
           onPress={() => { methods.close(); void onChangeVisibility(); }}
           style={styles.swipe}
         >
-          <Ionicons accessible={false} name={round.hidden ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.ink} />
-          <Text style={styles.menuLabel}>{label}</Text>
+          <Ionicons accessible={false} name={round.hidden ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.action} />
+          <Text style={styles.action}>{label}</Text>
         </Pressable>
       )}
     >
-      <Card style={styles.card}>
+      <View style={[styles.separator, styles.roundForeground]}>
         <Pressable
-          style={styles.round}
+          style={({ pressed }) => [styles.row, pressed && styles.pressed]}
           accessibilityRole="button"
+          accessibilityLabel={`${round.title}, ${status}, ${average}, ${round.votedCount} of ${round.invitedCount} voted`}
           onPress={() => router.push({ pathname: '/round/[id]', params: { id: round.id } })}
         >
-          <AuthenticatedImage
-            accessible={false}
-            style={styles.photo}
-            assetId={round.assetId}
-            sessionId={sessionId}
-          />
-          <View style={styles.roundInfo}>
-            <Text style={styles.roundTitle} numberOfLines={2}>{round.title}</Text>
-            <Text style={styles.caption}>
-              {round.average == null ? 'No ratings yet' : `★ ${round.average.toFixed(1)}`}
-              {`  ·  ${round.votedCount} of ${round.invitedCount} voted`}
+          <View style={[styles.copy, styles.roundCopy]}>
+            <Text numberOfLines={lines} style={styles.title}>{round.title}</Text>
+            <Text numberOfLines={lines} style={styles.caption}>
+              <Text style={styles.count}>{round.votedCount}</Text>
+              {' of '}
+              <Text style={styles.count}>{round.invitedCount}</Text>
+              {' voted · '}{status}{' · '}{average}
             </Text>
-            <Pill tone={round.status === 'OPEN' ? 'green' : 'neutral'}>
-              {round.hidden ? 'Hidden' : round.status === 'OPEN' ? 'Open' : 'Closed'}
-            </Pill>
           </View>
+          <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" />
         </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${round.title} options`}
-          hitSlop={8}
           style={styles.menu}
           onPress={() => Alert.alert(round.title, undefined, [
             { text: 'Cancel', style: 'cancel' }, { text: label, onPress: () => { void onChangeVisibility(); } },
           ])}
         >
-          <Ionicons accessible={false} name="ellipsis-horizontal" size={20} color={colors.ink} />
+          <Ionicons accessible={false} name="ellipsis-horizontal" size={20} color={colors.muted} />
         </Pressable>
-      </Card>
+      </View>
     </Swipeable>
   );
 }
 
+function Thumbnail({ assetId, sessionId, icon }: {
+  assetId?: string; sessionId?: string; icon: ComponentProps<typeof Ionicons>['name'];
+}) {
+  const styles = useStyles();
+  const colors = useColors();
+  return (
+    <View style={styles.thumbnail} accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+      <Ionicons accessible={false} name={icon} size={18} color={colors.muted} />
+      {assetId && sessionId ? (
+        <AuthenticatedImage
+          accessible={false}
+          style={styles.photo}
+          assetId={assetId}
+          sessionId={sessionId}
+          variant="THUMBNAIL"
+        />
+      ) : null}
+    </View>
+  );
+}
+
 const useStyles = themedStyles((colors) => ({
+  list: { flexGrow: 1, paddingBottom: spacing.md },
+  section: { ...typography.caption, color: colors.muted, marginTop: spacing.md, marginBottom: spacing.xs },
+  spinner: { marginTop: spacing.xl },
+  empty: { alignItems: 'flex-start', gap: spacing.xs, paddingVertical: spacing.lg },
+  emptyTitle: { ...typography.body, color: colors.ink, fontWeight: '600' },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingVertical: 8, gap: spacing.sm },
+  separator: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  roundForeground: { backgroundColor: colors.canvas },
+  pressed: { backgroundColor: colors.actionSoft },
+  copy: { flex: 1, gap: 2 },
+  roundCopy: { paddingRight: 44 },
+  title: { ...typography.item, color: colors.ink },
   caption: { ...typography.caption, color: colors.muted },
-  pressed: { opacity: 0.65 },
-  activityCard: { padding: 0 },
-  activityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md },
-  activityIcon: { width: 44, height: 44, borderRadius: 15, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
-  activityCopy: { flex: 1, gap: 2 },
-  card: { padding: spacing.xs },
-  round: { gap: spacing.sm },
-  photo: { width: '100%', aspectRatio: 2, borderRadius: 16, backgroundColor: colors.line },
-  roundInfo: { gap: spacing.xs, padding: spacing.sm, paddingRight: 52 },
-  roundTitle: { ...typography.body, fontWeight: '800', color: colors.ink },
-  menuLabel: { ...typography.caption, color: colors.ink },
-  menu: { position: 'absolute', bottom: spacing.sm, right: spacing.sm, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  swipe: { width: 84, gap: 4, alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs, marginBottom: spacing.md, borderRadius: 20, backgroundColor: colors.coralSoft },
+  count: { color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  action: { ...typography.caption, color: colors.action, fontWeight: '600' },
+  thumbnail: {
+    width: thumbnailWidth, height: thumbnailWidth, borderRadius: 6, backgroundColor: colors.line, overflow: 'hidden',
+    justifyContent: 'center', alignItems: 'center',
+  },
+  photo: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  menu: {
+    position: 'absolute', right: thumbnailWidth, top: '50%', transform: [{ translateY: -24 }],
+    width: 48, height: 48, alignItems: 'center', justifyContent: 'center',
+  },
+  swipe: { width: 84, gap: 4, alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs, backgroundColor: colors.actionSoft },
 }));

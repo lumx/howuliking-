@@ -43,7 +43,7 @@ class ActivityController implements ActivityApi {
     public ResponseEntity<List<ActivityItem>> listActivity() {
         UUID owner = activeUser();
         return ResponseEntity.ok(jdbc.sql("""
-                select id, kind, entity_id, created_at, label, pending
+                select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name, submitted_at
                 from visible_activity where user_id = :owner
                 order by created_at desc, id
                 limit 100
@@ -54,7 +54,7 @@ class ActivityController implements ActivityApi {
     @Override
     public ResponseEntity<ActivityPage> listActivityFeed(String view, String cursor, String ifNoneMatch) {
         UUID owner = activeUser();
-        if (!List.of("ACTIVE_VOTING", "PENDING", "HISTORY").contains(view)) {
+        if (!List.of("ACTIVE_VOTING", "PENDING", "HISTORY", "NOTIFICATIONS", "SUBMITTED_VOTES").contains(view)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ACTIVITY_VIEW", "Choose an activity view.");
         }
         PageAnchor anchor;
@@ -63,14 +63,23 @@ class ActivityController implements ActivityApi {
         } catch (DateTimeException | IllegalArgumentException invalid) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the activity feed.");
         }
+        boolean submittedOnly = "SUBMITTED_VOTES".equals(view);
         var items = jdbc.sql("""
-                select id, kind, entity_id, created_at, label, pending
-                from visible_activity where user_id = :owner
-                    and pending = :pending and (not :votingOnly or kind = 'ROUND_INVITE')
-                    and (cast(:time as timestamptz) is null or (created_at, id) < (:time, :id))
-                order by created_at desc, id desc
+                with feed as (
+                    select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
+                        submitted_at, case when :submittedOnly then submitted_at else created_at end as sort_at
+                    from visible_activity where user_id = :owner
+                        and (:allStates or pending = :pending)
+                        and (not :votingOnly or kind = 'ROUND_INVITE')
+                        and (not :submittedOnly or (kind = 'ROUND_INVITE' and submitted_at is not null))
+                )
+                select * from feed
+                where cast(:time as timestamptz) is null or (sort_at, id) < (:time, :id)
+                order by sort_at desc, id desc
                 limit :limit
                 """).param("owner", owner).param("pending", !"HISTORY".equals(view))
+                .param("allStates", submittedOnly || "NOTIFICATIONS".equals(view))
+                .param("submittedOnly", submittedOnly)
                 .param("votingOnly", "ACTIVE_VOTING".equals(view))
                 .param("time", anchor == null ? null : anchor.time())
                 .param("id", anchor == null ? null : anchor.id()).param("limit", PAGE_SIZE + 1)
@@ -79,15 +88,19 @@ class ActivityController implements ActivityApi {
             return conditional.of(new ActivityPage(items));
         }
         var last = items.get(PAGE_SIZE - 1);
+        var sortAt = submittedOnly ? last.getSubmittedAt() : last.getCreatedAt();
         return conditional.of(new ActivityPage(items.subList(0, PAGE_SIZE))
-                .nextCursor(new PageAnchor(last.getCreatedAt(), last.getId()).encode()));
+                .nextCursor(new PageAnchor(sortAt, last.getId()).encode()));
     }
 
     private static ActivityItem activityItem(ResultSet result) throws SQLException {
         return new ActivityItem(result.getObject("id", UUID.class),
                 KindEnum.valueOf(result.getString("kind")), result.getObject("entity_id", UUID.class),
                 result.getObject("created_at", OffsetDateTime.class), result.getBoolean("pending"))
-                .label(result.getString("label"));
+                .label(result.getString("label"))
+                .roundAssetId(result.getObject("round_asset_id", UUID.class))
+                .roundHostName(result.getString("round_host_name"))
+                .submittedAt(result.getObject("submitted_at", OffsetDateTime.class));
     }
 
     @Override

@@ -1,12 +1,13 @@
 import { useRouter } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
 
 const barEdges = { bottom: 'maximum', left: 'maximum', right: 'maximum' } as const;
+const labelScaleLimit = 1.8;
 
 export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const router = useRouter();
@@ -33,10 +34,8 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
         onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}
         style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
       >
-        <View style={[styles.tabIcon, selected && styles.activeIcon]}>
-          <Ionicons accessible={false} name={icon} size={21} color={selected ? colors.coral : colors.muted} />
-        </View>
-        <Text style={[styles.label, selected && styles.activeLabel]}>{label}</Text>
+        <Ionicons accessible={false} name={icon} size={21} color={selected ? colors.brandGold : colors.muted} />
+        <Text maxFontSizeMultiplier={labelScaleLimit} style={[styles.label, selected && styles.activeLabel]}>{label}</Text>
       </Pressable>
     );
   }
@@ -48,13 +47,11 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
         accessibilityRole="button"
         accessibilityLabel="New round"
         testID={testIds.tabs.newRound}
-        onPress={() => router.navigate('/new-round')}
+        onPress={() => router.push('/new-round')}
         style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
       >
-        <View style={styles.createIcon}>
-          <Ionicons accessible={false} name="add" size={27} color={colors.paper} />
-        </View>
-        <Text style={styles.createLabel}>New round</Text>
+        <Ionicons accessible={false} name="add" size={24} color={colors.ink} />
+        <Text maxFontSizeMultiplier={labelScaleLimit} style={styles.label}>New round</Text>
       </Pressable>
       {tab('profile', 'Profile')}
     </SafeAreaView>
@@ -62,13 +59,12 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
 }
 
 const useStyles = themedStyles((colors) => ({
-  bar: { flexDirection: 'row', alignItems: 'center', padding: spacing.sm, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.line },
-  tab: { minHeight: 52, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 3 },
-  tabIcon: { width: 52, height: 30, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  activeIcon: { backgroundColor: colors.coralSoft },
-  createIcon: { width: 60, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral },
-  label: { ...typography.caption, color: colors.muted, textAlign: 'center' },
-  activeLabel: { color: colors.coral },
-  createLabel: { ...typography.caption, color: colors.coral, fontWeight: '800', textAlign: 'center' },
+  bar: {
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xs, paddingBottom: spacing.xs,
+    backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.line,
+  },
+  tab: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 3 },
+  label: { ...typography.caption, fontSize: 12, lineHeight: 16, color: colors.muted, textAlign: 'center' },
+  activeLabel: { color: colors.ink, fontWeight: '700' },
   pressed: { opacity: 0.65 },
 }));

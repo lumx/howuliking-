@@ -36,7 +36,7 @@ const changeAuthSession = sessionStorage.change;
 export type AuthMode = 'sign-in' | 'sign-up';
 
 export class AuthError extends Error {
-  constructor(readonly status: number, message = 'Could not complete the authentication request.') {
+  constructor(readonly status: number, message = 'Could not complete the authentication request.', readonly retryAt?: number) {
     super(message);
     this.name = 'AuthError';
   }
@@ -92,7 +92,13 @@ async function responseBody(response: Response): Promise<AuthJson> {
 
 function providerError(response: Response, body: AuthJson): AuthError {
   const state = typeof body.state === 'string' ? body.state : undefined;
-  if (response.status === 429) return new AuthError(429, 'Please wait before trying again.');
+  if (response.status === 429) {
+    const now = Date.now();
+    const header = response.headers.get('Retry-After')?.trim() ?? '';
+    const deadline = /^\d+$/.test(header) ? now + Number(header) * 1_000 : Date.parse(header);
+    const retryAt = Number.isFinite(deadline) ? deadline : now + 30_000;
+    return new AuthError(429, 'Please wait before trying again.', retryAt);
+  }
   if (state === 'sent_email') return new AuthError(response.status, 'A verification code was sent.');
   return new AuthError(response.status);
 }
@@ -206,8 +212,8 @@ async function revokeSignedOutSession(opaqueToken: string | undefined, session: 
 
 const demoQuestions: Question[] = [
   { id: 'q-song', prompt: 'Song choice', position: 0 },
-  { id: 'q-energy', prompt: 'Energy', position: 1 },
-  { id: 'q-commitment', prompt: 'Commitment', position: 2 },
+  { id: 'q-energy', prompt: 'Sing-along value', position: 1 },
+  { id: 'q-commitment', prompt: 'Would sing again', position: 2 },
 ];
 const demoPeople: Person[] = [
   { id: 'p-1', username: 'maria', displayName: 'Maria', initials: 'M' },
@@ -216,8 +222,8 @@ const demoPeople: Person[] = [
 ];
 const demoGroups: Group[] = [{ id: 'g-1', name: 'Karaoke crew', memberIds: ['p-1', 'p-2'], members: demoPeople.slice(0, 2) }];
 const demoTemplates: Template[] = [
-  { id: 't-1', title: 'A night out', questions: demoQuestions },
-  { id: 't-2', title: 'Soft launch', questions: [{ id: 'q-1', prompt: 'Vibe', position: 0 }, { id: 'q-2', prompt: 'Main character energy', position: 1 }] },
+  { id: 't-1', title: 'Karaoke night', questions: demoQuestions },
+  { id: 't-2', title: 'Pizza night', questions: [{ id: 'q-1', prompt: 'Flavor', position: 0 }, { id: 'q-2', prompt: 'Would order again', position: 1 }] },
 ];
 
 type SessionContextValue = {
@@ -228,6 +234,7 @@ type SessionContextValue = {
   loading: boolean;
   sessionError?: string;
   demoMode: boolean;
+  codeRequestCoolingDown: boolean;
   requestCode: (email: string, mode?: AuthMode) => Promise<void>;
   cancelCode: () => void;
   verifyCode: (email: string, code: string, mode?: AuthMode) => Promise<void>;
@@ -274,6 +281,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [sessionError, setSessionError] = useState<string>();
   const [sessionId, setSessionId] = useState<string>();
   const [accountBoundary, setAccountBoundary] = useState(0);
+  const [codeRequestRetryAt, setCodeRequestRetryAt] = useState<number>();
   const scope = useRef<SessionScope>(null);
   const signingOut = useRef(false);
   const latestSession = useRef<KratosSession>(undefined);
@@ -290,6 +298,22 @@ export function SessionProvider({ children }: PropsWithChildren) {
     authAttempt.current += 1;
     authFlow.current = undefined;
   }, []);
+
+  useEffect(() => {
+    if (codeRequestRetryAt === undefined) return;
+    const deadline = codeRequestRetryAt;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function releaseWhenDue() {
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        timer = setTimeout(releaseWhenDue, Math.min(remaining, 2_147_483_647));
+      } else {
+        setCodeRequestRetryAt((current) => current === deadline ? undefined : current);
+      }
+    }
+    releaseWhenDue();
+    return () => clearTimeout(timer);
+  }, [codeRequestRetryAt]);
 
   useEffect(() => {
     clearAuthenticatedImageCache();
@@ -546,18 +570,30 @@ export function SessionProvider({ children }: PropsWithChildren) {
       loading,
       sessionError,
       demoMode,
+      codeRequestCoolingDown: codeRequestRetryAt !== undefined,
       async requestCode(nextEmail, mode: AuthMode = 'sign-in') {
         if (demoMode) return;
+        if (codeRequestRetryAt !== undefined && codeRequestRetryAt > Date.now()) {
+          throw new AuthError(429, 'Please wait before trying again.', codeRequestRetryAt);
+        }
         const attempt = ++authAttempt.current;
-        authFlow.current = undefined;
         const address = nextEmail.trim().toLowerCase();
-        const flow = await getFlow(`/self-service/${mode === 'sign-up' ? 'registration' : 'login'}/api`);
+        const path = `/self-service/${mode === 'sign-up' ? 'registration' : 'login'}`;
         const payload = mode === 'sign-up'
           ? { method: 'code', traits: { email: address } }
           : { method: 'code', identifier: address };
-        await submitCodeChallenge(`/self-service/${mode === 'sign-up' ? 'registration' : 'login'}?flow=${encodeURIComponent(flow.id)}`, payload, undefined, mode === 'sign-in');
-        if (attempt !== authAttempt.current) throw new Error('Your sign-in request changed. Try again.');
-        authFlow.current = { id: flow.id, email: address, mode };
+        try {
+          const flow = await getFlow(`${path}/api`);
+          if (attempt !== authAttempt.current) throw new Error('Your sign-in request changed. Try again.');
+          await submitCodeChallenge(`${path}?flow=${encodeURIComponent(flow.id)}`, payload, undefined, mode === 'sign-in');
+          if (attempt !== authAttempt.current) throw new Error('Your sign-in request changed. Try again.');
+          authFlow.current = { id: flow.id, email: address, mode };
+        } catch (cause) {
+          if (attempt === authAttempt.current && isAuthRateLimit(cause) && cause.retryAt !== undefined && cause.retryAt > Date.now()) {
+            setCodeRequestRetryAt(cause.retryAt);
+          }
+          throw cause;
+        }
       },
       cancelCode,
       async verifyCode(address, code, mode = 'sign-in') {
@@ -616,7 +652,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           ? { ...profile, acceptedTermsVersion: termsVersion }
           : profile);
       },
-      async completeProfile(displayName, username, avatarId = user?.avatarId) {
+      async completeProfile(displayName, username, avatarId) {
         const profile = {
           id: user?.id ?? 'me',
           username: username.replace(/^@/, '').toLowerCase(),
@@ -624,8 +660,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
           avatarId,
         };
         if (demoMode) {
-          setUser(profile);
-          await AsyncStorage.setItem('hul-user', JSON.stringify(profile));
+          const saved = { ...profile, avatarId: avatarId === undefined ? user?.avatarId : avatarId };
+          setUser(saved);
+          await AsyncStorage.setItem('hul-user', JSON.stringify(saved));
           return;
         }
         const current = scope.current;
@@ -755,7 +792,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       },
       signOut: () => signOut(scope.current?.id === sessionId ? scope.current : null),
     };
-  }, [accountBoundary, cancelCode, email, loading, sessionError, sessionId, user]);
+  }, [accountBoundary, cancelCode, codeRequestRetryAt, email, loading, sessionError, sessionId, user]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
@@ -766,14 +803,18 @@ export function useSession() {
   return context;
 }
 
+type DataList = 'friends' | 'groups' | 'templates';
+export type ListStatus = 'loading' | 'ready' | 'error';
+
 type DataContextValue = {
   people: Person[];
   groups: Group[];
   templates: Template[];
-  addGroup: (name: string, memberIds?: string[]) => Promise<void>;
+  addGroup: (name: string, memberIds?: string[]) => Promise<string>;
   saveGroup: (id: string, name: string, memberIds: string[]) => Promise<void>;
   deleteGroup: (id: string) => Promise<void>;
-  refresh: () => Promise<void>;
+  listStatus: Record<DataList, ListStatus>;
+  refresh: (list?: DataList) => Promise<void>;
 };
 const DataContext = createContext<DataContextValue | null>(null);
 
@@ -783,7 +824,11 @@ export function DataProvider({ children }: PropsWithChildren) {
   const [storedGroups, setGroups] = useState<Omit<Group, 'members'>[]>(demoMode ? demoGroups : []);
   const [templates, setTemplates] = useState<Template[]>(demoMode ? demoTemplates : []);
   const account = useRef(user?.id);
-  const refreshSequence = useRef(0);
+  const initialStatus = demoMode ? 'ready' : 'loading';
+  const [listStatus, setListStatus] = useState<DataContextValue['listStatus']>({
+    friends: initialStatus, groups: initialStatus, templates: initialStatus,
+  });
+  const refreshSequence = useRef({ friends: 0, groups: 0, templates: 0 });
   const groupRevision = useRef(0);
   const groupAttempts = useRef(new Map<string, string>());
   const groups = useMemo(() => {
@@ -794,19 +839,44 @@ export function DataProvider({ children }: PropsWithChildren) {
     }));
   }, [people, storedGroups]);
 
-  const refresh = async () => {
+  const refresh = useCallback(async (list?: DataList) => {
     if (demoMode) return;
     if (!sessionId || !user?.username) return;
-    const revision = groupRevision.current;
-    const request = ++refreshSequence.current;
-    const [nextPeople, nextGroups, nextTemplates] = await Promise.allSettled([
-      api.friends(sessionId), api.groups(sessionId), api.templates(sessionId),
+    const accountId = user.id;
+    async function load<T>(name: DataList, read: () => Promise<T>, apply: (value: T) => void) {
+      if (list && list !== name) return;
+      const request = ++refreshSequence.current[name];
+      const current = () => request === refreshSequence.current[name] && account.current === accountId;
+      setListStatus((status) => ({ ...status, [name]: 'loading' }));
+      try {
+        const value = await read();
+        if (!current()) return;
+        apply(value);
+        setListStatus((status) => ({ ...status, [name]: 'ready' }));
+      } catch (cause) {
+        if (!current()) return;
+        if (cause instanceof ResponseError && [401, 403, 404].includes(cause.response.status)) {
+          if (name === 'friends') setPeople([]);
+          else if (name === 'groups') setGroups([]);
+          else setTemplates([]);
+        }
+        setListStatus((status) => ({ ...status, [name]: 'error' }));
+      }
+    }
+    await Promise.all([
+      load('friends', () => api.friends(sessionId), setPeople),
+      load('groups', async () => {
+        let revision: number;
+        let snapshot: Awaited<ReturnType<typeof api.groups>>;
+        do {
+          revision = groupRevision.current;
+          snapshot = await api.groups(sessionId);
+        } while (revision !== groupRevision.current && account.current === accountId);
+        return snapshot;
+      }, setGroups),
+      load('templates', () => api.templates(sessionId), setTemplates),
     ]);
-    if (request !== refreshSequence.current || account.current !== user.id) return;
-    if (nextPeople.status === 'fulfilled') setPeople(nextPeople.value);
-    if (nextGroups.status === 'fulfilled' && revision === groupRevision.current) setGroups(nextGroups.value);
-    if (nextTemplates.status === 'fulfilled') setTemplates(nextTemplates.value);
-  };
+  }, [sessionId, user?.id, user?.username]);
 
   useEffect(() => {
     if (!demoMode && account.current !== user?.id) {
@@ -817,12 +887,13 @@ export function DataProvider({ children }: PropsWithChildren) {
       setTemplates([]);
     }
     if (!sessionLoading) void refresh();
-  }, [sessionId, user?.id, user?.username, sessionLoading]);
+  }, [user?.id, sessionLoading, refresh]);
 
   const addGroup = async (name: string, memberIds: string[] = []) => {
     if (demoMode) {
-      setGroups((current) => [...current, { id: `g-${Date.now()}`, name, memberIds }]);
-      return;
+      const id = `g-${Date.now()}`;
+      setGroups((current) => [...current, { id, name, memberIds }]);
+      return id;
     }
     if (!sessionId) throw new Error('Your session expired. Please sign in again.');
     const attempt = JSON.stringify([name.trim(), [...new Set(memberIds)].sort()]);
@@ -832,6 +903,7 @@ export function DataProvider({ children }: PropsWithChildren) {
     groupAttempts.current.delete(attempt);
     groupRevision.current += 1;
     setGroups((current) => [...current.filter(({ id }) => id !== created.id), created]);
+    return created.id;
   };
 
   const saveGroup = async (id: string, name: string, memberIds: string[]) => {
@@ -854,6 +926,6 @@ export function DataProvider({ children }: PropsWithChildren) {
     setGroups((current) => current.filter((group) => group.id !== id));
   };
 
-  return <DataContext.Provider value={{ people, groups, templates, addGroup, saveGroup, deleteGroup, refresh }}>{children}</DataContext.Provider>;
+  return <DataContext.Provider value={{ people, groups, templates, listStatus, addGroup, saveGroup, deleteGroup, refresh }}>{children}</DataContext.Provider>;
 }
 export function useData() { const context = useContext(DataContext); if (!context) throw new Error('DataProvider is missing'); return context; }

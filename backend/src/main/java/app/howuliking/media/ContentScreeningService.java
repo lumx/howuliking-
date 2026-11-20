@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.rekognition.RekognitionClient;
+import software.amazon.awssdk.services.rekognition.model.DetectModerationLabelsRequest;
 import org.springframework.beans.factory.ObjectProvider;
 
 @Service
@@ -33,7 +34,7 @@ public class ContentScreeningService {
             String normalized = normalize(value);
             if (Arrays.stream(screenedTerms).anyMatch(normalized::contains)) {
                 throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "TEXT_FLAGGED",
-                        "Keep your questions focused on the shared moment.");
+                        "Keep your questions focused on things and experiences.");
             }
         }
     }
@@ -44,8 +45,9 @@ public class ContentScreeningService {
             return;
         }
         try {
-            var result = client.detectModerationLabels(request -> request.minConfidence(80.0f)
-                    .image(image -> image.bytes(SdkBytes.fromByteArray(jpeg))));
+            var request = DetectModerationLabelsRequest.builder().minConfidence(80.0f)
+                    .image(image -> image.bytes(SdkBytes.fromByteArray(jpeg))).build();
+            var result = client.detectModerationLabels(request);
             if (!result.moderationLabels().isEmpty()) {
                 throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");
             }

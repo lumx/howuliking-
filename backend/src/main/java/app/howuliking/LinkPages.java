@@ -109,9 +109,9 @@ class LinkPages {
     @GetMapping("/terms")
     ModelAndView terms() {
         return page("Terms of use", """
-                Version %d. Use how u liking? to share activities with friends. Keep rounds and questions
-                focused on the shared activity. Rating people’s appearance, humiliating people, bullying,
-                threats, hate, sexual content, and other abusive or illegal content are prohibited.
+                Version %d. Use how u liking? to rate things and experiences with friends. Rating people’s
+                appearance, humiliating people, bullying, threats, hate, sexual content, and other abusive or
+                illegal content are prohibited.
                 Share only photos you have permission to use and share. Get permission from the people
                 shown before uploading. Private rounds are available to the host and invited accounts.
                 If you publish a template, anyone with its link can see its title and questions.

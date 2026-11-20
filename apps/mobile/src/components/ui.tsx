@@ -1,8 +1,8 @@
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, useColorScheme,
-  type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
+  KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
+  type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
@@ -45,11 +45,20 @@ export function ScrollScreen({ children, keyboard, contentStyle, footer, ...prop
 
 export function Header({ title, subtitle, right }: { title: string; subtitle?: string; right?: ReactNode }) {
   const styles = useStyles();
-  return <View style={styles.header}><View style={styles.headerText}><Text accessibilityRole="header" style={styles.title}>{title}</Text>{subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}</View>{right}</View>;
+  const { width, fontScale } = useWindowDimensions();
+  const stack = Boolean(right) && (width - 2 * spacing.md) / fontScale < 270;
+  return <View style={[styles.header, stack && styles.stackedHeader]}>
+    <View style={!stack && styles.headerText}>
+      <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+      {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+    </View>
+    {right}
+  </View>;
 }
 
-export function Button({ label, onPress, variant = 'primary', disabled = false, icon, testID }: {
+export function Button({ label, onPress, variant = 'primary', disabled = false, icon, testID, accessibilityLabel = label }: {
   label: string;
+  accessibilityLabel?: string;
   onPress: () => void;
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   disabled?: boolean;
@@ -59,12 +68,12 @@ export function Button({ label, onPress, variant = 'primary', disabled = false, 
   const styles = useStyles();
   const colors = useColors();
   const variants = useVariantStyles();
-  const textColor = { primary: colors.paper, secondary: colors.coral, ghost: colors.ink, danger: colors.danger };
+  const textColor = { primary: colors.onAction, secondary: colors.action, ghost: colors.ink, danger: colors.danger };
   return (
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -118,14 +127,41 @@ export function ToggleRow({ label, detail, value, disabled, onChange, style }: {
         {detail ? <Text style={styles.toggleDetail}>{detail}</Text> : null}
       </View>
       <Switch accessible={false} pointerEvents="none" value={value} disabled={disabled}
-        ios_backgroundColor={colors.line} trackColor={{ false: colors.line, true: colors.coral }} />
+        ios_backgroundColor={colors.line} trackColor={{ false: colors.line, true: colors.action }} />
     </Pressable>
   );
 }
 
-export function ErrorText({ children, style }: PropsWithChildren<{ style?: StyleProp<TextStyle> }>) {
+type NoticeAction = { label: string; onPress: () => void };
+
+export function Notice({ message, tone = 'error', action }: {
+  message: string;
+  tone?: 'error' | 'info' | 'success';
+  action?: NoticeAction;
+}) {
   const styles = useStyles();
-  return children ? <Text accessibilityRole="alert" style={[styles.error, style]}>{children}</Text> : null;
+  if (!message) return null;
+  return (
+    <View style={[styles.notice, tone === 'error' ? styles.errorNotice : styles.infoNotice]}>
+      <Text
+        accessibilityRole={Platform.OS === 'ios' && tone === 'error' ? 'alert' : undefined}
+        accessibilityLiveRegion={tone === 'error' ? 'assertive' : 'polite'}
+        style={[styles.noticeText, tone === 'error' && styles.noticeErrorText]}
+      >{message}</Text>
+      {action ? <Button {...action} variant="ghost" /> : null}
+    </View>
+  );
+}
+
+export function ErrorState({ message, action }: { message: string; action?: NoticeAction }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.errorState}>
+      <Text accessibilityRole={Platform.OS === 'ios' ? 'alert' : undefined} accessibilityLiveRegion="assertive"
+        style={styles.noticeText}>{message}</Text>
+      {action ? <Button {...action} variant="secondary" /> : null}
+    </View>
+  );
 }
 
 export function Card({ children, style }: PropsWithChildren<{ style?: StyleProp<ViewStyle> }>) {
@@ -133,47 +169,37 @@ export function Card({ children, style }: PropsWithChildren<{ style?: StyleProp<
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
-export function Pill({ children, tone = 'neutral' }: PropsWithChildren<{ tone?: 'neutral' | 'coral' | 'green' }>) {
-  const styles = useStyles();
-  return <View style={[styles.pill, tone === 'coral' && styles.pillCoral, tone === 'green' && styles.pillGreen]}><Text style={styles.pillText}>{children}</Text></View>;
-}
-
-export function Avatar({ label }: { label: string }) {
-  const styles = useStyles();
-  return <View style={styles.avatar} accessible={false}><Text style={styles.avatarText}>{label.slice(0, 1).toUpperCase()}</Text></View>;
-}
-
 const useVariantStyles = themedStyles((colors) => ({
-  primary: { backgroundColor: colors.ink },
-  secondary: { backgroundColor: colors.coralSoft },
+  primary: { backgroundColor: colors.action },
+  secondary: { borderWidth: 1, borderColor: colors.action },
   ghost: { backgroundColor: 'transparent' },
   danger: { backgroundColor: colors.dangerSoft }
 }));
 
 const useStyles = themedStyles((colors) => ({
-  screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: spacing.lg, paddingTop: spacing.lg },
+  screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   fill: { flex: 1 },
-  scrollContent: { paddingBottom: spacing.lg },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: spacing.lg },
+  scrollContent: { paddingBottom: spacing.sm },
+  header: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
+  stackedHeader: { flexDirection: 'column', alignItems: 'stretch' },
   headerText: { flex: 1 },
   title: { ...typography.title, color: colors.ink },
   subtitle: { ...typography.body, color: colors.muted, marginTop: 4 },
-  button: { minHeight: 48, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center', marginVertical: 5 },
-  pressed: { opacity: 0.72, transform: [{ scale: 0.99 }] },
+  button: { minHeight: 48, borderRadius: 8, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', gap: spacing.xs, alignItems: 'center', justifyContent: 'center', marginVertical: 3 },
+  pressed: { opacity: 0.72 },
   disabled: { opacity: 0.4 },
   field: { marginBottom: spacing.md },
   fieldLabel: { ...typography.caption, color: colors.ink, marginBottom: 7 },
-  input: { minHeight: 52, borderRadius: 15, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, paddingHorizontal: spacing.md, color: colors.ink, fontSize: 16 },
+  input: { minHeight: 48, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, paddingHorizontal: spacing.sm, color: colors.ink, fontSize: 16 },
   multiline: { minHeight: 100, paddingVertical: spacing.sm, textAlignVertical: 'top' },
   toggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   toggleLabel: { ...typography.body, color: colors.ink, fontWeight: '700' },
   toggleDetail: { ...typography.caption, color: colors.muted },
-  error: { ...typography.caption, color: colors.danger, marginBottom: spacing.sm },
-  card: { backgroundColor: colors.paper, borderRadius: 22, padding: spacing.md, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.line },
-  pill: { alignSelf: 'flex-start', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: colors.line },
-  pillCoral: { backgroundColor: colors.coralSoft },
-  pillGreen: { backgroundColor: colors.greenSoft },
-  pillText: { ...typography.caption, color: colors.ink },
-  avatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral },
-  avatarText: { fontSize: 18, fontWeight: '800', color: colors.paper },
+  notice: { borderLeftWidth: 2, marginVertical: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, alignItems: 'flex-start' },
+  errorNotice: { borderLeftColor: colors.danger, backgroundColor: colors.dangerSoft },
+  infoNotice: { borderLeftColor: colors.action, backgroundColor: colors.actionSoft },
+  noticeText: { ...typography.body, color: colors.ink },
+  noticeErrorText: { color: colors.danger },
+  errorState: { gap: spacing.sm, alignItems: 'flex-start', paddingVertical: spacing.md },
+  card: { paddingVertical: spacing.sm, marginBottom: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line },
 }));

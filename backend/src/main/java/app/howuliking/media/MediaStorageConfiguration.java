@@ -73,21 +73,21 @@ class MediaStorageConfiguration {
     }
 
     record ObjectStore(S3Client client, String bucket) {
-        void put(UUID id, byte[] data) {
-            client.putObject(request -> request.bucket(bucket).key(key(id)).contentType("image/jpeg"),
+        void put(UUID id, boolean thumbnail, byte[] data) {
+            client.putObject(request -> request.bucket(bucket).key(key(id, thumbnail)).contentType("image/jpeg"),
                     RequestBody.fromBytes(data));
         }
 
-        byte[] get(UUID id) {
-            return client.getObjectAsBytes(request -> request.bucket(bucket).key(key(id))).asByteArray();
+        byte[] get(UUID id, boolean thumbnail) {
+            return client.getObjectAsBytes(request -> request.bucket(bucket).key(key(id, thumbnail))).asByteArray();
         }
 
-        void delete(UUID id) {
-            client.deleteObject(request -> request.bucket(bucket).key(key(id)));
+        void delete(UUID id, boolean thumbnail) {
+            client.deleteObject(request -> request.bucket(bucket).key(key(id, thumbnail)));
         }
 
-        private static String key(UUID id) {
-            return id + ".jpg";
+        private static String key(UUID id, boolean thumbnail) {
+            return id + (thumbnail ? "-thumbnail.jpg" : ".jpg");
         }
     }
 }

@@ -138,7 +138,7 @@ public class PeopleController implements PeopleApi, GroupsApi {
     }
 
     private static Person person(PersonView value) {
-        return new Person(value.id(), value.displayName(), value.username());
+        return new Person(value.id(), value.displayName(), value.username()).avatarId(value.avatarId());
     }
 
     private static FriendRequest friendRequest(FriendRequestView value) {

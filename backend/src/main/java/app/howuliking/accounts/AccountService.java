@@ -110,9 +110,9 @@ public class AccountService {
             jdbc.update("""
                 update accounts set username = coalesce(?, username),
                     display_name = coalesce(?, display_name),
-                    avatar_id = ?, updated_at = now()
-                where id = ? and deleted_at is null
-                """, request.username(), request.displayName(), request.avatarId(), id);
+                    avatar_id = case when ? then ? else avatar_id end, updated_at = now()
+                where id = ? and deleted_at is null and suspended_at is null
+                """, request.username(), request.displayName(), request.avatarSpecified(), request.avatarId(), id);
         } catch (DuplicateKeyException e) {
             throw new ApiFailure(HttpStatus.CONFLICT, "USERNAME_TAKEN", "That username is already taken.");
         }
@@ -120,10 +120,13 @@ public class AccountService {
     }
 
     private boolean ownsAvatar(UUID account, UUID avatar) {
-        Integer count = jdbc.queryForObject("""
-            select count(*) from media_assets
-            where id = ? and owner_id = ?
-            """, Integer.class, avatar, account);
-        return count != null && count > 0;
+        return !jdbc.queryForList("""
+            select id from accounts where id = ? and deleted_at is null and suspended_at is null for update
+            """, UUID.class, account).isEmpty() && !jdbc.queryForList("""
+            select m.id from media_assets m join accounts a on a.id = m.owner_id
+            where m.id = ? and m.owner_id = ? and m.ready
+                and (m.kind = 'AVATAR' or (m.kind = 'LEGACY' and a.avatar_id = m.id))
+            for update of m
+            """, UUID.class, avatar, account).isEmpty();
     }
 }

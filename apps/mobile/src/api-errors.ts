@@ -7,7 +7,7 @@ const messages: Record<string, string> = {
   IDEMPOTENCY_MISMATCH: 'This request was already used with different details.',
   IMAGE_TOO_LARGE: 'This photo is too large. Choose a smaller photo.',
   INCOMPLETE_BALLOT: 'Choose a rating for each question.',
-  INVALID_PHOTO: 'Choose a JPEG or PNG photo.',
+  INVALID_PHOTO: 'This photo couldn’t be used. Choose a different photo.',
   INVALID_PROMPT: 'Add a title and a prompt for each question.',
   INVITATION_UNAVAILABLE: 'This invitation is no longer available.',
   PHOTO_FLAGGED: 'This photo can’t be used. Choose a different photo.',
@@ -16,6 +16,7 @@ const messages: Record<string, string> = {
   PHOTO_NOT_FOUND: 'The saved photo expired. Choose your photo again or upload it again.',
   RECIPIENT_REQUIRED: 'Choose at least one friend who can still receive invites.',
   ROUND_UNAVAILABLE: 'This round is no longer available.',
+  USERNAME_TAKEN: 'That username is taken. Choose a different one.',
   VOTING_ENDED: 'Voting has ended for this round.',
 };
 

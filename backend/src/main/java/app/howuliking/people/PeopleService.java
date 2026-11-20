@@ -35,7 +35,7 @@ public class PeopleService {
     public List<PersonView> lookup(UUID viewer, String username) {
         if (username == null || username.isBlank()) return List.of();
         return jdbc.query("""
-            select a.id, a.username, a.display_name, a.avatar_url
+            select a.id, a.username, a.display_name
             from accounts a
             where a.deleted_at is null and a.suspended_at is null
               and lower(a.username) = lower(?) and a.id <> ?
@@ -50,18 +50,24 @@ public class PeopleService {
 
     public List<PersonView> friends(UUID user) {
         return jdbc.query("""
-            select a.id, a.username, a.display_name, a.avatar_url
+            select a.id, a.username, a.display_name, m.id as avatar_id
             from friendships f join accounts a on a.id = f.friend_id
+            left join media_assets m on m.id = a.avatar_id and m.owner_id = a.id
+                and m.kind = 'AVATAR' and m.ready
             where f.user_id = ? and a.deleted_at is null and a.suspended_at is null
+                and not exists (select 1 from blocks b where
+                    (b.blocker_id = f.user_id and b.blocked_id = f.friend_id)
+                    or (b.blocker_id = f.friend_id and b.blocked_id = f.user_id))
             order by lower(coalesce(a.display_name, a.username))
-            """, (rs, n) -> person(rs), user);
+            """, (rs, n) -> new PersonView(rs.getObject("id", UUID.class), rs.getString("username"),
+                rs.getString("display_name"), rs.getObject("avatar_id", UUID.class)), user);
     }
 
     public List<FriendRequestView> requests(UUID user) {
         return jdbc.query("""
             select r.id, r.status, r.created_at,
-              s.id sender_id, s.username sender_username, s.display_name sender_name, s.avatar_url sender_avatar,
-              t.id recipient_id, t.username recipient_username, t.display_name recipient_name, t.avatar_url recipient_avatar
+              s.id sender_id, s.username sender_username, s.display_name sender_name,
+              t.id recipient_id, t.username recipient_username, t.display_name recipient_name
             from friend_requests r
               join accounts s on s.id = r.sender_id
               join accounts t on t.id = r.recipient_id
@@ -73,9 +79,9 @@ public class PeopleService {
             """, (rs, n) -> new FriendRequestView(
                 rs.getObject("id", UUID.class),
                 new PersonView(rs.getObject("sender_id", UUID.class), rs.getString("sender_username"),
-                    rs.getString("sender_name"), rs.getString("sender_avatar")),
+                    rs.getString("sender_name"), null),
                 new PersonView(rs.getObject("recipient_id", UUID.class), rs.getString("recipient_username"),
-                    rs.getString("recipient_name"), rs.getString("recipient_avatar")),
+                    rs.getString("recipient_name"), null),
                 rs.getString("status"), rs.getObject("created_at", OffsetDateTime.class)), user, user);
     }
 
@@ -84,8 +90,8 @@ public class PeopleService {
         try {
             return jdbc.queryForObject("""
                 select r.id, r.status, r.created_at,
-                  s.id sender_id, s.username sender_username, s.display_name sender_name, s.avatar_url sender_avatar,
-                  t.id recipient_id, t.username recipient_username, t.display_name recipient_name, t.avatar_url recipient_avatar
+                  s.id sender_id, s.username sender_username, s.display_name sender_name,
+                  t.id recipient_id, t.username recipient_username, t.display_name recipient_name
                 from friend_requests r
                   join accounts s on s.id = r.sender_id
                   join accounts t on t.id = r.recipient_id
@@ -93,9 +99,9 @@ public class PeopleService {
                 """, (rs, n) -> new FriendRequestView(
                     rs.getObject("id", UUID.class),
                     new PersonView(rs.getObject("sender_id", UUID.class), rs.getString("sender_username"),
-                        rs.getString("sender_name"), rs.getString("sender_avatar")),
+                        rs.getString("sender_name"), null),
                     new PersonView(rs.getObject("recipient_id", UUID.class), rs.getString("recipient_username"),
-                        rs.getString("recipient_name"), rs.getString("recipient_avatar")),
+                        rs.getString("recipient_name"), null),
                     rs.getString("status"), rs.getObject("created_at", OffsetDateTime.class)), requestId, viewer, viewer);
         } catch (EmptyResultDataAccessException e) {
             throw new org.springframework.web.server.ResponseStatusException(
@@ -183,7 +189,7 @@ public class PeopleService {
 
     public List<PersonView> blocked(UUID user) {
         return jdbc.query("""
-            select a.id, a.username, a.display_name, a.avatar_url
+            select a.id, a.username, a.display_name
             from blocks b join accounts a on a.id=b.blocked_id
             where b.blocker_id=? and a.deleted_at is null and a.suspended_at is null
             order by b.created_at desc
@@ -266,7 +272,7 @@ public class PeopleService {
         if (token == null || token.length() != 43) throw unavailableLink();
         try {
             return jdbc.queryForObject("""
-                select a.id,a.username,a.display_name,a.avatar_url,l.expires_at,l.accepted_by
+                select a.id,a.username,a.display_name,l.expires_at,l.accepted_by
                 from friend_links l join accounts a on a.id=l.creator_id
                 where l.token_hash=? and l.expires_at > now()
                   and a.deleted_at is null and a.suspended_at is null
@@ -276,7 +282,7 @@ public class PeopleService {
                        or (b.blocker_id = ? and b.blocked_id = a.id))
                 """, (rs, n) -> new FriendLinkInfo(token, new PersonView(
                     rs.getObject("id", UUID.class), rs.getString("username"),
-                    rs.getString("display_name"), rs.getString("avatar_url")),
+                    rs.getString("display_name"), null),
                     rs.getObject("expires_at", OffsetDateTime.class), rs.getObject("accepted_by") != null),
                     hash(token), viewer, viewer, viewer, viewer);
         } catch (EmptyResultDataAccessException e) {
@@ -415,6 +421,6 @@ public class PeopleService {
 
     private static PersonView person(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new PersonView(rs.getObject("id", UUID.class), rs.getString("username"),
-            rs.getString("display_name"), rs.getString("avatar_url"));
+            rs.getString("display_name"), null);
     }
 }

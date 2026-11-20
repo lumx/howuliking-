@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, SectionList, Share, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { TemplatesApi, type Template as ApiTemplate } from '@howuliking/api-client';
-import { Button, Card, ErrorText, Header, Pill, Screen, ScrollScreen, TextField } from '@/components/ui';
+import { Button, Card, ErrorState, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
+import { describeApiError } from '@/api-errors';
 import { DoneButton } from '@/components/done-button';
+import { Dialog } from '@/components/dialog';
 import { QuestionEditor } from '@/components/question-editor';
 import { apiBaseUrl, createApiConfiguration, Question, Template } from '@/api';
 import { useData, useSession } from '@/state';
@@ -41,6 +43,8 @@ export default function Templates() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const [loadError, setLoadError] = useState('');
+  const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState<string>();
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
 
@@ -60,19 +64,26 @@ export default function Templates() {
         return;
       }
       setLoading(true);
-      setError(undefined);
+      setLoadError('');
       try {
         const next = (await templateClient(sessionId).listTemplates()).map(mapTemplate);
         if (active) setItems(next);
       } catch (cause) {
-        if (active) setError(cause instanceof Error ? cause.message : 'Could not load templates.');
+        const failure = await describeApiError(cause, 'Couldn’t load templates.');
+        if (active) {
+          if (failure.status && [401, 403, 404].includes(failure.status)) setItems([]);
+          setLoadError(failure.message);
+        }
       } finally {
         if (active) setLoading(false);
       }
     }
     void load();
     return () => { active = false; };
-  }, [demoMode, demoTemplates, sessionId, sessionLoading, user]);
+  }, [demoMode, demoTemplates, revision, sessionId, sessionLoading, user]);
+
+  const [managedId, setManagedId] = useState<string>();
+  const managed = items.find(({ id }) => id === managedId);
 
   const sections = useMemo(() => [
     { title: 'Starter templates', data: items.filter((item) => item.builtIn) },
@@ -82,7 +93,7 @@ export default function Templates() {
   function startNew() {
     setNotice(undefined);
     setError(undefined);
-    setDraft({ title: '', questions: [{ id: `q-${Date.now()}`, prompt: '', position: 0 }] });
+    setDraft({ title: '', questions: [] });
   }
 
   function startEdit(item: TemplateRow) {
@@ -96,7 +107,8 @@ export default function Templates() {
     const title = draft.title.trim();
     const questions = draft.questions.map((question) => question.prompt.trim());
     if (!title) { setError('Add a template name.'); return; }
-    if (!questions.length || questions.some((question) => !question)) { setError('Add at least one question.'); return; }
+    if (!questions.length) { setError('Add a question to save this template.'); return; }
+    if (questions.some((question) => !question)) { setError('Fill in each question or remove the empty ones.'); return; }
     if (!demoMode && !sessionId) { goToSignIn(); return; }
     setSaving(true);
     setError(undefined);
@@ -125,7 +137,7 @@ export default function Templates() {
       setNotice('Template saved.');
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not save template.');
+      setError((await describeApiError(cause, 'Couldn’t save the template. Try again.')).message);
     } finally {
       setSaving(false);
     }
@@ -141,62 +153,47 @@ export default function Templates() {
     router.push({ pathname: '/new-round', params: { templateId: item.id } });
   }
 
-  async function publish(item: TemplateRow) {
-    if (demoMode) {
-      setItems((current) => current.map((value) => value.id === item.id ? { ...value, isPublic: true, shareId: value.shareId ?? value.id } : value));
-      setNotice('Template published. You can share its link now.');
-      return;
-    }
-    if (!sessionId) { goToSignIn(); return; }
-    try {
-      const updated = mapTemplate(await templateClient(sessionId).publishTemplate({ id: item.id }));
-      setItems((current) => current.map((value) => value.id === item.id ? updated : value));
-      setNotice('Template published. You can share its link now.');
-      await refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not publish template.');
-    }
-  }
-
-  async function unpublish(item: TemplateRow) {
-    if (demoMode) {
-      setItems((current) => current.map((value) => value.id === item.id ? { ...value, isPublic: false, shareId: null } : value));
-      setNotice('Template unpublished.');
-      return;
-    }
-    if (!sessionId) { goToSignIn(); return; }
-    try {
-      const updated = mapTemplate(await templateClient(sessionId).unpublishTemplate({ id: item.id }));
-      setItems((current) => current.map((value) => value.id === item.id ? updated : value));
-      setNotice('Template unpublished.');
-      await refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not unpublish template.');
-    }
-  }
-
-  function remove(item: TemplateRow) {
+  async function manage(item: TemplateRow, action: 'publish' | 'unpublish' | 'delete' | 'share') {
+    if (saving) return;
     if (!demoMode && !sessionId) { goToSignIn(); return; }
-    Alert.alert('Delete template?', `“${item.title}” will be removed from your templates.`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => { void deleteTemplate(item); } },
-    ]);
-  }
-
-  async function deleteTemplate(item: TemplateRow) {
+    setSaving(true);
+    setError(undefined);
+    setNotice(undefined);
     try {
-      if (!demoMode) await templateClient(sessionId).deleteTemplate({ id: item.id });
-      setItems((current) => current.filter((value) => value.id !== item.id));
-      setNotice('Template deleted.');
-      if (!demoMode) await refresh();
+      if (action === 'share') {
+        if (item.shareId) await Share.share({ message: `${item.title}\n${shareUrl(item.shareId)}` });
+        return;
+      }
+      const client = templateClient(sessionId);
+      if (action === 'delete') {
+        if (!demoMode) await client.deleteTemplate({ id: item.id });
+        setItems((current) => current.filter((value) => value.id !== item.id));
+        setManagedId(undefined);
+        setNotice('Template deleted.');
+      } else {
+        const publish = action === 'publish';
+        const updated = demoMode
+          ? { ...item, isPublic: publish, shareId: publish ? item.shareId ?? item.id : null }
+          : mapTemplate(await (publish ? client.publishTemplate({ id: item.id }) : client.unpublishTemplate({ id: item.id })));
+        setItems((current) => current.map((value) => value.id === item.id ? updated : value));
+        setNotice(publish ? 'Template published. You can share its link now.' : 'Template unpublished.');
+      }
+      if (!demoMode) void refresh('templates');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not delete template.');
+      setError((await describeApiError(cause, `Couldn’t ${action} the template. Try again.`)).message);
+    } finally {
+      setSaving(false);
     }
   }
 
-  async function share(item: TemplateRow) {
-    if (!item.shareId) return;
-    await Share.share({ message: `${item.title}\n${shareUrl(item.shareId)}` });
+  function confirmManagement(item: TemplateRow, action: 'publish' | 'delete') {
+    const publish = action === 'publish';
+    Alert.alert(publish ? 'Publish this template?' : 'Delete template?',
+      publish ? 'Anyone with the link can read and copy these questions.' : `“${item.title}” will be removed from your templates.`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: publish ? 'Publish' : 'Delete', style: publish ? 'default' : 'destructive',
+          onPress: () => { void manage(item, action); } },
+      ]);
   }
 
   if (!sessionLoading && !demoMode && !user) {
@@ -221,7 +218,7 @@ export default function Templates() {
               placeholder="A night out" maxLength={80} />
           </>}
           footer={<>
-            <ErrorText style={styles.error}>{error}</ErrorText>
+            <Notice message={error ?? ''} />
             <Button label={saving ? 'Saving…' : 'Save template'} onPress={saveDraft} disabled={saving} />
           </>}
         />
@@ -239,33 +236,48 @@ export default function Templates() {
         ListHeaderComponent={
           <>
             <Header title="Templates" right={<DoneButton />} />
-            {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
-            <ErrorText style={styles.error}>{error}</ErrorText>
-            <Button label="New template" icon="add-outline" onPress={startNew} variant="secondary" />
+            {!managed ? <Notice message={notice ?? ''} tone="success" /> : null}
+            {loadError && items.length ? <Notice message="Templates may be out of date."
+              action={{ label: 'Retry', onPress: () => setRevision((value) => value + 1) }} /> : null}
+            <Button label="New template" icon="add-outline" onPress={startNew} />
           </>
         }
         renderSectionHeader={({ section }) => <Text accessibilityRole="header" style={styles.section}>{section.title}</Text>}
         renderItem={({ item }) => (
-          <TemplateCard item={item} onUse={useTemplate} onEdit={startEdit} onDelete={remove}
-            onPublish={publish} onUnpublish={unpublish} onShare={share} />
+          <TemplateCard item={item} onUse={useTemplate} onManage={() => {
+            setError(undefined);
+            setNotice(undefined);
+            setManagedId(item.id);
+          }} />
         )}
-        ListEmptyComponent={loading ? <ActivityIndicator accessibilityLabel="Loading templates" color={colors.coral} style={styles.loader} />
-          : !error ? <Text style={styles.empty}>No templates yet. Start with a set of questions you want to reuse.</Text> : undefined}
+        ListEmptyComponent={loading ? <ActivityIndicator accessibilityLabel="Loading templates" color={colors.action} style={styles.loader} />
+          : loadError ? <ErrorState message={loadError} action={{ label: 'Try again', onPress: () => setRevision((value) => value + 1) }} />
+          : <Text style={styles.empty}>No templates yet.</Text>}
       />
+      {managed ? (
+        <Dialog title={managed.title} closeLabel="Close options" onClose={() => { if (!saving) setManagedId(undefined); }}>
+          <Notice message={notice ?? ''} tone="success" />
+          <Notice message={error ?? ''} />
+          <Button label="Edit template" onPress={() => { setManagedId(undefined); startEdit(managed); }} disabled={saving} />
+          {managed.isPublic ? <>
+            <Button label="Share link" onPress={() => { void manage(managed, 'share'); }} variant="secondary" disabled={saving} />
+            <Button label="Unpublish template" onPress={() => { void manage(managed, 'unpublish'); }} variant="ghost" disabled={saving} />
+          </> : (
+            <Button label="Publish template" onPress={() => confirmManagement(managed, 'publish')} variant="secondary" disabled={saving} />
+          )}
+          <Button label="Delete template" onPress={() => confirmManagement(managed, 'delete')} variant="danger" disabled={saving} />
+        </Dialog>
+      ) : null}
     </Screen>
   );
 }
 
 type TemplateAction = (item: TemplateRow) => void;
 
-function TemplateCard({ item, onUse, onEdit, onDelete, onPublish, onUnpublish, onShare }: {
+function TemplateCard({ item, onUse, onManage }: {
   item: TemplateRow;
   onUse: TemplateAction;
-  onEdit: TemplateAction;
-  onDelete: TemplateAction;
-  onPublish: TemplateAction;
-  onUnpublish: TemplateAction;
-  onShare: TemplateAction;
+  onManage: () => void;
 }) {
   const styles = useStyles();
   const { builtIn, isPublic, questions } = item;
@@ -273,40 +285,25 @@ function TemplateCard({ item, onUse, onEdit, onDelete, onPublish, onUnpublish, o
     <Card>
       <View style={styles.cardHeading}>
         <Text style={styles.cardTitle}>{item.title}</Text>
-        <Pill tone={isPublic ? 'green' : builtIn ? 'coral' : 'neutral'}>
-          {builtIn ? 'Starter' : isPublic ? 'Public' : 'Private'}
-        </Pill>
+        {!builtIn ? <Text style={styles.count}>{isPublic ? 'Public' : 'Private'}</Text> : null}
       </View>
       <Text style={styles.questions}>{questions.map((question) => question.prompt).join(' · ')}</Text>
       <Text style={styles.count}>{questions.length} {questions.length === 1 ? 'question' : 'questions'}</Text>
       <View style={styles.actions}>
-        <Button label="Use" onPress={() => onUse(item)} variant="secondary" />
-        {!builtIn && (
-          <>
-            <Button label="Edit" onPress={() => onEdit(item)} variant="ghost" />
-            {isPublic ? (
-              <>
-                <Button label="Unpublish" onPress={() => onUnpublish(item)} variant="ghost" />
-                <Button label="Share" onPress={() => onShare(item)} variant="ghost" />
-              </>
-            ) : <Button label="Publish" onPress={() => onPublish(item)} variant="ghost" />}
-            <Button label="Delete" onPress={() => onDelete(item)} variant="ghost" />
-          </>
-        )}
+        <Button label="Use template" accessibilityLabel={`Use ${item.title}`} onPress={() => onUse(item)} variant="secondary" />
+        {!builtIn ? <Button label="Options" accessibilityLabel={`Options for ${item.title}`} onPress={onManage} variant="ghost" /> : null}
       </View>
     </Card>
   );
 }
 
 const useStyles = themedStyles((colors) => ({
-  content: { paddingBottom: spacing.lg },
+  content: { paddingBottom: spacing.sm },
   copy: { ...typography.body, color: colors.muted, marginBottom: spacing.lg },
-  notice: { ...typography.caption, color: colors.green, backgroundColor: colors.greenSoft, padding: spacing.sm, borderRadius: 10, marginBottom: spacing.sm },
-  error: { ...typography.caption, color: colors.danger, backgroundColor: colors.dangerSoft, padding: spacing.sm, borderRadius: 10, marginBottom: spacing.sm },
   loader: { marginVertical: spacing.lg },
-  section: { ...typography.caption, color: colors.muted, textTransform: 'uppercase', letterSpacing: 1, marginTop: spacing.lg, marginBottom: spacing.sm },
+  section: { ...typography.item, color: colors.ink, marginTop: spacing.md, marginBottom: spacing.xs },
   cardHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.sm },
-  cardTitle: { color: colors.ink, ...typography.heading, fontSize: 19, flex: 1 },
+  cardTitle: { color: colors.ink, ...typography.item, flex: 1 },
   questions: { ...typography.body, color: colors.muted, lineHeight: 21, marginTop: spacing.sm, marginBottom: spacing.xs },
   count: { ...typography.caption, color: colors.muted },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: spacing.sm },

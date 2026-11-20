@@ -2,63 +2,69 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import {
-  ActivityApi, ResponseError, RoundsApi, type ActivityItem, type ListActivityFeedViewEnum, type ListRoundsRequest, type RoundCard,
+  ActivityApi, FetchError, ResponseError, RoundsApi, type ActivityItem, type ListActivityFeedViewEnum, type ListRoundsRequest,
+  type RoundCard,
 } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
-import { defaultRoundFilters, type FeedView, type RoundFilters } from '@/components/feed-filters';
-import { useSession } from '@/state';
 import { describeApiError } from '@/api-errors';
+import { ApiSessionError } from '@/api-transport';
+import { defaultRoundFilters, type HomeView, type RoundFilters } from '@/components/feed-filters';
 import { feedItems, updateFeedPages, type FeedPage } from '@/feed-pages';
+import { useSession } from '@/state';
 
 const monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
 const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-type FeedWindow<T> = { key: string; pages: FeedPage<T>[] };
-type FeedError = { key: string; message: string; more: boolean };
-const activityViews: Record<Exclude<FeedView, 'rounds'>, ListActivityFeedViewEnum> = {
-  active: 'ACTIVE_VOTING', todo: 'PENDING', history: 'HISTORY',
-};
-type LoadMode = 'refresh' | 'poll' | 'moreRounds' | 'moreActivity';
+export type ActivityView = 'active' | 'notifications' | 'submitted';
+type FeedView = HomeView | ActivityView;
 type FeedItem = RoundCard | ActivityItem;
+type FeedPageMode = 'refresh' | 'poll' | 'more';
+type FeedWindow = {
+  key: string;
+  pages?: FeedPage<FeedItem>[];
+  error?: { message: string; mode: FeedPageMode };
+};
+type FeedWindows = Partial<Record<FeedView, FeedWindow>>;
 type FeedSection = { title: string; data: FeedItem[] };
 
-export function useHomeFeed(view: FeedView, roundFilters: RoundFilters) {
+const activityViews: Record<ActivityView, ListActivityFeedViewEnum> = {
+  active: 'ACTIVE_VOTING',
+  notifications: 'NOTIFICATIONS',
+  submitted: 'SUBMITTED_VOTES',
+};
+
+export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) {
   const { sessionId, demoMode } = useSession();
-  const showRounds = view === 'active' || view === 'rounds';
-  const showActivity = view !== 'rounds';
-  const [pending, setPending] = useState(false);
-  const [roundError, setRoundError] = useState<FeedError>();
-  const [activityError, setActivityError] = useState<FeedError>();
-  const [roundList, setRoundList] = useState<FeedWindow<RoundCard>>();
-  const [activityList, setActivityList] = useState<FeedWindow<ActivityItem>>();
-  const lastRounds = useRef<FeedWindow<RoundCard>>(undefined);
-  const lastActivity = useRef<FeedWindow<ActivityItem>>(undefined);
+  const [pendingKey, setPendingKey] = useState<string>();
+  const [windows, setWindows] = useState<FeedWindows>({});
+  const lastWindows = useRef<FeedWindows>({});
   const loading = useRef<AbortController>(undefined);
   const focus = useRef<AbortController>(undefined);
+  const showingRounds = view === 'rounds';
 
-  const effectiveFilters = view === 'rounds' ? roundFilters : defaultRoundFilters;
-  const openOnly = view === 'active';
-  const filters = useMemo<ListRoundsRequest>(() => {
-    const { sort, includeHidden, year, month } = effectiveFilters;
-    return {
-      sort,
-      includeHidden,
-      openOnly: openOnly || undefined,
-      month: sort === 'DATE' && year !== undefined && month !== undefined
-        ? `${year}-${String(month + 1).padStart(2, '0')}` : undefined,
-      year: sort === 'DATE' && month === undefined ? year : undefined,
-      timeZone,
-    };
-  }, [effectiveFilters, openOnly]);
-  const key = JSON.stringify([sessionId, filters]);
-  const activityView = view === 'rounds' ? undefined : activityViews[view];
-  const activityKey = JSON.stringify([sessionId, activityView]);
+  const effectiveFilters = showingRounds ? roundFilters : defaultRoundFilters;
+  const { sort, includeHidden, year, month } = effectiveFilters;
+  const filters = useMemo<ListRoundsRequest>(() => ({
+    sort,
+    includeHidden,
+    month: sort === 'DATE' && year !== undefined && month !== undefined
+      ? `${year}-${String(month + 1).padStart(2, '0')}` : undefined,
+    year: sort === 'DATE' && month === undefined ? year : undefined,
+    timeZone,
+  }), [sort, includeHidden, year, month]);
+  const key = JSON.stringify([sessionId, view, showingRounds ? filters : undefined]);
   const clients = useMemo(() => {
     const configuration = createApiConfiguration({ sessionId });
     return { rounds: new RoundsApi(configuration), activity: new ActivityApi(configuration) };
   }, [sessionId]);
 
-  const load = useCallback(async (mode: LoadMode, focusSignal?: AbortSignal) => {
+  const saveWindow = useCallback((next: FeedWindow, clearPrivateData = false) => {
+    const updated = { ...(clearPrivateData ? {} : lastWindows.current), [view]: next };
+    lastWindows.current = updated;
+    setWindows(updated);
+  }, [view]);
+
+  const load = useCallback(async (mode: FeedPageMode, focusSignal?: AbortSignal) => {
     if (!sessionId || demoMode || !focusSignal || focusSignal.aborted || (mode !== 'refresh' && loading.current)) return;
     loading.current?.abort();
     const request = new AbortController();
@@ -67,65 +73,37 @@ export function useHomeFeed(view: FeedView, roundFilters: RoundFilters) {
     focusSignal.addEventListener('abort', abort);
     loading.current = request;
     const isCurrent = () => loading.current === request && !signal.aborted;
-    if (mode !== 'poll') setPending(true);
+    if (mode !== 'poll') setPendingKey(key);
 
-    async function loadRounds() {
-      const previous = lastRounds.current?.key === key ? lastRounds.current.pages : [];
-      try {
-        const pages = await updateFeedPages(previous, mode === 'moreRounds' ? 'more' : mode === 'poll' ? 'poll' : 'refresh',
-          (cursor, ifNoneMatch) => fetchPage(() => clients.rounds.listRoundsRaw({ ...filters, cursor, ifNoneMatch }, { signal })));
-        if (!isCurrent()) return;
-        const next = { key, pages };
-        lastRounds.current = next;
-        setRoundList(next);
-        setRoundError(undefined);
-      } catch (cause) {
-        const error = await describeApiError(cause, mode === 'moreRounds' ? 'Couldn’t load more rounds.' : 'Couldn’t load rounds.');
-        if (!isCurrent()) return;
-        const denied = isAccessDenied(error.status);
-        if (denied) {
-          lastRounds.current = undefined;
-          setRoundList(undefined);
-        }
-        setRoundError({ key, message: error.message, more: !denied && mode === 'moreRounds' });
-      }
-    }
-
-    async function loadActivity(view: ListActivityFeedViewEnum) {
-      const previous = lastActivity.current?.key === activityKey ? lastActivity.current.pages : [];
-      try {
-        const pages = await updateFeedPages(previous, mode === 'moreActivity' ? 'more' : mode === 'poll' ? 'poll' : 'refresh',
-          (cursor, ifNoneMatch) => fetchPage(() => clients.activity.listActivityFeedRaw({ view, cursor, ifNoneMatch }, { signal })));
-        if (!isCurrent()) return;
-        const next = { key: activityKey, pages };
-        lastActivity.current = next;
-        setActivityList(next);
-        setActivityError(undefined);
-      } catch (cause) {
-        const error = await describeApiError(cause, mode === 'moreActivity' ? 'Couldn’t load more activity.' : 'Couldn’t load activity.');
-        if (!isCurrent()) return;
-        const denied = isAccessDenied(error.status);
-        if (denied) {
-          lastActivity.current = undefined;
-          setActivityList(undefined);
-        }
-        setActivityError({ key: activityKey, message: error.message, more: !denied && mode === 'moreActivity' });
-      }
-    }
-
+    const cached = lastWindows.current[view];
+    const previous = cached?.key === key ? cached.pages : undefined;
+    const label = showingRounds ? 'rounds' : view === 'active' ? 'voting invites' : view === 'submitted' ? 'submitted votes' : 'notifications';
     try {
-      await Promise.all([
-        showRounds && mode !== 'moreActivity' && loadRounds(),
-        activityView && mode !== 'moreRounds' && loadActivity(activityView),
-      ]);
+      const pages = await updateFeedPages<FeedItem>(previous ?? [], mode, (cursor, ifNoneMatch) => showingRounds
+        ? fetchPage(() => clients.rounds.listRoundsRaw({ ...filters, cursor, ifNoneMatch }, { signal }))
+        : fetchPage(() => clients.activity.listActivityFeedRaw({ view: activityViews[view], cursor, ifNoneMatch }, { signal })));
+      if (isCurrent()) saveWindow({ key, pages });
+    } catch (cause) {
+      const error = await describeApiError(cause, `Couldn’t load ${mode === 'more' ? 'more ' : ''}${label}.`);
+      if (!isCurrent()) return;
+      const denied = isAccessDenied(cause, error.status);
+      const stale = !denied && previous !== undefined && mode !== 'more';
+      saveWindow({
+        key,
+        pages: denied ? undefined : previous,
+        error: {
+          message: stale ? `This list may be out of date. ${error.message}` : error.message,
+          mode: !denied && mode === 'more' ? 'more' : 'refresh',
+        },
+      }, denied);
     } finally {
       focusSignal.removeEventListener('abort', abort);
       if (loading.current === request) {
         loading.current = undefined;
-        setPending(false);
+        setPendingKey(undefined);
       }
     }
-  }, [activityKey, activityView, clients, demoMode, filters, key, sessionId, showRounds]);
+  }, [clients, demoMode, filters, key, saveWindow, sessionId, showingRounds, view]);
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
@@ -154,64 +132,59 @@ export function useHomeFeed(view: FeedView, roundFilters: RoundFilters) {
 
   const changeVisibility = async (round: RoundCard) => {
     const signal = focus.current?.signal;
+    if (!signal || signal.aborted) return;
     try {
-      await clients.rounds.setRoundHidden({ id: round.id, hiddenInput: { hidden: !round.hidden } });
+      await clients.rounds.setRoundHidden({ id: round.id, hiddenInput: { hidden: !round.hidden } }, { signal });
       await load('refresh', signal);
-    } catch {
-      Alert.alert('Couldn’t update this round', 'Try again in a moment.');
+    } catch (cause) {
+      const error = await describeApiError(cause, 'Try again in a moment.');
+      if (signal.aborted) return;
+      if (isAccessDenied(cause, error.status)) {
+        loading.current?.abort();
+        loading.current = undefined;
+        setPendingKey(undefined);
+        saveWindow({ key, error: { message: error.message, mode: 'refresh' } }, true);
+      } else {
+        Alert.alert('Couldn’t update this round', error.message);
+      }
     }
   };
 
-  const current = showRounds && roundList?.key === key ? roundList : undefined;
-  const currentActivity = showActivity && activityList?.key === activityKey ? activityList : undefined;
+  const current = windows[view]?.key === key && !demoMode ? windows[view] : undefined;
   const sections = useMemo<FeedSection[]>(() => {
-    const rounds = current ? feedItems(current.pages) : [];
-    const activity = currentActivity ? feedItems(currentActivity.pages) : [];
-    if (view === 'active') {
-      return [
-        { title: 'Invited to vote', data: activity },
-        { title: 'Rounds you host', data: rounds },
-      ].filter((section) => section.data.length > 0);
-    }
-    if (view !== 'rounds') return activity.length ? [{ title: '', data: activity }] : [];
-    if (roundFilters.sort === 'DATE' && roundFilters.month !== undefined) {
-      return rounds.length ? [{ title: '', data: rounds }] : [];
-    }
+    const items = feedItems(current?.pages ?? []);
+    if (!items.length) return [];
+    if (!showingRounds || (sort === 'DATE' && month !== undefined)) return [{ title: '', data: items }];
     const groups = new Map<string, RoundCard[]>();
-    for (const round of rounds) {
-      const label = heading(round, roundFilters.sort);
+    for (const round of items) {
+      if ('kind' in round) continue;
+      const label = heading(round, sort);
       const group = groups.get(label);
       if (group) group.push(round);
       else groups.set(label, [round]);
     }
     return [...groups].map(([title, data]) => ({ title, data }));
-  }, [current, currentActivity, roundFilters.month, roundFilters.sort, view]);
+  }, [current, month, showingRounds, sort]);
 
-  const roundsFailed = showRounds && roundError?.key === key ? roundError : undefined;
-  const activityFailed = showActivity && activityError?.key === activityKey ? activityError : undefined;
-  const ready = demoMode || ((!showRounds || current || roundsFailed) && (!showActivity || currentActivity || activityFailed));
   return {
     sections,
-    listKey: view + ':' + key,
-    error: roundsFailed?.message ?? activityFailed?.message,
-    ready: Boolean(ready),
-    pending,
-    hasMoreRounds: Boolean(current?.pages.at(-1)?.next),
-    hasMoreActivity: Boolean(currentActivity?.pages.at(-1)?.next),
+    listKey: key,
+    error: current?.error?.message,
+    hasData: Boolean(current?.pages),
+    ready: demoMode || Boolean(current),
+    pending: pendingKey === key,
+    hasMore: Boolean(current?.pages?.at(-1)?.next),
     sessionId,
     refresh: () => { void load('refresh', focus.current?.signal); },
-    retry: () => {
-      const mode = roundsFailed?.more ? 'moreRounds' : activityFailed?.more ? 'moreActivity' : 'refresh';
-      void load(mode, focus.current?.signal);
-    },
-    loadMoreRounds: () => { void load('moreRounds', focus.current?.signal); },
-    loadMoreActivity: () => { void load('moreActivity', focus.current?.signal); },
+    retry: () => { void load(current?.error?.mode ?? 'refresh', focus.current?.signal); },
+    loadMore: () => { void load('more', focus.current?.signal); },
     changeVisibility,
   };
 }
 
-function isAccessDenied(status?: number) {
-  return status === 401 || status === 403;
+function isAccessDenied(cause: unknown, status?: number) {
+  const failure = cause instanceof FetchError ? cause.cause : cause;
+  return failure instanceof ApiSessionError || status === 401 || status === 403 || status === 404;
 }
 
 async function fetchPage<T>(

@@ -113,6 +113,7 @@ case "${1:-}" in
         "$0" api:generate
         "$0" backend:verify
         pnpm typecheck
+        node --test apps/mobile/test/*.test.mjs
         ;;
     *)
         cat >&2 <<EOF

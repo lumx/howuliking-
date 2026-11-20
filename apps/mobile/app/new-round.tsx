@@ -1,27 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Image, Keyboard, Share, Text, View } from 'react-native';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Alert, Image, Keyboard, Linking, Platform, Pressable, Share, Text, View, useWindowDimensions } from 'react-native';
 import { ResponseError, type Round } from '@howuliking/api-client';
+import { Ionicons } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { Redirect, useRouter, useLocalSearchParams } from 'expo-router';
-import { Button, Card, ErrorText, Header, Screen, ScrollScreen, TextField } from '@/components/ui';
+import { Button, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
 import { DoneButton } from '@/components/done-button';
 import { Dialog, DialogPrompt } from '@/components/dialog';
-import { api, isApiSessionCurrent, newIdempotencyKey, uploadPhoto, type Question } from '@/api';
+import { PhotoPreparationError } from '@/prepare-photo';
+import { api, isApiSessionCurrent, newIdempotencyKey, uploadPhoto, type Question, type Template } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { QuestionEditor } from '@/components/question-editor';
-import { RecipientPicker } from '@/components/recipient-picker';
+import { RecipientPicker, useAudience } from '@/components/recipient-picker';
 import { RoundSendFooter } from '@/components/round-send-footer';
-import { themedStyles, spacing, typography } from '@/theme';
+import { themedStyles, spacing, typography, useColors } from '@/theme';
 import { useData, useSession } from '@/state';
 import { clearRoundDraft, copyDraftPhoto, deleteDraftPhoto, draftPhoto, readRoundDraft, saveRoundDraft, type RoundDraft } from '@/round-draft';
 import { sendRoundDraft, type RoundDeliveryStage } from '@/round-delivery';
 import { testIds } from '@/test-ids';
 
-const starters: Question[] = ['Overall vibe', 'Style points', 'Commitment to the bit'].map((prompt, position) => ({
+const starters: Question[] = ['Overall', 'Creativity', 'Would try again'].map((prompt, position) => ({
   id: `default-${position}`, prompt, position,
 }));
 type SendError = { message: string; next: 'upload' | 'replace' | 'send' };
+type PhotoError = { message: string; next?: 'retry' | 'settings' };
+type TemplateSave = { status: 'saving' | 'saved' } | { status: 'error'; message: string };
+const rejectedTextMessage = 'Edit the title or questions to focus on things and experiences.';
+
+function samePrompts(left: Question[], right: Question[]) {
+  return left.length === right.length && left.every(({ prompt }, index) => prompt === right[index].prompt);
+}
 
 function blankDraft(): RoundDraft {
   return {
@@ -42,18 +51,23 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const router = useRouter();
   const styles = useStyles();
   const { templateId } = useLocalSearchParams<{ templateId?: string }>();
-  const { templates, refresh } = useData();
+  const { templates, listStatus, refresh } = useData();
   const { sessionId } = useSession();
   const [draft, setDraft] = useState<RoundDraft>();
+  const audience = useAudience({ friendIds: draft?.friendIds ?? [], groupIds: draft?.groupIds ?? [] });
+  const [choosingAudience, setChoosingAudience] = useState(false);
+  const { fontScale } = useWindowDimensions();
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveFailed, setSaveFailed] = useState(false);
   const [stage, setStage] = useState<RoundDeliveryStage>();
   const [sendError, setSendError] = useState<SendError>();
-  const [photoError, setPhotoError] = useState('');
+  const [photoError, setPhotoError] = useState<PhotoError>();
   const [unsavedPhoto, setUnsavedPhoto] = useState<string>();
   const [preparingPhoto, setPreparingPhoto] = useState(false);
-  const [dialog, setDialog] = useState<'choose' | 'save'>();
+  const [dialog, setDialog] = useState<'choose' | 'save' | Template>();
+  const handledTemplate = useRef<string>(undefined);
+  const [templateSave, setTemplateSave] = useState<TemplateSave>();
   const currentDraft = useRef<RoundDraft>(undefined);
   const finished = useRef(false);
   const publishingNow = useRef(false);
@@ -62,6 +76,12 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const saveEdits = useCallback((next: RoundDraft) =>
     saveRoundDraft(accountId, next).then(() => setSaveFailed(false), () => setSaveFailed(true)),
   [accountId]);
+
+  useEffect(() => {
+    if (Platform.OS === 'ios' && photoError && draft?.step === 'moment') {
+      AccessibilityInfo.announceForAccessibility(photoError.message);
+    }
+  }, [photoError, draft?.step]);
 
   useEffect(() => {
     let active = true;
@@ -74,21 +94,10 @@ function RoundDraft({ accountId }: { accountId: string }) {
     return () => { active = false; };
   }, [accountId, loadAttempt]);
 
-  useEffect(() => {
-    const current = currentDraft.current;
-    if (!current || current.publishPending || stage || pickingPhoto.current || finished.current) return;
-    const template = templates.find((item) => item.id === templateId);
-    if (!template || current.appliedTemplateId === template.id) return;
-    const next = { ...current, questions: template.questions, appliedTemplateId: template.id };
+  const showDraft = useCallback((next: RoundDraft) => {
     currentDraft.current = next;
     setDraft(next);
-    void saveEdits(next);
-  }, [draft, preparingPhoto, saveEdits, stage, templateId, templates]);
-
-  function showDraft(next: RoundDraft) {
-    currentDraft.current = next;
-    setDraft(next);
-  }
+  }, []);
 
   async function commitDraft(next: RoundDraft) {
     await saveRoundDraft(accountId, next);
@@ -96,26 +105,48 @@ function RoundDraft({ accountId }: { accountId: string }) {
     setSaveFailed(false);
   }
 
-  function update(change: Partial<RoundDraft>) {
+  const update = useCallback((change: Partial<RoundDraft>) => {
     const current = currentDraft.current;
     if (!current || current.publishPending || publishingNow.current || pickingPhoto.current || finished.current) return;
     setSendError(undefined);
     const next = { ...current, ...change };
+    if (next.title !== current.title || !samePrompts(next.questions, current.questions)) next.textRejected = false;
     showDraft(next);
     void saveEdits(next);
-  }
+  }, [saveEdits, showDraft]);
+
+  const chooseTemplate = useCallback((template: Template) => {
+    const current = currentDraft.current;
+    if (!current || current.publishPending || publishingNow.current || pickingPhoto.current || finished.current) return;
+    if (samePrompts(current.questions, template.questions)) {
+      setDialog(undefined);
+    } else if (current.title || current.photoName || current.assetId || current.step === 'send'
+      || current.friendIds.length || current.groupIds.length || !samePrompts(current.questions, starters)) {
+      setDialog(template);
+    } else {
+      update({ questions: template.questions });
+      setDialog(undefined);
+    }
+  }, [update]);
+
+  useEffect(() => {
+    if (!draft || draft.publishPending || stage || preparingPhoto || pickingPhoto.current || finished.current
+      || templateId === handledTemplate.current) return;
+    const template = templates.find((item) => item.id === templateId);
+    if (!template) return;
+    handledTemplate.current = template.id;
+    chooseTemplate(template);
+  }, [chooseTemplate, draft, preparingPhoto, stage, templateId, templates]);
 
   if (!draft) {
     return (
       <ScrollScreen>
-        <Header title="New round" right={<DoneButton />} />
-        {loadFailed ? <>
-          <ErrorText>Couldn’t open the saved draft.</ErrorText>
-          <Button label="Retry loading draft" onPress={() => {
+        <Header title="New round" right={<DoneButton label="Close" />} />
+        {loadFailed ? <Notice tone="error" message="Couldn’t open the saved draft."
+          action={{ label: 'Retry loading draft', onPress: () => {
             setLoadFailed(false);
             setLoadAttempt((previous) => previous + 1);
-          }} />
-        </> : <Text style={styles.note}>Loading draft…</Text>}
+          } }} /> : <Text accessibilityLiveRegion="polite" style={styles.note}>Loading draft…</Text>}
       </ScrollScreen>
     );
   }
@@ -127,7 +158,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const busy = stage !== undefined || preparingPhoto;
   const replacePhoto = !draft.publishPending && (draft.photoRejected || sendError?.next === 'replace' || (!image && !draft.assetId));
   const retryUpload = sendError?.next === 'upload' || (!draft.assetId && Boolean(draft.photoUploadKey));
-  const hasRecipients = Boolean(friendIds.length || groupIds.length);
+  const hasRecipients = Boolean(audience?.length);
 
   function editQuestions(from: 'moment' | 'send') {
     returnFromQuestions.current = from;
@@ -154,48 +185,54 @@ function RoundDraft({ accountId }: { accountId: string }) {
   async function pickPhoto(camera: boolean, retryUri?: string) {
     if (pickingPhoto.current || publishingNow.current || finished.current) return;
     pickingPhoto.current = true;
-    setPhotoError('');
     let selected = retryUri;
     try {
       if (retryUri) {
         setPreparingPhoto(true);
         await savePhoto(retryUri);
+        setPhotoError(undefined);
         return;
       }
-      if (camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
-        Alert.alert('Camera access needed', 'You can choose a photo from your library.');
-        return;
+      if (camera) {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          setPhotoError(permission.canAskAgain
+            ? { message: 'Camera access is off. Try taking a photo again or choose one from your library.' }
+            : { message: 'Camera access is off. Enable it in Settings or choose a photo from your library.', next: 'settings' });
+          return;
+        }
       }
-      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.8 };
+      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 1 };
       const result = camera ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
       if (result.canceled) return;
       selected = result.assets[0].uri;
       setPreparingPhoto(true);
       await savePhoto(selected);
+      setPhotoError(undefined);
     } catch {
-      setPhotoError(selected ? 'Couldn’t save the selected photo. Try saving it again or choose another photo.'
-        : 'Couldn’t open the photo picker. Try again.');
+      setPhotoError(selected
+        ? { message: 'Couldn’t save the selected photo. Try saving it again or choose another photo.', next: 'retry' }
+        : { message: camera ? 'Couldn’t open the camera. Try again or choose a photo.' : 'Couldn’t open the photo library. Try again.' });
     } finally {
       pickingPhoto.current = false;
       setPreparingPhoto(false);
     }
   }
 
-  function chooseTemplate() {
-    if (!templates.length) {
-      router.push('/templates');
-      return;
-    }
-    setDialog('choose');
-  }
-
-  function saveTemplate(name: string) {
-    if (!sessionId || !hasQuestions) return;
+  async function saveTemplate(name: string) {
+    if (!sessionId || !hasQuestions || templateSave?.status === 'saving') return;
     setDialog(undefined);
-    void api.createTemplate(name, questions, sessionId).then(async () => {
-      await refresh();
-      Alert.alert('Template saved');
-    }).catch(() => Alert.alert('Could not save template'));
+    setTemplateSave({ status: 'saving' });
+    try {
+      await api.createTemplate(name, questions, sessionId);
+      setTemplateSave({ status: 'saved' });
+      void refresh('templates');
+    } catch (cause) {
+      const problem = await describeApiError(cause, 'Couldn’t save the template. Try again.');
+      setTemplateSave({ status: 'error', message: problem.status === undefined
+        ? 'Couldn’t confirm the template was saved. Check your templates before trying again.' : problem.message });
+      void refresh('templates');
+    }
   }
 
   async function showPublished(round: Round, share: boolean) {
@@ -204,14 +241,16 @@ function RoundDraft({ accountId }: { accountId: string }) {
     if (sessionId && isApiSessionCurrent(sessionId)) {
       router.replace({ pathname: '/round/[id]', params: { id: round.id } });
       if (share && round.shareUrl) {
-        void Share.share({ message: round.shareUrl }).catch(() => Alert.alert('Open the round to share your link.'));
+        void Share.share({ message: round.shareUrl }).catch(() => {
+          Alert.alert('Couldn’t open sharing', 'Use Share invite link from the round to try again.');
+        });
       }
     }
   }
 
   async function publish() {
     const attempt = currentDraft.current;
-    if (!sessionId || !attempt || pickingPhoto.current || publishingNow.current || finished.current) return;
+    if (!sessionId || !attempt || attempt.textRejected || pickingPhoto.current || publishingNow.current || finished.current) return;
     if (!attempt.publishPending && (replacePhoto || !canPreview || !hasQuestions || !hasRecipients)) return;
     publishingNow.current = true;
     Keyboard.dismiss();
@@ -230,7 +269,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
         save: (fields) => commitDraft({ ...attempt, ...fields }),
         upload: async (uploadKey) => {
           if (!image) throw new Error('Photo missing');
-          return (await uploadPhoto(image, sessionId, 1600, uploadKey)).id;
+          return (await uploadPhoto(image, sessionId, 'ROUND', uploadKey)).id;
         },
         publish: (assetId) => api.createRound({
           title: attempt.title.trim(), assetId, questions: attempt.questions,
@@ -262,7 +301,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
     if (!current) return;
     if (phase === 'uploading') {
       const stillAvailable = Boolean(draftPhoto(accountId, current.photoName));
-      const rejected = problem.status === 413 || problem.status === 415
+      const rejected = cause instanceof PhotoPreparationError || problem.status === 413 || problem.status === 415
         || ['INVALID_PHOTO', 'PHOTO_FLAGGED', 'IMAGE_TOO_LARGE'].includes(problem.code ?? '');
       if (rejected) {
         const next = { ...current, photoRejected: true };
@@ -270,10 +309,19 @@ function RoundDraft({ accountId }: { accountId: string }) {
         await saveEdits(next);
       }
       const message = !stillAvailable ? 'The photo is no longer on this device. Choose a replacement to keep going.'
+        : cause instanceof PhotoPreparationError ? cause.message
         : problem.status === 415 ? 'This photo format isn’t supported. Choose a different photo.'
         : problem.status === 413 ? 'This photo is too large. Choose a smaller photo.'
         : problem.message;
-      setSendError({ message, next: rejected || !stillAvailable ? 'replace' : 'upload' });
+      const next = rejected || !stillAvailable ? 'replace' : 'upload';
+      setSendError({ message: next === 'upload' ? `${message} Your photo and draft are saved.` : message, next });
+      return;
+    }
+
+    if (phase === 'sending' && problem.code === 'TEXT_FLAGGED') {
+      const next = { ...current, publishPending: false, textRejected: true };
+      showDraft(next);
+      await saveEdits(next);
       return;
     }
 
@@ -304,27 +352,44 @@ function RoundDraft({ accountId }: { accountId: string }) {
       : problem.message, next: 'send' });
   }
 
-  const header = <Header title="New round" right={<DoneButton disabled={busy} />} />;
-  const photoFeedback = (
-    <DraftPhotoFeedback error={photoError} busy={busy} preparing={preparingPhoto}
-      retry={unsavedPhoto ? () => pickPhoto(false, unsavedPhoto) : undefined} />
-  );
-  const saveWarning = saveFailed ? <>
-    <ErrorText>Couldn’t save your latest edits on this device.</ErrorText>
-    <Button label="Retry saving draft" variant="secondary" disabled={busy} onPress={() => {
+  const header = <Header title="New round" right={<DoneButton label="Close" disabled={busy} />} />;
+  const retryPhotoSave = photoError?.next === 'retry' ? unsavedPhoto : undefined;
+  const photoNoticeAction = retryPhotoSave ? { label: 'Retry saving photo', onPress: () => pickPhoto(false, retryPhotoSave) }
+    : photoError?.next === 'settings' ? { label: 'Open Settings', onPress: () => {
+      void Linking.openSettings().catch(() => {
+        setPhotoError({ message: 'Couldn’t open Settings. Open your device settings or choose a photo from your library.', next: 'settings' });
+      });
+    } } : undefined;
+  const photoFeedback = preparingPhoto
+    ? <Text accessibilityLiveRegion="polite" style={styles.note}>Saving photo to draft…</Text>
+    : <Notice message={photoError?.message ?? (photoName && !image && !draft.assetId ? 'Choose your photo again to continue.' : '')}
+      action={photoNoticeAction} />;
+  const saveWarning = saveFailed ? <Notice message="Couldn’t save your latest edits. Keep this screen open and try again."
+    action={busy ? undefined : { label: 'Retry saving draft', onPress: () => {
       if (currentDraft.current) void saveEdits(currentDraft.current);
-    }} />
-  </> : null;
+    } }} /> : null;
   const templateDialog = dialog && (
-    <Dialog title={dialog === 'choose' ? 'Use a template' : 'Save as template'} onClose={() => setDialog(undefined)}>
+    <Dialog title={dialog === 'choose' ? 'Use a template' : dialog === 'save' ? 'Save as template' : 'Replace questions?'}
+      onClose={() => setDialog(undefined)}>
       {dialog === 'choose' ? templates.map((template) => (
-        <Button key={template.id} label={template.title} variant="secondary" onPress={() => {
-          update({ questions: template.questions });
-          setDialog(undefined);
-        }} />
-      )) : <DialogPrompt label="Template name" submitLabel="Save template" maxLength={80} onSubmit={saveTemplate} />}
+        <Button key={template.id} label={template.title} variant="secondary" onPress={() => chooseTemplate(template)} />
+      )) : dialog === 'save'
+        ? <DialogPrompt label="Template name" submitLabel="Save template" maxLength={80} onSubmit={saveTemplate} />
+        : <>
+          <Text style={styles.note}>Use the questions from {dialog.title} in this draft?</Text>
+          <Button label="Replace questions" onPress={() => {
+            update({ questions: dialog.questions });
+            setDialog(undefined);
+          }} />
+          <Button label="Keep draft questions" variant="secondary" onPress={() => setDialog(undefined)} />
+        </>}
     </Dialog>
   );
+  const templateStatus = listStatus.templates === 'error'
+    ? <Notice message="Couldn’t load templates."
+      action={{ label: 'Retry loading templates', onPress: () => void refresh('templates') }} />
+    : listStatus.templates === 'loading'
+      ? <Text accessibilityLiveRegion="polite" style={styles.note}>Loading templates…</Text> : null;
 
   if (step === 'questions') {
     return <Screen>
@@ -332,14 +397,22 @@ function RoundDraft({ accountId }: { accountId: string }) {
         header={<>
           {header}
           {saveWarning}
-          <Button label="Use a template" onPress={chooseTemplate} variant="secondary" />
-          <Text style={styles.heading}>Questions</Text>
-          <Text style={styles.note}>Hold and drag to reorder.</Text>
+          <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
+          {draft.textRejected ? <Notice message={rejectedTextMessage} /> : null}
+          {templateStatus ?? (templates.length
+            ? <Button label="Use a template" onPress={() => setDialog('choose')} variant="secondary" />
+            : <Text style={styles.note}>No saved templates yet.</Text>)}
         </>}
         footer={<>
-          {canPreview ? <Button label="Preview and send" disabled={!hasQuestions} onPress={() => update({ step: 'send' })} /> : null}
-          <Button label="Save as template" variant="secondary" disabled={!sessionId || !hasQuestions} onPress={() => setDialog('save')} />
-          <Button label="Back" variant="ghost" onPress={() => update({ step: returnFromQuestions.current })} />
+          {canPreview
+            ? <Button label="Preview and send" disabled={!hasQuestions} onPress={() => update({ step: 'send' })} />
+            : <Button label="Back to moment" onPress={() => update({ step: 'moment' })} />}
+          {templateSave?.status === 'saved' ? <Notice tone="success" message="Template saved." /> : null}
+          {templateSave?.status === 'error' ? <Notice message={templateSave.message} /> : null}
+          <Button label={templateSave?.status === 'saving' ? 'Saving template…' : 'Save as template'} variant="secondary"
+            disabled={!sessionId || !hasQuestions || templateSave?.status === 'saving'} onPress={() => setDialog('save')} />
+          {canPreview ? <Button label="Back" icon="arrow-back" variant="ghost"
+            onPress={() => update({ step: returnFromQuestions.current })} /> : null}
         </>}
       />
       {templateDialog}
@@ -348,50 +421,62 @@ function RoundDraft({ accountId }: { accountId: string }) {
 
   const sendLabel = draft.publishPending ? 'Check delivery'
     : retryUpload ? 'Retry upload' : sendError ? 'Retry send' : 'Send to friends';
-  const retryPhotoSave = photoError ? unsavedPhoto : undefined;
+  const audienceDetail = !audience ? 'Audience unverified' : hasRecipients || draft.publishPending
+    ? `${audience.length} ${audience.length === 1 ? 'friend' : 'friends'}` : 'Choose friends';
+  const audienceHint = draft.publishPending ? 'View your audience.' : 'Choose who can see this round.';
   const photoAction = retryPhotoSave
     ? { label: 'Retry saving photo', testID: testIds.draft.choosePhoto, onPress: () => pickPhoto(false, retryPhotoSave) }
     : { label: 'Choose a replacement photo', testID: testIds.draft.choosePhoto, onPress: () => pickPhoto(false) };
-  const footer = step === 'send' ? (
-    <RoundSendFooter
-      action={replacePhoto || retryPhotoSave
-        ? photoAction
-        : { label: sendLabel, testID: testIds.draft.send, onPress: publish }}
-      disabled={busy || (!replacePhoto && !retryPhotoSave && !draft.publishPending && (!canPreview || !hasQuestions || !hasRecipients))}
-      stage={stage} savingPhoto={preparingPhoto} photoUploaded={Boolean(draft.assetId)}
-      error={photoError || sendError?.message || (draft.photoRejected ? 'This photo couldn’t be used. Your questions and recipients are saved.' : undefined)}
-      hint={draft.publishPending ? 'Your photo is uploaded. Check whether your round was sent.'
-        : replacePhoto ? 'Your questions and recipients are saved.'
-        : !hasRecipients ? 'Choose at least one recipient to send this round.'
-        : retryUpload ? 'Your photo and draft are saved. You can retry here.' : undefined}
-    />
-  ) : undefined;
+  const footer = step === 'send' ? <RoundSendFooter
+    audience={<ComposerRow icon="lock-closed-outline" label={`Private · ${audienceDetail}`}
+      action={hasRecipients && !draft.publishPending ? 'Change' : undefined} hint={audienceHint}
+      onPress={() => setChoosingAudience(true)} disabled={busy} />}
+    action={draft.textRejected ? { label: 'Edit title', testID: testIds.draft.editMoment, onPress: () => update({ step: 'moment' }) }
+      : replacePhoto || retryPhotoSave ? photoAction : { label: sendLabel, testID: testIds.draft.send, onPress: publish }}
+    disabled={busy || (!draft.textRejected && !replacePhoto && !retryPhotoSave && !draft.publishPending && (!canPreview || !hasQuestions || !hasRecipients))}
+    stage={stage} savingPhoto={preparingPhoto} photoUploaded={Boolean(draft.assetId)}
+    error={draft.textRejected ? rejectedTextMessage
+      : photoError?.message || sendError?.message || (draft.photoRejected ? 'This photo couldn’t be used. Choose a different photo.' : undefined)}
+    hint={draft.publishPending ? 'Your photo is uploaded. Check whether your round was sent.'
+      : replacePhoto ? 'Your questions and recipients are saved.'
+      : !audience ? 'Open your audience to check the recipient lists.'
+      : !hasRecipients ? 'Choose at least one friend.'
+      : retryUpload ? 'Your photo and draft are saved. You can retry here.' : undefined}
+  /> : undefined;
 
   return (
-    <ScrollScreen key={step} keyboard footer={footer}>
+    <ScrollScreen key={step} keyboard footer={fontScale < 1.6 ? footer : undefined}>
       {header}
       {saveWarning}
       {step === 'moment' ? (
         <>
-          {photoFeedback}
-          <MomentForm title={title} image={image} missingPhoto={Boolean(photoName && !image && !draft.assetId)}
+          {templateId && handledTemplate.current !== templateId && !draft.publishPending ? templateStatus : null}
+          <MomentForm title={title} image={image} photoFeedback={photoFeedback}
+            titleFeedback={draft.textRejected ? rejectedTextMessage : undefined}
             busy={busy} canPreview={canPreview} setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto}
             onContinue={() => hasQuestions ? update({ step: 'send' }) : editQuestions('moment')}
-            onChooseTemplate={chooseTemplate} onEditQuestions={() => editQuestions('moment')} />
+            questionCount={questions.length} onEditQuestions={() => editQuestions('moment')} />
         </>
       ) : (
         <>
           <MomentPreview title={title} image={image} questions={questions} uploaded={Boolean(draft.assetId)} />
           <View style={styles.editActions}>
-            <Button testID={testIds.draft.editMoment} label="Edit moment" variant="ghost" onPress={() => update({ step: 'moment' })} disabled={busy || draft.publishPending} />
-            <Button label="Edit questions" variant="ghost" disabled={busy || draft.publishPending} onPress={() => editQuestions('send')} />
+            {!draft.textRejected ? <Button testID={testIds.draft.editMoment} label="Edit moment" icon="pencil-outline" variant="ghost" onPress={() => update({ step: 'moment' })} disabled={busy || draft.publishPending} /> : null}
+            <Button label="Edit questions" icon="list-outline" variant="ghost" disabled={busy || draft.publishPending} onPress={() => editQuestions('send')} />
           </View>
           {(retryPhotoSave || (retryUpload && !replacePhoto)) && !draft.publishPending && !busy
             ? <Button label="Replace photo" variant="secondary" onPress={() => pickPhoto(false)} /> : null}
-          <Text accessibilityRole="header" style={styles.heading}>Send to</Text>
-          <RecipientPicker friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
-            setFriendIds={(value) => update({ friendIds: value })}
-            setGroupIds={(value) => update({ groupIds: value })} />
+          {choosingAudience && <Dialog title="Private audience" closeLabel="Done" onClose={() => setChoosingAudience(false)}>
+            {audience?.length ? <>
+              <Text accessibilityRole="header" style={styles.audienceHeading}>Selected friends</Text>
+              <Text style={styles.note}>{audience.map((friend) => `${friend.displayName} (@${friend.username})`).join(', ')}</Text>
+            </> : null}
+            <RecipientPicker friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
+              onOpenFriends={() => setChoosingAudience(false)}
+              setFriendIds={(value) => update({ friendIds: value })}
+              setGroupIds={(value) => update({ groupIds: value })} />
+          </Dialog>}
+          {fontScale >= 1.6 ? footer : null}
         </>
       )}
       {templateDialog}
@@ -399,45 +484,33 @@ function RoundDraft({ accountId }: { accountId: string }) {
   );
 }
 
-function DraftPhotoFeedback({ error, busy, preparing, retry }: {
-  error: string;
-  busy: boolean;
-  preparing: boolean;
-  retry?: () => void;
-}) {
-  const styles = useStyles();
-  return <>
-    {preparing ? <Text accessibilityLiveRegion="polite" style={styles.note}>Saving photo to draft…</Text> : null}
-    <ErrorText>{error}</ErrorText>
-    {error && retry ? <Button label="Retry saving photo" variant="secondary" disabled={busy} onPress={retry} /> : null}
-  </>;
-}
-
-function MomentForm({ title, image, missingPhoto, busy, canPreview, setTitle, pickPhoto, onContinue, onChooseTemplate, onEditQuestions }: {
+function MomentForm({ title, image, photoFeedback, titleFeedback, busy, canPreview, setTitle, pickPhoto, onContinue, questionCount, onEditQuestions }: {
   title: string;
   image?: string;
-  missingPhoto: boolean;
+  photoFeedback: ReactNode;
+  titleFeedback?: string;
   busy: boolean;
   canPreview: boolean;
   setTitle: (value: string) => void;
   pickPhoto: (camera: boolean) => void;
   onContinue: () => void;
-  onChooseTemplate: () => void;
+  questionCount: number;
   onEditQuestions: () => void;
 }) {
   const styles = useStyles();
   return (
     <>
-      {image ? <Image source={{ uri: image }} style={styles.photo} /> : null}
-      {missingPhoto ? <Text style={styles.note}>Choose your photo again to continue.</Text> : null}
+      {image ? <Image source={{ uri: image }} accessible accessibilityLabel={title.trim() || 'Photo for this round'} style={styles.photo} /> : null}
       <View style={styles.photoButtons}>
+        <Button testID={testIds.draft.choosePhoto} label="Choose photo" icon="images-outline" onPress={() => pickPhoto(false)} variant="secondary" disabled={busy} />
         <Button label="Take photo" icon="camera-outline" onPress={() => pickPhoto(true)} variant="secondary" disabled={busy} />
-        <Button testID={testIds.draft.choosePhoto} label="Choose photo" icon="images-outline" onPress={() => pickPhoto(false)} variant="ghost" disabled={busy} />
       </View>
-      <TextField testID={testIds.draft.title} label="Title" value={title} onChangeText={setTitle} placeholder="Jules’s karaoke comeback" maxLength={80} editable={!busy} />
+      {photoFeedback}
+      <Text style={styles.note}>Ask everyone pictured before sharing with your invited friends.</Text>
+      <TextField testID={testIds.draft.title} label="Title" value={title} onChangeText={setTitle} placeholder="Friday pizza night" maxLength={80} editable={!busy} />
+      {titleFeedback ? <Notice message={titleFeedback} /> : null}
+      <ComposerRow label={`Questions · ${questionCount}`} onPress={onEditQuestions} disabled={busy} />
       <Button testID={testIds.draft.continue} label="Continue" disabled={busy || !canPreview} onPress={onContinue} />
-      <Button label="Use a template" variant="secondary" onPress={onChooseTemplate} disabled={busy} />
-      <Button label="Edit questions" variant="ghost" onPress={onEditQuestions} disabled={busy} />
     </>
   );
 }
@@ -450,22 +523,48 @@ function MomentPreview({ title, image, questions, uploaded }: {
 }) {
   const styles = useStyles();
   return (
-    <Card>
-      {image ? <Image source={{ uri: image }} style={styles.preview} /> : null}
+    <View>
+      {image ? <Image source={{ uri: image }} accessible accessibilityLabel={`Photo for ${title}`} style={styles.preview} /> : null}
       {!image ? <Text style={styles.note}>{uploaded ? 'Photo is ready to send.' : 'Choose your photo again to send this round.'}</Text> : null}
       <Text accessibilityRole="header" style={styles.heading}>{title}</Text>
       {questions.map((question) => <Text style={styles.question} key={question.id}>{question.prompt}</Text>)}
-    </Card>
+    </View>
   );
+}
+
+function ComposerRow({ label, icon, action, hint, onPress, disabled }: {
+  label: string;
+  icon?: 'lock-closed-outline';
+  action?: string;
+  hint?: string;
+  onPress: () => void;
+  disabled: boolean;
+}) {
+  const styles = useStyles();
+  const colors = useColors();
+  return <Pressable accessibilityRole="button" accessibilityLabel={action ? `${label}, ${action}` : label} accessibilityHint={hint}
+    accessibilityState={{ disabled }} onPress={onPress} disabled={disabled}
+    style={({ pressed }) => [styles.disclosure, pressed && styles.pressed, disabled && styles.disabled]}>
+    {icon ? <Ionicons accessible={false} name={icon} color={colors.action} size={18} /> : null}
+    <Text style={styles.disclosureLabel}>{label}</Text>
+    {action ? <Text style={styles.disclosureAction}>{action}</Text>
+      : <Ionicons accessible={false} name="chevron-forward" color={colors.action} size={16} />}
+  </Pressable>;
 }
 
 const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
-  photo: { width: '100%', height: 250, borderRadius: 22, marginBottom: spacing.sm },
-  preview: { width: '100%', height: 180, borderRadius: 15, marginBottom: spacing.md },
-  photoButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: spacing.md },
+  photo: { width: '100%', height: 240, borderRadius: 8, marginBottom: spacing.sm },
+  preview: { width: '100%', height: 180, borderRadius: 8, marginBottom: spacing.md },
+  photoButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.sm },
   editActions: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: spacing.xs },
+  disclosure: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.xs },
+  disclosureLabel: { ...typography.button, color: colors.action, flex: 1 },
+  disclosureAction: { ...typography.button, color: colors.action },
+  pressed: { opacity: 0.72 },
+  disabled: { opacity: 0.4 },
   heading: { ...typography.heading, color: colors.ink, marginBottom: spacing.xs },
+  audienceHeading: { ...typography.body, color: colors.ink, marginTop: spacing.sm },
   note: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
   question: { ...typography.body, color: colors.ink, paddingVertical: spacing.xs },
 }));

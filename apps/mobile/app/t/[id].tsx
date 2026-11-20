@@ -3,8 +3,9 @@ import { ActivityIndicator, Alert, Share, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { ModerationApi, ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { DoneButton, exitScreen } from '@/components/done-button';
-import { Button, Card, ErrorText, Header, ScrollScreen } from '@/components/ui';
+import { Button, Card, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
 import { apiBaseUrl, createApiConfiguration } from '@/api';
+import { describeApiError } from '@/api-errors';
 import { useData, useSession } from '@/state';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
 
@@ -32,6 +33,7 @@ export default function PublicTemplateLink() {
   const [loadError, setLoadError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     const request = new AbortController();
@@ -39,6 +41,7 @@ export default function PublicTemplateLink() {
     setTemplate(undefined);
     setLoadError(false);
     setError(undefined);
+    setNotice('');
     setLoading(Boolean(shareId));
     if (!shareId) return;
     void client(undefined, true).getPublicTemplate({ shareId }, { signal }).then((next) => {
@@ -79,7 +82,7 @@ export default function PublicTemplateLink() {
       await refresh();
       router.replace({ pathname: '/new-round', params: { templateId: copied.id } });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not copy this template.');
+      setError((await describeApiError(cause, 'Couldn’t copy the template. Try again.')).message);
     } finally {
       setWorking(false);
     }
@@ -99,17 +102,22 @@ export default function PublicTemplateLink() {
     setError(undefined);
     try {
       await new ModerationApi(createApiConfiguration({ sessionId })).submitReport({ reportInput: { targetType: 'TEMPLATE', targetId: shareId, reason: 'Inappropriate or unwanted template' } });
-      Alert.alert('Thanks for letting us know', 'We’ll review this template.');
+      setNotice('Report sent.');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not report this template.');
+      setError((await describeApiError(cause, 'Couldn’t send the report. Try again.')).message);
     } finally {
       setWorking(false);
     }
   }
 
   async function shareTemplate() {
-    if (!shareId) return;
-    await Share.share({ message: `${template?.name ?? 'Shared template'}\n${publicUrl(shareId)}` });
+    if (!shareId || working) return;
+    setError(undefined);
+    try {
+      await Share.share({ message: `${template?.name ?? 'Shared template'}\n${publicUrl(shareId)}` });
+    } catch {
+      setError('Couldn’t open sharing. Try again.');
+    }
   }
 
   return (
@@ -117,13 +125,13 @@ export default function PublicTemplateLink() {
       <Header title="Shared template" right={<DoneButton />} />
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator color={colors.coral} accessibilityLabel="Loading template" />
+          <ActivityIndicator color={colors.action} accessibilityLabel="Loading template" />
           <Text style={styles.copy}>Loading template…</Text>
         </View>
       ) : template && template.shareId === shareId ? (
         <>
           <Text accessibilityRole="header" style={styles.title}>{template.name}</Text>
-          <Text style={styles.copy}>Make a copy to use these ordered questions in your own round.</Text>
+          <Text style={styles.copy}>Use these questions to start your own round.</Text>
           <Card>
             {template.questions.map((question, index) => (
               <View key={index} style={styles.question}>
@@ -132,18 +140,17 @@ export default function PublicTemplateLink() {
               </View>
             ))}
           </Card>
+          <Notice message={error ?? ''} />
+          <Notice message={notice} tone="success" />
           <Button label={working ? 'Working…' : user ? 'Use this template' : 'Sign in to use this template'}
             onPress={user ? copyTemplate : signIn} disabled={working || sessionLoading} />
-          <Button label="Share link" onPress={shareTemplate} variant="secondary" />
+          <Button label="Share link" onPress={shareTemplate} variant="secondary" disabled={working} />
           <Button label={user ? 'Report template' : 'Sign in to report'} onPress={user ? reportTemplate : signIn}
             variant="ghost" disabled={working || sessionLoading} />
-          <ErrorText style={styles.error}>{error}</ErrorText>
         </>
       ) : loadError ? (
-        <>
-          <ErrorText>Couldn’t load this template. Check your connection and try again.</ErrorText>
-          <Button label="Try again" onPress={() => setRevision((value) => value + 1)} />
-        </>
+        <ErrorState message="Couldn’t load this template."
+          action={{ label: 'Try again', onPress: () => setRevision((value) => value + 1) }} />
       ) : (
         <Card>
           <Text accessibilityRole="header" style={styles.title}>Template unavailable</Text>
@@ -158,9 +165,8 @@ export default function PublicTemplateLink() {
 const useStyles = themedStyles((colors) => ({
   center: { alignItems: 'center', paddingVertical: spacing.xl },
   title: { color: colors.ink, ...typography.heading, fontSize: 25, marginBottom: spacing.xs },
-  copy: { ...typography.body, color: colors.muted, marginBottom: spacing.lg, textAlign: 'center' },
+  copy: { ...typography.body, color: colors.muted, marginBottom: spacing.sm },
   question: { flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
-  number: { ...typography.caption, color: colors.coral, minWidth: 20 },
+  number: { ...typography.caption, color: colors.action, minWidth: 20 },
   questionText: { color: colors.ink, ...typography.body, flex: 1 },
-  error: { ...typography.caption, color: colors.danger, backgroundColor: colors.dangerSoft, padding: spacing.sm, borderRadius: 10, marginTop: spacing.sm },
 }));

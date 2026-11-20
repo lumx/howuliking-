@@ -23,7 +23,7 @@ function PushNavigation() {
       if (!active) return;
       const { kind, entityId } = notification?.data ?? {};
       if (kind === 'FRIEND_REQUEST' || kind === 'FRIEND_ACCEPTED') {
-        router.navigate({ pathname: '/(tabs)', params: { view: kind === 'FRIEND_REQUEST' ? 'todo' : 'history' } });
+        router.navigate('/activity');
       } else if ((kind === 'ROUND_INVITE' || kind === 'FIRST_BALLOT' || kind === 'ROUND_CLOSED')
         && typeof entityId === 'string'
         && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(entityId)) {
@@ -81,7 +81,7 @@ export default function RootLayout() {
       card: colors.paper,
       border: colors.line,
       text: colors.ink,
-      primary: colors.coral,
+      primary: colors.action,
     },
   };
 

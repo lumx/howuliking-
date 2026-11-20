@@ -38,8 +38,8 @@ spring:
             - authenticated
   servlet:
     multipart:
-      max-file-size: 8MB
-      max-request-size: 9MB
+      max-file-size: 600KB
+      max-request-size: 700KB
   mvc:
     problemdetails:
       enabled: true

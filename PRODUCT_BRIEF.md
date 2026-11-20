@@ -1,8 +1,8 @@
-# RateHim MVP product brief
+# how u liking? product brief
 
-RateHim is a mobile party game for friends. Start a round with a photo from a shared moment, give it a title, and ask friends to score a few playful categories. Think **Jules’s karaoke comeback** with **Song choice**, **Stage presence**, and **Commitment**, each rated from 0 to 5 stars.
+how u liking? lets you rate things and experiences with friends. Pick a photo of a meal, a game, a movie night, or a new find. Choose what to rate and ask invited friends for 0–5 stars. For a homemade pizza, try **Flavor**, **Crust**, and **Would order again**.
 
-The host creates and shares the round from the mobile app. Only signed-in friends the host invited can view and vote. Start development and beta testing on iOS, with the same experience for Android when it ships. The beta assumes adult friend groups and rounds in which the host shares their own moment. Questions score the shared activity, such as the performance or costume creativity. Friend-created rounds are a later product decision.
+The host creates and shares the round from the mobile app. Only the host and signed-in friends with an active invitation can view its private details. Start the beta with adult friend groups on iOS, followed by Android. Hosts choose the subject and questions. Photos require permission, and the app prohibits appearance ratings and abusive content.
 
 ## What to take from other apps
 
@@ -12,9 +12,9 @@ The host creates and shares the round from the mobile app. Only signed-in friend
 
 ## Navigation
 
-- **Home** shows the rounds you started, with **New round** as the main action. Keep **Sort** and **Include hidden** in the same sheet.
-- **Activity** has **To do** for round invites and friend requests, and **History** for submitted ballots and other recent updates. Recipients can find their past results here.
-- **Profile** shows your name, username, avatar, and **Edit profile**, with entries for **Friends**, **Manage groups**, and **Templates**. A top-right menu opens **Settings and privacy**.
+- **Home** separates open invitations in **To vote** from rounds you started in **My rounds**. Keep **Sort** and **Include hidden** together under **Filters**. The center tab opens **New round**.
+- **Notifications** opens from Home’s top-right bell and shows round invites, friend requests, and round updates.
+- **Profile** shows your name, username, profile picture, and **Edit profile**, with entries for **Your activity**, **Friends**, **Groups**, **Templates**, **Notification settings**, and **Settings and privacy**. Open past votes and their results from **Your activity**.
 
 ## Functional requirements
 
@@ -31,7 +31,7 @@ The host creates and shares the round from the mobile app. Only signed-in friend
 | Open a link | A friend link shows who sent it and asks the signed-in recipient to accept. A round link opens the ballot, results, or round status for the signed-in account. If the app is missing, show a neutral install page with an instruction to reopen the original link after installation. Round previews and unauthorized screens keep the photo, title, scores, and invite list private. Show next steps for the wrong account, expired links, and removed rounds. [Apple Universal Links behavior](https://developer.apple.com/documentation/technotes/tn3155-debugging-universal-links?changes=l_5) |
 | Vote | Show the photo and title above the questions. Each row starts blank and requires an explicit score of **0, 1, 2, 3, 4, or 5**. Before submission, show the selected scores and say **The host can see your name and scores.** Confirm once and lock the ballot. Keep selections on connection failure. If a retry follows a successful submission, reopen the existing receipt. Recipients can decline a round invite from Activity. |
 | View results and close a round | Show the host live averages, participation, and named ballots. Voters can see their own scores after submitting. Voter aggregates appear once the round has three ballots. Show the closing time on the invite and results screens. The proposed default is 24 hours, with **End voting** available to the host. After close, the host and voters who submitted can reopen their results. Other invited friends see **Voting ended**. |
-| Manage profile and account | **Edit profile** manages display name, unique username, and optional avatar. **Settings and privacy** groups **Account**, **Notifications**, **Blocked accounts**, and **Help**. **Account** contains email change, sign out, and in-app account deletion. Verify email changes and confirm deletion with a fresh code. Name or username changes preserve friendships, group membership, and invitations. Provide a help path for lost access to the email inbox. [Apple account management](https://developer.apple.com/design/human-interface-guidelines/managing-accounts) |
+| Manage profile and account | **Edit profile** manages display name, unique username, and an optional profile picture visible to accepted friends. **Settings and privacy** groups **Account**, **Notifications**, **Blocked accounts**, and **Help**. **Account** contains email change, sign out, and in-app account deletion. Verify email changes and confirm deletion with a fresh code. Name or username changes preserve the current profile picture, friendships, group membership, and invitations. Provide a help path for lost access to the email inbox. [Apple account management](https://developer.apple.com/design/human-interface-guidelines/managing-accounts) |
 | Manage notifications | Activity shows invites, friend requests, and round updates even when push is off. Offer push controls for **Friend activity**, **Round invites**, and **Round updates**. Start round updates with the first ballot and closure. Tapping a push opens the relevant item and fetches its current state. If phone-level notifications are off, offer to open the phone’s settings. Keep photos, voting links, and scores out of lock-screen previews. |
 | Hide, delete, and report | **Hide** controls Home visibility. **End voting** closes submissions and preserves results. **Delete round** takes the round and its photo offline after confirmation. Put **Report** in the recipient’s round menu. Blocking prevents new requests and invites and revokes private round access between the accounts. |
 
@@ -47,7 +47,7 @@ Resolve completion or rating ties newest first. Swipe right on a round card to r
 
 ### Counting and visibility
 
-- **Invite progress:** Count unique accounts successfully invited, even when groups overlap or the host sends twice. The numerator counts recipients with a submitted ballot. Declining clears the invitation from **To do** and keeps the person in the count of friends invited. Group edits keep past sends intact. Freeze completion and results at close, subject to account deletion and moderation policy.
+- **Invite progress:** Count unique accounts successfully invited, even when groups overlap or the host sends twice. The numerator counts recipients with a submitted ballot. Declining clears the invitation from **To vote** and keeps the person in the count of friends invited. Group edits keep past sends intact. Freeze completion and results at close, subject to account deletion and moderation policy.
 - **Average:** Give every submitted ballot and every category equal weight. Include zero scores, and round the displayed averages to one decimal place. Zero submitted ballots has no score. Three ballots with category scores of `5, 4, 5`, `4, 4, 4`, and `3, 4, 5` produce an overall score of **4.2 / 5**.
 - **Who can see what:** The host sees named ballots, completion totals, and aggregate scores. A voter who submitted sees their own ballot and sees averages when three ballots count toward the total. Averages remain hidden from voters when a round closes below that threshold. Authorized recipients who have yet to vote see the prompt and voting status.
 
@@ -57,10 +57,10 @@ Resolve completion or rating ties newest first. Swipe right on a round card to r
 | --- | --- |
 | Mobile experience | Test iOS first, then the same flows on Android. Use a single-column layout with large rating controls and one primary action per screen. In a first usability check, aim for a returning host to take or choose a photo and send a round within 60 seconds and an invited, signed-in friend to complete a three-question round within 30 seconds. Test the install-to-invite flow separately. |
 | Accessibility | Give each rating control a readable label with the question and score, and expose its selected state to screen readers. Support keyboard navigation, increased text size, strong contrast, and selection indicators that use more than color. Verify that users can reorder questions and hide or unhide rounds without using gestures. Test the iOS host and voter flows with VoiceOver, and Android with TalkBack. |
-| Performance | Target a usable ballot within three seconds for at least 75% of authorized opens on a representative mid-range phone over simulated 4G. Resize and compress photos for mobile viewing and show upload progress and retry controls. |
+| Performance | Target a usable ballot within three seconds for at least 75% of authorized opens on a representative mid-range phone over simulated 4G. Prepare photos on the device before upload, serve small thumbnails on Home, and show upload progress and retry controls. [Photo uploads and storage](README.md#photo-uploads-and-storage) |
 | Reliability | Enforce one ballot per signed-in account per round, including concurrent submissions and retries. A retry after a successful send should keep the same recipient set and avoid duplicate Activity entries. Show clear states for wrong account, pending friend request, expired code, already voted, closed, and deleted rounds. |
 | Privacy | Keep rounds out of public search, feeds, and link previews. Protect photo access with the same permissions as the round, strip photo location metadata, and avoid recording invite links in analytics. Deletion immediately takes a round and its photo offline. Define retention for deleted data, backups, and moderation records before beta. |
-| Abuse and moderation | Use starter questions tied to the activity or moment. Prohibit appearance-ranking, humiliating prompts, and unauthorized images. Provide reporting for rounds, users, and public templates, a support contact for removal requests, a way to filter objectionable images and text, and a process to remove content and suspend accounts. Assign someone to review reports before inviting a beta group. |
+| Abuse and moderation | Use starter questions about things and experiences. Prohibit appearance-ranking, humiliating prompts, and unauthorized images. Provide reporting for rounds, users, and public templates, a support contact for removal requests, a way to filter objectionable images and text, and a process to remove content and suspend accounts. Assign someone to review reports before inviting a beta group. |
 
 ## Technical baseline
 

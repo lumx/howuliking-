@@ -2,7 +2,8 @@ import { type ReactElement, useState } from 'react';
 import { Pressable, type StyleProp, Text, View, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
-import { Input, KeyboardLayout } from '@/components/ui';
+import { Button, Input, KeyboardLayout } from '@/components/ui';
+import { Dialog } from '@/components/dialog';
 import type { Question } from '@/api';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
 
@@ -54,10 +55,7 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle }
                 maxLength={maxLength}
                 returnKeyType="done"
               />
-              <Pressable onPress={add} accessibilityRole="button" disabled={!newQuestion.trim()}
-                  accessibilityState={{ disabled: !newQuestion.trim() }} style={styles.addButton}>
-                <Text style={styles.addText}>Add</Text>
-              </Pressable>
+              <Button label="Add question" icon="add-outline" variant="secondary" onPress={add} disabled={!newQuestion.trim()} />
             </View>
           ) : null}
           {footer}
@@ -91,56 +89,49 @@ function QuestionRow({ question, index, count, move, update, remove }: {
   const colors = useColors();
   const drag = useReorderableDrag();
 
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  function perform(action: () => void) {
+    setOptionsOpen(false);
+    action();
+  }
+
   return (
     <View style={styles.row}>
-      <Pressable
-        accessibilityLabel={`Reorder question ${index + 1}`}
-        accessibilityRole="button"
-        accessibilityActions={[
-          ...(index > 0 ? [{ name: 'decrement', label: 'Move up' }] : []),
-          ...(index + 1 < count ? [{ name: 'increment', label: 'Move down' }] : []),
-        ]}
-        onAccessibilityAction={({ nativeEvent }) => {
-          move(nativeEvent.actionName === 'increment' ? 1 : -1);
-        }}
-        onLongPress={drag}
-        style={styles.handle}
-        disabled={count === 1}
-        accessibilityState={{ disabled: count === 1 }}
-      >
-        <Ionicons accessible={false} name="reorder-three-outline" size={24} color={colors.muted} />
-      </Pressable>
       <Input
         accessibilityLabel={`Question ${index + 1}`}
         value={question.prompt}
         onChangeText={update}
+        multiline
+        scrollEnabled={false}
         style={styles.input}
         placeholder="Question"
         maxLength={maxLength}
       />
-      <Pressable accessibilityRole="button" accessibilityLabel="Move question up" disabled={index === 0} accessibilityState={{ disabled: index === 0 }}
-        onPress={() => move(-1)} style={styles.action}>
-        <Ionicons accessible={false} name="arrow-up-outline" size={17} color={index === 0 ? colors.line : colors.ink} />
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Move question down" disabled={index === count - 1} accessibilityState={{ disabled: index === count - 1 }}
-        onPress={() => move(1)} style={styles.action}>
-        <Ionicons accessible={false} name="arrow-down-outline" size={17} color={index === count - 1 ? colors.line : colors.ink} />
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Remove question" disabled={count === 1} accessibilityState={{ disabled: count === 1 }}
-        onPress={remove} style={styles.action}>
-        <Ionicons accessible={false} name="close-outline" size={20} color={count === 1 ? colors.line : colors.danger} />
-      </Pressable>
+      {count > 1 && <Pressable
+        accessibilityLabel={`Options for question ${index + 1}, ${question.prompt}`}
+        accessibilityRole="button"
+        accessibilityHint="Move or remove this question."
+        onPress={() => setOptionsOpen(true)}
+        onLongPress={drag}
+        style={styles.handle}
+      >
+        <Ionicons accessible={false} name="ellipsis-horizontal" size={22} color={colors.ink} />
+      </Pressable>}
+      {optionsOpen && <Dialog title={`Question ${index + 1}`} onClose={() => setOptionsOpen(false)}>
+        <Text style={styles.prompt}>{question.prompt}</Text>
+        {index > 0 ? <Button label="Move question up" icon="arrow-up-outline" variant="secondary" onPress={() => perform(() => move(-1))} /> : null}
+        {index + 1 < count ? <Button label="Move question down" icon="arrow-down-outline" variant="secondary" onPress={() => perform(() => move(1))} /> : null}
+        <Button label="Remove question" variant="danger" onPress={() => perform(remove)} />
+      </Dialog>}
     </View>
   );
 }
 
 const useStyles = themedStyles((colors) => ({
-  row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.paper },
-  handle: { width: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  input: { flex: 1, minHeight: 48, borderWidth: 0, paddingHorizontal: spacing.xs, ...typography.body },
-  action: { width: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  addRow: { flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: spacing.md },
-  addInput: { flex: 1, borderRadius: 12, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, minHeight: 48, color: colors.ink },
-  addButton: { minHeight: 48, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.coralSoft, justifyContent: 'center' },
-  addText: { ...typography.caption, color: colors.coral },
+  row: { flexDirection: 'row', alignItems: 'flex-start', borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.canvas },
+  handle: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  input: { flex: 1, minHeight: 48, borderWidth: 0, backgroundColor: 'transparent', paddingHorizontal: 0, paddingVertical: spacing.sm, ...typography.body },
+  prompt: { ...typography.body, color: colors.ink, marginBottom: spacing.sm },
+  addRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, alignItems: 'center', marginVertical: spacing.sm },
+  addInput: { flex: 1, minWidth: 144, minHeight: 48 },
 }));

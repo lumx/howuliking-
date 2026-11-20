@@ -142,6 +142,39 @@ class ModerationActivityTest {
     }
 
     @Test
+    void suspendingAPublicTemplateOwnerDisablesAllReadsAndCopies() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "template_host");
+        UUID reader = profile(UUID.randomUUID(), "template_reader");
+        profile(MODERATOR, "moderation_reviewer");
+        var created = http.perform(post("/v1/templates").with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"name":"Local shared template","questions":["First question"]}
+                    """)).andExpect(status().isOk()).andReturn();
+        String template = json.readTree(created.getResponse().getContentAsString()).get("id").asString();
+        var published = http.perform(post("/v1/templates/{id}/publish", template).with(as(owner)))
+                .andExpect(status().isOk()).andReturn();
+        String share = json.readTree(published.getResponse().getContentAsString()).get("shareId").asString();
+        http.perform(get("/v1/templates/{id}", template).with(as(reader))).andExpect(status().isOk());
+
+        reportAndRemove(reader, "ACCOUNT", owner.toString());
+        assertTemplateUnavailable(reader, template, share);
+
+        // Visibility alone must never authorize a read of a suspended owner's template.
+        jdbc.sql("update templates set visibility='PUBLIC' where id=:id")
+                .param("id", UUID.fromString(template)).update();
+        assertTemplateUnavailable(reader, template, share);
+        assertThat(jdbc.sql("select count(*) from templates where owner_id=:reader").param("reader", reader)
+                .query(Long.class).single()).isZero();
+    }
+
+    private void assertTemplateUnavailable(UUID reader, String template, String share) throws Exception {
+        http.perform(get("/t/{share}", share)).andExpect(status().isNotFound());
+        http.perform(get("/v1/public/templates/{share}", share)).andExpect(status().isNotFound());
+        http.perform(get("/v1/templates/{id}", template).with(as(reader))).andExpect(status().isNotFound());
+        http.perform(post("/v1/public/templates/{share}/copy", share).with(as(reader))).andExpect(status().isNotFound());
+    }
+
+    @Test
     void activityDisappearsAfterEitherAccountBlocksTheOther() throws Exception {
         UUID owner = profile(UUID.randomUUID(), "activity_owner");
         UUID recipient = profile(UUID.randomUUID(), "activity_recipient");

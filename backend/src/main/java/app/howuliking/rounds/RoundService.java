@@ -94,7 +94,7 @@ public class RoundService {
     }
 
     @Transactional
-    public Round sendInvites(UUID owner, UUID id, String key, RecipientSelection selection) {
+    public int sendInvites(UUID owner, UUID id, String key, RecipientSelection selection) {
         requireProfile(owner);
         requireKey(key);
         List<UUID> recipients = eligible(owner, selection);
@@ -105,16 +105,21 @@ public class RoundService {
         int sending = jdbc.sql("""
                 insert into round_invite_sends (round_id, send_key) values (:id, :key) on conflict do nothing
                 """).param("id", id).param("key", key).update();
-        if (sending > 0) {
-            ensureOpen(round);
-            invite(id, recipients);
-            summaries.refresh(id);
+        if (sending == 0) {
+            return jdbc.sql("""
+                    select coalesce(added_count, 0) from round_invite_sends where round_id = :id and send_key = :key
+                    """).param("id", id).param("key", key).query(Integer.class).single();
         }
-        return get(owner, id);
+        ensureOpen(round);
+        int addedCount = invite(id, recipients);
+        summaries.refresh(id);
+        jdbc.sql("update round_invite_sends set added_count = :count where round_id = :id and send_key = :key")
+                .param("count", addedCount).param("id", id).param("key", key).update();
+        return addedCount;
     }
 
     public Round get(UUID viewer, UUID id) {
-        RoundState state = state(id, viewer, false);
+        RoundState state = view(viewer, id);
         var questions = jdbc.sql("select id, prompt from round_questions where round_id = :id order by position")
                 .param("id", id).query((row, index) -> new Question(row.getObject(1, UUID.class), row.getString(2))).list();
         return new Round(id, state.title(), state.owner(), state.asset(), questions,
@@ -125,7 +130,11 @@ public class RoundService {
     }
 
     public RoundState view(UUID viewer, UUID id) {
-        return state(id, viewer, false);
+        var round = state(id, viewer, false);
+        if (round.declined()) {
+            throw missing();
+        }
+        return round;
     }
 
     public RoundState locked(UUID id, UUID viewer) {
@@ -333,14 +342,17 @@ public class RoundService {
                 .param("groups", new SqlArrayValue("uuid", selection.getGroupIds().toArray())).query(UUID.class).list();
     }
 
-    private void invite(UUID id, List<UUID> recipients) {
+    private int invite(UUID id, List<UUID> recipients) {
+        int addedCount = 0;
         for (UUID recipient : recipients) {
             if (jdbc.sql("""
                     insert into round_recipients (round_id, user_id) values (:id, :recipient) on conflict do nothing
                     """).param("id", id).param("recipient", recipient).update() > 0) {
                 activity.add(recipient, "ROUND_INVITE", id);
+                addedCount++;
             }
         }
+        return addedCount;
     }
 
     private static void requireKey(String key) {

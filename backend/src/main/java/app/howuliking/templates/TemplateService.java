@@ -1,5 +1,7 @@
 package app.howuliking.templates;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.*;
 
@@ -10,9 +12,17 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class TemplateService {
+    private static final String SELECT_TEMPLATE = """
+            select t.id, t.name, t.description, t.visibility, t.public_token, t.created_at, t.updated_at, t.owner_id,
+                array(select q.prompt from template_questions q where q.template_id = t.id order by q.position) as questions
+            from templates t
+            left join accounts owner on owner.id = t.owner_id and owner.deleted_at is null and owner.suspended_at is null
+            where (t.owner_id is null or owner.id is not null)
+            """;
     private final JdbcTemplate jdbc;
     private final ContentScreeningService screening;
 
@@ -22,14 +32,9 @@ public class TemplateService {
     }
 
     public List<TemplateView> list(UUID owner) {
-        return jdbc.query("""
-            select id,name,description,visibility,public_token,created_at,updated_at,owner_id
-            from templates
-            where owner_id=? or owner_id is null
-            order by owner_id nulls first, updated_at desc
-            """, (rs, n) -> load(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("description"),
-                rs.getString("visibility"), rs.getString("public_token"), rs.getObject("created_at", OffsetDateTime.class),
-                rs.getObject("updated_at", OffsetDateTime.class), rs.getObject("owner_id") == null), owner);
+        return jdbc.query(SELECT_TEMPLATE + """
+            and (t.owner_id=? or t.owner_id is null) order by t.owner_id nulls first, t.updated_at desc
+            """, this::template, owner);
     }
 
     @Transactional
@@ -58,12 +63,10 @@ public class TemplateService {
     }
 
     public TemplateView get(UUID owner, UUID id) {
-        return jdbc.queryForObject("""
-            select id,name,description,visibility,public_token,created_at,updated_at,owner_id
-            from templates where id=? and (owner_id=? or owner_id is null or visibility='PUBLIC')
-            """, (rs, n) -> load(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("description"),
-                rs.getString("visibility"), rs.getString("public_token"), rs.getObject("created_at", OffsetDateTime.class),
-                rs.getObject("updated_at", OffsetDateTime.class), rs.getObject("owner_id") == null), id, owner);
+        return jdbc.query(SELECT_TEMPLATE + """
+            and t.id=? and (t.owner_id=? or t.owner_id is null or t.visibility='PUBLIC')
+            """, this::template, id, owner).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is unavailable"));
     }
 
     @Transactional
@@ -86,17 +89,9 @@ public class TemplateService {
     }
 
     public TemplateView publicTemplate(String shareId) {
-        try {
-            return jdbc.queryForObject("""
-                select id,name,description,visibility,public_token,created_at,updated_at
-                from templates where public_token=? and visibility='PUBLIC'
-                """, (rs, n) -> load(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("description"),
-                    rs.getString("visibility"), rs.getString("public_token"), rs.getObject("created_at", OffsetDateTime.class),
-                    rs.getObject("updated_at", OffsetDateTime.class), false), shareId);
-        } catch (EmptyResultDataAccessException e) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                org.springframework.http.HttpStatus.NOT_FOUND, "Template is not public");
-        }
+        return jdbc.query(SELECT_TEMPLATE + "and t.owner_id is not null and t.public_token=? and t.visibility='PUBLIC'",
+                this::template, shareId).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is not public"));
     }
 
     @Transactional
@@ -105,12 +100,11 @@ public class TemplateService {
         return create(owner, new TemplateRequest(source.name(), source.description(), source.questions()));
     }
 
-    private TemplateView load(UUID id, String name, String description, String visibility, String share,
-                              OffsetDateTime created, OffsetDateTime updated, boolean builtIn) {
-        List<String> questions = jdbc.query("""
-            select prompt from template_questions where template_id=? order by position
-            """, (rs, n) -> rs.getString("prompt"), id);
-        return new TemplateView(id, name, description, visibility, share, questions, created, updated, builtIn);
+    private TemplateView template(ResultSet rs, int row) throws SQLException {
+        return new TemplateView(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("description"),
+                rs.getString("visibility"), rs.getString("public_token"), List.of((String[]) rs.getArray("questions").getArray()),
+                rs.getObject("created_at", OffsetDateTime.class), rs.getObject("updated_at", OffsetDateTime.class),
+                rs.getObject("owner_id") == null);
     }
 
     private void replaceQuestions(UUID id, List<String> questions) {

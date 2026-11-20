@@ -6,6 +6,8 @@ import app.howuliking.CurrentAccount;
 import app.howuliking.accounts.AccountService;
 import app.howuliking.generated.api.MediaApi;
 import app.howuliking.generated.model.MediaAsset;
+import app.howuliking.generated.model.MediaUploadKind;
+import app.howuliking.generated.model.MediaVariant;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
@@ -26,16 +28,17 @@ class MediaController implements MediaApi {
     }
 
     @Override
-    public ResponseEntity<Resource> getMedia(UUID id) {
+    public ResponseEntity<Resource> getMedia(UUID id, MediaVariant variant) {
         return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
                 .cacheControl(CacheControl.noStore().cachePrivate())
-                .body(new ByteArrayResource(media.read(CurrentAccount.id(), id)));
+                .body(new ByteArrayResource(media.read(CurrentAccount.id(), id, variant == MediaVariant.THUMBNAIL)));
     }
 
     @Override
-    public ResponseEntity<MediaAsset> uploadMedia(MultipartFile file, UUID idempotencyKey) {
+    public ResponseEntity<MediaAsset> uploadMedia(UUID idempotencyKey, MultipartFile file, MediaUploadKind kind,
+                                                 MultipartFile thumbnail) {
         UUID owner = accounts.requireTerms(CurrentAccount.id());
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new MediaAsset(media.upload(owner, file, idempotencyKey)));
+                .body(new MediaAsset(media.upload(owner, idempotencyKey, kind, file, thumbnail)));
     }
 }

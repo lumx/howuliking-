@@ -11,6 +11,7 @@ export const testIds = {
     profile: 'tab-profile',
   },
   home: {
+    activity: 'home-activity',
     filters: 'home-filters',
     applyFilters: 'home-apply-filters',
   },

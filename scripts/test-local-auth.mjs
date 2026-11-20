@@ -163,26 +163,50 @@ try {
   const friend = await jsonRequest('/v1/friend-requests', accessToken, 200, 'POST', { recipientId: voterProfile.id });
   await jsonRequest(`/v1/friend-requests/${friend.id}/decision`, voterToken, 200, 'POST', { decision: 'ACCEPT' });
 
-  const picture = seedReview
-    ? await readFile(new URL('../apps/mobile/store/artwork/review-karaoke.jpg', import.meta.url))
-    : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a++cAAAAASUVORK5CYII=', 'base64');
+  const thumbnail = await readFile(new URL('./fixtures/review-karaoke-square.jpg', import.meta.url));
+  let picture = thumbnail;
+  if (seedReview) {
+    const artwork = await readFile(new URL('../apps/mobile/store/artwork/review-karaoke.jpg', import.meta.url));
+    // The checked-in review photo has leading EXIF and Photoshop segments.
+    const parts = [artwork.subarray(0, 2)];
+    let offset = 2;
+    while (artwork[offset] === 0xff && artwork[offset + 1] >= 0xe0 && artwork[offset + 1] <= 0xef) {
+      const end = offset + 2 + artwork.readUInt16BE(offset + 2);
+      if (artwork[offset + 1] === 0xe0) parts.push(artwork.subarray(offset, end));
+      offset = end;
+    }
+    picture = Buffer.concat([...parts, artwork.subarray(offset)]);
+  }
   const uploadKey = randomUUID();
-  async function upload(token, key = uploadKey) {
-    const format = seedReview ? 'jpeg' : 'png';
+  async function upload(token, key = uploadKey, kind = 'ROUND') {
     const form = new FormData();
-    form.set('file', new Blob([picture], { type: `image/${format}` }), `local-fixture.${format}`);
+    form.set('kind', kind);
+    form.set('file', new Blob([kind === 'ROUND' ? picture : thumbnail], { type: 'image/jpeg' }), 'local-fixture.jpg');
+    if (kind === 'ROUND') {
+      form.set('thumbnail', new Blob([thumbnail], { type: 'image/jpeg' }), 'local-thumbnail.jpg');
+    }
     const response = await request('/v1/media', token, {
       method: 'POST', body: form, headers: { 'Idempotency-Key': key },
     });
     assert.equal(response.status, 201, 'The protected image upload succeeds.');
     return (await response.json()).id;
   }
+  const { username, displayName } = await saved.json();
+  const avatarId = await upload(accessToken, randomUUID(), 'AVATAR');
+  assert.equal((await request(`/v1/media/${avatarId}`, voterToken)).status, 404);
+  await jsonRequest('/v1/me', accessToken, 200, 'PATCH', { username, displayName, avatarId });
+  const friends = await jsonRequest('/v1/friends', voterToken, 200);
+  assert.ok(friends.some((person) => person.id === identity && person.avatarId === avatarId));
+  const friendAvatar = await request(`/v1/media/${avatarId}`, voterToken);
+  assert.equal(friendAvatar.status, 200);
+  assert.deepEqual(Buffer.from(await friendAvatar.arrayBuffer()), thumbnail);
   const [assetId, concurrentRetry] = await Promise.all([upload(accessToken), upload(accessToken)]);
   assert.equal(concurrentRetry, assetId);
   assert.equal(await upload(accessToken), assetId);
   assert.notEqual(await upload(voterToken), assetId, 'Upload keys are scoped to the signed-in account.');
   const draft = {
-    title: seedReview ? 'Karaoke comeback' : 'Local round', assetId, questions: ['Song choice', 'Stage presence'],
+    title: seedReview ? 'Karaoke playlist' : 'Local round', assetId,
+    questions: ['Song choice', 'Sound quality', 'Playlist variety'],
     recipients: { friendIds: [voterProfile.id], groupIds: [] },
   };
   const headers = { 'Idempotency-Key': randomUUID() };
@@ -193,10 +217,14 @@ try {
   const photo = await request(`/v1/media/${assetId}`, voterToken);
   assert.equal(photo.status, 200);
   assert.equal(photo.headers.get('content-type'), 'image/jpeg');
-  assert.ok((await photo.arrayBuffer()).byteLength > 0);
+  assert.deepEqual(Buffer.from(await photo.arrayBuffer()), picture);
+  const preview = await request(`/v1/media/${assetId}?variant=THUMBNAIL`, voterToken);
+  assert.equal(preview.status, 200);
+  assert.deepEqual(Buffer.from(await preview.arrayBuffer()), thumbnail);
   const activity = await jsonRequest('/v1/activity', voterToken, 200);
   assert.ok(activity.some((item) => item.kind === 'ROUND_INVITE' && item.entityId === round.id && item.pending));
-  const ballot = { scores: round.questions.map((question, index) => ({ questionId: question.id, score: index * 5 })) };
+  const sampleScores = [0, 5, 4];
+  const ballot = { scores: round.questions.map((question, index) => ({ questionId: question.id, score: sampleScores[index] })) };
   for (let attempt = 0; attempt < 2; attempt++) {
     const vote = await jsonRequest(`/v1/rounds/${round.id}/ballot`, voterToken, 200, 'PUT', ballot);
     assert.equal(vote.summary.votedCount, 1);
@@ -204,8 +232,8 @@ try {
   const ownResult = await jsonRequest(`/v1/rounds/${round.id}/results`, voterToken, 200);
   assert.equal(ownResult.ownBallot.scores[0].score, 0);
   const hostResult = await jsonRequest(`/v1/rounds/${round.id}/results`, accessToken, 200);
-  assert.equal(hostResult.summary.average, 2.5);
-  console.log('Protected photo retries, round publication retry, local Activity and zero-star ballot passed.');
+  assert.equal(hostResult.summary.average, 3);
+  console.log('Protected photo variants, avatar access, upload and publication retries, local Activity and zero-star ballot passed.');
 
   if (seedReview) {
     const outsiderEmail = `review-outsider-${suffix}@howuliking.test`;
@@ -219,6 +247,8 @@ try {
     });
     assert.equal((await request(`/v1/rounds/${round.id}`, outsiderToken)).status, 404);
     assert.equal((await request(`/v1/media/${assetId}`, outsiderToken)).status, 404);
+    assert.equal((await request(`/v1/media/${assetId}?variant=THUMBNAIL`, outsiderToken)).status, 404);
+    assert.equal((await request(`/v1/media/${avatarId}`, outsiderToken)).status, 404);
     const pending = await jsonRequest('/v1/rounds', accessToken, 200, 'POST', {
       ...draft,
       title: 'Last song of the night',

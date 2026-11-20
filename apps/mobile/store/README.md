@@ -8,17 +8,17 @@ how u liking?
 
 **Apple subtitle**
 
-Private ratings with friends
+Rate things with friends
 
 **Google Play short description**
 
-Share a moment, ask playful questions, and get ratings from invited friends.
+Rate food, games, and other things you try with friends in private rounds.
 
 **Description**
 
-Who picked the best karaoke song? How creative was the group costume? Turn a shared moment into a private round with friends.
+How was the homemade pizza? Would you play that game again? Turn food, games, and things you try into private rating rounds with friends.
 
-Take or choose a photo, add your own questions, and invite friends to score the moment from zero to five stars. See who voted and how the round scored. Save a set of questions as a template so you can run another round in a few taps.
+Take or choose a photo, add your own questions, and invite friends to score each one from zero to five stars. See who voted and how the round scored. Save a set of questions as a template so you can run another round in a few taps.
 
 Round photos and ballots stay with the host and invited participants. Public template links share the template title and questions. You can report a round, account, or public template and block accounts from the app.
 
@@ -51,7 +51,7 @@ Reconcile this inventory against the actual production build, service agreements
 | Data | Apple App Privacy | Google Play Data safety | Purposes and visibility |
 | --- | --- | --- | --- |
 | Email, display name, username, account identifier | Email Address, Name, User ID | Email address, Name, User IDs | Core account management and app functionality. Display name and username support friend lookup. |
-| Round photos and optional profile avatars | Photos or Videos | Photos | Optional upload for app functionality. Round images go to permitted accounts. Hosted image screening sends uploaded images to the configured moderation provider. |
+| Round photos and optional profile avatars | Photos or Videos | Photos | Round images are shared with invited accounts. Optional profile pictures are shared with accepted friends. The app prepares both on the device before upload. Hosted image screening sends the prepared images to the configured moderation provider. |
 | Round titles, questions, ballots, templates, and report text | Other User Content; Customer Support for support requests | Other user-generated content | App functionality, safety and moderation. Scores and participation are visible according to the round's access rules. Public template links show the title and questions. |
 | Friend graph, group names and membership, rounds joined, preferences, and terms acceptance | Other User Content or Product Interaction, as applicable | App interactions or Other actions, as applicable | App functionality and account management. The app stores in-app friendships and groups. |
 | FCM installation identifier and push token when push is configured | Device ID | Device or other IDs | App functionality. The backend uses the registered token to deliver opted-in notifications. Check SDK-level collection for the enabled Firebase build. |
@@ -62,7 +62,7 @@ Treat data associated with the account as linked. Review service-provider and us
 
 ## Age and content questionnaire
 
-Declare user-generated content, accepted friends, invited photo rounds, numerical ballots, and user-published templates accessible through links. Describe these features in the direct-communication and social-media questions as defined by each form. The app has no free-form direct or group chat, public photo feed, ads, purchases, or wagering. Terms and starter prompts focus on activities and prohibit appearance rating and abusive content. The app provides reporting, blocking, and a support contact. Record the console-generated ratings for the intended territories once the forms are completed.
+Declare user-generated content, accepted friends, invited photo rounds, numerical ballots, and user-published templates accessible through links. Describe these features in the direct-communication and social-media questions as defined by each form. The app has no free-form direct or group chat, public photo feed, ads, purchases, or wagering. Starter prompts cover things and experiences. The terms prohibit rating people’s appearance and abusive content. The app provides reporting, blocking, and a support contact. Record the console-generated ratings for the intended territories once the forms are completed.
 
 [Apple age rating definitions](https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions/) · [Apple review guidelines](https://developer.apple.com/app-store/review/guidelines/) · [Google Play UGC rules](https://support.google.com/googleplay/android-developer/answer/18265346).
 
@@ -86,9 +86,11 @@ Use the [test ID catalog](../src/test-ids.ts) to select controls independently o
 
 ## Reviewer notes
 
-> This is a party game for invited friends. Rounds rate a shared activity. From Home, use the voter account to open the karaoke invitation in Active voting. Choose a rating for each question, then tap Review ratings and Submit ratings. Use the host account to open the completed round and see the averages as numbers and stars. Use the outsider account to try the same private round link and observe the denied view. Open a round or account menu to report or block. Account deletion is under Profile → Settings and privacy → Delete account. Use a separate disposable account for deletion.
+> This app lets invited friends rate things and experiences in private rounds. Use the voter account to open **Last song of the night** in **Home → To vote**. Rate each question, then tap **Review ratings** and **Submit ratings**. Use the host account to open **Karaoke playlist** in **Home → My rounds** and see the averages as numbers and stars. Use the outsider account to open the same private round link and see the unavailable screen. Report a round from its **More** menu, or report or block an account from **Friends → Options**. Account deletion is under **Profile → Settings and privacy → Delete account**. Use the separate deletion test account for that check.
 
 For local review, `node scripts/test-local-auth.mjs --seed-review` prepares the accounts and rounds. Use fresh Mailpit codes. For store review, prepare synthetic accounts with reusable access as required by the stores, verify the sign-in procedure from a clean install, and provide the credentials privately in the review forms. Google expects reusable access when the normal sign-in flow uses one-time codes. The production reviewer access mechanism still needs to be provisioned and tested. [Apple review access](https://developer.apple.com/help/app-review/before-submitting-for-review/complete-review/) · [Google review access](https://support.google.com/googleplay/android-developer/answer/15748846).
+
+Use in-app Activity for the first iOS beta. Build without Firebase service files and set `RATING_PUSH_ENABLED=false` for that beta. Confirm a designated reviewer can respond to reports through the existing process. The separate internal moderation app is scheduled before public release.
 
 The local artifacts use the loopback API and auth service. The store builds require the production profile, real HTTPS domains, distribution signing, and the matching associated-domain files. Verify the signed iPhone build in TestFlight and the signed AAB in Play testing. If the Play account falls under the new personal-account testing requirement, complete its closed test before requesting production access.
 

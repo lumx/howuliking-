@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Alert, Linking, Text } from 'react-native';
-import { PeopleApi, ResponseError, type Person } from '@howuliking/api-client';
+import { PeopleApi, type Person } from '@howuliking/api-client';
 import { apiBaseUrl, createApiConfiguration, termsVersion } from '@/api';
+import { describeApiError } from '@/api-errors';
 import { TermsConsent } from '@/components/terms-consent';
-import { Button, Card, ErrorText, Header, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
-import { useSession } from '@/state';
+import { Button, Card, ErrorState, Header, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
+import { ActionRow } from '@/components/action-row';
+import { AuthError, CodeVerificationError, useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
 
 type Page = 'settings' | 'blocked' | 'email' | 'delete';
@@ -25,21 +27,21 @@ export default function Settings() {
   const [deletionStarted, setDeletionStarted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState('');
+  const [unblockError, setUnblockError] = useState<{ id: string; message: string }>();
   const people = useMemo(() => new PeopleApi(createApiConfiguration({ sessionId: session.sessionId })), [session.sessionId]);
 
-  async function perform(action: () => Promise<void>) {
+  async function perform(action: () => Promise<void>, onError: (message: string) => void = setError) {
     if (busy) return;
     setBusy(true);
     setError(undefined);
     try {
       await action();
     } catch (cause) {
-      if (cause instanceof ResponseError) {
-        const problem = await cause.response.json().catch(() => ({})) as { detail?: string };
-        setError(problem.detail ?? 'Couldn’t complete that action. Try again.');
-      } else {
-        setError(cause instanceof Error ? cause.message : 'Couldn’t complete that action. Try again.');
-      }
+      const fallback = 'Couldn’t complete that action. Try again.';
+      const message = cause instanceof AuthError || cause instanceof CodeVerificationError || (cause instanceof Error && cause.constructor === Error)
+        ? cause.message : (await describeApiError(cause, fallback)).message;
+      onError(message);
     } finally {
       setBusy(false);
     }
@@ -51,6 +53,8 @@ export default function Settings() {
       return;
     }
     setError(undefined);
+    setUnblockError(undefined);
+    setNotice('');
     setCode('');
     setPage(next);
     if (next === 'email') {
@@ -85,7 +89,7 @@ export default function Settings() {
       }
       if (await session.verifyEmailChange(nextEmail, code)) {
         open('settings');
-        Alert.alert('Email changed');
+        setNotice('Email changed.');
       } else {
         throw new Error('Couldn’t confirm your new address. Check the code and try again.');
       }
@@ -103,24 +107,27 @@ export default function Settings() {
   }
 
   const title = { settings: 'Settings and privacy', blocked: 'Blocked accounts', email: 'Change email', delete: 'Delete account' }[page];
-  const codeInput = <VerificationCodeField value={code} onChangeText={setCode} editable={!busy} />;
+  const codeInput = <VerificationCodeField value={code} onChangeText={(value) => { setCode(value); setError(undefined); }} editable={!busy} />;
 
   return (
     <ScrollScreen keyboard>
-      <Header title={title} />
-      <ErrorText style={styles.error}>{error}</ErrorText>
+      <Header title={title} right={
+        <Button label={page === 'settings' ? 'Done' : 'Back'} variant="ghost" disabled={busy}
+          onPress={() => page === 'settings' ? router.dismissTo('/(tabs)/profile') : open('settings')} />
+      } />
       {page === 'settings' ? (
         <>
           {session.email ? <Text selectable style={styles.detail}>{session.email}</Text> : null}
-          <Button label="Edit profile" variant="secondary" onPress={() => router.push('/edit-profile')} />
-          {session.email ? <Button label="Change email" variant="secondary" onPress={() => open('email')} /> : null}
-          <Button label="Notifications" variant="secondary" onPress={() => router.push('/notifications')} />
-          <Button label="Blocked accounts" variant="secondary" onPress={() => open('blocked')} />
-          <Button label="Help and support" variant="secondary"
+          <Notice message={notice} tone="success" />
+          <ActionRow label="Edit profile" onPress={() => router.push('/edit-profile')} />
+          {session.email ? <ActionRow label="Change email" onPress={() => open('email')} /> : null}
+          <ActionRow label="Notification settings" onPress={() => router.push('/notifications')} />
+          <ActionRow label="Blocked accounts" onPress={() => open('blocked')} />
+          <ActionRow label="Help and support"
             onPress={() => { void perform(() => Linking.openURL(`${apiBaseUrl}/support`)); }} />
-          <Button label="Privacy" variant="ghost"
+          <ActionRow label="Privacy"
             onPress={() => { void perform(() => Linking.openURL(`${apiBaseUrl}/privacy`)); }} />
-          <Button label="Terms of Use" variant="ghost" onPress={() => {
+          <ActionRow label="Terms of Use" onPress={() => {
             if (session.demoMode || session.user?.acceptedTermsVersion === termsVersion) {
               void perform(() => Linking.openURL(`${apiBaseUrl}/terms`));
             } else {
@@ -128,6 +135,7 @@ export default function Settings() {
             }
           }} />
           {showTerms ? <TermsConsent onClose={() => setShowTerms(false)} /> : null}
+          <Notice message={error ?? ''} />
           <Button label="Sign out" variant="ghost" disabled={busy} onPress={() => { void perform(async () => {
             await session.signOut();
             router.replace('/(auth)/sign-in');
@@ -142,19 +150,23 @@ export default function Settings() {
             <Card key={person.id}>
               <Text style={styles.name}>{person.displayName}</Text>
               <Text style={styles.detail}>@{person.username}</Text>
-              <Button label="Unblock" variant="secondary" disabled={busy} onPress={() => { void perform(async () => {
-                await people.unblockPerson({ id: person.id });
-                setBlocked((current) => current.filter((item) => item.id !== person.id));
-              }); }} />
+              {unblockError?.id === person.id ? <Notice message={unblockError.message} /> : null}
+              <Button label="Unblock" accessibilityLabel={`Unblock ${person.displayName}`} variant="secondary" disabled={busy} onPress={() => {
+                setUnblockError(undefined);
+                void perform(async () => {
+                  await people.unblockPerson({ id: person.id });
+                  setBlocked((current) => current.filter((item) => item.id !== person.id));
+                }, (message) => { if (message) setUnblockError({ id: person.id, message }); });
+              }} />
             </Card>
           ))}
-          {error ? <Button label="Refresh blocked accounts" variant="secondary" onPress={loadBlocked} disabled={busy} /> : null}
+          {error ? <ErrorState message={error} action={{ label: 'Refresh blocked accounts', onPress: loadBlocked }} /> : null}
         </>
       ) : null}
       {page === 'email' ? (
         <>
           {emailStep === 'address' ? (
-            <TextField label="New email address" value={nextEmail} onChangeText={setNextEmail}
+            <TextField label="New email address" value={nextEmail} onChangeText={(value) => { setNextEmail(value); setError(undefined); }}
               autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" />
           ) : (
             <>
@@ -162,6 +174,7 @@ export default function Settings() {
               {codeInput}
             </>
           )}
+          <Notice message={error ?? ''} />
           <Button label={busy ? 'Working…' : emailStep === 'address' ? 'Send verification codes' : 'Verify email'}
             onPress={changeEmail} disabled={busy || (emailStep !== 'address' && code.length !== 6)} />
         </>
@@ -173,9 +186,11 @@ export default function Settings() {
             <>
               <Text style={styles.detail}>Enter the verification code sent to {session.email}.</Text>
               {codeInput}
+              <Notice message={error ?? ''} />
               <Button label="Delete account" variant="danger" onPress={deleteAccount} disabled={busy || code.length !== 6} />
             </>
           ) : null}
+          {!deletionStarted ? <Notice message={error ?? ''} /> : null}
           <Button label={deletionStarted ? 'Resend code' : 'Email me a code'} variant={deletionStarted ? 'ghost' : 'primary'}
             disabled={busy} onPress={() => { void perform(async () => {
               await session.requestDeletionCode();
@@ -184,14 +199,11 @@ export default function Settings() {
             }); }} />
         </>
       ) : null}
-      <Button label={page === 'settings' ? 'Done' : 'Back to settings'} variant="ghost" disabled={busy}
-        onPress={() => page === 'settings' ? router.dismissTo('/(tabs)/profile') : open('settings')} />
     </ScrollScreen>
   );
 }
 
 const useStyles = themedStyles((colors) => ({
-  name: { ...typography.heading, color: colors.ink },
+  name: { ...typography.item, color: colors.ink },
   detail: { ...typography.body, color: colors.muted, marginBottom: spacing.md },
-  error: { marginBottom: spacing.md },
 }));

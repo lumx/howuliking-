@@ -7,12 +7,10 @@ import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
 
 export const feedViews = {
-  active: 'Active voting',
+  active: 'To vote',
   rounds: 'My rounds',
-  todo: 'To do',
-  history: 'History',
 } as const;
-export type FeedView = keyof typeof feedViews;
+export type HomeView = keyof typeof feedViews;
 
 const sortOptions = { DATE: 'Recent', COMPLETION: 'Completion', AVERAGE: 'Average' } as const;
 type Sort = keyof typeof sortOptions;
@@ -34,15 +32,13 @@ export function roundFilterSummary({ sort, includeHidden, year, month }: RoundFi
   ].filter(Boolean).join(' · ');
 }
 
-export function FeedFilters({ view, filters, onApply, onClose }: {
-  view: FeedView;
+export function FeedFilters({ filters, onApply, onClose }: {
   filters: RoundFilters;
-  onApply: (view: FeedView, filters: RoundFilters) => void;
+  onApply: (filters: RoundFilters) => void;
   onClose: () => void;
 }) {
   const styles = useStyles();
   const colors = useColors();
-  const [selectedView, setSelectedView] = useState(view);
   const [draft, setDraft] = useState(filters);
 
   return (
@@ -51,66 +47,52 @@ export function FeedFilters({ view, filters, onApply, onClose }: {
         <Pressable style={styles.backdrop} onPress={onClose} accessible={false} />
         <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.sheet} accessibilityViewIsModal>
           <View style={styles.header}>
-            <Text accessibilityRole="header" style={styles.title}>Filters</Text>
+            <Text accessibilityRole="header" style={styles.title}>Round filters</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Close filters" onPress={onClose} style={styles.close}>
               <Ionicons accessible={false} name="close" size={24} color={colors.ink} />
             </Pressable>
           </View>
           <ScrollView style={styles.scroll} contentContainerStyle={styles.content} bounces={false}>
-            <FilterGroup label="Show">
-              {(Object.keys(feedViews) as FeedView[]).map((value) => (
-                <Choice key={value} selected={selectedView === value} onPress={() => setSelectedView(value)}>
-                  {feedViews[value]}
+            <FilterGroup label="Sort by">
+              {(Object.keys(sortOptions) as Sort[]).map((sort) => (
+                <Choice key={sort} selected={draft.sort === sort} onPress={() => setDraft({ ...draft, sort })}>
+                  {sortOptions[sort]}
                 </Choice>
               ))}
             </FilterGroup>
-            {selectedView === 'rounds' ? (
+            {draft.sort === 'DATE' ? (
               <>
-                <FilterGroup label="Sort by">
-                  {(Object.keys(sortOptions) as Sort[]).map((sort) => (
-                    <Choice key={sort} selected={draft.sort === sort} onPress={() => setDraft({ ...draft, sort })}>
-                      {sortOptions[sort]}
+                <FilterGroup label="Year">
+                  <Choice selected={draft.year === undefined} onPress={() => setDraft({ ...draft, year: undefined, month: undefined })}>
+                    All years
+                  </Choice>
+                  {years.map((year) => (
+                    <Choice key={year} selected={draft.year === year} onPress={() => setDraft({ ...draft, year })}>
+                      {year}
                     </Choice>
                   ))}
                 </FilterGroup>
-                {draft.sort === 'DATE' ? (
-                  <>
-                    <FilterGroup label="Year">
-                      <Choice selected={draft.year === undefined} onPress={() => setDraft({ ...draft, year: undefined, month: undefined })}>
-                        All years
+                {draft.year !== undefined ? (
+                  <FilterGroup label="Month">
+                    <Choice selected={draft.month === undefined} onPress={() => setDraft({ ...draft, month: undefined })}>
+                      All months
+                    </Choice>
+                    {Array.from({ length: 12 }, (_, month) => (
+                      <Choice key={month} selected={draft.month === month} onPress={() => setDraft({ ...draft, month })}>
+                        {shortMonth.format(new Date(currentYear, month, 1))}
                       </Choice>
-                      {years.map((year) => (
-                        <Choice key={year} selected={draft.year === year} onPress={() => setDraft({ ...draft, year })}>
-                          {year}
-                        </Choice>
-                      ))}
-                    </FilterGroup>
-                    {draft.year !== undefined ? (
-                      <FilterGroup label="Month">
-                        <Choice selected={draft.month === undefined} onPress={() => setDraft({ ...draft, month: undefined })}>
-                          All months
-                        </Choice>
-                        {Array.from({ length: 12 }, (_, month) => (
-                          <Choice key={month} selected={draft.month === month} onPress={() => setDraft({ ...draft, month })}>
-                            {shortMonth.format(new Date(currentYear, month, 1))}
-                          </Choice>
-                        ))}
-                      </FilterGroup>
-                    ) : null}
-                  </>
+                    ))}
+                  </FilterGroup>
                 ) : null}
-                <ToggleRow label="Include hidden rounds" value={draft.includeHidden}
-                  onChange={(includeHidden) => setDraft({ ...draft, includeHidden })} />
               </>
             ) : null}
+            <ToggleRow label="Include hidden rounds" value={draft.includeHidden}
+              onChange={(includeHidden) => setDraft({ ...draft, includeHidden })} />
           </ScrollView>
           <View style={styles.footer}>
-            <Button label="Reset" variant="ghost" onPress={() => {
-              setSelectedView('active');
-              setDraft(defaultRoundFilters);
-            }} />
+            <Button label="Reset" variant="ghost" onPress={() => setDraft(defaultRoundFilters)} />
             <View style={styles.apply}>
-              <Button testID={testIds.home.applyFilters} label="Apply filters" onPress={() => onApply(selectedView, draft)} />
+              <Button testID={testIds.home.applyFilters} label="Apply filters" onPress={() => onApply(draft)} />
             </View>
           </View>
         </SafeAreaView>
@@ -124,7 +106,7 @@ function FilterGroup({ label, children }: { label: string; children: ReactNode }
   return (
     <View style={styles.group}>
       <Text accessibilityRole="header" style={styles.label}>{label}</Text>
-      <View style={styles.options}>{children}</View>
+      <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.options}>{children}</View>
     </View>
   );
 }
@@ -157,8 +139,8 @@ const useStyles = themedStyles((colors) => ({
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   choice: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: spacing.xs, maxWidth: '100%', borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
   choiceText: { ...typography.caption, color: colors.ink },
-  selected: { backgroundColor: colors.coralSoft, borderColor: colors.coral },
-  selectedText: { color: colors.coral, fontWeight: '800' },
+  selected: { backgroundColor: colors.actionSoft, borderColor: colors.action },
+  selectedText: { color: colors.action, fontWeight: '600' },
   footer: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line },
   apply: { flex: 1 },
 }));

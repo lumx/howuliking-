@@ -18,6 +18,8 @@ For API changes, update OpenAPI first, regenerate the Java interfaces and DTOs a
 
 Run development and its verification on this Mac. Use the local Spring Boot server, Podman PostgreSQL and S3Mock, the Xcode iPhone Simulator, and the Android Emulator. Point app and service endpoints at local processes and containers. Use synthetic accounts and an on-machine mail sink or deterministic fixtures for email flows. Use local fixtures for external integrations such as moderation and push, and keep external delivery disabled in development. A feature's development checks must run without cloud credentials, a remote database, a hosted staging server, an EAS cloud build, or a physical phone.
 
+To conserve host resources, run at most one iPhone Simulator device and one Android Emulator device at a time. The two platforms can run concurrently.
+
 Run Kratos and Mailpit on this Mac for end-to-end authentication checks. Supabase dependencies and projects are outside this architecture, including self-hosted Supabase. Use synthetic identities. Demo mode is for UI smoke checks. Protected API and session checks require signed local tokens through the normal app and server entry points.
 
 Hetzner is reserved for explicitly requested deployment. Run pre-deployment validation on this Mac. Handle any distribution signing, public-domain, and device-only checks that require release infrastructure as release activities.
@@ -63,9 +65,19 @@ On this Mac, `/usr/local/bin/docker` delegates to Podman. The Docker-compatible 
 
 Use the smallest local check that establishes the outcome. Record the command, outcome, and the capabilities exercised by fixtures or the simulator. Record any remaining release-only verification separately from development completion. Keep test runs out of other agents' working processes and clean up task-owned temporary files and services unless the user asked to leave them running.
 
+## Mobile UI
+
+- Keep **To vote** and **My rounds** separate on Home. Put **Notifications** behind the top-right bell and private submitted votes under **Profile → Your activity**. Keep **Home**, **New round**, and **Profile** in the tab bar, with the center action easy to find. Apply the bottom safe area once.
+- Reuse `apps/mobile/src/theme.ts` and the shared UI components. Use flat light and dark surfaces, compact rows with right-aligned thumbnails, blue for primary actions, and gold for the selected tab icon and wordmark question mark. Use system type, 16-point side padding, and at least 48-unit touch targets.
+- Place ratings directly under each question and distinguish zero from unanswered. Lead results with the overall average and participation count. Apply score-dependent color only to the overall numeral.
+- Keep the draft or ratings in place on recoverable failures. Put the recovery action by the affected control. When delivery or submission is uncertain, check the original attempt before replaying it. Clear private content when access is lost. Prepare round thumbnails and profile pictures on the device. Fetch the authenticated thumbnail variant for feed rows and the detail variant for the photo viewer.
+- Iterate with signed local fixtures on iPhone and Android. Verify sending, invite return after sign-in, voting, and the host result across the two platforms. Force upload and submission failures before the release-mode smoke check. Run the dedicated accessibility pass after the functional UI review.
+
 ## Agent roles and dispatch
 
 Keep the selected root model and reasoning effort. When the user has made no selection, follow their Luna / High default. Run work in the root agent by default. Delegate only on explicit user request, using the fewest agents needed. Keep the root responsible for the shared API contract, integration, and final verification. Dispatch leaves only and give each a disjoint slice. Run dependent work in order.
+
+For delegated work on the beta UI plan, use `model: "gpt-6.2-sol"`, `reasoning_effort: "high"`, and `fork_turns: "none"`.
 
 | Host role | Pinned reasoning | Ownership |
 | --- | --- | --- |

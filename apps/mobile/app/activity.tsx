@@ -1,5 +1,5 @@
-import { Redirect } from 'expo-router';
+import { ActivityFeedScreen } from '@/components/feed-cards';
 
-export default function ActivityRedirect() {
-  return <Redirect href={{ pathname: '/(tabs)', params: { view: 'todo' } }} />;
+export default function Notifications() {
+  return <ActivityFeedScreen view="notifications" />;
 }

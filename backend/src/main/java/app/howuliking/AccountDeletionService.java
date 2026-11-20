@@ -18,25 +18,28 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 
 @Service
 public class AccountDeletionService {
     private static final Logger log = LoggerFactory.getLogger(AccountDeletionService.class);
+    private static final int CLEANUP_BATCH_SIZE = 10;
 
     private final JdbcClient jdbc;
     private final MediaService media;
     private final RoundSummaries summaries;
     private final Clock clock;
     private final RestClient authAdmin;
+    private final TransactionTemplate transactions;
 
-    AccountDeletionService(JdbcClient jdbc, MediaService media, RoundSummaries summaries, Clock clock,
+    AccountDeletionService(JdbcClient jdbc, MediaService media, RoundSummaries summaries, Clock clock, TransactionTemplate transactions,
             @Value("${rating.auth-admin-url}") String url, @Value("${rating.auth-admin-token}") String token) {
         this.jdbc = jdbc;
         this.media = media;
         this.summaries = summaries;
         this.clock = clock;
+        this.transactions = transactions;
         if (url.isBlank()) {
             authAdmin = null;
             return;
@@ -107,29 +110,39 @@ public class AccountDeletionService {
     }
 
     @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
-    @Transactional
     public void finishDeletion() {
         var pending = jdbc.sql("""
                 select account_id from account_deletions where completed_at is null and next_attempt_at <= now()
-                order by next_attempt_at, created_at, account_id limit 1 for update skip locked
-                """).query(UUID.class).optional();
-        pending.ifPresent(account -> {
+                order by next_attempt_at, created_at, account_id limit :limit
+                """).param("limit", CLEANUP_BATCH_SIZE).query(UUID.class).list();
+        for (UUID account : pending) {
+            var attempt = UUID.randomUUID();
             try {
-                removeExternalData(account);
-            } catch (ApiFailure | RestClientException failure) {
+                Boolean completed = transactions.execute(status -> {
+                    var claimed = jdbc.sql("""
+                            select account_id from account_deletions where account_id = :account
+                                and completed_at is null and next_attempt_at <= now() for update skip locked
+                            """).param("account", account).query(UUID.class).optional();
+                    if (claimed.isEmpty()) return false;
+                    log.info("Account deletion cleanup started (attemptId={})", attempt);
+                    removeExternalData(account);
+                    return true;
+                });
+                if (Boolean.TRUE.equals(completed)) {
+                    log.info("Account deletion cleanup completed (attemptId={})", attempt);
+                }
+            } catch (RuntimeException failure) {
+                log.warn("Account deletion cleanup failed (attemptId={}, exception={})", attempt, failure.getClass().getSimpleName());
                 update("""
                         update account_deletions set next_attempt_at = now() + interval '5 minutes'
-                        where account_id = :account
+                        where account_id = :account and completed_at is null and next_attempt_at <= now()
                         """, account);
-                log.warn("Account deletion cleanup scheduled for retry (exception={})",
-                        failure.getClass().getSimpleName());
             }
-        });
+        }
     }
 
     private void removeExternalData(UUID account) {
-        jdbc.sql("select id from media_assets where owner_id = :account")
-                .param("account", account).query(UUID.class).list().forEach(media::removeObject);
+        media.removeAccountObjects(account);
         if (authAdmin != null) {
             authAdmin.delete().uri("/admin/identities/{id}", account).retrieve()
                     .onStatus(status -> status.value() == 404, (request, response) -> {})

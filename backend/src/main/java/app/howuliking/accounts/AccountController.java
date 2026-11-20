@@ -41,8 +41,9 @@ public class AccountController implements AccountsApi {
 
     @Override
     public ResponseEntity<Profile> saveProfile(ProfileInput input) {
+        boolean avatarSpecified = input.getAvatarId() != null || (input instanceof ProfilePatch patch && patch.avatarSpecified());
         AccountProfile value = accounts.update(user(), new UpdateProfileRequest(
-            input.getUsername(), input.getDisplayName(), input.getAvatarId()));
+            input.getUsername(), input.getDisplayName(), input.getAvatarId(), avatarSpecified));
         return ResponseEntity.ok(profiles.toProfile(value));
     }
 

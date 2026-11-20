@@ -1,22 +1,31 @@
-import { Image } from 'react-native';
+import { Image, Text, View } from 'react-native';
 import { AuthenticatedImage } from '@/media';
-import { Avatar } from '@/components/ui';
 import { themedStyles } from '@/theme';
 
-export function ProfileAvatar({ label, assetId, sessionId, uri }: {
+export function ProfileAvatar({ label, assetId, sessionId, uri, size = 40 }: {
   label: string;
   assetId?: string | null;
   sessionId?: string;
   uri?: string;
+  size?: number;
 }) {
   const styles = useStyles();
-  if (uri) return <Image accessible={false} source={{ uri }} style={styles.image} />;
-  if (assetId && sessionId) {
-    return <AuthenticatedImage accessible={false} assetId={assetId} sessionId={sessionId} style={styles.image} />;
-  }
-  return <Avatar label={label} />;
+  const frame = { width: size, height: size, borderRadius: size / 2 };
+  const fallback = <Text allowFontScaling={false} style={[styles.initial, { fontSize: size * 0.42 }]}>
+    {Array.from(label.trim())[0]?.toLocaleUpperCase() ?? '?'}
+  </Text>;
+  return (
+    <View style={[styles.frame, frame]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {uri ? <Image accessible={false} source={{ uri }} style={styles.image} />
+        : assetId && sessionId
+          ? <AuthenticatedImage accessible={false} assetId={assetId} sessionId={sessionId} style={styles.image} fallback={fallback} />
+          : fallback}
+    </View>
+  );
 }
 
 const useStyles = themedStyles((colors) => ({
-  image: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.line },
+  frame: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.actionSoft, overflow: 'hidden' },
+  image: { width: '100%', height: '100%' },
+  initial: { color: colors.action, fontWeight: '600' },
 }));

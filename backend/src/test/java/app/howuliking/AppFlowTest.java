@@ -3,17 +3,23 @@ package app.howuliking;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.Year;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import javax.imageio.ImageIO;
 
+import app.howuliking.media.MediaService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -21,9 +27,11 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,8 +45,13 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.rekognition.RekognitionClient;
+import software.amazon.awssdk.services.rekognition.model.DetectModerationLabelsRequest;
+import software.amazon.awssdk.services.rekognition.model.DetectModerationLabelsResponse;
+import software.amazon.awssdk.services.rekognition.model.ModerationLabel;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -46,8 +59,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -91,12 +107,16 @@ class AppFlowTest {
     @Autowired JdbcClient jdbc;
     @Autowired RequestDiagnostics diagnostics;
     @Autowired AccountDeletionService deletions;
+    @Autowired MediaService media;
+    @MockitoBean RekognitionClient moderation;
     @MockitoSpyBean S3Client storage;
 
     private MockMvc http;
 
     @BeforeEach
     void mvc() {
+        when(moderation.detectModerationLabels(any(DetectModerationLabelsRequest.class)))
+                .thenReturn(DetectModerationLabelsResponse.builder().build());
         http = MockMvcBuilders.webAppContextSetup(context).addFilters(diagnostics).apply(springSecurity()).build();
     }
 
@@ -108,7 +128,7 @@ class AppFlowTest {
                     {"username":"termsfixture","displayName":"Terms Fixture"}
                     """);
         http.perform(profile).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
-        http.perform(multipart("/v1/media").file(new MockMultipartFile("file", new byte[]{0})).with(as(id)))
+        http.perform(preparedUpload(id, UUID.randomUUID(), "AVATAR", new byte[]{0}, null))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
         http.perform(post("/v1/templates").with(as(id)).contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -138,24 +158,219 @@ class AppFlowTest {
     void photoUploadsAreRateLimitedPerAccountBeforeDecoding() throws Exception {
         UUID account = profile("limiteduploads");
         UUID other = profile("anotherupload");
-        var bytes = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB), "png", bytes);
-        var photo = new MockMultipartFile("file", "photo.png", "image/png", bytes.toByteArray());
+        byte[] photo = jpeg(96, 96);
         for (int attempt = 0; attempt < 10; attempt++) {
-            http.perform(multipart("/v1/media").file(photo).with(as(account))).andExpect(status().isCreated());
+            http.perform(preparedUpload(account, UUID.randomUUID(), "AVATAR", photo, null))
+                    .andExpect(status().isCreated());
         }
-        var invalid = new MockMultipartFile("file", "invalid.png", "image/png", new byte[]{0});
-        http.perform(multipart("/v1/media").file(invalid).with(as(account)))
+        http.perform(preparedUpload(account, UUID.randomUUID(), "AVATAR", new byte[]{0}, null))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(result -> assertThat(Long.parseLong(result.getResponse().getHeader("Retry-After")))
                         .isBetween(1L, 60L))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("MEDIA_UPLOAD_RATE_LIMIT"));
-        http.perform(multipart("/v1/media").file(photo).with(as(other))).andExpect(status().isCreated());
+        http.perform(preparedUpload(other, UUID.randomUUID(), "AVATAR", photo, null))
+                .andExpect(status().isCreated());
     }
 
     @Test
-    void aFailedAccountDeletionIsRetriedWithoutBlockingTheNextAccount() throws Exception {
+    void invalidPreparedVariantsAreRejected() throws Exception {
+        UUID owner = profile("invalidmedia");
+        byte[] valid = jpeg(96, 96);
+        byte[] exif = {(byte) 0xff, (byte) 0xe1, 0, 8, 'E', 'x', 'i', 'f', 0, 0};
+        var withMetadata = new ByteArrayOutputStream();
+        withMetadata.write(valid, 0, 2);
+        withMetadata.write(exif);
+        withMetadata.write(valid, 2, valid.length - 2);
+
+        for (byte[] invalid : List.of(jpeg(257, 257), jpeg(79, 79), jpeg(96, 128),
+                Arrays.copyOf(valid, valid.length - 2), withMetadata.toByteArray())) {
+            http.perform(preparedUpload(owner, UUID.randomUUID(), "AVATAR", invalid, null))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_PHOTO"));
+        }
+        http.perform(preparedUpload(owner, UUID.randomUUID(), "ROUND", jpeg(1441, 80), valid))
+                .andExpect(status().isBadRequest());
+        http.perform(preparedUpload(owner, UUID.randomUUID(), "ROUND", valid, jpeg(161, 161)))
+                .andExpect(status().isBadRequest());
+        http.perform(preparedUpload(owner, UUID.randomUUID(), "ROUND", valid, new byte[32 * 1024 + 1]))
+                .andExpect(status().is(413)).andExpect(jsonPath("$.code").value("IMAGE_TOO_LARGE"));
+        http.perform(preparedUpload(owner, UUID.randomUUID(), "ROUND", valid, null))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void partialRoundUploadIsInvisibleUntilRetryAndCleanupDeletesBothObjects() throws Exception {
+        UUID owner = profile("retryphotopair");
+        UUID key = UUID.randomUUID();
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        doAnswer(invocation -> {
+            PutObjectRequest request = invocation.getArgument(0);
+            if (request.key().endsWith("-thumbnail.jpg")) {
+                throw SdkClientException.create("Simulated thumbnail storage interruption");
+            }
+            return invocation.callRealMethod();
+        }).when(storage).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+        http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("PHOTO_STORAGE_UNAVAILABLE"));
+
+        UUID asset = jdbc.sql("select id from media_assets where upload_key = :key and not ready")
+                .param("key", key).query(UUID.class).single();
+        http.perform(get("/v1/media/{id}", asset).with(as(owner))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", asset).with(as(owner)).param("variant", "THUMBNAIL"))
+                .andExpect(status().isNotFound());
+        assertThat(storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(asset + ".jpg")).contentLength())
+                .isEqualTo(detail.length);
+
+        reset(storage);
+        http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(asset.toString()));
+        http.perform(preparedUpload(owner, key, "AVATAR", thumbnail, null)).andExpect(status().isConflict());
+        http.perform(get("/v1/media/{id}", asset).with(as(owner))).andExpect(content().bytes(detail));
+        http.perform(get("/v1/media/{id}", asset).with(as(owner)).param("variant", "THUMBNAIL"))
+                .andExpect(content().bytes(thumbnail));
+
+        jdbc.sql("update media_assets set created_at = now() - interval '2 days' where id = :id")
+                .param("id", asset).update();
+        media.removeUnusedPhotos();
+        assertThat(jdbc.sql("select id from media_assets where id = :id").param("id", asset)
+                .query(UUID.class).optional()).isEmpty();
+        for (String suffix : List.of(".jpg", "-thumbnail.jpg")) {
+            assertThatThrownBy(() -> storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(asset + suffix)))
+                    .isInstanceOfSatisfying(S3Exception.class, failure -> assertThat(failure.statusCode()).isEqualTo(404));
+        }
+    }
+
+    @Test
+    void partialPhotoPurgeLeavesTheAssetUnavailableAndReleasesItsUploadKey() throws Exception {
+        UUID owner = profile("partialpurge");
+        UUID friend = profile("purgefriend");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:owner, :friend), (:friend, :owner)")
+                .param("owner", owner).param("friend", friend).update();
+        UUID key = UUID.randomUUID();
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        String oldId = field(http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
+                .andExpect(status().isCreated()).andReturn(), "id");
+        jdbc.sql("update media_assets set created_at = now() - interval '2 days' where id = :id")
+                .param("id", UUID.fromString(oldId)).update();
+        String oldThumbnailKey = oldId + "-thumbnail.jpg";
+        DeleteObjectRequest deleteThumbnail = DeleteObjectRequest.builder()
+                .bucket(PHOTO_BUCKET).key(oldThumbnailKey).build();
+        doThrow(SdkClientException.create("Simulated thumbnail deletion failure")).when(storage).deleteObject(deleteThumbnail);
+
+        media.removeUnusedPhotos();
+        reset(storage);
+        assertThat(jdbc.sql("""
+                select not ready and upload_key is null and purge_after > now() from media_assets where id = :id
+                """).param("id", UUID.fromString(oldId)).query(Boolean.class).single()).isTrue();
+        assertThat(storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(oldThumbnailKey)).contentLength())
+                .isEqualTo(thumbnail.length);
+        http.perform(get("/v1/media/{id}", oldId).with(as(owner))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", oldId).with(as(owner)).param("variant", "THUMBNAIL"))
+                .andExpect(status().isNotFound());
+        String draft = json.writeValueAsString(Map.of("title", "Photo purge fixture", "assetId", oldId,
+                "questions", List.of("Song choice"), "recipients", Map.of("friendIds", List.of(friend), "groupIds", List.of())));
+        http.perform(post("/v1/rounds").with(as(owner)).header("Idempotency-Key", "purge-fixture")
+                .contentType(MediaType.APPLICATION_JSON).content(draft))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PHOTO_NOT_FOUND"));
+
+        String newId = field(http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
+                .andExpect(status().isCreated()).andReturn(), "id");
+        assertThat(newId).isNotEqualTo(oldId);
+        jdbc.sql("update media_assets set purge_after = now() where id = :id")
+                .param("id", UUID.fromString(oldId)).update();
+        media.removeUnusedPhotos();
+        assertThat(jdbc.sql("select id from media_assets where id = :id").param("id", UUID.fromString(oldId))
+                .query(UUID.class).optional()).isEmpty();
+        assertThatThrownBy(() -> storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(oldThumbnailKey)))
+                .isInstanceOfSatisfying(S3Exception.class, failure -> assertThat(failure.statusCode()).isEqualTo(404));
+        http.perform(get("/v1/media/{id}", newId).with(as(owner))).andExpect(content().bytes(detail));
+        http.perform(get("/v1/media/{id}", newId).with(as(owner)).param("variant", "THUMBNAIL"))
+                .andExpect(content().bytes(thumbnail));
+    }
+
+    @Test
+    void flaggedThumbnailPreventsBothObjectsFromBeingWritten() throws Exception {
+        UUID owner = profile("flaggedthumbnail");
+        UUID key = UUID.randomUUID();
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        when(moderation.detectModerationLabels(any(DetectModerationLabelsRequest.class)))
+                .thenAnswer(invocation -> {
+                    DetectModerationLabelsRequest request = invocation.getArgument(0);
+                    if (Arrays.equals(request.image().bytes().asByteArray(), thumbnail)) {
+                        return DetectModerationLabelsResponse.builder()
+                                .moderationLabels(ModerationLabel.builder().name("Fixture").build()).build();
+                    }
+                    return DetectModerationLabelsResponse.builder().build();
+                });
+        http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
+                .andExpect(status().is(422)).andExpect(jsonPath("$.code").value("PHOTO_FLAGGED"));
+        UUID asset = jdbc.sql("select id from media_assets where upload_key = :key and not ready")
+                .param("key", key).query(UUID.class).single();
+        for (String suffix : List.of(".jpg", "-thumbnail.jpg")) {
+            assertThatThrownBy(() -> storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(asset + suffix)))
+                    .isInstanceOfSatisfying(S3Exception.class, failure -> assertThat(failure.statusCode()).isEqualTo(404));
+        }
+    }
+
+    @Test
+    void onlyCurrentPreparedAvatarIsVisibleToAcceptedFriends() throws Exception {
+        UUID owner = profile("avatarowner");
+        UUID friend = profile("avatarfriend");
+        UUID outsider = profile("avataroutsider");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:owner, :friend), (:friend, :owner)")
+                .param("owner", owner).param("friend", friend).update();
+        UUID legacy = UUID.randomUUID();
+        byte[] image = jpeg(96, 96);
+        jdbc.sql("insert into media_assets(id, owner_id) values (:id, :owner)")
+                .param("id", legacy).param("owner", owner).update();
+        jdbc.sql("update accounts set avatar_id = :avatar where id = :owner")
+                .param("avatar", legacy).param("owner", owner).update();
+        storage.putObject(request -> request.bucket(PHOTO_BUCKET).key(legacy + ".jpg"), RequestBody.fromBytes(image));
+
+        http.perform(get("/v1/me").with(as(owner))).andExpect(jsonPath("$.avatarId").value(legacy.toString()));
+        http.perform(get("/v1/media/{id}", legacy).with(as(owner))).andExpect(content().bytes(image));
+        http.perform(get("/v1/media/{id}", legacy).with(as(friend))).andExpect(status().isNotFound());
+        http.perform(get("/v1/friends").with(as(friend))).andExpect(jsonPath("$[0].avatarId").doesNotExist());
+
+        String avatar = field(http.perform(preparedUpload(owner, UUID.randomUUID(), "AVATAR", image, null))
+                .andExpect(status().isCreated()).andReturn(), "id");
+        http.perform(get("/v1/media/{id}", avatar).with(as(owner))).andExpect(status().isNotFound());
+        String avatarPatch = json.writeValueAsString(Map.of(
+                "username", "avatarowner", "displayName", "Avatar Owner", "avatarId", avatar));
+        http.perform(patch("/v1/me").with(as(outsider)).contentType(MediaType.APPLICATION_JSON).content(avatarPatch))
+                .andExpect(status().isNotFound());
+        http.perform(patch("/v1/me").with(as(owner)).contentType(MediaType.APPLICATION_JSON).content(avatarPatch))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatarId").value(avatar));
+        String nameOnlyPatch = """
+                {"username":"avatarowner","displayName":"Updated Name"}
+                """;
+        http.perform(patch("/v1/me").with(as(owner)).contentType(MediaType.APPLICATION_JSON).content(nameOnlyPatch))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatarId").value(avatar))
+                .andExpect(jsonPath("$.displayName").value("Updated Name"));
+        http.perform(get("/v1/friends").with(as(friend))).andExpect(jsonPath("$[0].avatarId").value(avatar));
+        http.perform(get("/v1/media/{id}", avatar).with(as(owner))).andExpect(content().bytes(image));
+        http.perform(get("/v1/media/{id}", avatar).with(as(friend))).andExpect(content().bytes(image));
+        http.perform(get("/v1/media/{id}", avatar).with(as(outsider))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", avatar).with(as(friend)).param("variant", "THUMBNAIL"))
+                .andExpect(status().isNotFound());
+
+        http.perform(delete("/v1/friends/{id}", owner).with(as(friend))).andExpect(status().isNoContent());
+        http.perform(get("/v1/media/{id}", avatar).with(as(friend))).andExpect(status().isNotFound());
+        http.perform(patch("/v1/me").with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"username":"avatarowner","displayName":"Avatar Owner","avatarId":null}
+                        """)).andExpect(status().isOk()).andExpect(jsonPath("$.avatarId").doesNotExist());
+        http.perform(patch("/v1/me").with(as(owner)).contentType(MediaType.APPLICATION_JSON).content(nameOnlyPatch))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatarId").doesNotExist());
+        http.perform(get("/v1/media/{id}", avatar).with(as(owner))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void aFailedAccountDeletionIsRetriedWithoutBlockingTheNextAccount(CapturedOutput output) throws Exception {
         UUID failing = profile("failedcleanup");
         UUID next = profile("nextcleanup");
         UUID asset = UUID.randomUUID();
@@ -170,8 +385,12 @@ class AppFlowTest {
 
         deletions.finishDeletion();
         assertThat(deletionState(failing, "completed_at is null and next_attempt_at > now()")).isTrue();
-        deletions.finishDeletion();
         assertThat(deletionState(next, "completed_at is not null")).isTrue();
+        String cleanupLogs = String.join("\n", output.getAll().lines()
+                .filter(line -> line.contains("Account deletion cleanup")).toList());
+        assertThat(cleanupLogs).containsPattern("cleanup started \\(attemptId=([a-f0-9-]{36})\\)[^\\n]*\\n[^\\n]*cleanup failed \\(attemptId=\\1,")
+                .contains("cleanup completed (attemptId=")
+                .doesNotContain(failing.toString(), next.toString(), key, "Simulated storage interruption");
 
         assertThat(storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(key)).contentLength()).isEqualTo(3L);
         reset(storage);
@@ -187,6 +406,25 @@ class AppFlowTest {
         jdbc.sql("update accounts set deleted_at = now() where id = :id").param("id", id).update();
         jdbc.sql("insert into account_deletions(account_id, created_at, next_attempt_at) values (:id, :due, :due)")
                 .param("id", id).param("due", Instant.parse(date).atOffset(ZoneOffset.UTC)).update();
+    }
+
+    @Test
+    void cleanupLeavesTheRestOfABacklogForTheNextSweep() {
+        String pending = """
+                select count(*) from account_deletions d join accounts a on a.id = d.account_id
+                where a.auth_subject like 'batch-fixture-%' and d.completed_at is null
+                """;
+        jdbc.sql("""
+                with batch as (
+                    insert into accounts(id, auth_subject, deleted_at)
+                    select gen_random_uuid(), 'batch-fixture-' || n, now() from generate_series(1, 12) n returning id
+                )
+                insert into account_deletions(account_id, next_attempt_at) select id, '1990-01-01' from batch
+                """).update();
+        deletions.finishDeletion();
+        assertThat(jdbc.sql(pending).query(Long.class).single()).isEqualTo(2);
+        deletions.finishDeletion();
+        assertThat(jdbc.sql(pending).query(Long.class).single()).isZero();
     }
 
     private boolean deletionState(UUID id, String predicate) {
@@ -267,16 +505,14 @@ class AppFlowTest {
                 .contentType(MediaType.APPLICATION_JSON).content(groupInput.replace("Karaoke", "Changed")))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
 
-        var bytes = new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB), "png", bytes);
-        var picture = new MockMultipartFile("file", "karaoke.png", "image/png", bytes.toByteArray());
-        String uploadKey = UUID.randomUUID().toString();
-        String photo = field(http.perform(multipart("/v1/media").file(picture)
-                        .header("Idempotency-Key", uploadKey).with(as(host)))
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        UUID uploadKey = UUID.randomUUID();
+        String photo = field(http.perform(preparedUpload(host, uploadKey, "ROUND", detail, thumbnail))
                 .andExpect(status().isCreated()).andReturn(), "id");
-        http.perform(multipart("/v1/media").file(picture).header("Idempotency-Key", uploadKey).with(as(host)))
+        http.perform(preparedUpload(host, uploadKey, "ROUND", detail, thumbnail))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(photo));
-        http.perform(multipart("/v1/media").file(picture).header("Idempotency-Key", uploadKey).with(as(stranger)))
+        http.perform(preparedUpload(stranger, uploadKey, "ROUND", detail, thumbnail))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(not(photo)));
         var draft = json.writeValueAsString(Map.of("title", "Karaoke comeback", "assetId", photo,
                 "questions", List.of("Song choice", "Stage presence"),
@@ -309,8 +545,15 @@ class AppFlowTest {
                 .andExpect(jsonPath("$.requestId").isNotEmpty());
         http.perform(get("/v1/rounds/{id}", round).with(as(stranger))).andExpect(status().isNotFound());
         http.perform(get("/v1/media/{id}", photo).with(as(stranger))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", photo).with(as(stranger)).param("variant", "THUMBNAIL"))
+                .andExpect(status().isNotFound());
         http.perform(get("/v1/media/{id}", photo).with(as(voter))).andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.IMAGE_JPEG));
+                .andExpect(content().contentType(MediaType.IMAGE_JPEG))
+                .andExpect(content().bytes(detail));
+        http.perform(get("/v1/media/{id}", photo).with(as(voter)).param("variant", "THUMBNAIL"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store, private"))
+                .andExpect(content().bytes(thumbnail));
         http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].entityId").value(contains(round)))
                 .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].label").value(contains("Karaoke comeback")))
@@ -328,7 +571,12 @@ class AppFlowTest {
         http.perform(get("/v1/activity").with(as(voter)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
         var pending = http.perform(get("/v1/activity/feed").param("view", "ACTIVE_VOTING").with(as(voter)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].entityId").value(round)).andReturn();
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].entityId").value(round))
+                .andExpect(jsonPath("$.items[0].roundAssetId").value(photo))
+                .andExpect(jsonPath("$.items[0].roundHostName").isNotEmpty())
+                .andExpect(jsonPath("$.items[0].submittedAt").doesNotExist()).andReturn();
+        http.perform(get("/v1/activity/feed").param("view", "SUBMITTED_VOTES").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(get("/v1/activity/feed").param("view", "ACTIVE_VOTING").with(as(voter))
                 .header("If-None-Match", pending.getResponse().getHeader("ETag"))).andExpect(status().isNotModified());
         var history = http.perform(get("/v1/activity/feed").param("view", "HISTORY").with(as(voter)))
@@ -365,6 +613,22 @@ class AppFlowTest {
                 .andExpect(jsonPath("$.code").value("BALLOT_ALREADY_SUBMITTED"));
         http.perform(get("/v1/activity/feed").param("view", "ACTIVE_VOTING").with(as(voter)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        var submitted = http.perform(get("/v1/activity/feed").param("view", "SUBMITTED_VOTES").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].entityId").value(round))
+                .andExpect(jsonPath("$.items[0].pending").value(false)).andReturn();
+        var storedSubmission = jdbc.sql("select submitted_at from ballots where round_id = :round and voter_id = :voter")
+                .param("round", UUID.fromString(round)).param("voter", voter).query(OffsetDateTime.class).single();
+        assertThat(OffsetDateTime.parse(json.readTree(submitted.getResponse().getContentAsString())
+                .at("/items/0/submittedAt").asString()).toInstant()).isEqualTo(storedSubmission.toInstant());
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").with(as(voter)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_INVITE')].entityId").value(contains(round)));
+        for (String view : List.of("NOTIFICATIONS", "SUBMITTED_VOTES")) {
+            http.perform(get("/v1/activity/feed").param("view", view).with(as(stranger)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[?(@.entityId == '" + round + "')]").isEmpty());
+        }
         http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.ownBallot.scores[0].score").value(0))
                 .andExpect(jsonPath("$.summary.votedCount").value(1))
@@ -410,6 +674,8 @@ class AppFlowTest {
                 .with(as(host))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(put("/v1/blocks/{id}", voter).with(as(host))).andExpect(status().isNoContent());
         http.perform(get("/v1/media/{id}", photo).with(as(voter))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", photo).with(as(voter)).param("variant", "THUMBNAIL"))
+                .andExpect(status().isNotFound());
         http.perform(get("/v1/rounds/{id}/results", round).with(as(host)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(0))
                 .andExpect(jsonPath("$.ballots").isEmpty());
@@ -427,6 +693,112 @@ class AppFlowTest {
         http.perform(get("/v1/me").with(as(voter))).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
                 .andExpect(jsonPath("$.requestId").isNotEmpty());
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void requestCompletionLogsOnlyTheMappedRouteAndCorrelatesWithTheResponse(CapturedOutput output) throws Exception {
+        UUID reader = profile("requestlogs");
+        String token = "private-fixture-segment";
+        var denied = http.perform(post("/v1/friend-links/{token}/accept", token).with(as(reader))
+                .param("search", "private-fixture-search").header("X-Request-ID", "private-fixture-header"))
+                .andExpect(status().isNotFound()).andReturn();
+        String id = denied.getResponse().getHeader("X-Request-ID");
+        String requestLogs = String.join("\n", output.getAll().lines().filter(line -> line.contains("API request completed")).toList());
+        assertThat(requestLogs).containsPattern("requestId=" + id + ".*method=POST, route=/v1/friend-links/\\{token\\}/accept, status=404, durationMs=\\d+")
+                .doesNotContain(reader.toString(), token, "private-fixture-search", "private-fixture-header");
+    }
+
+    @Test
+    void roundInviteSendsCountNewRecipientsAndReplayAfterClosing() throws Exception {
+        UUID host = profile("invitesendhost");
+        UUID invited = profile("invitesendoriginal");
+        UUID added = profile("invitesendnew");
+        UUID ineligible = profile("invitesendother");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :invited), (:host, :added)")
+                .param("host", host).param("invited", invited).param("added", added).update();
+        UUID photo = UUID.randomUUID();
+        jdbc.sql("insert into media_assets(id, owner_id) values (:asset, :owner)")
+                .param("asset", photo).param("owner", host).update();
+        String draft = json.writeValueAsString(Map.of("title", "More invitations", "assetId", photo,
+                "questions", List.of("How did it go?"), "recipients", Map.of("friendIds", List.of(invited), "groupIds", List.of())));
+        var published = http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "publish-for-invites")
+                .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isOk()).andReturn();
+        UUID round = UUID.fromString(field(published, "id"));
+        String selection = json.writeValueAsString(Map.of("friendIds", List.of(invited, added, added, ineligible),
+                "groupIds", List.of()));
+
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key", "invite-new")
+                .contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.addedCount").value(1));
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key", "invite-again")
+                .contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.addedCount").value(0));
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(invited)).header("Idempotency-Key", "invite-new")
+                .contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ROUND_UNAVAILABLE"));
+
+        jdbc.sql("insert into round_invite_sends (round_id, send_key) values (:round, 'legacy-send')")
+                .param("round", round).update();
+        http.perform(post("/v1/rounds/{id}/close", round).with(as(host))).andExpect(status().isNoContent());
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key", "invite-new")
+                .contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.addedCount").value(1));
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key", "legacy-send")
+                .contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.addedCount").value(0));
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key", "invite-closed")
+                .contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VOTING_ENDED"));
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.invitedCount").value(2));
+        assertThat(jdbc.sql("select user_id from activity_items where kind = 'ROUND_INVITE' and entity_id = :round")
+                .param("round", round).query(UUID.class).list()).containsExactlyInAnyOrder(invited, added);
+    }
+
+    @Test
+    void decliningAnInvitationRevokesRoundMediaResultsAndActivityAccess() throws Exception {
+        UUID host = profile("declinehost");
+        UUID recipient = profile("declinesround");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :recipient), (:recipient, :host)")
+                .param("host", host).param("recipient", recipient).update();
+        UUID photo = UUID.randomUUID();
+        jdbc.sql("insert into media_assets(id, owner_id) values (:asset, :owner)")
+                .param("asset", photo).param("owner", host).update();
+        storage.putObject(request -> request.bucket(PHOTO_BUCKET).key(photo + ".jpg"), RequestBody.fromBytes(new byte[]{1}));
+        String draft = json.writeValueAsString(Map.of("title", "Private title", "assetId", photo,
+                "questions", List.of("Private question"), "recipients", Map.of("friendIds", List.of(recipient), "groupIds", List.of())));
+        var published = http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "decline-round")
+                .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isOk()).andReturn();
+        String round = field(published, "id");
+
+        http.perform(get("/v1/rounds/{id}", round).with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Private title"));
+        http.perform(get("/v1/media/{id}", photo).with(as(recipient))).andExpect(status().isOk());
+        http.perform(get("/v1/media/{id}", photo).with(as(recipient)).param("variant", "THUMBNAIL"))
+                .andExpect(status().isOk()).andExpect(content().bytes(new byte[]{1}));
+        http.perform(get("/v1/activity/feed").with(as(recipient)).param("view", "PENDING"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].entityId").value(round));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            http.perform(post("/v1/rounds/{id}/decline", round).with(as(recipient))).andExpect(status().isNoContent());
+        }
+        var denied = http.perform(get("/v1/rounds/{id}", round).with(as(recipient))).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ROUND_UNAVAILABLE")).andReturn();
+        assertThat(denied.getResponse().getContentAsString()).doesNotContain(
+                "Private title", "Private question", host.toString(), photo.toString(), "declinehost");
+        http.perform(get("/v1/media/{id}", photo).with(as(recipient))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", photo).with(as(recipient)).param("variant", "THUMBNAIL"))
+                .andExpect(status().isNotFound());
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(recipient))).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ROUND_UNAVAILABLE"));
+        http.perform(get("/v1/activity").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        for (String view : List.of("HISTORY", "ACTIVE_VOTING", "NOTIFICATIONS", "SUBMITTED_VOTES")) {
+            http.perform(get("/v1/activity/feed").with(as(recipient)).param("view", view))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        }
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.invitedCount").value(1)).andExpect(jsonPath("$.summary.votedCount").value(0));
     }
 
     @Test
@@ -606,6 +978,22 @@ class AppFlowTest {
         void fail() {
             throw new CannotGetJdbcConnectionException("internal database detail");
         }
+    }
+
+    private static MockMultipartHttpServletRequestBuilder preparedUpload(
+            UUID owner, UUID key, String kind, byte[] file, byte[] thumbnail) {
+        var request = multipart("/v1/media").file(new MockMultipartFile("file", "photo.jpg", "image/jpeg", file));
+        if (thumbnail != null) {
+            request.file(new MockMultipartFile("thumbnail", "thumbnail.jpg", "image/jpeg", thumbnail));
+        }
+        request.header("Idempotency-Key", key).param("kind", kind).with(as(owner));
+        return request;
+    }
+
+    private static byte[] jpeg(int width, int height) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "jpeg", bytes);
+        return bytes.toByteArray();
     }
 
     private UUID profile(String username) throws Exception {

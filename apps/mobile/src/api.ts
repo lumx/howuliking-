@@ -9,12 +9,13 @@ import {
   RoundsApi,
   TemplatesApi,
   type FetchAPI,
+  type MediaUploadKind,
+  type MediaVariant,
 } from '@howuliking/api-client';
 import Constants from 'expo-constants';
-import { File } from 'expo-file-system';
 import { fetch as expoFetch } from 'expo/fetch';
-import * as ImageManipulator from 'expo-image-manipulator';
 import { createApiTransport, type ApiAuth } from './api-transport';
+import { deletePhotoFile, preparePhoto } from './prepare-photo';
 
 const baseUrl: string = Constants.expoConfig?.extra?.apiBaseUrl;
 if (!baseUrl) throw new Error('Expo did not resolve an API URL for this build.');
@@ -161,20 +162,18 @@ export const api = {
 
 export const apiBaseUrl = baseUrl;
 
-export async function fetchMedia(id: string, sessionId: string, signal?: AbortSignal) {
-  return fetchApi(`${baseUrl}/v1/media/${encodeURIComponent(id)}`, { method: 'GET', signal }, { sessionId });
+export async function fetchMedia(id: string, sessionId: string, signal: AbortSignal, variant?: MediaVariant) {
+  const query = variant ? `?variant=${encodeURIComponent(variant)}` : '';
+  return fetchApi(`${baseUrl}/v1/media/${encodeURIComponent(id)}${query}`, { method: 'GET', signal }, { sessionId });
 }
 
-export async function uploadPhoto(uri: string, sessionId: string, width = 1600, idempotencyKey?: string) {
-  const context = ImageManipulator.ImageManipulator.manipulate(uri);
-  context.resize({ width });
-  const image = await context.renderAsync();
-  const normalized = await image.saveAsync({ compress: 0.82, format: ImageManipulator.SaveFormat.JPEG });
-  const file = new File(normalized.uri);
+export async function uploadPhoto(uri: string, sessionId: string, kind: MediaUploadKind, idempotencyKey: string) {
+  const { file, thumbnail } = await preparePhoto(uri, kind);
   try {
     const media = new MediaApi(createApiConfiguration({ sessionId }));
-    return await media.uploadMedia({ file, idempotencyKey });
+    return await media.uploadMedia({ file, thumbnail, kind, idempotencyKey });
   } finally {
-    try { file.delete(); } catch { /* The normalized image is stored in cache. */ }
+    deletePhotoFile(file);
+    deletePhotoFile(thumbnail);
   }
 }

@@ -7,6 +7,7 @@ export type RoundDraft = {
   photoName?: string;
   photoUploadKey?: string;
   photoRejected?: boolean;
+  textRejected?: boolean;
   assetId?: string;
   questions: Question[];
   friendIds: string[];
@@ -14,7 +15,6 @@ export type RoundDraft = {
   step: 'moment' | 'questions' | 'send';
   idempotencyKey: string;
   publishPending?: boolean;
-  appliedTemplateId?: string;
 };
 
 const pending = new Map<string, Promise<void>>();
@@ -35,15 +35,15 @@ function withDraft<T>(accountId: string, operation: (key: string) => Promise<T>)
 
 export function draftPhoto(accountId: string, name?: string) {
   if (!name?.startsWith(draftPhotoPrefix(accountId)) || !/^[\w.-]+$/.test(name)) return;
+  const saved = new File(Paths.document, name);
   const cached = new File(Paths.cache, name);
-  const legacy = new File(Paths.document, name);
-  return cached.exists ? cached : legacy.exists ? legacy : undefined;
+  return saved.exists ? saved : cached.exists ? cached : undefined;
 }
 
 export async function copyDraftPhoto(accountId: string, uri: string, id: string) {
   const source = new File(uri);
   const extension = /^[.][a-z\d]+$/i.test(source.extension) ? source.extension : '';
-  const photo = new File(Paths.cache, draftPhotoPrefix(accountId) + id + extension);
+  const photo = new File(Paths.document, draftPhotoPrefix(accountId) + id + extension);
   try {
     await source.copy(photo);
     return photo;
@@ -56,7 +56,7 @@ export async function copyDraftPhoto(accountId: string, uri: string, id: string)
 export function deleteDraftPhoto(photo?: File) {
   try {
     if (photo?.exists) photo.delete();
-  } catch { /* The OS can purge abandoned cache entries. */ }
+  } catch { /* Draft metadata remains the source of truth. */ }
 }
 
 export function readRoundDraft(accountId: string): Promise<RoundDraft | undefined> {
@@ -66,10 +66,9 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
     const draft = JSON.parse(value) as RoundDraft;
     const photo = draftPhoto(accountId, draft.photoName);
     if (photo && draft.photoName) {
-      const cached = new File(Paths.cache, draft.photoName);
-      // Older drafts may have kept a photo under Documents.
+      const saved = new File(Paths.document, draft.photoName);
       try {
-        if (photo.uri !== cached.uri) await photo.move(cached);
+        if (photo.uri !== saved.uri) await photo.move(saved);
       } catch { /* Keep the original file available for recovery. */ }
     }
     return draft;

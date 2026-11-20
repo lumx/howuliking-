@@ -63,12 +63,28 @@ node scripts/test-local-auth.mjs --seed-review
 
 The command prints local host, voter, and outsider addresses plus links to a round with a saved ballot and a round still open for voting. It leaves the synthetic accounts and rounds available for sign-in and never prints login codes.
 
-1. Sign in as the seeded host or voter using a fresh Mailpit code. Close and reopen each app to check session restore. Open **Karaoke comeback** to see a saved ballot and open **Last song of the night** in the voter's Activity feed to try voting.
+1. Sign in as the seeded host or voter using a fresh Mailpit code. Close and reopen each app to check session restore. As the voter, open **Karaoke playlist** in **Profile → Your activity** to see a saved ballot and **Last song of the night** in **Home → To vote** to try voting.
 2. As host, take or choose a photo, save and select a template, and send a new round to the voter. Open its link as the outsider and check that it shows an unavailable screen. The seed command sets up the friendship. To test friend requests, register two new synthetic accounts.
-3. As voter, open the round from Activity, submit scores including a zero, and reopen the saved ballot. Check the host's results. Use **More** to report the round and **Friends → Options** to report or block the other account. Check that blocking revokes access to the shared round.
+3. As voter, open the new round from **Home → To vote** or the **Notifications** bell, submit scores including a zero, and reopen the saved ballot from **Profile → Your activity**. Check the host's results in **Home → My rounds**. Use **More** to report the round and **Friends → Options** to report or block the other account. Check that blocking revokes access to the shared round.
 4. Use a disposable account to read the terms during setup, try the public [deletion page](http://127.0.0.1:8080/delete-account), and check **Profile → Settings and privacy → Delete account** with a fresh Mailpit code.
 
 Flyway creates the `howuliking` schema on startup and connects directly to PostgreSQL at `127.0.0.1:5437`. The app uses PgDog at `127.0.0.1:6432`. Both point to the same local PostgreSQL instance. If you change local credentials to include URL-reserved characters, set `RATING_PGDOG_UPSTREAM_URL` with those characters percent-encoded. Use `./scripts/dev status` and `./scripts/dev logs` to inspect the stack. `./scripts/dev down` stops the services and keeps the data volume. Once the development app is installed, `./scripts/dev mobile local` starts Metro.
+
+## Photo uploads and storage
+
+The app resizes and compresses images to JPEG on the device and removes location metadata before upload. It prepares two images for a round and one for a profile picture. The minimum resolution is 80 px per edge.
+
+| Image | Maximum dimensions | Maximum size | Used for |
+| --- | --- | --- | --- |
+| Round detail | 1440 px per edge, original aspect ratio | 600 KiB | Ballots and round details |
+| Round thumbnail | 160 × 160 px | 32 KiB | Home feed rows |
+| Profile picture | 256 × 256 px | 96 KiB | The owner's profile and accepted friends' views |
+
+The backend validates the prepared files, screens them when moderation is enabled, and stores the accepted bytes in private object storage. Round thumbnails are stored alongside detail images so another device can fetch the smaller variant. Older rounds with one stored image use that image for both views. Use the [OpenAPI contract](backend/openapi/openapi.yaml) for multipart fields and retries.
+
+The media endpoint checks access on every fetch and returns `Cache-Control: no-store, private`. The app clears its temporary display files when the screen loses focus or the app goes into the background. It fetches images again on focus or resume. Saving profile text alone preserves the current picture. An explicit removal clears it, and an expired upload can be retried with the selected photo.
+
+Unattached uploads become eligible for cleanup after one day. Cleanup marks them unavailable and releases the upload key before deleting the objects. Failed deletions are retried. Account deletion revokes media access immediately and schedules removal of both round variants and profile pictures.
 
 ## Environment profiles
 
@@ -92,6 +108,10 @@ Use separate private object storage buckets and server-side credentials for `dev
 
 Hosted backend URLs for the public site, Kratos admin proxy, storage, JWT issuer, and JWKS must use HTTPS. The backend container requires exactly one hosted profile. Photo uploads share a PostgreSQL-backed limit of 10 attempts per account per minute. Clients that hit the limit receive HTTP 429 with a `Retry-After` header.
 
+Older builds send a single file. The prepared round upload requires a kind and a thumbnail. Coordinate the backend rollout with updated mobile builds, or support the older upload format if those builds need to stay active.
+
+Before a shared beta, align the upload deadlines and test slow dependencies with local fixtures. The mobile request deadline is 20 seconds. A hosted round upload makes two moderation calls and two storage writes in sequence, each with an 8-second timeout. Confirm that a retry after an uncertain response reuses the original upload key and produces one asset.
+
 In EAS, set HTTPS URLs for `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_AUTH_URL` separately for `preview` and `production`. Run `eas build --platform ios --profile dev` or `eas build --platform ios --profile prod` from `apps/mobile`. Store only public client settings in Expo.
 
 Use the `local` profile for day-to-day Xcode and Metro work. Release-profile commands skip local Expo dotenv files. Regenerate the iOS project after an Expo SDK upgrade or before switching profiles with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --clean --platform ios`. Substitute the target profile and set `EXPO_NO_DOTENV=1` for dev or prod. This replaces the generated iOS directory.
@@ -102,11 +122,13 @@ Use the `local` profile for day-to-day Xcode and Metro work. Release-profile com
 ./scripts/dev check
 ```
 
-This regenerates the API client, runs Spring integration tests against disposable PostgreSQL and S3Mock containers, and type-checks the Expo app. On macOS, start the Podman machine before running checks. The launcher uses `/var/run/docker.sock` when present and discovers the Podman machine socket when the standard socket is absent. An explicit `DOCKER_HOST` takes precedence.
+This regenerates the API client, runs Spring integration tests against disposable PostgreSQL and S3Mock containers, and runs the Expo type check and mobile unit tests. On macOS, start the Podman machine before running checks. The launcher uses `/var/run/docker.sock` when present and discovers the Podman machine socket when the standard socket is absent. An explicit `DOCKER_HOST` takes precedence.
 
 Edit [`backend/openapi/openapi.yaml`](backend/openapi/openapi.yaml) to change mobile endpoints. Maven generates Java interfaces and DTOs during the backend build. `./scripts/dev api:generate` also generates the TypeScript Fetch client consumed by `apps/mobile`. Flyway migrations live under `backend/src/main/resources/db/migration`.
 
-With local Kratos, Mailpit, and Spring running on the default ports, run `node scripts/test-local-auth.mjs` to exercise real email codes, verified address changes, signed-token validation, session revocation, and deletion using synthetic accounts.
+With local Kratos, Mailpit, and Spring running on the default ports, run `node scripts/test-local-auth.mjs` to exercise real email codes, verified address changes, signed-token validation, protected round images and profile pictures, upload retries, session revocation, and deletion using synthetic accounts.
+
+The November 20, 2026 local media check passed with 31 backend tests, 18 mobile tests, TypeScript checking, the signed smoke test, and a disposable V17-to-V18 database upgrade. The iPhone release build passed revocation on resume. The Android release build kept the selected profile photo through an expired upload and saved it on retry.
 
 ## Configure store builds
 

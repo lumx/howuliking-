@@ -797,11 +797,11 @@ paths:
               "$ref": "#/components/schemas/RecipientSelection"
       responses:
         "200":
-          description: "Success"
+          description: "New invitations sent for this request. A replay returns the original count, or zero for older sends recorded without a count."
           content:
             "application/json":
               schema:
-                "$ref": "#/components/schemas/Round"
+                "$ref": "#/components/schemas/RoundInviteResult"
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/rounds/{id}/close":
@@ -936,7 +936,8 @@ paths:
         -
           name: "Idempotency-Key"
           in: "header"
-          description: "Optional key for retries of the same photo upload by this account."
+          description: "Key for retries of the same photo upload by this account."
+          required: true
           schema:
             type: "string"
             format: "uuid"
@@ -950,8 +951,16 @@ paths:
                 file:
                   type: "string"
                   format: "binary"
+                  description: "Prepared JPEG. Round detail is limited to 1440 px per edge and 600 KiB. Avatars are square and limited to 256 px and 96 KiB."
+                kind:
+                  "$ref": "#/components/schemas/MediaUploadKind"
+                thumbnail:
+                  type: "string"
+                  format: "binary"
+                  description: "Required for ROUND, omitted for AVATAR. Square JPEG up to 160 px and 32 KiB."
               required:
                 - "file"
+                - "kind"
       responses:
         "201":
           description: "Success"
@@ -986,6 +995,12 @@ paths:
           schema:
             type: "string"
             format: "uuid"
+        -
+          name: "variant"
+          in: "query"
+          description: "Round thumbnail. Legacy rounds return their stored detail image."
+          schema:
+            "$ref": "#/components/schemas/MediaVariant"
       responses:
         "200":
           description: "Success"
@@ -1028,6 +1043,8 @@ paths:
               - "ACTIVE_VOTING"
               - "PENDING"
               - "HISTORY"
+              - "NOTIFICATIONS"
+              - "SUBMITTED_VOTES"
         -
           name: "cursor"
           in: "query"
@@ -1199,6 +1216,10 @@ components:
         username:
           type: "string"
           pattern: "^[a-zA-Z0-9_]{3,24}$"
+        avatarId:
+          type: "string"
+          format: "uuid"
+          description: "Current shareable avatar, supplied in the accepted friends list."
       required:
         - "id"
         - "displayName"
@@ -1239,6 +1260,7 @@ components:
         - "version"
     ProfileInput:
       type: "object"
+      x-class-extra-annotation: "@tools.jackson.databind.annotation.JsonDeserialize(as = app.howuliking.accounts.ProfilePatch.class)"
       properties:
         displayName:
           type: "string"
@@ -1251,6 +1273,7 @@ components:
           type: "string"
           format: "uuid"
           nullable: true
+          description: "Omit to keep the current avatar. Send null to remove it or an asset ID to replace it."
       required:
         - "displayName"
         - "username"
@@ -1468,6 +1491,15 @@ components:
       required:
         - "id"
         - "label"
+    RoundInviteResult:
+      type: "object"
+      properties:
+        addedCount:
+          type: "integer"
+          format: "int32"
+          minimum: 0
+      required:
+        - "addedCount"
     Round:
       type: "object"
       properties:
@@ -1703,6 +1735,12 @@ components:
         - "role"
         - "status"
         - "summary"
+    MediaUploadKind:
+      type: "string"
+      enum: ["ROUND", "AVATAR"]
+    MediaVariant:
+      type: "string"
+      enum: ["THUMBNAIL"]
     MediaAsset:
       type: "object"
       properties:
@@ -1746,6 +1784,15 @@ components:
           type: "boolean"
         label:
           type: "string"
+        roundAssetId:
+          type: "string"
+          format: "uuid"
+        roundHostName:
+          type: "string"
+        submittedAt:
+          type: "string"
+          format: "date-time"
+          description: "When the signed-in viewer submitted their ballot, if any."
       required:
         - "id"
         - "kind"

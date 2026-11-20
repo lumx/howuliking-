@@ -4,7 +4,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
-record PersonView(UUID id, String username, String displayName, String avatarUrl) {}
+record PersonView(UUID id, String username, String displayName, UUID avatarId) {}
 record FriendRequestView(UUID id, PersonView sender, PersonView recipient, String state, OffsetDateTime createdAt) {}
 record CreateFriendRequest(UUID recipientId) {}
 record DecisionRequest(String decision) {}
