@@ -9,6 +9,8 @@ local verified = std.filter(
   claims: std.extVar('claims') + {
     aud: ['authenticated'],
     aal: session.authenticator_assurance_level,
+    sid: session.id,
+    session_end: session.expires_at,
     email_code_at: [
       authentication.completed_at
       for authentication in std.get(session, 'authentication_methods', [])

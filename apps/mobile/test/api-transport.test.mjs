@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiSessionError, createApiTransport } from '../src/api-transport.ts';
+import { ApiSessionError, ApiTimeoutError, createApiTransport } from '../src/api-transport.ts';
 
 const origin = 'https://api.example.test';
 const session = { sessionId: 'first-session' };
 const path = origin + '/v1/me';
 
-function fixture(handle) {
+function fixture(handle, timeout) {
   let currentSession = session.sessionId;
   let token = 'initial';
   let refreshCount = 0;
@@ -23,7 +23,7 @@ function fixture(handle) {
   const fetchApi = createApiTransport(origin, (url, init) => {
     requests.push({ url, ...init });
     return handle(init);
-  }, () => auth);
+  }, () => auth, timeout);
   return {
     fetchApi,
     requests,
@@ -43,7 +43,7 @@ test('concurrent unauthorized reads share refresh and preserve request options',
   assert.equal(requests.length, 4);
   for (const request of requests) {
     assert.equal(request.headers.get('if-none-match'), '"fixture"');
-    assert.equal(request.signal, controller.signal);
+    assert.equal(request.signal.aborted, false);
     assert.equal(request.redirect, 'error');
     assert.equal(request.credentials, 'omit');
   }
@@ -98,9 +98,28 @@ test('abort prevents recovery, while anonymous and untrusted URLs never receive 
   controller.abort();
   pending.resolve(new Response(null, { status: 401 }));
   await assert.rejects(request, { name: 'AbortError' });
+  assert.equal(f.requests[0].signal.aborted, true);
   assert.equal(f.refreshCount(), 0);
   await assert.rejects(f.fetchApi('https://other.example.test/', {}, session), /origin/);
   await assert.rejects(f.fetchApi('https://user@api.example.test/', {}, session), /origin/);
   await f.fetchApi(path, { headers: { Authorization: 'Bearer fixture' } }, { anonymous: true });
   assert.equal(f.requests.at(-1).headers.has('authorization'), false);
+});
+
+test('the deadline cancels a stalled write without replaying it', async () => {
+  const { fetchApi, requests } = fixture(() => new Promise(() => {}), 10);
+  await assert.rejects(fetchApi(path, { method: 'POST', body: 'fixture' }, session), ApiTimeoutError);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].signal.aborted, true);
+});
+
+test('the deadline also covers a stalled response body', async () => {
+  const { fetchApi, requests } = fixture(async () => {
+    const response = new Response();
+    response.json = () => new Promise(() => {});
+    return response;
+  }, 10);
+  const response = await fetchApi(path, {}, session);
+  await assert.rejects(response.json(), ApiTimeoutError);
+  assert.equal(requests[0].signal.aborted, true);
 });

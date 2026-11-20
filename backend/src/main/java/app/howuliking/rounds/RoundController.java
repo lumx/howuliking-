@@ -32,15 +32,20 @@ class RoundController implements RoundsApi {
     }
 
     @Override
+    public ResponseEntity<Round> getPublishedRound(String idempotencyKey) {
+        return ResponseEntity.ok(rounds.getPublished(CurrentAccount.id(), idempotencyKey));
+    }
+
+    @Override
     public ResponseEntity<Round> getRound(UUID id) {
         return ResponseEntity.ok(rounds.get(CurrentAccount.id(), id));
     }
 
     @Override
-    public ResponseEntity<RoundPage> listRounds(String sort, Boolean includeHidden,
+    public ResponseEntity<RoundPage> listRounds(String sort, Boolean includeHidden, Boolean openOnly,
             String month, Integer year, String timeZone, String cursor, String ifNoneMatch) {
         return conditional.of(rounds.list(CurrentAccount.id(), sort, Boolean.TRUE.equals(includeHidden),
-                month, year, timeZone, cursor));
+                Boolean.TRUE.equals(openOnly), month, year, timeZone, cursor));
     }
 
     @Override

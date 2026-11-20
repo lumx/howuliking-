@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+usage() {
+    echo "Usage: ./scripts/dev mobile:doctor [ios|android]" >&2
+    echo "       ./scripts/dev mobile:relaunch {ios|android} [simulator-id]" >&2
+    echo "       ./scripts/dev {android:ports|android:install} [emulator-serial]" >&2
+    echo "       ./scripts/dev ios:release [simulator-udid]" >&2
+    exit 2
+}
+
+app_id() {
+    node -p 'const e = require("./apps/mobile/app.json").expo; (process.argv[1] === "ios" ? e.ios.bundleIdentifier : e.android.package) + ".local"' "$1"
+}
+
+ios_target() {
+    local devices
+    if ! devices="$(xcrun simctl list devices booted -j 2>/dev/null)"; then
+        echo "CoreSimulator unavailable. Check Xcode and Simulator access." >&2
+        return 1
+    fi
+    node --input-type=module -e '
+        import { readFileSync } from "node:fs";
+        const devices = JSON.parse(readFileSync(0, "utf8")).devices;
+        const requested = process.argv[1]?.toUpperCase();
+        const matches = Object.entries(devices)
+            .filter(([runtime]) => runtime.startsWith("com.apple.CoreSimulator.SimRuntime.iOS-"))
+            .flatMap(([, simulators]) => simulators)
+            .filter(device => device.state === "Booted" && (!requested || device.udid === requested));
+        if (matches.length !== 1) {
+            console.error("Boot the iOS simulator or specify the UDID of one booted simulator. Run ./scripts/dev mobile:doctor ios.");
+            process.exit(1);
+        }
+        console.log(matches[0].udid);
+    ' "${1:-}" <<< "$devices"
+}
+
+check_http() {
+    local status
+    if status="$(curl -q --noproxy '*' --silent --max-time 2 --output /dev/null --write-out '%{http_code}' "$2")" &&
+        [[ "$status" == 200 ]]; then
+        printf '%-18s %s\n' "$1" 'ready'
+    else
+        printf '%-18s HTTP %s\n' "$1" "${status:-000}"
+        return 1
+    fi
+}
+
+android_devices() {
+    local devices
+    if ! devices="$(adb devices 2>/dev/null)"; then
+        echo "Android            ADB unavailable"
+        return 1
+    fi
+    awk '
+        /^emulator-[0-9]+[[:space:]]/ {
+            printf "%-18s %s\n", $1, $2
+            count++
+            if ($2 == "device") connected++
+        }
+        END {
+            if (!count) print "Android            no emulator connected"
+            exit !connected
+        }
+    ' <<< "$devices"
+}
+
+android_target() {
+    local selected="${1:-${ANDROID_SERIAL:-}}"
+    if [[ -z "$selected" ]]; then
+        selected="$(adb devices | awk '/^emulator-[0-9]+[[:space:]]/ && $2 == "device" { print $1 }')"
+        if [[ -z "$selected" || "$selected" == *$'\n'* ]]; then
+            echo "Select one connected Android emulator. Run ./scripts/dev mobile:doctor android." >&2
+            return 1
+        fi
+    fi
+    if [[ ! "$selected" =~ ^emulator-[0-9]+$ ]]; then
+        echo "Select a local Android emulator such as emulator-5554." >&2
+        return 2
+    fi
+    adb_target=(-s "$selected")
+    if [[ "$(adb "${adb_target[@]}" get-state)" != device ]]; then
+        echo "Android emulator unavailable. Run ./scripts/dev mobile:doctor android." >&2
+        return 1
+    fi
+}
+
+android_ports() {
+    adb "${adb_target[@]}" reverse tcp:8080 tcp:8080
+    adb "${adb_target[@]}" reverse tcp:4433 tcp:4433
+}
+
+case "${1:-}" in
+    mobile:doctor)
+        [[ $# -le 2 && "${2:-both}" =~ ^(both|ios|android)$ ]] || usage
+        failed=0
+        check_http 'Backend' 'http://127.0.0.1:8080/actuator/health/readiness' || failed=1
+        check_http 'Auth ingress' 'http://127.0.0.1:4433/health/ready' || failed=1
+        check_http 'Mailpit' 'http://127.0.0.1:18025/readyz' || failed=1
+        if [[ "${2:-both}" != android ]]; then
+            if ! simulators="$(xcrun simctl list devices booted 2>/dev/null)"; then
+                echo "iOS                CoreSimulator unavailable"
+                failed=1
+            elif ! awk '/\(Booted\)/ { print; found=1 } END { exit !found }' <<< "$simulators"; then
+                echo "iOS                no booted simulator found"
+                failed=1
+            fi
+        fi
+        if [[ "${2:-both}" != ios ]]; then
+            android_devices || failed=1
+        fi
+        exit "$failed"
+        ;;
+    android:ports|android:install)
+        [[ $# -le 2 ]] || usage
+        android_target "${2:-}"
+        if [[ "$1" == android:install ]]; then
+            apk=.dev/mobile/android-local.apk
+            if [[ ! -f "$apk" ]]; then
+                echo "Run ./scripts/dev android:apk to build the local APK first." >&2
+                exit 1
+            fi
+            adb "${adb_target[@]}" install -r "$apk"
+        fi
+        android_ports
+        ;;
+    ios:release)
+        [[ $# -le 2 ]] || usage
+        target="$(ios_target "${2:-}")"
+        id="$(app_id ios)"
+        export APP_PROFILE=local EXPO_NO_DOTENV=1
+        export EXPO_PUBLIC_API_URL=http://localhost:8080 EXPO_PUBLIC_AUTH_URL=http://127.0.0.1:4433
+        output="$(mktemp -d "${TMPDIR:-/tmp}/howuliking-ios.XXXXXX")"
+        trap 'rm -rf -- "$output"' EXIT
+        pnpm --filter @howuliking/mobile exec expo run:ios --device generic \
+            --configuration Release --no-bundler --output "$output"
+        apps=("$output"/*.app)
+        if [[ "${#apps[@]}" != 1 || ! -d "${apps[0]}" ]]; then
+            echo "Expected one iOS simulator app from Expo." >&2
+            exit 1
+        fi
+        if [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "${apps[0]}/Info.plist")" != "$id" ]]; then
+            echo "Refresh the generated iOS project with APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --platform ios." >&2
+            exit 1
+        fi
+        xcrun simctl install "$target" "${apps[0]}"
+        xcrun simctl launch --terminate-running-process "$target" "$id"
+        ;;
+    mobile:relaunch)
+        [[ $# -ge 2 && $# -le 3 ]] || usage
+        case "$2" in
+            ios)
+                target="$(ios_target "${3:-}")"
+                id="$(app_id ios)"
+                xcrun simctl launch --terminate-running-process "$target" "$id"
+                ;;
+            android)
+                android_target "${3:-}"
+                id="$(app_id android)"
+                adb "${adb_target[@]}" shell am force-stop "$id"
+                adb "${adb_target[@]}" shell am start -W -n "$id/.MainActivity"
+                ;;
+            *) usage ;;
+        esac
+        ;;
+    *) usage ;;
+esac

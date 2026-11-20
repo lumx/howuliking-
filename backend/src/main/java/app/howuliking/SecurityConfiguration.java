@@ -59,23 +59,38 @@ class SecurityConfiguration {
                                 "/.well-known/*", "/f/*", "/r/*", "/t/*", "/support", "/privacy", "/terms", "/delete-account",
                                 "/v1/public/templates/*").permitAll()
                         .requestMatchers("/error").permitAll()
-                        .requestMatchers(HttpMethod.DELETE, "/v1/me").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/v1/me/session").authenticated()
                         .requestMatchers("/v1/**").access((authentication, context) -> {
                             if (!(authentication.get() instanceof JwtAuthenticationToken token)) {
                                 return new AuthorizationDecision(false);
                             }
                             UUID account;
+                            UUID session;
                             try {
                                 account = UUID.fromString(token.getToken().getSubject());
+                                session = SessionRevocations.sessionId(token.getToken());
                             } catch (IllegalArgumentException | NullPointerException invalidSubject) {
                                 return new AuthorizationDecision(false);
                             }
                             try {
-                                boolean disabled = jdbc.sql("""
-                                        select exists (select 1 from accounts
+                                boolean deletion = "DELETE".equals(context.getRequest().getMethod())
+                                        && (context.getRequest().getContextPath() + "/v1/me")
+                                                .equals(context.getRequest().getRequestURI());
+                                if (session == null) {
+                                    boolean disabled = !deletion && jdbc.sql("""
+                                            select exists (select 1 from accounts
+                                                where id = :account and (deleted_at is not null or suspended_at is not null))
+                                            """).param("account", account).query(Boolean.class).single();
+                                    return new AuthorizationDecision(!disabled);
+                                }
+                                boolean denied = jdbc.sql("""
+                                        select (not :deletion and exists (select 1 from accounts
                                             where id = :account and (deleted_at is not null or suspended_at is not null))
-                                        """).param("account", account).query(Boolean.class).single();
-                                return new AuthorizationDecision(!disabled);
+                                        ) or exists (select 1 from api_session_revocations
+                                            where account_id = :account and session_id = :session and expires_at > now())
+                                        """).param("account", account).param("session", session).param("deletion", deletion)
+                                        .query(Boolean.class).single();
+                                return new AuthorizationDecision(!denied);
                             } catch (DataAccessException unavailable) {
                                 throw new AccessDeniedException("Account lookup unavailable", unavailable);
                             }

@@ -1,325 +1,123 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import {
-  Alert, AppState, Pressable, ScrollView, SectionList, Text, View,
-} from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, SectionList, Text, View } from 'react-native';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
+import { ActivityRow, RoundRow } from '@/components/feed-cards';
 import {
-  ResponseError, RoundsApi, type ListRoundsRequest, type RoundCard,
-} from '@howuliking/api-client';
-import { createApiConfiguration } from '@/api';
-import { AuthenticatedImage } from '@/media';
-import { Button, Card, Header, Pill, Screen } from '@/components/ui';
-import { useSession } from '@/state';
-import { themedStyles, useColors, spacing, typography } from '@/theme';
+  defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type FeedView,
+} from '@/components/feed-filters';
+import { Button, ErrorText, Screen } from '@/components/ui';
+import { useHomeFeed } from '@/use-home-feed';
+import { spacing, themedStyles, typography, useColors } from '@/theme';
+import { testIds } from '@/test-ids';
 
-const sortOptions = [
-  { value: 'DATE', label: 'Recent' },
-  { value: 'COMPLETION', label: 'Completion' },
-  { value: 'AVERAGE', label: 'Average' },
-] as const;
-type Sort = (typeof sortOptions)[number]['value'];
-
-const yearNow = new Date().getFullYear();
-const years = Array.from({ length: Math.max(1, yearNow - 2026 + 1) }, (_, index) => yearNow - index);
-const monthName = new Intl.DateTimeFormat(undefined, { month: 'short' });
-const monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
-const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-type RoundList = { key: string; items: RoundCard[]; next?: string; tag?: string };
+const emptyStates = {
+  active: { title: 'No active voting', detail: 'Invites to vote and open rounds you host will appear here.', icon: 'checkbox-outline' },
+  rounds: { title: 'No matching rounds', detail: 'Your rounds will appear here when they match these filters.', icon: 'albums-outline' },
+  todo: { title: 'You’re all caught up', detail: 'Round invites and friend requests will appear here.', icon: 'checkmark-done-outline' },
+  history: { title: 'No recent activity', detail: 'Completed invites and updates will appear here.', icon: 'time-outline' },
+} as const;
 
 export default function Home() {
+  const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
-  const { sessionId, demoMode } = useSession();
-  const [sort, setSort] = useState<Sort>('DATE');
-  const [includeHidden, setIncludeHidden] = useState(false);
-  const [year, setYear] = useState<number>();
-  const [month, setMonth] = useState<number>();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
-  const [list, setList] = useState<RoundList>();
-  const last = useRef<RoundList>(undefined);
-  const sequence = useRef(0);
-  const key = `${sort}:${includeHidden}:${year}:${month ?? ''}`;
-  const client = useMemo(() => new RoundsApi(createApiConfiguration({ sessionId })), [sessionId]);
-  const filters = useMemo<ListRoundsRequest>(() => ({
-    sort,
-    includeHidden,
-    month: sort === 'DATE' && month !== undefined
-      ? `${year ?? yearNow}-${String(month + 1).padStart(2, '0')}`
-      : undefined,
-    year: sort === 'DATE' && month === undefined ? year : undefined,
-    timeZone,
-  }), [sort, includeHidden, month, year]);
-
-  const load = useCallback(async (mode: 'refresh' | 'poll' | 'more', signal?: AbortSignal) => {
-    if (!sessionId) return;
-    const current = last.current?.key === key ? last.current : undefined;
-    if (mode === 'more' && !current?.next) return;
-    const request = ++sequence.current;
-    if (mode !== 'poll') setPending(true);
-    try {
-      const page = await client.listRoundsRaw({
-        ...filters,
-        cursor: mode === 'more' ? current?.next : undefined,
-        ifNoneMatch: mode === 'poll' ? current?.tag : undefined,
-      }, { signal });
-      const data = await page.value();
-      if (request !== sequence.current || signal?.aborted) return;
-      const combined = mode === 'more' ? [...(current?.items ?? []), ...data.items] : data.items;
-      const next = {
-        key,
-        items: [...new Map(combined.map((round) => [round.id, round])).values()],
-        next: data.nextCursor ?? undefined,
-        tag: mode === 'more' ? current?.tag : page.raw.headers.get('ETag') ?? undefined,
-      };
-      last.current = next;
-      setList(next);
-      setError('');
-    } catch (failure) {
-      if (request !== sequence.current || signal?.aborted) return;
-      if (failure instanceof ResponseError && failure.response.status === 304) {
-        setError('');
-      } else {
-        setError('Couldn’t load rounds. Pull down to retry.');
-      }
-    } finally {
-      if (request === sequence.current && !signal?.aborted) setPending(false);
-    }
-  }, [client, filters, key, sessionId]);
-
-  useFocusEffect(useCallback(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const schedule = () => {
-      clearTimeout(timer);
-      if (controller.signal.aborted || AppState.currentState !== 'active') return;
-      timer = setTimeout(() => {
-        void load('poll', controller.signal).finally(schedule);
-      }, 30_000);
-    };
-    void load('refresh', controller.signal).finally(schedule);
-    const listener = AppState.addEventListener('change', (state) => {
-      clearTimeout(timer);
-      if (state === 'active') void load('poll', controller.signal).finally(schedule);
-    });
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-      listener.remove();
-    };
-  }, [load]));
-
-  const changeVisibility = async (round: RoundCard) => {
-    try {
-      await client.setRoundHidden({ id: round.id, hiddenInput: { hidden: !round.hidden } });
-      await load('refresh');
-    } catch {
-      Alert.alert('Couldn’t update this round', 'Try again in a moment.');
-    }
-  };
-
-  const current = list?.key === key ? list : undefined;
-  const sections = useMemo(() => {
-    const groups = new Map<string, RoundCard[]>();
-    for (const round of current?.items ?? []) {
-      const label = heading(round, sort);
-      const group = groups.get(label);
-      if (group) group.push(round);
-      else groups.set(label, [round]);
-    }
-    return [...groups].map(([title, data]) => ({ title, data }));
-  }, [current, sort]);
+  const { view: viewParam } = useLocalSearchParams<{ view?: string }>();
+  const view: FeedView = viewParam === 'rounds' || viewParam === 'todo' || viewParam === 'history'
+    ? viewParam : 'active';
+  const [roundFilters, setRoundFilters] = useState(defaultRoundFilters);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const feed = useHomeFeed(view, roundFilters);
+  const summary = view === 'rounds' && roundFilterSummary(roundFilters);
+  const empty = emptyStates[view];
 
   return (
-    <Screen style={styles.screen}>
+    <Screen tab style={styles.screen}>
+      <View style={styles.header}>
+        <Text accessibilityRole="header" style={styles.brand}>how u liking?</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Filters"
+          testID={testIds.home.filters}
+          accessibilityState={{ expanded: filtersOpen }}
+          onPress={() => setFiltersOpen(true)}
+          style={({ pressed }) => [styles.filter, pressed && styles.pressed]}
+        >
+          <Ionicons accessible={false} name="options-outline" size={20} color={colors.coral} />
+          <Text style={styles.filterLabel}>Filters</Text>
+        </Pressable>
+      </View>
+      <View style={styles.feedHeading}>
+        <Text accessibilityRole="header" style={styles.title}>{feedViews[view]}</Text>
+        {summary ? <Text style={styles.caption}>{summary}</Text> : null}
+      </View>
       <SectionList
-        sections={sections}
-        keyExtractor={(round) => round.id}
+        key={feed.listKey}
+        sections={feed.sections}
+        keyExtractor={(item) => `${'kind' in item ? 'activity' : 'round'}:${item.id}`}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={styles.list}
-        refreshing={pending}
-        onRefresh={() => { void load('refresh'); }}
-        ListHeaderComponent={
-          <>
-            <Header title="how u liking?" />
-            <Button label="New round" icon="camera-outline" onPress={() => router.push('/new-round')} />
-            <View style={styles.toolbar}>
-              <Text style={styles.title}>Your rounds</Text>
-              <Pressable
-                style={styles.filter}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: includeHidden }}
-                accessibilityLabel="Include hidden rounds"
-                onPress={() => setIncludeHidden(!includeHidden)}
-              >
-                <Ionicons name={includeHidden ? 'eye-outline' : 'eye-off-outline'} size={17} color={colors.ink} />
-                <Text style={styles.filterText}>{includeHidden ? 'Including hidden' : 'Include hidden'}</Text>
-              </Pressable>
-            </View>
-            <View style={styles.segments}>
-              {sortOptions.map((option) => (
-                <Choice
-                  key={option.value}
-                  label={option.label}
-                  selected={sort === option.value}
-                  onPress={() => setSort(option.value)}
-                />
-              ))}
-            </View>
-            {sort === 'DATE' ? (
-              <View style={styles.date}>
-                <ScrollView horizontal contentContainerStyle={styles.scroll} accessibilityLabel="Year" showsHorizontalScrollIndicator={false}>
-                  <Choice label="All years" selected={year === undefined} onPress={() => { setYear(undefined); setMonth(undefined); }} />
-                  {years.map((value) => (
-                    <Choice key={value} label={String(value)} selected={value === year} onPress={() => setYear(value)} />
-                  ))}
-                </ScrollView>
-                <ScrollView horizontal contentContainerStyle={styles.scroll} accessibilityLabel={`Months for ${year ?? yearNow}`} showsHorizontalScrollIndicator={false}>
-                  <Choice label="All months" selected={month === undefined} onPress={() => setMonth(undefined)} />
-                  {Array.from({ length: 12 }, (_, value) => (
-                    <Choice
-                      key={value}
-                      label={monthName.format(new Date(year ?? yearNow, value, 1))}
-                      selected={month === value}
-                      onPress={() => { setYear(year ?? yearNow); setMonth(value); }}
-                    />
-                  ))}
-                </ScrollView>
-              </View>
-            ) : null}
-            {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-          </>
-        }
-        ListEmptyComponent={!pending && !error && (current || demoMode) ? (
-          <Text style={styles.empty}>{year !== undefined && sort === 'DATE' ? 'No rounds in this period.' : 'Your rounds will appear here.'}</Text>
+        refreshing={feed.pending && feed.ready}
+        onRefresh={feed.refresh}
+        ListHeaderComponent={feed.error ? (
+          <View style={styles.error}>
+            <ErrorText>{feed.error}</ErrorText>
+            <Button label="Retry" variant="secondary" onPress={feed.retry} disabled={feed.pending} />
+          </View>
         ) : undefined}
-        ListFooterComponent={current?.next ? (
-          <Button label="Load more rounds" variant="secondary" disabled={pending} onPress={() => { void load('more'); }} />
+        ListEmptyComponent={!feed.ready ? (
+          <ActivityIndicator accessibilityLabel="Loading feed" style={styles.spinner} color={colors.coral} />
+        ) : !feed.error ? (
+          <View style={styles.empty}>
+            <View style={styles.emptyIcon}>
+              <Ionicons accessible={false} name={empty.icon} size={29} color={colors.coral} />
+            </View>
+            <Text style={styles.emptyTitle}>{empty.title}</Text>
+            <Text style={styles.emptyDetail}>{empty.detail}</Text>
+          </View>
         ) : undefined}
-        renderSectionHeader={({ section }) => <Text accessibilityRole="header" style={styles.section}>{section.title}</Text>}
-        renderItem={({ item }) => (
-          <RoundRow round={item} sessionId={sessionId} onChangeVisibility={() => changeVisibility(item)} />
-        )}
+        ListFooterComponent={<>
+          {feed.hasMoreActivity ? (
+            <Button label={view === 'active' ? 'Load more voting invites' : 'Load more activity'}
+              variant="secondary" disabled={feed.pending} onPress={feed.loadMoreActivity} />
+          ) : null}
+          {feed.hasMoreRounds ? (
+            <Button label="Load more rounds" variant="secondary" disabled={feed.pending} onPress={feed.loadMoreRounds} />
+          ) : null}
+        </>}
+        renderSectionHeader={({ section }) => section.title
+          ? <Text accessibilityRole="header" style={styles.section}>{section.title}</Text> : null}
+        renderItem={({ item }) => 'kind' in item
+          ? <ActivityRow item={item} />
+          : <RoundRow round={item} sessionId={feed.sessionId} onChangeVisibility={() => feed.changeVisibility(item)} />}
       />
+      {filtersOpen ? (
+        <FeedFilters view={view} filters={roundFilters} onClose={() => setFiltersOpen(false)} onApply={(nextView, nextFilters) => {
+          setRoundFilters(nextFilters);
+          if (nextView !== view) router.setParams({ view: nextView });
+          setFiltersOpen(false);
+        }} />
+      ) : null}
     </Screen>
   );
 }
 
-function Choice({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  const styles = useStyles();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={[styles.choice, selected && styles.selected]}
-    >
-      <Text style={[styles.choiceText, selected && styles.selectedText]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function RoundRow({ round, sessionId, onChangeVisibility }: {
-  round: RoundCard; sessionId?: string; onChangeVisibility: () => Promise<void>;
-}) {
-  const styles = useStyles();
-  const colors = useColors();
-  const label = round.hidden ? 'Unhide' : 'Hide';
-  return (
-    <Swipeable
-      leftThreshold={40}
-      renderLeftActions={(_, __, methods) => (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${label} ${round.title}`}
-          onPress={() => { methods.close(); void onChangeVisibility(); }}
-          style={styles.swipe}
-        >
-          <Ionicons name={round.hidden ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.ink} />
-          <Text style={styles.choiceText}>{label}</Text>
-        </Pressable>
-      )}
-    >
-      <Card style={styles.card}>
-        <Pressable
-          style={styles.round}
-          accessibilityRole="button"
-          onPress={() => router.push({ pathname: '/round/[id]', params: { id: round.id } })}
-        >
-          <AuthenticatedImage
-            accessible={false}
-            style={styles.photo}
-            assetId={round.assetId}
-            sessionId={sessionId}
-          />
-          <View style={styles.roundInfo}>
-            <Text style={styles.roundTitle} numberOfLines={2}>{round.title}</Text>
-            <Text style={styles.stats}>
-              {round.average == null ? 'No ratings yet' : `★ ${round.average.toFixed(1)}`}
-              {`  ·  ${round.votedCount} of ${round.invitedCount} voted`}
-            </Text>
-            <Pill tone={round.status === 'OPEN' ? 'green' : 'neutral'}>
-              {round.hidden ? 'Hidden' : round.status === 'OPEN' ? 'Open' : 'Closed'}
-            </Pill>
-          </View>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${round.title} options`}
-          hitSlop={8}
-          style={styles.menu}
-          onPress={() => Alert.alert(round.title, undefined, [
-            { text: 'Cancel', style: 'cancel' }, { text: label, onPress: () => { void onChangeVisibility(); } },
-          ])}
-        >
-          <Ionicons name="ellipsis-horizontal" size={20} color={colors.ink} />
-        </Pressable>
-      </Card>
-    </Swipeable>
-  );
-}
-
-function heading(round: RoundCard, sort: Sort) {
-  if (sort === 'DATE') return monthYear.format(round.openedAt);
-  if (sort === 'COMPLETION') {
-    if (round.invitedCount === 0) return 'No tracked invites';
-    const percent = Math.floor(100 * round.votedCount / round.invitedCount);
-    if (percent >= 100) return '100%';
-    const lower = Math.floor(percent / 10) * 10;
-    return `${lower}–${lower + 9}%`;
-  }
-  if (round.average == null) return 'No ratings yet';
-  if (round.average === 5) return '5.0 stars';
-  const lower = Math.floor(round.average * 2) / 2;
-  return `${lower.toFixed(1)}–${(lower + 0.4).toFixed(1)} stars`;
-}
-
 const useStyles = themedStyles((colors) => ({
-  screen: { paddingHorizontal: 0 },
-  list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
-  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.lg, marginBottom: spacing.sm },
+  screen: { paddingHorizontal: 0, paddingTop: spacing.md },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingHorizontal: spacing.lg },
+  brand: { ...typography.title, color: colors.ink, flexShrink: 1 },
+  filter: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: 24, backgroundColor: colors.coralSoft },
+  filterLabel: { ...typography.caption, color: colors.coral, fontWeight: '800' },
+  pressed: { opacity: 0.65 },
+  feedHeading: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm },
   title: { ...typography.heading, color: colors.ink },
-  filter: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  filterText: { ...typography.caption, color: colors.ink },
-  segments: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.sm },
-  date: { marginBottom: spacing.sm, gap: spacing.xs },
-  scroll: { gap: spacing.xs },
-  choice: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper },
-  selected: { backgroundColor: colors.ink, borderColor: colors.ink },
-  choiceText: { ...typography.caption, color: colors.ink },
-  selectedText: { color: colors.paper },
-  section: { ...typography.caption, color: colors.muted, marginTop: spacing.md, marginBottom: spacing.sm },
-  card: { padding: spacing.xs },
-  round: { gap: spacing.sm },
-  photo: { width: '100%', aspectRatio: 2, borderRadius: 16, backgroundColor: colors.line },
-  roundInfo: { gap: spacing.xs, padding: spacing.sm, paddingRight: 52 },
-  roundTitle: { ...typography.body, fontWeight: '800', color: colors.ink },
-  stats: { ...typography.caption, color: colors.muted },
-  menu: { position: 'absolute', bottom: spacing.sm, right: spacing.sm, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  swipe: { width: 84, gap: 4, alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs, marginBottom: spacing.md, borderRadius: 20, backgroundColor: colors.coralSoft },
-  empty: { ...typography.body, color: colors.muted, textAlign: 'center', margin: spacing.lg },
-  error: { ...typography.caption, color: colors.danger, marginVertical: spacing.sm },
+  caption: { ...typography.caption, color: colors.muted },
+  list: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
+  section: { ...typography.caption, color: colors.muted, marginTop: spacing.sm, marginBottom: spacing.sm },
+  spinner: { marginTop: spacing.xl },
+  empty: { alignItems: 'center', justifyContent: 'center', gap: spacing.xs, padding: spacing.lg, marginTop: spacing.xl, backgroundColor: colors.paper, borderRadius: 22, borderWidth: 1, borderColor: colors.line },
+  emptyIcon: { alignItems: 'center', justifyContent: 'center', width: 58, height: 58, borderRadius: 20, backgroundColor: colors.coralSoft, marginBottom: spacing.xs },
+  emptyTitle: { ...typography.body, color: colors.ink, fontWeight: '800', textAlign: 'center' },
+  emptyDetail: { ...typography.caption, color: colors.muted, textAlign: 'center' },
+  error: { marginVertical: spacing.sm, gap: spacing.xs },
 }));

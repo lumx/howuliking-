@@ -114,9 +114,10 @@ public class PeopleController implements PeopleApi, GroupsApi {
     }
 
     @Override
-    public ResponseEntity<Group> createGroup(GroupInput input) {
+    public ResponseEntity<Group> createGroup(GroupInput input, String idempotencyKey) {
         UUID owner = accounts.requireTerms(user());
-        return ResponseEntity.ok(group(people.createGroup(owner, new GroupRequest(input.getName(), input.getMemberIds()))));
+        return ResponseEntity.ok(group(people.createGroup(owner, new GroupRequest(input.getName(), input.getMemberIds()),
+                idempotencyKey)));
     }
 
     @Override

@@ -32,9 +32,13 @@ Use Java 25, Node.js 22.13 or newer, pnpm 12, and Podman with a Compose provider
    ./scripts/dev android local
    ```
 
-Create a test account or sign in using a synthetic email address. Read the code in the [local Mailpit inbox](http://127.0.0.1:18025). Kratos listens on port 4433 for the app and on port 4434 for Spring account cleanup. Both ports bind to loopback. `./scripts/dev auth:down` stops Kratos and Mailpit and keeps the local identity volume. Generated signing keys live in the ignored `.data/auth` directory.
+Create a test account or sign in using a synthetic email address. Read the code in the [local Mailpit inbox](http://127.0.0.1:18025). The local auth ingress serves Kratos on port 4433 and sets `Cache-Control: no-store` on its responses. Spring account cleanup uses the Kratos admin listener on port 4434. Both ports bind to loopback. `./scripts/dev auth:down` stops the auth stack and keeps the local identity volume. Generated signing keys live in the ignored `.data/auth` directory.
 
 The local iOS profile generates a simulator-only Keychain entitlement. If you have a generated iOS project from an earlier checkout, refresh it with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --platform ios` before rebuilding the simulator app.
+
+Use `./scripts/dev mobile:doctor [ios|android]` to check local services and simulator connectivity, and `./scripts/dev mobile:relaunch {ios|android} [simulator-id]` to restart the app while keeping its data. On Android, `./scripts/dev android:ports [emulator-serial]` restores local port forwarding without rebuilding.
+
+For a release-mode check without Metro, run `./scripts/dev ios:release [simulator-udid]` to build and install on a booted iOS simulator. On Android, run `./scripts/dev android:apk`, then `./scripts/dev android:install [emulator-serial]`. The local APK uses the emulator ABI and lives in `.dev/mobile/android-local.apk`. Use `--offline` when Gradle dependencies are cached and `--prebuild` when Android native Expo settings change.
 
 Local builds leave push delivery off. Notification preferences and the Activity feed still work. Local backend logs rotate under `backend/.data/logs/backend.log`. To surface errors only in the terminal while keeping the full application log:
 
@@ -98,12 +102,7 @@ Use the `local` profile for day-to-day Xcode and Metro work. Release-profile com
 ./scripts/dev check
 ```
 
-This regenerates the API client, runs Spring integration tests against disposable PostgreSQL and S3Mock containers, and type-checks the Expo app. On macOS, Testcontainers uses the Podman machine's Docker-compatible socket. If the machine did not set up `/var/run/docker.sock`, export its socket path before running checks.
-
-```sh
-export DOCKER_HOST="unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')"
-export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
-```
+This regenerates the API client, runs Spring integration tests against disposable PostgreSQL and S3Mock containers, and type-checks the Expo app. On macOS, start the Podman machine before running checks. The launcher uses `/var/run/docker.sock` when present and discovers the Podman machine socket when the standard socket is absent. An explicit `DOCKER_HOST` takes precedence.
 
 Edit [`backend/openapi/openapi.yaml`](backend/openapi/openapi.yaml) to change mobile endpoints. Maven generates Java interfaces and DTOs during the backend build. `./scripts/dev api:generate` also generates the TypeScript Fetch client consumed by `apps/mobile`. Flyway migrations live under `backend/src/main/resources/db/migration`.
 
@@ -131,7 +130,9 @@ On Hetzner, store encrypted backups in a dedicated directory. Back up PostgreSQL
 
 ## Auth policy and incident runbook
 
-Local Kratos uses RS256, 15-minute JWTs, 30-day provider sessions, and 10-minute email codes. Spring requires a code used in the last five minutes for account deletion. An issued JWT can remain usable through its expiry and Spring Security's 60-second clock tolerance after routine session revocation. Deleted and suspended accounts are denied by the API even when the JWT remains valid. [Spring JWT timestamp validation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html#oauth2resourceserver-jwt-validation)
+Local Kratos uses RS256, 15-minute JWTs, 30-day provider sessions, and 10-minute email codes. Spring requires a code used in the last five minutes for account deletion. Online mobile sign-out revokes the signed session ID at the API and the provider. Tokens without a session ID and sessions revoked only at Kratos can remain usable until the JWT expires, including Spring Security's clock tolerance. Deleted and suspended accounts are denied by the API even when the JWT remains valid. [Spring JWT timestamp validation](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html#oauth2resourceserver-jwt-validation)
+
+The mobile app persists the Kratos session credential in Expo SecureStore and keeps the API JWT in memory. On iOS the app keeps a non-secret installation marker in backup-excluded AsyncStorage. The first upgrade from a build without that marker and every reinstall require a fresh sign-in. Later in-place updates keep the saved session.
 
 For Hetzner, provision separate identity stores, signing keys, SMTP settings, and public auth origins for each deployed profile. Use the pinned local Kratos configuration as the starting point. Use production credentials and a persistent identity store, and run outside development mode. Set the Kratos public base URL and Spring `RATING_JWT_ISSUER` to the same exact HTTPS issuer, including the trailing slash. Serve only public JWK material from `RATING_JWT_JWKS` and configure `RATING_JWT_SIGNING_ALGORITHMS` to match. Give Kratos alone access to the private signing keys. Keep the admin listener private behind an HTTPS proxy that validates the backend bearer credential and restricts access to the backend network. The local admin listener relies on loopback. Keep deployed app links, email delivery, and issuer/JWKS verification in the release gate.
 
@@ -139,4 +140,6 @@ For Hetzner, provision separate identity stores, signing keys, SMTP settings, an
 - **Routine signing-key rollover.** Publish the standby public key, then activate its private key in Kratos. Check that Spring accepts a token signed by each key. After the final old token's lifetime plus clock tolerance has elapsed, remove the old public key and verify the key set served to every instance.
 - **Compromised signing key.** Restrict authenticated traffic at ingress, block direct access, activate a safe key, and remove the compromised public key from the trusted JWKS. Confirm JWKS cache invalidation and restart all API instances. Reopen traffic after every instance returns `401` for a still-valid probe signed by the old key and accepts a replacement token.
 
-Record the environment, build ID, public key IDs, timestamps, request IDs, and pass/fail results in the [release checklist](TODO.md). Keep the probes in memory and omit credentials, JWT claims, account identifiers, and raw SDK responses from the evidence. Check ingress, Spring, device, and crash logs for that same redaction during the rehearsal.
+Use the checked-in Kratos claims mapper for hosted JWT issuance, including `sid` and `session_end`. Set `Cache-Control: private, no-store` at hosted auth ingress and bypass caching for authentication routes. The pinned Kratos version omits `no-store` on successful code registration and sign-in. Before releasing, use synthetic accounts to verify the response header on registration, sign-in, and JWT issuance through ingress, and verify that online sign-out immediately denies an already-issued API JWT. In the built iOS app, verify that AsyncStorage is excluded from backup. In the Android release artifact, verify that SecureStore preferences are excluded from legacy backup, cloud backup, and device transfer. Check ingress, Kratos, Spring, device, and crash logs for redaction of credentials and auth payloads.
+
+Record the environment, build ID, public key IDs, timestamps, request IDs, and pass/fail results in the [release checklist](TODO.md). Keep the probes in memory and omit credentials, JWT claims, account identifiers, and raw SDK responses from the evidence.

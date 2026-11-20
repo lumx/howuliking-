@@ -1,17 +1,18 @@
 import 'react-native-url-polyfill/auto';
 import { PropsWithChildren, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState } from 'react-native';
-import { ResponseError, type Round } from '@howuliking/api-client';
+import { Alert, AppState, Platform } from 'react-native';
+import { ResponseError } from '@howuliking/api-client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { randomUUID } from 'expo-crypto';
 import { fetch as expoFetch } from 'expo/fetch';
 
-import { api, Group, Person, Question, Template, setApiAuthAdapter, termsVersion, type CreateRoundInput } from '@/api';
+import { api, Group, Person, Question, Template, newIdempotencyKey, setApiAuthAdapter, termsVersion } from '@/api';
 import { clearAuthenticatedImageCache } from '@/media';
 import { unregisterPushDevice } from '@/push';
 import { clearRoundDraft } from '@/round-draft';
+import { createSessionStorage } from '@/session-storage';
 
 const authFetch = expoFetch as unknown as typeof fetch;
 
@@ -19,6 +20,18 @@ const demoMode = __DEV__ && Constants.expoConfig?.extra?.profile === 'local' && 
 const authBaseUrl = Constants.expoConfig?.extra?.authBaseUrl ?? process.env.EXPO_PUBLIC_AUTH_URL;
 const authOrigin = authBaseUrl ? new URL(authBaseUrl).origin : undefined;
 const sessionStorageKey = 'howuliking.kratos.session';
+const installationMarkerKey = 'howuliking.auth.installation';
+const sessionStorage = createSessionStorage({
+  read: () => SecureStore.getItemAsync(sessionStorageKey),
+  write: (token) => SecureStore.setItemAsync(sessionStorageKey, token, {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  }),
+  clear: () => SecureStore.deleteItemAsync(sessionStorageKey),
+}, Platform.OS === 'ios' ? {
+  read: () => AsyncStorage.getItem(installationMarkerKey),
+  write: (version) => AsyncStorage.setItem(installationMarkerKey, version),
+} : undefined);
+const changeAuthSession = sessionStorage.change;
 
 export type AuthMode = 'sign-in' | 'sign-up';
 
@@ -31,6 +44,13 @@ export class AuthError extends Error {
 
 export function isAuthRateLimit(cause: unknown): cause is AuthError {
   return cause instanceof AuthError && cause.status === 429;
+}
+
+export class CodeVerificationError extends Error {
+  constructor(message: string, readonly codeVerified = false) {
+    super(message);
+    this.name = 'CodeVerificationError';
+  }
 }
 
 type AuthJson = Record<string, any>;
@@ -47,6 +67,7 @@ function authUrl(path: string) {
 async function authRequest(path: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
+  headers.set('Cache-Control', 'no-cache, no-store');
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const timeout = init.signal ? undefined : new AbortController();
   const timer = timeout ? setTimeout(() => timeout.abort(), 8_000) : undefined;
@@ -145,6 +166,44 @@ async function exchangeSessionToken(opaqueToken: string): Promise<KratosSession>
   };
 }
 
+async function revokeSignedOutSession(opaqueToken: string | undefined, session: KratosSession | undefined) {
+  let apiRevoked = false;
+  try {
+    let accessToken = session?.accessToken;
+    if (opaqueToken && (!session || session.expiresAt * 1000 <= Date.now() + 5_000 || !decodeJwt(accessToken ?? '').sid)) {
+      accessToken = (await exchangeSessionToken(opaqueToken)).accessToken;
+    }
+    if (accessToken) {
+      await unregisterPushDevice(accessToken).catch(() => {});
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5_000);
+      try {
+        await api.revokeSession(accessToken, controller.signal);
+        apiRevoked = true;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  } catch {
+    // Revoke the provider session even if API-side logout could not be confirmed.
+  }
+  if (!opaqueToken) return apiRevoked;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const { response } = await authRequest('/self-service/logout/api', {
+      method: 'DELETE',
+      body: JSON.stringify({ session_token: opaqueToken }),
+      signal: controller.signal,
+    });
+    return apiRevoked && (response.ok || response.status === 401);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const demoQuestions: Question[] = [
   { id: 'q-song', prompt: 'Song choice', position: 0 },
   { id: 'q-energy', prompt: 'Energy', position: 1 },
@@ -194,16 +253,8 @@ async function profileForSession(sessionId: string, accountId: string): Promise<
   }
 }
 
-// Serialize writes and deletions so the saved credential matches the active session.
-let authMutations = Promise.resolve();
-function changeAuthSession<T>(operation: () => Promise<T>): Promise<T> {
-  const result = authMutations.then(operation);
-  authMutations = result.then(() => {}, () => {});
-  return result;
-}
-
 type SessionScope = { id: string; accountId: string; providerId: string };
-type FlowRef = { id: string; email: string; mode?: AuthMode };
+type FlowRef = { id: string; email: string; mode?: AuthMode; verifiedToken?: string };
 
 async function submitCodeChallenge(path: string, payload: AuthJson, sessionToken?: string, genericLogin = false) {
   const { response, body } = await postFlow(path, payload, sessionToken);
@@ -311,20 +362,18 @@ export function SessionProvider({ children }: PropsWithChildren) {
       },
     });
 
-    function storeSession(token: string) {
-      return SecureStore.setItemAsync(sessionStorageKey, token, {
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
-    }
-
     async function applySession(next: KratosSession, isCurrent = () => true) {
       if (!active || signingOut.current || !isCurrent()) return null;
       const previousSession = latestSession.current;
-      await storeSession(next.opaqueToken);
+      try {
+        await sessionStorage.write(next.opaqueToken);
+      } catch {
+        throw new Error('Could not save your session. Request a new code and try again.');
+      }
       if (!active || signingOut.current) return null;
       if (!isCurrent()) {
-        if (previousSession) await storeSession(previousSession.opaqueToken);
-        else await SecureStore.deleteItemAsync(sessionStorageKey);
+        if (previousSession) await sessionStorage.write(previousSession.opaqueToken);
+        else await sessionStorage.clear();
         return null;
       }
       const previous = scope.current;
@@ -366,7 +415,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (scope.current !== expected) return;
       let storageError: unknown;
       try {
-        await SecureStore.deleteItemAsync(sessionStorageKey);
+        await sessionStorage.clear();
       } catch (cause) {
         if (!revoked) throw cause;
         storageError = cause;
@@ -403,7 +452,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       const canRestore = () => active && !scope.current && !signingOut.current && authAttempt.current === attempt;
       if (!canRestore()) return;
       try {
-        const stored = await SecureStore.getItemAsync(sessionStorageKey);
+        const stored = await changeAuthSession(async () => canRestore() ? sessionStorage.read() : null);
         if (!canRestore()) return;
         if (!stored) {
           setSessionError(undefined);
@@ -420,7 +469,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           await changeAuthSession(async () => {
             if (!canRestore()) return;
             try {
-              await SecureStore.deleteItemAsync(sessionStorageKey);
+              await sessionStorage.clear();
               setSessionError(undefined);
             } catch {
               setSessionError('Could not clear your saved session. Try again.');
@@ -467,13 +516,13 @@ export function SessionProvider({ children }: PropsWithChildren) {
       }
       if (!authBaseUrl || signingOut.current || scope.current !== expected || (!expected && !sessionError)) return;
       const previous = expected;
-      let opaqueToken = latestSession.current?.opaqueToken;
-      const logoutToken = latestSession.current?.accessToken;
+      const session = latestSession.current;
+      let opaqueToken = session?.opaqueToken;
       signingOut.current = true;
       authAttempt.current += 1;
       try {
         await changeAuthSession(async () => {
-          if (!previous) opaqueToken = await SecureStore.getItemAsync(sessionStorageKey).catch(() => undefined) ?? undefined;
+          if (!previous) opaqueToken = await sessionStorage.read().catch(() => undefined) ?? undefined;
           await clearLocalSession.current?.(previous);
         });
       } catch {
@@ -482,19 +531,10 @@ export function SessionProvider({ children }: PropsWithChildren) {
       } finally {
         signingOut.current = false;
       }
-      if (logoutToken) void unregisterPushDevice(logoutToken).catch(() => {});
-      if (opaqueToken) {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 5_000);
-        void authRequest('/self-service/logout/api', {
-          method: 'DELETE',
-          body: JSON.stringify({ session_token: opaqueToken }),
-          signal: controller.signal,
-        }).then(({ response }) => {
-          if (!response.ok && response.status !== 401) throw new AuthError(response.status);
-        }).catch(() => {
-          if (!scope.current) Alert.alert('Signed out on this device', 'Server revocation could not be confirmed.');
-        }).finally(() => clearTimeout(timeout));
+      if (session || opaqueToken) {
+        void revokeSignedOutSession(opaqueToken, session).then((revoked) => {
+          if (!revoked && !scope.current) Alert.alert('Signed out on this device', 'Server revocation could not be confirmed.');
+        });
       }
     }
 
@@ -534,22 +574,37 @@ export function SessionProvider({ children }: PropsWithChildren) {
         const normalized = address.trim().toLowerCase();
         const flow = authFlow.current;
         if (!flow || flow.email !== normalized || flow.mode !== mode) {
-          throw new Error('Request a new code.');
+          throw new CodeVerificationError('Request a new code.');
         }
-        const payload = mode === 'sign-up'
-          ? { method: 'code', traits: { email: normalized }, code }
-          : { method: 'code', identifier: normalized, code };
-        const { response, body } = await postFlow(`/self-service/${mode === 'sign-up' ? 'registration' : 'login'}?flow=${encodeURIComponent(flow.id)}`, payload);
-        if (!response.ok || typeof body.session_token !== 'string') throw providerError(response, body);
         const isCurrent = () => attempt === authAttempt.current && scope.current === expected && !signingOut.current;
-        if (!isCurrent()) throw new Error('Your sign-in request changed. Try again.');
-        const next = await exchangeSessionToken(body.session_token);
-        await changeAuthSession(async () => {
-          if (!await applySessionRef.current?.(next, isCurrent)) {
-            throw new Error('Your sign-in request changed. Try again.');
+        if (!flow.verifiedToken) {
+          const payload = mode === 'sign-up'
+            ? { method: 'code', traits: { email: normalized }, code }
+            : { method: 'code', identifier: normalized, code };
+          const { response, body } = await postFlow(`/self-service/${mode === 'sign-up' ? 'registration' : 'login'}?flow=${encodeURIComponent(flow.id)}`, payload);
+          if (!response.ok || typeof body.session_token !== 'string') {
+            if ([400, 404, 410, 422].includes(response.status)) {
+              throw new CodeVerificationError('That code is invalid or expired. Check it or request a new code.');
+            }
+            throw providerError(response, body);
           }
-          authFlow.current = undefined;
-        });
+          if (!isCurrent()) throw new CodeVerificationError('Your sign-in request changed. Try again.');
+          flow.verifiedToken = body.session_token;
+        }
+        try {
+          const next = await exchangeSessionToken(flow.verifiedToken);
+          await changeAuthSession(async () => {
+            if (!await applySessionRef.current?.(next, isCurrent)) throw new Error('Sign-in changed.');
+            authFlow.current = undefined;
+          });
+        } catch (cause) {
+          if (!isCurrent()) throw new CodeVerificationError('Your sign-in request changed. Try again.');
+          if (cause instanceof AuthError && [401, 403].includes(cause.status)) {
+            authFlow.current = undefined;
+            throw new CodeVerificationError('Your sign-in session expired. Request a new code.');
+          }
+          throw new CodeVerificationError('Your code was accepted. Try continuing sign-in in a moment.', true);
+        }
       },
       async acceptTerms() {
         if (demoMode) return;
@@ -715,7 +770,6 @@ type DataContextValue = {
   people: Person[];
   groups: Group[];
   templates: Template[];
-  createRound: (input: CreateRoundInput, onAssetUploaded?: (assetId: string) => Promise<void>) => Promise<Round>;
   addGroup: (name: string, memberIds?: string[]) => Promise<void>;
   saveGroup: (id: string, name: string, memberIds: string[]) => Promise<void>;
   deleteGroup: (id: string) => Promise<void>;
@@ -726,28 +780,38 @@ const DataContext = createContext<DataContextValue | null>(null);
 export function DataProvider({ children }: PropsWithChildren) {
   const { sessionId, user, loading: sessionLoading } = useSession();
   const [people, setPeople] = useState<Person[]>(demoMode ? demoPeople : []);
-  const [groups, setGroups] = useState<Group[]>(demoMode ? demoGroups : []);
+  const [storedGroups, setGroups] = useState<Omit<Group, 'members'>[]>(demoMode ? demoGroups : []);
   const [templates, setTemplates] = useState<Template[]>(demoMode ? demoTemplates : []);
   const account = useRef(user?.id);
+  const refreshSequence = useRef(0);
+  const groupRevision = useRef(0);
+  const groupAttempts = useRef(new Map<string, string>());
+  const groups = useMemo(() => {
+    const friends = new Map(people.map((person) => [person.id, person]));
+    return storedGroups.map((item) => ({
+      ...item,
+      members: item.memberIds.map((id) => friends.get(id)).filter((person): person is Person => Boolean(person)),
+    }));
+  }, [people, storedGroups]);
 
   const refresh = async () => {
     if (demoMode) return;
     if (!sessionId || !user?.username) return;
-    try {
-      const friends = api.friends(sessionId);
-      const [nextPeople, nextGroups, nextTemplates] = await Promise.all([friends, api.groups(sessionId, friends), api.templates(sessionId)]);
-      if (account.current !== user.id) return;
-      setPeople(nextPeople);
-      setGroups(nextGroups);
-      setTemplates(nextTemplates);
-    } catch {
-      // Keep the last known data when a refresh fails.
-    }
+    const revision = groupRevision.current;
+    const request = ++refreshSequence.current;
+    const [nextPeople, nextGroups, nextTemplates] = await Promise.allSettled([
+      api.friends(sessionId), api.groups(sessionId), api.templates(sessionId),
+    ]);
+    if (request !== refreshSequence.current || account.current !== user.id) return;
+    if (nextPeople.status === 'fulfilled') setPeople(nextPeople.value);
+    if (nextGroups.status === 'fulfilled' && revision === groupRevision.current) setGroups(nextGroups.value);
+    if (nextTemplates.status === 'fulfilled') setTemplates(nextTemplates.value);
   };
 
   useEffect(() => {
     if (!demoMode && account.current !== user?.id) {
       account.current = user?.id;
+      groupAttempts.current.clear();
       setPeople([]);
       setGroups([]);
       setTemplates([]);
@@ -755,28 +819,29 @@ export function DataProvider({ children }: PropsWithChildren) {
     if (!sessionLoading) void refresh();
   }, [sessionId, user?.id, user?.username, sessionLoading]);
 
-  const createRound = (input: CreateRoundInput, onAssetUploaded?: (assetId: string) => Promise<void>) => {
-    if (!sessionId) throw new Error('Your session expired. Please sign in again.');
-    return api.createRound(input, sessionId, onAssetUploaded);
-  };
-
   const addGroup = async (name: string, memberIds: string[] = []) => {
     if (demoMode) {
-      setGroups((current) => [...current, { id: `g-${Date.now()}`, name, memberIds, members: people.filter((person) => memberIds.includes(person.id)) }]);
+      setGroups((current) => [...current, { id: `g-${Date.now()}`, name, memberIds }]);
       return;
     }
     if (!sessionId) throw new Error('Your session expired. Please sign in again.');
-    const created = await api.createGroup(name, memberIds, sessionId);
-    setGroups((current) => [...current, created]);
+    const attempt = JSON.stringify([name.trim(), [...new Set(memberIds)].sort()]);
+    const idempotencyKey = groupAttempts.current.get(attempt) ?? newIdempotencyKey();
+    groupAttempts.current.set(attempt, idempotencyKey);
+    const created = await api.createGroup(name, memberIds, sessionId, idempotencyKey);
+    groupAttempts.current.delete(attempt);
+    groupRevision.current += 1;
+    setGroups((current) => [...current.filter(({ id }) => id !== created.id), created]);
   };
 
   const saveGroup = async (id: string, name: string, memberIds: string[]) => {
     if (demoMode) {
-      setGroups((current) => current.map((group) => group.id === id ? { ...group, name, memberIds, members: people.filter((person) => memberIds.includes(person.id)) } : group));
+      setGroups((current) => current.map((group) => group.id === id ? { ...group, name, memberIds } : group));
       return;
     }
     if (!sessionId) throw new Error('Your session expired. Please sign in again.');
     const saved = await api.saveGroup(id, name, memberIds, sessionId);
+    groupRevision.current += 1;
     setGroups((current) => current.map((group) => group.id === id ? saved : group));
   };
 
@@ -785,9 +850,10 @@ export function DataProvider({ children }: PropsWithChildren) {
       if (!sessionId) throw new Error('Your session expired. Please sign in again.');
       await api.deleteGroup(id, sessionId);
     }
+    groupRevision.current += 1;
     setGroups((current) => current.filter((group) => group.id !== id));
   };
 
-  return <DataContext.Provider value={{ people, groups, templates, createRound, addGroup, saveGroup, deleteGroup, refresh }}>{children}</DataContext.Provider>;
+  return <DataContext.Provider value={{ people, groups, templates, addGroup, saveGroup, deleteGroup, refresh }}>{children}</DataContext.Provider>;
 }
 export function useData() { const context = useContext(DataContext); if (!context) throw new Error('DataProvider is missing'); return context; }

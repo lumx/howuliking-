@@ -2,6 +2,7 @@ package app.howuliking.voting;
 
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -49,7 +50,12 @@ class BallotService {
         }
         var previous = ownBallot(roundId, voter);
         if (previous != null) {
-            return receipt(roundId, previous, summary(roundId, false));
+            var recorded = receipt(roundId, previous, summary(roundId, false));
+            if (input.getScores().size() != recorded.getScores().size()
+                    || !new HashSet<>(recorded.getScores()).equals(new HashSet<>(input.getScores()))) {
+                throw new ApiFailure(HttpStatus.CONFLICT, "BALLOT_ALREADY_SUBMITTED", "Your ratings are already recorded.");
+            }
+            return recorded;
         }
         RoundService.ensureOpen(round);
         var questions = jdbc.sql("select id from round_questions where round_id = :round order by position")

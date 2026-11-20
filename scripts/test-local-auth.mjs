@@ -3,15 +3,16 @@ import { createPublicKey, randomUUID, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const auth = 'http://127.0.0.1:4433';
-const admin = 'http://127.0.0.1:4434';
-const mail = 'http://127.0.0.1:18025';
+const auth = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_AUTH_PORT || 4433)}`;
+const admin = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_ADMIN_PORT || 4434)}`;
+const mail = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_MAIL_PORT || 18025)}`;
 const api = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_API_PORT || 8080)}`;
 const seedReview = process.argv.includes('--seed-review');
 const suffix = randomUUID().slice(0, 8);
 const email = seedReview ? `review-host-${suffix}@howuliking.test` : `local-check-${randomUUID()}@howuliking.test`;
 const lastMessageByAddress = new Map();
 const profileTokens = new Map();
+const missingNoStore = new Set();
 let identity;
 let voterIdentity;
 let outsiderIdentity;
@@ -22,12 +23,23 @@ function provider(path, { body, token, method } = {}) {
     method: method ?? (body ? 'POST' : 'GET'),
     headers: {
       accept: 'application/json',
+      'cache-control': 'no-cache, no-store',
       ...(body ? { 'content-type': 'application/json' } : {}),
       ...(token ? { 'X-Session-Token': token } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
     redirect: 'error',
   });
+}
+
+function checkNoStore(response, operation) {
+  const directives = response.headers.get('cache-control')?.toLowerCase().split(',') ?? [];
+  if (!directives.some((directive) => directive.trim() === 'no-store')) missingNoStore.add(operation);
+}
+
+function verifyIssuanceCacheHeaders() {
+  assert.deepEqual([...missingNoStore], [], 'Successful credential and JWT issuance must return Cache-Control with no-store.');
+  console.log('Credential and JWT issuance cache headers passed.');
 }
 
 async function nextCode(address = email) {
@@ -54,6 +66,7 @@ async function completeCodeFlow(flow, payload, token, address = email) {
   const code = await nextCode(address);
   const confirmed = await provider(flow, { ...options, body: { ...options.body, code } });
   assert.equal(confirmed.status, 200);
+  checkNoStore(confirmed, new URL(confirmed.url).pathname);
   const session = await confirmed.json();
   assert.equal(typeof session.session_token, 'string');
   return session;
@@ -62,6 +75,7 @@ async function completeCodeFlow(flow, payload, token, address = email) {
 async function bearer(sessionToken) {
   const response = await provider('/sessions/whoami?tokenize_as=api', { token: sessionToken });
   assert.equal(response.status, 200);
+  checkNoStore(response, 'JWT issuance');
   const result = await response.json();
   assert.equal(typeof result.tokenized, 'string');
   return result.tokenized;
@@ -117,6 +131,8 @@ try {
   assert.equal(claims.email, email);
   assert.deepEqual(claims.aud, ['authenticated']);
   assert.ok(claims.email_code_at.length > 0);
+  assert.ok(claims.sid && claims.sid === registered.session.id);
+  assert.ok(Date.parse(claims.session_end) > Date.now());
   assert.equal((await profile(accessToken)).status, 404, 'A valid JWT may reach the profile endpoint.');
   const denied = await profile(registered.session_token);
   assert.equal(denied.status, 401, 'An opaque Kratos token is rejected by Spring.');
@@ -211,6 +227,7 @@ try {
     for (const session of [registered, voter, outsider]) {
       assert.equal((await revoke(session.session_token)).status, 204);
     }
+    verifyIssuanceCacheHeaders();
     seeded = true;
     console.log(`Host ${email}\nVoter ${voterEmail}\nOutsider ${outsiderEmail}`);
     console.log(`Voted round ${api}/r/${round.id}\nOpen round ${api}/r/${pending.id}`);
@@ -245,6 +262,10 @@ try {
     assert.equal(emailClaim(freshAccessToken), changedEmail, 'The verified address appears in a newly issued JWT.');
     console.log('Fresh reauthentication and verified address change passed.');
 
+    await jsonRequest('/v1/me/session', accessToken, 204, 'DELETE');
+    await jsonRequest('/v1/me/session', accessToken, 204, 'DELETE');
+    assert.equal((await profile(accessToken)).status, 403, 'The signed-out API session is immediately denied.');
+    assert.equal((await profile(freshAccessToken)).status, 200, 'Another session for the same account keeps access.');
     const logout = await provider('/self-service/logout/api', {
       method: 'DELETE', body: { session_token: registered.session_token },
     });
@@ -265,6 +286,7 @@ try {
     assert.equal((await provider('/sessions/whoami?tokenize_as=api', { token: fresh.session_token })).status, 401);
     assert.equal((await profile(voterToken, { method: 'DELETE' })).status, 204);
     console.log('Sign-in, fresh code, session revocation and scheduled identity deletion passed.');
+    verifyIssuanceCacheHeaders();
   }
 } finally {
   for (const id of (seeded ? [] : [identity, voterIdentity, outsiderIdentity].filter(Boolean))) {

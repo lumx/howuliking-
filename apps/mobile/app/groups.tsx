@@ -1,23 +1,155 @@
-import { useState } from 'react';
-import { Alert, FlatList, Pressable, Text } from 'react-native';
-import { router } from 'expo-router';
-import { Button, Card, Header, Screen, TextField } from '@/components/ui';
-import { themedStyles, spacing, typography } from '@/theme';
+import { useRef, useState } from 'react';
+import { Alert, FlatList, Text } from 'react-native';
+import type { Group } from '@/api';
+import { describeApiError } from '@/api-errors';
+import { ActionRow, ChoiceRow } from '@/components/action-row';
+import { DoneButton } from '@/components/done-button';
+import { Button, Card, ErrorText, Header, KeyboardLayout, Screen, TextField } from '@/components/ui';
 import { useData } from '@/state';
+import { themedStyles, spacing, typography } from '@/theme';
 
 export default function Groups() {
   const styles = useStyles();
-  const { groups, people, addGroup, saveGroup, deleteGroup } = useData();
+  const { groups, addGroup } = useData();
   const [name, setName] = useState('');
   const [editing, setEditing] = useState<string>();
-  const [editName, setEditName] = useState('');
-  const [memberIds, setMemberIds] = useState<string[]>([]);
-  const [working, setWorking] = useState(false);
-  async function create() { if (!name.trim()) return; try { await addGroup(name.trim()); setName(''); Alert.alert('Group created', 'You can add members below.'); } catch (cause) { Alert.alert('Could not create group', cause instanceof Error ? cause.message : 'Try again in a moment.'); } }
-  function beginEdit(id: string) { const group = groups.find((value) => value.id === id); if (!group) return; setEditing(id); setEditName(group.name); setMemberIds(group.memberIds); }
-  async function save() { if (!editing || !editName.trim()) return; setWorking(true); try { await saveGroup(editing, editName.trim(), memberIds); setEditing(undefined); } catch (cause) { Alert.alert('Could not save group', cause instanceof Error ? cause.message : 'Try again in a moment.'); } finally { setWorking(false); } }
-  async function remove() { if (!editing) return; const id = editing; Alert.alert('Delete group?', 'This does not remove your friends.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => { try { await deleteGroup(id); setEditing(undefined); } catch (cause) { Alert.alert('Could not delete group', cause instanceof Error ? cause.message : 'Try again in a moment.'); } } }]); }
-  return <Screen><FlatList data={groups} keyExtractor={(item) => item.id} contentContainerStyle={{ paddingBottom: 100 }} ListHeaderComponent={<><Header title="Manage groups" subtitle="Save the people you send to together" right={<Pressable onPress={() => router.back()}><Text style={styles.close}>Done</Text></Pressable>} /><TextField label="New group" value={name} onChangeText={setName} onSubmitEditing={create} placeholder="Friday crew" /><Button label="Create group" onPress={create} /></>} renderItem={({ item }) => editing === item.id ? <Card><TextField label="Group name" value={editName} onChangeText={setEditName} /><Text style={styles.memberTitle}>Members</Text>{people.map((person) => <Pressable key={person.id} onPress={() => setMemberIds((current) => current.includes(person.id) ? current.filter((id) => id !== person.id) : [...current, person.id])} style={[styles.member, memberIds.includes(person.id) && styles.memberSelected]}><Text style={styles.memberText}>{memberIds.includes(person.id) ? '✓ ' : ''}{person.displayName} <Text style={styles.username}>@{person.username}</Text></Text></Pressable>)}<Button label={working ? 'Saving…' : 'Save group'} onPress={save} disabled={working} /><Button label="Delete group" variant="danger" onPress={remove} /><Button label="Cancel" variant="ghost" onPress={() => setEditing(undefined)} /></Card> : <Pressable onPress={() => beginEdit(item.id)}><Card style={styles.group}><Text style={styles.groupName}>{item.name}</Text><Text style={styles.members}>{item.members.length} {item.members.length === 1 ? 'friend' : 'friends'}</Text><Text style={styles.chevron}>›</Text></Card></Pressable>} ListEmptyComponent={<Text style={styles.empty}>Create your first group.</Text>} /></Screen>;
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const creatingNow = useRef(false);
+  const group = groups.find(({ id }) => id === editing);
+
+  async function create() {
+    const normalized = name.trim();
+    if (!normalized || creatingNow.current) return;
+    creatingNow.current = true;
+    setCreating(true);
+    setCreateError('');
+    try {
+      await addGroup(normalized);
+      setName('');
+    } catch (cause) {
+      const problem = await describeApiError(cause, 'Could not create the group. Try again.');
+      setCreateError(problem.message);
+    } finally {
+      creatingNow.current = false;
+      setCreating(false);
+    }
+  }
+
+  if (group) return <GroupEditor key={group.id} group={group} onClose={() => setEditing(undefined)} />;
+
+  return (
+    <Screen>
+      <KeyboardLayout>
+        <FlatList
+          data={groups}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={
+            <>
+              <Header title="Manage groups" subtitle="Save the people you send to together" right={<DoneButton />} />
+              <TextField label="New group" value={name} onChangeText={setName} onSubmitEditing={create}
+                placeholder="Friday crew" editable={!creating} returnKeyType="done" />
+              <ErrorText>{createError}</ErrorText>
+              <Button label={creating ? 'Creating…' : 'Create group'} onPress={create} disabled={creating || !name.trim()} />
+            </>
+          }
+          renderItem={({ item }) => (
+            <Card style={styles.group}>
+              <ActionRow label={item.name} detail={`${item.members.length} ${item.members.length === 1 ? 'friend' : 'friends'}`}
+                onPress={() => setEditing(item.id)} />
+            </Card>
+          )}
+          ListEmptyComponent={<Text style={styles.empty}>Create your first group.</Text>}
+        />
+      </KeyboardLayout>
+    </Screen>
+  );
 }
 
-const useStyles = themedStyles((colors) => ({ close: { ...typography.caption, color: colors.coral }, group: { flexDirection: 'row', alignItems: 'center' }, groupName: { color: colors.ink, ...typography.body, fontWeight: '800', flex: 1 }, members: { ...typography.caption, color: colors.muted, marginRight: 10 }, chevron: { fontSize: 25, color: colors.muted }, empty: { ...typography.body, color: colors.muted, textAlign: 'center', padding: spacing.xl }, memberTitle: { ...typography.caption, textTransform: 'uppercase', letterSpacing: 1, color: colors.muted, marginBottom: spacing.xs }, member: { borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: spacing.sm, marginBottom: spacing.xs }, memberSelected: { borderColor: colors.coral, backgroundColor: colors.coralSoft }, memberText: { color: colors.ink, ...typography.body, fontWeight: '700' }, username: { ...typography.caption, color: colors.muted, fontWeight: '400' } }));
+function GroupEditor({ group, onClose }: { group: Group; onClose: () => void }) {
+  const styles = useStyles();
+  const { people, saveGroup, deleteGroup } = useData();
+  const [name, setName] = useState(group.name);
+  const [members, setMembers] = useState(() => new Set(group.memberIds));
+  const [pending, setPending] = useState<'save' | 'delete'>();
+
+  function toggle(id: string) {
+    setMembers((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function save() {
+    if (pending || !name.trim()) return;
+    setPending('save');
+    try {
+      await saveGroup(group.id, name.trim(), [...members]);
+      onClose();
+    } catch (cause) {
+      Alert.alert('Could not save group', cause instanceof Error ? cause.message : 'Try again in a moment.');
+      setPending(undefined);
+    }
+  }
+
+  function confirmDelete() {
+    Alert.alert('Delete group?', 'Your friends will still appear in Friends.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: remove },
+    ]);
+  }
+
+  async function remove() {
+    if (pending) return;
+    setPending('delete');
+    try {
+      await deleteGroup(group.id);
+      onClose();
+    } catch (cause) {
+      Alert.alert('Could not delete group', cause instanceof Error ? cause.message : 'Try again in a moment.');
+      setPending(undefined);
+    }
+  }
+
+  return (
+    <Screen>
+      <KeyboardLayout>
+        <FlatList
+          data={people}
+          keyExtractor={(person) => person.id}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={
+            <>
+              <Header title="Edit group" right={<Button label="Cancel" variant="ghost" disabled={Boolean(pending)} onPress={onClose} />} />
+              <TextField label="Group name" value={name} onChangeText={setName} editable={!pending} />
+              <Text accessibilityRole="header" style={styles.members}>Members</Text>
+            </>
+          }
+          renderItem={({ item }) => (
+            <ChoiceRow label={item.displayName} detail={`@${item.username}`} checked={members.has(item.id)}
+              disabled={Boolean(pending)} onPress={() => toggle(item.id)} />
+          )}
+          ListEmptyComponent={<Text style={styles.empty}>Add friends before choosing group members.</Text>}
+          ListFooterComponent={
+            <>
+              <Button label={pending === 'save' ? 'Saving…' : 'Save group'} onPress={save} disabled={Boolean(pending) || !name.trim()} />
+              <Button label={pending === 'delete' ? 'Deleting…' : 'Delete group'} variant="danger" onPress={confirmDelete} disabled={Boolean(pending)} />
+            </>
+          }
+        />
+      </KeyboardLayout>
+    </Screen>
+  );
+}
+
+const useStyles = themedStyles((colors) => ({
+  content: { paddingBottom: spacing.lg },
+  group: { padding: 0, overflow: 'hidden' },
+  empty: { ...typography.body, color: colors.muted, textAlign: 'center', padding: spacing.lg },
+  members: { ...typography.caption, color: colors.muted, marginBottom: spacing.xs },
+}));

@@ -1,5 +1,6 @@
 package app.howuliking.rounds;
 
+import java.math.BigDecimal;
 import java.time.DateTimeException;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
@@ -8,6 +9,8 @@ import java.util.List;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.PageAnchor;
+import app.howuliking.WriteReplay;
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.generated.model.Person;
 import app.howuliking.generated.model.PublishRoundRequest;
@@ -34,15 +37,17 @@ public class RoundService {
     private final ContentScreeningService screening;
     private final ActivityWriter activity;
     private final RoundSummaries summaries;
+    private final WriteReplay replay;
     private final String publicUrl;
 
     RoundService(JdbcClient jdbc, MediaService media, ContentScreeningService screening, ActivityWriter activity,
-            RoundSummaries summaries, @Value("${rating.public-url}") String publicUrl) {
+            RoundSummaries summaries, WriteReplay replay, @Value("${rating.public-url}") String publicUrl) {
         this.jdbc = jdbc;
         this.media = media;
         this.screening = screening;
         this.activity = activity;
         this.summaries = summaries;
+        this.replay = replay;
         this.publicUrl = publicUrl.replaceFirst("/+$", "");
     }
 
@@ -50,29 +55,33 @@ public class RoundService {
     public Round publish(UUID owner, String key, PublishRoundRequest request) {
         requireProfile(owner);
         requireKey(key);
-        var existing = published(owner, key);
-        if (existing.isPresent()) {
-            return get(owner, existing.get());
-        }
         String title = request.getTitle().strip();
         List<String> questions = request.getQuestions().stream().map(String::strip).toList();
+        var selection = request.getRecipients();
+        String fingerprint = replay.fingerprint(title, request.getAssetId(), questions,
+                selection.getFriendIds().stream().distinct().sorted().toList(),
+                selection.getGroupIds().stream().distinct().sorted().toList());
+        var existing = published(owner, key);
+        if (existing.isPresent()) {
+            return replayRound(owner, existing.get(), fingerprint);
+        }
         if (title.isEmpty() || questions.stream().anyMatch(String::isEmpty)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_PROMPT", "Add a title and a prompt for each question.");
         }
-        List<UUID> recipients = eligible(owner, request.getRecipients());
+        List<UUID> recipients = eligible(owner, selection);
         if (recipients.isEmpty()) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "RECIPIENT_REQUIRED", "Choose at least one accepted friend.");
         }
         media.requireOwnedPhoto(owner, request.getAssetId());
         screening.checkText(title, String.join(" ", questions));
         var created = jdbc.sql("""
-                insert into rounds (owner_id, title, asset_id, closes_at, publish_key)
-                values (:owner, :title, :asset, now() + interval '24 hours', :key)
+                insert into rounds (owner_id, title, asset_id, closes_at, publish_key, publish_fingerprint)
+                values (:owner, :title, :asset, now() + interval '24 hours', :key, :fingerprint)
                 on conflict (owner_id, publish_key) do nothing returning id
                 """).param("owner", owner).param("title", title).param("asset", request.getAssetId()).param("key", key)
-                .query(UUID.class).optional();
+                .param("fingerprint", fingerprint).query(UUID.class).optional();
         if (created.isEmpty()) {
-            return get(owner, published(owner, key).orElseThrow());
+            return replayRound(owner, published(owner, key).orElseThrow(), fingerprint);
         }
         UUID id = created.get();
         for (int position = 0; position < questions.size(); position++) {
@@ -139,15 +148,29 @@ public class RoundService {
         }
     }
 
-    public RoundPage list(UUID owner, String sort, boolean includeHidden, String month, Integer year,
+    public RoundPage list(UUID owner, String sort, boolean includeHidden, boolean openOnly, String month, Integer year,
             String timeZone, String cursor) {
         OffsetDateTime start = null;
         OffsetDateTime end = null;
-        int offset;
+        int legacyOffset = 0;
+        PageAnchor anchor = null;
+        BigDecimal rank = null;
+        String sortOrder = sort == null ? "DATE" : sort;
         try {
-            offset = cursor == null ? 0 : Integer.parseInt(cursor);
-            if (offset < 0) {
-                throw new NumberFormatException();
+            if (cursor != null) {
+                if (cursor.matches("[0-9]{1,10}")) {
+                    legacyOffset = Integer.parseInt(cursor);
+                } else {
+                    var fields = cursor.split("~", 3);
+                    if (fields.length != 3 || !sortOrder.equals(fields[0])) {
+                        throw new IllegalArgumentException("Invalid round cursor");
+                    }
+                    rank = new BigDecimal(fields[1]);
+                    if (rank.scale() < 0 || rank.scale() > 40 || rank.abs().compareTo(BigDecimal.valueOf(5)) > 0) {
+                        throw new IllegalArgumentException("Invalid round rank");
+                    }
+                    anchor = PageAnchor.parse(fields[2]);
+                }
             }
             if (month != null || year != null) {
                 var zone = timeZone == null ? ZoneId.of("UTC") : ZoneId.of(timeZone);
@@ -155,35 +178,46 @@ public class RoundService {
                 start = period.atDay(1).atStartOfDay(zone).toOffsetDateTime();
                 end = period.plusMonths(month == null ? 12 : 1).atDay(1).atStartOfDay(zone).toOffsetDateTime();
             }
-        } catch (DateTimeException | NumberFormatException invalid) {
+        } catch (DateTimeException | IllegalArgumentException invalid) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ROUND_FILTER", "Choose a valid month and date range.");
         }
-        String order = switch (sort == null ? "DATE" : sort) {
-            case "COMPLETION" -> "s.voted_count::numeric / nullif(s.invited_count, 0) desc nulls last,";
-            case "AVERAGE" -> "average desc nulls last,";
-            default -> "";
+        String order = switch (sortOrder) {
+            case "COMPLETION" -> "coalesce(s.voted_count::numeric / nullif(s.invited_count, 0), -1)";
+            case "AVERAGE" -> "coalesce(round(s.score_total::numeric / nullif(s.score_count, 0), 1), -1)";
+            default -> "0::numeric";
         };
-        List<RoundCard> cards = jdbc.sql("""
+        List<RankedRound> rows = jdbc.sql("""
+                with filtered as (
                 select r.id, r.title, r.asset_id, r.hidden, r.created_at, r.closes_at,
                     r.status = 'OPEN' and r.closes_at > now() as open,
-                    s.invited_count, s.voted_count, round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 average
+                    s.invited_count, s.voted_count, round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 average,
+                    %s as sort_rank
                 from rounds r join round_summaries s on s.round_id = r.id
                 where r.owner_id = :owner and r.status <> 'DELETED'
                     and (:includeHidden or not r.hidden)
+                    and (not :openOnly or r.status = 'OPEN' and r.closes_at > now())
                     and (cast(:start as timestamptz) is null or r.created_at >= :start and r.created_at < :end)
-                order by %s r.created_at desc, r.id desc limit :limit offset :offset
+                )
+                select * from filtered
+                where cast(:time as timestamptz) is null or (sort_rank, created_at, id) < (:rank, :time, :id)
+                order by sort_rank desc, created_at desc, id desc limit :limit offset :offset
                 """.formatted(order)).param("owner", owner).param("includeHidden", includeHidden)
-                .param("start", start).param("end", end).param("limit", PAGE_SIZE + 1).param("offset", offset)
-                .query((row, index) -> new RoundCard(row.getObject("id", UUID.class), row.getString("title"),
+                .param("openOnly", openOnly).param("start", start).param("end", end)
+                .param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
+                .param("rank", rank).param("limit", PAGE_SIZE + 1).param("offset", legacyOffset)
+                .query((row, index) -> new RankedRound(new RoundCard(row.getObject("id", UUID.class), row.getString("title"),
                         row.getObject("asset_id", UUID.class),
                         row.getBoolean("open") ? RoundCard.StatusEnum.OPEN : RoundCard.StatusEnum.CLOSED,
                         row.getBoolean("hidden"), row.getObject("created_at", OffsetDateTime.class),
                         row.getObject("closes_at", OffsetDateTime.class), row.getInt("invited_count"),
-                        row.getInt("voted_count"), row.getObject("average", Double.class))).list();
-        if (cards.size() <= PAGE_SIZE) {
-            return new RoundPage(cards);
+                        row.getInt("voted_count"), row.getObject("average", Double.class)), row.getBigDecimal("sort_rank"))).list();
+        var page = new RoundPage(rows.stream().limit(PAGE_SIZE).map(RankedRound::card).toList());
+        if (rows.size() > PAGE_SIZE) {
+            var last = rows.get(PAGE_SIZE - 1);
+            var position = new PageAnchor(last.card().getOpenedAt(), last.card().getId());
+            page.nextCursor(sortOrder + "~" + last.rank().toPlainString() + "~" + position.encode());
         }
-        return new RoundPage(cards.subList(0, PAGE_SIZE)).nextCursor(Integer.toString(offset + PAGE_SIZE));
+        return page;
     }
 
     @Transactional
@@ -268,9 +302,21 @@ public class RoundService {
         }
     }
 
-    private java.util.Optional<UUID> published(UUID owner, String key) {
-        return jdbc.sql("select id from rounds where owner_id = :owner and publish_key = :key")
-                .param("owner", owner).param("key", key).query(UUID.class).optional();
+    public Round getPublished(UUID owner, String key) {
+        requireProfile(owner);
+        requireKey(key);
+        return get(owner, published(owner, key).orElseThrow(RoundService::missing).id());
+    }
+
+    private java.util.Optional<Published> published(UUID owner, String key) {
+        return jdbc.sql("select id, publish_fingerprint from rounds where owner_id = :owner and publish_key = :key")
+                .param("owner", owner).param("key", key)
+                .query((row, index) -> new Published(row.getObject(1, UUID.class), row.getString(2))).optional();
+    }
+
+    private Round replayRound(UUID owner, Published published, String fingerprint) {
+        WriteReplay.requireMatch(published.fingerprint(), fingerprint);
+        return get(owner, published.id());
     }
 
     private List<UUID> eligible(UUID owner, RecipientSelection selection) {
@@ -311,4 +357,6 @@ public class RoundService {
             boolean voted, boolean declined, OffsetDateTime openedAt, OffsetDateTime closesAt) {}
 
     private record ClosedRound(UUID id, UUID owner) {}
+    private record Published(UUID id, String fingerprint) {}
+    private record RankedRound(RoundCard card, BigDecimal rank) {}
 }

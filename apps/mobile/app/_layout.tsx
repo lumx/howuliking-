@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { router, Stack, useRootNavigationState } from 'expo-router';
+import { useRouter, Stack, useRootNavigationState } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
-import { useColorScheme } from 'react-native';
+import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { termsVersion } from '@/api';
 import { TermsConsent } from '@/components/terms-consent';
@@ -11,6 +11,7 @@ import { DataProvider, SessionProvider, useSession } from '@/state';
 import { useColors } from '@/theme';
 
 function PushNavigation() {
+  const router = useRouter();
   const navigationKey = useRootNavigationState()?.key;
   const { sessionId, user } = useSession();
 
@@ -22,7 +23,7 @@ function PushNavigation() {
       if (!active) return;
       const { kind, entityId } = notification?.data ?? {};
       if (kind === 'FRIEND_REQUEST' || kind === 'FRIEND_ACCEPTED') {
-        router.push('/(tabs)/activity');
+        router.navigate({ pathname: '/(tabs)', params: { view: kind === 'FRIEND_REQUEST' ? 'todo' : 'history' } });
       } else if ((kind === 'ROUND_INVITE' || kind === 'FIRST_BALLOT' || kind === 'ROUND_CLOSED')
         && typeof entityId === 'string'
         && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(entityId)) {
@@ -36,7 +37,7 @@ function PushNavigation() {
       open(await getInitialNotification(messaging));
     }).catch(() => {});
     return () => { active = false; unsubscribe?.(); };
-  }, [navigationKey]);
+  }, [navigationKey, router]);
 
   useEffect(() => {
     if (!pushEnabled || !sessionId || !user?.username) return;
@@ -85,7 +86,7 @@ export default function RootLayout() {
   };
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={styles.root}>
       <ThemeProvider value={theme}>
         <SessionProvider>
           <AppNavigation dark={dark} backgroundColor={colors.canvas} />
@@ -95,3 +96,5 @@ export default function RootLayout() {
     </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({ root: { flex: 1 } });

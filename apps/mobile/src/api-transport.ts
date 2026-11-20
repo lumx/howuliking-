@@ -14,7 +14,44 @@ export class ApiSessionError extends Error {
   }
 }
 
-export function createApiTransport(baseUrl: string, fetchRequest: FetchRequest, getAuth: () => ApiAuth | undefined) {
+export class ApiTimeoutError extends Error {
+  constructor() {
+    super('The API request timed out.');
+    this.name = 'ApiTimeoutError';
+  }
+}
+
+function abortReason(signal: AbortSignal) {
+  return signal.reason ?? Object.assign(new Error('The request was canceled.'), { name: 'AbortError' });
+}
+
+async function withDeadline<T>(
+  task: () => Promise<T>, abort: () => void, signal: AbortSignal | null | undefined, milliseconds: number,
+): Promise<T> {
+  if (signal?.aborted) {
+    abort();
+    throw abortReason(signal);
+  }
+  let cancel!: (reason: unknown) => void;
+  const interrupted = new Promise<never>((_resolve, reject) => { cancel = reject; });
+  const stop = (reason: unknown) => {
+    cancel(reason);
+    abort();
+  };
+  const onAbort = () => stop(abortReason(signal!));
+  signal?.addEventListener('abort', onAbort);
+  const timer = setTimeout(() => stop(new ApiTimeoutError()), milliseconds);
+  try {
+    return await Promise.race([task(), interrupted]);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    clearTimeout(timer);
+  }
+}
+
+export function createApiTransport(
+  baseUrl: string, fetchRequest: FetchRequest, getAuth: () => ApiAuth | undefined, timeoutMs = 20_000,
+) {
   const origin = new URL(baseUrl).origin;
   const refreshes = new Map<string, Promise<string | undefined>>();
 
@@ -43,11 +80,33 @@ export function createApiTransport(baseUrl: string, fetchRequest: FetchRequest, 
     const headers = new Headers(init.headers);
     headers.delete('Authorization');
     const request = { ...init, headers, redirect: 'error' as const, credentials: 'omit' as const };
-    if ('anonymous' in credentials) return fetchRequest(target.href, request);
+
+    async function fetchBounded(checkCurrent: () => void = () => {}) {
+      const controller = new AbortController();
+      const bounded = <T>(task: () => Promise<T>) =>
+        withDeadline(task, () => controller.abort(), request.signal, timeoutMs);
+      const response = await bounded(() => fetchRequest(target.href, {
+        ...request, headers: new Headers(headers), signal: controller.signal,
+      }));
+      const read = <T>(reader: () => Promise<T>) => async () => {
+        const value = await bounded(() => {
+          checkCurrent();
+          return reader();
+        });
+        checkCurrent();
+        return value;
+      };
+      response.json = read(response.json.bind(response));
+      response.arrayBuffer = read(response.arrayBuffer.bind(response));
+      response.text = read(response.text.bind(response));
+      return response;
+    }
+
+    if ('anonymous' in credentials) return fetchBounded();
 
     if ('logoutToken' in credentials) {
       headers.set('Authorization', `Bearer ${credentials.logoutToken}`);
-      return fetchRequest(target.href, request);
+      return fetchBounded();
     }
 
     const auth = getAuth();
@@ -55,16 +114,14 @@ export function createApiTransport(baseUrl: string, fetchRequest: FetchRequest, 
     if (!auth || !sessionId) throw new ApiSessionError();
 
     const checkCurrent = () => {
-      if (request.signal?.aborted) {
-        throw request.signal.reason ?? new Error('The request was canceled.');
-      }
+      if (request.signal?.aborted) throw abortReason(request.signal);
       if (getAuth() !== auth || !auth.isCurrent(sessionId)) throw new ApiSessionError();
     };
 
     function send(token: string) {
       checkCurrent();
       headers.set('Authorization', `Bearer ${token}`);
-      return fetchRequest(target.href, { ...request, headers: new Headers(headers) });
+      return fetchBounded(checkCurrent);
     }
 
     checkCurrent();
@@ -83,18 +140,6 @@ export function createApiTransport(baseUrl: string, fetchRequest: FetchRequest, 
       }
     }
 
-    const json = response.json.bind(response);
-    const arrayBuffer = response.arrayBuffer.bind(response);
-    response.json = async () => {
-      const value = await json();
-      checkCurrent();
-      return value;
-    };
-    response.arrayBuffer = async () => {
-      const value = await arrayBuffer();
-      checkCurrent();
-      return value;
-    };
     return response;
   };
 }

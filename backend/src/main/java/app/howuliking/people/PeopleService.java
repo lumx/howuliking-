@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import app.howuliking.ApiFailure;
+import app.howuliking.WriteReplay;
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.rounds.RoundSummaries;
 
@@ -21,12 +22,14 @@ public class PeopleService {
     private final JdbcTemplate jdbc;
     private final ActivityWriter activity;
     private final RoundSummaries summaries;
+    private final WriteReplay replay;
     private final SecureRandom random = new SecureRandom();
 
-    public PeopleService(JdbcTemplate jdbc, ActivityWriter activity, RoundSummaries summaries) {
+    public PeopleService(JdbcTemplate jdbc, ActivityWriter activity, RoundSummaries summaries, WriteReplay replay) {
         this.jdbc = jdbc;
         this.activity = activity;
         this.summaries = summaries;
+        this.replay = replay;
     }
 
     public List<PersonView> lookup(UUID viewer, String username) {
@@ -331,10 +334,28 @@ public class PeopleService {
     }
 
     @Transactional
-    public GroupView createGroup(UUID owner, GroupRequest request) {
+    public GroupView createGroup(UUID owner, GroupRequest request, String key) {
         validateGroupName(request.name());
-        UUID group = jdbc.queryForObject("insert into friend_groups(owner_id,name) values (?,?) returning id", UUID.class,
-            owner, request.name().trim());
+        if (key != null && key.isBlank()) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED", "Retry from the groups screen.");
+        }
+        String name = request.name().trim();
+        var members = request.memberIds().stream().distinct().sorted().toList();
+        String fingerprint = key == null ? null : replay.fingerprint(name, members);
+        var created = jdbc.query("""
+            insert into friend_groups (owner_id, name, create_key, create_fingerprint) values (?, ?, ?, ?)
+            on conflict (owner_id, create_key) do nothing returning id
+            """, (row, index) -> row.getObject(1, UUID.class), owner, name, key, fingerprint);
+        if (created.isEmpty()) {
+            var existing = jdbc.queryForObject("""
+                select id, create_fingerprint from friend_groups where owner_id = ? and create_key = ? for share
+                """, (row, index) -> {
+                    WriteReplay.requireMatch(row.getString(2), fingerprint);
+                    return row.getObject(1, UUID.class);
+                }, owner, key);
+            return group(owner, existing);
+        }
+        UUID group = created.getFirst();
         replaceMembers(owner, group, request.memberIds());
         return group(owner, group);
     }

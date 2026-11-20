@@ -19,11 +19,18 @@ services:
       mailpit:
         condition: service_started
     ports:
-      - "127.0.0.1:4433:4433"
       - "127.0.0.1:4434:4434"
     volumes:
       - ./config/auth:/etc/kratos:ro
       - ./.data/auth/signing.jwks.json:/run/kratos/signing.jwks.json:ro
       - identities:/var/lib/kratos
+  auth-ingress:
+    image: docker.io/library/caddy:2.11.7-alpine
+    depends_on:
+      - kratos
+    ports:
+      - "127.0.0.1:4433:4433"
+    volumes:
+      - ./config/auth/Caddyfile:/etc/caddy/Caddyfile:ro
 volumes:
   identities:

@@ -195,6 +195,50 @@ class AppFlowTest {
     }
 
     @Test
+    void revokingOneSessionImmediatelyDeniesItsTokensOnly() throws Exception {
+        UUID account = profile("sessionfixture");
+        UUID revoked = UUID.randomUUID();
+        var first = asSession(account, revoked);
+        var second = asSession(account, UUID.randomUUID());
+        http.perform(get("/v1/me").with(first)).andExpect(status().isOk());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            http.perform(delete("/v1/me/session").with(first)).andExpect(status().isNoContent());
+        }
+        http.perform(get("/v1/me").with(asSession(account, revoked))).andExpect(status().isForbidden());
+        http.perform(delete("/v1/me").with(first)).andExpect(status().isForbidden());
+        http.perform(get("/v1/me").with(second)).andExpect(status().isOk());
+        http.perform(delete("/v1/me/session").with(as(account))).andExpect(status().isConflict());
+    }
+
+    @Test
+    void hostedRoundCursorKeepsItsBoundaryWhenAnotherRoundAppearsAtTheTop() throws Exception {
+        UUID host = profile("cursorhost");
+        seedHostedRounds(host, 101);
+        var first = http.perform(get("/v1/me/rounds").with(as(host)).param("sort", "DATE"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(100)).andReturn();
+        String cursor = field(first, "nextCursor");
+        seedHostedRounds(host, 1);
+        http.perform(get("/v1/me/rounds").with(as(host)).param("sort", "DATE").param("cursor", cursor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].title").value("Fixture 101"))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+        http.perform(get("/v1/me/rounds").with(as(host)).param("sort", "AVERAGE").param("cursor", cursor))
+                .andExpect(status().isBadRequest());
+    }
+
+    private void seedHostedRounds(UUID host, int count) {
+        jdbc.sql("""
+                with created as (
+                    insert into rounds (owner_id, asset_id, title, created_at, closes_at)
+                    select :host, gen_random_uuid(), 'Fixture ' || n, now() - n * interval '1 second', now() + interval '1 day'
+                    from generate_series(1, :count) n returning id
+                )
+                insert into round_summaries (round_id, invited_count, voted_count, score_count, score_total, question_totals)
+                select id, 0, 0, 0, 0, '{}' from created
+                """).param("host", host).param("count", count).update();
+    }
+
+    @Test
     void privateRoundDeduplicatesRecipientsAndVotesAndRemovesDeletedVoter() throws Exception {
         UUID host = profile("hostsings");
         UUID voter = profile("friendvotes");
@@ -211,10 +255,17 @@ class AppFlowTest {
                         {"decision":"ACCEPT"}
                         """)).andExpect(status().isOk());
 
-        String group = field(http.perform(post("/v1/groups").with(as(host))
+        String groupInput = json.writeValueAsString(Map.of("name", "Karaoke", "memberIds", List.of(voter)));
+        String group = field(http.perform(post("/v1/groups").with(as(host)).header("Idempotency-Key", "group-once")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("name", "Karaoke", "memberIds", List.of(voter)))))
+                .content(groupInput))
                 .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(post("/v1/groups").with(as(host)).header("Idempotency-Key", "group-once")
+                .contentType(MediaType.APPLICATION_JSON).content(groupInput))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(group));
+        http.perform(post("/v1/groups").with(as(host)).header("Idempotency-Key", "group-once")
+                .contentType(MediaType.APPLICATION_JSON).content(groupInput.replace("Karaoke", "Changed")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
 
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB), "png", bytes);
@@ -237,6 +288,13 @@ class AppFlowTest {
         http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "karaoke-once")
                 .contentType(MediaType.APPLICATION_JSON).content(draft))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(round));
+        http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "karaoke-once")
+                .contentType(MediaType.APPLICATION_JSON).content(draft.replace("Karaoke comeback", "Edited photo title")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
+        http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "karaoke-once"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(round));
+        http.perform(get("/v1/rounds/published").with(as(voter)).header("Idempotency-Key", "karaoke-once"))
+                .andExpect(status().isNotFound());
 
         http.perform(get("/r/{id}", round)).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
@@ -259,6 +317,30 @@ class AppFlowTest {
                 .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].pending").value(contains(true)));
         http.perform(get("/v1/activity").with(as(stranger))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+        jdbc.sql("""
+                with history as (
+                    insert into friend_requests (sender_id, recipient_id, status)
+                    select :sender, :owner, 'DECLINED' from generate_series(1, 101) returning id
+                )
+                insert into activity_items (user_id, kind, entity_id)
+                select :owner, 'FRIEND_REQUEST', id from history
+                """).param("sender", stranger).param("owner", voter).update();
+        http.perform(get("/v1/activity").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+        var pending = http.perform(get("/v1/activity/feed").param("view", "ACTIVE_VOTING").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].entityId").value(round)).andReturn();
+        http.perform(get("/v1/activity/feed").param("view", "ACTIVE_VOTING").with(as(voter))
+                .header("If-None-Match", pending.getResponse().getHeader("ETag"))).andExpect(status().isNotModified());
+        var history = http.perform(get("/v1/activity/feed").param("view", "HISTORY").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(50)).andReturn();
+        http.perform(get("/v1/activity/feed").param("view", "HISTORY").param("cursor", field(history, "nextCursor"))
+                .with(as(voter))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(50))
+                .andExpect(jsonPath("$.items[?(@.id == '" + json.readTree(history.getResponse().getContentAsString())
+                        .get("items").get(49).get("id").asString() + "')]").isEmpty());
+        jdbc.sql("""
+                delete from activity_items where user_id = :owner and kind = 'FRIEND_REQUEST'
+                    and entity_id in (select id from friend_requests where sender_id = :sender and recipient_id = :owner)
+                """).param("sender", stranger).param("owner", voter).update();
         http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().is4xxClientError());
         assertThat(jdbc.sql("select count(*) from push_deliveries").query(Long.class).single()).isZero();
 
@@ -275,6 +357,14 @@ class AppFlowTest {
                     .andExpect(jsonPath("$.summary.average").doesNotExist())
                     .andExpect(jsonPath("$.summary.questions").isEmpty());
         }
+        var differentBallot = json.writeValueAsString(Map.of("scores", List.of(
+                Map.of("questionId", questions.get(0).get("id").asString(), "score", 3),
+                Map.of("questionId", questions.get(1).get("id").asString(), "score", 5))));
+        http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter))
+                .contentType(MediaType.APPLICATION_JSON).content(differentBallot)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BALLOT_ALREADY_SUBMITTED"));
+        http.perform(get("/v1/activity/feed").param("view", "ACTIVE_VOTING").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.ownBallot.scores[0].score").value(0))
                 .andExpect(jsonPath("$.summary.votedCount").value(1))
@@ -291,7 +381,15 @@ class AppFlowTest {
         assertThat(etag).isNotBlank();
         http.perform(get("/v1/rounds/{id}/results", round).with(as(host)).header("If-None-Match", etag))
                 .andExpect(status().isNotModified());
+        http.perform(get("/v1/me/rounds").param("openOnly", "true").with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(round));
+        http.perform(get("/v1/me/rounds").param("openOnly", "true").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(post("/v1/rounds/{id}/close", round).with(as(host))).andExpect(status().isNoContent());
+        http.perform(get("/v1/me/rounds").param("openOnly", "true").with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(get("/v1/me/rounds").with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].status").value("CLOSED"));
         http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CLOSED"))
                 .andExpect(jsonPath("$.summary.votedCount").value(1))
@@ -532,5 +630,11 @@ class AppFlowTest {
 
     private static RequestPostProcessor as(UUID id) {
         return jwt().jwt(token -> token.subject(id.toString()).claim("email", id + "@example.test"));
+    }
+
+    private static RequestPostProcessor asSession(UUID account, UUID session) {
+        return jwt().jwt(token -> token.subject(account.toString()).claim("email", account + "@example.test")
+                .claim("sid", session.toString()).claim("session_end", Instant.now().plusSeconds(3600).toString())
+                .expiresAt(Instant.now().plusSeconds(900)));
     }
 }

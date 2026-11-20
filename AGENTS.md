@@ -51,7 +51,9 @@ pnpm install --frozen-lockfile
 ./scripts/dev check
 ```
 
-Run the backend and mobile commands in separate terminals when exercising the app. Run `check` for contract and cross-stack changes. It regenerates the client, verifies the backend with disposable PostgreSQL and S3Mock containers, and type-checks the app. Use the Podman socket setup in the README when required. For a running backend, use the README's error-only console filter and the rotating local log when additional evidence is needed.
+Run the backend and mobile commands in separate terminals when exercising the app. Run `check` for contract and cross-stack changes. It regenerates the client, verifies the backend with disposable PostgreSQL and S3Mock containers, and type-checks the app. For a running backend, use the README's error-only console filter and the rotating local log when additional evidence is needed.
+
+On this Mac, `/usr/local/bin/docker` delegates to Podman. The Docker-compatible socket is `/var/run/docker.sock`, linked to `$HOME/.local/share/containers/podman/machine/podman.sock`. Run `podman machine start` if the VM is stopped. If the standard socket is absent, `./scripts/dev backend:verify` and `./scripts/dev check` obtain the current socket path from `podman machine inspect`. Use the local [mobile-build](.agents/skills/mobile-build/SKILL.md) and [mobile-debug](.agents/skills/mobile-debug/SKILL.md) skills for release-mode simulator builds and device diagnostics.
 
 | Change | Evidence to collect |
 | --- | --- |

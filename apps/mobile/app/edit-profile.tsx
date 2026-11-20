@@ -1,15 +1,24 @@
 import { useState } from 'react';
-import { Image, ScrollView, Text, View } from 'react-native';
+import { View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { router } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { ResponseError } from '@howuliking/api-client';
 import { uploadPhoto } from '@/api';
-import { AuthenticatedImage } from '@/media';
-import { Avatar, Button, Header, Screen, TextField } from '@/components/ui';
-import { themedStyles, spacing, typography } from '@/theme';
+import { DoneButton, exitScreen } from '@/components/done-button';
+import { ProfileAvatar } from '@/components/profile-avatar';
+import { Button, ErrorText, Header, Screen, ScrollScreen, TextField } from '@/components/ui';
+import { themedStyles, spacing } from '@/theme';
 import { useSession } from '@/state';
 
 export default function EditProfile() {
+  const { user, loading } = useSession();
+  if (loading) return <Screen />;
+  if (!user) return <Redirect href="/" />;
+  return <ProfileForm key={user.id} />;
+}
+
+function ProfileForm() {
+  const router = useRouter();
   const styles = useStyles();
   const { sessionId, user, completeProfile } = useSession();
   const [name, setName] = useState(user?.displayName ?? '');
@@ -17,7 +26,7 @@ export default function EditProfile() {
   const [photo, setPhoto] = useState<string | null>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const source = photo ? { uri: photo } : undefined;
+  const avatarId = photo === null ? null : user?.avatarId;
 
   async function choosePhoto() {
     setError(undefined);
@@ -30,6 +39,7 @@ export default function EditProfile() {
   }
 
   async function save() {
+    if (saving) return;
     const handle = username.trim().toLowerCase();
     if (!name.trim() || !/^[a-z0-9_]{3,24}$/.test(handle)) {
       setError('Add your name and a username of 3–24 letters, numbers, or underscores.');
@@ -38,10 +48,9 @@ export default function EditProfile() {
     setSaving(true);
     setError(undefined);
     try {
-      const avatarId = photo && sessionId ? (await uploadPhoto(photo, sessionId, 512)).id
-        : photo === null ? null : user?.avatarId;
-      await completeProfile(name.trim(), handle, avatarId);
-      router.back();
+      const nextAvatar = photo && sessionId ? (await uploadPhoto(photo, sessionId, 512)).id : avatarId;
+      await completeProfile(name.trim(), handle, nextAvatar);
+      exitScreen(router, '/(tabs)/profile');
     } catch (cause) {
       if (cause instanceof ResponseError) {
         const problem = await cause.response.json().catch(() => ({})) as { detail?: string };
@@ -54,26 +63,22 @@ export default function EditProfile() {
     }
   }
 
-  return <Screen>
-    <ScrollView keyboardShouldPersistTaps="handled">
-      <Header title="Edit profile" right={<Button label="Cancel" variant="ghost" onPress={() => router.back()} disabled={saving} />} />
+  return (
+    <ScrollScreen keyboard>
+      <Header title="Edit profile" right={<DoneButton label="Cancel" fallback="/(tabs)/profile" disabled={saving} />} />
       <View style={styles.photo}>
-        {source ? <Image source={source} style={styles.avatar} />
-          : user?.avatarId && sessionId ? <AuthenticatedImage assetId={user.avatarId} sessionId={sessionId} style={styles.avatar} />
-          : <Avatar label={name || 'H'} />}
+        <ProfileAvatar label={name || 'H'} assetId={avatarId} sessionId={sessionId} uri={photo ?? undefined} />
         <Button label="Choose photo" variant="secondary" onPress={choosePhoto} disabled={saving} />
-        {source ? <Button label="Remove" variant="ghost" onPress={() => setPhoto(null)} disabled={saving} /> : null}
+        {photo || avatarId ? <Button label="Remove photo" variant="ghost" onPress={() => setPhoto(null)} disabled={saving} /> : null}
       </View>
       <TextField label="Display name" value={name} onChangeText={setName} maxLength={80} editable={!saving} />
       <TextField label="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} maxLength={24} editable={!saving} />
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      <ErrorText>{error}</ErrorText>
       <Button label={saving ? 'Saving…' : 'Save changes'} onPress={save} disabled={saving} />
-    </ScrollView>
-  </Screen>;
+    </ScrollScreen>
+  );
 }
 
-const useStyles = themedStyles((colors) => ({
+const useStyles = themedStyles(() => ({
   photo: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.md },
-  avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.line },
-  error: { ...typography.caption, color: colors.danger, marginBottom: spacing.xs },
 }));

@@ -1,7 +1,8 @@
 import { type ReactElement, useState } from 'react';
-import { Pressable, type StyleProp, Text, TextInput, useColorScheme, View, type ViewStyle } from 'react-native';
+import { Pressable, type StyleProp, Text, View, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
+import { Input, KeyboardLayout } from '@/components/ui';
 import type { Question } from '@/api';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
 
@@ -17,8 +18,6 @@ const maxLength = 120;
 
 export function QuestionEditor({ value, onChange, header, footer, contentStyle }: Props) {
   const styles = useStyles();
-  const colors = useColors();
-  const keyboardAppearance = useColorScheme() === 'dark' ? 'dark' : 'light';
   const [newQuestion, setNewQuestion] = useState('');
 
   function reorder(from: number, to: number) {
@@ -35,47 +34,48 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle }
   }
 
   return (
-    <ReorderableList
-      data={value}
-      keyExtractor={(question) => question.id}
-      contentContainerStyle={contentStyle}
-      keyboardShouldPersistTaps="handled"
-      ListHeaderComponent={header}
-      ListFooterComponent={<>
-        {value.length < maxQuestions ? (
-          <View style={styles.addRow}>
-            <TextInput
-              accessibilityLabel="New question"
-              value={newQuestion}
-              onChangeText={setNewQuestion}
-              onSubmitEditing={add}
-              style={styles.addInput}
-              placeholder="Add a question"
-              placeholderTextColor={colors.muted}
-              keyboardAppearance={keyboardAppearance}
-              maxLength={maxLength}
-              returnKeyType="done"
-            />
-            <Pressable onPress={add} accessibilityRole="button" disabled={!newQuestion.trim()} style={styles.addButton}>
-              <Text style={styles.addText}>Add</Text>
-            </Pressable>
-          </View>
-        ) : null}
-        {footer}
-      </>}
-      onReorder={({ from, to }) => reorder(from, to)}
-      renderItem={({ item, index }) => (
-        <QuestionRow
-          question={item}
-          index={index}
-          count={value.length}
-          move={(step) => reorder(index, index + step)}
-          update={(prompt) => onChange(value.map((question) => question.id === item.id ? { ...question, prompt } : question))}
-          remove={() => onChange(value.filter((question) => question.id !== item.id)
-            .map((question, position) => ({ ...question, position })))}
-        />
-      )}
-    />
+    <KeyboardLayout>
+      <ReorderableList
+        data={value}
+        keyExtractor={(question) => question.id}
+        contentContainerStyle={contentStyle}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={header}
+        ListFooterComponent={<>
+          {value.length < maxQuestions ? (
+            <View style={styles.addRow}>
+              <Input
+                accessibilityLabel="New question"
+                value={newQuestion}
+                onChangeText={setNewQuestion}
+                onSubmitEditing={add}
+                style={styles.addInput}
+                placeholder="Add a question"
+                maxLength={maxLength}
+                returnKeyType="done"
+              />
+              <Pressable onPress={add} accessibilityRole="button" disabled={!newQuestion.trim()}
+                  accessibilityState={{ disabled: !newQuestion.trim() }} style={styles.addButton}>
+                <Text style={styles.addText}>Add</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {footer}
+        </>}
+        onReorder={({ from, to }) => reorder(from, to)}
+        renderItem={({ item, index }) => (
+          <QuestionRow
+            question={item}
+            index={index}
+            count={value.length}
+            move={(step) => reorder(index, index + step)}
+            update={(prompt) => onChange(value.map((question) => question.id === item.id ? { ...question, prompt } : question))}
+            remove={() => onChange(value.filter((question) => question.id !== item.id)
+              .map((question, position) => ({ ...question, position })))}
+          />
+        )}
+      />
+    </KeyboardLayout>
   );
 }
 
@@ -89,7 +89,6 @@ function QuestionRow({ question, index, count, move, update, remove }: {
 }) {
   const styles = useStyles();
   const colors = useColors();
-  const keyboardAppearance = useColorScheme() === 'dark' ? 'dark' : 'light';
   const drag = useReorderableDrag();
 
   return (
@@ -107,30 +106,29 @@ function QuestionRow({ question, index, count, move, update, remove }: {
         onLongPress={drag}
         style={styles.handle}
         disabled={count === 1}
+        accessibilityState={{ disabled: count === 1 }}
       >
-        <Ionicons name="reorder-three-outline" size={24} color={colors.muted} />
+        <Ionicons accessible={false} name="reorder-three-outline" size={24} color={colors.muted} />
       </Pressable>
-      <TextInput
+      <Input
         accessibilityLabel={`Question ${index + 1}`}
         value={question.prompt}
         onChangeText={update}
         style={styles.input}
         placeholder="Question"
-        placeholderTextColor={colors.muted}
-        keyboardAppearance={keyboardAppearance}
         maxLength={maxLength}
       />
-      <Pressable accessibilityRole="button" accessibilityLabel="Move question up" disabled={index === 0}
+      <Pressable accessibilityRole="button" accessibilityLabel="Move question up" disabled={index === 0} accessibilityState={{ disabled: index === 0 }}
         onPress={() => move(-1)} style={styles.action}>
-        <Ionicons name="arrow-up-outline" size={17} color={index === 0 ? colors.line : colors.ink} />
+        <Ionicons accessible={false} name="arrow-up-outline" size={17} color={index === 0 ? colors.line : colors.ink} />
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Move question down" disabled={index === count - 1}
+      <Pressable accessibilityRole="button" accessibilityLabel="Move question down" disabled={index === count - 1} accessibilityState={{ disabled: index === count - 1 }}
         onPress={() => move(1)} style={styles.action}>
-        <Ionicons name="arrow-down-outline" size={17} color={index === count - 1 ? colors.line : colors.ink} />
+        <Ionicons accessible={false} name="arrow-down-outline" size={17} color={index === count - 1 ? colors.line : colors.ink} />
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Remove question" disabled={count === 1}
+      <Pressable accessibilityRole="button" accessibilityLabel="Remove question" disabled={count === 1} accessibilityState={{ disabled: count === 1 }}
         onPress={remove} style={styles.action}>
-        <Ionicons name="close-outline" size={20} color={count === 1 ? colors.line : colors.danger} />
+        <Ionicons accessible={false} name="close-outline" size={20} color={count === 1 ? colors.line : colors.danger} />
       </Pressable>
     </View>
   );
@@ -138,11 +136,11 @@ function QuestionRow({ question, index, count, move, update, remove }: {
 
 const useStyles = themedStyles((colors) => ({
   row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.line, backgroundColor: colors.paper },
-  handle: { width: 32, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  input: { flex: 1, minHeight: 48, color: colors.ink, ...typography.body },
-  action: { width: 32, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  handle: { width: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  input: { flex: 1, minHeight: 48, borderWidth: 0, paddingHorizontal: spacing.xs, ...typography.body },
+  action: { width: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   addRow: { flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: spacing.md },
-  addInput: { flex: 1, borderRadius: 12, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, minHeight: 44, color: colors.ink },
-  addButton: { minHeight: 44, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.coralSoft, justifyContent: 'center' },
+  addInput: { flex: 1, borderRadius: 12, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, minHeight: 48, color: colors.ink },
+  addButton: { minHeight: 48, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.coralSoft, justifyContent: 'center' },
   addText: { ...typography.caption, color: colors.coral },
 }));

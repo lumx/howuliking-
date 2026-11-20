@@ -1,19 +1,17 @@
 import { useState } from 'react';
-import { Redirect, router, useLocalSearchParams, type Href } from 'expo-router';
-import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native';
-import { Button, Header, Screen, TextField } from '@/components/ui';
+import { Redirect, useRouter, useLocalSearchParams, type Href } from 'expo-router';
+import { Button, ErrorText, Header, Screen, ScrollScreen, TextField } from '@/components/ui';
 import { TermsLink } from '@/components/terms-consent';
 import { useSession } from '@/state';
-import { themedStyles, spacing, typography } from '@/theme';
 
 function destination(path?: string): Href {
-  if (path === '/templates') return '/templates';
+  if (path === '/templates' || path === '/new-round') return path;
   if (typeof path === 'string' && /^\/(r|f|t)\/[\w-]{1,100}$/.test(path)) return path as Href;
   return '/(tabs)';
 }
 
 export default function ProfileSetup() {
-  const styles = useStyles();
+  const router = useRouter();
   const { redirect } = useLocalSearchParams<{ redirect?: string }>();
   const { user, loading, sessionError, reloadProfile, acceptTerms, completeProfile } = useSession();
   const [name, setName] = useState('');
@@ -52,26 +50,17 @@ export default function ProfileSetup() {
   }
 
   return (
-    <Screen>
-      <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView keyboardShouldPersistTaps="handled">
-          <Header title="Set up your profile" subtitle="Friends can find you by your username." />
-          <TextField label="Display name" value={name} onChangeText={setName} placeholder="Jules"
-            autoCapitalize="words" autoComplete="name" maxLength={80} />
-          <TextField label="Username" value={username} onChangeText={setUsername} placeholder="jules"
-            autoCapitalize="none" autoCorrect={false} autoComplete="username" maxLength={25} />
-          {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-          <TermsLink />
-          <Button label={saving ? 'Saving…' : 'Agree to terms and save profile'} onPress={finish} disabled={saving} />
-          <Button label="Delete account" variant="ghost" disabled={saving}
-            onPress={() => router.push({ pathname: '/settings', params: { delete: '1' } })} />
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </Screen>
+    <ScrollScreen keyboard>
+      <Header title="Set up your profile" subtitle="Friends can find you by your username." />
+      <TextField label="Display name" value={name} onChangeText={setName} placeholder="Jules"
+        autoCapitalize="words" autoComplete="name" maxLength={80} />
+      <TextField label="Username" value={username} onChangeText={setUsername} placeholder="jules"
+        autoCapitalize="none" autoCorrect={false} autoComplete="username" maxLength={25} />
+      <ErrorText>{error}</ErrorText>
+      <TermsLink />
+      <Button label={saving ? 'Saving…' : 'Agree to terms and save profile'} onPress={finish} disabled={saving} />
+      <Button label="Delete account" variant="ghost" disabled={saving}
+        onPress={() => router.push({ pathname: '/settings', params: { delete: '1' } })} />
+    </ScrollScreen>
   );
 }
-
-const useStyles = themedStyles((colors) => ({
-  keyboard: { flex: 1 },
-  error: { ...typography.caption, color: colors.danger, marginBottom: spacing.sm },
-}));

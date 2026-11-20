@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
-import { Linking, PermissionsAndroid, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
-import { Button, Header, Screen } from '@/components/ui';
+import { Linking, PermissionsAndroid, Platform, Text } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { DoneButton } from '@/components/done-button';
+import { Button, ErrorText, Header, ScrollScreen, ToggleRow } from '@/components/ui';
 import { api } from '@/api';
 import { pushEnabled, registerPushDevice } from '@/push';
 import { useSession } from '@/state';
-import { themedStyles, useColors, spacing, typography } from '@/theme';
+import { themedStyles, spacing, typography } from '@/theme';
 
 const choices = [
   { key: 'friendActivity', label: 'Friend activity', detail: 'Requests and accepted friends' },
@@ -18,7 +19,6 @@ type Preferences = Record<Preference, boolean>;
 
 export default function Notifications() {
   const styles = useStyles();
-  const colors = useColors();
   const { sessionId, demoMode } = useSession();
   const [preferences, setPreferences] = useState<Preferences>();
   const [denied, setDenied] = useState(false);
@@ -88,42 +88,27 @@ export default function Notifications() {
   }
 
   return (
-    <Screen>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Header title="Notifications" />
-        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-        {message ? <Text accessibilityLiveRegion="polite" style={styles.detail}>{message}</Text> : null}
-        {pushEnabled && sessionId && !message
-          ? <Button label="Enable push notifications" onPress={enable} disabled={working} /> : null}
-        {denied
-          ? <Button label="Open phone settings" variant="secondary" onPress={() => { void Linking.openSettings(); }} /> : null}
-        {preferences ? choices.map(({ key, label, detail }) => (
-          <Pressable key={key} style={styles.row} accessibilityRole="switch" accessibilityLabel={label}
-            accessibilityHint={detail} accessibilityState={{ checked: preferences[key], disabled: working }}
-            disabled={working} onPress={() => { void toggle(key, !preferences[key]); }}>
-            <View style={styles.copy}>
-              <Text style={styles.label}>{label}</Text>
-              <Text style={styles.detail}>{detail}</Text>
-            </View>
-            <Switch accessible={false} pointerEvents="none" value={preferences[key]} ios_backgroundColor={colors.line}
-              trackColor={{ false: colors.line, true: colors.coral }} />
-          </Pressable>
-        )) : null}
-        <Text style={styles.note}>{pushEnabled
-          ? 'Invites and updates also appear in Activity.'
-          : 'Push is off in this build. Invites and updates still appear in Activity.'}</Text>
-        <Button label="Done" variant="ghost" onPress={() => router.back()} />
-      </ScrollView>
-    </Screen>
+    <ScrollScreen>
+      <Header title="Notifications" right={<DoneButton />} />
+      <ErrorText>{error}</ErrorText>
+      {message ? <Text accessibilityLiveRegion="polite" style={styles.detail}>{message}</Text> : null}
+      {pushEnabled && sessionId && !message
+        ? <Button label="Enable push notifications" onPress={enable} disabled={working} /> : null}
+      {denied
+        ? <Button label="Open phone settings" variant="secondary" onPress={() => { void Linking.openSettings(); }} /> : null}
+      {preferences ? choices.map(({ key, label, detail }) => (
+        <ToggleRow key={key} label={label} detail={detail} value={preferences[key]} disabled={working}
+          onChange={(value) => { void toggle(key, value); }} style={styles.row} />
+      )) : null}
+      <Text style={styles.note}>{pushEnabled
+        ? 'Find invites and updates on Home using Filters.'
+        : 'Push is off in this build. Find invites and updates on Home using Filters.'}</Text>
+    </ScrollScreen>
   );
 }
 
 const useStyles = themedStyles((colors) => ({
-  content: { paddingBottom: spacing.xl },
-  row: { minHeight: 64, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  copy: { flex: 1 },
-  label: { ...typography.body, fontWeight: '700', color: colors.ink },
+  row: { minHeight: 64, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.line },
   detail: { ...typography.caption, color: colors.muted },
   note: { ...typography.caption, color: colors.muted, marginTop: spacing.lg, marginBottom: spacing.sm },
-  error: { ...typography.caption, color: colors.danger, marginBottom: spacing.sm },
 }));

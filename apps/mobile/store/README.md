@@ -40,6 +40,8 @@ Use the production HTTPS origin with `/support` as the support URL, `/privacy` a
 
 The screenshots use synthetic accounts and a [karaoke photo](artwork/review-karaoke.jpg) made with the built-in image generation tool.
 
+Refresh the Home, ballot and results screenshots from the current build before uploading the listing. Include the centered New round action and an average with a partial star.
+
 > Photorealistic editorial lifestyle photo for a synthetic private karaoke round in a mobile app. A single handheld karaoke microphone resting on the corner of a wooden stage stool in a small warm karaoke room, with softly defocused amber and magenta stage lights in the background. Candid phone-camera feel, recognizable silhouette, clean detail, warm and playful. Landscape 3:2 composition with the microphone centered so it survives a center crop. No people, text, brand marks, or watermark.
 
 ## Privacy declarations
@@ -64,9 +66,27 @@ Declare user-generated content, accepted friends, invited photo rounds, numerica
 
 [Apple age rating definitions](https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions/) · [Apple review guidelines](https://developer.apple.com/app-store/review/guidelines/) · [Google Play UGC rules](https://support.google.com/googleplay/android-developer/answer/18265346).
 
+## Accessibility verification
+
+Run the following checks on the intended release build. Record the build, device, OS, settings and outcome for each check before selecting Apple Accessibility Nutrition Labels or signing off on the Play release.
+
+| Check | Common tasks and expected behavior |
+| --- | --- |
+| iOS VoiceOver and Android TalkBack | Sign in by email, create a round, open an invitation from Home, select a rating including zero, review and submit, read an available average, and find privacy and reporting controls. Check focus order, selected rating announcements, one announcement per score, and focus when filters or dialogs open and close. |
+| Larger Text | Use at least 200% scaling or the device maximum where applicable. Complete the same tasks with readable labels, scrollable content and reachable actions, including the rating picker and its submit control. |
+| Dark appearance and contrast | Check both appearances, including focus, selected and empty stars, text, filter controls and disabled actions. Confirm rating state is conveyed through shape and text as well as color. |
+| Reduced Motion and alternative input | Run the main flows with Reduce Motion and check navigation with the platform's switch controls. Keep essential actions available without motion or gestures. |
+| Google Play | Review local Accessibility Scanner results and the Play pre-launch accessibility report for labeling, touch targets, contrast and implementation. Repeat any affected flows manually with TalkBack. |
+
+[Apple Accessibility Nutrition Labels](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/overview-of-accessibility-nutrition-labels/) · [Apple Larger Text criteria](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/larger-text-evaluation-criteria/) · [Android accessibility testing](https://developer.android.com/guide/topics/ui/accessibility/testing) · [Google Play pre-launch report](https://support.google.com/googleplay/android-developer/answer/9844487).
+
+## UI automation
+
+Use the [test ID catalog](../src/test-ids.ts) to select controls independently of their visible or spoken labels. For example, `round-ballot-question-1-score-0` identifies the zero option for the first question. IDs use the one-based position displayed in the ballot and omit account, round and response content.
+
 ## Reviewer notes
 
-> This is a party game for invited friends. Rounds rate a shared activity. Use the voter account to open Activity, select the pending karaoke invitation, and submit a score. Use the host account to open the completed round and see the ratings. Use the outsider account to try the same private round link and observe the denied view. Open a round or account menu to report or block. Account deletion is under Profile → Settings and privacy → Delete account. Use a separate disposable account for deletion.
+> This is a party game for invited friends. Rounds rate a shared activity. From Home, use the voter account to open the karaoke invitation in Active voting. Choose a rating for each question, then tap Review ratings and Submit ratings. Use the host account to open the completed round and see the averages as numbers and stars. Use the outsider account to try the same private round link and observe the denied view. Open a round or account menu to report or block. Account deletion is under Profile → Settings and privacy → Delete account. Use a separate disposable account for deletion.
 
 For local review, `node scripts/test-local-auth.mjs --seed-review` prepares the accounts and rounds. Use fresh Mailpit codes. For store review, prepare synthetic accounts with reusable access as required by the stores, verify the sign-in procedure from a clean install, and provide the credentials privately in the review forms. Google expects reusable access when the normal sign-in flow uses one-time codes. The production reviewer access mechanism still needs to be provisioned and tested. [Apple review access](https://developer.apple.com/help/app-review/before-submitting-for-review/complete-review/) · [Google review access](https://support.google.com/googleplay/android-developer/answer/15748846).
 

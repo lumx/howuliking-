@@ -25,6 +25,19 @@ maven() {
     (cd backend && ./mvnw --batch-mode --no-transfer-progress "$@")
 }
 
+backend_verify() {
+    local socket
+    if [[ "$(uname -s)" == Darwin && -z "${DOCKER_HOST:-}" && ! -S /var/run/docker.sock ]]; then
+        if ! socket="$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')" || [[ ! -S "$socket" ]]; then
+            echo "Podman socket unavailable. Start the local Podman machine and retry." >&2
+            return 1
+        fi
+        export DOCKER_HOST="unix://$socket"
+        export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
+    fi
+    maven verify "$@"
+}
+
 case "${1:-}" in
     up)
         load_local_env
@@ -71,7 +84,14 @@ case "${1:-}" in
         fi
         SPRING_PROFILES_ACTIVE="$profile" maven spring-boot:run
         ;;
-    backend:verify) maven verify ;;
+    backend:verify) backend_verify "${@:2}" ;;
+    android:apk)
+        shift
+        exec bash scripts/android-apk "$@"
+        ;;
+    mobile:doctor|mobile:relaunch|android:ports|android:install|ios:release)
+        exec bash scripts/mobile-debug "$@"
+        ;;
     mobile|ios|android)
         export APP_PROFILE="${2:-${APP_PROFILE:-local}}"
         validate_profile "$APP_PROFILE"
@@ -82,8 +102,7 @@ case "${1:-}" in
             pnpm --filter @howuliking/mobile exec expo run:ios
         elif [[ "$1" == android ]]; then
             if [[ "$APP_PROFILE" == local ]]; then
-                adb -e reverse tcp:8080 tcp:8080
-                adb -e reverse tcp:4433 tcp:4433
+                bash scripts/mobile-debug android:ports
             fi
             pnpm --filter @howuliking/mobile exec expo run:android
         else
@@ -96,7 +115,15 @@ case "${1:-}" in
         pnpm typecheck
         ;;
     *)
-        echo "Usage: $0 {up|down|auth:up|auth:down|status|logs|api:generate|backend:verify|check} or $0 {backend|mobile|ios|android} [local|dev|prod]" >&2
+        cat >&2 <<EOF
+Usage: $0 {up|down|auth:up|auth:down|status|logs|api:generate|backend:verify|check}
+       $0 {backend|mobile|ios|android} [local|dev|prod]
+       $0 android:apk [--offline] [--prebuild]
+       $0 {android:ports|android:install} [emulator-serial]
+       $0 ios:release [simulator-udid]
+       $0 mobile:doctor [ios|android]
+       $0 mobile:relaunch {ios|android} [simulator-id]
+EOF
         exit 2
         ;;
 esac

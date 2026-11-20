@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Share, Text, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
-import { ModerationApi, TemplatesApi } from '@howuliking/api-client';
-import { Button, Card, Header, Screen } from '@/components/ui';
+import { ActivityIndicator, Alert, Share, Text, View } from 'react-native';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { ModerationApi, ResponseError, TemplatesApi } from '@howuliking/api-client';
+import { DoneButton, exitScreen } from '@/components/done-button';
+import { Button, Card, ErrorText, Header, ScrollScreen } from '@/components/ui';
 import { apiBaseUrl, createApiConfiguration } from '@/api';
 import { useData, useSession } from '@/state';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
@@ -18,6 +19,7 @@ function publicUrl(shareId: string) {
 }
 
 export default function PublicTemplateLink() {
+  const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
@@ -27,29 +29,27 @@ export default function PublicTemplateLink() {
   const [template, setTemplate] = useState<PublicTemplate>();
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    let active = true;
-    async function load() {
-      if (!shareId) {
-        setUnavailable(true);
-        setLoading(false);
-        return;
-      }
-      try {
-        const next = await client(undefined, true).getPublicTemplate({ shareId });
-        if (active) setTemplate(next);
-      } catch {
-        if (active) setUnavailable(true);
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    void load();
-    return () => { active = false; };
-  }, [shareId]);
+    const request = new AbortController();
+    const { signal } = request;
+    setTemplate(undefined);
+    setLoadError(false);
+    setError(undefined);
+    setLoading(Boolean(shareId));
+    if (!shareId) return;
+    void client(undefined, true).getPublicTemplate({ shareId }, { signal }).then((next) => {
+      if (!signal.aborted) setTemplate(next);
+    }).catch((cause) => {
+      if (!signal.aborted) setLoadError(!(cause instanceof ResponseError && cause.response.status === 404));
+    }).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => request.abort();
+  }, [revision, shareId]);
 
   function signIn() {
     if (!shareId) return;
@@ -66,7 +66,7 @@ export default function PublicTemplateLink() {
   }
 
   async function copyTemplate() {
-    if (!template || !shareId || !requireSession()) return;
+    if (working || !template || !shareId || !requireSession()) return;
     if (demoMode) {
       router.replace('/(tabs)/profile');
       return;
@@ -112,16 +112,50 @@ export default function PublicTemplateLink() {
     await Share.share({ message: `${template?.name ?? 'Shared template'}\n${publicUrl(shareId)}` });
   }
 
-  return <Screen><ScrollView contentContainerStyle={styles.content}><Header title="Shared template" right={<Pressable onPress={() => router.back()}><Text style={styles.close}>Done</Text></Pressable>} />
-    {loading ? <View style={styles.center}><ActivityIndicator color={colors.coral} /><Text style={styles.copy}>Loading template…</Text></View> : null}
-    {!loading && unavailable ? <Card><Text style={styles.title}>Template unavailable</Text><Text style={styles.copy}>This template is no longer shared or the link is incomplete.</Text><Button label="Back" onPress={() => router.back()} variant="secondary" /></Card> : null}
-    {!loading && !unavailable && template ? <><Text style={styles.title}>{template.name}</Text><Text style={styles.copy}>Make a copy to use these ordered questions in your own round.</Text><Card>{template.questions.map((question, index) => <View key={`${question}-${index}`} style={styles.question}><Text style={styles.number}>{index + 1}</Text><Text style={styles.questionText}>{question}</Text></View>)}</Card><Button label={working ? 'Working…' : user ? 'Use this template' : 'Sign in to use this template'} onPress={user ? copyTemplate : signIn} disabled={working || sessionLoading} /><Button label="Share link" onPress={shareTemplate} variant="secondary" /><Button label={user ? 'Report template' : 'Sign in to report'} onPress={user ? reportTemplate : signIn} variant="ghost" disabled={working} />{error ? <Text style={styles.error}>{error}</Text> : null}</> : null}
-  </ScrollView></Screen>;
+  return (
+    <ScrollScreen>
+      <Header title="Shared template" right={<DoneButton />} />
+      {loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator color={colors.coral} accessibilityLabel="Loading template" />
+          <Text style={styles.copy}>Loading template…</Text>
+        </View>
+      ) : template && template.shareId === shareId ? (
+        <>
+          <Text accessibilityRole="header" style={styles.title}>{template.name}</Text>
+          <Text style={styles.copy}>Make a copy to use these ordered questions in your own round.</Text>
+          <Card>
+            {template.questions.map((question, index) => (
+              <View key={index} style={styles.question}>
+                <Text style={styles.number}>{index + 1}</Text>
+                <Text style={styles.questionText}>{question}</Text>
+              </View>
+            ))}
+          </Card>
+          <Button label={working ? 'Working…' : user ? 'Use this template' : 'Sign in to use this template'}
+            onPress={user ? copyTemplate : signIn} disabled={working || sessionLoading} />
+          <Button label="Share link" onPress={shareTemplate} variant="secondary" />
+          <Button label={user ? 'Report template' : 'Sign in to report'} onPress={user ? reportTemplate : signIn}
+            variant="ghost" disabled={working || sessionLoading} />
+          <ErrorText style={styles.error}>{error}</ErrorText>
+        </>
+      ) : loadError ? (
+        <>
+          <ErrorText>Couldn’t load this template. Check your connection and try again.</ErrorText>
+          <Button label="Try again" onPress={() => setRevision((value) => value + 1)} />
+        </>
+      ) : (
+        <Card>
+          <Text accessibilityRole="header" style={styles.title}>Template unavailable</Text>
+          <Text style={styles.copy}>This template is no longer shared or the link is incomplete.</Text>
+          <Button label="Back" onPress={() => exitScreen(router)} variant="secondary" />
+        </Card>
+      )}
+    </ScrollScreen>
+  );
 }
 
 const useStyles = themedStyles((colors) => ({
-  content: { paddingBottom: 100 },
-  close: { ...typography.caption, color: colors.coral },
   center: { alignItems: 'center', paddingVertical: spacing.xl },
   title: { color: colors.ink, ...typography.heading, fontSize: 25, marginBottom: spacing.xs },
   copy: { ...typography.body, color: colors.muted, marginBottom: spacing.lg, textAlign: 'center' },

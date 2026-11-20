@@ -1,0 +1,17 @@
+{
+	admin off
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri delete
+			}
+		}
+	}
+}
+
+http://:4433 {
+	header >Cache-Control "private, no-cache, no-store, must-revalidate"
+	reverse_proxy kratos:4433
+}

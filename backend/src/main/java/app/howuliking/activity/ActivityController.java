@@ -1,14 +1,20 @@
 package app.howuliking.activity;
 
 import java.time.OffsetDateTime;
+import java.time.DateTimeException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
 import app.howuliking.CurrentAccount;
+import app.howuliking.ConditionalResponse;
+import app.howuliking.PageAnchor;
 import app.howuliking.generated.api.ActivityApi;
 import app.howuliking.generated.model.ActivityItem;
 import app.howuliking.generated.model.ActivityItem.KindEnum;
+import app.howuliking.generated.model.ActivityPage;
 import app.howuliking.generated.model.DeviceInput;
 import app.howuliking.generated.model.NotificationPreferences;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,12 +26,16 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class ActivityController implements ActivityApi {
+    private static final int PAGE_SIZE = 50;
     private final JdbcClient jdbc;
+    private final ConditionalResponse conditional;
 
     private final boolean pushEnabled;
 
-    ActivityController(JdbcClient jdbc, @Value("${rating.push-enabled:false}") boolean pushEnabled) {
+    ActivityController(JdbcClient jdbc, ConditionalResponse conditional,
+            @Value("${rating.push-enabled:false}") boolean pushEnabled) {
         this.jdbc = jdbc;
+        this.conditional = conditional;
         this.pushEnabled = pushEnabled;
     }
 
@@ -38,10 +48,46 @@ class ActivityController implements ActivityApi {
                 order by created_at desc, id
                 limit 100
                 """).param("owner", owner)
-                .query((result, row) -> new ActivityItem(result.getObject("id", UUID.class),
-                        KindEnum.valueOf(result.getString("kind")), result.getObject("entity_id", UUID.class),
-                        result.getObject("created_at", OffsetDateTime.class), result.getBoolean("pending"))
-                        .label(result.getString("label"))).list());
+                .query((result, row) -> activityItem(result)).list());
+    }
+
+    @Override
+    public ResponseEntity<ActivityPage> listActivityFeed(String view, String cursor, String ifNoneMatch) {
+        UUID owner = activeUser();
+        if (!List.of("ACTIVE_VOTING", "PENDING", "HISTORY").contains(view)) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ACTIVITY_VIEW", "Choose an activity view.");
+        }
+        PageAnchor anchor;
+        try {
+            anchor = cursor == null ? null : PageAnchor.parse(cursor);
+        } catch (DateTimeException | IllegalArgumentException invalid) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the activity feed.");
+        }
+        var items = jdbc.sql("""
+                select id, kind, entity_id, created_at, label, pending
+                from visible_activity where user_id = :owner
+                    and pending = :pending and (not :votingOnly or kind = 'ROUND_INVITE')
+                    and (cast(:time as timestamptz) is null or (created_at, id) < (:time, :id))
+                order by created_at desc, id desc
+                limit :limit
+                """).param("owner", owner).param("pending", !"HISTORY".equals(view))
+                .param("votingOnly", "ACTIVE_VOTING".equals(view))
+                .param("time", anchor == null ? null : anchor.time())
+                .param("id", anchor == null ? null : anchor.id()).param("limit", PAGE_SIZE + 1)
+                .query((result, row) -> activityItem(result)).list();
+        if (items.size() <= PAGE_SIZE) {
+            return conditional.of(new ActivityPage(items));
+        }
+        var last = items.get(PAGE_SIZE - 1);
+        return conditional.of(new ActivityPage(items.subList(0, PAGE_SIZE))
+                .nextCursor(new PageAnchor(last.getCreatedAt(), last.getId()).encode()));
+    }
+
+    private static ActivityItem activityItem(ResultSet result) throws SQLException {
+        return new ActivityItem(result.getObject("id", UUID.class),
+                KindEnum.valueOf(result.getString("kind")), result.getObject("entity_id", UUID.class),
+                result.getObject("created_at", OffsetDateTime.class), result.getBoolean("pending"))
+                .label(result.getString("label"));
     }
 
     @Override

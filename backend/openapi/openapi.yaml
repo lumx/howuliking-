@@ -49,6 +49,16 @@ paths:
           description: "Success"
         default:
           "$ref": "#/components/responses/Problem"
+  "/v1/me/session":
+    delete:
+      tags:
+        - "Accounts"
+      operationId: "revokeCurrentSession"
+      responses:
+        "204":
+          description: "Revoked the API session represented by the bearer token"
+        default:
+          "$ref": "#/components/responses/Problem"
   "/v1/me/terms":
     put:
       tags:
@@ -311,6 +321,15 @@ paths:
       tags:
         - "Groups"
       operationId: "createGroup"
+      parameters:
+        -
+          name: "Idempotency-Key"
+          in: "header"
+          description: "Reuse this key only to retry the same creation request."
+          schema:
+            type: "string"
+            minLength: 1
+            maxLength: 100
       requestBody:
         required: true
         content:
@@ -586,6 +605,7 @@ paths:
       tags:
         - "Rounds"
       operationId: "publishRound"
+      description: "Retry with the same key and payload. A key already used with a different payload returns 409."
       parameters:
         -
           name: "Idempotency-Key"
@@ -603,6 +623,28 @@ paths:
       responses:
         "200":
           description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Round"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/rounds/published":
+    get:
+      tags:
+        - "Rounds"
+      operationId: "getPublishedRound"
+      parameters:
+        -
+          name: "Idempotency-Key"
+          in: "header"
+          required: true
+          schema:
+            type: "string"
+            maxLength: 100
+      responses:
+        "200":
+          description: "Previously published round owned by this account"
           content:
             "application/json":
               schema:
@@ -671,6 +713,13 @@ paths:
           schema:
             type: "boolean"
         -
+          name: "openOnly"
+          in: "query"
+          required: false
+          description: "Limit results to hosted rounds still accepting votes."
+          schema:
+            type: "boolean"
+        -
           name: "month"
           in: "query"
           required: false
@@ -695,8 +744,10 @@ paths:
           name: "cursor"
           in: "query"
           required: false
+          description: "Cursor from the previous page with the same filters."
           schema:
             type: "string"
+            maxLength: 160
         -
           name: "If-None-Match"
           in: "header"
@@ -818,6 +869,7 @@ paths:
       tags:
         - "Voting"
       operationId: "submitBallot"
+      description: "A ballot is final. An exact replay returns the recorded receipt, and different scores return 409."
       parameters:
         -
           name: "id"
@@ -958,6 +1010,49 @@ paths:
                 type: "array"
                 items:
                   "$ref": "#/components/schemas/ActivityItem"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/activity/feed":
+    get:
+      tags:
+        - "Activity"
+      operationId: "listActivityFeed"
+      parameters:
+        -
+          name: "view"
+          in: "query"
+          required: true
+          schema:
+            type: "string"
+            enum:
+              - "ACTIVE_VOTING"
+              - "PENDING"
+              - "HISTORY"
+        -
+          name: "cursor"
+          in: "query"
+          description: "Cursor from the previous page of this view."
+          schema:
+            type: "string"
+            maxLength: 128
+        -
+          name: "If-None-Match"
+          in: "header"
+          schema:
+            type: "string"
+      responses:
+        "200":
+          description: "Activity page"
+          headers:
+            ETag:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ActivityPage"
+        "304":
+          description: "Page unchanged"
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/notification-preferences":
@@ -1616,6 +1711,17 @@ components:
           format: "uuid"
       required:
         - "id"
+    ActivityPage:
+      type: "object"
+      properties:
+        items:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/ActivityItem"
+        nextCursor:
+          type: "string"
+      required:
+        - "items"
     ActivityItem:
       type: "object"
       properties:

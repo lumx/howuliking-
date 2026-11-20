@@ -1,0 +1,54 @@
+import { FetchError, ResponseError } from '@howuliking/api-client';
+import { ApiSessionError, ApiTimeoutError } from './api-transport';
+
+const messages: Record<string, string> = {
+  BALLOT_ALREADY_SUBMITTED: 'Your ratings were already saved. Check the recorded ratings below.',
+  BALLOT_UNAVAILABLE: 'You can no longer rate this round.',
+  IDEMPOTENCY_MISMATCH: 'This request was already used with different details.',
+  IMAGE_TOO_LARGE: 'This photo is too large. Choose a smaller photo.',
+  INCOMPLETE_BALLOT: 'Choose a rating for each question.',
+  INVALID_PHOTO: 'Choose a JPEG or PNG photo.',
+  INVALID_PROMPT: 'Add a title and a prompt for each question.',
+  INVITATION_UNAVAILABLE: 'This invitation is no longer available.',
+  PHOTO_FLAGGED: 'This photo can’t be used. Choose a different photo.',
+  PHOTO_CHECK_UNAVAILABLE: 'Photo checks are temporarily unavailable. Try again shortly.',
+  PHOTO_STORAGE_UNAVAILABLE: 'Photo uploads are temporarily unavailable. Try again shortly.',
+  PHOTO_NOT_FOUND: 'The saved photo expired. Choose your photo again or upload it again.',
+  RECIPIENT_REQUIRED: 'Choose at least one friend who can still receive invites.',
+  ROUND_UNAVAILABLE: 'This round is no longer available.',
+  VOTING_ENDED: 'Voting has ended for this round.',
+};
+
+function retryAfter(header: string | null) {
+  if (!header) return undefined;
+  const seconds = /^\d+$/.test(header) ? Number(header) : (Date.parse(header) - Date.now()) / 1000;
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  const minutes = Math.ceil(seconds / 60);
+  return seconds < 60 ? `${Math.ceil(seconds)} seconds` : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+}
+
+export async function describeApiError(cause: unknown, fallback: string) {
+  const failure = cause instanceof FetchError ? cause.cause : cause;
+  if (!(failure instanceof ResponseError)) {
+    const message = failure instanceof ApiTimeoutError ? 'The request took too long. Check your connection and try again.'
+      : failure instanceof ApiSessionError ? 'Your session changed. Try again or sign in again.'
+      : cause instanceof FetchError || failure instanceof TypeError ? 'Check your connection and try again.' : fallback;
+    return { message, code: undefined, status: undefined };
+  }
+
+  const { response } = failure;
+  const { status } = response;
+  const problem: { code?: unknown } | null = await response.json().catch(() => null);
+  const code = typeof problem?.code === 'string' ? problem.code : undefined;
+  const knownMessage = code && Object.hasOwn(messages, code) ? messages[code] : undefined;
+  const wait = status === 429 ? retryAfter(response.headers.get('Retry-After')) : undefined;
+  const reference = status >= 500 ? response.headers.get('X-Request-Id') : null;
+  const message = knownMessage ?? (
+    status === 401 ? 'Try again. If your session expired, sign in again.'
+    : status === 403 ? 'Your account doesn’t have access to this action.'
+    : status === 429 ? (wait ? `Try again in ${wait}.` : 'Wait a moment before trying again.')
+    : status >= 500 ? 'The service is temporarily unavailable. Try again shortly.'
+    : fallback
+  );
+  return { code, status, message: reference ? `${message} Support reference ${reference}.` : message };
+}

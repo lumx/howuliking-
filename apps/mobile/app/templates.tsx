@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Share, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { ActivityIndicator, Alert, SectionList, Share, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { TemplatesApi, type Template as ApiTemplate } from '@howuliking/api-client';
-import { Button, Card, Header, Pill, Screen, TextField } from '@/components/ui';
+import { Button, Card, ErrorText, Header, Pill, Screen, ScrollScreen, TextField } from '@/components/ui';
+import { DoneButton } from '@/components/done-button';
 import { QuestionEditor } from '@/components/question-editor';
 import { apiBaseUrl, createApiConfiguration, Question, Template } from '@/api';
 import { useData, useSession } from '@/state';
@@ -31,6 +32,7 @@ function shareUrl(shareId: string) {
 }
 
 export default function Templates() {
+  const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
   const { templates: demoTemplates, refresh } = useData();
@@ -72,8 +74,10 @@ export default function Templates() {
     return () => { active = false; };
   }, [demoMode, demoTemplates, sessionId, sessionLoading, user]);
 
-  const starters = useMemo(() => items.filter((item) => item.builtIn), [items]);
-  const owned = useMemo(() => items.filter((item) => !item.builtIn), [items]);
+  const sections = useMemo(() => [
+    { title: 'Starter templates', data: items.filter((item) => item.builtIn) },
+    { title: 'Your templates', data: items.filter((item) => !item.builtIn) },
+  ].filter(({ data }) => data.length), [items]);
 
   function startNew() {
     setNotice(undefined);
@@ -88,7 +92,7 @@ export default function Templates() {
   }
 
   async function saveDraft() {
-    if (!draft) return;
+    if (!draft || saving) return;
     const title = draft.title.trim();
     const questions = draft.questions.map((question) => question.prompt.trim());
     if (!title) { setError('Add a template name.'); return; }
@@ -196,7 +200,13 @@ export default function Templates() {
   }
 
   if (!sessionLoading && !demoMode && !user) {
-    return <Screen><Header title="Templates" right={<Pressable onPress={() => router.back()}><Text style={styles.close}>Done</Text></Pressable>} /><Text style={styles.copy}>Sign in to manage templates and save your own question sets.</Text><Button label="Sign in" onPress={goToSignIn} /></Screen>;
+    return (
+      <ScrollScreen>
+        <Header title="Templates" right={<DoneButton />} />
+        <Text style={styles.copy}>Sign in to manage templates and save your own question sets.</Text>
+        <Button label="Sign in" onPress={goToSignIn} />
+      </ScrollScreen>
+    );
   }
 
   if (draft) {
@@ -211,7 +221,7 @@ export default function Templates() {
               placeholder="A night out" maxLength={80} />
           </>}
           footer={<>
-            {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+            <ErrorText style={styles.error}>{error}</ErrorText>
             <Button label={saving ? 'Saving…' : 'Save template'} onPress={saveDraft} disabled={saving} />
           </>}
         />
@@ -219,26 +229,77 @@ export default function Templates() {
     );
   }
 
-  return <Screen><ScrollView contentContainerStyle={styles.content}><Header title="Templates" right={<Pressable onPress={() => router.back()}><Text style={styles.close}>Done</Text></Pressable>} />
-    {notice ? <Pressable onPress={() => setNotice(undefined)}><Text style={styles.notice}>{notice}</Text></Pressable> : null}
-    {error ? <Pressable onPress={() => setError(undefined)}><Text style={styles.error}>{error}</Text></Pressable> : null}
-    <Button label="New template" icon="add-outline" onPress={startNew} variant="secondary" />
-    {loading ? <ActivityIndicator color={colors.coral} style={styles.loader} /> : null}
-    {!loading && starters.length ? <><Text style={styles.section}>Starter templates</Text>{starters.map((item) => <TemplateCard key={item.id} item={item} onUse={useTemplate} />)}</> : null}
-    {!loading && owned.length ? <Text style={styles.section}>Your templates</Text> : null}
-    {!loading && owned.map((item) => <TemplateCard key={item.id} item={item} onUse={useTemplate} onEdit={startEdit} onDelete={remove} onPublish={publish} onUnpublish={unpublish} onShare={share} />)}
-    {!loading && !starters.length && !owned.length ? <Text style={styles.empty}>No templates yet. Start with a set of questions you want to reuse.</Text> : null}
-  </ScrollView></Screen>;
+  return (
+    <Screen>
+      <SectionList
+        sections={sections}
+        keyExtractor={(item) => item.id}
+        stickySectionHeadersEnabled={false}
+        contentContainerStyle={styles.content}
+        ListHeaderComponent={
+          <>
+            <Header title="Templates" right={<DoneButton />} />
+            {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
+            <ErrorText style={styles.error}>{error}</ErrorText>
+            <Button label="New template" icon="add-outline" onPress={startNew} variant="secondary" />
+          </>
+        }
+        renderSectionHeader={({ section }) => <Text accessibilityRole="header" style={styles.section}>{section.title}</Text>}
+        renderItem={({ item }) => (
+          <TemplateCard item={item} onUse={useTemplate} onEdit={startEdit} onDelete={remove}
+            onPublish={publish} onUnpublish={unpublish} onShare={share} />
+        )}
+        ListEmptyComponent={loading ? <ActivityIndicator accessibilityLabel="Loading templates" color={colors.coral} style={styles.loader} />
+          : !error ? <Text style={styles.empty}>No templates yet. Start with a set of questions you want to reuse.</Text> : undefined}
+      />
+    </Screen>
+  );
 }
 
-function TemplateCard({ item, onUse, onEdit, onDelete, onPublish, onUnpublish, onShare }: { item: TemplateRow; onUse: (item: TemplateRow) => void; onEdit?: (item: TemplateRow) => void; onDelete?: (item: TemplateRow) => void; onPublish?: (item: TemplateRow) => void; onUnpublish?: (item: TemplateRow) => void; onShare?: (item: TemplateRow) => void }) {
+type TemplateAction = (item: TemplateRow) => void;
+
+function TemplateCard({ item, onUse, onEdit, onDelete, onPublish, onUnpublish, onShare }: {
+  item: TemplateRow;
+  onUse: TemplateAction;
+  onEdit: TemplateAction;
+  onDelete: TemplateAction;
+  onPublish: TemplateAction;
+  onUnpublish: TemplateAction;
+  onShare: TemplateAction;
+}) {
   const styles = useStyles();
-  return <Card><View style={styles.cardHeading}><Text style={styles.cardTitle}>{item.title}</Text><Pill tone={item.isPublic ? 'green' : item.builtIn ? 'coral' : 'neutral'}>{item.builtIn ? 'Starter' : item.isPublic ? 'Public' : 'Private'}</Pill></View><Text style={styles.questions}>{item.questions.map((question) => question.prompt).join(' · ')}</Text><Text style={styles.count}>{item.questions.length} {item.questions.length === 1 ? 'question' : 'questions'}</Text><View style={styles.actions}><Button label="Use" onPress={() => onUse(item)} variant="secondary" />{onEdit ? <Button label="Edit" onPress={() => onEdit(item)} variant="ghost" /> : null}{onPublish && !item.isPublic ? <Button label="Publish" onPress={() => onPublish(item)} variant="ghost" /> : null}{onUnpublish && item.isPublic ? <Button label="Unpublish" onPress={() => onUnpublish(item)} variant="ghost" /> : null}{onShare && item.isPublic ? <Button label="Share" onPress={() => onShare(item)} variant="ghost" /> : null}{onDelete ? <Button label="Delete" onPress={() => onDelete(item)} variant="ghost" /> : null}</View></Card>;
+  const { builtIn, isPublic, questions } = item;
+  return (
+    <Card>
+      <View style={styles.cardHeading}>
+        <Text style={styles.cardTitle}>{item.title}</Text>
+        <Pill tone={isPublic ? 'green' : builtIn ? 'coral' : 'neutral'}>
+          {builtIn ? 'Starter' : isPublic ? 'Public' : 'Private'}
+        </Pill>
+      </View>
+      <Text style={styles.questions}>{questions.map((question) => question.prompt).join(' · ')}</Text>
+      <Text style={styles.count}>{questions.length} {questions.length === 1 ? 'question' : 'questions'}</Text>
+      <View style={styles.actions}>
+        <Button label="Use" onPress={() => onUse(item)} variant="secondary" />
+        {!builtIn && (
+          <>
+            <Button label="Edit" onPress={() => onEdit(item)} variant="ghost" />
+            {isPublic ? (
+              <>
+                <Button label="Unpublish" onPress={() => onUnpublish(item)} variant="ghost" />
+                <Button label="Share" onPress={() => onShare(item)} variant="ghost" />
+              </>
+            ) : <Button label="Publish" onPress={() => onPublish(item)} variant="ghost" />}
+            <Button label="Delete" onPress={() => onDelete(item)} variant="ghost" />
+          </>
+        )}
+      </View>
+    </Card>
+  );
 }
 
 const useStyles = themedStyles((colors) => ({
-  content: { paddingBottom: 100 },
-  close: { ...typography.caption, color: colors.coral },
+  content: { paddingBottom: spacing.lg },
   copy: { ...typography.body, color: colors.muted, marginBottom: spacing.lg },
   notice: { ...typography.caption, color: colors.green, backgroundColor: colors.greenSoft, padding: spacing.sm, borderRadius: 10, marginBottom: spacing.sm },
   error: { ...typography.caption, color: colors.danger, backgroundColor: colors.dangerSoft, padding: spacing.sm, borderRadius: 10, marginBottom: spacing.sm },

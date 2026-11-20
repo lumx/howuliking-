@@ -1,11 +1,13 @@
 import { useCallback, useState } from 'react';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native';
-import { Button, Header, Screen, TextField } from '@/components/ui';
-import { isAuthRateLimit, type AuthMode, useSession } from '@/state';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Text } from 'react-native';
+import { Button, ErrorText, Header, ScrollScreen, VerificationCodeField } from '@/components/ui';
+import { CodeVerificationError, isAuthRateLimit, type AuthMode, useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
+import { testIds } from '@/test-ids';
 
 export default function Verify() {
+  const router = useRouter();
   const styles = useStyles();
   const { email = '', redirect, mode: rawMode = 'sign-in' } = useLocalSearchParams<{ email?: string; redirect?: string; mode?: string }>();
   const mode: AuthMode = rawMode === 'sign-up' ? 'sign-up' : 'sign-in';
@@ -14,6 +16,7 @@ export default function Verify() {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [sentAgain, setSentAgain] = useState(false);
+  const [codeVerified, setCodeVerified] = useState(false);
   const [pending, setPending] = useState<'verify' | 'resend'>();
 
   async function verify() {
@@ -24,7 +27,10 @@ export default function Verify() {
       await verifyCode(email, code, mode);
       router.replace({ pathname: '/(auth)/profile-setup', params: { redirect } });
     } catch (cause) {
-      setError('That code is invalid or expired. Request a new code.');
+      setCodeVerified(cause instanceof CodeVerificationError && cause.codeVerified);
+      setError(cause instanceof CodeVerificationError ? cause.message
+        : isAuthRateLimit(cause) ? 'Wait a moment before trying again.'
+        : 'Could not verify your code. Check your connection and try again.');
     } finally {
       setPending(undefined);
     }
@@ -34,6 +40,7 @@ export default function Verify() {
     setPending('resend');
     setError('');
     setSentAgain(false);
+    setCodeVerified(false);
     try {
       await requestCode(email, mode);
       setSentAgain(true);
@@ -47,25 +54,19 @@ export default function Verify() {
   }
 
   return (
-    <Screen>
-      <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView keyboardShouldPersistTaps="handled">
-          <Header title="Check your email" subtitle={`Enter the six-digit code sent to ${email}.`} />
-          <TextField label="Verification code" value={code} onChangeText={(value) => setCode(value.replace(/\D/g, ''))}
-            keyboardType="number-pad" autoComplete="one-time-code" maxLength={6} autoFocus />
-          {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-          {sentAgain ? <Text accessibilityLiveRegion="polite" style={styles.confirmation}>A new code is on its way.</Text> : null}
-          <Button label={pending === 'verify' ? 'Verifying…' : 'Verify email'} onPress={verify} disabled={Boolean(pending) || code.length !== 6} />
-          <Button label={pending === 'resend' ? 'Sending…' : 'Resend code'} variant="ghost" onPress={resend} disabled={Boolean(pending)} />
-          <Button label="Use a different email" variant="ghost" onPress={() => router.dismissTo({ pathname: '/(auth)/sign-in', params: { redirect } })} />
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </Screen>
+    <ScrollScreen keyboard>
+      <Header title="Check your email" subtitle={`Enter the six-digit code sent to ${email}.`} />
+      <VerificationCodeField testID={testIds.auth.code} value={code} onChangeText={setCode} autoFocus editable={!pending && !codeVerified} />
+      <ErrorText>{error}</ErrorText>
+      {sentAgain ? <Text accessibilityLiveRegion="polite" style={styles.confirmation}>A new code is on its way.</Text> : null}
+      <Button testID={testIds.auth.verify} label={pending === 'verify' ? 'Verifying…' : codeVerified ? 'Continue sign-in' : 'Verify email'}
+        onPress={verify} disabled={Boolean(pending) || code.length !== 6} />
+      <Button label={pending === 'resend' ? 'Sending…' : 'Resend code'} variant="ghost" onPress={resend} disabled={Boolean(pending)} />
+      <Button label="Use a different email" variant="ghost" onPress={() => router.dismissTo({ pathname: '/(auth)/sign-in', params: { redirect } })} />
+    </ScrollScreen>
   );
 }
 
 const useStyles = themedStyles((colors) => ({
-  keyboard: { flex: 1 },
   confirmation: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
-  error: { ...typography.caption, color: colors.danger, marginBottom: spacing.sm },
 }));

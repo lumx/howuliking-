@@ -10,7 +10,10 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.howuliking.app"
+      "bundleIdentifier": "com.howuliking.app",
+      "infoPlist": {
+        "RCTAsyncStorageExcludeFromBackup": true
+      }
     },
     "android": {
       "package": "com.howuliking.app",

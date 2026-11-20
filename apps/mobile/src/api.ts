@@ -38,11 +38,9 @@ export type Person = {
 };
 export type Group = { id: string; name: string; members: Person[]; memberIds: string[] };
 export type Template = { id: string; title: string; questions: Question[]; isPublic?: boolean; shareId?: string | null };
-export type CreateRoundInput = {
+type CreateRoundInput = {
   title: string;
-  imageUri?: string;
-  assetId?: string;
-  photoUploadKey?: string;
+  assetId: string;
   questions: Question[];
   friendIds: string[];
   groupIds: string[];
@@ -55,6 +53,13 @@ export function createApiConfiguration(options: { anonymous?: boolean; sessionId
   return new Configuration({
     basePath: baseUrl,
     fetchApi: (url, init) => fetchApi(String(url), init ?? {}, credentials),
+  });
+}
+
+function signOutConfiguration(logoutToken: string) {
+  return new Configuration({
+    basePath: baseUrl,
+    fetchApi: (url, init) => fetchApi(String(url), init ?? {}, { logoutToken }),
   });
 }
 
@@ -97,24 +102,22 @@ export const api = {
   deleteAccount: (sessionId: string, freshToken: string) => new AccountsApi(
     createApiConfiguration({ sessionId, freshToken }),
   ).deleteAccount(),
+  revokeSession: (logoutToken: string, signal: AbortSignal) =>
+    new AccountsApi(signOutConfiguration(logoutToken)).revokeCurrentSession({ signal }),
 
   sendRoundInvites: (id: string, friendIds: string[], groupIds: string[], sessionId: string, key = newIdempotencyKey()) => clients(sessionId).rounds.sendRoundInvites({
     id, idempotencyKey: key, recipientSelection: { friendIds, groupIds },
   }),
-  createRound: async (body: CreateRoundInput, sessionId: string, onAssetUploaded?: (assetId: string) => Promise<void>) => {
-    if (!body.assetId && !body.imageUri) throw new Error('Choose a photo before sending the round.');
-    const asset = body.assetId ? { id: body.assetId } : await uploadPhoto(body.imageUri!, sessionId, 1600, body.photoUploadKey);
-    if (!body.assetId) await onAssetUploaded?.(asset.id);
-    return clients(sessionId).rounds.publishRound({
+  createRound: (body: CreateRoundInput, sessionId: string) =>
+    clients(sessionId).rounds.publishRound({
       idempotencyKey: body.idempotencyKey,
       publishRoundRequest: {
         title: body.title,
-        assetId: asset.id,
+        assetId: body.assetId,
         questions: body.questions.map((item) => item.prompt),
         recipients: { friendIds: body.friendIds, groupIds: body.groupIds },
       },
-    });
-  },
+    }),
 
   friends: async (sessionId: string) => (await clients(sessionId).people.listFriends()).map(person),
   lookupPerson: async (username: string, sessionId: string) => person(await clients(sessionId).people.lookupPerson({ username: username.replace(/^@/, '') })),
@@ -127,19 +130,14 @@ export const api = {
   getFriendLink: (tokenValue: string, sessionId: string) => clients(sessionId).people.getFriendLink({ token: tokenValue }),
   acceptFriendLink: (tokenValue: string, sessionId: string) => clients(sessionId).people.acceptFriendLink({ token: tokenValue }),
 
-  groups: async (sessionId: string, people: Promise<Person[]>) => {
-    const [items, friends] = await Promise.all([clients(sessionId).groups.listGroups(), people]);
-    return items.map((item) => ({ ...item, memberIds: item.memberIds, members: item.memberIds.map((id) => friends.find((friend) => friend.id === id)).filter((item): item is Person => Boolean(item)) }));
-  },
-  createGroup: async (name: string, memberIds: string[], sessionId: string) => {
-    const [item, friends] = await Promise.all([clients(sessionId).groups.createGroup({ groupInput: { name, memberIds } }), api.friends(sessionId)]);
-    return { ...item, members: item.memberIds.map((id) => friends.find((friend) => friend.id === id)).filter((value): value is Person => Boolean(value)) };
-  },
-  saveGroup: async (id: string, name: string, memberIds: string[], sessionId: string) => {
-    const [item, friends] = await Promise.all([clients(sessionId).groups.saveGroup({ id, groupInput: { name, memberIds } }), api.friends(sessionId)]);
-    return { ...item, members: item.memberIds.map((memberId) => friends.find((friend) => friend.id === memberId)).filter((value): value is Person => Boolean(value)) };
-  },
+  groups: (sessionId: string) => clients(sessionId).groups.listGroups(),
+  createGroup: (name: string, memberIds: string[], sessionId: string, idempotencyKey: string) =>
+    clients(sessionId).groups.createGroup({ groupInput: { name, memberIds }, idempotencyKey }),
+  saveGroup: (id: string, name: string, memberIds: string[], sessionId: string) =>
+    clients(sessionId).groups.saveGroup({ id, groupInput: { name, memberIds } }),
   deleteGroup: (id: string, sessionId: string) => clients(sessionId).groups.deleteGroup({ id }),
+  publishedRound: (idempotencyKey: string, sessionId: string) =>
+    clients(sessionId).rounds.getPublishedRound({ idempotencyKey }),
 
   templates: async (sessionId: string) => (await clients(sessionId).templates.listTemplates()).map((item) => ({ id: item.id, title: item.name, shareId: item.shareId, isPublic: Boolean(item.shareId), questions: item.questions.map((prompt, position) => ({ id: `${item.id}-${position}`, prompt, position })) })),
   createTemplate: async (title: string, questions: Question[], sessionId: string) => {
@@ -155,10 +153,8 @@ export const api = {
 
   notificationPreferences: (sessionId: string) => clients(sessionId).activity.getNotificationPreferences(),
   saveNotificationPreferences: (value: { friendActivity: boolean; roundInvites: boolean; roundUpdates: boolean }, sessionId: string) => clients(sessionId).activity.saveNotificationPreferences({ notificationPreferences: value }),
-  unregisterDevice: (id: string, logoutToken: string, signal: AbortSignal) => new ActivityApi(new Configuration({
-    basePath: baseUrl,
-    fetchApi: (url, init) => fetchApi(String(url), init ?? {}, { logoutToken }),
-  })).unregisterDevice({ id }, { signal }),
+  unregisterDevice: (id: string, logoutToken: string, signal: AbortSignal) =>
+    new ActivityApi(signOutConfiguration(logoutToken)).unregisterDevice({ id }, { signal }),
   registerDevice: (id: string, fcmToken: string, sessionId: string, signal?: AbortSignal) => clients(sessionId).activity.registerDevice({ id, deviceInput: { fcmToken } }, { signal }),
   report: (targetType: 'ROUND' | 'TEMPLATE' | 'ACCOUNT', targetId: string, reason: string, sessionId: string) => clients(sessionId).moderation.submitReport({ reportInput: { targetType, targetId, reason } }),
 };

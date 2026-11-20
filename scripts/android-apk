@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../apps/mobile"
+
+gradle_options=(app:assembleRelease)
+prebuild=false
+for option in "$@"; do
+    case "$option" in
+        --offline) gradle_options+=(--offline) ;;
+        --prebuild) prebuild=true ;;
+        *) echo "Usage: ./scripts/dev android:apk [--offline] [--prebuild]" >&2; exit 2 ;;
+    esac
+done
+
+# Keep the diagnostic APK tied to this checkout's local services.
+export APP_PROFILE=local EXPO_NO_DOTENV=1
+export EXPO_PUBLIC_API_URL=http://localhost:8080 EXPO_PUBLIC_AUTH_URL=http://127.0.0.1:4433
+export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+if [[ ! -d "$ANDROID_HOME" ]]; then
+    echo "Android SDK unavailable. Set ANDROID_HOME to your Android SDK directory." >&2
+    exit 1
+fi
+
+android_java_home="${MOBILE_ANDROID_JAVA_HOME:-$(/usr/libexec/java_home -F -v 17 2>/dev/null || true)}"
+if [[ -z "$android_java_home" || ! -x "$android_java_home/bin/java" ]]; then
+    echo "Android needs JDK 17. Install it or set MOBILE_ANDROID_JAVA_HOME." >&2
+    exit 1
+fi
+export JAVA_HOME="$android_java_home"
+
+case "${MOBILE_ANDROID_ABI:-$(uname -m)}" in
+    arm64|arm64-v8a) abi=arm64-v8a ;;
+    x86_64) abi=x86_64 ;;
+    *) echo "Set MOBILE_ANDROID_ABI to arm64-v8a or x86_64 for your emulator." >&2; exit 2 ;;
+esac
+
+if $prebuild || [[ ! -x android/gradlew ]]; then
+    pnpm exec expo prebuild --platform android --no-install
+fi
+
+expected_id="$(node -p 'require("./app.json").expo.android.package + ".local"')"
+generated_id="$(awk '$1 == "applicationId" { gsub(/[\047"]/, "", $2); print $2 }' android/app/build.gradle)"
+if [[ "$generated_id" != "$expected_id" ]]; then
+    echo "Generated Android project has the wrong app ID. Rerun android:apk with --prebuild." >&2
+    exit 1
+fi
+
+# Reuse the Gradle daemon and caches. Bundle only the emulator's ABI.
+(
+    cd android
+    ./gradlew "${gradle_options[@]}" "-PreactNativeArchitectures=$abi"
+)
+artifact_dir=../../.dev/mobile
+mkdir -p "$artifact_dir"
+artifact_temp="$(mktemp "$artifact_dir/android-local.XXXXXX")"
+trap 'rm -f -- "$artifact_temp"' EXIT
+cp android/app/build/outputs/apk/release/app-release.apk "$artifact_temp"
+mv -f "$artifact_temp" "$artifact_dir/android-local.apk"
+echo "APK: .dev/mobile/android-local.apk"
