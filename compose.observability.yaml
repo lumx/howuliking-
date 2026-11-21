@@ -2,9 +2,10 @@ services:
   prometheus:
     image: docker.io/prom/prometheus:v3.12.0
     profiles: [metrics]
-    mem_limit: 448m
+    mem_limit: 256m
     entrypoint: ["/bin/sh", "/etc/prometheus/entrypoint.sh"]
     environment:
+      GOMEMLIMIT: 176MiB
       APP_METRICS_TARGET: ${APP_METRICS_TARGET:-host.containers.internal:8080}
       APP_METRICS_TARGETS: ${APP_METRICS_TARGETS:-}
     ports: ["127.0.0.1:9091:9090"]
@@ -17,9 +18,10 @@ services:
   grafana:
     image: docker.io/grafana/grafana:13.0.1
     profiles: [metrics]
-    mem_limit: 320m
+    mem_limit: 512m
     ports: ["127.0.0.1:3000:3000"]
     environment:
+      GOMEMLIMIT: 352MiB
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"

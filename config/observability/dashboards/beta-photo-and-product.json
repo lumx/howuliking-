@@ -163,7 +163,7 @@
             "type": "postgres",
             "uid": "mobile-diagnostics"
           },
-          "rawSql": "SELECT $__timeGroupAlias(received_at, '15m'), outcome, percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95 from mobile_diagnostics_operator where operation = 'PHOTO_PUT' and $__timeFilter(received_at) AND duration_ms IS NOT NULL GROUP BY 1,2 ORDER BY 1",
+          "rawSql": "SELECT min(received_at) AS time, outcome, percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95 FROM mobile_diagnostics_operator WHERE operation = 'PHOTO_PUT' AND $__timeFilter(received_at) AND duration_ms IS NOT NULL GROUP BY date_bin(interval '15 minutes', received_at, timestamptz '2000-01-01 00:00:00+00'), outcome ORDER BY 1",
           "rawQuery": true,
           "format": "time_series",
           "editorMode": "code"
@@ -197,7 +197,7 @@
             "type": "postgres",
             "uid": "mobile-diagnostics"
           },
-          "rawSql": "SELECT $__timeGroupAlias(received_at, '15m'), COALESCE(status::text, outcome) AS result, count(*) AS attempts from mobile_diagnostics_operator where operation = 'PHOTO_PUT' and $__timeFilter(received_at) GROUP BY 1,2 ORDER BY 1",
+          "rawSql": "SELECT min(received_at) AS time, COALESCE(status::text, outcome) AS result, count(*) AS attempts FROM mobile_diagnostics_operator WHERE operation = 'PHOTO_PUT' AND $__timeFilter(received_at) GROUP BY date_bin(interval '15 minutes', received_at, timestamptz '2000-01-01 00:00:00+00'), result ORDER BY 1",
           "rawQuery": true,
           "format": "time_series",
           "editorMode": "code"
