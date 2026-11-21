@@ -4,22 +4,24 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, TextField } from '@/components/ui';
 import { spacing, themedStyles, typography } from '@/theme';
 
-export function Dialog({ title, onClose, closeLabel = 'Cancel', children }: PropsWithChildren<{
+export function Dialog({ title, onClose, onDismiss, visible = true, closeLabel = 'Cancel', children }: PropsWithChildren<{
   title: string;
   onClose: () => void;
+  onDismiss?: () => void;
+  visible?: boolean;
   closeLabel?: string;
 }>) {
   const styles = useStyles();
   const heading = useRef<ComponentRef<typeof Text>>(null);
   return (
-    <Modal transparent onRequestClose={onClose} onShow={() => {
+    <Modal transparent visible={visible} onRequestClose={onClose} onDismiss={onDismiss} onShow={() => {
       if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
     }}>
       <SafeAreaView style={styles.overlay}>
         <KeyboardAvoidingView style={styles.layout} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.panel} accessibilityViewIsModal>
-            <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>{title}</Text>
             <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroll} bounces={false}>
+              <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>{title}</Text>
               {children}
             </ScrollView>
             <Button label={closeLabel} variant="ghost" onPress={onClose} />
@@ -54,6 +56,6 @@ const useStyles = themedStyles((colors) => ({
   overlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.55)' },
   layout: { flex: 1, justifyContent: 'center', padding: spacing.md },
   panel: { backgroundColor: colors.canvas, borderRadius: 12, padding: spacing.md, maxHeight: '95%' },
-  title: { ...typography.title, color: colors.ink, marginBottom: spacing.md },
+  title: { ...typography.heading, color: colors.ink, marginBottom: spacing.md },
   scroll: { flexGrow: 0 },
 }));

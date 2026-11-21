@@ -136,6 +136,12 @@ At the largest iOS text size in dark appearance, Home can scroll past its headin
 
 Run this matrix in light and dark appearance, with reduced motion and the largest supported text size. Apple’s accessibility guidance calls for common-task coverage before publishing labels, and the app should only claim features that pass the entire path. [Apple accessibility overview](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/overview-of-accessibility-nutrition-labels/)
 
+### Local beta verification
+
+- On iOS 26.5, all three question fields wrapped and kept long edits after reopening the draft at the largest Dynamic Type size. VoiceOver reached the options heading, prompt and actions separately. Focus returned to the original options button after Cancel and followed the question to its new position after Move.
+- Both local Release apps recovered from a forced upload and ballot failure. One retry completed each operation, and ballots kept a selected zero distinct from an unanswered question. On Android at 320 dp and 200% font scale, TalkBack stayed on the recovery controls. Its captions showed the upload error, ballot error and ballot confirmation.
+- The targeted iOS dialog audit passed. The editor audit still reports partial Dynamic Type support on the three multiline fields. An earlier simulator audit reported a text warning without an element reference. Verify the spoken upload error, ballot error and ballot confirmation on an iPhone, including whether each message is spoken once, before signing off on VoiceOver support.
+
 ### Beta UI exit criteria
 
 - A first-time signed-in user can reach **New round**, choose a photo, add or reuse questions, confirm a private audience and send without opening a hidden filter path.

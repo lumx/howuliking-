@@ -402,7 +402,7 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
         && ![401, 408, 429].includes(status))) {
         clearBallotAttempt();
       }
-      if (ballotAttempt.current && (status === undefined || status === 408)) {
+      if (ballotAttempt.current && (status === undefined || status === 408 || status >= 500)) {
         return 'Couldn’t confirm your ratings were saved. Check submission to keep going.';
       }
     });

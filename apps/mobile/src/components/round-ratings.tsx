@@ -61,10 +61,10 @@ export function RoundBallot({ questions, scores, reviewing, busy, submissionPend
       </View>
       {reviewing ? (
         <>
-          <Notice message={error} />
           <Text style={styles.note}>The host can see your name and scores.</Text>
           <Button label={busy ? 'Submitting…' : submissionPending ? 'Check submission' : 'Submit ratings'} testID={testIds.ballot.submit}
-            onPress={onSubmit} disabled={busy || !canSubmit} />
+            onPress={onSubmit} disabled={!canSubmit} busy={busy} />
+          <Notice message={error} />
           <Button label="Edit ratings" testID={testIds.ballot.edit} variant="ghost"
             onPress={() => onReview(false)} disabled={busy || submissionPending} />
         </>

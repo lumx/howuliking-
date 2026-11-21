@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from 'expo-router';
 import {
-  AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
+  AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
   type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -59,12 +59,13 @@ export function Header({ title, subtitle, right }: { title: string; subtitle?: s
   </View>;
 }
 
-export function Button({ label, onPress, variant = 'primary', disabled = false, icon, testID, accessibilityLabel = label }: {
+export function Button({ label, onPress, variant = 'primary', disabled = false, busy = false, icon, testID, accessibilityLabel = label }: {
   label: string;
   accessibilityLabel?: string;
   onPress: () => void;
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   disabled?: boolean;
+  busy?: boolean;
   icon?: ComponentProps<typeof Ionicons>['name'];
   testID?: string;
 }) {
@@ -77,12 +78,13 @@ export function Button({ label, onPress, variant = 'primary', disabled = false, 
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [styles.button, variants[variant], pressed && styles.pressed, disabled && styles.disabled]}
+      accessibilityState={{ disabled: disabled && !busy, busy }}
+      disabled={disabled && !busy}
+      onPress={busy ? undefined : onPress}
+      style={({ pressed }) => [styles.button, variants[variant], pressed && styles.pressed, (disabled || busy) && styles.disabled]}
     >
-      {icon ? <Ionicons accessible={false} name={icon} size={20} color={textColor[variant]} /> : null}
+      {busy ? <ActivityIndicator accessible={false} importantForAccessibility="no" color={textColor[variant]} size="small" />
+        : icon ? <Ionicons accessible={false} name={icon} size={20} color={textColor[variant]} /> : null}
       <Text style={[typography.button, { color: textColor[variant], flexShrink: 1 }]}>{label}</Text>
     </Pressable>
   );

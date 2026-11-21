@@ -21,7 +21,6 @@ export const testIds = {
     continue: 'draft-continue',
     editMoment: 'draft-edit-moment',
     send: 'draft-send',
-    progress: 'draft-delivery-progress',
   },
   ballot: {
     score: (question: number, value: number) => `round-ballot-question-${question}-score-${value}`,

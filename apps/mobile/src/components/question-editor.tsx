@@ -1,5 +1,5 @@
-import { type ReactElement, useState } from 'react';
-import { Pressable, type StyleProp, Text, View, type ViewStyle } from 'react-native';
+import { type ComponentRef, type ReactElement, useRef, useState } from 'react';
+import { AccessibilityInfo, type FlatList, Pressable, type StyleProp, Text, View, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
 import { Button, Input, KeyboardLayout } from '@/components/ui';
@@ -20,6 +20,7 @@ const maxLength = 120;
 export function QuestionEditor({ value, onChange, header, footer, contentStyle }: Props) {
   const styles = useStyles();
   const [newQuestion, setNewQuestion] = useState('');
+  const list = useRef<FlatList<Question>>(null);
 
   function reorder(from: number, to: number) {
     if (from !== to && to >= 0 && to < value.length) {
@@ -37,10 +38,14 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle }
   return (
     <KeyboardLayout>
       <ReorderableList
+        ref={list}
         data={value}
         keyExtractor={(question) => question.id}
         contentContainerStyle={contentStyle}
         keyboardShouldPersistTaps="handled"
+        onScrollToIndexFailed={({ index, averageItemLength }) => {
+          list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+        }}
         ListHeaderComponent={header}
         ListFooterComponent={<>
           {value.length < maxQuestions ? (
@@ -67,6 +72,7 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle }
             index={index}
             count={value.length}
             move={(step) => reorder(index, index + step)}
+            reveal={() => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false })}
             update={(prompt) => onChange(value.map((question) => question.id === item.id ? { ...question, prompt } : question))}
             remove={() => onChange(value.filter((question) => question.id !== item.id)
               .map((question, position) => ({ ...question, position })))}
@@ -77,11 +83,12 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle }
   );
 }
 
-function QuestionRow({ question, index, count, move, update, remove }: {
+function QuestionRow({ question, index, count, move, reveal, update, remove }: {
   question: Question;
   index: number;
   count: number;
   move: (step: number) => void;
+  reveal: () => void;
   update: (prompt: string) => void;
   remove: () => void;
 }) {
@@ -89,10 +96,17 @@ function QuestionRow({ question, index, count, move, update, remove }: {
   const colors = useColors();
   const drag = useReorderableDrag();
 
+  const optionsButton = useRef<ComponentRef<typeof Pressable>>(null);
+  const moved = useRef(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  function perform(action: () => void) {
+  function moveQuestion(step: number) {
+    moved.current = true;
     setOptionsOpen(false);
-    action();
+    move(step);
+  }
+
+  function focusOptions() {
+    if (optionsButton.current) AccessibilityInfo.sendAccessibilityEvent(optionsButton.current, 'focus');
   }
 
   return (
@@ -108,20 +122,35 @@ function QuestionRow({ question, index, count, move, update, remove }: {
         maxLength={maxLength}
       />
       {count > 1 && <Pressable
+        ref={optionsButton}
         accessibilityLabel={`Options for question ${index + 1}, ${question.prompt}`}
         accessibilityRole="button"
         accessibilityHint="Move or remove this question."
-        onPress={() => setOptionsOpen(true)}
+        onPress={() => {
+          moved.current = false;
+          setOptionsOpen(true);
+        }}
         onLongPress={drag}
         style={styles.handle}
       >
         <Ionicons accessible={false} name="ellipsis-horizontal" size={22} color={colors.ink} />
       </Pressable>}
-      {optionsOpen && <Dialog title={`Question ${index + 1}`} onClose={() => setOptionsOpen(false)}>
+      {count > 1 && <Dialog title={`Question ${index + 1}`} visible={optionsOpen} onClose={() => setOptionsOpen(false)}
+        onDismiss={() => {
+          if (moved.current) {
+            reveal();
+            requestAnimationFrame(focusOptions);
+          } else {
+            focusOptions();
+          }
+        }}>
         <Text style={styles.prompt}>{question.prompt}</Text>
-        {index > 0 ? <Button label="Move question up" icon="arrow-up-outline" variant="secondary" onPress={() => perform(() => move(-1))} /> : null}
-        {index + 1 < count ? <Button label="Move question down" icon="arrow-down-outline" variant="secondary" onPress={() => perform(() => move(1))} /> : null}
-        <Button label="Remove question" variant="danger" onPress={() => perform(remove)} />
+        {index > 0 ? <Button label="Move question up" icon="arrow-up-outline" variant="secondary" onPress={() => moveQuestion(-1)} /> : null}
+        {index + 1 < count ? <Button label="Move question down" icon="arrow-down-outline" variant="secondary" onPress={() => moveQuestion(1)} /> : null}
+        <Button label="Remove question" variant="danger" onPress={() => {
+          setOptionsOpen(false);
+          remove();
+        }} />
       </Dialog>}
     </View>
   );

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Redirect, useIsFocused, useRouter, useLocalSearchParams } from 'expo-router';
 import { Text } from 'react-native';
 import { Button, Notice, ScrollScreen, TextField } from '@/components/ui';
 import { isAuthRateLimit, type AuthMode, useSession } from '@/state';
@@ -10,7 +10,8 @@ export default function SignIn() {
   const router = useRouter();
   const styles = useStyles();
   const { redirect } = useLocalSearchParams<{ redirect?: string }>();
-  const { codeRequestCoolingDown, requestCode } = useSession();
+  const { codeRequestCoolingDown, requestCode, user } = useSession();
+  const focused = useIsFocused();
   const [email, setEmail] = useState('');
   const [mode, setMode] = useState<AuthMode>('sign-in');
   const [error, setError] = useState('');
@@ -36,6 +37,8 @@ export default function SignIn() {
       setSending(false);
     }
   }
+
+  if (focused && user?.username) return <Redirect href="/(tabs)" />;
 
   return (
     <ScrollScreen keyboard contentStyle={styles.content}>
