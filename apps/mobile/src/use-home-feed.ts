@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import {
@@ -11,6 +11,7 @@ import { ApiSessionError } from '@/api-transport';
 import { defaultRoundFilters, type HomeView, type RoundFilters } from '@/components/feed-filters';
 import { FeedPageError, feedItems, updateFeedPages, type FeedPage } from '@/feed-pages';
 import { useSession } from '@/state';
+import { useRoundUpload } from '@/round-upload';
 
 const monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
 const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -35,6 +36,7 @@ const activityViews: Record<ActivityView, ListActivityFeedViewEnum> = {
 
 export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) {
   const { sessionId, demoMode } = useSession();
+  const { roundId } = useRoundUpload();
   const [pendingKey, setPendingKey] = useState<string>();
   const [windows, setWindows] = useState<FeedWindows>({});
   const lastWindows = useRef<FeedWindows>({});
@@ -132,6 +134,10 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
       listener.remove();
     };
   }, [demoMode, load]));
+
+  useEffect(() => {
+    if (showingRounds && roundId) void load('refresh', focus.current?.signal);
+  }, [load, roundId, showingRounds]);
 
   const changeVisibility = async (round: RoundCard) => {
     const signal = focus.current?.signal;

@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["CrashPrivacyModule"], "appDelegateSubscribers": ["CrashPrivacyStartup"] },
+  "android": { "modules": ["app.howuliking.crashprivacy.CrashPrivacyModule"] }
+}

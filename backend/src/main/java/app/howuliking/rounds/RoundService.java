@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
@@ -58,6 +59,23 @@ public class RoundService {
 
     @Transactional
     public Round publish(UUID owner, String key, PublishRoundRequest request) {
+        return publish(owner, key, request, null);
+    }
+
+    @Transactional
+    public Round publishQueued(UUID owner, String key, PublishRoundRequest request, Set<UUID> selectedAtSend) {
+        return publish(owner, key, request, selectedAtSend);
+    }
+
+    public List<UUID> queuedAudience(UUID owner, String title, List<String> questions, RecipientSelection selection) {
+        requireProfile(owner);
+        validatePublishText(title, questions);
+        var recipients = eligible(owner, selection);
+        if (recipients.isEmpty()) throw recipientsRequired();
+        return recipients;
+    }
+
+    private Round publish(UUID owner, String key, PublishRoundRequest request, Set<UUID> selectedAtSend) {
         requireProfile(owner);
         requireKey(key);
         String title = request.getTitle().strip();
@@ -70,15 +88,13 @@ public class RoundService {
         if (existing.isPresent()) {
             return replayRound(owner, existing.get(), fingerprint);
         }
-        if (title.isEmpty() || questions.stream().anyMatch(String::isEmpty)) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_PROMPT", "Add a title and a prompt for each question.");
-        }
-        List<UUID> candidates = locks.lockActiveAccounts(eligible(owner, selection));
+        validatePublishText(title, questions);
+        List<UUID> candidates = locks.lockActiveAccounts(eligible(owner, selection).stream()
+                .filter(id -> selectedAtSend == null || selectedAtSend.contains(id)).toList());
         if (candidates.isEmpty()) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "RECIPIENT_REQUIRED", "Choose at least one accepted friend.");
+            throw recipientsRequired();
         }
         media.requireOwnedPhoto(owner, request.getAssetId());
-        screening.checkText(title, String.join(" ", questions));
         // Hold every relationship lock before creating the round. A concurrent
         // block then waits for this transaction and removes the invitation after
         // commit; a block that won the lock is observed by the fresh recheck.
@@ -87,7 +103,7 @@ public class RoundService {
                 .filter(candidates::contains)
                 .toList();
         if (recipients.isEmpty()) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "RECIPIENT_REQUIRED", "Choose at least one accepted friend.");
+            throw recipientsRequired();
         }
         var created = jdbc.sql("""
                 insert into rounds (owner_id, title, asset_id, closes_at, publish_key, publish_fingerprint)
@@ -106,6 +122,17 @@ public class RoundService {
         invite(id, recipients);
         summaries.refresh(id);
         return get(owner, id);
+    }
+
+    private void validatePublishText(String title, List<String> questions) {
+        if (title.isEmpty() || questions.stream().anyMatch(String::isEmpty)) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_PROMPT", "Add a title and a prompt for each question.");
+        }
+        screening.checkText(title, String.join(" ", questions));
+    }
+
+    private static ApiFailure recipientsRequired() {
+        return new ApiFailure(HttpStatus.BAD_REQUEST, "RECIPIENT_REQUIRED", "Choose at least one accepted friend.");
     }
 
     @Transactional

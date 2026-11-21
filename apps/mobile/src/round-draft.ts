@@ -1,11 +1,23 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
 import type { Question } from '@/api';
+import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
+
+export const roundUploadStorageKey = (accountId: string) => `hul-pending-round-upload-${accountId}`;
+
+export async function clearPendingRoundUpload(accountId: string) {
+  const key = roundUploadStorageKey(accountId);
+  const saved = await AsyncStorage.getItem(key);
+  await AsyncStorage.removeItem(key);
+  if (!saved) return;
+  const pending = JSON.parse(saved);
+  if (typeof pending?.id === 'string') await stopPhotoTransfer(pending.id).catch(() => {});
+  if (typeof pending?.key === 'string') discardUploadFiles(pending.key);
+}
 
 export type RoundDraft = {
   title: string;
   photoName?: string;
-  photoUploadKey?: string;
   photoRejected?: boolean;
   textRejected?: boolean;
   assetId?: string;

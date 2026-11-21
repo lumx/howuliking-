@@ -8,6 +8,9 @@ import { termsVersion } from '@/api';
 import { TermsConsent } from '@/components/terms-consent';
 import { pushEnabled, refreshPushDevice, registerDeviceToken } from '@/push';
 import { DataProvider, SessionProvider, useSession } from '@/state';
+import { restoreCrashReporting } from '@/crash-reporting';
+import { DiagnosticsProvider } from '@/diagnostics-settings';
+import { RoundUploadProvider } from '@/round-upload';
 import { useColors } from '@/theme';
 
 function PushNavigation() {
@@ -62,14 +65,17 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
     && dismissedTermsFor !== accountBoundary;
   return (
     <DataProvider key={accountBoundary}>
-      <StatusBar style={dark ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
-      {showTerms ? <TermsConsent onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
+      <RoundUploadProvider>
+        <StatusBar style={dark ? 'light' : 'dark'} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
+        {showTerms ? <TermsConsent onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
+      </RoundUploadProvider>
     </DataProvider>
   );
 }
 
 export default function RootLayout() {
+  useEffect(() => { void restoreCrashReporting().catch(() => {}); }, []);
   const dark = useColorScheme() === 'dark';
   const colors = useColors();
   const base = dark ? DarkTheme : DefaultTheme;
@@ -89,7 +95,9 @@ export default function RootLayout() {
     <GestureHandlerRootView style={styles.root}>
       <ThemeProvider value={theme}>
         <SessionProvider>
-          <AppNavigation dark={dark} backgroundColor={colors.canvas} />
+          <DiagnosticsProvider>
+            <AppNavigation dark={dark} backgroundColor={colors.canvas} />
+          </DiagnosticsProvider>
           <PushNavigation />
         </SessionProvider>
       </ThemeProvider>

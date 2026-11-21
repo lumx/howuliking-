@@ -1,12 +1,18 @@
 package app.howuliking;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpHeaders;
+
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -32,6 +38,20 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
+    @Bean
+    @Order(0)
+    SecurityFilterChain scrapeSecurity(HttpSecurity http, @Value("${rating.scrape-token}") String token) throws Exception {
+        var expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
+        return http.securityMatcher("/actuator/prometheus")
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(requests -> requests.anyRequest().access((authentication, context) -> {
+                    String supplied = context.getRequest().getHeader(HttpHeaders.AUTHORIZATION);
+                    return new AuthorizationDecision(!token.isBlank() && supplied != null
+                            && MessageDigest.isEqual(expected, supplied.getBytes(StandardCharsets.UTF_8)));
+                })).build();
+    }
+
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http, JdbcClient jdbc, ObjectMapper json) throws Exception {
         var bearerEntryPoint = new BearerTokenAuthenticationEntryPoint();

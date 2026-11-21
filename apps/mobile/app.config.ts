@@ -43,6 +43,14 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
   const { suffix, scheme, label } = variants[profile];
   const firebaseIos = profile === 'local' ? undefined : process.env.GOOGLE_SERVICES_IOS;
   const firebaseAndroid = profile === 'local' ? undefined : process.env.GOOGLE_SERVICES_ANDROID;
+  const crashDsn = process.env.CRASH_REPORTS_ENABLED === 'true' ? process.env.EXPO_PUBLIC_CRASH_DSN : undefined;
+  const crashUrl = crashDsn ? URL.parse(crashDsn) : undefined;
+  if (process.env.CRASH_REPORTS_ENABLED === 'true' && (!crashUrl?.hostname || !crashUrl.username
+      || crashUrl.password || crashUrl.search || crashUrl.hash
+      || (crashUrl.protocol !== 'https:' && !(local && crashUrl.protocol === 'http:')))) {
+    throw new Error('Configure a valid crash-ingestion DSN before enabling crash reporting.');
+  }
+  const crashSmoke = profile !== 'prod' && Boolean(crashDsn) && process.env.CRASH_REPORTS_SMOKE === 'true';
   const simulatorAppId = `SIMULATOR.${ios.bundleIdentifier}${variants.local.suffix}`;
   const iosEntitlements = local
     ? {
@@ -81,6 +89,18 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
         ios: { useFrameworks: firebaseIos ? 'dynamic' : undefined },
         android: { usesCleartextTraffic: local },
       }],
+      ['./plugins/crash-privacy.cjs', { dsn: crashDsn, environment: profile }],
+      ['@sentry/react-native/expo', {
+        url: process.env.SENTRY_URL ?? crashUrl?.origin,
+        organization: process.env.SENTRY_ORG,
+        project: process.env.SENTRY_PROJECT,
+        disableAutoUpload: !crashDsn,
+        experimental_android: {
+          enableAndroidGradlePlugin: Boolean(crashDsn),
+          includeNativeSources: false,
+          includeSourceContext: false,
+        },
+      }],
       ...(firebaseIos || firebaseAndroid ? ['@react-native-firebase/app', '@react-native-firebase/messaging'] : []),
     ],
     extra: {
@@ -88,6 +108,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
       profile,
       apiBaseUrl: api.href.replace(/\/$/, ''),
       authBaseUrl: auth.href.replace(/\/$/, ''),
+      crashReporting: { dsn: crashDsn, smoke: crashSmoke },
       firebasePush: { ios: Boolean(firebaseIos), android: Boolean(firebaseAndroid) },
     },
   };

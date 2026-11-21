@@ -147,6 +147,13 @@ class LinkPages {
                 account from Settings or request deletion on this website. We use service providers for hosting,
                 email delivery, photo screening and push notifications. Moderation reports are retained for
                 90 days after submission. Operational backups have a 30-day retention period.
+                The app offers separate, optional settings for crash reports and diagnostics. Crash reports
+                include a stack trace, app build, operating system and a technical correlation ID when available.
+                Diagnostics include the type, timing and outcome of app operations and technical correlation IDs.
+                Both settings are off until you opt in. Turn them off in Settings and privacy at any time.
+                Unsent reports are cleared from the app. We retain submitted reports for 14 days. When
+                diagnostics sharing is turned off, the account's stored diagnostics are removed once the app
+                reconnects.
                 """, email.isBlank() ? null : "mailto:" + email, "Contact support");
     }
 

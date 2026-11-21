@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Alert, Linking, Text } from 'react-native';
 import { PeopleApi, type Person } from '@howuliking/api-client';
@@ -6,19 +6,26 @@ import { apiBaseUrl, createApiConfiguration, termsVersion } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { TermsConsent } from '@/components/terms-consent';
 import { Button, Card, ErrorState, Header, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
+import { crashReportingAvailable, crashReportSmokeTest, crashSmokeAvailable,
+  restoreCrashReporting, setCrashReporting } from '@/crash-reporting';
+import { useDiagnosticSettings } from '@/diagnostics-settings';
 import { ActionRow } from '@/components/action-row';
 import { AuthError, CodeVerificationError, useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
 
-type Page = 'settings' | 'blocked' | 'email' | 'delete';
+type Page = 'settings' | 'blocked' | 'email' | 'delete' | 'diagnostics';
 type EmailStep = 'address' | 'currentCode' | 'newCode';
 
 export default function Settings() {
   const router = useRouter();
   const styles = useStyles();
   const session = useSession();
-  const { delete: deleteOnOpen } = useLocalSearchParams<{ delete?: string }>();
-  const [page, setPage] = useState<Page>(deleteOnOpen === '1' ? 'delete' : 'settings');
+  const diagnostics = useDiagnosticSettings();
+  const [crashEnabled, setCrashEnabled] = useState<boolean>();
+  const { delete: deleteOnOpen, diagnostics: diagnosticsOnOpen } =
+    useLocalSearchParams<{ delete?: string; diagnostics?: string }>();
+  const [page, setPage] = useState<Page>(deleteOnOpen === '1' ? 'delete'
+    : diagnosticsOnOpen === '1' ? 'diagnostics' : 'settings');
   const [showTerms, setShowTerms] = useState(false);
   const [blocked, setBlocked] = useState<Person[]>([]);
   const [nextEmail, setNextEmail] = useState('');
@@ -30,6 +37,18 @@ export default function Settings() {
   const [notice, setNotice] = useState('');
   const [unblockError, setUnblockError] = useState<{ id: string; message: string }>();
   const people = useMemo(() => new PeopleApi(createApiConfiguration({ sessionId: session.sessionId })), [session.sessionId]);
+  const appDiagnosticsAvailable = !session.demoMode && Boolean(session.sessionId);
+
+  useEffect(() => {
+    if (page !== 'diagnostics' || !crashReportingAvailable) return;
+    let current = true;
+    void restoreCrashReporting().then((enabled) => {
+      if (current) setCrashEnabled(enabled);
+    }).catch(() => {
+      if (current) setError('Couldn’t load crash report settings. Reopen this screen to try again.');
+    });
+    return () => { current = false; };
+  }, [page]);
 
   async function perform(action: () => Promise<void>, onError: (message: string) => void = setError) {
     if (busy) return;
@@ -106,14 +125,20 @@ export default function Settings() {
     ]);
   }
 
-  const title = { settings: 'Settings and privacy', blocked: 'Blocked accounts', email: 'Change email', delete: 'Delete account' }[page];
+  const title = { settings: 'Settings and privacy', blocked: 'Blocked accounts', email: 'Change email', delete: 'Delete account', diagnostics: 'Diagnostic sharing' }[page];
   const codeInput = <VerificationCodeField value={code} onChangeText={(value) => { setCode(value); setError(undefined); }} editable={!busy} />;
 
   return (
     <ScrollScreen keyboard>
       <Header title={title} right={
         <Button label={page === 'settings' ? 'Done' : 'Back'} variant="ghost" disabled={busy}
-          onPress={() => page === 'settings' ? router.dismissTo('/(tabs)/profile') : open('settings')} />
+          onPress={() => {
+            if (page === 'settings') router.dismissTo('/(tabs)/profile');
+            else if (diagnosticsOnOpen === '1') {
+              if (router.canGoBack()) router.back();
+              else router.replace('/(auth)/sign-in');
+            } else open('settings');
+          }} />
       } />
       {page === 'settings' ? (
         <>
@@ -125,6 +150,8 @@ export default function Settings() {
           <ActionRow label="Blocked accounts" onPress={() => open('blocked')} />
           <ActionRow label="Help and support"
             onPress={() => { void perform(() => Linking.openURL(`${apiBaseUrl}/support`)); }} />
+          {appDiagnosticsAvailable || crashReportingAvailable
+            ? <ActionRow label="Diagnostic sharing" onPress={() => open('diagnostics')} /> : null}
           <ActionRow label="Privacy"
             onPress={() => { void perform(() => Linking.openURL(`${apiBaseUrl}/privacy`)); }} />
           <ActionRow label="Terms of Use" onPress={() => {
@@ -141,6 +168,36 @@ export default function Settings() {
             router.replace('/(auth)/sign-in');
           }); }} />
           <Button label="Delete account" variant="danger" onPress={() => open('delete')} />
+        </>
+      ) : null}
+      {page === 'diagnostics' ? (
+        <>
+          {appDiagnosticsAvailable ? <Card>
+            <Text style={styles.name}>App diagnostics</Text>
+            <Text style={styles.detail}>Share technical details about session, API, and photo transfer failures.
+              Reports include timing, status codes, and identifiers that help us find the failure. We keep reports for up to 14 days.</Text>
+            <Button label={diagnostics.enabled ? 'Turn off app diagnostics' : 'Share app diagnostics'}
+              disabled={busy || !diagnostics.ready} variant={diagnostics.enabled ? 'secondary' : 'primary'}
+              onPress={() => { void perform(() => diagnostics.setEnabled(!diagnostics.enabled)); }} />
+          </Card> : null}
+          {crashReportingAvailable ? (
+            <Card>
+              <Text style={styles.name}>Crash reports</Text>
+              <Text style={styles.detail}>Automatically share the app stack, build, and operating system if the app crashes.
+                A report can be sent when you reopen the app. We keep reports for up to 14 days.</Text>
+              <Button label={crashEnabled ? 'Turn off crash reports' : 'Share crash reports'}
+                disabled={busy || crashEnabled === undefined} variant={crashEnabled ? 'secondary' : 'primary'}
+                onPress={() => { void perform(async () => {
+                  await setCrashReporting(!crashEnabled);
+                  setCrashEnabled(!crashEnabled);
+                }); }} />
+              {crashSmokeAvailable && crashEnabled ? <>
+                <Button label="Trigger test JavaScript crash" variant="danger" onPress={() => crashReportSmokeTest(false)} />
+                <Button label="Trigger test native crash" variant="danger" onPress={() => crashReportSmokeTest(true)} />
+              </> : null}
+            </Card>
+          ) : null}
+          <Notice message={error ?? ''} />
         </>
       ) : null}
       {page === 'blocked' ? (

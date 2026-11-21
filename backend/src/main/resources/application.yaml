@@ -39,10 +39,6 @@ spring:
           jws-algorithms: ${RATING_JWT_SIGNING_ALGORITHMS:RS256}
           audiences:
             - authenticated
-  servlet:
-    multipart:
-      max-file-size: 600KB
-      max-request-size: 700KB
   mvc:
     problemdetails:
       enabled: true
@@ -59,9 +55,43 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        rating.operation: true
+      slo:
+        http.server.requests: 25ms,100ms,250ms,500ms,1s,2s,5s,10s
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false
+  tracing:
+    sampling:
+      probability: 1.0
+    export:
+      otlp:
+        enabled: ${RATING_TRACING_EXPORT:false}
+    baggage:
+      enabled: false
+    propagation:
+      consume: []
+      produce: [w3c]
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${RATING_OTLP_TRACES_URL:http://127.0.0.1:4318/v1/traces}
 rating:
-  upload-db-slots: ${RATING_UPLOAD_DB_SLOTS:4}
+  scrape-token: ${RATING_SCRAPE_TOKEN:}
+  photo-workers: ${RATING_PHOTO_WORKERS:4}
+  moderation-url: ${RATING_MODERATION_URL:}
+  moderation-api-key: ${RATING_MODERATION_API_KEY:}
   push-worker-enabled: ${RATING_PUSH_WORKER_ENABLED:true}
   public-url: ${RATING_PUBLIC_URL}
   app-scheme: howuliking

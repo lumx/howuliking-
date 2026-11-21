@@ -11,8 +11,11 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { api, Group, Person, Question, Template, newIdempotencyKey, setApiAuthAdapter, termsVersion } from '@/api';
 import { clearAuthenticatedImageCache } from '@/media';
 import { unregisterPushDevice } from '@/push';
-import { clearRoundDraft } from '@/round-draft';
+import { clearPendingRoundUpload, clearRoundDraft } from '@/round-draft';
 import { createSessionStorage } from '@/session-storage';
+
+import { clearCrashCorrelation } from '@/crash-correlation';
+import { beginDiagnostic, stopDiagnosticSharing } from '@/diagnostic-events';
 
 const authFetch = expoFetch as unknown as typeof fetch;
 
@@ -69,13 +72,21 @@ async function authRequest(path: string, init: RequestInit = {}) {
   headers.set('Accept', 'application/json');
   headers.set('Cache-Control', 'no-cache, no-store');
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const diagnostic = beginDiagnostic('AUTH');
+  if (diagnostic) headers.set('X-Mobile-Attempt-ID', diagnostic.attemptId);
   const timeout = init.signal ? undefined : new AbortController();
   const timer = timeout ? setTimeout(() => timeout.abort(), 8_000) : undefined;
   try {
     const response = await authFetch(authUrl(path).href, {
       ...init, headers, signal: init.signal ?? timeout?.signal, redirect: 'error', credentials: 'omit',
     });
+    if (response.status >= 400) {
+      diagnostic?.finish({ outcome: 'HTTP_ERROR', status: response.status, headers: response.headers });
+    }
     return { response, body: response.status === 204 ? {} : await responseBody(response) };
+  } catch (error) {
+    if (!init.signal?.aborted) diagnostic?.finish({ outcome: timeout?.signal.aborted ? 'TIMEOUT' : 'NETWORK_ERROR' });
+    throw error;
   } finally {
     clearTimeout(timer);
   }
@@ -409,6 +420,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
       const scopeChanged = previous?.accountId !== next.accountId || previous.providerId !== next.providerId;
       if (scopeChanged) {
         clearAuthenticatedImageCache();
+        stopDiagnosticSharing();
+        clearCrashCorrelation();
         scope.current = { id: randomUUID(), accountId: next.accountId, providerId: next.providerId };
         setSessionId(scope.current.id);
       }
@@ -445,6 +458,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
         storageError = cause;
       }
       if (!active || scope.current !== expected) return;
+      stopDiagnosticSharing();
+      clearCrashCorrelation();
       scope.current = null;
       latestSession.current = undefined;
       setSessionId(undefined);
@@ -768,7 +783,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           deletionFlow.current = undefined;
         }
         try {
-          await clearRoundDraft(user.id);
+          await Promise.all([clearPendingRoundUpload(user.id), clearRoundDraft(user.id)]);
         } finally {
           await signOut(deletedScope);
         }

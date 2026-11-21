@@ -10,49 +10,11 @@ const original = {
   idempotencyKey: 'publication',
 };
 
-test('an upload failure leaves a resumable draft and the same upload key', async () => {
-  let saved = original;
-  const stages = [];
-  const actions = {
-    newUploadKey: () => 'photo-attempt',
-    setStage: (stage) => stages.push(stage),
-    save: async (fields) => { saved = { ...saved, ...fields }; },
-    checkDelivery: async () => assert.fail('No publication was attempted.'),
-    upload: async () => { throw new Error('Connection lost'); },
-    publish: async () => assert.fail('An upload failure cannot publish a round.'),
-  };
-  await assert.rejects(sendRoundDraft(original, actions), /Connection lost/);
-  assert.deepEqual(stages, ['saving', 'uploading']);
-  assert.deepEqual(saved, { ...original, assetId: undefined, photoUploadKey: 'photo-attempt' });
-
-  const afterRelaunch = JSON.parse(JSON.stringify(saved));
-  const result = await sendRoundDraft(afterRelaunch, {
-    ...actions,
-    newUploadKey: () => assert.fail('Retry must reuse the upload key.'),
-    upload: async (key) => {
-      assert.equal(key, 'photo-attempt');
-      assert.equal(afterRelaunch.photoName, original.photoName);
-      return 'asset';
-    },
-    publish: async (assetId) => {
-      assert.equal(assetId, 'asset');
-      assert.equal(saved.publishPending, true);
-      assert.equal(saved.idempotencyKey, original.idempotencyKey);
-      assert.deepEqual(saved.questions, original.questions);
-      assert.deepEqual(saved.friendIds, original.friendIds);
-      return 'round';
-    },
-  });
-  assert.deepEqual(result, { round: 'round', recovered: false });
-});
-
 test('a failed publication keeps the uploaded photo and checks delivery before replay', async () => {
-  const draft = { ...original, assetId: 'asset', photoUploadKey: 'photo-attempt' };
+  const draft = { ...original, assetId: 'asset' };
   const stages = [];
   let saved = draft;
   const actions = {
-    newUploadKey: () => assert.fail('Use the existing photo.'),
-    upload: async () => assert.fail('The photo was already uploaded.'),
     setStage: (stage) => stages.push(stage),
     save: async (fields) => { saved = { ...saved, ...fields }; },
     checkDelivery: async () => undefined,
@@ -69,13 +31,11 @@ test('a failed publication keeps the uploaded photo and checks delivery before r
   assert.deepEqual(stages, ['saving', 'sending', 'checking']);
 });
 
-test('the upload waits for the local draft write so the key survives a crash', async () => {
-  await assert.rejects(sendRoundDraft(original, {
-    newUploadKey: () => 'photo-attempt',
+test('legacy publication waits for the local draft write so the key survives a crash', async () => {
+  await assert.rejects(sendRoundDraft({ ...original, assetId: 'asset' }, {
     setStage: () => {},
     save: async () => { throw new Error('Device storage unavailable'); },
     checkDelivery: async () => assert.fail('No publication was attempted.'),
-    upload: async () => assert.fail('Uploading before saving would lose the retry key.'),
-    publish: async () => assert.fail('No photo was uploaded.'),
+    publish: async () => assert.fail('Publishing before saving would lose the retry key.'),
   }), /Device storage unavailable/);
 });

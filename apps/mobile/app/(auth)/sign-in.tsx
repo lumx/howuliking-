@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Redirect, useIsFocused, useRouter, useLocalSearchParams } from 'expo-router';
 import { Text } from 'react-native';
 import { Button, Notice, ScrollScreen, TextField } from '@/components/ui';
+import { crashReportingAvailable } from '@/crash-reporting';
 import { isAuthRateLimit, type AuthMode, useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
 import { testIds } from '@/test-ids';
@@ -54,6 +55,8 @@ export default function SignIn() {
         onPress={continueWithEmail} disabled={sending || codeRequestCoolingDown} />
       <Button label={mode === 'sign-in' ? 'Create an account' : 'Sign in instead'} variant="secondary"
         onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} />
+      {crashReportingAvailable ? <Button label="Crash report settings" variant="ghost"
+        onPress={() => router.push({ pathname: '/settings', params: { diagnostics: '1' } })} /> : null}
     </ScrollScreen>
   );
 }

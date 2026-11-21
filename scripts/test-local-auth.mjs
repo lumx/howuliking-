@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createPublicKey, randomUUID, verify } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -96,7 +96,8 @@ function profile(jwt, init) {
 async function jsonRequest(path, jwt, expectedStatus, method, body, headers = {}) {
   const response = await request(path, jwt, {
     method,
-    ...(body && { body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } }),
+    headers: { ...(body && { 'content-type': 'application/json' }), ...headers },
+    ...(body && { body: JSON.stringify(body) }),
   });
   assert.equal(response.status, expectedStatus, `${method ?? 'GET'} ${path.split('/').slice(0, 3).join('/')}`);
   return expectedStatus === 204 ? undefined : response.json();
@@ -178,21 +179,32 @@ try {
     picture = Buffer.concat([...parts, artwork.subarray(offset)]);
   }
   const uploadKey = randomUUID();
-  async function upload(token, key = uploadKey, kind = 'ROUND') {
-    const form = new FormData();
-    form.set('kind', kind);
-    form.set('file', new Blob([kind === 'ROUND' ? picture : thumbnail], { type: 'image/jpeg' }), 'local-fixture.jpg');
-    if (kind === 'ROUND') {
-      form.set('thumbnail', new Blob([thumbnail], { type: 'image/jpeg' }), 'local-thumbnail.jpg');
-    }
-    const response = await request('/v1/media', token, {
-      method: 'POST', body: form, headers: { 'Idempotency-Key': key },
+  async function upload(token, key = uploadKey, kind = 'ROUND', round) {
+    const detail = kind === 'ROUND' ? picture : thumbnail;
+    const descriptor = (file) => ({
+      byteLength: file.length, sha256: createHash('sha256').update(file).digest('base64'),
     });
-    assert.equal(response.status, 201, 'The protected image upload succeeds.');
-    return (await response.json()).id;
+    let job = await jsonRequest('/v1/media/uploads', token, 202, 'POST', {
+      kind, detail: descriptor(detail), ...(kind === 'ROUND' ? { thumbnail: descriptor(thumbnail), round } : {}),
+    }, { 'Idempotency-Key': key });
+    for (const transfer of job.transfers ?? []) {
+      const url = new URL(transfer.url);
+      assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname));
+      const response = await fetch(url, {
+        method: 'PUT', headers: transfer.headers, redirect: 'error',
+        body: transfer.variant === 'DETAIL' ? detail : thumbnail,
+      });
+      assert.ok(response.ok, 'The signed staging upload succeeds.');
+    }
+    for (let attempt = 0; attempt < 40 && ['UPLOADING', 'PROCESSING'].includes(job.status); attempt++) {
+      await delay(250);
+      job = await jsonRequest(`/v1/media/uploads/${job.id}`, token, 200);
+    }
+    assert.equal(job.status, 'SUCCEEDED', 'The worker approves the fixture photo.');
+    return job;
   }
   const { username, displayName } = await saved.json();
-  const avatarId = await upload(accessToken, randomUUID(), 'AVATAR');
+  const { assetId: avatarId } = await upload(accessToken, randomUUID(), 'AVATAR');
   assert.equal((await request(`/v1/media/${avatarId}`, voterToken)).status, 404);
   await jsonRequest('/v1/me', accessToken, 200, 'PATCH', { username, displayName, avatarId });
   const friends = await jsonRequest('/v1/friends', voterToken, 200);
@@ -200,19 +212,22 @@ try {
   const friendAvatar = await request(`/v1/media/${avatarId}`, voterToken);
   assert.equal(friendAvatar.status, 200);
   assert.deepEqual(Buffer.from(await friendAvatar.arrayBuffer()), thumbnail);
-  const [assetId, concurrentRetry] = await Promise.all([upload(accessToken), upload(accessToken)]);
-  assert.equal(concurrentRetry, assetId);
-  assert.equal(await upload(accessToken), assetId);
-  assert.notEqual(await upload(voterToken), assetId, 'Upload keys are scoped to the signed-in account.');
-  const draft = {
-    title: seedReview ? 'Karaoke playlist' : 'Local round', assetId,
+  const send = {
+    publishKey: randomUUID(),
+    title: seedReview ? 'Karaoke playlist' : 'Local round',
     questions: ['Song choice', 'Sound quality', 'Playlist variety'],
     recipients: { friendIds: [voterProfile.id], groupIds: [] },
   };
-  const headers = { 'Idempotency-Key': randomUUID() };
-  const round = await jsonRequest('/v1/rounds', accessToken, 200, 'POST', draft, headers);
-  const replay = await jsonRequest('/v1/rounds', accessToken, 200, 'POST', draft, headers);
-  assert.equal(replay.id, round.id, 'An explicit retry returns the original round.');
+  const submit = () => upload(accessToken, uploadKey, 'ROUND', send);
+  const [job, concurrentRetry] = await Promise.all([submit(), submit()]);
+  const { assetId, roundId } = job;
+  assert.equal(concurrentRetry.id, job.id);
+  assert.equal(concurrentRetry.roundId, roundId);
+  assert.equal((await submit()).roundId, roundId);
+  assert.notEqual((await upload(voterToken)).assetId, assetId, 'Upload keys are scoped to the signed-in account.');
+  const round = await jsonRequest('/v1/rounds/published', accessToken, 200, 'GET', undefined,
+    { 'Idempotency-Key': send.publishKey });
+  assert.equal(round.id, roundId, 'The worker publishes once after both variants transfer.');
   assert.equal((await request(`/v1/media/${assetId}`)).status, 401);
   const photo = await request(`/v1/media/${assetId}`, voterToken);
   assert.equal(photo.status, 200);
@@ -249,18 +264,18 @@ try {
     assert.equal((await request(`/v1/media/${assetId}`, outsiderToken)).status, 404);
     assert.equal((await request(`/v1/media/${assetId}?variant=THUMBNAIL`, outsiderToken)).status, 404);
     assert.equal((await request(`/v1/media/${avatarId}`, outsiderToken)).status, 404);
-    const pending = await jsonRequest('/v1/rounds', accessToken, 200, 'POST', {
-      ...draft,
+    const { roundId: pending } = await upload(accessToken, randomUUID(), 'ROUND', {
+      ...send,
       title: 'Last song of the night',
-      assetId: await upload(accessToken, randomUUID()),
-    }, { 'Idempotency-Key': randomUUID() });
+      publishKey: randomUUID(),
+    });
     for (const session of [registered, voter, outsider]) {
       assert.equal((await revoke(session.session_token)).status, 204);
     }
     verifyIssuanceCacheHeaders();
     seeded = true;
     console.log(`Host ${email}\nVoter ${voterEmail}\nOutsider ${outsiderEmail}`);
-    console.log(`Voted round ${api}/r/${round.id}\nOpen round ${api}/r/${pending.id}`);
+    console.log(`Voted round ${api}/r/${round.id}\nOpen round ${api}/r/${pending}`);
   } else {
     const login = await provider('/self-service/login/api').then((response) => response.json());
     const signedIn = await completeCodeFlow(`/self-service/login?flow=${login.id}`, { identifier: email });

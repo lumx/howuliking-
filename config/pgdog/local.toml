@@ -1,5 +1,6 @@
 [general]
 workers = 1
+openmetrics_port = 9090
 pooler_mode = "transaction"
 default_pool_size = 8
 min_pool_size = 0

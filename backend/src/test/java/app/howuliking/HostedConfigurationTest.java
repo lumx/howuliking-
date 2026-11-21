@@ -2,7 +2,9 @@ package app.howuliking;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.mock.env.MockEnvironment;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -18,6 +20,17 @@ class HostedConfigurationTest {
                     "rating.support-email=support@example.test",
                     "spring.security.oauth2.resourceserver.jwt.issuer-uri=https://auth.example.test/auth/v1",
                     "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=https://auth.example.test/auth/v1/.well-known/jwks.json");
+
+    @Test
+    void deployedProfileLoadsConsoleAndOptionalFileLoggingTogether() throws Exception {
+        var profile = new YamlPropertySourceLoader().load("deployed",
+                new ClassPathResource("application-deployed.yaml"));
+        assertThat(profile).hasSize(1);
+        assertThat(profile.getFirst().getProperty("logging.structured.format.console")).isEqualTo("logstash");
+        assertThat(profile.getFirst().getProperty("logging.file.name")).isEqualTo("${RATING_LOG_FILE:}");
+        assertThat(profile.getFirst().getProperty("logging.structured.format.file"))
+                .isEqualTo("${RATING_LOG_FILE_FORMAT:}");
+    }
 
     @Test
     void hostedProfilesAcceptHttpsAndRejectPlaintextOnEveryEndpoint() {

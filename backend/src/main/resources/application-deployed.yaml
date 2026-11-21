@@ -1,15 +1,17 @@
+logging:
+  file:
+    name: ${RATING_LOG_FILE:}
+  structured:
+    format:
+      console: logstash
+      file: ${RATING_LOG_FILE_FORMAT:}
 rating:
   storage-endpoint: ${RATING_STORAGE_ENDPOINT:}
   storage-region: ${RATING_STORAGE_REGION:}
   storage-bucket: ${RATING_STORAGE_BUCKET:}
   storage-access-key: ${RATING_STORAGE_ACCESS_KEY:}
   storage-secret-key: ${RATING_STORAGE_SECRET_KEY:}
-  moderation-region: ${RATING_MODERATION_REGION:eu-central-1}
   push-enabled: ${RATING_PUSH_ENABLED:false}
   firebase-project-id: ${RATING_FIREBASE_PROJECT_ID:}
   auth-admin-url: ${RATING_AUTH_ADMIN_URL}
   auth-admin-token: ${RATING_AUTH_ADMIN_TOKEN}
-logging:
-  structured:
-    format:
-      console: logstash

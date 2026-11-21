@@ -2,6 +2,7 @@ import {
   AccountsApi,
   ActivityApi,
   Configuration,
+  DiagnosticsApi,
   GroupsApi,
   MediaApi,
   ModerationApi,
@@ -9,24 +10,32 @@ import {
   RoundsApi,
   TemplatesApi,
   type FetchAPI,
-  type MediaUploadKind,
+  type MediaUploadInput,
   type MediaVariant,
 } from '@howuliking/api-client';
 import Constants from 'expo-constants';
 import { fetch as expoFetch } from 'expo/fetch';
+import { noteCrashCorrelation } from './crash-correlation';
+import { beginDiagnostic } from './diagnostic-events';
 import { createApiTransport, type ApiAuth } from './api-transport';
-import { deletePhotoFile, preparePhoto } from './prepare-photo';
 
 const baseUrl: string = Constants.expoConfig?.extra?.apiBaseUrl;
 if (!baseUrl) throw new Error('Expo did not resolve an API URL for this build.');
 
-// A round upload can make two image checks and two storage writes, each with an 8-second budget.
-const photoUploadDeadlineMs = 45_000;
 let auth: ApiAuth | undefined;
-const fetchApi = createApiTransport(baseUrl, expoFetch as unknown as FetchAPI, () => auth);
+const fetchApi = createApiTransport(baseUrl, async (url, init) => {
+  const response = await (expoFetch as unknown as FetchAPI)(url, init);
+  if (!init?.signal?.aborted) noteCrashCorrelation(response);
+  return response;
+}, () => auth, 20_000, (path) =>
+  beginDiagnostic('API', path !== '/v1/diagnostics/mobile' && path !== '/v1/me/diagnostics-consent'));
 
 export function setApiAuthAdapter(adapter: ApiAuth | undefined) {
   auth = adapter;
+}
+
+export function diagnosticsApi(sessionId: string) {
+  return new DiagnosticsApi(createApiConfiguration({ sessionId, deadlineMs: 8_000 }));
 }
 
 export function isApiSessionCurrent(sessionId: string) {
@@ -74,6 +83,7 @@ function clients(sessionId: string) {
     accounts: new AccountsApi(configuration),
     activity: new ActivityApi(configuration),
     groups: new GroupsApi(configuration),
+    media: new MediaApi(configuration),
     moderation: new ModerationApi(configuration),
     people: new PeopleApi(configuration),
     rounds: new RoundsApi(configuration),
@@ -143,6 +153,10 @@ export const api = {
   deleteGroup: (id: string, sessionId: string) => clients(sessionId).groups.deleteGroup({ id }),
   publishedRound: (idempotencyKey: string, sessionId: string) =>
     clients(sessionId).rounds.getPublishedRound({ idempotencyKey }),
+  reserveMediaUpload: (idempotencyKey: string, mediaUploadInput: MediaUploadInput, sessionId: string) =>
+    clients(sessionId).media.reserveMediaUpload({ idempotencyKey, mediaUploadInput }),
+  mediaUpload: (id: string, sessionId: string) => clients(sessionId).media.getMediaUpload({ id }),
+  cancelMediaUpload: (id: string, sessionId: string) => clients(sessionId).media.cancelMediaUpload({ id }),
 
   templates: async (sessionId: string) => (await clients(sessionId).templates.listTemplates()).map((item) => ({ id: item.id, title: item.name, shareId: item.shareId, isPublic: Boolean(item.shareId), questions: item.questions.map((prompt, position) => ({ id: `${item.id}-${position}`, prompt, position })) })),
   createTemplate: async (title: string, questions: Question[], sessionId: string) => {
@@ -169,15 +183,4 @@ export const apiBaseUrl = baseUrl;
 export async function fetchMedia(id: string, sessionId: string, signal: AbortSignal, variant?: MediaVariant) {
   const query = variant ? `?variant=${encodeURIComponent(variant)}` : '';
   return fetchApi(`${baseUrl}/v1/media/${encodeURIComponent(id)}${query}`, { method: 'GET', signal }, { sessionId });
-}
-
-export async function uploadPhoto(uri: string, sessionId: string, kind: MediaUploadKind, idempotencyKey: string) {
-  const { file, thumbnail } = await preparePhoto(uri, kind);
-  try {
-    const media = new MediaApi(createApiConfiguration({ sessionId, deadlineMs: photoUploadDeadlineMs }));
-    return await media.uploadMedia({ file, thumbnail, kind, idempotencyKey });
-  } finally {
-    deletePhotoFile(file);
-    deletePhotoFile(thumbnail);
-  }
 }

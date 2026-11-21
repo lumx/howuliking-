@@ -6,7 +6,6 @@ import { spacing, themedStyles, typography } from '@/theme';
 
 const stageLabels: Record<RoundDeliveryStage, string> = {
   saving: 'Saving draft…',
-  uploading: 'Uploading photo…',
   sending: 'Sending round…',
   checking: 'Checking delivery…',
 };

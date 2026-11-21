@@ -125,8 +125,13 @@ public class AccountDeletionService {
         update("delete from friend_links where creator_id = :account or accepted_by = :account", account);
         update("delete from blocks where blocker_id = :account or blocked_id = :account", account);
         update("delete from templates where owner_id = :account", account);
+        update("delete from mobile_diagnostics_consent where account_id = :account", account);
         update("delete from notification_preferences where user_id = :account", account);
         update("delete from media_upload_buckets where id = :account", account);
+        update("""
+                update media_uploads set status = 'CANCELLED', claim_id = null, payload = null
+                where owner_id = :account and status in ('UPLOADING', 'PROCESSING')
+                """, account);
         update("update reports set reporter_id = null where reporter_id = :account", account);
         update("update reports set resolved_by = null where resolved_by = :account", account);
         jdbc.sql("insert into account_deletions(account_id, requested_by) values (:account, :operator)")

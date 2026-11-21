@@ -2,7 +2,10 @@ openapi: "3.0.3"
 info:
   title: "how u liking? API"
   version: "1.0.0"
-  description: "Versioned mobile API for private friend rounds."
+  description: >-
+    Versioned mobile API for private friend rounds. Spring sets X-Request-ID and X-Trace-ID
+    on responses, including authentication errors. Opted-in mobile diagnostics may send an
+    opaque UUID in X-Mobile-Attempt-ID to correlate attempts that receive no HTTP response.
 security:
   -
     bearerAuth: []
@@ -49,6 +52,48 @@ paths:
           description: "Success"
         default:
           "$ref": "#/components/responses/Problem"
+  "/v1/me/diagnostics-consent":
+    get:
+      tags: ["Diagnostics"]
+      operationId: getDiagnosticsConsent
+      responses:
+        "200":
+          description: Current choice for the active notice
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiagnosticsConsent"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: ["Diagnostics"]
+      operationId: setDiagnosticsConsent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DiagnosticsConsent"
+      responses:
+        "204":
+          description: Choice recorded
+        default:
+          $ref: "#/components/responses/Problem"
+  "/v1/diagnostics/mobile":
+    post:
+      tags: ["Diagnostics"]
+      operationId: submitMobileDiagnostics
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MobileDiagnosticBatch"
+      responses:
+        "204":
+          description: Accepted or previously received
+        default:
+          $ref: "#/components/responses/Problem"
   "/v1/me/session":
     delete:
       tags:
@@ -933,16 +978,13 @@ paths:
           description: "Not modified"
         default:
           "$ref": "#/components/responses/Problem"
-  "/v1/media":
+  "/v1/media/uploads":
     post:
-      tags:
-        - "Media"
-      operationId: "uploadMedia"
+      tags: ["Media"]
+      operationId: "reserveMediaUpload"
       parameters:
-        -
-          name: "Idempotency-Key"
+        - name: "Idempotency-Key"
           in: "header"
-          description: "Key for retries of the same photo upload by this account."
           required: true
           schema:
             type: "string"
@@ -950,41 +992,20 @@ paths:
       requestBody:
         required: true
         content:
-          "multipart/form-data":
+          "application/json":
             schema:
-              type: "object"
-              properties:
-                file:
-                  type: "string"
-                  format: "binary"
-                  description: "Prepared JPEG. Round detail is limited to 1440 px per edge and 600 KiB. Avatars are square and limited to 256 px and 96 KiB."
-                kind:
-                  "$ref": "#/components/schemas/MediaUploadKind"
-                thumbnail:
-                  type: "string"
-                  format: "binary"
-                  description: "Required for ROUND, omitted for AVATAR. Square JPEG up to 160 px and 32 KiB."
-              required:
-                - "file"
-                - "kind"
+              "$ref": "#/components/schemas/MediaUploadInput"
       responses:
-        "201":
-          description: "Success"
+        "202":
+          description: "Upload reserved, or the current status of this exact request."
           content:
             "application/json":
               schema:
-                "$ref": "#/components/schemas/MediaAsset"
-        "409":
-          description: "This key was used with different photo data or an upload of a different kind."
-          content:
-            "application/problem+json":
-              schema:
-                "$ref": "#/components/schemas/Problem"
+                "$ref": "#/components/schemas/MediaUploadStatus"
         "429":
           description: "Photo upload limit reached"
           headers:
             "Retry-After":
-              description: "Seconds to wait before uploading another photo"
               schema:
                 type: "integer"
                 minimum: 1
@@ -992,8 +1013,36 @@ paths:
             "application/problem+json":
               schema:
                 "$ref": "#/components/schemas/Problem"
-        "503":
-          description: "Photo uploads are busy or storage is unavailable. Retry with the same idempotency key."
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/media/uploads/{id}":
+    parameters:
+      - name: "id"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      tags: ["Media"]
+      operationId: "getMediaUpload"
+      responses:
+        "200":
+          description: "Current status. Photo variants can be transferred with the URLs returned by the reservation."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MediaUploadStatus"
+        default:
+          "$ref": "#/components/responses/Problem"
+    delete:
+      tags: ["Media"]
+      operationId: "cancelMediaUpload"
+      responses:
+        "204":
+          description: "The upload cannot publish."
+        "409":
+          description: "The upload already completed."
           content:
             "application/problem+json":
               schema:
@@ -1201,6 +1250,55 @@ paths:
           "$ref": "#/components/responses/Problem"
 components:
   schemas:
+    DiagnosticsConsent:
+      type: object
+      required: [enabled, noticeVersion]
+      properties:
+        enabled:
+          type: boolean
+        noticeVersion:
+          type: integer
+          minimum: 1
+    MobileDiagnosticBatch:
+      type: object
+      required: [id, events]
+      properties:
+        id:
+          type: string
+          format: uuid
+        events:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/MobileDiagnosticEvent"
+    MobileDiagnosticEvent:
+      type: object
+      required: [operation, outcome, durationMs]
+      properties:
+        operation:
+          type: string
+          enum: [API, AUTH, PHOTO_PUT, ROUND_RECONCILIATION]
+        outcome:
+          type: string
+          enum: [SUCCESS, HTTP_ERROR, NETWORK_ERROR, TIMEOUT, UNEXPECTED]
+        durationMs:
+          type: integer
+          minimum: 0
+          maximum: 300000
+        status:
+          type: integer
+          minimum: 100
+          maximum: 599
+        attemptId:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        traceId:
+          type: string
+          pattern: '^[0-9a-f]{32}$'
     Problem:
       type: "object"
       properties:
@@ -1759,14 +1857,95 @@ components:
     MediaVariant:
       type: "string"
       enum: ["THUMBNAIL"]
-    MediaAsset:
+    MediaUploadInput:
       type: "object"
       properties:
+        kind:
+          "$ref": "#/components/schemas/MediaUploadKind"
+        detail:
+          "$ref": "#/components/schemas/MediaUploadFile"
+        thumbnail:
+          "$ref": "#/components/schemas/MediaUploadFile"
+        round:
+          "$ref": "#/components/schemas/QueuedRoundInput"
+      required: ["kind", "detail"]
+    MediaUploadFile:
+      type: "object"
+      properties:
+        byteLength:
+          type: "integer"
+          format: "int32"
+          minimum: 1
+          maximum: 614400
+        sha256:
+          type: "string"
+          pattern: "^[A-Za-z0-9+/]{43}=$"
+          description: "Base64-encoded SHA-256 of the complete prepared JPEG."
+      required: ["byteLength", "sha256"]
+    QueuedRoundInput:
+      type: "object"
+      properties:
+        publishKey:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        title:
+          type: "string"
+          minLength: 1
+          maxLength: 80
+        questions:
+          type: "array"
+          items:
+            type: "string"
+            minLength: 1
+            maxLength: 120
+          minItems: 1
+          maxItems: 10
+        recipients:
+          "$ref": "#/components/schemas/RecipientSelection"
+      required: ["publishKey", "title", "questions", "recipients"]
+    MediaUploadTransfer:
+      type: "object"
+      properties:
+        variant:
+          type: "string"
+          enum: ["DETAIL", "THUMBNAIL"]
+        url:
+          type: "string"
+          description: "Short-lived signed URL for a raw binary PUT."
+        headers:
+          type: "object"
+          additionalProperties:
+            type: "string"
+      required: ["variant", "url", "headers"]
+    MediaUploadStatus:
+      type: "object"
+      properties:
+        reservationTraceId:
+          type: string
+          pattern: '^[0-9a-f]{32}$'
         id:
           type: "string"
           format: "uuid"
-      required:
-        - "id"
+        status:
+          type: "string"
+          enum: ["UPLOADING", "PROCESSING", "SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED"]
+        uploadUntil:
+          type: "string"
+          format: "date-time"
+        transfers:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/MediaUploadTransfer"
+        assetId:
+          type: "string"
+          format: "uuid"
+        roundId:
+          type: "string"
+          format: "uuid"
+        errorCode:
+          type: "string"
+      required: ["id", "status", "uploadUntil"]
     ActivityPage:
       type: "object"
       properties:

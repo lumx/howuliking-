@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export OBS_SECRETS_DIR="${OBS_SECRETS_DIR:-$PWD/.data/observability}"
+export OBS_TEXTFILE_DIR="${OBS_TEXTFILE_DIR:-$OBS_SECRETS_DIR/textfile}"
+export OBS_APP_LOG_DIR="${OBS_APP_LOG_DIR:-$PWD/.data/logs}"
+export OBS_APP_DB_NAME="${RATING_DB_NAME:-howuliking}"
+
+if [[ "${1:-}" == size ]]; then
+    gib="${2:-6}"
+    [[ "$gib" == 6 || "$gib" == 8 ]] || { echo 'Select 6 or 8 GiB.' >&2; exit 2; }
+    memory=$((gib * 1024))
+    if [[ "${3:-}" == --apply ]]; then
+        if [[ "$(podman machine inspect --format '{{.State}}')" != stopped ]]; then
+            echo 'Stop the Podman machine when its workloads can be interrupted, then apply the new size.' >&2
+            exit 1
+        fi
+        exec podman machine set --memory "$memory" --cpus 4
+    fi
+    printf 'podman machine set --memory %s --cpus 4\n' "$memory"
+    exit
+fi
+
+if [[ "${1:-}" == sample ]]; then
+    mkdir -p "$OBS_TEXTFILE_DIR"
+    exec python3 scripts/observability-container-metrics.py "$OBS_TEXTFILE_DIR"
+fi
+
+metrics=(prometheus grafana)
+infra=(alertmanager postgres-exporter node-exporter)
+traces=(alloy loki tempo)
+crash=(glitchtip)
+case "${2:-metrics}" in
+    metrics) services=("${metrics[@]}") ;;
+    infra) services=("${infra[@]}") ;;
+    traces) services=("${traces[@]}") ;;
+    crash) services=("${crash[@]}") ;;
+    full) services=("${metrics[@]}" "${infra[@]}" "${traces[@]}" "${crash[@]}") ;;
+    *) echo 'Select metrics, infra, traces, crash, or full.' >&2; exit 2 ;;
+esac
+
+compose_obs() {
+    local files=(-f compose.yaml -f compose.observability.yaml)
+    if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then
+        files+=(-f config/observability/glitchtip-mac.compose.yaml)
+    fi
+    podman compose "${files[@]}" \
+        --profile metrics --profile infra --profile traces --profile crash "$@"
+}
+
+if [[ "$1" == status ]]; then compose_obs ps "${services[@]}"; exit; fi
+if [[ "$1" == down ]]; then compose_obs stop "${services[@]}"; exit; fi
+[[ "$1" == up ]] || exit 2
+
+umask 077
+mkdir -p "$OBS_SECRETS_DIR" "$OBS_TEXTFILE_DIR" "$OBS_APP_LOG_DIR"
+chmod 0755 "$OBS_TEXTFILE_DIR" "$OBS_APP_LOG_DIR"
+for name in scrape-token grafana-password grafana-db-password postgres-exporter-password crash-db-password crash-secret-key; do
+    if [[ ! -s "$OBS_SECRETS_DIR/$name" ]]; then
+        openssl rand -hex 32 > "$OBS_SECRETS_DIR/$name"
+        if [[ "$name" == scrape-token || "$name" == grafana-password ]]; then
+            chmod 0444 "$OBS_SECRETS_DIR/$name"
+        fi
+    fi
+done
+export OBS_GRAFANA_DB_PASSWORD="$(<"$OBS_SECRETS_DIR/grafana-db-password")"
+export OBS_POSTGRES_EXPORTER_PASSWORD="$(<"$OBS_SECRETS_DIR/postgres-exporter-password")"
+export OBS_CRASH_DB_PASSWORD="$(<"$OBS_SECRETS_DIR/crash-db-password")"
+export OBS_CRASH_SECRET_KEY="$(<"$OBS_SECRETS_DIR/crash-secret-key")"
+
+if [[ "${2:-metrics}" != traces ]]; then
+    # Stream values to psql to keep the role passwords out of its process arguments.
+    # Generated passwords are hex. Quote the configurable identifiers as psql variables.
+    schema="${RATING_DB_SCHEMA:-howuliking}"
+    [[ "$schema" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
+    {
+        printf '\\set view_password %s\n\\set metrics_password %s\n\\set crash_password %s\n' \
+            "$OBS_GRAFANA_DB_PASSWORD" "$OBS_POSTGRES_EXPORTER_PASSWORD" "$OBS_CRASH_DB_PASSWORD"
+        cat config/observability/bootstrap.sql
+    } | podman compose -f compose.yaml exec -T postgres \
+        psql -Xq -v ON_ERROR_STOP=1 -v app_db="$OBS_APP_DB_NAME" -v schema="$schema" \
+        -U "${RATING_DB_USER:-howuliking}" -d "$OBS_APP_DB_NAME"
+fi
+compose_obs up -d --no-deps "${services[@]}"

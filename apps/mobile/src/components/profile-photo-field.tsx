@@ -2,12 +2,13 @@ import { useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
-import { isApiSessionCurrent, uploadPhoto } from '@/api';
+import { isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { Button, Notice } from '@/components/ui';
 import { spacing, themedStyles, typography } from '@/theme';
 import { PhotoPreparationError } from '@/prepare-photo';
+import { discardUploadFiles, PhotoProcessingError, prepareUpload, processAvatar, type PreparedUpload } from '@/photo-uploads';
 
 export function useProfilePhoto(existingId: string | null | undefined, sessionId?: string) {
   const [selection, setSelection] = useState<{ uri: string; key: string } | null>();
@@ -15,6 +16,12 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   const [choosing, setChoosing] = useState(false);
   const choosingNow = useRef(false);
   const uploaded = useRef<{ key: string; id: string }>(undefined);
+  const prepared = useRef<PreparedUpload>(undefined);
+
+  function discardPrepared() {
+    if (prepared.current) discardUploadFiles(prepared.current.key);
+    prepared.current = undefined;
+  }
 
   async function choose() {
     if (!sessionId || choosingNow.current) return;
@@ -26,6 +33,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
         mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 1,
       });
       if (!result.canceled && isApiSessionCurrent(sessionId)) {
+        discardPrepared();
         setSelection({ uri: result.assets[0].uri, key: randomUUID() });
       }
     } catch {
@@ -37,6 +45,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   }
 
   function remove() {
+    discardPrepared();
     setSelection(null);
     setError('');
   }
@@ -46,15 +55,24 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     setError('');
     if (uploaded.current?.key === selection.key) return uploaded.current.id;
     try {
-      const { id } = await uploadPhoto(selection.uri, sessionId, 'AVATAR', selection.key);
+      if (prepared.current?.key !== selection.key) {
+        prepared.current = await prepareUpload(selection.uri, selection.key);
+      }
+      const id = await processAvatar(prepared.current, sessionId);
       uploaded.current = { key: selection.key, id };
+      discardPrepared();
       return id;
     } catch (cause) {
-      if (cause instanceof PhotoPreparationError) {
+      if (cause instanceof PhotoProcessingError) {
+        discardPrepared();
+        setSelection({ uri: selection.uri, key: randomUUID() });
+        setError(cause.message);
+      } else if (cause instanceof PhotoPreparationError) {
         setError(cause.message);
       } else {
         const problem = await describeApiError(cause, 'Couldn’t upload the profile picture. Try again.');
         if (problem.code === 'IDEMPOTENCY_MISMATCH') {
+          discardPrepared();
           setSelection({ uri: selection.uri, key: randomUUID() });
           setError('Save again to retry uploading your selected photo.');
         } else {
@@ -69,6 +87,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     const problem = await describeApiError(cause, fallback);
     if (problem.code === 'PHOTO_NOT_FOUND' && selection && uploaded.current?.key === selection.key) {
       uploaded.current = undefined;
+      setSelection({ uri: selection.uri, key: randomUUID() });
       return 'The upload expired. Save again to upload your selected photo.';
     }
     return problem.message;

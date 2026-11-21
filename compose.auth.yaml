@@ -4,6 +4,7 @@ services:
     image: docker.io/axllent/mailpit:v1.28.0
     ports:
       - "127.0.0.1:18025:8025"
+      - "127.0.0.1:1025:1025"
   kratos-migrate:
     image: docker.io/oryd/kratos:v26.2.0
     command: migrate sql -e --yes --config /etc/kratos/kratos.yaml

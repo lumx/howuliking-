@@ -10,6 +10,8 @@ node_modules/
 target/
 /apps/mobile/ios/
 /apps/mobile/android/
+/apps/mobile/modules/*/android/build/
+/apps/mobile/modules/*/android/.cxx/
 /apps/mobile/.env*
 !/apps/mobile/.env.example
 /packages/api-client/generated/

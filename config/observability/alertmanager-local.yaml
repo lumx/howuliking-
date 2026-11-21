@@ -1,0 +1,15 @@
+global:
+  smtp_smarthost: 'host.containers.internal:1025'
+  smtp_from: 'observability@howuliking.test'
+  smtp_require_tls: false
+route:
+  receiver: local-mailpit
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+receivers:
+  - name: local-mailpit
+    email_configs:
+      - to: 'operator@howuliking.test'
+        send_resolved: true

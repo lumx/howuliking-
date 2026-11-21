@@ -1,0 +1,43 @@
+groups:
+  - name: beta
+    rules:
+      - alert: BackendScrapeUnavailable
+        expr: up{job="spring"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Spring metrics unavailable"}
+      - alert: BetaServerErrors
+        expr: sum(rate(http_server_requests_seconds_count{status=~"5..",uri!~"/actuator/.*"}[5m])) > 0.05
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Sustained API 5xx responses"}
+      - alert: BetaApiSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator/.*"}[5m]))) > 1
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "API p95 above one second"}
+      - alert: BetaPhotoDependencyErrors
+        expr: sum by (operation) (increase(rating_operation_seconds_count{operation=~"s3[.].*|photo[.]moderate",outcome=~"upstream_5xx|error"}[5m])) >= 3
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "Recurring storage or moderation errors"}
+      - alert: BetaPhotoBacklog
+        expr: max(rating_beta_kpi{name="photo_processing"}) > 8
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Photo processing backlog"}
+      - alert: BetaHostLowMemory
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.15
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Host memory available below 15%"}
+      - alert: BetaTraceLoss
+        expr: sum(increase(otelcol_exporter_send_failed_spans_total[5m])) > 0 or sum(increase(otelcol_receiver_refused_spans_total[5m])) > 0 or sum(increase(otelcol_processor_tail_sampling_sampling_trace_dropped_too_early_total[5m])) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "Trace collector is dropping or failing to export spans"}
+      - alert: BetaKpisUnavailable
+        expr: max(rating_beta_kpi_available) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Product snapshot query is unavailable"}

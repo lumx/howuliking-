@@ -1,0 +1,118 @@
+otelcol.receiver.otlp "app" {
+  http {
+    endpoint = "0.0.0.0:4318"
+    max_request_body_size = "4MiB"
+  }
+  output {
+    traces = [otelcol.processor.memory_limiter.app.input]
+  }
+}
+
+otelcol.processor.memory_limiter "app" {
+  check_interval = "1s"
+  limit = "224MiB"
+  spike_limit = "48MiB"
+  output {
+    traces = [otelcol.processor.transform.redact.input]
+  }
+}
+
+otelcol.processor.transform "redact" {
+  error_mode = "propagate"
+  trace_statements {
+    context = "span"
+    statements = [
+      "keep_keys(attributes, [\"uri\", \"method\", \"status\", \"outcome\", \"http.method\", \"http.status_code\", \"http.route\", \"http.request.method\", \"http.response.status_code\"])",
+    ]
+  }
+  trace_statements {
+    context = "spanevent"
+    statements = ["keep_keys(attributes, [\"exception.type\"])"]
+  }
+  output {
+    traces = [otelcol.processor.tail_sampling.app.input]
+  }
+}
+
+otelcol.processor.tail_sampling "app" {
+  decision_wait = "30s"
+  num_traces = 3000
+  expected_new_traces_per_sec = 100
+  policy {
+    name = "errors"
+    type = "status_code"
+    status_code {
+      status_codes = ["ERROR"]
+    }
+  }
+  policy {
+    name = "slow"
+    type = "latency"
+    latency {
+      threshold_ms = 750
+    }
+  }
+  policy {
+    name = "healthy"
+    type = "probabilistic"
+    probabilistic {
+      sampling_percentage = 10
+    }
+  }
+  output {
+    traces = [otelcol.processor.batch.app.input]
+  }
+}
+
+otelcol.processor.batch "app" {
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+    tls {
+      insecure = true
+    }
+  }
+}
+
+local.file_match "backend" {
+  path_targets = [{ "__path__" = "/app-logs/*.log", "job" = "spring" }]
+}
+
+loki.source.file "backend" {
+  targets = local.file_match.backend.targets
+  tail_from_end = true
+  forward_to = [loki.process.redacted.receiver]
+}
+
+loki.process "redacted" {
+  stage.json {
+    expressions = { "message" = "message", "level" = "level", "traceId" = "traceId", "spanId" = "spanId", "requestId" = "requestId", "attemptId" = "attemptId" }
+  }
+  stage.labels {
+    values = { level = "level" }
+  }
+  stage.match {
+    selector = `{job="spring"} !~ "\"message\":\"(API request (completed|failed)|Photo processing will retry|Beta KPI refresh unavailable)"`
+    action = "drop"
+    drop_counter_reason = "not_allowlisted"
+  }
+  stage.template {
+    source = "line"
+    template = `{"message":{{ printf "%q" .message }},"traceId":{{ printf "%q" .traceId }},"spanId":{{ printf "%q" .spanId }},"requestId":{{ printf "%q" .requestId }},"attemptId":{{ printf "%q" .attemptId }}}`
+  }
+  stage.output {
+    source = "line"
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -66,6 +66,10 @@ case "${1:-}" in
         fi
         ;;
     status) load_local_env; compose ps ;;
+    observability:up|observability:down|observability:status|observability:sample|observability:size)
+        load_local_env
+        exec bash scripts/observability "${1#observability:}" "${@:2}"
+        ;;
     logs)
         load_local_env
         compose logs --tail=30 -f postgres pgdog s3mock 2>&1 |
@@ -81,6 +85,13 @@ case "${1:-}" in
             load_local_env
             export RATING_LOCAL_AUTH_JWKS_FILE="${RATING_LOCAL_AUTH_JWKS_FILE:-$PWD/.data/auth/public.jwks.json}"
             export RATING_AUTH_ADMIN_URL="${RATING_AUTH_ADMIN_URL:-http://127.0.0.1:4434}"
+            scrape_token="${OBS_SECRETS_DIR:-$PWD/.data/observability}/scrape-token"
+            if [[ -z "${RATING_SCRAPE_TOKEN:-}" && -r "$scrape_token" ]]; then
+                export RATING_SCRAPE_TOKEN="$(<"$scrape_token")"
+            fi
+            if [[ "${RATING_LOG_FILE_FORMAT:-}" == logstash ]]; then
+                export RATING_LOG_FILE="${RATING_LOG_FILE:-${OBS_APP_LOG_DIR:-$PWD/.data/logs}/backend.log}"
+            fi
         fi
         SPRING_PROFILES_ACTIVE="$profile" maven spring-boot:run
         ;;
@@ -119,6 +130,9 @@ case "${1:-}" in
         cat >&2 <<EOF
 Usage: $0 {up|down|auth:up|auth:down|status|logs|api:generate|backend:verify|check}
        $0 {backend|mobile|ios|android} [local|dev|prod]
+       $0 observability:{up|down|status} [metrics|infra|traces|crash|full]
+       $0 observability:sample
+       $0 observability:size [6|8] [--apply]
        $0 android:apk [--offline] [--prebuild]
        $0 {android:ports|android:install} [emulator-serial]
        $0 ios:release [simulator-udid]

@@ -8,8 +8,7 @@ import { Redirect, useRouter, useLocalSearchParams } from 'expo-router';
 import { Button, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
 import { DoneButton } from '@/components/done-button';
 import { Dialog, DialogPrompt } from '@/components/dialog';
-import { PhotoPreparationError } from '@/prepare-photo';
-import { api, isApiSessionCurrent, newIdempotencyKey, uploadPhoto, type Question, type Template } from '@/api';
+import { api, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { QuestionEditor } from '@/components/question-editor';
 import { RecipientPicker, useAudience } from '@/components/recipient-picker';
@@ -19,6 +18,7 @@ import { useData, useSession } from '@/state';
 import { clearRoundDraft, copyDraftPhoto, deleteDraftPhoto, draftPhoto, readRoundDraft, saveRoundDraft, type RoundDraft } from '@/round-draft';
 import { sendRoundDraft, type RoundDeliveryStage } from '@/round-delivery';
 import { testIds } from '@/test-ids';
+import { useRoundUpload } from '@/round-upload';
 
 const starters: Question[] = ['Overall', 'Creativity', 'Would try again'].map((prompt, position) => ({
   id: `default-${position}`, prompt, position,
@@ -53,6 +53,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const { templateId } = useLocalSearchParams<{ templateId?: string }>();
   const { templates, listStatus, refresh } = useData();
   const { sessionId } = useSession();
+  const background = useRoundUpload();
   const [draft, setDraft] = useState<RoundDraft>();
   const audience = useAudience({ friendIds: draft?.friendIds ?? [], groupIds: draft?.groupIds ?? [] });
   const [choosingAudience, setChoosingAudience] = useState(false);
@@ -125,19 +126,21 @@ function RoundDraft({ accountId }: { accountId: string }) {
   }, [update]);
 
   useEffect(() => {
-    if (!draft || draft.publishPending || stage || preparingPhoto || pickingPhoto.current || finished.current
+    if (!draft || background.pending || draft.publishPending || stage || preparingPhoto || pickingPhoto.current || finished.current
       || templateId === handledTemplate.current) return;
     const template = templates.find((item) => item.id === templateId);
     if (!template) return;
     handledTemplate.current = template.id;
     chooseTemplate(template);
-  }, [chooseTemplate, draft, preparingPhoto, stage, templateId, templates]);
+  }, [background.pending, chooseTemplate, draft, preparingPhoto, stage, templateId, templates]);
 
-  if (!draft) {
+  if (!draft || background.loading) {
     return (
       <ScrollScreen>
         <Header title="New round" right={<DoneButton label="Close" />} />
-        {loadFailed ? <Notice tone="error" message="Couldn’t open the saved draft."
+        {background.loading && background.progress?.error ? <Notice tone="error" message={background.progress.error}
+          action={{ label: 'Retry loading upload', onPress: background.retry }} />
+          : loadFailed ? <Notice tone="error" message="Couldn’t open the saved draft."
           action={{ label: 'Retry loading draft', onPress: () => {
             setLoadFailed(false);
             setLoadAttempt((previous) => previous + 1);
@@ -152,7 +155,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const canPreview = Boolean((image || draft.assetId) && title.trim());
   const busy = stage !== undefined || preparingPhoto;
   const replacePhoto = !draft.publishPending && (draft.photoRejected || sendError?.next === 'replace' || (!image && !draft.assetId));
-  const retryUpload = sendError?.next === 'upload' || (!draft.assetId && Boolean(draft.photoUploadKey));
+  const retryUpload = sendError?.next === 'upload';
   const hasRecipients = Boolean(audience?.length);
 
   function editQuestions(from: 'moment' | 'send') {
@@ -167,7 +170,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
     const previous = draftPhoto(accountId, current.photoName);
     const photo = await copyDraftPhoto(accountId, uri, randomUUID());
     try {
-      await commitDraft({ ...current, photoName: photo.name, photoUploadKey: undefined, assetId: undefined, photoRejected: false });
+      await commitDraft({ ...current, photoName: photo.name, assetId: undefined, photoRejected: false });
     } catch (cause) {
       deleteDraftPhoto(photo);
       throw cause;
@@ -252,6 +255,11 @@ function RoundDraft({ accountId }: { accountId: string }) {
     setSendError(undefined);
     let phase: RoundDeliveryStage = 'saving';
     try {
+      if (!attempt.assetId && !attempt.publishPending) {
+        setStage('saving');
+        await background.start(attempt);
+        return;
+      }
       const result = await sendRoundDraft(attempt, {
         checkDelivery: async () => {
           try {
@@ -262,15 +270,10 @@ function RoundDraft({ accountId }: { accountId: string }) {
           }
         },
         save: (fields) => commitDraft({ ...attempt, ...fields }),
-        upload: async (uploadKey) => {
-          if (!image) throw new Error('Photo missing');
-          return (await uploadPhoto(image, sessionId, 'ROUND', uploadKey)).id;
-        },
         publish: (assetId) => api.createRound({
           title: attempt.title.trim(), assetId, questions: attempt.questions,
           friendIds: attempt.friendIds, groupIds: attempt.groupIds, idempotencyKey: attempt.idempotencyKey,
         }, sessionId),
-        newUploadKey: randomUUID,
         setStage: (value) => {
           phase = value;
           setStage(value);
@@ -290,36 +293,9 @@ function RoundDraft({ accountId }: { accountId: string }) {
       setSendError({ message: 'Couldn’t save the draft on this device. Keep this screen open and try again.', next: 'send' });
       return;
     }
-    const problem = await describeApiError(cause, phase === 'uploading'
-      ? 'Couldn’t upload the photo. Try again.' : 'Couldn’t send the round. Try again.');
+    const problem = await describeApiError(cause, 'Couldn’t send the round. Try again.');
     const current = currentDraft.current;
     if (!current) return;
-    if (phase === 'uploading') {
-      const stillAvailable = Boolean(draftPhoto(accountId, current.photoName));
-      if (stillAvailable && problem.code === 'IDEMPOTENCY_MISMATCH') {
-        const next = { ...current, photoUploadKey: undefined };
-        showDraft(next);
-        await saveEdits(next);
-        setSendError({ message: 'Retry the upload using your saved photo.', next: 'upload' });
-        return;
-      }
-      const rejected = cause instanceof PhotoPreparationError || problem.status === 413 || problem.status === 415
-        || ['INVALID_PHOTO', 'PHOTO_FLAGGED', 'IMAGE_TOO_LARGE'].includes(problem.code ?? '');
-      if (rejected) {
-        const next = { ...current, photoRejected: true };
-        showDraft(next);
-        await saveEdits(next);
-      }
-      const message = !stillAvailable ? 'The photo is no longer on this device. Choose a replacement to keep going.'
-        : cause instanceof PhotoPreparationError ? cause.message
-        : problem.status === 415 ? 'This photo format isn’t supported. Choose a different photo.'
-        : problem.status === 413 ? 'This photo is too large. Choose a smaller photo.'
-        : problem.message;
-      const next = rejected || !stillAvailable ? 'replace' : 'upload';
-      setSendError({ message: next === 'upload' ? `${message} Your photo and draft are saved.` : message, next });
-      return;
-    }
-
     if (phase === 'sending' && problem.code === 'TEXT_FLAGGED') {
       const next = { ...current, publishPending: false, textRejected: true };
       showDraft(next);
@@ -328,7 +304,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
     }
 
     if (phase === 'sending' && problem.code === 'PHOTO_NOT_FOUND') {
-      const next = { ...current, assetId: undefined, photoUploadKey: undefined, publishPending: false };
+      const next = { ...current, assetId: undefined, publishPending: false };
       showDraft(next);
       await saveEdits(next);
       const stillAvailable = Boolean(draftPhoto(accountId, next.photoName));
@@ -352,6 +328,58 @@ function RoundDraft({ accountId }: { accountId: string }) {
       : currentDraft.current?.publishPending && problem.status === undefined
         ? 'Couldn’t confirm delivery. Your photo is uploaded. Check delivery to see whether the round was sent.'
       : problem.message, next: 'send' });
+  }
+
+  async function finishBackgroundDraft() {
+    try {
+      const code = background.progress?.code;
+      if (code === 'TEXT_FLAGGED') await commitDraft({ ...draft!, textRejected: true });
+      if (code === 'PHOTO_FLAGGED' || code === 'INVALID_PHOTO' || code === 'IMAGE_TOO_LARGE') {
+        await commitDraft({ ...draft!, photoRejected: true });
+      }
+      if (code === 'IDEMPOTENCY_MISMATCH' && sessionId) {
+        const sent = await api.publishedRound(draft!.idempotencyKey, sessionId);
+        await background.cancel();
+        await showPublished(sent, false);
+        return;
+      }
+      await background.cancel();
+    } catch (cause) {
+      const problem = await describeApiError(cause, 'Couldn’t update the saved send. Try again.');
+      setSendError({ message: problem.message, next: 'send' });
+    }
+  }
+
+  if (background.pending || background.roundId) {
+    const progress = background.progress;
+    return (
+      <ScrollScreen>
+        <Header title="New round" right={<DoneButton label="Close" />} />
+        {background.roundId ? <>
+          <Notice tone="success" message="Round sent." />
+          <Button label="View round" onPress={() => {
+            const id = background.roundId!;
+            background.clearResult();
+            router.replace({ pathname: '/round/[id]', params: { id } });
+          }} />
+          <Button label="Start another round" variant="secondary" onPress={() => {
+            background.clearResult();
+            currentDraft.current = blankDraft();
+            setDraft(currentDraft.current);
+          }} />
+        </> : <>
+          <MomentPreview title={title} image={image} questions={questions} uploaded={false} />
+          {progress?.error ? <Notice tone="error" message={progress.error} /> : null}
+          {progress?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{progress.message}</Text> : null}
+          {sendError?.message ? <Notice tone="error" message={sendError.message} /> : null}
+          {progress?.error && !progress.terminal
+            ? <Button label="Retry upload" testID={testIds.draft.send} onPress={background.retry} /> : null}
+          <Button label={progress?.terminal ? 'Return to draft' : 'Cancel send'} variant="secondary"
+            disabled={progress?.message === 'Cancelling send…'} onPress={finishBackgroundDraft} />
+          {!progress?.terminal ? <Text style={styles.note}>You can leave this screen while your round sends.</Text> : null}
+        </>}
+      </ScrollScreen>
+    );
   }
 
   const header = <Header title="New round" right={<DoneButton label="Close" disabled={busy} />} />;

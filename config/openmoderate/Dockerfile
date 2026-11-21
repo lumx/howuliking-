@@ -1,0 +1,15 @@
+FROM docker.io/library/python:3.12-slim-bookworm
+
+ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 OPENMODERATE_CACHE_DIR=/models HF_HOME=/models/hf HF_HUB_OFFLINE=1
+
+RUN pip install torch==2.15.0+cpu torchvision==0.29.2+cpu --index-url https://download.pytorch.org/whl/cpu \
+    && pip install 'openmoderate[server]==1.1.6' 'open_clip_torch==4.2.2' \
+    && useradd --create-home --uid 1000 moderator
+
+# Copy the upstream model files without running its x86 image on ARM64.
+COPY --from=ghcr.io/karammm/openmoderate:1.1.6@sha256:0cf9959b800d4ff8a99d1136a29e53d6040b30d85e41579e6c34f748d6abac57 --chown=1000:1000 /models /models
+USER moderator
+
+EXPOSE 8000
+HEALTHCHECK CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+CMD ["openmoderate", "serve", "--host", "0.0.0.0", "--port", "8000"]

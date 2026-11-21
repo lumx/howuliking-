@@ -9,15 +9,13 @@ import javax.imageio.stream.MemoryCacheImageInputStream;
 
 import app.howuliking.ApiFailure;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.multipart.MultipartFile;
 
 final class PreparedJpeg {
     private static final int MIN_EDGE = 80;
 
     private PreparedJpeg() {}
 
-    static byte[] read(MultipartFile file, int maxEdge, int maxKiB, boolean square) {
-        byte[] bytes = bytes(file, maxKiB);
+    static void validate(byte[] bytes, int maxEdge, boolean square) {
         try {
             validateMarkers(bytes);
             try (var image = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
@@ -36,18 +34,6 @@ final class PreparedJpeg {
                     reader.dispose();
                 }
             }
-            return bytes;
-        } catch (IOException failure) {
-            throw invalid();
-        }
-    }
-
-    static byte[] bytes(MultipartFile file, int maxKiB) {
-        if (file.getSize() > maxKiB * 1024L) {
-            throw new ApiFailure(HttpStatus.CONTENT_TOO_LARGE, "IMAGE_TOO_LARGE", "Choose a smaller photo.");
-        }
-        try {
-            return file.getBytes();
         } catch (IOException failure) {
             throw invalid();
         }

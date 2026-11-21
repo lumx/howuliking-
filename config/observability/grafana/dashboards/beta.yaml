@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: Public beta
+    orgId: 1
+    folder: Public beta
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /var/lib/howuliking-dashboards

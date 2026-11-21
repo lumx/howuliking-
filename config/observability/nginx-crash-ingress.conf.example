@@ -1,0 +1,18 @@
+# Define this zone in the nginx http context.
+limit_req_zone $binary_remote_addr zone=crash_ingest:10m rate=12r/m;
+
+# In the TLS server for the public crash-ingestion hostname, include the
+# following locations and supply the certificate using the existing TLS setup.
+# Restore the client address only from the trusted ingress before applying the IP limit.
+# location ~ ^/api/[0-9]+/envelope/?$ {
+#     limit_except POST { deny all; }
+#     limit_req zone=crash_ingest burst=12 nodelay;
+#     limit_req_status 429;
+#     client_max_body_size 1m;
+#     access_log off;
+#     proxy_set_header Host $host;
+#     proxy_set_header X-Forwarded-Proto https;
+#     proxy_set_header X-Forwarded-For "";
+#     proxy_pass http://127.0.0.1:8010;
+# }
+# location / { return 404; }

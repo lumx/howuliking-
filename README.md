@@ -51,11 +51,25 @@ API failures include an `X-Request-ID` header. Controller failures and Spring Se
 
 The local backend stores photos in the `howuliking-local` bucket at `http://127.0.0.1:9090` using dummy credentials. S3Mock keeps objects in a named Podman volume across `./scripts/dev down` and `./scripts/dev up`. The backend serves photos through the authenticated media endpoint.
 
+### Local photo moderation
+
+For real photo checks, start the self-hosted CPU model before starting Spring. The first build downloads the runtime and bundles the upstream model weights. It uses no cloud account or per-image API fees. The container listens on loopback and requires the matching API key.
+
+```sh
+podman compose -f compose.moderation.yaml up --build -d
+curl --fail http://127.0.0.1:8000/health
+RATING_MODERATION_URL=http://127.0.0.1:8000 RATING_MODERATION_API_KEY=local-moderation ./scripts/dev backend local
+```
+
+Wait for `model_loaded` to be `true` before uploading a photo. Uncomment the matching settings in `.env` to enable the model for future local backend launches. When the URL is unset, the local profile accepts photos after the usual JPEG checks and skips model inference. Automated tests use fixtures. Stop the model with `podman compose -f compose.moderation.yaml down`. [OpenModerate server documentation](https://github.com/karammm/openmoderate-image-moderation/blob/v1.1.6/docs/guide/server.md)
+
+### Legacy local photos
+
 For a checkout with legacy local photos, stop Spring before switching storage. Copy each legacy UUID-named JPEG into the bucket using the same filename as its object key and `image/jpeg` as its content type. Download and compare the copies before starting Spring. Retain the source files.
 
 ### Review the local app
 
-Both review builds use the local services above. Android needs `adb reverse` for ports 8080 and 4433, which `./scripts/dev android local` sets up. Use [Mailpit](http://127.0.0.1:18025) for the latest sign-in code for each test account.
+Both review builds use the local services above. Android needs `adb reverse` for API, authentication, and signed uploads on ports 8080, 4433, and 9090. The local Android scripts set up those mappings. Find the latest sign-in code for each test account in the local mail sink. [Mailpit](http://127.0.0.1:18025)
 
 ```sh
 node scripts/test-local-auth.mjs --seed-review
@@ -80,43 +94,51 @@ The app resizes and compresses images to JPEG on the device and removes location
 | Round thumbnail | 160 × 160 px | 32 KiB | Home feed rows |
 | Profile picture | 256 × 256 px | 96 KiB | The owner's profile and accepted friends' views |
 
-The backend validates the prepared files, screens them when moderation is enabled, and stores the accepted bytes in private object storage. Round thumbnails are stored alongside detail images so another device can fetch the smaller variant. Older rounds with one stored image use that image for both views. Use the [OpenAPI contract](backend/openapi/openapi.yaml) for multipart fields and retries.
+Send saves the draft and prepared photos on the device. The app reserves an upload with the photos' exact lengths and SHA-256 checksums, then transfers the files directly to private staging with signed PUTs. iOS uses file-backed background transfers and Android uses WorkManager. Relaunch checks the original job and resumes missing transfers. Once both files arrive, a backend worker screens the bytes and publishes the round, including invitations and Activity, without waiting for the app. Progress and retries stay with the draft. [Upload API](backend/openapi/openapi.yaml)
+
+The backend stores approved detail images and thumbnails together for authenticated delivery. Older rounds with one stored image use that image for both views. Profile photo processing uses the same queue. The current avatar is replaced only when the user saves the profile with an approved photo.
 
 The media endpoint checks access on every fetch and returns `Cache-Control: no-store, private`. The app clears its temporary display files when the screen loses focus or the app goes into the background. It fetches images again on focus or resume. Saving profile text alone preserves the current picture. An explicit removal clears it, and an expired upload can be retried with the selected photo.
 
-Unattached uploads become eligible for cleanup after one day. Cleanup marks them unavailable and releases the upload key before deleting the objects. Failed deletions are retried. Account deletion revokes media access immediately and schedules removal of both round variants and profile pictures.
+Staging cleanup runs after the signed URLs expire. Failed publication attempts keep a cleanup record until their private objects can be deleted. A periodic sweep checks committed media and active cleanup records before removing orphaned approved objects. Unattached approved photos become eligible for cleanup after one day. Account deletion cancels pending uploads, revokes media access immediately, and schedules removal of existing photos.
 
 ## Environment profiles
 
 | Profile | Backend | Expo |
 | --- | --- | --- |
 | `local` | Default. Podman PostgreSQL, Kratos, Mailpit, and S3Mock. | Local development client with app ID `com.howuliking.app.local`. Uses `apps/mobile/.env` and defaults to `http://localhost:8080`. |
-| `dev` | Deployment-only PostgreSQL, Kratos, private S3-compatible object storage, AWS Rekognition, and Firebase Cloud Messaging. | Internal build with app ID `com.howuliking.app.dev`. EAS reads the `preview` environment. |
+| `dev` | Deployment-only PostgreSQL, Kratos, private S3-compatible object storage, self-hosted OpenModerate, and optional Firebase Cloud Messaging. | Internal build with app ID `com.howuliking.app.dev`. EAS reads the `preview` environment. |
 | `prod` | Same integrations as dev, with separate production resources and credentials. | Store build with bundle ID `com.howuliking.app`. EAS reads the `production` environment. |
 
-For a hosted backend, set `SPRING_PROFILES_ACTIVE=dev` or `SPRING_PROFILES_ACTIVE=prod` on the same container image. Use local fixtures when verifying these profiles on your Mac. These profiles require `RATING_JDBC_URL`, `RATING_DB_USER`, `RATING_DB_PASSWORD`, `RATING_JWT_ISSUER`, `RATING_PUBLIC_URL`, `RATING_JWT_JWKS`, `RATING_AUTH_ADMIN_URL`, and `RATING_AUTH_ADMIN_TOKEN` for that environment. Configure AWS credentials for Rekognition through the deployment environment.
+For a hosted backend, set `SPRING_PROFILES_ACTIVE=dev` or `SPRING_PROFILES_ACTIVE=prod` on the same container image. Use local fixtures when verifying these profiles on your Mac. These profiles require `RATING_JDBC_URL`, `RATING_DB_USER`, `RATING_DB_PASSWORD`, `RATING_JWT_ISSUER`, `RATING_PUBLIC_URL`, `RATING_JWT_JWKS`, `RATING_AUTH_ADMIN_URL`, and `RATING_AUTH_ADMIN_TOKEN` for that environment.
 
 ### Database connections
 
 Java 25 virtual threads handle blocking servlet requests. Spring Boot manages Hikari with up to eight connections per app instance (`RATING_DB_POOL_SIZE`) and zero minimum idle. Hikari and the example PgDog configs each allow three seconds for pool checkout. The app's JDBC socket read timeout is eight seconds (`RATING_DB_SOCKET_TIMEOUT_SECONDS`). PgDog pools PostgreSQL server connections, with up to eight per database/user pair in the local config. Keep the combined connection budget below the provider limit with capacity left for Flyway and operations. Readiness checks run a query through the application pool and require the primary.
 
-Set `RATING_UPLOAD_DB_SLOTS` to the same value on all app instances. Its default is four. PostgreSQL enforces this limit across instances while uploads hold a primary connection during object writes. Keep the limit below PgDog's primary pool capacity for the application user so voting and other API requests have room to run during slow uploads. Run Flyway against the direct primary before starting a new application version.
+Set `RATING_PHOTO_WORKERS` per app instance based on CPU, memory, object storage, and moderation capacity. It defaults to four. Workers use short primary database operations to claim and finish jobs. They release database connections during storage and moderation calls. Run Flyway against the direct primary before starting a new application version.
 
 Hosted beta can start with `RATING_JDBC_URL` pointing directly at the primary. To use PgDog, adapt [the hosted example](config/pgdog/hosted.example.toml), supply `users.toml` through secret storage, and point `RATING_JDBC_URL` to the private PgDog listener. Enable verified TLS on both connections and set `RATING_MIGRATION_JDBC_URL` to the direct primary JDBC URL. The example supports adding a managed replica. Authorization, writes, media access, and live results use the primary. PgDog can route an explicit read-only transaction to a replica even with `prefer_primary`, so transactions that read permissions or freshly committed data use the default transaction access mode. Reserve `/* pgdog_role: replica */` for queries that can tolerate lag, such as offline reports. Verify replay lag and failover in hosted `dev` before enabling replica queries. [PgDog routing](https://docs.pgdog.dev/features/load-balancer/manual-routing/) · [Read-only transactions](https://docs.pgdog.dev/features/load-balancer/transactions/)
 
 ### Hosted photo storage
 
-Use separate private object storage buckets and server-side credentials for `dev` and `prod`. Set `RATING_STORAGE_ENDPOINT` to the regional HTTPS origin, `RATING_STORAGE_REGION` to the bucket region, and provide `RATING_STORAGE_BUCKET`, `RATING_STORAGE_ACCESS_KEY`, and `RATING_STORAGE_SECRET_KEY`. For Hetzner Falkenstein, the endpoint is `https://fsn1.your-objectstorage.com` and the region is `fsn1`. Hosted requests use the bucket name in the hostname. Set `RATING_MODERATION_REGION` independently for AWS Rekognition. It defaults to `eu-central-1`. [Hetzner S3 configuration](https://docs.hetzner.com/storage/object-storage/getting-started/using-s3-api-tools/)
+Use separate private R2 buckets and bucket-scoped server credentials for synthetic preview and real tester data. Set `RATING_STORAGE_ENDPOINT` to the HTTPS S3 origin for the bucket's jurisdiction, set `RATING_STORAGE_REGION=auto`, and provide `RATING_STORAGE_BUCKET`, `RATING_STORAGE_ACCESS_KEY`, and `RATING_STORAGE_SECRET_KEY`. Verify the S3 host returned by the signer with the real bucket before enabling uploads. [ADR 0002](docs/adr/0002-private-r2-beta-photo-storage.md)
+
+Host OpenModerate on the backend's private container network without publishing its port. Set `RATING_MODERATION_URL` to its private origin (for example `http://openmoderate:8000`) and set `RATING_MODERATION_API_KEY` to the secret supplied as `OPENMODERATE_API_KEY` on the model container. Use HTTPS if the request crosses hosts. Hosted profiles require these settings, and moderation failures cause the worker to retry without publishing. Measure the selected model's throughput and review its decisions on labeled examples before enabling public uploads.
 
 Hosted backend URLs for the public site, Kratos admin proxy, storage, JWT issuer, and JWKS must use HTTPS. The backend container requires exactly one hosted profile. Photo uploads share a PostgreSQL-backed limit of 10 attempts per account per minute. Clients that hit the limit receive HTTP 429 with a `Retry-After` header.
 
-Older builds send a single file. The prepared round upload requires a kind and a thumbnail. Coordinate the backend rollout with updated mobile builds, or support the older upload format if those builds need to stay active.
+Roll out the new backend and mobile builds together. The mobile upload API now uses `/v1/media/uploads`. The authenticated photo download API continues to serve existing media.
 
-Mobile photo uploads have a 45-second request deadline. A hosted round upload makes two moderation calls and two storage writes in sequence, each with an eight-second timeout. Other mobile API requests use a 20-second deadline. An upload is subject to both the shared limit and a per-instance limit of half its Hikari pool, rounded down to a minimum of one. A busy upload returns a retryable `503`. A retry after an uncertain response reuses the original upload key.
+Signed URLs expire 15 minutes after reservation. An unused URL creates no object. The worker gives in-flight transfers five extra minutes to finish before expiring incomplete jobs, then sweeps staging keys for expired, cancelled, failed, and completed jobs. Verify hosted signed PUTs with matching and mismatched lengths, content types, and checksums, plus staging reads and deletes, before enabling the beta deployment. Configure a lifecycle rule to expire keys under `staging/` after two days as a fallback. Keep approved media outside that rule. [R2 object lifecycles](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)
 
 In EAS, set HTTPS URLs for `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_AUTH_URL` separately for `preview` and `production`. Run `eas build --platform ios --profile dev` or `eas build --platform ios --profile prod` from `apps/mobile`. Store only public client settings in Expo.
 
 Use the `local` profile for day-to-day Xcode and Metro work. Release-profile commands skip local Expo dotenv files. Regenerate the iOS project after an Expo SDK upgrade or before switching profiles with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --clean --platform ios`. Substitute the target profile and set `EXPO_NO_DOTENV=1` for dev or prod. This replaces the generated iOS directory.
+
+## Local observability
+
+Run `./scripts/dev observability:up metrics` after starting the backend to add Prometheus and Grafana. Use `traces` for Alloy, Loki and Tempo, `infra` for infrastructure metrics and test alerts, or `crash` for GlitchTip. The `full` profile starts all four groups. Use `./scripts/dev observability:down full` to stop the optional services. See [ADR 0003](docs/adr/0003-privacy-and-gdpr.md) for the trace-enabled launcher, crash build variables, consent, and release checks.
 
 ## Verify
 
@@ -132,11 +154,15 @@ With local Kratos, Mailpit, and Spring running on the default ports, run `node s
 
 The November 20, 2026 local media check passed with 31 backend tests, 18 mobile tests, TypeScript checking, the signed smoke test, and a disposable V17-to-V18 database upgrade. The iPhone release build passed revocation on resume. The Android release build kept the selected profile photo through an expired upload and saved it on retry.
 
+## Architecture decisions and performance testing
+
+See the [architecture decision records](docs/adr/README.md) and the [workstation benchmark runbook](docs/runbooks/workstation-benchmarks.md) for the Docker beta topology, Mac-side load tests, and capacity comparisons with and without model inference.
+
 ## Configure store builds
 
 - Set `RATING_INSTALL_URL` to an HTTPS page with links to both stores and set a monitored `RATING_SUPPORT_EMAIL` for each hosted profile. Use the same HTTPS origin for `RATING_PUBLIC_URL` and `EXPO_PUBLIC_API_URL`. The public support, privacy, terms, and account deletion pages live at `/support`, `/privacy`, `/terms`, and `/delete-account`.
 - Set `RATING_IOS_APP_ID` to the Apple Team ID followed by the matching iOS bundle ID. Set `RATING_ANDROID_PACKAGE_ID` to the matching Android application ID and `RATING_ANDROID_CERT_SHA256` to the colon-delimited SHA-256 fingerprint of the app signing certificate. If Play App Signing is in use, take the fingerprint from the app signing certificate in Play Console. Serve `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` directly over HTTPS. Both app profiles derive their associated host from `EXPO_PUBLIC_API_URL`. [Android App Links setup](https://developer.android.com/training/app-links/configure-assetlinks)
-- Give the backend AWS credentials with permission for Rekognition image moderation.
+- Configure the private OpenModerate endpoint and verify that an unsafe decision or a moderation outage prevents publication.
 - The first public beta uses PostgreSQL-backed Activity with Firebase push disabled. Omit the Firebase service files from this build.
 - To enable push in a later build, register its bundle ID and application ID in Firebase. Upload the matching APNs key and supply `GoogleService-Info.plist` and `google-services.json` as the EAS file variables `GOOGLE_SERVICES_IOS` and `GOOGLE_SERVICES_ANDROID`. Set `RATING_PUSH_ENABLED=true` and `RATING_FIREBASE_PROJECT_ID` on the backend and provide Google Application Default Credentials with FCM permission. Verify live push before releasing a push-enabled build. [Firebase iOS setup](https://firebase.google.com/docs/cloud-messaging/ios/get-started) · [Firebase Android setup](https://firebase.google.com/docs/cloud-messaging/android/get-started) · [Firebase Admin credentials](https://firebase.google.com/docs/admin/setup)
 - Verify live email, account deletion, camera access, and signed Universal Links and App Links before sending builds to reviewers. See [store copy, disclosure and review notes](apps/mobile/store/README.md).

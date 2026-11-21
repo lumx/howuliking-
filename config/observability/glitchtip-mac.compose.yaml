@@ -1,0 +1,10 @@
+services:
+  glitchtip:
+    # The pinned ARM image fails to execute in Podman and Granian fails
+    # under x86 emulation. Uvicorn serves the same ASGI app and task worker.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python manage.py init_database
+        exec uvicorn glitchtip.asgi:application --host 0.0.0.0 --port 8000 --loop asyncio --http h11 --no-access-log

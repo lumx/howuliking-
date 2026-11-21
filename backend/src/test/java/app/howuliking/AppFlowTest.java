@@ -2,12 +2,19 @@ package app.howuliking;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.Year;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -19,17 +26,19 @@ import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 
 import app.howuliking.media.MediaService;
+import app.howuliking.media.OpenModerateClient;
+import app.howuliking.generated.model.MediaUploadStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -37,11 +46,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -51,14 +61,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
-import software.amazon.awssdk.services.rekognition.RekognitionClient;
-import software.amazon.awssdk.services.rekognition.model.DetectModerationLabelsRequest;
-import software.amazon.awssdk.services.rekognition.model.DetectModerationLabelsResponse;
-import software.amazon.awssdk.services.rekognition.model.ModerationLabel;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
-import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -76,12 +81,16 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
         "rating.android-package-id=com.howuliking.app.dev",
         "rating.android-cert-sha256=ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab:ab",
         "rating.install-url=https://install.example.test",
-        "logging.file.name="
+        "logging.file.name=",
+        "rating.scrape-token=metrics-fixture-only",
+        "rating.photo-poll-ms=100",
+        "rating.photo-workers=8",
+        "spring.datasource.hikari.maximum-pool-size=8"
 })
 @ActiveProfiles("local")
 @Testcontainers
@@ -115,16 +124,93 @@ class AppFlowTest {
     @Autowired RequestDiagnostics diagnostics;
     @Autowired AccountDeletionService deletions;
     @Autowired MediaService media;
-    @MockitoBean RekognitionClient moderation;
+    @LocalServerPort int port;
+    @MockitoBean OpenModerateClient moderation;
     @MockitoSpyBean S3Client storage;
 
+    private static final HttpClient uploadHttp = HttpClient.newHttpClient();
     private MockMvc http;
 
     @BeforeEach
     void mvc() {
-        when(moderation.detectModerationLabels(any(DetectModerationLabelsRequest.class)))
-                .thenReturn(DetectModerationLabelsResponse.builder().build());
+        when(moderation.isSafe(any(byte[].class))).thenReturn(true);
         http = MockMvcBuilders.webAppContextSetup(context).addFilters(diagnostics).apply(springSecurity()).build();
+    }
+
+    @Test
+    void assignsItsOwnTraceAndRequestIdToUnauthorizedApiResponses() throws Exception {
+        String forged = "11111111111111111111111111111111";
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/me"))
+                .header("traceparent", "00-" + forged + "-2222222222222222-01").build();
+        var response = uploadHttp.send(request, HttpResponse.BodyHandlers.discarding());
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(response.headers().firstValue("X-Request-ID").orElseThrow()).matches("[0-9a-f-]{36}");
+        assertThat(response.headers().firstValue("X-Trace-ID").orElseThrow()).matches("[0-9a-f]{32}").isNotEqualTo(forged);
+    }
+
+    @Test
+    void prometheusRequiresItsDedicatedScrapeToken() throws Exception {
+        String url = "http://127.0.0.1:" + port + "/actuator/prometheus";
+        var request = HttpRequest.newBuilder(URI.create(url));
+        var unauthorized = uploadHttp.send(request.build(), HttpResponse.BodyHandlers.discarding());
+        assertThat(unauthorized.statusCode()).isEqualTo(403);
+        var wrongToken = uploadHttp.send(request.header("Authorization", "Bearer wrong-token").build(),
+                HttpResponse.BodyHandlers.discarding());
+        assertThat(wrongToken.statusCode()).isEqualTo(403);
+        var scrape = uploadHttp.send(request.setHeader("Authorization", "Bearer metrics-fixture-only").build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(scrape.statusCode()).isEqualTo(200);
+        assertThat(scrape.body()).contains("jvm_memory_used_bytes", "http_server_requests_seconds_bucket");
+    }
+
+    @Test
+    void mobileDiagnosticsRequireConsentAndWithdrawalRemovesExistingBatches() throws Exception {
+        UUID owner = profile("diagnosticsfixture");
+        String consent = "/v1/me/diagnostics-consent";
+        String diagnostics = "/v1/diagnostics/mobile";
+        var batch = post(diagnostics).with(as(owner)).contentType(MediaType.APPLICATION_JSON).content("""
+                {"id":"%s","events":[{"operation":"PHOTO_PUT","outcome":"HTTP_ERROR","durationMs":83,"status":503}]}
+                """.formatted(UUID.randomUUID()));
+        http.perform(get(consent).with(as(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false));
+        http.perform(batch).andExpect(status().isForbidden());
+        http.perform(put(consent).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"enabled":true,"noticeVersion":1}
+                        """)).andExpect(status().isNoContent());
+        http.perform(post(diagnostics).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(" ".repeat(16_385))).andExpect(status().is(413));
+        http.perform(batch).andExpect(status().isNoContent());
+        http.perform(batch).andExpect(status().isNoContent());
+        assertThat(jdbc.sql("select count(*) from mobile_diagnostics_batches where account_id = :account")
+                .param("account", owner).query(Integer.class).single()).isEqualTo(1);
+        http.perform(put(consent).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"enabled":false,"noticeVersion":1}
+                        """)).andExpect(status().isNoContent());
+        http.perform(batch).andExpect(status().isForbidden());
+        assertThat(jdbc.sql("select count(*) from mobile_diagnostics_batches where account_id = :account")
+                .param("account", owner).query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void reservesAnOwnerOnlyBackgroundUploadAndReplaysTheSameJob() throws Exception {
+        UUID owner = profile("backgroundphoto");
+        UUID stranger = profile("backgroundother");
+        UUID key = UUID.randomUUID();
+        var descriptor = Map.of("byteLength", 900, "sha256", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        String body = json.writeValueAsString(Map.of("kind", "AVATAR", "detail", descriptor));
+        var reservation = post("/v1/media/uploads").with(as(owner)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+        String job = field(http.perform(reservation).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("UPLOADING"))
+                .andExpect(jsonPath("$.transfers[0].headers.content-length").value("900"))
+                .andReturn(), "id");
+        http.perform(reservation).andExpect(status().isAccepted()).andExpect(jsonPath("$.id").value(job));
+        http.perform(get("/v1/media/uploads/{id}", job).with(as(stranger))).andExpect(status().isNotFound());
+        http.perform(delete("/v1/media/uploads/{id}", job).with(as(owner))).andExpect(status().isNoContent());
+        http.perform(get("/v1/media/uploads/{id}", job).with(as(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.transfers").isEmpty());
     }
 
     @Test
@@ -135,7 +221,7 @@ class AppFlowTest {
                     {"username":"termsfixture","displayName":"Terms Fixture"}
                     """);
         http.perform(profile).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
-        http.perform(preparedUpload(id, UUID.randomUUID(), "AVATAR", new byte[]{0}, null))
+        http.perform(reserveUpload(id, UUID.randomUUID(), "AVATAR", new byte[]{0}, null))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
         http.perform(post("/v1/templates").with(as(id)).contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -167,17 +253,17 @@ class AppFlowTest {
         UUID other = profile("anotherupload");
         byte[] photo = jpeg(96, 96);
         for (int attempt = 0; attempt < 10; attempt++) {
-            http.perform(preparedUpload(account, UUID.randomUUID(), "AVATAR", photo, null))
-                    .andExpect(status().isCreated());
+            http.perform(reserveUpload(account, UUID.randomUUID(), "AVATAR", photo, null))
+                    .andExpect(status().isAccepted());
         }
-        http.perform(preparedUpload(account, UUID.randomUUID(), "AVATAR", new byte[]{0}, null))
+        http.perform(reserveUpload(account, UUID.randomUUID(), "AVATAR", new byte[]{0}, null))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(result -> assertThat(Long.parseLong(result.getResponse().getHeader("Retry-After")))
                         .isBetween(1L, 60L))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("MEDIA_UPLOAD_RATE_LIMIT"));
-        http.perform(preparedUpload(other, UUID.randomUUID(), "AVATAR", photo, null))
-                .andExpect(status().isCreated());
+        http.perform(reserveUpload(other, UUID.randomUUID(), "AVATAR", photo, null))
+                .andExpect(status().isAccepted());
     }
 
     @Test
@@ -192,104 +278,234 @@ class AppFlowTest {
 
         for (byte[] invalid : List.of(jpeg(257, 257), jpeg(79, 79), jpeg(96, 128),
                 Arrays.copyOf(valid, valid.length - 2), withMetadata.toByteArray())) {
-            http.perform(preparedUpload(owner, UUID.randomUUID(), "AVATAR", invalid, null))
-                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_PHOTO"));
+            assertThat(transferAndAwait(owner, UUID.randomUUID(), "AVATAR", invalid, null).getErrorCode())
+                    .isEqualTo("INVALID_PHOTO");
         }
-        http.perform(preparedUpload(owner, UUID.randomUUID(), "ROUND", jpeg(1441, 80), valid))
-                .andExpect(status().isBadRequest());
-        http.perform(preparedUpload(owner, UUID.randomUUID(), "ROUND", valid, jpeg(161, 161)))
-                .andExpect(status().isBadRequest());
-        http.perform(preparedUpload(owner, UUID.randomUUID(), "ROUND", valid, new byte[32 * 1024 + 1]))
+        assertThat(transferAndAwait(owner, UUID.randomUUID(), "ROUND", jpeg(1441, 80), valid).getErrorCode())
+                .isEqualTo("INVALID_PHOTO");
+        assertThat(transferAndAwait(owner, UUID.randomUUID(), "ROUND", valid, jpeg(161, 161)).getErrorCode())
+                .isEqualTo("INVALID_PHOTO");
+        http.perform(reserveUpload(owner, UUID.randomUUID(), "ROUND", valid, new byte[32 * 1024 + 1]))
                 .andExpect(status().is(413)).andExpect(jsonPath("$.code").value("IMAGE_TOO_LARGE"));
-        http.perform(preparedUpload(owner, UUID.randomUUID(), "ROUND", valid, null))
+        http.perform(reserveUpload(owner, UUID.randomUUID(), "ROUND", valid, null))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
-    void partialRoundUploadIsInvisibleUntilRetryAndCleanupDeletesBothObjects() throws Exception {
+    void aPartialUploadCanResumeAndOnlyTheScreenedCopiesAreExposed() throws Exception {
         UUID owner = profile("retryphotopair");
         UUID key = UUID.randomUUID();
         byte[] detail = jpeg(200, 120);
         byte[] thumbnail = jpeg(96, 96);
-        doAnswer(invocation -> {
-            PutObjectRequest request = invocation.getArgument(0);
-            if (request.key().endsWith("-thumbnail.jpg")) {
-                throw SdkClientException.create("Simulated thumbnail storage interruption");
-            }
-            return invocation.callRealMethod();
-        }).when(storage).putObject(any(PutObjectRequest.class), any(RequestBody.class));
-        http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
-                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("PHOTO_STORAGE_UNAVAILABLE"));
-
-        UUID asset = jdbc.sql("select id from media_assets where upload_key = :key and not ready")
-                .param("key", key).query(UUID.class).single();
-        http.perform(get("/v1/media/{id}", asset).with(as(owner))).andExpect(status().isNotFound());
-        http.perform(get("/v1/media/{id}", asset).with(as(owner)).param("variant", "THUMBNAIL"))
-                .andExpect(status().isNotFound());
-        assertThat(storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(asset + ".jpg")).contentLength())
-                .isEqualTo(detail.length);
-
-        reset(storage);
-        http.perform(preparedUpload(owner, key, "ROUND", jpeg(201, 120), thumbnail))
+        var request = reserveUpload(owner, key, "ROUND", detail, thumbnail);
+        var job = parseUpload(http.perform(request).andExpect(status().isAccepted()).andReturn());
+        transfer(job, detail, null);
+        http.perform(get("/v1/media/{id}", job.getId()).with(as(owner))).andExpect(status().isNotFound());
+        http.perform(reserveUpload(owner, key, "ROUND", jpeg(201, 120), thumbnail))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
-        http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(asset.toString()));
-        http.perform(preparedUpload(owner, key, "ROUND", detail, jpeg(100, 100)))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
-        http.perform(preparedUpload(owner, key, "AVATAR", thumbnail, null)).andExpect(status().isConflict());
+        http.perform(reserveUpload(owner, key, "ROUND", detail, jpeg(100, 100))).andExpect(status().isConflict());
+
+        var resumed = parseUpload(http.perform(request).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.transfers.length()").value(1))
+                .andExpect(jsonPath("$.transfers[0].variant").value("THUMBNAIL")).andReturn());
+        transfer(resumed, detail, thumbnail);
+        UUID asset = awaitUpload(owner, job.getId()).getAssetId();
+        assertThat(asset).isNotNull();
+        http.perform(request).andExpect(status().isAccepted()).andExpect(jsonPath("$.assetId").value(asset.toString()));
         http.perform(get("/v1/media/{id}", asset).with(as(owner))).andExpect(content().bytes(detail));
         http.perform(get("/v1/media/{id}", asset).with(as(owner)).param("variant", "THUMBNAIL"))
                 .andExpect(content().bytes(thumbnail));
+    }
 
-        jdbc.sql("update media_assets set created_at = now() - interval '2 days' where id = :id")
-                .param("id", asset).update();
-        media.removeUnusedPhotos();
-        assertThat(jdbc.sql("select id from media_assets where id = :id").param("id", asset)
-                .query(UUID.class).optional()).isEmpty();
-        for (String suffix : List.of(".jpg", "-thumbnail.jpg")) {
-            assertThatThrownBy(() -> storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(asset + suffix)))
-                    .isInstanceOfSatisfying(S3Exception.class, failure -> assertThat(failure.statusCode()).isEqualTo(404));
+    @Test
+    void aPartiallyTransferredRoundPublishesOnceWithTheAudienceSelectedAtSend() throws Exception {
+        UUID host = profile("queuedhost");
+        UUID original = profile("queuedoriginal");
+        UUID added = profile("queuedlate");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :original), (:host, :added)")
+                .param("host", host).param("original", original).param("added", added).update();
+        String group = field(http.perform(post("/v1/groups").with(as(host))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("name", "Karaoke", "memberIds", List.of(original)))))
+                .andExpect(status().isOk()).andReturn(), "id");
+        UUID key = UUID.randomUUID();
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        var round = queuedRound("queued-round", List.of(), List.of(group));
+        MediaUploadStatus job = parseUpload(http.perform(reserveUpload(host, key, "ROUND", detail, thumbnail, round))
+                .andExpect(status().isAccepted()).andReturn());
+        transfer(job, detail, null);
+        http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "queued-round"))
+                .andExpect(status().isNotFound());
+        http.perform(put("/v1/groups/{id}", group).with(as(host)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("name", "Karaoke", "memberIds", List.of(original, added)))))
+                .andExpect(status().isOk());
+        transfer(job, null, thumbnail);
+
+        var result = awaitUpload(host, job.getId());
+        assertThat(result.getStatus()).isEqualTo(MediaUploadStatus.StatusEnum.SUCCEEDED);
+        UUID id = result.getRoundId();
+        assertThat(id).isNotNull();
+        http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "queued-round"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id.toString()));
+        http.perform(get("/v1/rounds/{id}", id).with(as(original))).andExpect(status().isOk());
+        http.perform(get("/v1/rounds/{id}", id).with(as(added))).andExpect(status().isNotFound());
+        http.perform(reserveUpload(host, key, "ROUND", detail, thumbnail, round)).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.roundId").value(id.toString())).andExpect(jsonPath("$.transfers").isEmpty());
+        assertThat(jdbc.sql("select user_id from activity_items where kind = 'ROUND_INVITE' and entity_id = :round")
+                .param("round", id).query(UUID.class).list()).containsExactly(original);
+    }
+
+    @Test
+    void losingAllEligibleRecipientsRollsBackPublicationAfterTheObjectWrites() throws Exception {
+        UUID host = profile("queuedrollbackhost");
+        UUID voter = profile("queuedrollbackvoter");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :voter)")
+                .param("host", host).param("voter", voter).update();
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        var job = parseUpload(http.perform(reserveUpload(host, UUID.randomUUID(), "ROUND", detail, thumbnail,
+                queuedRound("queued-rollback", List.of(voter), List.of())))
+                .andExpect(status().isAccepted()).andReturn());
+        jdbc.sql("delete from friendships where user_id = :host and friend_id = :voter")
+                .param("host", host).param("voter", voter).update();
+        transfer(job, detail, thumbnail);
+
+        var failure = awaitUpload(host, job.getId());
+        assertThat(failure.getStatus()).isEqualTo(MediaUploadStatus.StatusEnum.FAILED);
+        assertThat(failure.getErrorCode()).isEqualTo("RECIPIENT_REQUIRED");
+        assertThat(failure.getAssetId()).isNull();
+        http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "queued-rollback"))
+                .andExpect(status().isNotFound());
+        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        assertThat(jdbc.sql("select id from media_assets where owner_id = :id")
+                .param("id", host).query(UUID.class).list()).isEmpty();
+        var attempts = storage.listObjectsV2(request -> request.bucket(PHOTO_BUCKET).prefix("approved/")).contents();
+        assertThat(jdbc.sql("select id from media_upload_attempts").query(UUID.class).list())
+                .anySatisfy(id -> assertThat(attempts).extracting(object -> object.key())
+                        .contains("approved/" + id + ".jpg", "approved/" + id + "-thumbnail.jpg"));
+    }
+
+    @Test
+    void anExpiredWorkerCannotPublishOverItsReplacement() throws Exception {
+        UUID host = profile("queuedleasehost");
+        UUID voter = profile("queuedleasevoter");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :voter)")
+                .param("host", host).param("voter", voter).update();
+        var blocked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var entered = new java.util.concurrent.atomic.AtomicBoolean();
+        when(moderation.isSafe(any(byte[].class))).thenAnswer(invocation -> {
+            if (entered.compareAndSet(false, true)) {
+                blocked.countDown();
+                assertThat(release.await(12, TimeUnit.SECONDS)).isTrue();
+            }
+            return true;
+        });
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        var job = parseUpload(http.perform(reserveUpload(host, UUID.randomUUID(), "ROUND", detail, thumbnail,
+                queuedRound("queued-lease", List.of(voter), List.of())))
+                .andExpect(status().isAccepted()).andReturn());
+        try {
+            transfer(job, detail, thumbnail);
+            assertThat(blocked.await(5, TimeUnit.SECONDS)).isTrue();
+            UUID expired = jdbc.sql("""
+                    update media_uploads set next_attempt_at = now() where id = :id returning claim_id
+                    """).param("id", job.getId()).query(UUID.class).single();
+            var result = awaitUpload(host, job.getId());
+            assertThat(result.getStatus()).isEqualTo(MediaUploadStatus.StatusEnum.SUCCEEDED);
+            assertThat(result.getAssetId()).isNotNull().isNotEqualTo(expired);
+            assertThat(jdbc.sql("select count(*) from rounds where owner_id = :id")
+                    .param("id", host).query(Long.class).single()).isEqualTo(1);
+        } finally {
+            release.countDown();
         }
     }
 
     @Test
-    void slowStorageUploadsLeaveDatabaseConnectionsForOtherRequests() throws Exception {
+    void cancellingOrDeletingTheAccountWhileModerationRunsPreventsPublication() throws Exception {
+        UUID cancelOwner = profile("queuedcancelowner");
+        UUID deleteOwner = profile("queueddeleteowner");
+        UUID voter = profile("queuedcancelvoter");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:cancel, :voter), (:delete, :voter)")
+                .param("cancel", cancelOwner).param("delete", deleteOwner).param("voter", voter).update();
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        var atProvider = new CountDownLatch(2);
+        var done = new CountDownLatch(4);
+        var release = new CountDownLatch(1);
+        when(moderation.isSafe(any(byte[].class))).thenAnswer(invocation -> {
+            atProvider.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            done.countDown();
+            return true;
+        });
+        var toCancel = parseUpload(http.perform(reserveUpload(cancelOwner, UUID.randomUUID(), "ROUND", detail,
+                thumbnail, queuedRound("queued-cancel", List.of(voter), List.of())))
+                .andExpect(status().isAccepted()).andReturn());
+        var toDelete = parseUpload(http.perform(reserveUpload(deleteOwner, UUID.randomUUID(), "ROUND", detail,
+                thumbnail, queuedRound("queued-delete", List.of(voter), List.of())))
+                .andExpect(status().isAccepted()).andReturn());
+        try {
+            transfer(toCancel, detail, thumbnail);
+            transfer(toDelete, detail, thumbnail);
+            assertThat(atProvider.await(6, TimeUnit.SECONDS)).isTrue();
+            http.perform(delete("/v1/media/uploads/{id}", toCancel.getId()).with(as(cancelOwner)))
+                    .andExpect(status().isNoContent());
+            http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(deleteOwner.toString())
+                    .claim("email_code_at", List.of(Instant.now().toString()))))).andExpect(status().isNoContent());
+        } finally {
+            release.countDown();
+        }
+        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(awaitUpload(cancelOwner, toCancel.getId()).getStatus()).isEqualTo(MediaUploadStatus.StatusEnum.CANCELLED);
+        assertThat(jdbc.sql("select status from media_uploads where id = :id")
+                .param("id", toDelete.getId()).query(String.class).single()).isEqualTo("CANCELLED");
+        assertThat(jdbc.sql("select count(*) from rounds where owner_id in (:cancel, :delete)")
+                .param("cancel", cancelOwner).param("delete", deleteOwner).query(Long.class).single()).isZero();
+        http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void eightStalledPhotoJobsLeaveConnectionsForActivity() throws Exception {
         List<UUID> owners = new ArrayList<>();
-        for (int i = 0; i < 5; i++) owners.add(profile("slowupload" + i));
-        UUID waiting = owners.getLast();
-        UUID waitingKey = UUID.randomUUID();
+        for (int i = 0; i < 8; i++) owners.add(profile("slowupload" + i));
         byte[] photo = jpeg(96, 96);
-        var atStorage = new CountDownLatch(4);
-        var releaseStorage = new CountDownLatch(1);
-        doAnswer(invocation -> {
-            atStorage.countDown();
-            if (!releaseStorage.await(15, TimeUnit.SECONDS)) {
-                throw SdkClientException.create("Storage fixture was not released");
-            }
-            return invocation.callRealMethod();
-        }).when(storage).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+        var atProvider = new CountDownLatch(8);
+        var releaseProvider = new CountDownLatch(1);
+        when(moderation.isSafe(any(byte[].class))).thenAnswer(invocation -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            atProvider.countDown();
+            if (!releaseProvider.await(15, TimeUnit.SECONDS)) throw SdkClientException.create("Fixture timed out");
+            return true;
+        });
 
-        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<MvcResult>> uploads = new ArrayList<>();
+        List<UUID> jobs = new ArrayList<>();
+        try (var requests = Executors.newVirtualThreadPerTaskExecutor()) {
             try {
-                for (UUID owner : owners.subList(0, 4)) {
-                    uploads.add(executor.submit(() -> http.perform(preparedUpload(owner, UUID.randomUUID(), "AVATAR", photo, null))
-                            .andExpect(status().isCreated()).andReturn()));
+                for (UUID owner : owners) {
+                    var job = parseUpload(http.perform(reserveUpload(owner, UUID.randomUUID(), "AVATAR", photo, null))
+                            .andExpect(status().isAccepted()).andReturn());
+                    jobs.add(job.getId());
+                    transfer(job, photo, null);
                 }
-                assertThat(atStorage.await(10, TimeUnit.SECONDS)).isTrue();
-                http.perform(get("/v1/me").with(as(waiting))).andExpect(status().isOk());
-                http.perform(preparedUpload(waiting, waitingKey, "AVATAR", photo, null))
-                        .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("PHOTO_UPLOAD_BUSY"));
+                assertThat(atProvider.await(10, TimeUnit.SECONDS)).isTrue();
+                requests.submit(() -> http.perform(get("/v1/activity").with(as(owners.getFirst())))
+                        .andExpect(status().isOk()).andReturn()).get(2, TimeUnit.SECONDS);
+                assertThat(jdbc.sql("select count(*) from pg_stat_activity where state = 'idle in transaction'")
+                        .query(Long.class).single()).isZero();
             } finally {
-                releaseStorage.countDown();
+                releaseProvider.countDown();
             }
-            for (var upload : uploads) upload.get(10, TimeUnit.SECONDS);
+            for (int index = 0; index < jobs.size(); index++) {
+                assertThat(awaitUpload(owners.get(index), jobs.get(index)).getAssetId()).isNotNull();
+            }
         }
-        http.perform(preparedUpload(waiting, waitingKey, "AVATAR", photo, null)).andExpect(status().isCreated());
     }
 
     @Test
-    void partialPhotoPurgeLeavesTheAssetUnavailableAndReleasesItsUploadKey() throws Exception {
+    void partialPhotoPurgeLeavesTheAssetUnavailableAndRetriesCleanup() throws Exception {
         UUID owner = profile("partialpurge");
         UUID friend = profile("purgefriend");
         jdbc.sql("insert into friendships(user_id, friend_id) values (:owner, :friend), (:friend, :owner)")
@@ -297,11 +513,10 @@ class AppFlowTest {
         UUID key = UUID.randomUUID();
         byte[] detail = jpeg(200, 120);
         byte[] thumbnail = jpeg(96, 96);
-        String oldId = field(http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
-                .andExpect(status().isCreated()).andReturn(), "id");
+        String oldId = transferAndAwait(owner, key, "ROUND", detail, thumbnail).getAssetId().toString();
         jdbc.sql("update media_assets set created_at = now() - interval '2 days' where id = :id")
                 .param("id", UUID.fromString(oldId)).update();
-        String oldThumbnailKey = oldId + "-thumbnail.jpg";
+        String oldThumbnailKey = "approved/" + oldId + "-thumbnail.jpg";
         DeleteObjectRequest deleteThumbnail = DeleteObjectRequest.builder()
                 .bucket(PHOTO_BUCKET).key(oldThumbnailKey).build();
         doThrow(SdkClientException.create("Simulated thumbnail deletion failure")).when(storage).deleteObject(deleteThumbnail);
@@ -322,8 +537,7 @@ class AppFlowTest {
                 .contentType(MediaType.APPLICATION_JSON).content(draft))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PHOTO_NOT_FOUND"));
 
-        String newId = field(http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
-                .andExpect(status().isCreated()).andReturn(), "id");
+        String newId = transferAndAwait(owner, UUID.randomUUID(), "ROUND", detail, thumbnail).getAssetId().toString();
         assertThat(newId).isNotEqualTo(oldId);
         jdbc.sql("update media_assets set purge_after = now() where id = :id")
                 .param("id", UUID.fromString(oldId)).update();
@@ -343,23 +557,13 @@ class AppFlowTest {
         UUID key = UUID.randomUUID();
         byte[] detail = jpeg(200, 120);
         byte[] thumbnail = jpeg(96, 96);
-        when(moderation.detectModerationLabels(any(DetectModerationLabelsRequest.class)))
-                .thenAnswer(invocation -> {
-                    DetectModerationLabelsRequest request = invocation.getArgument(0);
-                    if (Arrays.equals(request.image().bytes().asByteArray(), thumbnail)) {
-                        return DetectModerationLabelsResponse.builder()
-                                .moderationLabels(ModerationLabel.builder().name("Fixture").build()).build();
-                    }
-                    return DetectModerationLabelsResponse.builder().build();
-                });
-        http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
-                .andExpect(status().is(422)).andExpect(jsonPath("$.code").value("PHOTO_FLAGGED"));
-        UUID asset = jdbc.sql("select id from media_assets where upload_key = :key and not ready")
-                .param("key", key).query(UUID.class).single();
-        for (String suffix : List.of(".jpg", "-thumbnail.jpg")) {
-            assertThatThrownBy(() -> storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(asset + suffix)))
-                    .isInstanceOfSatisfying(S3Exception.class, failure -> assertThat(failure.statusCode()).isEqualTo(404));
-        }
+        when(moderation.isSafe(any(byte[].class)))
+                .thenAnswer(invocation -> !Arrays.equals(invocation.<byte[]>getArgument(0), thumbnail));
+        var job = transferAndAwait(owner, key, "ROUND", detail, thumbnail);
+        assertThat(job.getErrorCode()).isEqualTo("PHOTO_FLAGGED");
+        assertThat(job.getAssetId()).isNull();
+        assertThat(jdbc.sql("select count(*) from media_assets where owner_id = :id").param("id", owner)
+                .query(Long.class).single()).isZero();
     }
 
     @Test
@@ -382,8 +586,7 @@ class AppFlowTest {
         http.perform(get("/v1/media/{id}", legacy).with(as(friend))).andExpect(status().isNotFound());
         http.perform(get("/v1/friends").with(as(friend))).andExpect(jsonPath("$[0].avatarId").doesNotExist());
 
-        String avatar = field(http.perform(preparedUpload(owner, UUID.randomUUID(), "AVATAR", image, null))
-                .andExpect(status().isCreated()).andReturn(), "id");
+        String avatar = transferAndAwait(owner, UUID.randomUUID(), "AVATAR", image, null).getAssetId().toString();
         http.perform(get("/v1/media/{id}", avatar).with(as(owner))).andExpect(status().isNotFound());
         String avatarPatch = json.writeValueAsString(Map.of(
                 "username", "avatarowner", "displayName", "Avatar Owner", "avatarId", avatar));
@@ -635,12 +838,11 @@ class AppFlowTest {
         byte[] detail = jpeg(200, 120);
         byte[] thumbnail = jpeg(96, 96);
         UUID uploadKey = UUID.randomUUID();
-        String photo = field(http.perform(preparedUpload(host, uploadKey, "ROUND", detail, thumbnail))
-                .andExpect(status().isCreated()).andReturn(), "id");
-        http.perform(preparedUpload(host, uploadKey, "ROUND", detail, thumbnail))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(photo));
-        http.perform(preparedUpload(stranger, uploadKey, "ROUND", detail, thumbnail))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(not(photo)));
+        String photo = transferAndAwait(host, uploadKey, "ROUND", detail, thumbnail).getAssetId().toString();
+        http.perform(reserveUpload(host, uploadKey, "ROUND", detail, thumbnail))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.assetId").value(photo));
+        assertThat(transferAndAwait(stranger, uploadKey, "ROUND", detail, thumbnail).getAssetId().toString())
+                .isNotEqualTo(photo);
         var draft = json.writeValueAsString(Map.of("title", "Karaoke comeback", "assetId", photo,
                 "questions", List.of("Song choice", "Stage presence"),
                 "recipients", Map.of("friendIds", List.of(voter), "groupIds", List.of(group))));
@@ -1133,14 +1335,69 @@ class AppFlowTest {
         }
     }
 
-    private static MockMultipartHttpServletRequestBuilder preparedUpload(
-            UUID owner, UUID key, String kind, byte[] file, byte[] thumbnail) {
-        var request = multipart("/v1/media").file(new MockMultipartFile("file", "photo.jpg", "image/jpeg", file));
-        if (thumbnail != null) {
-            request.file(new MockMultipartFile("thumbnail", "thumbnail.jpg", "image/jpeg", thumbnail));
+    private MockHttpServletRequestBuilder reserveUpload(
+            UUID owner, UUID key, String kind, byte[] detail, byte[] thumbnail) throws Exception {
+        return reserveUpload(owner, key, kind, detail, thumbnail, null);
+    }
+
+    private static Map<String, Object> queuedRound(String key, List<UUID> friends, List<String> groups) {
+        return Map.of("publishKey", key, "title", "Karaoke", "questions", List.of("Song choice", "Performance"),
+                "recipients", Map.of("friendIds", friends, "groupIds", groups));
+    }
+
+    private MockHttpServletRequestBuilder reserveUpload(
+            UUID owner, UUID key, String kind, byte[] detail, byte[] thumbnail, Map<String, Object> round) throws Exception {
+        var body = new HashMap<String, Object>();
+        body.put("kind", kind);
+        body.put("detail", descriptor(detail));
+        if (thumbnail != null) body.put("thumbnail", descriptor(thumbnail));
+        if (round != null) body.put("round", round);
+        return post("/v1/media/uploads").with(as(owner)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body));
+    }
+
+    private static Map<String, Object> descriptor(byte[] data) throws Exception {
+        return Map.of("byteLength", data.length, "sha256", Base64.getEncoder().encodeToString(
+                MessageDigest.getInstance("SHA-256").digest(data)));
+    }
+
+    private MediaUploadStatus parseUpload(MvcResult response) throws Exception {
+        return json.readValue(response.getResponse().getContentAsString(), MediaUploadStatus.class);
+    }
+
+    private void transfer(MediaUploadStatus job, byte[] detail, byte[] thumbnail) throws Exception {
+        if (job.getTransfers() == null) return;
+        for (var target : job.getTransfers()) {
+            byte[] data = target.getVariant().name().equals("DETAIL") ? detail : thumbnail;
+            if (data == null) continue;
+            var request = HttpRequest.newBuilder(URI.create(target.getUrl()))
+                    .PUT(HttpRequest.BodyPublishers.ofByteArray(data));
+            target.getHeaders().forEach((name, value) -> {
+                if (!name.equalsIgnoreCase("content-length")) request.header(name, value);
+            });
+            assertThat(uploadHttp.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode())
+                    .isBetween(200, 299);
         }
-        request.header("Idempotency-Key", key).param("kind", kind).with(as(owner));
-        return request;
+    }
+
+    private MediaUploadStatus awaitUpload(UUID owner, UUID id) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+        MediaUploadStatus status;
+        do {
+            status = parseUpload(http.perform(get("/v1/media/uploads/{id}", id).with(as(owner)))
+                    .andExpect(status().isOk()).andReturn());
+            if (!List.of("UPLOADING", "PROCESSING").contains(status.getStatus().name())) return status;
+            Thread.sleep(50);
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("Upload did not finish: " + status.getStatus());
+    }
+
+    private MediaUploadStatus transferAndAwait(UUID owner, UUID key, String kind, byte[] detail, byte[] thumbnail)
+            throws Exception {
+        var job = parseUpload(http.perform(reserveUpload(owner, key, kind, detail, thumbnail))
+                .andExpect(status().isAccepted()).andReturn());
+        transfer(job, detail, thumbnail);
+        return awaitUpload(owner, job.getId());
     }
 
     private static byte[] jpeg(int width, int height) throws Exception {

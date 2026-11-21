@@ -1,0 +1,135 @@
+services:
+  prometheus:
+    image: docker.io/prom/prometheus:v3.12.0
+    profiles: [metrics]
+    mem_limit: 448m
+    entrypoint: ["/bin/sh", "/etc/prometheus/entrypoint.sh"]
+    environment:
+      APP_METRICS_TARGET: ${APP_METRICS_TARGET:-host.containers.internal:8080}
+      APP_METRICS_TARGETS: ${APP_METRICS_TARGETS:-}
+    ports: ["127.0.0.1:9091:9090"]
+    volumes:
+      - ./config/observability/prometheus.yaml:/etc/prometheus/template.yaml:ro
+      - ./config/observability/prometheus-entrypoint.sh:/etc/prometheus/entrypoint.sh:ro
+      - ./config/observability/alerts.yaml:/etc/prometheus/alerts.yaml:ro
+      - ${OBS_SECRETS_DIR:-./.data/observability}/scrape-token:/etc/prometheus/scrape-token:ro
+      - prometheus:/prometheus
+  grafana:
+    image: docker.io/grafana/grafana:13.0.1
+    profiles: [metrics]
+    mem_limit: 320m
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GRAFANA_DIAGNOSTICS_PASSWORD: ${OBS_GRAFANA_DB_PASSWORD:-}
+      GRAFANA_DIAGNOSTICS_DB: ${OBS_APP_DB_NAME:-howuliking}
+      GRAFANA_DIAGNOSTICS_HOST: ${OBS_POSTGRES_HOST:-postgres}:5432
+      GRAFANA_DIAGNOSTICS_SSLMODE: ${OBS_POSTGRES_SSLMODE:-disable}
+    volumes:
+      - ${OBS_SECRETS_DIR:-./.data/observability}/grafana-password:/run/secrets/grafana_password:ro
+      - ./config/observability/grafana:/etc/grafana/provisioning:ro
+      - ./config/observability/dashboards:/var/lib/howuliking-dashboards:ro
+      - grafana:/var/lib/grafana
+  alertmanager:
+    image: docker.io/prom/alertmanager:v0.33.0
+    profiles: [infra]
+    mem_limit: 128m
+    ports: ["127.0.0.1:9094:9093"]
+    command: --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager --cluster.listen-address=
+    volumes:
+      - ${OBS_ALERTMANAGER_CONFIG:-./config/observability/alertmanager-local.yaml}:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager:/alertmanager
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.19.0
+    profiles: [infra]
+    mem_limit: 96m
+    environment:
+      DATA_SOURCE_URI: ${OBS_POSTGRES_HOST:-postgres}:5432/${OBS_APP_DB_NAME:-howuliking}?sslmode=${OBS_POSTGRES_SSLMODE:-disable}
+      DATA_SOURCE_USER: rating_pg_metrics
+      DATA_SOURCE_PASS: ${OBS_POSTGRES_EXPORTER_PASSWORD:-}
+  node-exporter:
+    image: docker.io/prom/node-exporter:v1.10.2
+    profiles: [infra]
+    mem_limit: 64m
+    command:
+      - --path.rootfs=/host
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.filesystem
+      - --collector.loadavg
+      - --collector.textfile
+      - --collector.textfile.directory=/metrics
+    volumes:
+      - /:/host:ro
+      - ${OBS_TEXTFILE_DIR:-./.data/observability/textfile}:/metrics:ro
+  alloy:
+    image: docker.io/grafana/alloy:v1.16.0
+    profiles: [traces]
+    mem_limit: 320m
+    command: [run, --server.http.listen-addr=0.0.0.0:12345, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
+    ports: ["127.0.0.1:4318:4318"]
+    volumes:
+      - ./config/observability/config.alloy:/etc/alloy/config.alloy:ro
+      - ${OBS_APP_LOG_DIR:-./.data/logs}:/app-logs:ro
+      - alloy:/var/lib/alloy
+  loki:
+    image: docker.io/grafana/loki:3.6.11
+    profiles: [traces]
+    mem_limit: 384m
+    command: [-config.file=/etc/loki/config.yaml]
+    volumes:
+      - ./config/observability/loki.yaml:/etc/loki/config.yaml:ro
+      - loki:/loki
+  tempo:
+    image: docker.io/grafana/tempo:2.10.5
+    profiles: [traces]
+    mem_limit: 384m
+    command: [-config.file=/etc/tempo/config.yaml]
+    volumes:
+      - ./config/observability/tempo.yaml:/etc/tempo/config.yaml:ro
+      - tempo:/var/tempo
+  glitchtip:
+    image: docker.io/glitchtip/glitchtip:7.0.0
+    # The published 7.0.0 arm64 image fails to start on the workstation.
+    platform: ${OBS_CRASH_PLATFORM:-linux/amd64}
+    profiles: [crash]
+    mem_limit: ${OBS_CRASH_MEMORY_LIMIT:-512m}
+    ports: ["127.0.0.1:8010:8000"]
+    environment:
+      DATABASE_URL: postgresql://rating_crash:${OBS_CRASH_DB_PASSWORD:-}@${OBS_POSTGRES_HOST:-postgres}:5432/rating_crash?sslmode=${OBS_POSTGRES_SSLMODE:-disable}
+      DATABASE_POOL_MAX_SIZE: 3
+      VTASKS_CONCURRENCY: 3
+      VTASKS_INGEST_CONCURRENCY: 2
+      SECRET_KEY: ${OBS_CRASH_SECRET_KEY:-}
+      GLITCHTIP_DOMAIN: ${OBS_CRASH_DOMAIN:-http://localhost:8010}
+      ALLOWED_HOSTS: ${OBS_CRASH_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      VALKEY_URL: ""
+      ENABLE_USER_REGISTRATION: "False"
+      ENABLE_ORGANIZATION_CREATION: "False"
+      GLITCHTIP_RETENTION_DAYS: 14
+      GLITCHTIP_EVENT_RETENTION_DAYS: 14
+      GLITCHTIP_EVENT_HOT_DAYS: 14
+      GLITCHTIP_FILE_RETENTION_DAYS: ${OBS_CRASH_SYMBOL_DAYS:-365}
+      GLITCHTIP_SYMBOLICATION_BUILD_MEMORY_MB: ${OBS_CRASH_SYMBOLICATION_BUILD_MEMORY_MB:-700}
+      PORT: 8000
+    volumes:
+      - glitchtip:/code/uploads
+    healthcheck:
+      test: [CMD, python, -c, "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 2m
+      retries: 3
+volumes:
+  prometheus:
+  grafana:
+  alertmanager:
+  alloy:
+  loki:
+  tempo:
+  glitchtip:

@@ -67,6 +67,12 @@ On November 20, `./scripts/dev check` passed with 26 backend tests, 18 mobile te
 - [ ] **P3 · Verify beta reporting and support.** Confirm text and photo filtering, in-app reports for rounds, accounts and public templates, blocking, a reachable support address, and a designated person to respond to beta reports. Use the existing moderation controls during beta. [Moderation controller](backend/src/main/java/app/howuliking/ModerationController.java), [Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#user-generated-content)
 - [ ] **P4 · Verify access revocation and defer push.** Use in-app Activity for the first iOS beta with Firebase push disabled. Local integration verified that declined invites disappear from Activity and the recipient loses access to the round, results and photo. Before enabling push, verify queued sends skip accounts that lose access, opt out, or no longer own the registered device token.
 
+### Verify public beta observability
+
+- [ ] **O1 · Verify crash reporting and symbolication.** Prove JavaScript and native capture, offline retry with Spring down, release symbol uploads, and withdrawal on the signed iOS candidate. Repeat on Android before its beta. Leave crash ingestion off in tester builds until the platform checks pass.
+- [ ] **O2 · Measure and alert under beta load.** Compare the 6 GiB and 8 GiB Podman settings if needed. Run ADR 0001 with eight stalled uploads, vote and Activity traffic, and telemetry enabled. Verify correlation across app, API and photo workers, resource use, and alert receipt on the workstation and Hetzner. Verify hosted storage lifecycle and signatures.
+- [ ] **O3 · Complete telemetry and store disclosures.** Confirm the privacy inventory, notice, consent, deletion, retention, and access controls. Complete App Store and Google Play disclosures and record release evidence in [ADR 0003](docs/adr/0003-privacy-and-gdpr.md).
+
 ## Before submitting to the App Store
 
 - [ ] **P5 · Build a separate internal moderation app.** Reuse the moderator allowlist, MFA and report resolution. Add report-scoped access to the minimum private content needed to review a report, plus an audit trail for access and decisions. Verify the full review workflow before public release.

@@ -1,27 +1,35 @@
 package app.howuliking.media;
 
+import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 
+import app.howuliking.BetaTelemetry;
+import app.howuliking.generated.model.MediaUploadFile;
+import app.howuliking.generated.model.MediaUploadTransfer;
+import app.howuliking.generated.model.MediaUploadTransfer.VariantEnum;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.validation.annotation.Validated;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.regions.Region;
-import software.amazon.awssdk.services.rekognition.RekognitionClient;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(MediaStorageConfiguration.Settings.class)
@@ -61,33 +69,102 @@ class MediaStorageConfiguration {
     }
 
     @Bean
-    ObjectStore s3Store(S3Client s3, Settings settings) {
-        return new ObjectStore(s3, settings.storageBucket());
+    S3Presigner storagePresigner(S3Client s3, Environment environment) {
+        var config = s3.serviceClientConfiguration();
+        return S3Presigner.builder().endpointOverride(config.endpointOverride().orElseThrow())
+                .region(config.region()).credentialsProvider(config.credentialsProvider())
+                .serviceConfiguration(S3Configuration.builder()
+                        .pathStyleAccessEnabled(environment.acceptsProfiles(Profiles.of("local & !deployed")))
+                        .build()).build();
     }
 
     @Bean
-    @Profile("deployed")
-    RekognitionClient rekognition(@Value("${rating.moderation-region}") String region) {
-        return RekognitionClient.builder().region(Region.of(region))
-                .overrideConfiguration(options -> options.apiCallTimeout(Duration.ofSeconds(8))).build();
+    ObjectStore s3Store(S3Client s3, S3Presigner presigner, Settings settings, BetaTelemetry telemetry) {
+        return new ObjectStore(s3, presigner, settings.storageBucket(), telemetry);
     }
 
-    record ObjectStore(S3Client client, String bucket) {
-        void put(UUID id, boolean thumbnail, byte[] data) {
-            client.putObject(request -> request.bucket(bucket).key(key(id, thumbnail)).contentType("image/jpeg"),
-                    RequestBody.fromBytes(data));
+    record ObjectStore(S3Client client, S3Presigner presigner, String bucket, BetaTelemetry telemetry) {
+        private static final String APPROVED = "approved/";
+
+        MediaUploadTransfer sign(UUID id, boolean thumbnail, MediaUploadFile file, Duration validity) {
+            var signed = telemetry.measure("s3.sign_put", () -> presigner.presignPutObject(request -> request.signatureDuration(validity)
+                    .putObjectRequest(put -> put.bucket(bucket).key(stagingKey(id, thumbnail))
+                            .contentType("image/jpeg").contentLength(file.getByteLength().longValue())
+                            .checksumSHA256(file.getSha256()))));
+            var headers = new LinkedHashMap<String, String>();
+            signed.signedHeaders().forEach((name, values) -> {
+                if (!name.equalsIgnoreCase("host")) headers.put(name, String.join(",", values));
+            });
+            return new MediaUploadTransfer(thumbnail ? VariantEnum.THUMBNAIL : VariantEnum.DETAIL,
+                    signed.url().toExternalForm(), headers);
         }
 
-        byte[] get(UUID id, boolean thumbnail) {
-            return client.getObjectAsBytes(request -> request.bucket(bucket).key(key(id, thumbnail))).asByteArray();
+        boolean staged(UUID id, boolean thumbnail) {
+            try {
+                telemetry.measure("s3.head", () -> client.headObject(
+                        request -> request.bucket(bucket).key(stagingKey(id, thumbnail))));
+                return true;
+            } catch (S3Exception failure) {
+                if (failure.statusCode() == 404) return false;
+                throw failure;
+            }
         }
 
-        void delete(UUID id, boolean thumbnail) {
-            client.deleteObject(request -> request.bucket(bucket).key(key(id, thumbnail)));
+        byte[] readStaging(UUID id, boolean thumbnail, int length) {
+            return telemetry.measure("s3.read_staging", () -> readChecked(id, thumbnail, length));
         }
 
-        private static String key(UUID id, boolean thumbnail) {
-            return id + (thumbnail ? "-thumbnail.jpg" : ".jpg");
+        private byte[] readChecked(UUID id, boolean thumbnail, int length) {
+            try (var body = client.getObject(request -> request.bucket(bucket).key(stagingKey(id, thumbnail)))) {
+                if (body.response().contentLength() != length || !"image/jpeg".equals(body.response().contentType())) {
+                    body.abort();
+                    throw PreparedJpeg.invalid();
+                }
+                byte[] bytes = body.readNBytes(length + 1);
+                if (bytes.length != length) {
+                    body.abort();
+                    throw PreparedJpeg.invalid();
+                }
+                return bytes;
+            } catch (IOException failure) {
+                throw SdkClientException.create("Staged photo read interrupted", failure);
+            }
+        }
+
+        void putApproved(UUID id, boolean thumbnail, byte[] data) {
+            telemetry.measure("s3.put_approved", () -> client.putObject(
+                    request -> request.bucket(bucket).key(key(id, thumbnail, true)).contentType("image/jpeg"),
+                    RequestBody.fromBytes(data)));
+        }
+
+        byte[] get(UUID id, boolean thumbnail, boolean approved) {
+            return telemetry.measure("s3.get", () -> client.getObjectAsBytes(
+                    request -> request.bucket(bucket).key(key(id, thumbnail, approved))).asByteArray());
+        }
+
+        void delete(UUID id, boolean thumbnail, boolean approved) {
+            deleteKey(key(id, thumbnail, approved));
+        }
+
+        void deleteStaging(UUID id, boolean thumbnail) {
+            deleteKey(stagingKey(id, thumbnail));
+        }
+
+        ListObjectsV2Response approvedObjects(String continuation) {
+            return telemetry.measure("s3.list_approved", () -> client.listObjectsV2(
+                    request -> request.bucket(bucket).prefix(APPROVED).maxKeys(100).continuationToken(continuation)));
+        }
+
+        void deleteKey(String key) {
+            telemetry.measure("s3.delete", () -> client.deleteObject(request -> request.bucket(bucket).key(key)));
+        }
+
+        private static String stagingKey(UUID id, boolean thumbnail) {
+            return "staging/" + key(id, thumbnail, false);
+        }
+
+        private static String key(UUID id, boolean thumbnail, boolean approved) {
+            return (approved ? APPROVED : "") + id + (thumbnail ? "-thumbnail.jpg" : ".jpg");
         }
     }
 }

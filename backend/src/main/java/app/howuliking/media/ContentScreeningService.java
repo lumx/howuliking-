@@ -8,18 +8,13 @@ import app.howuliking.ApiFailure;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import software.amazon.awssdk.core.SdkBytes;
-import software.amazon.awssdk.core.exception.SdkException;
-import software.amazon.awssdk.services.rekognition.RekognitionClient;
-import software.amazon.awssdk.services.rekognition.model.DetectModerationLabelsRequest;
-import org.springframework.beans.factory.ObjectProvider;
 
 @Service
 public class ContentScreeningService {
-    private final ObjectProvider<RekognitionClient> scanner;
+    private final OpenModerateClient scanner;
     private final String[] screenedTerms;
 
-    public ContentScreeningService(ObjectProvider<RekognitionClient> scanner,
+    public ContentScreeningService(OpenModerateClient scanner,
             @Value("${rating.screened-terms}") String screenedTerms) {
         this.scanner = scanner;
         this.screenedTerms = Arrays.stream(screenedTerms.split(",")).map(ContentScreeningService::normalize)
@@ -40,20 +35,8 @@ public class ContentScreeningService {
     }
 
     void checkPhoto(byte[] jpeg) {
-        RekognitionClient client = scanner.getIfAvailable();
-        if (client == null) {
-            return;
-        }
-        try {
-            var request = DetectModerationLabelsRequest.builder().minConfidence(80.0f)
-                    .image(image -> image.bytes(SdkBytes.fromByteArray(jpeg))).build();
-            var result = client.detectModerationLabels(request);
-            if (!result.moderationLabels().isEmpty()) {
-                throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");
-            }
-        } catch (SdkException unavailable) {
-            throw new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE, "PHOTO_CHECK_UNAVAILABLE",
-                    "The photo check is temporarily unavailable. Keep your draft and try again.");
+        if (!scanner.isSafe(jpeg)) {
+            throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");
         }
     }
 

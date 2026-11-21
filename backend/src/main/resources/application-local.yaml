@@ -21,10 +21,13 @@ rating:
   storage-access-key: local-development
   storage-secret-key: local-development
 logging:
+  structured:
+    format:
+      file: ${RATING_LOG_FILE_FORMAT:}
   file:
     name: ${RATING_LOG_FILE:.data/logs/backend.log}
   pattern:
-    level: "%5p [requestId=%X{requestId:-}]"
+    level: "%5p [requestId=%X{requestId:-} traceId=%X{traceId:-} spanId=%X{spanId:-} attemptId=%X{attemptId:-}]"
   logback:
     rollingpolicy:
       max-file-size: 5MB

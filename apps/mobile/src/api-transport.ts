@@ -7,6 +7,15 @@ export type ApiAuth = {
 type Credentials = { sessionId: string | undefined; freshToken?: string } | { anonymous: true } | { logoutToken: string };
 type FetchRequest = (url: string, init?: RequestInit) => Promise<Response>;
 
+type RequestDiagnostic = {
+  attemptId: string;
+  finish(result: {
+    outcome: 'HTTP_ERROR' | 'TIMEOUT' | 'NETWORK_ERROR';
+    status?: number;
+    headers?: Headers;
+  }): void;
+};
+
 export class ApiSessionError extends Error {
   constructor() {
     super('This request needs an active session. Sign in or try again.');
@@ -51,6 +60,7 @@ async function withDeadline<T>(
 
 export function createApiTransport(
   baseUrl: string, fetchRequest: FetchRequest, getAuth: () => ApiAuth | undefined, timeoutMs = 20_000,
+  observe?: (path: string) => RequestDiagnostic | undefined,
 ) {
   const origin = new URL(baseUrl).origin;
   const refreshes = new Map<string, Promise<string | undefined>>();
@@ -85,9 +95,23 @@ export function createApiTransport(
       const controller = new AbortController();
       const bounded = <T>(task: () => Promise<T>) =>
         withDeadline(task, () => controller.abort(), request.signal, deadlineMs);
-      const response = await bounded(() => fetchRequest(target.href, {
-        ...request, headers: new Headers(headers), signal: controller.signal,
-      }));
+      const diagnostic = 'sessionId' in credentials ? observe?.(target.pathname) : undefined;
+      const outgoing = new Headers(headers);
+      if (diagnostic) outgoing.set('X-Mobile-Attempt-ID', diagnostic.attemptId);
+      let response: Response;
+      try {
+        response = await bounded(() => fetchRequest(target.href, {
+          ...request, headers: outgoing, signal: controller.signal,
+        }));
+      } catch (error) {
+        if (!request.signal?.aborted) {
+          diagnostic?.finish({ outcome: error instanceof ApiTimeoutError ? 'TIMEOUT' : 'NETWORK_ERROR' });
+        }
+        throw error;
+      }
+      if (response.status >= 400) {
+        diagnostic?.finish({ outcome: 'HTTP_ERROR', status: response.status, headers: response.headers });
+      }
       const read = <T>(reader: () => Promise<T>) => async () => {
         const value = await bounded(() => {
           checkCurrent();
