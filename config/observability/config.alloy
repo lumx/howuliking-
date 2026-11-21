@@ -103,7 +103,7 @@ loki.process "redacted" {
   }
   stage.template {
     source = "line"
-    template = `{"message":{{ printf "%q" .message }},"traceId":{{ printf "%q" .traceId }},"spanId":{{ printf "%q" .spanId }},"requestId":{{ printf "%q" .requestId }},"attemptId":{{ printf "%q" .attemptId }}}`
+    template = `{{ dict "message" .message "traceId" .traceId "spanId" .spanId "requestId" .requestId "attemptId" .attemptId | toJson }}`
   }
   stage.output {
     source = "line"
