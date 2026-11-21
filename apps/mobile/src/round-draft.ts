@@ -63,7 +63,19 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
   return withDraft(accountId, async (key) => {
     const value = await AsyncStorage.getItem(key);
     if (!value) return undefined;
-    const draft = JSON.parse(value) as RoundDraft;
+    let draft: RoundDraft;
+    try {
+      draft = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+    if (!draft || typeof draft.title !== 'string' || typeof draft.idempotencyKey !== 'string'
+      || !Array.isArray(draft.questions) || !draft.questions.every((question) =>
+        question && typeof question.id === 'string' && typeof question.prompt === 'string')
+      || !Array.isArray(draft.friendIds) || !draft.friendIds.every((id) => typeof id === 'string')
+      || !Array.isArray(draft.groupIds) || !draft.groupIds.every((id) => typeof id === 'string')
+      || !['moment', 'questions', 'send'].includes(draft.step)) return undefined;
+    if (draft.photoName !== undefined && typeof draft.photoName !== 'string') return undefined;
     const photo = draftPhoto(accountId, draft.photoName);
     if (photo && draft.photoName) {
       const saved = new File(Paths.document, draft.photoName);

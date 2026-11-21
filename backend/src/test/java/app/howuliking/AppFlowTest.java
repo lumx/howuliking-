@@ -6,10 +6,16 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.Year;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 
 import app.howuliking.media.MediaService;
@@ -51,6 +57,7 @@ import software.amazon.awssdk.services.rekognition.model.DetectModerationLabelsR
 import software.amazon.awssdk.services.rekognition.model.ModerationLabel;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
@@ -223,8 +230,12 @@ class AppFlowTest {
                 .isEqualTo(detail.length);
 
         reset(storage);
+        http.perform(preparedUpload(owner, key, "ROUND", jpeg(201, 120), thumbnail))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
         http.perform(preparedUpload(owner, key, "ROUND", detail, thumbnail))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(asset.toString()));
+        http.perform(preparedUpload(owner, key, "ROUND", detail, jpeg(100, 100)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
         http.perform(preparedUpload(owner, key, "AVATAR", thumbnail, null)).andExpect(status().isConflict());
         http.perform(get("/v1/media/{id}", asset).with(as(owner))).andExpect(content().bytes(detail));
         http.perform(get("/v1/media/{id}", asset).with(as(owner)).param("variant", "THUMBNAIL"))
@@ -239,6 +250,42 @@ class AppFlowTest {
             assertThatThrownBy(() -> storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(asset + suffix)))
                     .isInstanceOfSatisfying(S3Exception.class, failure -> assertThat(failure.statusCode()).isEqualTo(404));
         }
+    }
+
+    @Test
+    void slowStorageUploadsLeaveDatabaseConnectionsForOtherRequests() throws Exception {
+        List<UUID> owners = new ArrayList<>();
+        for (int i = 0; i < 5; i++) owners.add(profile("slowupload" + i));
+        UUID waiting = owners.getLast();
+        UUID waitingKey = UUID.randomUUID();
+        byte[] photo = jpeg(96, 96);
+        var atStorage = new CountDownLatch(4);
+        var releaseStorage = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            atStorage.countDown();
+            if (!releaseStorage.await(15, TimeUnit.SECONDS)) {
+                throw SdkClientException.create("Storage fixture was not released");
+            }
+            return invocation.callRealMethod();
+        }).when(storage).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<MvcResult>> uploads = new ArrayList<>();
+            try {
+                for (UUID owner : owners.subList(0, 4)) {
+                    uploads.add(executor.submit(() -> http.perform(preparedUpload(owner, UUID.randomUUID(), "AVATAR", photo, null))
+                            .andExpect(status().isCreated()).andReturn()));
+                }
+                assertThat(atStorage.await(10, TimeUnit.SECONDS)).isTrue();
+                http.perform(get("/v1/me").with(as(waiting))).andExpect(status().isOk());
+                http.perform(preparedUpload(waiting, waitingKey, "AVATAR", photo, null))
+                        .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("PHOTO_UPLOAD_BUSY"));
+            } finally {
+                releaseStorage.countDown();
+            }
+            for (var upload : uploads) upload.get(10, TimeUnit.SECONDS);
+        }
+        http.perform(preparedUpload(waiting, waitingKey, "AVATAR", photo, null)).andExpect(status().isCreated());
     }
 
     @Test
@@ -409,6 +456,41 @@ class AppFlowTest {
     }
 
     @Test
+    void deletionWorkersReleaseTheClaimWhileStorageIsBlocked() throws Exception {
+        UUID first = profile("cleanupclaimed");
+        UUID second = profile("cleanupunclaimed");
+        UUID asset = UUID.randomUUID();
+        jdbc.sql("insert into media_assets(id, owner_id) values (:id, :owner)")
+                .param("id", asset).param("owner", first).update();
+        enqueueDeletion(first, "1980-01-01T00:00:00Z");
+        enqueueDeletion(second, "1980-01-02T00:00:00Z");
+        DeleteObjectRequest blocked = DeleteObjectRequest.builder().bucket(PHOTO_BUCKET).key(asset + ".jpg").build();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            entered.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            return invocation.callRealMethod();
+        }).when(storage).deleteObject(blocked);
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<?> worker = executor.submit(deletions::finishDeletion);
+            try {
+                assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(jdbc.sql("select cleanup_claim from account_deletions where account_id = :id for update nowait")
+                        .param("id", first).query(UUID.class).single()).isNotNull();
+                executor.submit(deletions::finishDeletion).get(10, TimeUnit.SECONDS);
+                assertThat(deletionState(first, "completed_at is null")).isTrue();
+                assertThat(deletionState(second, "completed_at is not null")).isTrue();
+            } finally {
+                release.countDown();
+            }
+            worker.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(deletionState(first, "completed_at is not null")).isTrue();
+    }
+
+    @Test
     void cleanupLeavesTheRestOfABacklogForTheNextSweep() {
         String pending = """
                 select count(*) from account_deletions d join accounts a on a.id = d.account_id
@@ -449,6 +531,18 @@ class AppFlowTest {
     }
 
     @Test
+    void accountRequestsUseTheSubjectAcrossEmailChanges() throws Exception {
+        UUID account = profile("emailversion");
+        var newAddress = jwt().jwt(token -> token.subject(account.toString()).claim("email", "new@example.test"));
+        http.perform(get("/v1/me").with(newAddress)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(account.toString()));
+        http.perform(get("/v1/me").with(as(account))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(account.toString()));
+        assertThat(jdbc.sql("select email is null from accounts where id = :id")
+                .param("id", account).query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
     void hostedRoundCursorKeepsItsBoundaryWhenAnotherRoundAppearsAtTheTop() throws Exception {
         UUID host = profile("cursorhost");
         seedHostedRounds(host, 101);
@@ -474,6 +568,39 @@ class AppFlowTest {
                 insert into round_summaries (round_id, invited_count, voted_count, score_count, score_total, question_totals)
                 select id, 0, 0, 0, 0, '{}' from created
                 """).param("host", host).param("count", count).update();
+    }
+
+    @Test
+    void groupsPreserveMemberOrderAndFilterIneligibleMembers() throws Exception {
+        UUID owner = profile("groupowner");
+        UUID first = profile("groupfirst");
+        UUID second = profile("groupsecond");
+        UUID outsider = profile("groupoutsider");
+        jdbc.sql("""
+                insert into friendships(user_id, friend_id)
+                values (:owner, :first), (:first, :owner), (:owner, :second), (:second, :owner)
+                """).param("owner", owner).param("first", first).param("second", second).update();
+
+        var created = http.perform(post("/v1/groups").with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("name", "Friends",
+                        "memberIds", List.of(second, outsider, first, second)))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.memberIds", contains(second.toString(), first.toString()))).andReturn();
+        String group = field(created, "id");
+        http.perform(get("/v1/groups").with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].memberIds", contains(second.toString(), first.toString())));
+        http.perform(get("/v1/groups/{id}", group).with(as(outsider))).andExpect(status().isForbidden());
+
+        http.perform(put("/v1/groups/{id}", group).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("name", "Friends", "memberIds", List.of(first, second)))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.memberIds", contains(first.toString(), second.toString())));
+        http.perform(put("/v1/groups/{id}", group).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Friends","memberIds":[]}
+                        """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.memberIds").isEmpty());
+        http.perform(get("/v1/groups/{id}", group).with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.memberIds").isEmpty());
     }
 
     @Test
@@ -731,6 +858,14 @@ class AppFlowTest {
         http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key", "invite-new")
                 .contentType(MediaType.APPLICATION_JSON).content(selection))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.addedCount").value(1));
+        String reordered = json.writeValueAsString(Map.of("friendIds", List.of(ineligible, added, invited), "groupIds", List.of()));
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key", "invite-new")
+                .contentType(MediaType.APPLICATION_JSON).content(reordered))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.addedCount").value(1));
+        String changed = json.writeValueAsString(Map.of("friendIds", List.of(invited, added), "groupIds", List.of()));
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key", "invite-new")
+                .contentType(MediaType.APPLICATION_JSON).content(changed))
+                .andExpect(status().isConflict());
         http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key", "invite-again")
                 .contentType(MediaType.APPLICATION_JSON).content(selection))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.addedCount").value(0));
@@ -779,8 +914,26 @@ class AppFlowTest {
                 .andExpect(status().isOk()).andExpect(content().bytes(new byte[]{1}));
         http.perform(get("/v1/activity/feed").with(as(recipient)).param("view", "PENDING"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].entityId").value(round));
-        for (int attempt = 0; attempt < 2; attempt++) {
-            http.perform(post("/v1/rounds/{id}/decline", round).with(as(recipient))).andExpect(status().isNoContent());
+        var buffered = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            var bytes = invocation.callRealMethod();
+            buffered.countDown();
+            assertThat(resume.await(5, TimeUnit.SECONDS)).isTrue();
+            return bytes;
+        }).when(storage).getObjectAsBytes(org.mockito.ArgumentMatchers.<Consumer<GetObjectRequest.Builder>>any());
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var pendingPhoto = executor.submit(() -> http.perform(get("/v1/media/{id}", photo).with(as(recipient)))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PHOTO_NOT_FOUND")));
+            try {
+                assertThat(buffered.await(5, TimeUnit.SECONDS)).isTrue();
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    http.perform(post("/v1/rounds/{id}/decline", round).with(as(recipient))).andExpect(status().isNoContent());
+                }
+            } finally {
+                resume.countDown();
+            }
+            pendingPhoto.get(5, TimeUnit.SECONDS);
         }
         var denied = http.perform(get("/v1/rounds/{id}", round).with(as(recipient))).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ROUND_UNAVAILABLE")).andReturn();

@@ -17,11 +17,8 @@ final class PreparedJpeg {
     private PreparedJpeg() {}
 
     static byte[] read(MultipartFile file, int maxEdge, int maxKiB, boolean square) {
-        if (file.getSize() > maxKiB * 1024L) {
-            throw new ApiFailure(HttpStatus.CONTENT_TOO_LARGE, "IMAGE_TOO_LARGE", "Choose a smaller photo.");
-        }
+        byte[] bytes = bytes(file, maxKiB);
         try {
-            byte[] bytes = file.getBytes();
             validateMarkers(bytes);
             try (var image = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
                 var reader = ImageIO.getImageReadersByFormatName("JPEG").next();
@@ -40,6 +37,17 @@ final class PreparedJpeg {
                 }
             }
             return bytes;
+        } catch (IOException failure) {
+            throw invalid();
+        }
+    }
+
+    static byte[] bytes(MultipartFile file, int maxKiB) {
+        if (file.getSize() > maxKiB * 1024L) {
+            throw new ApiFailure(HttpStatus.CONTENT_TOO_LARGE, "IMAGE_TOO_LARGE", "Choose a smaller photo.");
+        }
+        try {
+            return file.getBytes();
         } catch (IOException failure) {
             throw invalid();
         }

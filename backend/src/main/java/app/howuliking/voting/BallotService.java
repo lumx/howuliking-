@@ -82,7 +82,8 @@ class BallotService {
         return receipt(roundId, ballot, summary);
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    // PgDog can send BEGIN READ ONLY to a standby even with prefer_primary.
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public RoundResults results(UUID viewer, UUID roundId) {
         var round = rounds.view(viewer, roundId);
         var own = round.host() ? null : ownBallot(roundId, viewer);

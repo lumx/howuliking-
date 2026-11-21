@@ -802,6 +802,12 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/RoundInviteResult"
+        "409":
+          description: "The round is closed or this key was used with a different recipient selection."
+          content:
+            "application/problem+json":
+              schema:
+                "$ref": "#/components/schemas/Problem"
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/rounds/{id}/close":
@@ -968,6 +974,12 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/MediaAsset"
+        "409":
+          description: "This key was used with different photo data or an upload of a different kind."
+          content:
+            "application/problem+json":
+              schema:
+                "$ref": "#/components/schemas/Problem"
         "429":
           description: "Photo upload limit reached"
           headers:
@@ -976,6 +988,12 @@ paths:
               schema:
                 type: "integer"
                 minimum: 1
+          content:
+            "application/problem+json":
+              schema:
+                "$ref": "#/components/schemas/Problem"
+        "503":
+          description: "Photo uploads are busy or storage is unavailable. Retry with the same idempotency key."
           content:
             "application/problem+json":
               schema:

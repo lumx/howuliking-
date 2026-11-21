@@ -4,7 +4,7 @@ spring:
     username: ${RATING_DB_USER:howuliking}
     password: ${RATING_DB_PASSWORD:local-development}
   flyway:
-    url: ${RATING_MIGRATION_JDBC_URL:${RATING_JDBC_URL:jdbc:postgresql://127.0.0.1:${RATING_DB_PORT:5437}/${RATING_DB_NAME:howuliking}}}
+    url: ${RATING_MIGRATION_JDBC_URL:jdbc:postgresql://127.0.0.1:${RATING_DB_PORT:5437}/${RATING_DB_NAME:howuliking}}
   security:
     oauth2:
       resourceserver:

@@ -3,6 +3,7 @@ workers = 1
 pooler_mode = "transaction"
 default_pool_size = 8
 min_pool_size = 0
+checkout_timeout = 3000
 read_write_strategy = "conservative"
 read_write_split = "prefer_primary"
 log_connections = false

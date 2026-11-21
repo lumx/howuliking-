@@ -40,6 +40,12 @@ Use `SPRING_PROFILES_ACTIVE` for the backend and `APP_PROFILE` for Expo. Keep de
 - Keep PostgreSQL-backed Activity functional when Firebase push is off. Recheck notification eligibility and preference before sending. Keep private content out of push text and preserve the API as the source of truth.
 - Use structured logs and request IDs for failures. Keep request bodies, invite tokens, credentials, FCM tokens, email addresses, photos and scores out of logs and agent handoffs. Use bounded, redacted output to investigate failures. Limit launcher environments to the values that the process needs.
 
+## Database and multiple app instances
+
+- Route writes, current authorization checks, and read-after-write flows to the PostgreSQL primary. Keep Spring transactions that need a consistent primary snapshot in their default read/write mode. Use explicit PgDog replica routing only for reads that tolerate lag. Run Flyway against the direct primary before starting a new version. Readiness must confirm the primary can answer a query.
+- Size per-instance Hikari pools and PgDog's shared primary pool separately. Set the same `RATING_UPLOAD_DB_SLOTS` on every instance and leave capacity in PgDog for votes and Activity. Uploads retain a primary transaction during object writes to coordinate with deletion. Keep background storage cleanup, identity deletion, and FCM calls outside database transactions. Claim jobs with the existing PostgreSQL leases and condition completion on current ownership.
+- Keep Firebase push opt-in for the first public beta. Activity remains available through PostgreSQL. If push workers are separated later, keep API enqueueing and use the same persistent queue for worker claims.
+
 ## Verification
 
 ```sh
@@ -60,6 +66,7 @@ On this Mac, `/usr/local/bin/docker` delegates to Podman. The Docker-compatible 
 | Change | Evidence to collect |
 | --- | --- |
 | API or database | Targeted PostgreSQL integration check, then `./scripts/dev check` for shared contracts. For a migration, cover fresh setup and upgrade from a disposable prior schema when relevant. |
+| PgDog routing or shared workers | Use two local app instances behind nginx with PgDog, a primary and a replica. Pause replica replay to check primary consistency. Exercise competing requests across instances and verify readiness with the primary unavailable. |
 | Expo UI or navigation | Type-check, then exercise the changed path in the relevant iPhone Simulator and Android Emulator builds. Check light and dark appearance and verify native gestures or permission prompts when they are part of the change. |
 | Profiles, auth or release | Resolve all three Expo configs locally with fixture values and verify the corresponding Spring profile behavior on this Mac. Exercise sign-in, refresh, Keychain recovery, relaunch, sign-out, account switching, and protected routes on the iPhone Simulator when affected. Use the local issuer or a loopback fixture to exercise real signed JWT validation. MockMvc's `jwt()` proves application behavior with a supplied principal. Verify link routing with simulator deep links and notification handling with simulator payloads when affected. |
 

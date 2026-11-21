@@ -13,6 +13,7 @@ const messages: Record<string, string> = {
   PHOTO_FLAGGED: 'This photo can’t be used. Choose a different photo.',
   PHOTO_CHECK_UNAVAILABLE: 'Photo checks are temporarily unavailable. Try again shortly.',
   PHOTO_STORAGE_UNAVAILABLE: 'Photo uploads are temporarily unavailable. Try again shortly.',
+  PHOTO_UPLOAD_BUSY: 'Photo uploads are busy. Try again shortly.',
   PHOTO_NOT_FOUND: 'The saved photo expired. Choose your photo again or upload it again.',
   RECIPIENT_REQUIRED: 'Choose at least one friend who can still receive invites.',
   ROUND_UNAVAILABLE: 'This round is no longer available.',

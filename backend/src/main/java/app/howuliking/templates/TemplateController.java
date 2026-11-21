@@ -63,8 +63,7 @@ public class TemplateController implements TemplatesApi {
 
     @Override
     public ResponseEntity<Template> unpublishTemplate(UUID id) {
-        templates.unpublish(user(), id);
-        return ResponseEntity.ok(template(templates.get(user(), id)));
+        return ResponseEntity.ok(template(templates.unpublish(user(), id)));
     }
 
     @Override

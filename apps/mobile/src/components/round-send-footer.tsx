@@ -21,10 +21,11 @@ type FooterProps = {
   photoUploaded: boolean;
   error?: string;
   hint?: string;
+  onRecoveryLayout?: () => void;
 };
 
 export function RoundSendFooter({
-  audience, action, disabled, stage, savingPhoto, photoUploaded, error, hint,
+  audience, action, disabled, stage, savingPhoto, photoUploaded, error, hint, onRecoveryLayout,
 }: FooterProps) {
   const styles = useStyles();
   const colors = useColors();
@@ -53,10 +54,10 @@ export function RoundSendFooter({
             <Text style={styles.statusText}>{progress}</Text>
           </View>
         ) : (
-          <>
+          <View key={error ? 'recovery' : 'ready'} onLayout={error ? onRecoveryLayout : undefined}>
             {error ? <Notice message={error} /> : hint ? <Text style={styles.hint}>{hint}</Text> : null}
             <Button {...action} disabled={disabled} />
-          </>
+          </View>
         )}
       </View>
     </View>

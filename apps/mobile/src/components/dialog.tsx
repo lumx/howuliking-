@@ -1,5 +1,5 @@
-import { type PropsWithChildren, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from 'react-native';
+import { type ComponentRef, type PropsWithChildren, useRef, useState } from 'react';
+import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, TextField } from '@/components/ui';
 import { spacing, themedStyles, typography } from '@/theme';
@@ -10,12 +10,15 @@ export function Dialog({ title, onClose, closeLabel = 'Cancel', children }: Prop
   closeLabel?: string;
 }>) {
   const styles = useStyles();
+  const heading = useRef<ComponentRef<typeof Text>>(null);
   return (
-    <Modal transparent onRequestClose={onClose}>
+    <Modal transparent onRequestClose={onClose} onShow={() => {
+      if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+    }}>
       <SafeAreaView style={styles.overlay}>
         <KeyboardAvoidingView style={styles.layout} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.panel} accessibilityViewIsModal>
-            <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+            <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>{title}</Text>
             <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroll} bounces={false}>
               {children}
             </ScrollView>

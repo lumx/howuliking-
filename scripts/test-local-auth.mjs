@@ -290,6 +290,8 @@ try {
     const freshAccessToken = await bearer(fresh.session_token);
     profileTokens.set(identity, freshAccessToken);
     assert.equal(emailClaim(freshAccessToken), changedEmail, 'The verified address appears in a newly issued JWT.');
+    assert.equal((await jsonRequest('/v1/me', freshAccessToken, 200)).id, identity);
+    assert.equal((await jsonRequest('/v1/me', accessToken, 200)).id, identity);
     console.log('Fresh reauthentication and verified address change passed.');
 
     await jsonRequest('/v1/me/session', accessToken, 204, 'DELETE');

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Share, Text, View } from 'react-native';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { ModerationApi, ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { DoneButton, exitScreen } from '@/components/done-button';
 import { Button, Card, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
@@ -34,25 +34,33 @@ export default function PublicTemplateLink() {
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState('');
+  const routeVersion = useRef(0);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     const request = new AbortController();
     const { signal } = request;
+    const version = ++routeVersion.current;
+    const isCurrent = () => routeVersion.current === version && !signal.aborted;
     setTemplate(undefined);
     setLoadError(false);
     setError(undefined);
     setNotice('');
+    setWorking(false);
     setLoading(Boolean(shareId));
     if (!shareId) return;
     void client(undefined, true).getPublicTemplate({ shareId }, { signal }).then((next) => {
-      if (!signal.aborted) setTemplate(next);
+      if (isCurrent() && next.shareId === shareId) setTemplate(next);
     }).catch((cause) => {
-      if (!signal.aborted) setLoadError(!(cause instanceof ResponseError && cause.response.status === 404));
+      if (!isCurrent()) return;
+      setLoadError(!(cause instanceof ResponseError && cause.response.status === 404));
     }).finally(() => {
-      if (!signal.aborted) setLoading(false);
+      if (isCurrent()) setLoading(false);
     });
-    return () => request.abort();
-  }, [revision, shareId]);
+    return () => {
+      request.abort();
+      if (routeVersion.current === version) routeVersion.current += 1;
+    };
+  }, [revision, shareId]));
 
   function signIn() {
     if (!shareId) return;
@@ -74,17 +82,29 @@ export default function PublicTemplateLink() {
       router.replace('/(tabs)/profile');
       return;
     }
+    const version = routeVersion.current;
+    const isCurrent = () => routeVersion.current === version;
     setWorking(true);
     setError(undefined);
     try {
       const copied = await client(sessionId).copyPublicTemplate({ shareId });
+      if (!isCurrent()) return;
       // New round reads the account's templates from DataProvider.
       await refresh();
+      if (!isCurrent()) return;
       router.replace({ pathname: '/new-round', params: { templateId: copied.id } });
     } catch (cause) {
-      setError((await describeApiError(cause, 'Couldn’t copy the template. Try again.')).message);
+      const described = await describeApiError(cause, 'Couldn’t copy the template. Try again.');
+      if (!isCurrent()) return;
+      if (described.status === 404) {
+        setTemplate(undefined);
+        setLoadError(false);
+        setNotice('');
+      } else {
+        setError(described.message);
+      }
     } finally {
-      setWorking(false);
+      if (isCurrent()) setWorking(false);
     }
   }
 

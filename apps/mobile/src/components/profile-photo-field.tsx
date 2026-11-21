@@ -50,8 +50,17 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
       uploaded.current = { key: selection.key, id };
       return id;
     } catch (cause) {
-      setError(cause instanceof PhotoPreparationError ? cause.message
-        : (await describeApiError(cause, 'Couldn’t upload the profile picture. Try again.')).message);
+      if (cause instanceof PhotoPreparationError) {
+        setError(cause.message);
+      } else {
+        const problem = await describeApiError(cause, 'Couldn’t upload the profile picture. Try again.');
+        if (problem.code === 'IDEMPOTENCY_MISMATCH') {
+          setSelection({ uri: selection.uri, key: randomUUID() });
+          setError('Save again to retry uploading your selected photo.');
+        } else {
+          setError(problem.message);
+        }
+      }
       throw cause;
     }
   }

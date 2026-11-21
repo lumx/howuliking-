@@ -9,7 +9,7 @@ import { createApiConfiguration } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ApiSessionError } from '@/api-transport';
 import { defaultRoundFilters, type HomeView, type RoundFilters } from '@/components/feed-filters';
-import { feedItems, updateFeedPages, type FeedPage } from '@/feed-pages';
+import { FeedPageError, feedItems, updateFeedPages, type FeedPage } from '@/feed-pages';
 import { useSession } from '@/state';
 
 const monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
@@ -84,16 +84,19 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
         : fetchPage(() => clients.activity.listActivityFeedRaw({ view: activityViews[view], cursor, ifNoneMatch }, { signal })));
       if (isCurrent()) saveWindow({ key, pages });
     } catch (cause) {
-      const error = await describeApiError(cause, `Couldn’t load ${mode === 'more' ? 'more ' : ''}${label}.`);
+      const partial = cause instanceof FeedPageError ? cause : undefined;
+      const failure = partial ? partial.failure : cause;
+      const more = mode === 'more' || Boolean(partial);
+      const error = await describeApiError(failure, `Couldn’t load ${more ? 'more ' : ''}${label}.`);
       if (!isCurrent()) return;
-      const denied = isAccessDenied(cause, error.status);
-      const stale = !denied && previous !== undefined && mode !== 'more';
+      const denied = isAccessDenied(failure, error.status);
+      const stale = !denied && !more && previous !== undefined;
       saveWindow({
         key,
-        pages: denied ? undefined : previous,
+        pages: denied ? undefined : partial?.pages ?? previous,
         error: {
           message: stale ? `This list may be out of date. ${error.message}` : error.message,
-          mode: !denied && mode === 'more' ? 'more' : 'refresh',
+          mode: !denied && more ? 'more' : 'refresh',
         },
       }, denied);
     } finally {

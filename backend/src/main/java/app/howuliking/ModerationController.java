@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import app.howuliking.accounts.AccountService;
 import app.howuliking.generated.api.ModerationApi;
 import app.howuliking.generated.model.ReportInput;
 import jakarta.validation.Valid;
@@ -27,25 +28,37 @@ import org.springframework.web.bind.annotation.RestController;
 class ModerationController implements ModerationApi {
     private final JdbcClient jdbc;
     private final AccountDeletionService deletions;
+    private final AccountService accounts;
     private final Set<UUID> moderators;
 
-    ModerationController(JdbcClient jdbc, AccountDeletionService deletions,
+    ModerationController(JdbcClient jdbc, AccountDeletionService deletions, AccountService accounts,
             @Value("${rating.moderator-ids}") String moderators) {
         this.jdbc = jdbc;
         this.deletions = deletions;
+        this.accounts = accounts;
         this.moderators = Arrays.stream(moderators.split(",")).map(String::strip).filter(id -> !id.isEmpty())
                 .map(UUID::fromString).collect(Collectors.toUnmodifiableSet());
     }
 
     @Override
     public ResponseEntity<Void> deleteVerifiedAccount(UUID id) {
-        deletions.deleteVerified(id, requireModerator());
+        UUID moderator = requireModerator();
+        accounts.accountId(CurrentAccount.jwt());
+        deletions.deleteVerified(id, moderator);
         return ResponseEntity.noContent().build();
     }
 
     @Override
+    @Transactional
     public ResponseEntity<Void> submitReport(ReportInput input) {
         UUID reporter = CurrentAccount.id();
+        jdbc.sql("""
+                select id from accounts
+                where id = :reporter and deleted_at is null and suspended_at is null
+                for share
+                """).param("reporter", reporter).query(UUID.class).optional()
+                .orElseThrow(() -> new ApiFailure(HttpStatus.FORBIDDEN, "REPORTER_UNAVAILABLE",
+                        "This account is unavailable."));
         UUID target = input.getTargetId();
         String targetQuery = switch (input.getTargetType()) {
             case ROUND -> """
@@ -95,11 +108,15 @@ class ModerationController implements ModerationApi {
     public ResponseEntity<Void> resolve(@PathVariable UUID id, @RequestBody @Valid Resolution payload) {
         UUID moderator = requireModerator();
         var target = jdbc.sql("""
-                update reports set resolved_at = now(), resolved_by = :moderator, action = :action
-                where id = :id and resolved_at is null returning target_type, target_id
-                """).param("moderator", moderator).param("action", payload.action().name()).param("id", id)
+                select target_type, target_id
+                from reports where id = :id and resolved_at is null
+                """).param("id", id)
                 .query((row, index) -> new Target(row.getString(1), row.getObject(2, UUID.class))).optional()
                 .orElseThrow(() -> new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_UNAVAILABLE", "This report is unavailable."));
+        if (payload.action() == Action.REMOVE && "ACCOUNT".equals(target.type())) {
+            deletions.lockDeletion();
+        }
+        accounts.accountId(CurrentAccount.jwt());
         if (payload.action() == Action.REMOVE) {
             switch (target.type()) {
                 case "ROUND" -> {
@@ -108,18 +125,32 @@ class ModerationController implements ModerationApi {
                     jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ROUND_CLOSED')")
                             .param("id", target.id()).update();
                 }
-                case "TEMPLATE" -> jdbc.sql("update templates set visibility = 'UNPUBLISHED', updated_at = now() where id = :id")
+                case "TEMPLATE" -> jdbc.sql("""
+                        update templates set visibility = 'UNPUBLISHED', public_token = null,
+                            moderation_removed = true, updated_at = now()
+                        where id = :id
+                        """)
                         .param("id", target.id()).update();
                 case "ACCOUNT" -> {
                     jdbc.sql("update accounts set suspended_at = now() where id = :id").param("id", target.id()).update();
                     jdbc.sql("update rounds set status = 'DELETED', updated_at = now() where owner_id = :id")
                             .param("id", target.id()).update();
-                    jdbc.sql("update templates set visibility = 'UNPUBLISHED', updated_at = now() where owner_id = :id and visibility = 'PUBLIC'")
+                    jdbc.sql("""
+                            update templates set visibility = 'UNPUBLISHED', public_token = null,
+                                moderation_removed = true, updated_at = now()
+                            where owner_id = :id and visibility = 'PUBLIC'
+                            """)
                             .param("id", target.id()).update();
                     jdbc.sql("delete from push_devices where user_id = :id").param("id", target.id()).update();
                 }
                 default -> throw new IllegalStateException("Unsupported report target type");
             }
+        }
+        if (jdbc.sql("""
+                update reports set resolved_at = now(), resolved_by = :moderator, action = :action
+                where id = :id and resolved_at is null
+                """).param("moderator", moderator).param("action", payload.action().name()).param("id", id).update() == 0) {
+            throw new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_UNAVAILABLE", "This report is unavailable.");
         }
         return ResponseEntity.noContent().build();
     }

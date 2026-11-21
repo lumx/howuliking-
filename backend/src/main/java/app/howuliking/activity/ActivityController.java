@@ -114,13 +114,14 @@ class ActivityController implements ActivityApi {
     }
 
     @Override
+    @Transactional
     public ResponseEntity<NotificationPreferences> saveNotificationPreferences(NotificationPreferences preferences) {
         jdbc.sql("""
                 insert into notification_preferences (user_id, friend_activity, round_invites, round_updates)
                 values (:owner, :friends, :invites, :updates)
                 on conflict (user_id) do update set friend_activity = excluded.friend_activity,
                     round_invites = excluded.round_invites, round_updates = excluded.round_updates
-                """).param("owner", activeUser()).param("friends", preferences.getFriendActivity())
+                """).param("owner", activeUser(true)).param("friends", preferences.getFriendActivity())
                 .param("invites", preferences.getRoundInvites()).param("updates", preferences.getRoundUpdates()).update();
         return ResponseEntity.ok(preferences);
     }
@@ -128,10 +129,16 @@ class ActivityController implements ActivityApi {
     @Override
     @Transactional
     public ResponseEntity<Void> registerDevice(UUID id, DeviceInput input) {
-        UUID owner = activeUser();
+        UUID owner = activeUser(true);
         if (!pushEnabled) {
             return ResponseEntity.noContent().build();
         }
+        // Serialize registration for a token even when no device row exists yet.
+        jdbc.sql("select pg_advisory_xact_lock(hashtextextended('push-token:' || :token, 0))")
+                .param("token", input.getFcmToken()).query((row, index) -> true).single();
+        // A token move can touch two device rows. Lock both in the same order as other moves.
+        jdbc.sql("select id from push_devices where id = :id or token = :token order by id for update")
+                .param("id", id).param("token", input.getFcmToken()).query(UUID.class).list();
         jdbc.sql("delete from push_devices where token = :token and id <> :id")
                 .param("token", input.getFcmToken()).param("id", id).update();
         int registered = jdbc.sql("""
@@ -157,8 +164,13 @@ class ActivityController implements ActivityApi {
     }
 
     private UUID activeUser() {
+        return activeUser(false);
+    }
+
+    private UUID activeUser(boolean lock) {
         UUID id = CurrentAccount.id();
-        if (jdbc.sql("select id from accounts where id = :id and deleted_at is null")
+        if (jdbc.sql("select id from accounts where id = :id and deleted_at is null and suspended_at is null"
+                + (lock ? " for share" : ""))
                 .param("id", id).query(UUID.class).optional().isEmpty()) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");
         }

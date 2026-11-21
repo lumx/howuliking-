@@ -39,7 +39,9 @@ export default function SignIn() {
 
   return (
     <ScrollScreen keyboard contentStyle={styles.content}>
-      <Text accessibilityRole="header" style={styles.title}>how u liking?</Text>
+      <Text accessibilityRole="header" style={styles.title}>
+        how u liking<Text style={styles.questionMark}>?</Text>
+      </Text>
       <Text style={styles.intro}>Rate things and experiences with friends.</Text>
       <TextField testID={testIds.auth.email} label="Email address" value={email} onChangeText={(value) => { setEmail(value); setError(''); }} autoCapitalize="none"
         autoCorrect={false} autoComplete="email" keyboardType="email-address" placeholder="you@example.com"
@@ -55,6 +57,7 @@ export default function SignIn() {
 
 const useStyles = themedStyles((colors) => ({
   content: { flexGrow: 1, justifyContent: 'center', paddingBottom: spacing.xl },
-  title: { ...typography.title, color: colors.ink, marginBottom: spacing.xs },
+  title: { ...typography.title, color: colors.ink, fontWeight: '800', marginBottom: spacing.xs },
+  questionMark: { color: colors.brandGold },
   intro: { ...typography.body, color: colors.muted, marginBottom: spacing.lg, maxWidth: 330 },
 }));

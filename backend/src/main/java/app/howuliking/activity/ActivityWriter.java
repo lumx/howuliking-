@@ -44,6 +44,7 @@ public class ActivityWriter {
                             when :kind = 'ROUND_INVITE' then p.round_invites
                             else p.round_updates
                         end, true)
+                    order by d.id for key share of d
                     on conflict do nothing
                     """).param("activity", created.get()).param("owner", userId).param("kind", checkedKind).update();
         }

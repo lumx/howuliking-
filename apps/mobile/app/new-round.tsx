@@ -1,5 +1,5 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, Image, Keyboard, Linking, Platform, Pressable, Share, Text, View, useWindowDimensions } from 'react-native';
+import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, Image, Keyboard, Linking, Pressable, type ScrollView, Share, Text, View, useWindowDimensions } from 'react-native';
 import { ResponseError, type Round } from '@howuliking/api-client';
 import { Ionicons } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
@@ -57,6 +57,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const audience = useAudience({ friendIds: draft?.friendIds ?? [], groupIds: draft?.groupIds ?? [] });
   const [choosingAudience, setChoosingAudience] = useState(false);
   const { fontScale } = useWindowDimensions();
+  const composerScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -76,12 +77,6 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const saveEdits = useCallback((next: RoundDraft) =>
     saveRoundDraft(accountId, next).then(() => setSaveFailed(false), () => setSaveFailed(true)),
   [accountId]);
-
-  useEffect(() => {
-    if (Platform.OS === 'ios' && photoError && draft?.step === 'moment') {
-      AccessibilityInfo.announceForAccessibility(photoError.message);
-    }
-  }, [photoError, draft?.step]);
 
   useEffect(() => {
     let active = true;
@@ -301,6 +296,13 @@ function RoundDraft({ accountId }: { accountId: string }) {
     if (!current) return;
     if (phase === 'uploading') {
       const stillAvailable = Boolean(draftPhoto(accountId, current.photoName));
+      if (stillAvailable && problem.code === 'IDEMPOTENCY_MISMATCH') {
+        const next = { ...current, photoUploadKey: undefined };
+        showDraft(next);
+        await saveEdits(next);
+        setSendError({ message: 'Retry the upload using your saved photo.', next: 'upload' });
+        return;
+      }
       const rejected = cause instanceof PhotoPreparationError || problem.status === 413 || problem.status === 415
         || ['INVALID_PHOTO', 'PHOTO_FLAGGED', 'IMAGE_TOO_LARGE'].includes(problem.code ?? '');
       if (rejected) {
@@ -435,6 +437,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
       : replacePhoto || retryPhotoSave ? photoAction : { label: sendLabel, testID: testIds.draft.send, onPress: publish }}
     disabled={busy || (!draft.textRejected && !replacePhoto && !retryPhotoSave && !draft.publishPending && (!canPreview || !hasQuestions || !hasRecipients))}
     stage={stage} savingPhoto={preparingPhoto} photoUploaded={Boolean(draft.assetId)}
+    onRecoveryLayout={fontScale >= 1.6 ? () => composerScroll.current?.scrollToEnd({ animated: false }) : undefined}
     error={draft.textRejected ? rejectedTextMessage
       : photoError?.message || sendError?.message || (draft.photoRejected ? 'This photo couldn’t be used. Choose a different photo.' : undefined)}
     hint={draft.publishPending ? 'Your photo is uploaded. Check whether your round was sent.'
@@ -445,7 +448,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
   /> : undefined;
 
   return (
-    <ScrollScreen key={step} keyboard footer={fontScale < 1.6 ? footer : undefined}>
+    <ScrollScreen key={step} scrollRef={composerScroll} keyboard footer={fontScale < 1.6 ? footer : undefined}>
       {header}
       {saveWarning}
       {step === 'moment' ? (

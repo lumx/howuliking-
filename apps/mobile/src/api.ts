@@ -20,6 +20,8 @@ import { deletePhotoFile, preparePhoto } from './prepare-photo';
 const baseUrl: string = Constants.expoConfig?.extra?.apiBaseUrl;
 if (!baseUrl) throw new Error('Expo did not resolve an API URL for this build.');
 
+// A round upload can make two image checks and two storage writes, each with an 8-second budget.
+const photoUploadDeadlineMs = 45_000;
 let auth: ApiAuth | undefined;
 const fetchApi = createApiTransport(baseUrl, expoFetch as unknown as FetchAPI, () => auth);
 
@@ -48,12 +50,14 @@ type CreateRoundInput = {
   idempotencyKey: string;
 };
 
-export function createApiConfiguration(options: { anonymous?: boolean; sessionId?: string; freshToken?: string }) {
+export function createApiConfiguration(options: {
+  anonymous?: boolean; sessionId?: string; freshToken?: string; deadlineMs?: number;
+}) {
   const credentials = options.anonymous ? { anonymous: true as const }
     : { sessionId: options.sessionId, freshToken: options.freshToken };
   return new Configuration({
     basePath: baseUrl,
-    fetchApi: (url, init) => fetchApi(String(url), init ?? {}, credentials),
+    fetchApi: (url, init) => fetchApi(String(url), init ?? {}, credentials, options.deadlineMs),
   });
 }
 
@@ -170,7 +174,7 @@ export async function fetchMedia(id: string, sessionId: string, signal: AbortSig
 export async function uploadPhoto(uri: string, sessionId: string, kind: MediaUploadKind, idempotencyKey: string) {
   const { file, thumbnail } = await preparePhoto(uri, kind);
   try {
-    const media = new MediaApi(createApiConfiguration({ sessionId }));
+    const media = new MediaApi(createApiConfiguration({ sessionId, deadlineMs: photoUploadDeadlineMs }));
     return await media.uploadMedia({ file, thumbnail, kind, idempotencyKey });
   } finally {
     deletePhotoFile(file);

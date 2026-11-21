@@ -39,6 +39,7 @@ public class TemplateService {
 
     @Transactional
     public TemplateView create(UUID owner, TemplateRequest request) {
+        lockActiveOwner(owner);
         validate(request);
         UUID id = jdbc.queryForObject("insert into templates(owner_id,name,description) values (?,?,?) returning id",
             UUID.class, owner, request.name().trim(), request.description());
@@ -72,6 +73,11 @@ public class TemplateService {
     @Transactional
     public TemplateView publish(UUID owner, UUID id) {
         own(owner, id);
+        if (Boolean.TRUE.equals(jdbc.queryForObject(
+                "select moderation_removed from templates where id=? and owner_id=?", Boolean.class, id, owner))) {
+            throw new ApiFailure(HttpStatus.FORBIDDEN, "TEMPLATE_MODERATION_REMOVED",
+                    "This template cannot be published after moderation removal.");
+        }
         var template = get(owner, id);
         screening.checkText(template.name(), String.join(" ", template.questions()));
         if (template.shareId() != null) {
@@ -83,9 +89,10 @@ public class TemplateService {
     }
 
     @Transactional
-    public void unpublish(UUID owner, UUID id) {
+    public TemplateView unpublish(UUID owner, UUID id) {
         own(owner, id);
         jdbc.update("update templates set visibility='UNPUBLISHED',public_token=null,updated_at=now() where id=?", id);
+        return get(owner, id);
     }
 
     public TemplateView publicTemplate(String shareId) {
@@ -136,6 +143,18 @@ public class TemplateService {
             jdbc.queryForObject("select id from templates where id=? and owner_id=? for update", UUID.class, id, owner);
         } catch (EmptyResultDataAccessException e) {
             throw new org.springframework.security.access.AccessDeniedException("Template is not owned by this account");
+        }
+    }
+
+    private void lockActiveOwner(UUID owner) {
+        try {
+            jdbc.queryForObject("""
+                    select id from accounts
+                    where id=? and deleted_at is null and suspended_at is null
+                    for share
+                    """, UUID.class, owner);
+        } catch (EmptyResultDataAccessException e) {
+            throw new org.springframework.security.access.AccessDeniedException("Template owner is unavailable");
         }
     }
 }

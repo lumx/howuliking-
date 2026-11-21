@@ -21,6 +21,9 @@ spring:
       minimum-idle: 0
       connection-timeout: 3000
       validation-timeout: 1000
+      data-source-properties:
+        connectTimeout: 3
+        socketTimeout: ${RATING_DB_SOCKET_TIMEOUT_SECONDS:8}
   flyway:
     url: ${RATING_MIGRATION_JDBC_URL:${spring.datasource.url}}
     schemas: ${RATING_DB_SCHEMA:howuliking}
@@ -58,6 +61,8 @@ management:
       exposure:
         include: health
 rating:
+  upload-db-slots: ${RATING_UPLOAD_DB_SLOTS:4}
+  push-worker-enabled: ${RATING_PUSH_WORKER_ENABLED:true}
   public-url: ${RATING_PUBLIC_URL}
   app-scheme: howuliking
   install-url: ${RATING_INSTALL_URL:}

@@ -64,9 +64,7 @@ public class PeopleController implements PeopleApi, GroupsApi {
 
     @Override
     public ResponseEntity<FriendRequest> decideFriendRequest(UUID id, FriendDecision decision) {
-        UUID actor = user();
-        people.decide(actor, id, decision.getDecision().getValue());
-        return ResponseEntity.ok(friendRequest(people.findRequest(actor, id)));
+        return ResponseEntity.ok(friendRequest(people.decide(user(), id, decision.getDecision().getValue())));
     }
 
     @Override

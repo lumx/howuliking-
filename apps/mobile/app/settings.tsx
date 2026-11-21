@@ -117,7 +117,7 @@ export default function Settings() {
       } />
       {page === 'settings' ? (
         <>
-          {session.email ? <Text selectable style={styles.detail}>{session.email}</Text> : null}
+          {session.email ? <Text selectable accessibilityLabel={`Signed in as ${session.email}`} style={styles.detail}>{session.email}</Text> : null}
           <Notice message={notice} tone="success" />
           <ActionRow label="Edit profile" onPress={() => router.push('/edit-profile')} />
           {session.email ? <ActionRow label="Change email" onPress={() => open('email')} /> : null}

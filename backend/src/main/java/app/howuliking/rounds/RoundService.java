@@ -10,6 +10,7 @@ import java.util.UUID;
 
 import app.howuliking.ApiFailure;
 import app.howuliking.PageAnchor;
+import app.howuliking.RelationshipLocks;
 import app.howuliking.WriteReplay;
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.generated.model.Person;
@@ -27,6 +28,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -38,16 +40,19 @@ public class RoundService {
     private final ActivityWriter activity;
     private final RoundSummaries summaries;
     private final WriteReplay replay;
+    private final RelationshipLocks locks;
     private final String publicUrl;
 
     RoundService(JdbcClient jdbc, MediaService media, ContentScreeningService screening, ActivityWriter activity,
-            RoundSummaries summaries, WriteReplay replay, @Value("${rating.public-url}") String publicUrl) {
+            RoundSummaries summaries, WriteReplay replay, RelationshipLocks locks,
+            @Value("${rating.public-url}") String publicUrl) {
         this.jdbc = jdbc;
         this.media = media;
         this.screening = screening;
         this.activity = activity;
         this.summaries = summaries;
         this.replay = replay;
+        this.locks = locks;
         this.publicUrl = publicUrl.replaceFirst("/+$", "");
     }
 
@@ -68,12 +73,22 @@ public class RoundService {
         if (title.isEmpty() || questions.stream().anyMatch(String::isEmpty)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_PROMPT", "Add a title and a prompt for each question.");
         }
-        List<UUID> recipients = eligible(owner, selection);
-        if (recipients.isEmpty()) {
+        List<UUID> candidates = locks.lockActiveAccounts(eligible(owner, selection));
+        if (candidates.isEmpty()) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "RECIPIENT_REQUIRED", "Choose at least one accepted friend.");
         }
         media.requireOwnedPhoto(owner, request.getAssetId());
         screening.checkText(title, String.join(" ", questions));
+        // Hold every relationship lock before creating the round. A concurrent
+        // block then waits for this transaction and removes the invitation after
+        // commit; a block that won the lock is observed by the fresh recheck.
+        locks.lockAll(owner, candidates);
+        List<UUID> recipients = eligible(owner, selection).stream()
+                .filter(candidates::contains)
+                .toList();
+        if (recipients.isEmpty()) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "RECIPIENT_REQUIRED", "Choose at least one accepted friend.");
+        }
         var created = jdbc.sql("""
                 insert into rounds (owner_id, title, asset_id, closes_at, publish_key, publish_fingerprint)
                 values (:owner, :title, :asset, now() + interval '24 hours', :key, :fingerprint)
@@ -97,20 +112,36 @@ public class RoundService {
     public int sendInvites(UUID owner, UUID id, String key, RecipientSelection selection) {
         requireProfile(owner);
         requireKey(key);
-        List<UUID> recipients = eligible(owner, selection);
+        String fingerprint = replay.fingerprint(selection.getFriendIds().stream().distinct().sorted().toList(),
+                selection.getGroupIds().stream().distinct().sorted().toList());
+        UUID roundOwner = jdbc.sql("select owner_id from rounds where id = :id")
+                .param("id", id).query(UUID.class).optional().orElseThrow(RoundService::missing);
+        if (!roundOwner.equals(owner)) {
+            throw missing();
+        }
+        List<UUID> candidates = locks.lockActiveAccounts(eligible(owner, selection));
+        locks.lockAll(owner, candidates);
         RoundState round = locked(id, owner);
         if (!round.host()) {
             throw missing();
         }
         int sending = jdbc.sql("""
-                insert into round_invite_sends (round_id, send_key) values (:id, :key) on conflict do nothing
-                """).param("id", id).param("key", key).update();
+                insert into round_invite_sends (round_id, send_key, send_fingerprint)
+                values (:id, :key, :fingerprint) on conflict do nothing
+                """).param("id", id).param("key", key).param("fingerprint", fingerprint).update();
         if (sending == 0) {
             return jdbc.sql("""
-                    select coalesce(added_count, 0) from round_invite_sends where round_id = :id and send_key = :key
-                    """).param("id", id).param("key", key).query(Integer.class).single();
+                    select coalesce(added_count, 0), send_fingerprint from round_invite_sends
+                    where round_id = :id and send_key = :key
+                    """).param("id", id).param("key", key).query((row, index) -> {
+                        WriteReplay.requireMatch(row.getString(2), fingerprint);
+                        return row.getInt(1);
+                    }).single();
         }
         ensureOpen(round);
+        List<UUID> recipients = eligible(owner, selection).stream()
+                .filter(candidates::contains)
+                .toList();
         int addedCount = invite(id, recipients);
         summaries.refresh(id);
         jdbc.sql("update round_invite_sends set added_count = :count where round_id = :id and send_key = :key")
@@ -118,6 +149,7 @@ public class RoundService {
         return addedCount;
     }
 
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Round get(UUID viewer, UUID id) {
         RoundState state = view(viewer, id);
         var questions = jdbc.sql("select id, prompt from round_questions where round_id = :id order by position")
@@ -138,15 +170,22 @@ public class RoundService {
     }
 
     public RoundState locked(UUID id, UUID viewer) {
+        // LockRows can evaluate projected expressions before it waits for the
+        // row lock. Re-read after the lock so the deadline and block predicate
+        // are evaluated against the current database state.
         state(id, viewer, true);
         return state(id, viewer, false);
     }
 
     public void requireProfile(UUID account) {
+        requireProfile(account, true);
+    }
+
+    private void requireProfile(UUID account, boolean lock) {
         if (jdbc.sql("""
                 select id from accounts where id = :account and username is not null
-                    and deleted_at is null and suspended_at is null for share
-                """).param("account", account).query(UUID.class).optional().isEmpty()) {
+                    and deleted_at is null and suspended_at is null
+                """ + (lock ? " for share" : "")).param("account", account).query(UUID.class).optional().isEmpty()) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");
         }
     }
@@ -198,7 +237,7 @@ public class RoundService {
         List<RankedRound> rows = jdbc.sql("""
                 with filtered as (
                 select r.id, r.title, r.asset_id, r.hidden, r.created_at, r.closes_at,
-                    r.status = 'OPEN' and r.closes_at > now() as open,
+                    r.status = 'OPEN' and r.closes_at > clock_timestamp() as open,
                     s.invited_count, s.voted_count, round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 average,
                     %s as sort_rank
                 from rounds r join round_summaries s on s.round_id = r.id
@@ -283,10 +322,11 @@ public class RoundService {
     private RoundState state(UUID id, UUID viewer, boolean lock) {
         return jdbc.sql("""
                 select r.title, r.asset_id, r.hidden, r.created_at, r.closes_at, r.owner_id, r.owner_id = :viewer as host,
-                    r.status = 'OPEN' and r.closes_at > now() as open,
+                    r.status = 'OPEN' and r.closes_at > clock_timestamp() as open,
                     rr.status = 'DECLINED' as declined, b.id is not null as voted,
                     a.display_name, a.username
                 from rounds r join accounts a on a.id = r.owner_id
+                join accounts viewer on viewer.id = :viewer and viewer.deleted_at is null and viewer.suspended_at is null
                 left join round_recipients rr on rr.round_id = r.id and rr.user_id = :viewer
                 left join ballots b on b.round_id = r.id and b.voter_id = :viewer
                 where r.id = :id and r.status <> 'DELETED' and a.deleted_at is null and a.suspended_at is null
@@ -311,8 +351,9 @@ public class RoundService {
         }
     }
 
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Round getPublished(UUID owner, String key) {
-        requireProfile(owner);
+        requireProfile(owner, false);
         requireKey(key);
         return get(owner, published(owner, key).orElseThrow(RoundService::missing).id());
     }
@@ -337,7 +378,7 @@ public class RoundService {
                         where g.owner_id = :owner and g.id = any(:groups) and m.user_id = a.id))
                     and not exists (select 1 from blocks b where (b.blocker_id = :owner and b.blocked_id = a.id)
                         or (b.blocked_id = :owner and b.blocker_id = a.id))
-                order by a.id for share of a
+                order by a.id
                 """).param("owner", owner).param("friends", new SqlArrayValue("uuid", selection.getFriendIds().toArray()))
                 .param("groups", new SqlArrayValue("uuid", selection.getGroupIds().toArray())).query(UUID.class).list();
     }

@@ -4,9 +4,9 @@ import java.util.UUID;
 
 import app.howuliking.ApiFailure;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,28 +20,30 @@ public class AccountService {
         this.jdbc = jdbc;
     }
 
-    @Transactional
-    public UUID ensureAccount(Jwt token) {
+    public UUID accountId(Jwt token) {
+        UUID accountId = subjectId(token);
+        String subject = token.getSubject();
+        // Kratos owns email addresses. Requests look up the stable subject and initialize it once.
+        if (!Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists (select 1 from accounts where auth_subject = ?)", Boolean.class, subject))) {
+            jdbc.update("""
+                    insert into accounts(id, auth_subject, display_name) values (?, ?, coalesce(?, ''))
+                    on conflict (auth_subject) do nothing
+                    """, accountId, subject, initialName(token));
+        }
+        return accountId;
+    }
+
+    private static UUID subjectId(Jwt token) {
         String subject = token.getSubject();
         if (subject == null || subject.isBlank()) {
             throw new IllegalArgumentException("Token subject is required");
         }
-        UUID accountId;
         try {
-            accountId = UUID.fromString(subject);
+            return UUID.fromString(subject);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Token subject must be a UUID", e);
         }
-        String email = token.getClaimAsString("email");
-        jdbc.update("""
-            insert into accounts(id, auth_subject, email, display_name)
-            values (?, ?, ?, coalesce(?, ''))
-            on conflict (auth_subject) do update
-                set email = excluded.email, updated_at = now()
-                where accounts.deleted_at is null and excluded.email is not null
-                    and accounts.email is distinct from excluded.email
-            """, accountId, subject, email, initialName(token));
-        return accountId;
     }
 
     private static String initialName(Jwt token) {
@@ -55,15 +57,14 @@ public class AccountService {
     public AccountProfile profile(UUID id) {
         try {
             return jdbc.queryForObject("""
-            select id, email, username, display_name, avatar_id, created_at, accepted_terms_version
+            select id, username, display_name, avatar_id, accepted_terms_version
             from accounts
-            where id = ? and deleted_at is null
+            where id = ? and deleted_at is null and suspended_at is null
               and nullif(trim(username), '') is not null
               and nullif(trim(display_name), '') is not null
             """, (rs, n) -> new AccountProfile(
-                rs.getObject("id", UUID.class), rs.getString("email"),
-                rs.getString("username"), rs.getString("display_name"),
-                rs.getObject("avatar_id", UUID.class), rs.getObject("created_at", java.time.OffsetDateTime.class),
+                rs.getObject("id", UUID.class), rs.getString("username"), rs.getString("display_name"),
+                rs.getObject("avatar_id", UUID.class),
                 rs.getInt("accepted_terms_version")), id);
         } catch (EmptyResultDataAccessException e) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");

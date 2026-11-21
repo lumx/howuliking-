@@ -57,12 +57,28 @@ public class AccountDeletionService {
         if (!hasFreshCode()) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "FRESH_CODE_REQUIRED", "Verify a new email code to delete your account.");
         }
+        lockDeletion();
         scheduleDeletion(account, null);
     }
 
     @Transactional
     void deleteVerified(UUID account, UUID operator) {
+        lockDeletion();
+        // Support an externally verified Kratos identity that has never used the
+        // app. The tombstone supplies the local FK target for the same cleanup
+        // and makes retries follow the normal deleted-account path.
+        jdbc.sql("""
+                insert into accounts(id, auth_subject, display_name)
+                select :account, cast(:account as text), ''
+                where not exists (select 1 from accounts where id = :account)
+                on conflict do nothing
+                """).param("account", account).update();
         scheduleDeletion(account, operator);
+    }
+
+    void lockDeletion() {
+        // Concurrent deletions can touch the same rounds, group members and reports in opposite roles.
+        jdbc.sql("select pg_advisory_xact_lock(81241, 1)").query((row, index) -> true).single();
     }
 
     private void scheduleDeletion(UUID account, UUID operator) {
@@ -74,25 +90,34 @@ public class AccountDeletionService {
                 """, account) == 0) {
             return;
         }
-        update("""
-                delete from activity_items
-                where user_id = :account
-                    or (kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ROUND_CLOSED')
-                        and entity_id in (select id from rounds where owner_id = :account))
-                    or (kind in ('FRIEND_REQUEST', 'FRIEND_ACCEPTED')
-                        and entity_id in (select id from friend_requests
-                            where sender_id = :account or recipient_id = :account))
-                """, account);
         var affected = jdbc.sql("""
-                select r.id from rounds r where r.owner_id <> :account and (
-                    exists (select 1 from round_recipients rr where rr.round_id = r.id and rr.user_id = :account)
-                    or exists (select 1 from ballots b where b.round_id = r.id and b.voter_id = :account))
-                order by r.id for update
-                """).param("account", account).query(UUID.class).list();
+                select r.id, r.owner_id from rounds r join (
+                    select id as round_id from rounds where owner_id = :account
+                    union
+                    select round_id from round_recipients where user_id = :account
+                    union
+                    select round_id from ballots where voter_id = :account
+                ) affected on affected.round_id = r.id
+                order by r.id for update of r
+                """).param("account", account).query((rs, row) ->
+                        new AffectedRound(rs.getObject("id", UUID.class), rs.getObject("owner_id", UUID.class))).list();
+        update("delete from push_devices where user_id = :account", account);
+        update("delete from activity_items where user_id = :account", account);
+        update("""
+                delete from activity_items a using rounds r
+                where r.owner_id = :account and a.entity_id = r.id
+                    and a.kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ROUND_CLOSED')
+                """, account);
+        update("""
+                delete from activity_items a using friend_requests f
+                where (f.sender_id = :account or f.recipient_id = :account) and a.entity_id = f.id
+                    and a.kind in ('FRIEND_REQUEST', 'FRIEND_ACCEPTED')
+                """, account);
         update("delete from rounds where owner_id = :account", account);
         update("delete from ballots where voter_id = :account", account);
         update("delete from round_recipients where user_id = :account", account);
-        affected.forEach(summaries::refresh);
+        affected.stream().filter(round -> !round.ownerId().equals(account))
+                .forEach(round -> summaries.refresh(round.id()));
         update("delete from friend_group_members where user_id = :account", account);
         update("delete from friend_groups where owner_id = :account", account);
         update("delete from friendships where user_id = :account or friend_id = :account", account);
@@ -100,7 +125,6 @@ public class AccountDeletionService {
         update("delete from friend_links where creator_id = :account or accepted_by = :account", account);
         update("delete from blocks where blocker_id = :account or blocked_id = :account", account);
         update("delete from templates where owner_id = :account", account);
-        update("delete from push_devices where user_id = :account", account);
         update("delete from notification_preferences where user_id = :account", account);
         update("delete from media_upload_buckets where id = :account", account);
         update("update reports set reporter_id = null where reporter_id = :account", account);
@@ -111,34 +135,45 @@ public class AccountDeletionService {
 
     @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
     public void finishDeletion() {
-        var pending = jdbc.sql("""
-                select account_id from account_deletions where completed_at is null and next_attempt_at <= now()
-                order by next_attempt_at, created_at, account_id limit :limit
-                """).param("limit", CLEANUP_BATCH_SIZE).query(UUID.class).list();
-        for (UUID account : pending) {
+        for (int index = 0; index < CLEANUP_BATCH_SIZE; index++) {
             var attempt = UUID.randomUUID();
+            var pending = jdbc.sql("""
+                    with due as (
+                        select account_id from account_deletions
+                        where completed_at is null and next_attempt_at <= now()
+                        order by next_attempt_at, created_at, account_id limit 1 for update skip locked
+                    )
+                    update account_deletions d set cleanup_claim = :attempt, next_attempt_at = now() + interval '5 minutes'
+                    from due where d.account_id = due.account_id returning d.account_id
+                    """).param("attempt", attempt).query(UUID.class).optional();
+            if (pending.isEmpty()) return;
+            UUID account = pending.get();
             try {
-                Boolean completed = transactions.execute(status -> {
-                    var claimed = jdbc.sql("""
-                            select account_id from account_deletions where account_id = :account
-                                and completed_at is null and next_attempt_at <= now() for update skip locked
-                            """).param("account", account).query(UUID.class).optional();
-                    if (claimed.isEmpty()) return false;
-                    log.info("Account deletion cleanup started (attemptId={})", attempt);
-                    removeExternalData(account);
-                    return true;
-                });
-                if (Boolean.TRUE.equals(completed)) {
+                log.info("Account deletion cleanup started (attemptId={})", attempt);
+                removeExternalData(account);
+                if (completeDeletion(account, attempt)) {
                     log.info("Account deletion cleanup completed (attemptId={})", attempt);
                 }
             } catch (RuntimeException failure) {
                 log.warn("Account deletion cleanup failed (attemptId={}, exception={})", attempt, failure.getClass().getSimpleName());
-                update("""
-                        update account_deletions set next_attempt_at = now() + interval '5 minutes'
-                        where account_id = :account and completed_at is null and next_attempt_at <= now()
-                        """, account);
+                jdbc.sql("""
+                        update account_deletions set cleanup_claim = null, next_attempt_at = now() + interval '5 minutes'
+                        where account_id = :account and cleanup_claim = :attempt
+                        """).param("account", account).param("attempt", attempt).update();
             }
         }
+    }
+
+    private boolean completeDeletion(UUID account, UUID attempt) {
+        return Boolean.TRUE.equals(transactions.execute(status -> {
+            int completed = jdbc.sql("""
+                    update account_deletions set completed_at = now(), cleanup_claim = null
+                    where account_id = :account and cleanup_claim = :attempt
+                    """).param("account", account).param("attempt", attempt).update();
+            if (completed == 0) return false;
+            update("delete from media_assets where owner_id = :account", account);
+            return true;
+        }));
     }
 
     private void removeExternalData(UUID account) {
@@ -148,13 +183,13 @@ public class AccountDeletionService {
                     .onStatus(status -> status.value() == 404, (request, response) -> {})
                     .toBodilessEntity();
         }
-        update("delete from media_assets where owner_id = :account", account);
-        update("update account_deletions set completed_at = now() where account_id = :account", account);
     }
 
     private int update(String sql, UUID account) {
         return jdbc.sql(sql).param("account", account).update();
     }
+
+    private record AffectedRound(UUID id, UUID ownerId) {}
 
     private boolean hasFreshCode() {
         Object claim = CurrentAccount.jwt().getClaims().get("email_code_at");

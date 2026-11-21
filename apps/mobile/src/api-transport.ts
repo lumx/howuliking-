@@ -72,7 +72,7 @@ export function createApiTransport(
     }
   }
 
-  return async (url: string, init: RequestInit, credentials: Credentials): Promise<Response> => {
+  return async (url: string, init: RequestInit, credentials: Credentials, deadlineMs = timeoutMs): Promise<Response> => {
     const target = new URL(url, baseUrl);
     if (target.origin !== origin || target.username || target.password) {
       throw new Error('The API request origin is not trusted.');
@@ -84,7 +84,7 @@ export function createApiTransport(
     async function fetchBounded(checkCurrent: () => void = () => {}) {
       const controller = new AbortController();
       const bounded = <T>(task: () => Promise<T>) =>
-        withDeadline(task, () => controller.abort(), request.signal, timeoutMs);
+        withDeadline(task, () => controller.abort(), request.signal, deadlineMs);
       const response = await bounded(() => fetchRequest(target.href, {
         ...request, headers: new Headers(headers), signal: controller.signal,
       }));

@@ -1,35 +1,49 @@
 package app.howuliking.people;
 
-import java.time.OffsetDateTime;
-import java.util.*;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.util.Base64;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.*;
 
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import app.howuliking.ApiFailure;
+import app.howuliking.RelationshipLocks;
 import app.howuliking.WriteReplay;
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.rounds.RoundSummaries;
 
 @Service
 public class PeopleService {
+    private static final String GROUP_VIEW = """
+            select g.id, g.name, array(
+                select m.user_id from friend_group_members m
+                where m.group_id = g.id order by m.created_at, m.user_id
+            ) as members
+            from friend_groups g
+            """;
+
     private final JdbcTemplate jdbc;
     private final ActivityWriter activity;
     private final RoundSummaries summaries;
     private final WriteReplay replay;
+    private final RelationshipLocks locks;
     private final SecureRandom random = new SecureRandom();
 
-    public PeopleService(JdbcTemplate jdbc, ActivityWriter activity, RoundSummaries summaries, WriteReplay replay) {
+    public PeopleService(JdbcTemplate jdbc, ActivityWriter activity, RoundSummaries summaries, WriteReplay replay,
+            RelationshipLocks locks) {
         this.jdbc = jdbc;
         this.activity = activity;
         this.summaries = summaries;
         this.replay = replay;
+        this.locks = locks;
     }
 
     public List<PersonView> lookup(UUID viewer, String username) {
@@ -75,6 +89,9 @@ public class PeopleService {
               and r.status = 'PENDING'
               and s.deleted_at is null and s.suspended_at is null
               and t.deleted_at is null and t.suspended_at is null
+              and not exists (select 1 from blocks b where
+                  (b.blocker_id = r.sender_id and b.blocked_id = r.recipient_id)
+                  or (b.blocker_id = r.recipient_id and b.blocked_id = r.sender_id))
             order by r.created_at desc
             """, (rs, n) -> new FriendRequestView(
                 rs.getObject("id", UUID.class),
@@ -114,12 +131,33 @@ public class PeopleService {
         if (sender.equals(recipient)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "SELF_REQUEST", "Choose another person to add.");
         }
+        lockAvailablePair(sender, recipient);
         requireAvailablePerson(recipient);
         if (isBlocked(sender, recipient) || isBlocked(recipient, sender)) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "PERSON_UNAVAILABLE", "This person is unavailable.");
         }
         if (areFriends(sender, recipient)) {
             throw new ApiFailure(HttpStatus.CONFLICT, "ALREADY_FRIENDS", "You are already friends.");
+        }
+        var crossed = jdbc.query("""
+                select id, sender_id
+                from friend_requests
+                where status = 'PENDING'
+                  and ((sender_id = ? and recipient_id = ?)
+                    or (sender_id = ? and recipient_id = ?))
+                order by id
+                for update
+                """, (rs, n) -> new PendingRequest(rs.getObject("id", UUID.class),
+                        rs.getObject("sender_id", UUID.class)), sender, recipient, recipient, sender);
+        UUID reverse = crossed.stream().filter(value -> value.sender().equals(recipient))
+                .findFirst().map(PendingRequest::id).orElse(null);
+        if (reverse != null) {
+            crossed.forEach(value -> jdbc.update(
+                    "update friend_requests set status='ACCEPTED', responded_at=now() where id=?", value.id()));
+            jdbc.update("insert into friendships(user_id, friend_id) values (?, ?), (?, ?) on conflict do nothing",
+                    sender, recipient, recipient, sender);
+            crossed.forEach(value -> activity.add(value.sender(), "FRIEND_ACCEPTED", value.id()));
+            return findRequest(sender, reverse);
         }
         try {
             UUID id = jdbc.queryForObject("""
@@ -134,10 +172,44 @@ public class PeopleService {
     }
 
     @Transactional
-    public void decide(UUID actor, UUID requestId, String decision) {
+    public FriendRequestView decide(UUID actor, UUID requestId, String decision) {
         String normalized = decision == null ? "" : decision.trim().toUpperCase(Locale.ROOT);
         if (!Set.of("ACCEPT", "DECLINE", "DECLINE_AND_BLOCK", "CANCEL").contains(normalized)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_DECISION", "Choose a valid friend request action.");
+        }
+        Map<String, Object> participants;
+        try {
+            participants = jdbc.queryForMap("""
+                select sender_id, recipient_id from friend_requests
+                where id = ? and (sender_id = ? or recipient_id = ?)
+                """, requestId, actor, actor);
+        } catch (EmptyResultDataAccessException e) {
+            throw new ApiFailure(HttpStatus.NOT_FOUND, "REQUEST_UNAVAILABLE", "This friend request is unavailable.");
+        }
+        UUID participantA = (UUID) participants.get("sender_id");
+        UUID participantB = (UUID) participants.get("recipient_id");
+        lockAvailablePair(participantA, participantB);
+        if ("DECLINE_AND_BLOCK".equals(normalized)) {
+            Map<String, Object> pending;
+            try {
+                pending = jdbc.queryForMap("""
+                    select sender_id, recipient_id from friend_requests
+                    where id = ? and status = 'PENDING' and (sender_id = ? or recipient_id = ?)
+                    """, requestId, actor, actor);
+            } catch (EmptyResultDataAccessException e) {
+                throw new ApiFailure(HttpStatus.NOT_FOUND, "REQUEST_UNAVAILABLE", "This friend request is unavailable.");
+            }
+            UUID pendingRecipient = (UUID) pending.get("recipient_id");
+            UUID pendingSender = (UUID) pending.get("sender_id");
+            if (!actor.equals(pendingRecipient)) {
+                throw new org.springframework.security.access.AccessDeniedException("Only the recipient can decide");
+            }
+            // block() takes the round locks before request rows. Keeping this
+            // branch out of the generic request-row lock path avoids the
+            // account-deletion order (rounds, then requests) deadlock.
+            block(actor, pendingSender, requestId);
+            jdbc.update("update friend_requests set status='BLOCKED', responded_at=now() where id=?", requestId);
+            return findRequest(actor, requestId);
         }
         Map<String, Object> request;
         try {
@@ -154,29 +226,35 @@ public class PeopleService {
         if ("CANCEL".equals(normalized)) {
             if (!actor.equals(sender)) throw new org.springframework.security.access.AccessDeniedException("Only the sender can cancel");
             jdbc.update("update friend_requests set status='CANCELLED', responded_at=now() where id=?", requestId);
-            return;
+            return findRequest(actor, requestId);
         }
         if (!actor.equals(recipient)) throw new org.springframework.security.access.AccessDeniedException("Only the recipient can decide");
         if ("ACCEPT".equals(normalized)) {
             requireAvailablePerson(sender);
-            jdbc.update("update friend_requests set status='ACCEPTED', responded_at=now() where id=?", requestId);
+            if (isBlocked(sender, recipient) || isBlocked(recipient, sender)) {
+                throw new ApiFailure(HttpStatus.NOT_FOUND, "PERSON_UNAVAILABLE", "This person is unavailable.");
+            }
+            List<PendingRequest> pending = jdbc.query("""
+                select id, sender_id from friend_requests
+                where status='PENDING'
+                  and ((sender_id=? and recipient_id=?) or (sender_id=? and recipient_id=?))
+                order by id for update
+                """, (rs, n) -> new PendingRequest(rs.getObject("id", UUID.class),
+                        rs.getObject("sender_id", UUID.class)), sender, recipient, recipient, sender);
+            pending.forEach(value -> jdbc.update(
+                    "update friend_requests set status='ACCEPTED', responded_at=now() where id=?", value.id()));
             jdbc.update("insert into friendships(user_id, friend_id) values (?, ?), (?, ?) on conflict do nothing",
                 sender, recipient, recipient, sender);
-            activity.add(sender, "FRIEND_ACCEPTED", requestId);
+            pending.forEach(value -> activity.add(value.sender(), "FRIEND_ACCEPTED", value.id()));
         } else {
-            if ("DECLINE_AND_BLOCK".equals(normalized)) {
-                // Keep the completed request row so the generated endpoint can return
-                // its final state, while revoking all other pending contact paths.
-                block(actor, sender, requestId);
-                jdbc.update("update friend_requests set status='BLOCKED', responded_at=now() where id=?", requestId);
-            } else {
-                jdbc.update("update friend_requests set status='DECLINED', responded_at=now() where id=?", requestId);
-            }
+            jdbc.update("update friend_requests set status='DECLINED', responded_at=now() where id=?", requestId);
         }
+        return findRequest(actor, requestId);
     }
 
     @Transactional
     public void removeFriend(UUID user, UUID friend) {
+        locks.lock(user, friend);
         jdbc.update("delete from friendships where user_id = ? and friend_id = ?", user, friend);
         jdbc.update("delete from friendships where user_id = ? and friend_id = ?", friend, user);
         jdbc.update("""
@@ -205,7 +283,23 @@ public class PeopleService {
         if (user.equals(blocked)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "SELF_BLOCK", "Choose another person to block.");
         }
+        lockAvailablePair(user, blocked);
         requireAvailablePerson(blocked);
+        // Acquire rounds before contact rows, matching account-deletion cleanup.
+        // Every caller takes the pair lock first, so reverse-direction requests
+        // cannot interleave partial updates here.
+        List<UUID> affectedRounds = jdbc.query("""
+            select r.id
+            from rounds r join round_recipients rr on rr.round_id = r.id
+            where (r.owner_id = ? and rr.user_id = ?)
+               or (r.owner_id = ? and rr.user_id = ?)
+            order by r.id for update of r
+            """, (rs, n) -> rs.getObject("id", UUID.class), user, blocked, blocked, user);
+        jdbc.query("""
+            select id from friend_requests
+            where (sender_id=? and recipient_id=?) or (sender_id=? and recipient_id=?)
+            order by id for update
+            """, (rs, n) -> rs.getObject("id", UUID.class), user, blocked, blocked, user);
         jdbc.update("insert into blocks(blocker_id, blocked_id) values (?, ?) on conflict do nothing", user, blocked);
         removeFriend(user, blocked);
         if (keepRequest == null) {
@@ -217,14 +311,7 @@ public class PeopleService {
                 where id <> ? and ((sender_id=? and recipient_id=?) or (sender_id=? and recipient_id=?))
                 """, keepRequest, user, blocked, blocked, user);
         }
-        // Serialize ballot deletion with submissions that already hold a round lock.
-        List<UUID> affectedRounds = jdbc.query("""
-            select r.id
-            from rounds r join round_recipients rr on rr.round_id = r.id
-            where (r.owner_id = ? and rr.user_id = ?)
-               or (r.owner_id = ? and rr.user_id = ?)
-            order by r.id for update of r
-            """, (rs, n) -> rs.getObject("id", UUID.class), user, blocked, blocked, user);
+        // Round locks above serialize ballot deletion with submissions.
         jdbc.update("""
             delete from ballots b using rounds r
             where b.round_id = r.id
@@ -244,6 +331,7 @@ public class PeopleService {
 
     @Transactional
     public void unblock(UUID user, UUID blocked) {
+        locks.lock(user, blocked);
         jdbc.update("delete from blocks where blocker_id=? and blocked_id=?", user, blocked);
     }
 
@@ -259,6 +347,7 @@ public class PeopleService {
 
     @Transactional
     public FriendLinkView createFriendLink(UUID creator, String baseUrl) {
+        if (locks.lockActiveAccounts(List.of(creator)).isEmpty()) throw unavailablePerson();
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -274,7 +363,7 @@ public class PeopleService {
             return jdbc.queryForObject("""
                 select a.id,a.username,a.display_name,l.expires_at,l.accepted_by
                 from friend_links l join accounts a on a.id=l.creator_id
-                where l.token_hash=? and l.expires_at > now()
+                where l.token_hash=? and l.expires_at > clock_timestamp()
                   and a.deleted_at is null and a.suspended_at is null
                   and (l.accepted_by is null or l.accepted_by = ? or l.creator_id = ?)
                   and not exists (select 1 from blocks b
@@ -292,20 +381,42 @@ public class PeopleService {
 
     @Transactional
     public FriendLinkInfo acceptFriendLink(UUID recipient, String token) {
-        FriendLinkInfo link = friendLink(recipient, token);
-        UUID creator = link.creator().id();
+        if (token == null || token.length() != 43) throw unavailableLink();
+        UUID creator;
+        try {
+            creator = jdbc.queryForObject("""
+                select creator_id from friend_links
+                where token_hash=? and expires_at > clock_timestamp()
+                """, UUID.class, hash(token));
+        } catch (EmptyResultDataAccessException e) {
+            throw unavailableLink();
+        }
         if (creator.equals(recipient)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "SELF_REQUEST", "Share this link with another person.");
         }
+        if (locks.lockActiveAccounts(List.of(creator, recipient)).size() != 2) throw unavailableLink();
+        locks.lock(creator, recipient);
+        FriendLinkInfo link = friendLink(recipient, token);
         if (link.accepted()) return link;
         int updated = jdbc.update("""
             update friend_links set accepted_by=?, accepted_at=now()
-            where token_hash=? and accepted_by is null and expires_at > now()
+            where token_hash=? and accepted_by is null and expires_at > clock_timestamp()
             """, recipient, hash(token));
-        if (updated == 0) return friendLink(recipient, token);
+        if (updated == 0) {
+            // The link may have been consumed by a concurrent recipient before
+            // this transaction acquired the pair lock. Re-read the row under the
+            // same lock instead of using the stale pre-lock view.
+            FriendLinkInfo replayed = friendLink(recipient, token);
+            if (replayed.accepted()) return replayed;
+            throw unavailableLink();
+        }
         jdbc.update("insert into friendships(user_id,friend_id) values (?,?),(?,?) on conflict do nothing",
             creator, recipient, recipient, creator);
-        return link;
+        jdbc.update("""
+            update friend_requests set status='ACCEPTED', responded_at=coalesce(responded_at, now())
+            where status='PENDING' and ((sender_id=? and recipient_id=?) or (sender_id=? and recipient_id=?))
+            """, creator, recipient, recipient, creator);
+        return friendLink(recipient, token);
     }
 
     private static ApiFailure unavailableLink() {
@@ -318,8 +429,17 @@ public class PeopleService {
                 and suspended_at is null and username is not null)
             """, Boolean.class, user);
         if (!Boolean.TRUE.equals(active)) {
-            throw new ApiFailure(HttpStatus.NOT_FOUND, "PERSON_UNAVAILABLE", "This person is unavailable.");
+            throw unavailablePerson();
         }
+    }
+
+    private void lockAvailablePair(UUID first, UUID second) {
+        if (locks.lockActiveAccounts(List.of(first, second)).size() != 2) throw unavailablePerson();
+        locks.lock(first, second);
+    }
+
+    private static ApiFailure unavailablePerson() {
+        return new ApiFailure(HttpStatus.NOT_FOUND, "PERSON_UNAVAILABLE", "This person is unavailable.");
     }
 
     private static String hash(String token) {
@@ -332,11 +452,8 @@ public class PeopleService {
     }
 
     public List<GroupView> groups(UUID owner) {
-        return jdbc.query("""
-            select id, name from friend_groups
-            where owner_id=? order by lower(name)
-            """, (rs, n) -> group(owner, rs.getObject("id", UUID.class)),
-            owner);
+        return jdbc.query(GROUP_VIEW + "where g.owner_id = ? order by lower(g.name), g.id",
+                PeopleService::groupView, owner);
     }
 
     @Transactional
@@ -348,6 +465,7 @@ public class PeopleService {
         String name = request.name().trim();
         var members = request.memberIds().stream().distinct().sorted().toList();
         String fingerprint = key == null ? null : replay.fingerprint(name, members);
+        var lockedMembers = lockGroupMembers(owner, request.memberIds());
         var created = jdbc.query("""
             insert into friend_groups (owner_id, name, create_key, create_fingerprint) values (?, ?, ?, ?)
             on conflict (owner_id, create_key) do nothing returning id
@@ -362,52 +480,73 @@ public class PeopleService {
             return group(owner, existing);
         }
         UUID group = created.getFirst();
-        replaceMembers(owner, group, request.memberIds());
+        replaceMembers(owner, group, lockedMembers);
         return group(owner, group);
     }
 
     @Transactional
     public GroupView updateGroup(UUID owner, UUID group, GroupRequest request) {
         validateGroupName(request.name());
-        ownGroup(owner, group);
+        var lockedMembers = lockGroupMembers(owner, request.memberIds());
+        lockGroup(owner, group);
         jdbc.update("update friend_groups set name=?, updated_at=now() where id=?", request.name().trim(), group);
-        replaceMembers(owner, group, request.memberIds());
+        replaceMembers(owner, group, lockedMembers);
         return group(owner, group);
     }
 
     @Transactional
     public void deleteGroup(UUID owner, UUID group) {
-        ownGroup(owner, group);
+        lockGroup(owner, group);
         jdbc.update("delete from friend_groups where id=?", group);
     }
 
     public GroupView getGroup(UUID owner, UUID group) {
-        ownGroup(owner, group);
         return group(owner, group);
     }
 
+    private List<UUID> lockGroupMembers(UUID owner, List<UUID> members) {
+        var accounts = new ArrayList<>(members);
+        accounts.add(owner);
+        var active = Set.copyOf(locks.lockActiveAccounts(accounts));
+        if (!active.contains(owner)) throw unavailablePerson();
+        var eligible = members.stream().filter(active::contains).distinct().toList();
+        locks.lockAll(owner, eligible);
+        return eligible;
+    }
+
     private void replaceMembers(UUID owner, UUID group, List<UUID> members) {
-        jdbc.update("delete from friend_group_members where group_id=?", group);
-        if (members == null) return;
-        for (UUID member : members.stream().distinct().toList()) {
-            if (areFriends(owner, member) && !isBlocked(owner, member) && !isBlocked(member, owner)) {
-                jdbc.update("insert into friend_group_members(group_id,user_id) values (?,?) on conflict do nothing", group, member);
-            }
-        }
-        jdbc.update("update friend_groups set updated_at=now() where id=?", group);
+        jdbc.update("delete from friend_group_members where group_id = ?", group);
+        // Member reads use created_at to preserve the caller's order.
+        jdbc.update("""
+                insert into friend_group_members (group_id, user_id, created_at)
+                select ?, candidate.id, now() + candidate.position * interval '1 microsecond'
+                from unnest(?::uuid[]) with ordinality as candidate(id, position)
+                where exists (
+                    select 1 from friendships f where f.user_id = ? and f.friend_id = candidate.id
+                ) and not exists (
+                    select 1 from blocks b where (b.blocker_id = ? and b.blocked_id = candidate.id)
+                        or (b.blocker_id = candidate.id and b.blocked_id = ?)
+                )
+                """, group, new SqlArrayValue("uuid", members.toArray()), owner, owner, owner);
     }
 
     private GroupView group(UUID owner, UUID id) {
-        String name = jdbc.queryForObject("select name from friend_groups where id=?", String.class, id);
-        List<UUID> members = jdbc.query("""
-            select user_id from friend_group_members where group_id=? order by created_at
-            """, (rs, n) -> rs.getObject("user_id", UUID.class), id);
-        return new GroupView(id, name, members);
+        try {
+            return jdbc.queryForObject(GROUP_VIEW + "where g.id = ? and g.owner_id = ?",
+                    PeopleService::groupView, id, owner);
+        } catch (EmptyResultDataAccessException e) {
+            throw new org.springframework.security.access.AccessDeniedException("Group is not owned by this account");
+        }
     }
 
-    private void ownGroup(UUID owner, UUID group) {
+    private static GroupView groupView(ResultSet row, int index) throws SQLException {
+        return new GroupView(row.getObject("id", UUID.class), row.getString("name"),
+                List.of((UUID[]) row.getArray("members").getArray()));
+    }
+
+    private void lockGroup(UUID owner, UUID group) {
         try {
-            jdbc.queryForObject("select id from friend_groups where id=? and owner_id=?", UUID.class, group, owner);
+            jdbc.queryForObject("select id from friend_groups where id=? and owner_id=? for update", UUID.class, group, owner);
         } catch (EmptyResultDataAccessException e) {
             throw new org.springframework.security.access.AccessDeniedException("Group is not owned by this account");
         }
@@ -419,8 +558,10 @@ public class PeopleService {
         }
     }
 
-    private static PersonView person(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private static PersonView person(ResultSet rs) throws SQLException {
         return new PersonView(rs.getObject("id", UUID.class), rs.getString("username"),
             rs.getString("display_name"), null);
     }
+
+    private record PendingRequest(UUID id, UUID sender) {}
 }

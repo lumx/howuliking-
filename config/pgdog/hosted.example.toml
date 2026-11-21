@@ -2,6 +2,7 @@
 pooler_mode = "transaction"
 default_pool_size = 8
 min_pool_size = 1
+checkout_timeout = 3000
 read_write_strategy = "conservative"
 # Keep permission checks and read-after-write queries on the primary.
 read_write_split = "prefer_primary"

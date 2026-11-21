@@ -16,10 +16,10 @@ public final class CurrentUser {
 
     public static UUID accountId(Authentication authentication, AccountService accounts) {
         if (authentication instanceof JwtAuthenticationToken token) {
-            return accounts.ensureAccount(token.getToken());
+            return accounts.accountId(token.getToken());
         }
         if (authentication != null && authentication.getPrincipal() instanceof Jwt jwt) {
-            return accounts.ensureAccount(jwt);
+            return accounts.accountId(jwt);
         }
         throw new org.springframework.security.access.AccessDeniedException("Authentication required");
     }

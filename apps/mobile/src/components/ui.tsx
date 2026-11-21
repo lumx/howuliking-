@@ -1,7 +1,9 @@
-import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
+import type { ComponentProps, ComponentRef, PropsWithChildren, ReactNode, Ref } from 'react';
+import { useEffect } from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from 'expo-router';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
+  AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
   type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -26,15 +28,16 @@ export function KeyboardLayout({ children }: PropsWithChildren) {
   );
 }
 
-export function ScrollScreen({ children, keyboard, contentStyle, footer, ...props }: ScreenProps & {
+export function ScrollScreen({ children, keyboard, contentStyle, footer, scrollRef, ...props }: ScreenProps & {
   keyboard?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
   footer?: ReactNode;
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }) {
   const styles = useStyles();
   const content = (
     <>
-      <ScrollView contentContainerStyle={[styles.scrollContent, contentStyle]} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} contentContainerStyle={[styles.scrollContent, contentStyle]} keyboardShouldPersistTaps="handled">
         {children}
       </ScrollView>
       {footer}
@@ -134,12 +137,22 @@ export function ToggleRow({ label, detail, value, disabled, onChange, style }: {
 
 type NoticeAction = { label: string; onPress: () => void };
 
+function useNoticeAnnouncement(message: string, urgent: boolean) {
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (Platform.OS === 'ios' && focused && message) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: !urgent });
+    }
+  }, [focused, message, urgent]);
+}
+
 export function Notice({ message, tone = 'error', action }: {
   message: string;
   tone?: 'error' | 'info' | 'success';
   action?: NoticeAction;
 }) {
   const styles = useStyles();
+  useNoticeAnnouncement(message, tone === 'error');
   if (!message) return null;
   return (
     <View style={[styles.notice, tone === 'error' ? styles.errorNotice : styles.infoNotice]}>
@@ -155,6 +168,7 @@ export function Notice({ message, tone = 'error', action }: {
 
 export function ErrorState({ message, action }: { message: string; action?: NoticeAction }) {
   const styles = useStyles();
+  useNoticeAnnouncement(message, true);
   return (
     <View style={styles.errorState}>
       <Text accessibilityRole={Platform.OS === 'ios' ? 'alert' : undefined} accessibilityLiveRegion="assertive"

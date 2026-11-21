@@ -7,7 +7,14 @@ function key(accountId: string, roundId: string) {
 
 export async function readPendingBallot(accountId: string, roundId: string): Promise<Score[] | undefined> {
   const saved = await SecureStore.getItemAsync(key(accountId, roundId));
-  return saved ? JSON.parse(saved) : undefined;
+  if (!saved) return undefined;
+  try {
+    const scores = JSON.parse(saved);
+    if (Array.isArray(scores) && scores.length > 0 && scores.every((item) =>
+      typeof item?.questionId === 'string' && Number.isInteger(item.score) && item.score >= 0 && item.score <= 5)) {
+      return scores;
+    }
+  } catch { /* A malformed saved ballot cannot be retried. */ }
 }
 
 export function savePendingBallot(accountId: string, roundId: string, scores: Score[]) {

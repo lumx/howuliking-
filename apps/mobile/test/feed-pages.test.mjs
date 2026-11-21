@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { feedItems, updateFeedPages } from '../src/feed-pages.ts';
+import { FeedPageError, feedItems, updateFeedPages } from '../src/feed-pages.ts';
 
 const page = (ids, next, tag) => ({ items: ids.map((id) => ({ id })), next, tag });
 
@@ -27,4 +27,23 @@ test('an unchanged first page still allows later pages to be revalidated', async
     return page(['c', 'e'], undefined, 'new-second');
   });
   assert.deepEqual(feedItems(updated).map(({ id }) => id), ['a', 'b', 'c', 'e']);
+});
+
+test('a failed deep poll preserves the verified prefix and the failure for access checks', async () => {
+  const previous = [page(['a', 'b'], 'b', 'first'), page(['c', 'd'], 'd', 'second'), page(['e', 'f'], undefined, 'third')];
+  const requests = [];
+  const denied = new Error('Access denied');
+  await assert.rejects(updateFeedPages(previous, 'poll', async (cursor, tag) => {
+    requests.push([cursor, tag]);
+    if (cursor === undefined) return page(['x', 'a'], 'a', 'new-first');
+    if (cursor === 'a') return page(['b', 'c'], 'c', 'new-second');
+    throw denied;
+  }), (failure) => {
+    assert.ok(failure instanceof FeedPageError);
+    assert.equal(failure.failure, denied);
+    assert.deepEqual(feedItems(failure.pages).map(({ id }) => id), ['x', 'a', 'b', 'c']);
+    assert.equal(failure.pages.at(-1).next, 'c');
+    return true;
+  });
+  assert.deepEqual(requests, [[undefined, 'first'], ['a', undefined], ['c', undefined]]);
 });
