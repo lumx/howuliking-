@@ -2,7 +2,9 @@ name: howuliking
 services:
   postgres:
     mem_limit: 512m
-    image: docker.io/library/postgres:17-alpine
+    image: localhost/howuliking-postgres:17-r1
+    build: ./config/images/postgres
+    pull_policy: never
     command: [postgres, -c, max_locks_per_transaction=512]
     environment:
       POSTGRES_DB: ${RATING_DB_NAME:-howuliking}
@@ -31,7 +33,9 @@ services:
       - ./config/pgdog/local.toml:/pgdog/local.toml:ro
   s3mock:
     mem_limit: 768m
-    image: docker.io/adobe/s3mock:5.2.3
+    image: localhost/howuliking-s3mock:5.2.3-r1
+    build: ./config/images/s3mock
+    pull_policy: never
     environment:
       JAVA_TOOL_OPTIONS: "-Xmx384m"
       COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: howuliking-local

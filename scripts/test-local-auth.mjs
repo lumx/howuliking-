@@ -42,17 +42,26 @@ function verifyIssuanceCacheHeaders() {
   console.log('Credential and JWT issuance cache headers passed.');
 }
 
-async function nextCode(address = email) {
+async function nextCode(address = email, verificationFlowId) {
   for (let attempt = 0; attempt < 30; attempt++) {
     const search = new URL('/api/v1/search', mail);
     search.searchParams.set('query', `to:${address}`);
     const inbox = await fetch(search).then((response) => response.json());
-    const message = inbox.messages?.[0];
-    if (message && message.ID !== lastMessageByAddress.get(address)) {
-      lastMessageByAddress.set(address, message.ID);
+    // A settings update can send its own verification email before the requested flow arrives.
+    const candidates = (inbox.messages ?? []).slice(0, verificationFlowId ? 4 : 1);
+    for (const message of candidates) {
+      if (message.ID === lastMessageByAddress.get(address)) continue;
       const details = await fetch(`${mail}/api/v1/message/${message.ID}`).then((response) => response.json());
-      const code = (details.Text || details.HTML).match(/\b\d{6}\b/)?.[0];
-      if (code) return code;
+      const body = details.Text || details.HTML;
+      if (verificationFlowId) {
+        const links = body.match(/https?:\/\/[^\s<]+/g) ?? [];
+        if (!links.some((link) => new URL(link).searchParams.get('flow') === verificationFlowId)) continue;
+      }
+      const code = body.match(/\b\d{6}\b/)?.[0];
+      if (code) {
+        lastMessageByAddress.set(address, message.ID);
+        return code;
+      }
     }
     await delay(1_000);
   }
@@ -299,9 +308,10 @@ try {
     });
     assert.equal((await challenge.json()).state, 'sent_email');
     const verified = await provider(verifyPath, {
-      token: fresh.session_token, body: { method: 'code', code: await nextCode(changedEmail) },
+      token: fresh.session_token, body: { method: 'code', code: await nextCode(changedEmail, verification.id) },
     });
     assert.equal(verified.status, 200);
+    assert.equal((await verified.json()).state, 'passed_challenge');
     const freshAccessToken = await bearer(fresh.session_token);
     profileTokens.set(identity, freshAccessToken);
     assert.equal(emailClaim(freshAccessToken), changedEmail, 'The verified address appears in a newly issued JWT.');

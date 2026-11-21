@@ -1,6 +1,8 @@
 name: howuliking-moderation
 services:
   openmoderate:
+    image: localhost/howuliking-openmoderate:1.1.6-r1
+    pull_policy: never
     build: ./config/openmoderate
     environment:
       OPENMODERATE_API_KEY: ${RATING_MODERATION_API_KEY:-local-moderation}

@@ -98,10 +98,10 @@ class AppFlowTest {
     private static final String PHOTO_BUCKET = "fixture-photos";
 
     @Container
-    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+    static final PostgreSQLContainer postgres = BetaTestImages.postgres();
 
     @Container
-    static final GenericContainer<?> objectStorage = new GenericContainer<>("adobe/s3mock:5.2.3")
+    static final GenericContainer<?> objectStorage = new GenericContainer<>(BetaTestImages.S3MOCK)
             .withEnv("COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS", PHOTO_BUCKET)
             .withExposedPorts(9090)
             .waitingFor(Wait.forHttp("/" + PHOTO_BUCKET));

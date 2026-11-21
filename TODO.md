@@ -1,6 +1,6 @@
 # how u liking? MVP checklist
 
-The [public beta security review](docs/public-beta-security-review.md) tracks verified fixes, service image advisories, and outstanding privacy and capacity checks.
+The [public beta security review](docs/public-beta-security-review.md) tracks verified fixes, service image advisories, and release checks. [Proposed ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md) records the open closed-round privacy and capacity decisions.
 
 Reviewed November 19, 2026 against the [product brief](PRODUCT_BRIEF.md). Check off each item after its acceptance check passes. Use the item IDs and scope below for handoffs.
 

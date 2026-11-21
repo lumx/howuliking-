@@ -1,5 +1,6 @@
 package app.howuliking.activity;
 
+import app.howuliking.BetaTestImages;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -21,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Testcontainers
 class PushQueueTest {
     @Container
-    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+    static final PostgreSQLContainer postgres = BetaTestImages.postgres();
 
     private static JdbcClient jdbc;
     private static TransactionTemplate transactions;

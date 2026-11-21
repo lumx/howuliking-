@@ -96,7 +96,9 @@ services:
       - ./config/observability/tempo.yaml:/etc/tempo/config.yaml:ro
       - tempo:/var/tempo
   glitchtip:
-    image: docker.io/glitchtip/glitchtip:7.0.0
+    image: localhost/howuliking-glitchtip:7.0.0-r1
+    build: ./config/images/glitchtip
+    pull_policy: never
     # The published 7.0.0 arm64 image fails to start on the workstation.
     platform: ${OBS_CRASH_PLATFORM:-linux/amd64}
     profiles: [crash]

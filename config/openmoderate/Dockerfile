@@ -1,4 +1,4 @@
-FROM docker.io/library/python:3.12-slim-bookworm
+FROM docker.io/library/python:3.12.16-slim-trixie@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
 
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 OPENMODERATE_CACHE_DIR=/models HF_HOME=/models/hf HF_HUB_OFFLINE=1
 

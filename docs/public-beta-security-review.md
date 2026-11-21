@@ -42,18 +42,18 @@
 
 ## Container image scan
 
-Each row counts distinct high and critical package/advisory pairs for the image and platform inspected. The [image findings CSV](public-beta-image-findings.csv) records each outstanding pair, image configuration digest, installed version and available upstream fix. The moderation image uses the cached local runtime. The API row covers its JRE base. Application libraries were scanned separately. Verify the exact assembled artifacts on the release platform.
+Each row counts distinct high and critical package/advisory pairs for the image and platform inspected. The [image findings CSV](public-beta-image-findings.csv) records each outstanding pair, image configuration digest, installed version and available upstream fix. The five rebuilt service rows use the locally assembled Compose images. The database row also includes a separate scan of its distribution-packaged gosu binary. The API row covers its JRE base. Application libraries were scanned separately. Verify the exact assembled artifacts on the release platform.
 
 | Service | Scanned image | Platform | Critical | High |
 | --- | --- | --- | ---: | ---: |
 | API runtime base | `docker.io/library/eclipse-temurin:25-jre` | amd64 | 0 | 0 |
 | Auth proxy | `docker.io/library/caddy:2.11.9-alpine` | amd64 | 0 | 2 |
-| Identity service | `docker.io/oryd/kratos:v26.2.0` | arm64 | 4 | 72 |
+| Identity service | `localhost/howuliking-kratos:v26.2.0-r1` | arm64 | 0 | 17 |
 | Local email | `docker.io/axllent/mailpit:v1.34.0` | arm64 | 0 | 0 |
-| Database | `docker.io/library/postgres:17-alpine` | arm64 | 1 | 26 |
+| Database | `localhost/howuliking-postgres:17-r1` | arm64 | 0 | 2 |
 | Connection proxy | `ghcr.io/pgdogdev/pgdog:v0.1.65` | arm64 | 0 | 0 |
-| Local object store | `docker.io/adobe/s3mock:5.2.3` | arm64 | 4 | 11 |
-| Moderation | `docker.io/library/howuliking-moderation-openmoderate:latest` | arm64 | 2 | 102 |
+| Local object store | `localhost/howuliking-s3mock:5.2.3-r1` | arm64 | 0 | 5 |
+| Moderation | `localhost/howuliking-openmoderate:1.1.6-r1` | arm64 | 0 | 56 |
 | Prometheus | `docker.io/prom/prometheus:v3.12.0` | arm64 | 0 | 34 |
 | Grafana | `docker.io/grafana/grafana:13.0.13` | arm64 | 0 | 3 |
 | Alertmanager | `docker.io/prom/alertmanager:v0.33.0` | arm64 | 0 | 34 |
@@ -62,13 +62,28 @@ Each row counts distinct high and critical package/advisory pairs for the image 
 | Alloy | `docker.io/grafana/alloy:v1.16.0` | arm64 | 0 | 60 |
 | Loki | `docker.io/grafana/loki:3.6.11` | arm64 | 0 | 46 |
 | Tempo | `docker.io/grafana/tempo:2.10.5` | arm64 | 0 | 48 |
-| Crash ingestion | `docker.io/glitchtip/glitchtip:7.0.0` | amd64 | 1 | 179 |
+| Crash ingestion | `localhost/howuliking-glitchtip:7.0.0-r1` | amd64 | 0 | 179 |
 
 The former Grafana image had six critical and 110 high findings. Its replacement provisioned both project dashboards and four data sources in a disposable instance. The replacement exporters emitted the CPU, memory, filesystem, database connection and lock series the dashboards use. The replacement Mailpit image passed SMTP delivery, recipient search and message retrieval. The Compose files pin the upstream image indexes, which include ARM64 and AMD64. [Grafana patch release](https://github.com/grafana/grafana/releases/tag/v13.0.13) · [PostgreSQL exporter release](https://github.com/prometheus-community/postgres_exporter/releases/tag/v0.21.1)
 
+### Critical image fixes
+
+All 12 previously reported critical package/advisory pairs cleared across the five rebuilt images. The 17-row inventory now totals zero critical and 486 high pairs, down from 12 and 617 respectively. Trivy scanned the rebuilt filesystems and application packages with its 21 November 2026 advisory database. Use `trivy image --image-src docker --scanners vuln --severity HIGH,CRITICAL IMAGE` against each assembled image. The CSV identifies the exact image configurations and remaining high advisories. When upstream images include the fixes, verify them against the same tests and remove the corresponding local build recipes.
+
+| Service | Remediation | Local verification |
+| --- | --- | --- |
+| Kratos | Rebuilt v26.2.0 with SQLite enabled, pgx v5.13.0 and Alpine 3.24. This addressed CVE-2026-33815, CVE-2026-33816 and both OpenSSL packages flagged for CVE-2026-31789. | Migrated the previous image’s SQLite schema and ran the signed Kratos, Mailpit and Spring flow through local ingress. Registration, verified address change, protected API access, session revocation and identity deletion passed. |
+| PostgreSQL | Kept PostgreSQL 17 and its entrypoint. Replaced the bundled gosu affected by CVE-2025-68121 with Alpine's package built with Go 1.26.9. | A PostgreSQL 17 data volume retained a fixture row through the upgrade. The integration suite used the patched image for migrations and concurrent transactions. A separate binary scan identified one remaining high Go advisory in gosu. |
+| S3Mock | Updated all three embedded Tomcat jars and the runtime classpath to 11.0.29. This resolved CVE-2026-65182, CVE-2026-65637, CVE-2026-65905 and CVE-2026-68525. | Read back an object written to a named volume by the previous image. Integration tests and the live API smoke exercised upload, publication retries, protected photo reads and deletion. |
+| OpenModerate | Moved the CPU model runtime from Debian Bookworm to Trixie to resolve CVE-2025-7458 and CVE-2023-45853. Retained Python 3.12.16 and the pinned model. | The Compose health check required a loaded model. The API classified a fixture JPEG with a key and returned HTTP 401 without one. |
+| GlitchTip | Replaced the affected certifi bundle with the hash-verified 2026.10.18 wheel for GHSA-6q48-6c7w-9gw2. | Initialised the database, loaded TLS roots with the installed bundle, and received HTTP 200 from the health endpoint through the Mac's AMD64 configuration. |
+
 ## Open findings and release checks
 
-- [ ] **Release blocker · Service images.** Kratos v26.2.0 had four critical package/advisory pairs. Two concern 32-bit OpenSSL and two concern the pgx PostgreSQL driver. Local auth runs ARM64 with SQLite. The official distroless alternative could not run the SQLite migration. PostgreSQL 17.12 Alpine included a critical Go TLS advisory in the gosu utility. PgDog v0.1.65 reported zero high or critical findings in the scanned image. The updated Caddy image still has two high findings. The local moderation image also contains critical SQLite and zlib package findings. GlitchTip 7.0.0 has a critical certifi advisory. Four critical Tomcat findings affect the local-only S3Mock image. The inventory includes high findings in the optional telemetry stack. Match the candidate platform and image digest to a current advisory scan. Record reachability and the remedy or explicit risk acceptance before exposing the candidate. Package findings alone do not establish runtime reachability.
+[Proposed ADR 0004](adr/0004-closed-round-privacy-and-beta-capacity.md) records the options and evidence needed for the privacy and capacity decisions below.
+
+- [ ] **Release artifact scan.** Scan the assembled release images on the target platform, record their immutable digests, and triage outstanding high advisories for runtime reachability and remediation or explicit acceptance. The CSV covers the image platforms listed above.
+- [ ] **Email-change UX.** Local Kratos sends a verification email after a profile change. The app also requests a verification flow for the new address, which can deliver a second email. Review this flow so the user receives one applicable code. The smoke test selects the message for its requested flow and checks the provider confirmed verification.
 - [ ] **Privacy · Continuously visible closed rounds.** The app revalidates when a screen regains focus or the app resumes. A closed screen can retain a previously authorized image or aggregate in the meantime. Agree on a maximum visibility window and verify a block, moderator removal and a drop below three ballots while the screen stays open.
 - [ ] **Capacity · Large audiences and lists.** Agree on the supported expanded audience size, enforce it server-side and measure competing sends and blocks across instances. The primary still takes a lock per relationship. Friend and group lists are still fetched in full. Named ballots are still returned together when explicitly opened. Measure SQL duration, lock waits, mobile memory and media requests with realistic beta sizes.
 - [ ] **Capacity · Mixed load and failover.** Exercise eight stalled uploads plus concurrent fresh votes to the same round, Activity reads and telemetry on the beta-size host configuration. Record latency, pool occupancy, queue age, readiness during a primary outage and the effect of paused replica replay. The earlier two-instance smoke provides functional coverage.

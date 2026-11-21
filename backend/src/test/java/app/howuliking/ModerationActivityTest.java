@@ -46,7 +46,7 @@ class ModerationActivityTest {
     private static final UUID MODERATOR = UUID.fromString("11111111-1111-1111-1111-111111111111");
 
     @Container
-    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+    static final PostgreSQLContainer postgres = BetaTestImages.postgres();
 
     @DynamicPropertySource
     static void connect(DynamicPropertyRegistry properties) {

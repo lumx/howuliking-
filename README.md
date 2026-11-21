@@ -57,6 +57,8 @@ set -o pipefail
 
 API failures include an `X-Request-ID` header. Controller failures and Spring Security denials include the same ID in the Problem Details body. Hosted application logs use Spring Boot’s structured JSON format.
 
+Compose builds the patched PostgreSQL, S3Mock, Kratos, OpenModerate and GlitchTip images locally on first use. Keep their local tags versioned when changing a recipe. The PostgreSQL and S3Mock integration tests build from the same Dockerfiles. The [image inventory](docs/public-beta-security-review.md#container-image-scan) records the scanned platforms, advisories and verification.
+
 The local backend stores photos in the `howuliking-local` bucket at `http://127.0.0.1:9090` using dummy credentials. S3Mock keeps objects in a named Podman volume across `./scripts/dev down` and `./scripts/dev up`. The backend serves photos through the authenticated media endpoint.
 
 ### Local photo moderation

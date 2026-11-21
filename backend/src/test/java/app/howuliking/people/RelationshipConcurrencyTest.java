@@ -1,5 +1,6 @@
 package app.howuliking.people;
 
+import app.howuliking.BetaTestImages;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -32,7 +33,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @Testcontainers
 class RelationshipConcurrencyTest {
     @Container
-    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
+    static final PostgreSQLContainer postgres = BetaTestImages.postgres();
 
     @DynamicPropertySource
     static void connect(DynamicPropertyRegistry properties) {

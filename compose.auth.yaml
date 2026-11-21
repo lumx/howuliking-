@@ -6,13 +6,16 @@ services:
       - "127.0.0.1:18025:8025"
       - "127.0.0.1:1025:1025"
   kratos-migrate:
-    image: docker.io/oryd/kratos:v26.2.0
+    image: localhost/howuliking-kratos:v26.2.0-r1
+    build: ./config/images/kratos
+    pull_policy: never
     command: migrate sql -e --yes --config /etc/kratos/kratos.yaml
     volumes:
       - ./config/auth:/etc/kratos:ro
       - identities:/var/lib/kratos
   kratos:
-    image: docker.io/oryd/kratos:v26.2.0
+    image: localhost/howuliking-kratos:v26.2.0-r1
+    pull_policy: never
     command: serve --watch-courier --sqa-opt-out --config /etc/kratos/kratos.yaml
     depends_on:
       kratos-migrate:

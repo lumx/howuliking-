@@ -1,0 +1,24 @@
+FROM docker.io/library/golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+RUN apk add --no-cache build-base git
+WORKDIR /src
+# Rebuild the upstream release with SQLite support and the corrected PostgreSQL driver.
+ARG REVISION=9d7085948039ffb8960160d4979f71527b5cf4d5
+RUN wget -qO /tmp/kratos.tgz "https://codeload.github.com/ory/kratos/tar.gz/${REVISION}" \
+    && echo '7d597eaa5aa2a2111efb60c2b7805cdc2801d3e66b32e480ab3de04000c8bb31  /tmp/kratos.tgz' | sha256sum -c - \
+    && tar -xzf /tmp/kratos.tgz --strip-components=1 && rm /tmp/kratos.tgz
+ENV CGO_ENABLED=1 CGO_CPPFLAGS=-DSQLITE_DEFAULT_FILE_PERMISSIONS=0600
+RUN go get github.com/jackc/pgx/v5@v5.13.0 \
+    && go build -p 2 -trimpath -tags sqlite \
+       -ldflags="-X github.com/ory/kratos/driver/config.Version=v26.2.0 -X github.com/ory/kratos/driver/config.Commit=${REVISION}" \
+       -o /out/kratos .
+
+FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+RUN apk add --no-cache ca-certificates tzdata \
+    && addgroup -S -g 101 ory && adduser -S -u 10000 -G ory -h /home/ory ory \
+    && install -d -m 0700 -o ory -g ory /var/lib/kratos /var/lib/sqlite
+COPY --from=build /out/kratos /usr/bin/kratos
+WORKDIR /home/ory
+USER 10000:101
+EXPOSE 4433 4434
+ENTRYPOINT ["/usr/bin/kratos"]
+CMD ["serve"]
