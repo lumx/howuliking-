@@ -1215,6 +1215,24 @@ class AppFlowTest {
     }
 
     @Test
+    void acceptedFriendLinkIsUnavailableAfterEitherFriendRemovesTheFriendship() throws Exception {
+        UUID host = profile("formerlinkhost");
+        UUID friend = profile("formerlinkfriend");
+        for (UUID remover : List.of(host, friend)) {
+            var created = http.perform(post("/v1/friend-links").with(as(host)))
+                    .andExpect(status().isOk()).andReturn();
+            String token = field(created, "url").split("/f/")[1];
+            http.perform(post("/v1/friend-links/{token}/accept", token).with(as(friend)))
+                    .andExpect(status().isOk());
+            UUID removed = remover.equals(host) ? friend : host;
+            http.perform(delete("/v1/friends/{id}", removed).with(as(remover))).andExpect(status().isNoContent());
+            http.perform(get("/v1/friend-links/{token}", token).with(as(friend))).andExpect(status().isNotFound());
+            http.perform(post("/v1/friend-links/{token}/accept", token).with(as(friend))).andExpect(status().isNotFound());
+            http.perform(get("/v1/friends").with(as(friend))).andExpect(jsonPath("$").isEmpty());
+        }
+    }
+
+    @Test
     void friendRequestsSupportCancelDeclineBlockRemoveReportAndUnblock() throws Exception {
         UUID sender = profile("friendactionsender");
         UUID recipient = profile("friendactionrecipient");

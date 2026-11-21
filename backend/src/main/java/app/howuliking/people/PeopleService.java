@@ -365,7 +365,8 @@ public class PeopleService {
                 from friend_links l join accounts a on a.id=l.creator_id
                 where l.token_hash=? and l.expires_at > clock_timestamp()
                   and a.deleted_at is null and a.suspended_at is null
-                  and (l.accepted_by is null or l.accepted_by = ? or l.creator_id = ?)
+                  and (l.accepted_by is null or l.creator_id = ? or (l.accepted_by = ? and exists (
+                    select 1 from friendships f where f.user_id = l.creator_id and f.friend_id = l.accepted_by)))
                   and not exists (select 1 from blocks b
                     where (b.blocker_id = a.id and b.blocked_id = ?)
                        or (b.blocker_id = ? and b.blocked_id = a.id))
