@@ -21,9 +21,16 @@ public class SessionRevocations {
 
     static UUID sessionId(Jwt jwt) {
         Object value = jwt.getClaims().get("sid");
-        if (value == null) return null;
-        if (!(value instanceof String id)) throw new IllegalArgumentException("Invalid session claim");
-        return UUID.fromString(id);
+        if (value instanceof String id) {
+            var uuid = UUID.fromString(id);
+            if (uuid.toString().equalsIgnoreCase(id)) return uuid;
+        }
+        throw new IllegalArgumentException("Invalid session claim");
+    }
+
+    static OffsetDateTime sessionEnd(Jwt jwt) {
+        if (jwt.getClaims().get("session_end") instanceof String end) return OffsetDateTime.parse(end);
+        throw new IllegalArgumentException("Missing session end");
     }
 
     public void revokeCurrentSession() {
@@ -32,12 +39,8 @@ public class SessionRevocations {
         OffsetDateTime retainUntil;
         try {
             session = sessionId(token);
-            String sessionEnd = token.getClaimAsString("session_end");
-            if (session == null || sessionEnd == null || token.getExpiresAt() == null) {
-                throw new IllegalArgumentException("Missing session claims");
-            }
             // Retain the record beyond the provider session to cover the lifetime of JWTs minted before it ends.
-            var providerEnd = OffsetDateTime.parse(sessionEnd).plusDays(1);
+            var providerEnd = sessionEnd(token).plusDays(1);
             var tokenEnd = token.getExpiresAt().atOffset(ZoneOffset.UTC).plusMinutes(1);
             retainUntil = providerEnd.isAfter(tokenEnd) ? providerEnd : tokenEnd;
         } catch (IllegalArgumentException | DateTimeException invalid) {

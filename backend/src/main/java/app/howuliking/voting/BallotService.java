@@ -4,6 +4,7 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -61,7 +62,7 @@ class BallotService {
         var questions = jdbc.sql("select id from round_questions where round_id = :round order by position")
                 .param("round", roundId).query(UUID.class).list();
         List<Score> scores = input.getScores();
-        var submittedIds = scores.stream().map(Score::getQuestionId).collect(Collectors.toSet());
+        var submittedIds = scores.stream().filter(Objects::nonNull).map(Score::getQuestionId).collect(Collectors.toSet());
         if (scores.size() != questions.size() || submittedIds.size() != questions.size()
                 || !submittedIds.containsAll(questions)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INCOMPLETE_BALLOT", "Choose one score for each question.");
@@ -84,7 +85,7 @@ class BallotService {
 
     // PgDog can send BEGIN READ ONLY to a standby even with prefer_primary.
     @Transactional(isolation = Isolation.REPEATABLE_READ)
-    public RoundResults results(UUID viewer, UUID roundId) {
+    public RoundResults results(UUID viewer, UUID roundId, boolean includeBallots) {
         var round = rounds.view(viewer, roundId);
         var own = round.host() ? null : ownBallot(roundId, viewer);
         if (!round.host() && own == null) {
@@ -94,7 +95,7 @@ class BallotService {
         var result = new RoundResults(round.host() ? RoundResults.RoleEnum.HOST : RoundResults.RoleEnum.VOTER,
                 round.open() ? RoundResults.StatusEnum.OPEN : RoundResults.StatusEnum.CLOSED, summary);
         if (round.host()) {
-            result.setBallots(namedBallots(roundId));
+            if (includeBallots) result.setBallots(namedBallots(roundId));
         } else {
             result.setOwnBallot(receipt(roundId, own, summary));
         }

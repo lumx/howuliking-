@@ -2,10 +2,10 @@ import { requireNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
-import type { MediaUploadInput, MediaUploadStatus, MediaUploadTransfer, QueuedRoundInput } from '@howuliking/api-client';
+import type { MediaUploadInput, MediaUploadKind, MediaUploadStatus, MediaUploadTransfer, QueuedRoundInput } from '@howuliking/api-client';
 import { api, isApiSessionCurrent } from '@/api';
 import { beginDiagnostic, diagnosticEpoch } from '@/diagnostic-events';
-import { deletePhotoFile, preparePhoto } from '@/prepare-photo';
+import { deletePhotoFile, PhotoPreparationError, preparePhoto } from '@/prepare-photo';
 
 export type PreparedUpload = {
   key: string;
@@ -26,9 +26,9 @@ function androidTransfers() {
 const variants = ['DETAIL', 'THUMBNAIL'] as const;
 type Variant = typeof variants[number];
 
-function uploadFile(key: string, variant: Variant) {
+function uploadFile(key: string, variant: Variant, kind: MediaUploadKind) {
   if (!/^[a-f0-9-]{36}$/i.test(key)) throw new Error('Invalid photo upload key.');
-  return new File(Paths.document, `photo-upload-${key}-${variant}.jpg`);
+  return new File(kind === 'AVATAR' ? Paths.cache : Paths.document, `photo-upload-${key}-${variant}.jpg`);
 }
 
 async function describe(file: File) {
@@ -43,11 +43,11 @@ export async function prepareUpload(uri: string, key: string, round?: QueuedRoun
   try {
     const detail = await describe(file);
     const preview = thumbnail && await describe(thumbnail);
-    await file.copy(uploadFile(key, 'DETAIL'));
-    if (thumbnail) await thumbnail.copy(uploadFile(key, 'THUMBNAIL'));
+    await file.copy(uploadFile(key, 'DETAIL', kind));
+    if (thumbnail) await thumbnail.copy(uploadFile(key, 'THUMBNAIL', kind));
     return { key, input: { kind, detail, thumbnail: preview, round } };
   } catch (failure) {
-    discardUploadFiles(key);
+    discardUploadFiles(key, kind);
     throw failure;
   } finally {
     deletePhotoFile(file);
@@ -55,8 +55,8 @@ export async function prepareUpload(uri: string, key: string, round?: QueuedRoun
   }
 }
 
-export function discardUploadFiles(key: string) {
-  for (const variant of variants) deletePhotoFile(uploadFile(key, variant));
+export function discardUploadFiles(key: string, kind: MediaUploadKind = 'ROUND') {
+  for (const variant of variants) deletePhotoFile(uploadFile(key, variant, kind));
 }
 
 function transferName(id: string, variant: Variant) {
@@ -65,9 +65,12 @@ function transferName(id: string, variant: Variant) {
 
 const iosTransfers = new Map<string, AbortController>();
 
-async function transfer(job: MediaUploadStatus, key: string, target: MediaUploadTransfer) {
-  const file = uploadFile(key, target.variant);
-  if (!file.exists) throw new Error('The prepared photo is no longer on this device.');
+async function transfer(job: MediaUploadStatus, key: string, target: MediaUploadTransfer, kind: MediaUploadKind) {
+  const file = uploadFile(key, target.variant, kind);
+  if (!file.exists) {
+    if (kind === 'AVATAR') throw new PhotoPreparationError();
+    throw new Error('The prepared photo is no longer on this device.');
+  }
   const name = transferName(job.id, target.variant);
   if (Platform.OS === 'android') {
     await androidTransfers().enqueue(name, file.uri, target.url, target.headers['x-amz-checksum-sha256'],
@@ -97,8 +100,8 @@ async function transfer(job: MediaUploadStatus, key: string, target: MediaUpload
   }
 }
 
-export async function transferPhoto(job: MediaUploadStatus, key: string) {
-  await Promise.all((job.transfers ?? []).map((target) => transfer(job, key, target)));
+export async function transferPhoto(job: MediaUploadStatus, key: string, kind: MediaUploadKind = 'ROUND') {
+  await Promise.all((job.transfers ?? []).map((target) => transfer(job, key, target, kind)));
 }
 
 export async function photoTransferFailed(job: MediaUploadStatus, hasThumbnail: boolean) {
@@ -146,7 +149,7 @@ export class PhotoProcessingError extends Error {
 
 export async function processAvatar(upload: PreparedUpload, sessionId: string) {
   let job = await api.reserveMediaUpload(upload.key, upload.input, sessionId);
-  if (job.status === 'UPLOADING') await transferPhoto(job, upload.key);
+  if (job.status === 'UPLOADING') await transferPhoto(job, upload.key, 'AVATAR');
   const deadline = Date.now() + 60_000;
   while (uploadPending(job) && isApiSessionCurrent(sessionId) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 1_500));

@@ -230,11 +230,11 @@ class ModerationActivityTest {
     }
 
     private static RequestPostProcessor as(UUID id) {
-        return jwt().jwt(token -> token.subject(id.toString()).claim("email", id + "@example.test"));
+        return jwt().jwt(token -> token.subject(id.toString()).claim("sid", id.toString()).claim("email", id + "@example.test"));
     }
 
     private static RequestPostProcessor moderator() {
-        return jwt().jwt(token -> token.subject(MODERATOR.toString()).claim("aal", "aal2")
+        return jwt().jwt(token -> token.subject(MODERATOR.toString()).claim("sid", MODERATOR.toString()).claim("aal", "aal2")
                 .claim("email", MODERATOR + "@example.test").claim("iat", Instant.now()));
     }
 }

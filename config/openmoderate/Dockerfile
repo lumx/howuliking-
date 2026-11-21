@@ -11,5 +11,6 @@ COPY --from=ghcr.io/karammm/openmoderate:1.1.6@sha256:0cf9959b800d4ff8a99d1136a2
 USER moderator
 
 EXPOSE 8000
-HEALTHCHECK CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
-CMD ["openmoderate", "serve", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK CMD python -c "import json, sys, urllib.request; sys.exit(json.load(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)).get('model_loaded') is not True)"
+CMD : "${OPENMODERATE_API_KEY:?Set OPENMODERATE_API_KEY to start the moderation server}" \
+    && exec openmoderate serve --host 0.0.0.0 --port 8000

@@ -5,6 +5,29 @@ import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
 
 export const roundUploadStorageKey = (accountId: string) => `hul-pending-round-upload-${accountId}`;
 
+// Avatar preparations have no durable job. Older versions put them beside resumable round files.
+export async function cleanInterruptedPhotoUploads() {
+  const uploadName = /^photo-upload-([a-f0-9-]{36})-(DETAIL|THUMBNAIL)\.jpg$/i;
+  for (const file of Paths.cache.list()) {
+    if (file instanceof File && uploadName.test(file.name)) deleteDraftPhoto(file);
+  }
+  // Snapshot the files before reading the job index so a newly prepared round cannot be swept.
+  const files = Paths.document.list().filter((entry): entry is File => entry instanceof File && uploadName.test(entry.name));
+  if (!files.length) return;
+  const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(roundUploadStorageKey('')));
+  const pending = new Set<string>();
+  for (const [, value] of keys.length ? await AsyncStorage.multiGet(keys) : []) {
+    if (value === null) continue;
+    const record = JSON.parse(value);
+    if (typeof record?.key !== 'string' || !/^[a-f0-9-]{36}$/i.test(record.key)) return;
+    pending.add(record.key.toLowerCase());
+  }
+  for (const file of files) {
+    const key = uploadName.exec(file.name)![1].toLowerCase();
+    if (!pending.has(key)) deleteDraftPhoto(file);
+  }
+}
+
 export async function clearPendingRoundUpload(accountId: string) {
   const key = roundUploadStorageKey(accountId);
   const saved = await AsyncStorage.getItem(key);

@@ -15,20 +15,23 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAdapter;
 
 @RestControllerAdvice
-class DiagnosticsBodyLimit extends RequestBodyAdviceAdapter {
-    private static final int MAX_BYTES = 16 * 1024;
+class RequestBodyLimit extends RequestBodyAdviceAdapter {
+    private static final int DIAGNOSTIC_BYTES = 16 * 1024;
+    private static final int API_BYTES = 1024 * 1024;
 
     @Override
     public boolean supports(MethodParameter parameter, Type target, Class<? extends HttpMessageConverter<?>> converter) {
-        return target == MobileDiagnosticBatch.class;
+        return true;
     }
 
     @Override
     public HttpInputMessage beforeBodyRead(HttpInputMessage request, MethodParameter parameter, Type target,
                                           Class<? extends HttpMessageConverter<?>> converter) throws IOException {
-        if (request.getHeaders().getContentLength() > MAX_BYTES) throw tooLarge();
-        byte[] body = request.getBody().readNBytes(MAX_BYTES + 1);
-        if (body.length > MAX_BYTES) throw tooLarge();
+        boolean diagnostic = target == MobileDiagnosticBatch.class;
+        int limit = diagnostic ? DIAGNOSTIC_BYTES : API_BYTES;
+        if (request.getHeaders().getContentLength() > limit) throw tooLarge(diagnostic);
+        byte[] body = request.getBody().readNBytes(limit + 1);
+        if (body.length > limit) throw tooLarge(diagnostic);
         return new HttpInputMessage() {
             @Override
             public InputStream getBody() {
@@ -42,7 +45,8 @@ class DiagnosticsBodyLimit extends RequestBodyAdviceAdapter {
         };
     }
 
-    private static ApiFailure tooLarge() {
+    private static ApiFailure tooLarge(boolean diagnostic) {
+        if (!diagnostic) return new ApiFailure(HttpStatus.CONTENT_TOO_LARGE, "REQUEST_TOO_LARGE", "Request exceeds the size limit.");
         return new ApiFailure(HttpStatus.CONTENT_TOO_LARGE, "DIAGNOSTICS_TOO_LARGE", "Diagnostics limit reached.");
     }
 }

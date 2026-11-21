@@ -80,7 +80,8 @@ class JwtVerificationTest {
             Instant expiry = now.plusSeconds(300);
             String original = token(current, issuer, "authenticated", subject, expiry);
             var jdbc = mock(JdbcClient.class, RETURNS_DEEP_STUBS);
-            when(jdbc.sql(anyString()).param(eq("account"), any(UUID.class)).query(Boolean.class).single())
+            when(jdbc.sql(anyString()).param(eq("account"), any(UUID.class)).param(eq("session"), any(UUID.class))
+                    .param(eq("deletion"), eq(false)).query(Boolean.class).single())
                     .thenReturn(true);
 
             var verifier = new WebApplicationContextRunner()
@@ -158,6 +159,22 @@ class JwtVerificationTest {
         }
     }
 
+    @Test
+    void requiresUsableRevocationClaims() {
+        var validator = new JwtValidationConfiguration().revocableSessionValidator();
+        var builder = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("fixture")
+                .header("alg", "ES256").subject(UUID.randomUUID().toString());
+        assertThat(validator.validate(builder.build()).hasErrors()).isTrue();
+        builder.claim("sid", UUID.randomUUID().toString());
+        assertThat(validator.validate(builder.build()).hasErrors()).isTrue();
+        builder.claim("session_end", "invalid");
+        assertThat(validator.validate(builder.build()).hasErrors()).isTrue();
+        builder.claim("session_end", Instant.now().plusSeconds(3600).toString());
+        assertThat(validator.validate(builder.build()).hasErrors()).isFalse();
+        builder.claim("sid", "1-2-3-4-5");
+        assertThat(validator.validate(builder.build()).hasErrors()).isTrue();
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     @EnableWebMvc
     @EnableWebSecurity
@@ -180,7 +197,9 @@ class JwtVerificationTest {
 
     private static String token(com.nimbusds.jose.jwk.JWK key, JWSAlgorithm algorithm, String issuer,
             String audience, String subject, Instant expiry, Instant notBefore) throws Exception {
-        var builder = new JWTClaimsSet.Builder().issuer(issuer).audience(audience);
+        var builder = new JWTClaimsSet.Builder().issuer(issuer).audience(audience)
+                .claim("sid", UUID.randomUUID().toString())
+                .claim("session_end", Instant.now().plusSeconds(3600).toString());
         if (subject != null) {
             builder.subject(subject);
         }

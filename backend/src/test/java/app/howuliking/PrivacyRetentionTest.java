@@ -1,6 +1,7 @@
 package app.howuliking;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -11,6 +12,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.test.context.TestSecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -20,6 +24,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 @SpringBootTest(properties = {
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
+        "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
         "logging.file.name="
 })
 @ActiveProfiles("local")
@@ -41,6 +46,7 @@ class PrivacyRetentionTest {
     @Autowired JdbcClient jdbc;
     @Autowired PeopleService people;
     @Autowired ModerationController moderation;
+    @Autowired AccountDeletionService deletions;
 
     @BeforeEach
     void clean() {
@@ -86,6 +92,61 @@ class PrivacyRetentionTest {
         assertThat(reportExists(recentResolved)).isTrue();
         assertThat(reportExists(oldUnresolved)).isFalse();
         assertThat(reportExists(recentUnresolved)).isTrue();
+    }
+
+    @Test
+    void deletedAccountsLoseUploadReceiptsAfterStagingCleanup() {
+        UUID deleted = account("deleteduploader");
+        UUID active = account("activeuploader");
+        jdbc.sql("update accounts set deleted_at = now() where id = :id").param("id", deleted).update();
+        jdbc.sql("insert into account_deletions(account_id, completed_at) values (:id, now())")
+                .param("id", deleted).update();
+        uploadReceipt(deleted, true);
+        UUID pending = uploadReceipt(deleted, false);
+        UUID activeReceipt = uploadReceipt(active, true);
+
+        deletions.purgeDeletedUploadReceipts();
+        assertThat(jdbc.sql("select id from media_uploads").query(UUID.class).list())
+                .containsExactlyInAnyOrder(pending, activeReceipt);
+        jdbc.sql("update media_uploads set staging_purge_at = null where id = :id").param("id", pending).update();
+        deletions.purgeDeletedUploadReceipts();
+        assertThat(jdbc.sql("select id from media_uploads").query(UUID.class).list()).containsExactly(activeReceipt);
+    }
+
+    private UUID uploadReceipt(UUID owner, boolean swept) {
+        return jdbc.sql("""
+                insert into media_uploads(id, owner_id, upload_key, kind, fingerprint, status, staging_purge_at)
+                values (gen_random_uuid(), :owner, gen_random_uuid(), 'ROUND', 'fixture', 'SUCCEEDED',
+                        case when :swept then null else now() end)
+                returning id
+                """).param("owner", owner).param("swept", swept).query(UUID.class).single();
+    }
+
+    @Test
+    void moderatorActionsCheckOperatorStatusInsideTheirTransaction() {
+        UUID operator = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID target = account("reviewtarget");
+        UUID report = report(OffsetDateTime.now(), null, null);
+        jdbc.sql("insert into accounts(id, auth_subject, suspended_at) values (:id, cast(:id as text), now())")
+                .param("id", operator).update();
+        var jwt = Jwt.withTokenValue("fixture").header("alg", "RS256")
+                .subject(operator.toString()).claim("aal", "aal2").build();
+        TestSecurityContextHolder.setAuthentication(new JwtAuthenticationToken(jwt));
+        try {
+            assertThatThrownBy(moderation::reports).isInstanceOfSatisfying(ApiFailure.class,
+                    failure -> assertThat(failure.code()).isEqualTo("MODERATOR_REQUIRED"));
+            assertThatThrownBy(() -> moderation.resolve(report, new ModerationController.Resolution(
+                    ModerationController.Action.DISMISS))).isInstanceOfSatisfying(ApiFailure.class,
+                    failure -> assertThat(failure.code()).isEqualTo("MODERATOR_REQUIRED"));
+            assertThatThrownBy(() -> moderation.deleteVerifiedAccount(target)).isInstanceOfSatisfying(ApiFailure.class,
+                    failure -> assertThat(failure.code()).isEqualTo("MODERATOR_REQUIRED"));
+        } finally {
+            TestSecurityContextHolder.clearContext();
+        }
+        assertThat(jdbc.sql("select resolved_at is null from reports where id = :id")
+                .param("id", report).query(Boolean.class).single()).isTrue();
+        assertThat(jdbc.sql("select deleted_at is null from accounts where id = :id")
+                .param("id", target).query(Boolean.class).single()).isTrue();
     }
 
     private UUID account(String username) {

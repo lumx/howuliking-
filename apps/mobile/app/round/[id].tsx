@@ -1,5 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, FlatList, Pressable, Share, Text, View, useWindowDimensions } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { pendingInvites, type InviteAttempt } from '@/pending-invites';
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ResponseError, RoundsApi, VotingApi, type Round, type RoundResults, type Score } from '@howuliking/api-client';
@@ -15,6 +17,7 @@ import { RecipientPicker, useAudience } from '@/components/recipient-picker';
 import { useSession } from '@/state';
 import { themedStyles, spacing, typography, useColors } from '@/theme';
 
+const invitations = pendingInvites(AsyncStorage);
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const emptyBallots: NonNullable<RoundResults['ballots']> = [];
 type Confirmation = { label: string; message: string; action: () => Promise<unknown> };
@@ -42,7 +45,7 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
   const [friendIds, setFriendIds] = useState<string[]>([]);
   const [groupIds, setGroupIds] = useState<string[]>([]);
   const audience = useAudience({ friendIds, groupIds });
-  const inviteAttempt = useRef<{ key: string; friendIds: string[]; groupIds: string[] } | undefined>(undefined);
+  const [inviteAttempt, setInviteAttempt] = useState<InviteAttempt>();
   const ballotAttempt = useRef<Score[]>(undefined);
   const busyNow = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -73,12 +76,15 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
     setReportSent(false);
     setInviteMessage('');
     if (unavailable) {
+      setInviteAttempt(undefined);
+      setInviting(false);
+      void invitations.discard(accountId, id).catch(() => {});
       setScores({});
       setReviewing(false);
       clearBallotAttempt();
     }
     setUnavailable(unavailable);
-  }, [clearBallotAttempt]);
+  }, [accountId, clearBallotAttempt, id]);
 
   useFocusEffect(useCallback(() => {
     if (!id || !sessionId || unavailable) return;
@@ -96,7 +102,7 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
     async function checkResults(signal: AbortSignal) {
       let nextCheck: number | undefined;
       try {
-        const response = await clients.voting.getRoundResultsRaw({ id, ifNoneMatch: etag }, { signal });
+        const response = await clients.voting.getRoundResultsRaw({ id, ifNoneMatch: etag, includeBallots: showBallots }, { signal });
         const value = await response.value();
         if (signal.aborted) return;
         etag = response.raw.headers.get('ETag') ?? undefined;
@@ -134,6 +140,19 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
         if (value.declined) {
           clearPrivateRound(true);
           return;
+        }
+        if (value.role === 'HOST' && !busyNow.current) {
+          try {
+            const saved = await invitations.read(accountId, id);
+            if (signal.aborted) return;
+            if (!busyNow.current) {
+              setInviteAttempt(saved);
+              if (saved) setInviting(true);
+            }
+          } catch {
+            if (signal.aborted) return;
+            setActionError('Couldn’t check saved invites on this device. Try again before sending.');
+          }
         }
         if (value.role === 'VOTER' && !busyNow.current) {
           if (value.voted || value.status === 'CLOSED') {
@@ -184,18 +203,10 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
       pause();
       appState.remove();
     };
-  }, [accountId, clearBallotAttempt, clearPrivateRound, clients, id, revision, sessionId, unavailable]));
+  }, [accountId, clearBallotAttempt, clearPrivateRound, clients, id, revision, sessionId, showBallots, unavailable]));
 
   function retry() {
     setRevision((value) => value + 1);
-  }
-
-  function selectInviteFriends(value: string[]) {
-    if (!inviteAttempt.current) setFriendIds(value);
-  }
-
-  function selectInviteGroups(value: string[]) {
-    if (!inviteAttempt.current) setGroupIds(value);
   }
 
   async function run(
@@ -284,6 +295,7 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
         message: 'This removes the photo and ratings for everyone.',
         action: async () => {
           await clients.rounds.deleteRound({ id });
+          await invitations.discard(accountId, id).catch(() => {});
           exitScreen(router);
         },
       })} />
@@ -326,7 +338,6 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
   }
 
   function cancelInvites() {
-    inviteAttempt.current = undefined;
     setActionError('');
     setInviting(false);
   }
@@ -334,16 +345,30 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
   function sendInvites() {
     if (!sessionId) return;
     void run(async () => {
-      const attempt = inviteAttempt.current ?? {
-        key: newIdempotencyKey(),
-        friendIds: [...friendIds],
-        groupIds: [...groupIds],
-      };
-      inviteAttempt.current = attempt;
-      const { addedCount } = await api.sendRoundInvites(id, attempt.friendIds, attempt.groupIds, sessionId, attempt.key);
+      const attempt = inviteAttempt ?? await invitations.begin(accountId, id, () => ({
+        key: newIdempotencyKey(), friendIds: (audience ?? []).map((friend) => friend.id),
+      }));
+      setInviteAttempt(attempt);
+      let receipt;
+      try {
+        receipt = await api.sendRoundInvites(id, attempt.friendIds, [], sessionId, attempt.key);
+      } catch (cause) {
+        if (cause instanceof ResponseError && [400, 403, 404, 409, 413, 422].includes(cause.response.status)) {
+          await invitations.finish(accountId, id, attempt.key);
+          setInviteAttempt(undefined);
+        }
+        throw cause;
+      }
+      await invitations.finish(accountId, id, attempt.key);
+      setInviteAttempt(undefined);
+      const { addedCount } = receipt;
       if (addedCount === 0) {
-        inviteAttempt.current = undefined;
-        setActionError('No new invites sent. Choose friends who are eligible and haven’t been invited yet.');
+        if (closed) {
+          cancelInvites();
+          setInviteMessage('No new invites were sent.');
+        } else {
+          setActionError('No new invites sent. Choose friends who are eligible and haven’t been invited yet.');
+        }
         return;
       }
       cancelInvites();
@@ -351,11 +376,7 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
       setGroupIds([]);
       setInviteMessage(addedCount === 1 ? '1 new invite sent.' : `${addedCount} new invites sent.`);
       retry();
-    }, 'Couldn’t send invites. Try again.', ({ status }) => {
-      if (status !== undefined && status >= 400 && status < 500 && ![408, 429].includes(status)) {
-        inviteAttempt.current = undefined;
-      }
-    });
+    }, 'Couldn’t confirm delivery. Try again with the original selection.');
   }
 
   function submit() {
@@ -408,23 +429,24 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
     });
   }
 
-  const hostSharing = isHost && !closed ? <>
-    {round.shareUrl ? <>
+  const hostSharing = isHost && (!closed || inviteAttempt) ? <>
+    {!closed && round.shareUrl ? <>
       <Notice message={shareError} />
       <Button label="Share invite link" icon="share-outline" onPress={shareInviteLink}
         variant={inviting ? 'secondary' : 'primary'} />
     </> : null}
     {inviting ? <Card>
       <Text style={styles.heading}>Invite more friends</Text>
-      {inviteAttempt.current ? <Text style={styles.note}>Retry keeps the original selection.</Text> : null}
-      <RecipientPicker friendIds={friendIds} groupIds={groupIds}
-        setFriendIds={selectInviteFriends} setGroupIds={selectInviteGroups}
-        disabled={busy || Boolean(inviteAttempt.current)} />
-      {audience ? <Text style={styles.note}>{audience.length} {audience.length === 1 ? 'friend' : 'friends'} selected</Text> : null}
+      {inviteAttempt ? <Text style={styles.note}>Check delivery for the original {inviteAttempt.friendIds.length === 1
+        ? 'friend' : `${inviteAttempt.friendIds.length} friends`}.</Text> : <>
+        <RecipientPicker friendIds={friendIds} groupIds={groupIds} setFriendIds={setFriendIds} setGroupIds={setGroupIds}
+          disabled={busy} />
+        {audience ? <Text style={styles.note}>{audience.length} {audience.length === 1 ? 'friend' : 'friends'} selected</Text> : null}
+      </>}
       <Notice message={actionError} />
-      <Button label={busy ? 'Sending…' : inviteAttempt.current ? 'Retry invites' : 'Send invites'}
-        disabled={busy || (!inviteAttempt.current && !audience?.length)} onPress={sendInvites} />
-      <Button label="Cancel" variant="ghost" disabled={busy} onPress={cancelInvites} />
+      <Button label={busy ? 'Sending…' : inviteAttempt ? 'Check delivery' : 'Send invites'}
+        disabled={busy || (!inviteAttempt && !audience?.length)} onPress={sendInvites} />
+      {!inviteAttempt && <Button label="Cancel" variant="ghost" disabled={busy} onPress={cancelInvites} />}
     </Card> : null}
   </> : null;
 
@@ -468,7 +490,7 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
                   submissionPending={Boolean(ballotAttempt.current)} error={actionError}
                   onScore={selectScore} onReview={reviewBallot} onSubmit={submit} />
               </View> : null}
-              {ballots?.length ? <Button label={showBallots ? 'Hide ballots' : 'View ballots'} variant="secondary"
+              {isHost && summary && summary.votedCount > 0 ? <Button label={showBallots ? 'Hide ballots' : 'View ballots'} variant="secondary"
                 onPress={() => setShowBallots((shown) => !shown)} /> : null}
             </>
           }

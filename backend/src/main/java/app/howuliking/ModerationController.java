@@ -41,10 +41,12 @@ class ModerationController implements ModerationApi {
     }
 
     @Override
+    @Transactional
     public ResponseEntity<Void> deleteVerifiedAccount(UUID id) {
         UUID moderator = requireModerator();
-        accounts.accountId(CurrentAccount.jwt());
-        deletions.deleteVerified(id, moderator);
+        deletions.lockDeletion();
+        lockActiveModerator(moderator);
+        deletions.scheduleVerifiedDeletion(id, moderator);
         return ResponseEntity.noContent().build();
     }
 
@@ -94,8 +96,9 @@ class ModerationController implements ModerationApi {
     }
 
     @GetMapping("/v1/moderation/reports")
+    @Transactional
     List<Report> reports() {
-        requireModerator();
+        lockActiveModerator(requireModerator());
         return jdbc.sql("""
                 select id, target_type, target_id, reason, created_at
                 from reports where resolved_at is null order by created_at, id limit 100
@@ -116,7 +119,7 @@ class ModerationController implements ModerationApi {
         if (payload.action() == Action.REMOVE && "ACCOUNT".equals(target.type())) {
             deletions.lockDeletion();
         }
-        accounts.accountId(CurrentAccount.jwt());
+        lockActiveModerator(moderator);
         if (payload.action() == Action.REMOVE) {
             switch (target.type()) {
                 case "ROUND" -> {
@@ -170,6 +173,17 @@ class ModerationController implements ModerationApi {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "MODERATOR_REQUIRED", "Moderator access requires multi-factor sign-in.");
         }
         return account;
+    }
+
+    private void lockActiveModerator(UUID moderator) {
+        accounts.accountId(CurrentAccount.jwt());
+        // A deletion or suspension can commit after the request filter authorized the operator.
+        jdbc.sql("""
+                select id from accounts where id = :id and deleted_at is null and suspended_at is null
+                for share
+                """).param("id", moderator).query(UUID.class).optional()
+                .orElseThrow(() -> new ApiFailure(HttpStatus.FORBIDDEN, "MODERATOR_REQUIRED",
+                        "This account is unavailable."));
     }
 
     enum Action { DISMISS, REMOVE }

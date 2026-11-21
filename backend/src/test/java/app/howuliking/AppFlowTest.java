@@ -453,7 +453,7 @@ class AppFlowTest {
             assertThat(atProvider.await(6, TimeUnit.SECONDS)).isTrue();
             http.perform(delete("/v1/media/uploads/{id}", toCancel.getId()).with(as(cancelOwner)))
                     .andExpect(status().isNoContent());
-            http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(deleteOwner.toString())
+            http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(deleteOwner.toString()).claim("sid", deleteOwner.toString())
                     .claim("email_code_at", List.of(Instant.now().toString()))))).andExpect(status().isNoContent());
         } finally {
             release.countDown();
@@ -736,7 +736,7 @@ class AppFlowTest {
     @Test
     void accountRequestsUseTheSubjectAcrossEmailChanges() throws Exception {
         UUID account = profile("emailversion");
-        var newAddress = jwt().jwt(token -> token.subject(account.toString()).claim("email", "new@example.test"));
+        var newAddress = jwt().jwt(token -> token.subject(account.toString()).claim("sid", account.toString()).claim("email", "new@example.test"));
         http.perform(get("/v1/me").with(newAddress)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(account.toString()));
         http.perform(get("/v1/me").with(as(account))).andExpect(status().isOk())
@@ -783,6 +783,12 @@ class AppFlowTest {
                 insert into friendships(user_id, friend_id)
                 values (:owner, :first), (:first, :owner), (:owner, :second), (:second, :owner)
                 """).param("owner", owner).param("first", first).param("second", second).update();
+
+        http.perform(post("/v1/groups").with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Friends","memberIds":[null]}
+                        """))
+                .andExpect(status().isBadRequest());
 
         var created = http.perform(post("/v1/groups").with(as(owner)).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("name", "Friends",
@@ -922,6 +928,11 @@ class AppFlowTest {
         assertThat(jdbc.sql("select count(*) from push_deliveries").query(Long.class).single()).isZero();
 
 
+        http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"scores":[null,null]}
+                        """))
+                .andExpect(status().isBadRequest());
         var questions = json.readTree(published.getResponse().getContentAsString()).get("questions");
         var ballot = json.writeValueAsString(Map.of("scores", List.of(
                 Map.of("questionId", questions.get(0).get("id").asString(), "score", 0),
@@ -970,6 +981,12 @@ class AppFlowTest {
                 .andExpect(jsonPath("$.summary.average").value(2.5))
                 .andExpect(jsonPath("$.summary.questions.length()").value(2))
                 .andExpect(jsonPath("$.ballots[0].voter.id").value(voter.toString())).andReturn();
+        var compact = http.perform(get("/v1/rounds/{id}/results", round).with(as(host)).param("includeBallots", "false"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.average").value(2.5))
+                .andExpect(jsonPath("$.ballots[0]").doesNotExist()).andReturn();
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(host)).param("includeBallots", "false")
+                        .header("If-None-Match", compact.getResponse().getHeader("ETag")))
+                .andExpect(status().isNotModified());
         String etag = result.getResponse().getHeader("ETag");
         assertThat(etag).isNotBlank();
         http.perform(get("/v1/rounds/{id}/results", round).with(as(host)).header("If-None-Match", etag))
@@ -1013,7 +1030,7 @@ class AppFlowTest {
                 .andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
         http.perform(get("/v1/rounds/{id}", round).with(as(voter))).andExpect(status().isNotFound());
         http.perform(delete("/v1/me").with(as(voter))).andExpect(status().isForbidden());
-        http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(voter.toString()).claim("email_code_at",
+        http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(voter.toString()).claim("sid", voter.toString()).claim("email_code_at",
                 List.of(Instant.now().toString())))))
                 .andExpect(status().isNoContent());
         http.perform(get("/v1/rounds/{id}/results", round).with(as(host)).header("If-None-Match", etag))
@@ -1445,7 +1462,7 @@ class AppFlowTest {
     }
 
     private static RequestPostProcessor as(UUID id) {
-        return jwt().jwt(token -> token.subject(id.toString()).claim("email", id + "@example.test"));
+        return jwt().jwt(token -> token.subject(id.toString()).claim("sid", id.toString()).claim("email", id + "@example.test"));
     }
 
     private static RequestPostProcessor asSession(UUID account, UUID session) {

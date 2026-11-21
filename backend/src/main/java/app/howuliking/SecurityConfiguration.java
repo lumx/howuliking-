@@ -96,13 +96,6 @@ class SecurityConfiguration {
                                 boolean deletion = "DELETE".equals(context.getRequest().getMethod())
                                         && (context.getRequest().getContextPath() + "/v1/me")
                                                 .equals(context.getRequest().getRequestURI());
-                                if (session == null) {
-                                    boolean disabled = !deletion && jdbc.sql("""
-                                            select exists (select 1 from accounts
-                                                where id = :account and (deleted_at is not null or suspended_at is not null))
-                                            """).param("account", account).query(Boolean.class).single();
-                                    return new AuthorizationDecision(!disabled);
-                                }
                                 boolean denied = jdbc.sql("""
                                         select (not :deletion and exists (select 1 from accounts
                                             where id = :account and (deleted_at is not null or suspended_at is not null))

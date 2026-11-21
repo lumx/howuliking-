@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
@@ -17,9 +17,19 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   const choosingNow = useRef(false);
   const uploaded = useRef<{ key: string; id: string }>(undefined);
   const prepared = useRef<PreparedUpload>(undefined);
+  const activeKey = useRef<string>(undefined);
+  const key = selection?.key;
+
+  useEffect(() => {
+    activeKey.current = key;
+    return () => {
+      activeKey.current = undefined;
+      if (key) discardUploadFiles(key, 'AVATAR');
+    };
+  }, [key, sessionId]);
 
   function discardPrepared() {
-    if (prepared.current) discardUploadFiles(prepared.current.key);
+    if (prepared.current) discardUploadFiles(prepared.current.key, 'AVATAR');
     prepared.current = undefined;
   }
 
@@ -56,18 +66,28 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     if (uploaded.current?.key === selection.key) return uploaded.current.id;
     try {
       if (prepared.current?.key !== selection.key) {
-        prepared.current = await prepareUpload(selection.uri, selection.key);
+        const next = await prepareUpload(selection.uri, selection.key);
+        if (activeKey.current !== next.key || !isApiSessionCurrent(sessionId)) {
+          discardUploadFiles(next.key, 'AVATAR');
+          throw new Error('The profile photo selection changed.');
+        }
+        prepared.current = next;
       }
       const id = await processAvatar(prepared.current, sessionId);
+      if (activeKey.current !== selection.key || !isApiSessionCurrent(sessionId)) {
+        throw new Error('The profile photo selection changed.');
+      }
       uploaded.current = { key: selection.key, id };
       discardPrepared();
       return id;
     } catch (cause) {
+      if (activeKey.current !== selection.key || !isApiSessionCurrent(sessionId)) throw cause;
       if (cause instanceof PhotoProcessingError) {
         discardPrepared();
         setSelection({ uri: selection.uri, key: randomUUID() });
         setError(cause.message);
       } else if (cause instanceof PhotoPreparationError) {
+        discardPrepared();
         setError(cause.message);
       } else {
         const problem = await describeApiError(cause, 'Couldn’t upload the profile picture. Try again.');

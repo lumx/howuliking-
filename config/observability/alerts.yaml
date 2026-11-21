@@ -17,7 +17,7 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "API p95 above one second"}
       - alert: BetaPhotoDependencyErrors
-        expr: sum by (operation) (increase(rating_operation_seconds_count{operation=~"s3[.].*|photo[.]moderate",outcome=~"upstream_5xx|error"}[5m])) >= 3
+        expr: sum by (operation) (increase(rating_operation_seconds_count{operation=~"s3[.].*|photo[.]moderate",outcome=~"upstream_4xx|upstream_5xx|error"}[5m])) >= 3
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "Recurring storage or moderation errors"}
@@ -26,6 +26,11 @@ groups:
         for: 10m
         labels: {severity: warning}
         annotations: {summary: "Photo processing backlog"}
+      - alert: BetaPhotoDispatchStalled
+        expr: max(rating_beta_kpi{name="photo_dispatch_overdue_seconds"}) > 120
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Photo job is overdue for a worker claim"}
       - alert: BetaHostLowMemory
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.15
         for: 5m

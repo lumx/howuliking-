@@ -11,7 +11,8 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { api, Group, Person, Question, Template, newIdempotencyKey, setApiAuthAdapter, termsVersion } from '@/api';
 import { clearAuthenticatedImageCache } from '@/media';
 import { unregisterPushDevice } from '@/push';
-import { clearPendingRoundUpload, clearRoundDraft } from '@/round-draft';
+import { inviteStoragePrefix } from '@/pending-invites';
+import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft } from '@/round-draft';
 import { createSessionStorage } from '@/session-storage';
 
 import { clearCrashCorrelation } from '@/crash-correlation';
@@ -328,6 +329,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     clearAuthenticatedImageCache();
+    void cleanInterruptedPhotoUploads().catch(() => {});
     let active = true;
     if (demoMode) {
       void AsyncStorage.getItem('hul-user').then((value) => {
@@ -783,7 +785,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
           deletionFlow.current = undefined;
         }
         try {
-          await Promise.all([clearPendingRoundUpload(user.id), clearRoundDraft(user.id)]);
+          await Promise.all([
+            clearPendingRoundUpload(user.id),
+            clearRoundDraft(user.id),
+            AsyncStorage.getAllKeys().then((keys) =>
+              AsyncStorage.multiRemove(keys.filter((key) => key.startsWith(inviteStoragePrefix(user.id))))),
+          ]);
         } finally {
           await signOut(deletedScope);
         }

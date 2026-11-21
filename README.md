@@ -187,6 +187,10 @@ Foreground polling refreshes scores using conditional HTTP requests. Firebase de
 
 ## Backup retention
 
+The mobile app keeps unfinished round photos on the device. iOS excludes the app's Documents directory from backup, and Android disables app backup. On upgrade, the app keeps both prepared JPEGs for each pending round in their original locations so background transfers can resume. It removes abandoned avatar preparations at startup. New avatar preparations use the app cache.
+
+Crash reporting requires consent on each installation. The first upgrade from a build that saved consent in ordinary preferences requires users who previously opted in to enable crash reporting again in Settings and privacy. Later in-place upgrades keep the choice.
+
 On Hetzner, store encrypted backups in a dedicated directory. Back up PostgreSQL, the identity store, and photo storage. Keep any credentials needed to decrypt or restore them in separate secret storage. Name each completed encrypted archive `howuliking-PROFILE-YYYY-MM-DDTHH-mm-ssZ.tar.age` with the `dev` or `prod` profile and its UTC creation time. Verify the backup and a restore before scheduling `node scripts/prune-backups.mjs BACKUP_DIRECTORY` daily. Use `--dry-run` to review the 30-day cutoff. Apply the same retention to offsite copies and monitor backup and prune failures.
 
 ## Auth policy and incident runbook

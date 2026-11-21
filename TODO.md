@@ -1,5 +1,7 @@
 # how u liking? MVP checklist
 
+The [public beta security review](docs/public-beta-security-review.md) tracks verified fixes, service image advisories, and outstanding privacy and capacity checks.
+
 Reviewed November 19, 2026 against the [product brief](PRODUCT_BRIEF.md). Check off each item after its acceptance check passes. Use the item IDs and scope below for handoffs.
 
 ## Stable beta implementation scope
@@ -32,7 +34,7 @@ On November 20, `./scripts/dev check` passed with 26 backend tests, 18 mobile te
 ### Finish the core flows
 
 - [ ] **M1 · Verify friend requests and blocking.** Activity and Friends now expose the existing people API. Prior simulator testing covered acceptance and both pickers. The PostgreSQL integration passed cancellation, decline, decline and block, removal, reporting, and unblock. Exercise those remaining actions in the simulator. A blocked account loses access to private rounds between the pair. [API contract](backend/openapi/openapi.yaml)
-- [ ] **M2 · Verify lost-response recovery in the iPhone Simulator.** The composer passed response loss and retry for photo upload and initial publication. PostgreSQL held one photo, one round, and one recipient. Repeat the same simulator check for adding invites to an existing round. [Mobile API calls](apps/mobile/src/api.ts)
+- [x] **M2 · Verify lost-response recovery in the iPhone Simulator.** The composer passed response loss and retry for photo upload and initial publication. PostgreSQL held one photo, one round, and one recipient. The local Release app also recovered an additional-invite receipt after response loss, termination and a group membership change. The database contained one send receipt and one new Activity item, and the later group member received no invitation. [Mobile API calls](apps/mobile/src/api.ts)
 - [ ] **M3 · Verify the full round flow.** In the iPhone Simulator, create or resume a photo draft, drag questions into order, send to overlapping groups, and share the generated URL. The unique recipient count survives group edits and duplicate sends. A friend can give an explicit zero, retry a dropped submission, decline an invite, or reopen their ballot after close. The host can see progress, close, hide, restore, and delete the round. Verify that an unintended viewer gets a neutral screen and cannot fetch the photo or results. [Acceptance scenarios](PRODUCT_BRIEF.md#end-to-end-acceptance-check)
 - [ ] **M4 · Verify the Home controls and quick-template flow.** Check month and year navigation, 10-point completion bands, half-star average bands, tie ordering, and **Include hidden**. Swipe right or open the card menu to hide and restore a round. A host can reorder and reuse a template, publish it, and share a working link. A second account can copy it and keep the copy after the original is unpublished. [Home rules](PRODUCT_BRIEF.md#sorting-and-hiding-on-home)
 

@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -79,11 +80,14 @@ public class RoundService {
         requireProfile(owner);
         requireKey(key);
         String title = request.getTitle().strip();
+        if (request.getQuestions().stream().anyMatch(Objects::isNull)) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_PROMPT", "Add a prompt for each question.");
+        }
         List<String> questions = request.getQuestions().stream().map(String::strip).toList();
         var selection = request.getRecipients();
         String fingerprint = replay.fingerprint(title, request.getAssetId(), questions,
-                selection.getFriendIds().stream().distinct().sorted().toList(),
-                selection.getGroupIds().stream().distinct().sorted().toList());
+                sortedIds(selection.getFriendIds()),
+                sortedIds(selection.getGroupIds()));
         var existing = published(owner, key);
         if (existing.isPresent()) {
             return replayRound(owner, existing.get(), fingerprint);
@@ -99,8 +103,9 @@ public class RoundService {
         // block then waits for this transaction and removes the invitation after
         // commit; a block that won the lock is observed by the fresh recheck.
         locks.lockAll(owner, candidates);
+        Set<UUID> lockedCandidates = Set.copyOf(candidates);
         List<UUID> recipients = eligible(owner, selection).stream()
-                .filter(candidates::contains)
+                .filter(lockedCandidates::contains)
                 .toList();
         if (recipients.isEmpty()) {
             throw recipientsRequired();
@@ -139,8 +144,8 @@ public class RoundService {
     public int sendInvites(UUID owner, UUID id, String key, RecipientSelection selection) {
         requireProfile(owner);
         requireKey(key);
-        String fingerprint = replay.fingerprint(selection.getFriendIds().stream().distinct().sorted().toList(),
-                selection.getGroupIds().stream().distinct().sorted().toList());
+        String fingerprint = replay.fingerprint(sortedIds(selection.getFriendIds()),
+                sortedIds(selection.getGroupIds()));
         UUID roundOwner = jdbc.sql("select owner_id from rounds where id = :id")
                 .param("id", id).query(UUID.class).optional().orElseThrow(RoundService::missing);
         if (!roundOwner.equals(owner)) {
@@ -166,11 +171,12 @@ public class RoundService {
                     }).single();
         }
         ensureOpen(round);
+        Set<UUID> lockedCandidates = Set.copyOf(candidates);
         List<UUID> recipients = eligible(owner, selection).stream()
-                .filter(candidates::contains)
+                .filter(lockedCandidates::contains)
                 .toList();
         int addedCount = invite(id, recipients);
-        summaries.refresh(id);
+        if (addedCount > 0) summaries.refresh(id);
         jdbc.sql("update round_invite_sends set added_count = :count where round_id = :id and send_key = :key")
                 .param("count", addedCount).param("id", id).param("key", key).update();
         return addedCount;
@@ -411,16 +417,19 @@ public class RoundService {
     }
 
     private int invite(UUID id, List<UUID> recipients) {
-        int addedCount = 0;
-        for (UUID recipient : recipients) {
-            if (jdbc.sql("""
-                    insert into round_recipients (round_id, user_id) values (:id, :recipient) on conflict do nothing
-                    """).param("id", id).param("recipient", recipient).update() > 0) {
-                activity.add(recipient, "ROUND_INVITE", id);
-                addedCount++;
-            }
-        }
-        return addedCount;
+        List<UUID> added = jdbc.sql("""
+                insert into round_recipients (round_id, user_id)
+                select :id, recipient from unnest(:recipients) as recipient
+                on conflict do nothing returning user_id
+                """).param("id", id).param("recipients", new SqlArrayValue("uuid", recipients.toArray()))
+                .query(UUID.class).list();
+        activity.addAll(added, "ROUND_INVITE", id, true);
+        return added.size();
+    }
+
+    private static List<UUID> sortedIds(List<UUID> ids) {
+        if (ids.stream().anyMatch(Objects::isNull)) throw recipientsRequired();
+        return ids.stream().distinct().sorted().toList();
     }
 
     private static void requireKey(String key) {

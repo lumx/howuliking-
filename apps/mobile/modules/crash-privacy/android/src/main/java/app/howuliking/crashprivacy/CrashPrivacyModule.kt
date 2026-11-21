@@ -26,25 +26,28 @@ class CrashPrivacyModule : Module() {
 }
 
 internal object CrashReporting {
-  private val key = "consent-v1"
-
-  private fun preferences(context: Context) = context.getSharedPreferences("crash-reporting", Context.MODE_PRIVATE)
+  private fun consentFile(context: Context) = File(context.noBackupFilesDir, "crash-reporting-enabled")
   private fun cache(context: Context) = File(context.cacheDir, "howuliking-crash-reports")
 
-  fun isEnabled(context: Context) = preferences(context).getBoolean(key, false)
+  fun isEnabled(context: Context) = consentFile(context).isFile
 
   @Synchronized
   fun restore(context: Context, dsn: String, environment: String) {
+    context.getSharedPreferences("crash-reporting", Context.MODE_PRIVATE).edit().remove("consent-v1").apply()
     if (isEnabled(context)) start(context, dsn, environment)
+    else runCatching { clearCache(context) }
   }
 
   @Synchronized
   fun setEnabled(context: Context, enabled: Boolean, dsn: String, environment: String) {
     if (enabled && !isEnabled(context)) clearCache(context)
-    check(preferences(context).edit().putBoolean(key, enabled).commit())
     if (enabled) {
+      val consent = consentFile(context)
+      check(consent.createNewFile() || consent.isFile)
       start(context, dsn, environment)
     } else {
+      val consent = consentFile(context)
+      check(!consent.exists() || consent.delete())
       Sentry.close()
       clearCache(context)
     }
@@ -57,12 +60,11 @@ internal object CrashReporting {
 
   private fun start(context: Context, dsn: String, environment: String) {
     if (Sentry.isEnabled()) return
-    val consent = preferences(context)
     SentryAndroid.init(context) { options ->
       options.dsn = dsn
       options.environment = environment
       options.cacheDirPath = cache(context).absolutePath
-      options.setTransportGate { consent.getBoolean(key, false) }
+      options.setTransportGate { isEnabled(context) }
       options.shutdownTimeoutMillis = 0
       options.maxCacheItems = 12
       options.maxBreadcrumbs = 0
@@ -84,7 +86,7 @@ internal object CrashReporting {
       options.metrics.isEnabled = false
       options.beforeSend = io.sentry.SentryOptions.BeforeSendCallback { event, hint ->
         val exceptions = event.exceptions.orEmpty()
-        if (!consent.getBoolean(key, false) || exceptions.isEmpty() ||
+        if (!isEnabled(context) || exceptions.isEmpty() ||
           exceptions.any { it.type?.contains("JavascriptException") == true }) {
           null
         } else {

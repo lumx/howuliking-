@@ -6,6 +6,7 @@ info:
     Versioned mobile API for private friend rounds. Spring sets X-Request-ID and X-Trace-ID
     on responses, including authentication errors. Opted-in mobile diagnostics may send an
     opaque UUID in X-Mobile-Attempt-ID to correlate attempts that receive no HTTP response.
+    Request bodies are limited to 1 MiB, or 16 KiB for mobile diagnostics. Larger bodies receive HTTP 413.
 security:
   -
     bearerAuth: []
@@ -963,6 +964,12 @@ paths:
           required: false
           schema:
             type: "string"
+        - name: includeBallots
+          in: query
+          description: Include individual ballots for the host. Set to false for summary refreshes.
+          schema:
+            type: boolean
+            default: true
       responses:
         "200":
           description: "Success"

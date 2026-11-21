@@ -7,6 +7,8 @@ import { Button, Notice, TextField } from '@/components/ui';
 import { type ListStatus, useData, useSession } from '@/state';
 import { spacing, themedStyles, typography } from '@/theme';
 
+const pageSize = 20;
+
 type Selection = { friendIds: string[]; groupIds: string[] };
 type Props = Selection & {
   disabled?: boolean;
@@ -35,6 +37,13 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
   const { sessionId } = useSession();
   const { people, groups, listStatus, refresh } = useData();
   const [search, setSearch] = useState('');
+  const [peopleLimit, setPeopleLimit] = useState(pageSize);
+  const [groupLimit, setGroupLimit] = useState(pageSize);
+  function searchFor(value: string) {
+    setSearch(value);
+    setPeopleLimit(pageSize);
+    setGroupLimit(pageSize);
+  }
   const query = search.trim().replace(/^@/, '').toLowerCase();
   const friendsReady = listStatus.friends === 'ready';
   const groupsReady = listStatus.groups === 'ready';
@@ -44,15 +53,17 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
     (friendsReady ? group.members : group.memberIds).length && group.name.toLowerCase().includes(query));
 
   return <View>
-    <TextField label="Search friends and groups" value={search} onChangeText={setSearch} autoCapitalize="none" editable={!disabled} />
+    <TextField label="Search friends and groups" value={search} onChangeText={searchFor} autoCapitalize="none" editable={!disabled} />
     <Text accessibilityRole="header" style={styles.label}>Friends</Text>
     <ListFeedback name="friends" status={listStatus.friends} empty={!visiblePeople.length}
       emptyMessage={query ? 'No matching friends.' : 'No friends yet.'} retry={() => void refresh('friends')} />
-    {friendsReady && visiblePeople.map((friend) => (
+    {friendsReady && visiblePeople.slice(0, peopleLimit).map((friend) => (
       <ChoiceRow key={friend.id} label={friend.displayName} detail={`@${friend.username}`}
         leading={<ProfileAvatar label={friend.displayName} assetId={friend.avatarId} sessionId={sessionId} />}
         checked={friendIds.includes(friend.id)} disabled={disabled} onPress={() => setFriendIds(toggle(friendIds, friend.id))} />
     ))}
+    {friendsReady && visiblePeople.length > peopleLimit && <Button label="Show more friends" variant="ghost"
+      disabled={disabled} onPress={() => setPeopleLimit((limit) => limit + pageSize)} />}
     {friendsReady && !people.length && !query && !disabled
       ? <Button label="Add friends" variant="secondary" disabled={disabled} onPress={() => {
         onOpenFriends?.();
@@ -61,10 +72,12 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
     <Text accessibilityRole="header" style={styles.label}>Groups</Text>
     <ListFeedback name="groups" status={listStatus.groups} empty={!visibleGroups.length}
       emptyMessage={query ? 'No matching groups.' : 'No groups with friends yet.'} retry={() => void refresh('groups')} />
-    {groupsReady && visibleGroups.map((group) => (
+    {groupsReady && visibleGroups.slice(0, groupLimit).map((group) => (
       <ChoiceRow key={group.id} label={group.name} detail={friendsReady ? `${group.members.length} ${group.members.length === 1 ? 'friend' : 'friends'}` : undefined}
         checked={groupIds.includes(group.id)} disabled={disabled || !friendsReady} onPress={() => setGroupIds(toggle(groupIds, group.id))} />
     ))}
+    {groupsReady && visibleGroups.length > groupLimit && <Button label="Show more groups" variant="ghost"
+      disabled={disabled} onPress={() => setGroupLimit((limit) => limit + pageSize)} />}
   </View>;
 }
 

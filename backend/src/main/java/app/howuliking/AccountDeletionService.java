@@ -17,6 +17,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
@@ -61,9 +62,8 @@ public class AccountDeletionService {
         scheduleDeletion(account, null);
     }
 
-    @Transactional
-    void deleteVerified(UUID account, UUID operator) {
-        lockDeletion();
+    @Transactional(propagation = Propagation.MANDATORY)
+    void scheduleVerifiedDeletion(UUID account, UUID operator) {
         // Support an externally verified Kratos identity that has never used the
         // app. The tombstone supplies the local FK target for the same cleanup
         // and makes retries follow the normal deleted-account path.
@@ -140,6 +140,7 @@ public class AccountDeletionService {
 
     @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
     public void finishDeletion() {
+        purgeDeletedUploadReceipts();
         for (int index = 0; index < CLEANUP_BATCH_SIZE; index++) {
             var attempt = UUID.randomUUID();
             var pending = jdbc.sql("""
@@ -167,6 +168,18 @@ public class AccountDeletionService {
                         """).param("account", account).param("attempt", attempt).update();
             }
         }
+    }
+
+    void purgeDeletedUploadReceipts() {
+        // Staging cleanup needs the object keys until both variants have been swept.
+        jdbc.sql("""
+                with swept as (
+                    select m.id from media_uploads m join account_deletions d on d.account_id = m.owner_id
+                    where m.staging_purge_at is null and m.status not in ('UPLOADING', 'PROCESSING')
+                    limit 500 for update of m skip locked
+                )
+                delete from media_uploads m using swept where m.id = swept.id
+                """).update();
     }
 
     private boolean completeDeletion(UUID account, UUID attempt) {

@@ -74,6 +74,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
     },
     android: {
       ...android,
+      allowBackup: false,
       package: android.package + suffix,
       googleServicesFile: firebaseAndroid,
       intentFilters: local ? undefined : [{
@@ -89,6 +90,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
         ios: { useFrameworks: firebaseIos ? 'dynamic' : undefined },
         android: { usesCleartextTraffic: local },
       }],
+      './plugins/android-dependency-constraints.cjs',
       ['./plugins/crash-privacy.cjs', { dsn: crashDsn, environment: profile }],
       ['@sentry/react-native/expo', {
         url: process.env.SENTRY_URL ?? crashUrl?.origin,

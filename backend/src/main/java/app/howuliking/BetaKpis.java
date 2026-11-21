@@ -15,7 +15,8 @@ import org.springframework.stereotype.Component;
 class BetaKpis {
     private static final Logger log = LoggerFactory.getLogger(BetaKpis.class);
     private static final String[] KPIS = {"signups", "rounds_published", "votes_submitted", "friend_links_accepted",
-            "activated_as_host", "activated_as_voter", "photo_uploading", "photo_processing", "photo_retrying"};
+            "activated_as_host", "activated_as_voter", "photo_uploading", "photo_processing", "photo_retrying",
+            "photo_dispatch_overdue_seconds"};
     private final AtomicReference<long[]> snapshot = new AtomicReference<>();
     private final JdbcClient jdbc;
 
@@ -42,7 +43,8 @@ class BetaKpis {
                     photo as (
                         select count(*) filter (where status = 'UPLOADING') as uploading,
                                count(*) filter (where status = 'PROCESSING') as processing,
-                               count(*) filter (where retries > 0 and status = 'PROCESSING') as retrying
+                               count(*) filter (where retries > 0 and status = 'PROCESSING') as retrying,
+                               greatest(0, extract(epoch from now() - min(next_attempt_at)))::bigint as overdue_seconds
                         from media_uploads where status in ('UPLOADING', 'PROCESSING')
                     )
                     select (select count(*) from signups),
@@ -52,10 +54,10 @@ class BetaKpis {
                            (select count(*) from signups s where exists (
                                select from rounds r where r.owner_id = s.id and r.status <> 'DELETED')),
                            (select count(*) from signups s where exists (select from ballots b where b.voter_id = s.id)),
-                           uploading, processing, retrying
+                           uploading, processing, retrying, overdue_seconds
                     from recent cross join photo
                     """).query((rs, row) -> new long[] {rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4),
-                            rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9)}).single());
+                            rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getLong(10)}).single());
         } catch (DataAccessException failure) {
             snapshot.set(null);
             log.warn("Beta KPI refresh unavailable (exception={})", failure.getClass().getSimpleName());

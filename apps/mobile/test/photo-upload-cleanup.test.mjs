@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import test from 'node:test';
+
+const bridges = {
+  'expo-file-system': 'export const {File, Paths} = globalThis.photoFixture',
+  '@react-native-async-storage/async-storage': 'export default globalThis.photoFixture.storage',
+  '@/photo-uploads': 'export const discardUploadFiles = () => {}, stopPhotoTransfer = () => {}',
+};
+register('data:text/javascript,' + encodeURIComponent(`
+  const bridges = ${JSON.stringify(bridges)};
+  export function resolve(name, context, next) {
+    if (!Object.hasOwn(bridges, name)) return next(name, context);
+    return { url: 'data:text/javascript,' + encodeURIComponent(bridges[name]), shortCircuit: true };
+  }`));
+
+class File {
+  constructor(name) { this.name = name; this.exists = true; }
+  delete() { this.exists = false; }
+}
+const Paths = { document: { list: () => [] }, cache: { list: () => [] } };
+const storage = {};
+globalThis.photoFixture = { File, Paths, storage };
+const { cleanInterruptedPhotoUploads, roundUploadStorageKey } = await import('../src/round-draft.ts');
+
+test('startup removes abandoned avatars and preserves both legacy variants for every pending round', async () => {
+  const [first, second, orphan, fresh] = [1, 2, 3, 4].map((n) => `00000000-0000-4000-a000-00000000000${n}`);
+  const variant = (key, name) => new File(`photo-upload-${key}-${name}.jpg`);
+  const inUse = [first, second].flatMap((key) => [variant(key, 'DETAIL'), variant(key, 'THUMBNAIL')]);
+  const legacyAvatar = variant(orphan, 'DETAIL');
+  const cachedAvatar = variant(orphan, 'DETAIL');
+  const draft = new File('round-account-source.heic');
+  const cacheOther = new File('unrelated.jpg');
+  const documents = [...inUse, legacyAvatar, draft];
+  Paths.document.list = () => [...documents];
+  Paths.cache.list = () => [cachedAvatar, cacheOther];
+  storage.getAllKeys = async () => {
+    documents.push(variant(fresh, 'DETAIL'));
+    return [roundUploadStorageKey('one'), roundUploadStorageKey('two'), 'unrelated'];
+  };
+  storage.multiGet = async (keys) => {
+    assert.deepEqual(keys, [roundUploadStorageKey('one'), roundUploadStorageKey('two')]);
+    return [[keys[0], JSON.stringify({ key: first })], [keys[1], JSON.stringify({ key: second })]];
+  };
+
+  await cleanInterruptedPhotoUploads();
+
+  assert.equal(legacyAvatar.exists, false);
+  assert.equal(cachedAvatar.exists, false);
+  assert.ok([...inUse, draft, cacheOther, documents.at(-1)].every((file) => file.exists));
+});
+
+test('an unreadable pending job leaves durable photos for recovery', async () => {
+  const detail = new File('photo-upload-00000000-0000-4000-a000-000000000001-DETAIL.jpg');
+  Paths.document.list = () => [detail];
+  Paths.cache.list = () => [];
+  const key = roundUploadStorageKey('one');
+  storage.getAllKeys = async () => [key];
+  storage.multiGet = async () => [[key, '{}']];
+  await cleanInterruptedPhotoUploads();
+  assert.ok(detail.exists);
+  storage.multiGet = async () => [[key, '{']];
+  await assert.rejects(cleanInterruptedPhotoUploads(), SyntaxError);
+  assert.ok(detail.exists);
+});

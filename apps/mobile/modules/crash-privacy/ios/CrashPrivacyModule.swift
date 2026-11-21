@@ -33,23 +33,36 @@ public final class CrashPrivacyModule: Module {
 
 private final class CrashReporting {
   static let shared = CrashReporting()
-  private let consentKey = "howuliking.crash-consent.v1"
+  private let consentDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("HowULikingCrashConsent", isDirectory: true)
+  private var consentFile: URL { consentDirectory.appendingPathComponent("enabled") }
   private var uploadKey: String?
   private let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("HowULikingCrashReports", isDirectory: true)
 
-  var isEnabled: Bool { UserDefaults.standard.bool(forKey: consentKey) }
+  var isEnabled: Bool { FileManager.default.fileExists(atPath: consentFile.path) }
 
   func restore(dsn: String, environment: String) {
-    if isEnabled { start(dsn: dsn, environment: environment) }
+    UserDefaults.standard.removeObject(forKey: "howuliking.crash-consent.v1")
+    if isEnabled {
+      start(dsn: dsn, environment: environment)
+    } else {
+      try? clearCache()
+    }
   }
 
   func setEnabled(_ enabled: Bool, dsn: String, environment: String) throws {
     if enabled && !isEnabled { try clearCache() }
-    UserDefaults.standard.set(enabled, forKey: consentKey)
     if enabled {
+      var directory = consentDirectory
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try directory.setResourceValues(values)
+      try Data().write(to: consentFile, options: .atomic)
       start(dsn: dsn, environment: environment)
     } else {
+      if isEnabled { try FileManager.default.removeItem(at: consentFile) }
       // Close upload permission before the SDK can retry any cached envelopes.
       CrashReportTransport.gate.withdraw()
       uploadKey = nil
@@ -77,6 +90,7 @@ private final class CrashReporting {
       options.shutdownTimeInterval = 0
       options.maxCacheItems = 12
       options.sendDefaultPii = false
+      options.sendClientReports = false
       options.enableAutoSessionTracking = false
       options.enableAutoBreadcrumbTracking = false
       options.enableNetworkTracking = false
@@ -90,9 +104,8 @@ private final class CrashReporting {
       options.enableMetrics = false
       options.attachScreenshot = false
       options.attachViewHierarchy = false
-      let consentKey = self.consentKey
       options.beforeSend = { event in
-        guard UserDefaults.standard.bool(forKey: consentKey),
+        guard self.isEnabled,
               CrashReportTransport.gate.isOpen(key),
               let exceptions = event.exceptions, !exceptions.isEmpty,
               !exceptions.contains(where: {
@@ -101,6 +114,8 @@ private final class CrashReporting {
               }) else { return nil }
         for exception in exceptions {
           exception.value = "Native crash"
+          exception.mechanism?.desc = nil
+          exception.mechanism?.data = nil
         }
         event.user = nil
         event.request = nil

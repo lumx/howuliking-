@@ -4,6 +4,8 @@ Keep the Spring Boot application and PostgreSQL as the core for beta. The reposi
 
 ## Public beta review, 21 November 2026
 
+The [follow-up code and security review](docs/public-beta-security-review.md) records subsequent fixes and the current status of these findings.
+
 The review started from `b154b51`. Two defects received fixes during the review. The findings below identify the remaining work in priority order.
 
 | Priority | Finding and consequence | Smallest change and verification |

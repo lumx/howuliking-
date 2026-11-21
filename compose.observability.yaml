@@ -16,7 +16,7 @@ services:
       - ${OBS_SECRETS_DIR:-./.data/observability}/scrape-token:/etc/prometheus/scrape-token:ro
       - prometheus:/prometheus
   grafana:
-    image: docker.io/grafana/grafana:13.0.1
+    image: docker.io/grafana/grafana:13.0.13@sha256:9b031995a5483a44f80a5dd214a70cecb31448b42d765b44d3756e17b855775f
     profiles: [metrics]
     mem_limit: 512m
     ports: ["127.0.0.1:3000:3000"]
@@ -46,7 +46,7 @@ services:
       - ${OBS_ALERTMANAGER_CONFIG:-./config/observability/alertmanager-local.yaml}:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager:/alertmanager
   postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.19.0
+    image: ghcr.io/prometheus-community/postgres-exporter:v0.21.1@sha256:b0ba6fa4d10f8c0a567566058ddd56b5b1063e225631f1703db0bfac07805cb8
     profiles: [infra]
     mem_limit: 96m
     environment:
@@ -54,7 +54,7 @@ services:
       DATA_SOURCE_USER: rating_pg_metrics
       DATA_SOURCE_PASS: ${OBS_POSTGRES_EXPORTER_PASSWORD:-}
   node-exporter:
-    image: docker.io/prom/node-exporter:v1.10.2
+    image: docker.io/prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     profiles: [infra]
     mem_limit: 64m
     command:

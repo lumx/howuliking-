@@ -1,5 +1,6 @@
 package app.howuliking;
 
+import java.time.DateTimeException;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Bean;
@@ -24,6 +25,19 @@ class JwtValidationConfiguration {
         var validator = new JwtTimestampValidator();
         validator.setAllowEmptyExpiryClaim(false);
         return validator;
+    }
+
+    @Bean
+    OAuth2TokenValidator<Jwt> revocableSessionValidator() {
+        return jwt -> {
+            try {
+                SessionRevocations.sessionId(jwt);
+                SessionRevocations.sessionEnd(jwt);
+                return OAuth2TokenValidatorResult.success();
+            } catch (IllegalArgumentException | DateTimeException invalid) {
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token"));
+            }
+        };
     }
 
     @Bean

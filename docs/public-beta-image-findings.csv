@@ -1,0 +1,630 @@
+service,architecture,image_config_digest,severity,package,installed_versions,advisory,upstream_fixed_versions
+Auth proxy,amd64,sha256:5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c,HIGH,github.com/go-jose/go-jose/v3,v3.0.5,CVE-2026-116587,
+Auth proxy,amd64,sha256:5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c,HIGH,golang.org/x/net,v0.60.0,CVE-2026-78661,0.62.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,CRITICAL,github.com/jackc/pgx/v5,v5.7.5,CVE-2026-33815,5.9.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,CRITICAL,github.com/jackc/pgx/v5,v5.7.5,CVE-2026-33816,5.9.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,CRITICAL,libcrypto3,3.3.6-r0,CVE-2026-31789,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,CRITICAL,libssl3,3.3.6-r0,CVE-2026-31789,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,github.com/docker/docker,v28.3.3+incompatible,CVE-2026-41567,
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,github.com/docker/docker,v28.3.3+incompatible,CVE-2026-42306,
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,github.com/go-jose/go-jose/v3,v3.0.4,CVE-2026-116587,
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,github.com/go-jose/go-jose/v3,v3.0.4,CVE-2026-34986,3.0.5
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,github.com/go-jose/go-jose/v4,v4.1.3,CVE-2026-116587,4.1.6
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,github.com/go-jose/go-jose/v4,v4.1.3,CVE-2026-34986,4.1.4
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,github.com/jackc/pgproto3/v2,v2.3.3,CVE-2026-32286,
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,go.opentelemetry.io/otel,v1.40.0,CVE-2026-29181,1.41.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,go.opentelemetry.io/otel/sdk,v1.40.0,CVE-2026-39883,1.43.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-39828,0.52.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-39829,0.52.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-39830,0.52.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-39831,0.52.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-39832,0.52.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-39835,0.52.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-42508,0.52.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-46595,0.52.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-46597,0.52.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/crypto,v0.46.0,CVE-2026-56854,0.55.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/mod,v0.30.0,CVE-2026-56864,0.40.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/mod,v0.30.0,CVE-2026-56865,0.40.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/net,v0.48.0,CVE-2026-25681,0.55.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/net,v0.48.0,CVE-2026-27136,0.55.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/net,v0.48.0,CVE-2026-33814,0.53.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/net,v0.48.0,CVE-2026-39821,0.55.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/net,v0.48.0,CVE-2026-46600,0.56.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/net,v0.48.0,CVE-2026-78661,0.62.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/net,v0.48.0,CVE-2026-78669,0.60.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/text,v0.32.0,CVE-2026-56851,0.41.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,golang.org/x/text,v0.32.0,CVE-2026-56852,0.39.0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,google.golang.org/grpc,v1.79.3,CVE-2026-84304,1.83.1
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,google.golang.org/grpc,v1.79.3,CVE-2026-84445,"1.82.2, 1.83.2, 1.84.0-dev.0.20260825144003-d5a41119e0e3, 1.85.0-dev.0.20260825072537-93e31b48545e"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,google.golang.org/grpc,v1.79.3,GHSA-hrxh-6v49-42gf,1.82.1
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,libcrypto3,3.3.6-r0,CVE-2026-28387,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,libcrypto3,3.3.6-r0,CVE-2026-28388,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,libcrypto3,3.3.6-r0,CVE-2026-28389,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,libcrypto3,3.3.6-r0,CVE-2026-28390,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,libssl3,3.3.6-r0,CVE-2026-28387,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,libssl3,3.3.6-r0,CVE-2026-28388,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,libssl3,3.3.6-r0,CVE-2026-28389,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,libssl3,3.3.6-r0,CVE-2026-28390,3.3.7-r0
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,musl,1.2.5-r1,CVE-2026-107891,1.2.5-r4
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,musl,1.2.5-r1,CVE-2026-40200,1.2.5-r3
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,musl-utils,1.2.5-r1,CVE-2026-107891,1.2.5-r4
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,musl-utils,1.2.5-r1,CVE-2026-40200,1.2.5-r3
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-111943,"1.26.10, 1.27.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-25679,"1.25.8, 1.26.1"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-27137,1.26.1
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-27145,"1.25.11, 1.26.4"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-32280,"1.25.9, 1.26.2"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-32281,"1.25.9, 1.26.2"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-32283,"1.25.9, 1.26.2"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-33810,1.26.2
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-33811,"1.25.10, 1.26.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-33814,"1.25.10, 1.26.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-33818,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-39820,"1.25.10, 1.26.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-39821,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-39822,"1.25.12, 1.26.5, 1.27.0-rc.2"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-39836,"1.25.10, 1.26.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-42499,"1.25.10, 1.26.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-42504,"1.25.11, 1.26.4"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-46600,"1.26.6, 1.27.0-rc.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-56853,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-56858,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-56859,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-56860,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-56862,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-78667,"1.26.9, 1.27.2"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-78669,"1.26.9, 1.27.2"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,stdlib,v1.26.0,CVE-2026-97031,"1.26.9, 1.27.2"
+Identity service,arm64,sha256:d3bcd1220437665c83513fec53d99b7f43c4cac9fe995c8e71da5a1d13bc0f2b,HIGH,zlib,1.3.1-r1,CVE-2026-22184,1.3.2-r0
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,CRITICAL,stdlib,v1.24.6,CVE-2025-68121,"1.24.13, 1.25.7, 1.26.0-rc.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,libxml2,2.13.9-r2,CVE-2026-86144,2.13.9-r3
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2025-61726,"1.24.12, 1.25.6"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2025-61729,"1.24.11, 1.25.5"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-111943,"1.26.10, 1.27.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-25679,"1.25.8, 1.26.1"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-27145,"1.25.11, 1.26.4"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-32280,"1.25.9, 1.26.2"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-32281,"1.25.9, 1.26.2"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-32283,"1.25.9, 1.26.2"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-33811,"1.25.10, 1.26.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-33814,"1.25.10, 1.26.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-33818,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-39820,"1.25.10, 1.26.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-39821,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-39822,"1.25.12, 1.26.5, 1.27.0-rc.2"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-39836,"1.25.10, 1.26.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-42499,"1.25.10, 1.26.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-42504,"1.25.11, 1.26.4"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-56853,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-56858,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-56859,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-56860,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-56862,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-78667,"1.26.9, 1.27.2"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-78669,"1.26.9, 1.27.2"
+Database,arm64,sha256:97106b46c3da2dcd9bcdb89cfb4b9dec61ff62a6f17e77bee6c5487145696e46,HIGH,stdlib,v1.24.6,CVE-2026-97031,"1.26.9, 1.27.2"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,CRITICAL,org.apache.tomcat.embed:tomcat-embed-core,11.0.24,CVE-2026-65182,"11.0.25, 10.1.58, 9.0.121"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,CRITICAL,org.apache.tomcat.embed:tomcat-embed-core,11.0.24,CVE-2026-65637,"11.0.25, 10.1.59, 9.0.121"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,CRITICAL,org.apache.tomcat.embed:tomcat-embed-core,11.0.24,CVE-2026-65905,"11.0.25, 10.1.58, 9.0.121"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,CRITICAL,org.apache.tomcat.embed:tomcat-embed-core,11.0.24,CVE-2026-68525,"11.0.25, 10.1.58, 9.0.121"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,golang.org/x/net,v0.59.0,CVE-2026-78661,0.62.0
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,golang.org/x/net,v0.59.0,CVE-2026-78669,0.60.0
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,stdlib,1.26.7 / v1.26.7,CVE-2026-111943,"1.26.10, 1.27.3"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,stdlib,1.26.7 / v1.26.7,CVE-2026-78667,"1.26.9, 1.27.2"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,stdlib,1.26.7 / v1.26.7,CVE-2026-78669,"1.26.9, 1.27.2"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,stdlib,1.26.7 / v1.26.7,CVE-2026-97031,"1.26.9, 1.27.2"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,tools.jackson.core:jackson-core,3.1.5,CVE-2026-89407,"3.1.7, 3.2.2"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,tools.jackson.core:jackson-core,3.1.5,CVE-2026-89425,"3.1.7, 3.2.3"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,tools.jackson.core:jackson-databind,3.1.5,CVE-2026-68497,"3.2.2, 3.1.6"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,tools.jackson.core:jackson-databind,3.1.5,CVE-2026-91776,"3.1.7, 3.2.3"
+Local object store,arm64,sha256:575ea517fa9b022bd2144cbe45cc15d0046f7655bed58172d53e14108e551692,HIGH,tools.jackson.core:jackson-databind,3.1.5,CVE-2026-91777,"3.1.7, 3.2.3"
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,CRITICAL,libsqlite3-0,3.40.1-2+deb12u2,CVE-2025-7458,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,CRITICAL,zlib1g,1:1.2.13.dfsg-1,CVE-2023-45853,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,bsdutils,1:2.38.1-5+deb12u3,CVE-2026-53613,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,bsdutils,1:2.38.1-5+deb12u3,CVE-2026-53615,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,bsdutils,1:2.38.1-5+deb12u3,CVE-2026-78410,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,gzip,1.12-1,CVE-2026-41992,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,jaraco.context,5.3.0,CVE-2026-23949,6.1.0
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libacl1,2.3.1-3,CVE-2026-54369,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libblkid1,2.38.1-5+deb12u3,CVE-2026-53613,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libblkid1,2.38.1-5+deb12u3,CVE-2026-53615,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libblkid1,2.38.1-5+deb12u3,CVE-2026-78410,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-107364,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-112315,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-112316,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-112317,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-112318,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-112319,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-112320,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-112321,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-112322,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-112323,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-118380,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-119079,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-71199,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libgssapi-krb5-2,1.20.1-2+deb12u5,CVE-2026-71200,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-107364,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-112315,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-112316,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-112317,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-112318,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-112319,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-112320,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-112321,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-112322,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-112323,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-118380,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-119079,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-71199,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libk5crypto3,1.20.1-2+deb12u5,CVE-2026-71200,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-107364,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-112315,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-112316,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-112317,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-112318,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-112319,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-112320,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-112321,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-112322,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-112323,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-118380,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-119079,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-71199,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5-3,1.20.1-2+deb12u5,CVE-2026-71200,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-107364,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-112315,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-112316,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-112317,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-112318,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-112319,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-112320,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-112321,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-112322,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-112323,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-118380,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-119079,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-71199,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libkrb5support0,1.20.1-2+deb12u5,CVE-2026-71200,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libmount1,2.38.1-5+deb12u3,CVE-2026-53613,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libmount1,2.38.1-5+deb12u3,CVE-2026-53615,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libmount1,2.38.1-5+deb12u3,CVE-2026-78410,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libncursesw6,6.4-4,CVE-2025-69720,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libpam-modules,1.5.2-6+deb12u2,CVE-2025-6020,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libpam-modules-bin,1.5.2-6+deb12u2,CVE-2025-6020,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libpam-runtime,1.5.2-6+deb12u2,CVE-2025-6020,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libpam0g,1.5.2-6+deb12u2,CVE-2025-6020,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libsmartcols1,2.38.1-5+deb12u3,CVE-2026-53613,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libsmartcols1,2.38.1-5+deb12u3,CVE-2026-53615,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libsmartcols1,2.38.1-5+deb12u3,CVE-2026-78410,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libsqlite3-0,3.40.1-2+deb12u2,CVE-2026-11822,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libsqlite3-0,3.40.1-2+deb12u2,CVE-2026-11824,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libsqlite3-0,3.40.1-2+deb12u2,CVE-2026-119373,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libsqlite3-0,3.40.1-2+deb12u2,CVE-2026-119374,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libsqlite3-0,3.40.1-2+deb12u2,CVE-2026-119379,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libsystemd0,252.39-1~deb12u2,CVE-2026-16742,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libtinfo6,6.4-4,CVE-2025-69720,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libudev1,252.39-1~deb12u2,CVE-2026-16742,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libuuid1,2.38.1-5+deb12u3,CVE-2026-53613,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libuuid1,2.38.1-5+deb12u3,CVE-2026-53615,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,libuuid1,2.38.1-5+deb12u3,CVE-2026-78410,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,mount,2.38.1-5+deb12u3,CVE-2026-53613,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,mount,2.38.1-5+deb12u3,CVE-2026-53615,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,mount,2.38.1-5+deb12u3,CVE-2026-78410,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,ncurses-base,6.4-4,CVE-2025-69720,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,ncurses-bin,6.4-4,CVE-2025-69720,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,perl-base,5.36.0-7+deb12u4,CVE-2026-9538,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,setuptools,78.1.0,CVE-2025-47273,78.1.1
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,util-linux,2.38.1-5+deb12u3,CVE-2026-53613,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,util-linux,2.38.1-5+deb12u3,CVE-2026-53615,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,util-linux,2.38.1-5+deb12u3,CVE-2026-78410,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,util-linux-extra,2.38.1-5+deb12u3,CVE-2026-53613,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,util-linux-extra,2.38.1-5+deb12u3,CVE-2026-53615,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,util-linux-extra,2.38.1-5+deb12u3,CVE-2026-78410,
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,wheel,0.45.1,CVE-2026-24049,0.46.2
+Moderation,arm64,sha256:efbe2eb66774c71b02ea651321c417b49161e5eb775162d8eadb1f60dec667cf,HIGH,zlib1g,1:1.2.13.dfsg-1,CVE-2026-85091,
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,github.com/klauspost/compress,v1.18.6,CVE-2026-63209,1.18.7
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39828,0.52.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39829,0.52.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39830,0.52.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39831,0.52.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39832,0.52.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39835,0.52.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-42508,0.52.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-46595,0.52.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-46597,0.52.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-56854,0.55.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/net,v0.55.0,CVE-2026-46600,0.56.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/net,v0.55.0,CVE-2026-78661,0.62.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/net,v0.55.0,CVE-2026-78669,0.60.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/text,v0.37.0,CVE-2026-56851,0.41.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,golang.org/x/text,v0.37.0,CVE-2026-56852,0.39.0
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,google.golang.org/grpc,v1.81.1,CVE-2026-84304,1.83.1
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,google.golang.org/grpc,v1.81.1,CVE-2026-84445,"1.82.2, 1.83.2, 1.84.0-dev.0.20260825144003-d5a41119e0e3, 1.85.0-dev.0.20260825072537-93e31b48545e"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,google.golang.org/grpc,v1.81.1,GHSA-hrxh-6v49-42gf,1.82.1
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-111943,"1.26.10, 1.27.3"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-27145,"1.25.11, 1.26.4"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-33818,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-39821,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-39822,"1.25.12, 1.26.5, 1.27.0-rc.2"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-42504,"1.25.11, 1.26.4"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-46600,"1.26.6, 1.27.0-rc.3"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-56853,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-56858,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-56859,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-56860,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-56862,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-78667,"1.26.9, 1.27.2"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-78669,"1.26.9, 1.27.2"
+Prometheus,arm64,sha256:ce22ec1ea0f867f3a4e96d8df33cb671f7e8d5978fb17f0c6b7cbdefcc21037e,HIGH,stdlib,v1.26.3,CVE-2026-97031,"1.26.9, 1.27.2"
+Grafana,arm64,sha256:8263319ac18e728263b1fd9f010ba871647216faf2abd1c93fb2a25f96efffe5,HIGH,github.com/grafana/tempo,v1.5.1-0.20251027222923-cbe5f845dc7b,CVE-2026-21728,"2.8.4, 2.9.2, 2.10.2"
+Grafana,arm64,sha256:8263319ac18e728263b1fd9f010ba871647216faf2abd1c93fb2a25f96efffe5,HIGH,github.com/grafana/tempo,v1.5.1-0.20251027222923-cbe5f845dc7b,CVE-2026-28377,2.10.3
+Grafana,arm64,sha256:8263319ac18e728263b1fd9f010ba871647216faf2abd1c93fb2a25f96efffe5,HIGH,github.com/prometheus/prometheus,v0.305.3,CVE-2026-42151,0.311.3
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,github.com/klauspost/compress,v1.18.6,CVE-2026-63209,1.18.7
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39828,0.52.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39829,0.52.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39830,0.52.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39831,0.52.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39832,0.52.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-39835,0.52.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-42508,0.52.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-46595,0.52.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-46597,0.52.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/crypto,v0.51.0,CVE-2026-56854,0.55.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/mod,v0.35.0,CVE-2026-56864,0.40.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/mod,v0.35.0,CVE-2026-56865,0.40.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/net,v0.55.0,CVE-2026-46600,0.56.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/net,v0.55.0,CVE-2026-78661,0.62.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/net,v0.55.0,CVE-2026-78669,0.60.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/text,v0.37.0,CVE-2026-56851,0.41.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,golang.org/x/text,v0.37.0,CVE-2026-56852,0.39.0
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,google.golang.org/grpc,v1.80.0,CVE-2026-84304,1.83.1
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,google.golang.org/grpc,v1.80.0,CVE-2026-84445,"1.82.2, 1.83.2, 1.84.0-dev.0.20260825144003-d5a41119e0e3, 1.85.0-dev.0.20260825072537-93e31b48545e"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,google.golang.org/grpc,v1.80.0,GHSA-hrxh-6v49-42gf,1.82.1
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-111943,"1.26.10, 1.27.3"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-33818,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-39821,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-39822,"1.25.12, 1.26.5, 1.27.0-rc.2"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-46600,"1.26.6, 1.27.0-rc.3"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-56853,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-56858,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-56859,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-56860,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-56862,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-78667,"1.26.9, 1.27.2"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-78669,"1.26.9, 1.27.2"
+Alertmanager,arm64,sha256:416c741358a958317ec2b125688018ffd06628d0a72a4d18338a28c4a814309e,HIGH,stdlib,v1.26.4,CVE-2026-97031,"1.26.9, 1.27.2"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,apt,2.8.3,CVE-2026-109518,2.8.4ubuntu0.1
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/apache/thrift,v0.22.0,CVE-2026-41602,0.23.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/apache/thrift,v0.22.0,CVE-2026-43871,0.24.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/docker/docker,v28.5.2+incompatible,CVE-2026-41567,
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/docker/docker,v28.5.2+incompatible,CVE-2026-42306,
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/go-git/go-billy/v5,v5.8.0,CVE-2026-44973,5.9.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/go-git/go-git/v5,v5.18.0,CVE-2026-45022,5.19.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/go-git/go-git/v5,v5.18.0,CVE-2026-71556,5.19.2
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/go-jose/go-jose/v4,v4.1.4,CVE-2026-116587,4.1.6
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/jackc/pgproto3/v2,v2.3.3,CVE-2026-32286,
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,github.com/klauspost/compress,v1.18.5,CVE-2026-63209,1.18.7
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39828,0.52.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39829,0.52.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39830,0.52.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39831,0.52.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39832,0.52.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39835,0.52.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-42508,0.52.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-46595,0.52.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-46597,0.52.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-56854,0.55.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/mod,v0.34.0,CVE-2026-56864,0.40.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/mod,v0.34.0,CVE-2026-56865,0.40.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/net,v0.52.0,CVE-2026-25681,0.55.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/net,v0.52.0,CVE-2026-27136,0.55.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/net,v0.52.0,CVE-2026-33814,0.53.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/net,v0.52.0,CVE-2026-39821,0.55.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/net,v0.52.0,CVE-2026-46600,0.56.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/net,v0.52.0,CVE-2026-78661,0.62.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/net,v0.52.0,CVE-2026-78669,0.60.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/text,v0.35.0,CVE-2026-56851,0.41.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,golang.org/x/text,v0.35.0,CVE-2026-56852,0.39.0
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,google.golang.org/grpc,v1.80.0,CVE-2026-84304,1.83.1
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,google.golang.org/grpc,v1.80.0,CVE-2026-84445,"1.82.2, 1.83.2, 1.84.0-dev.0.20260825144003-d5a41119e0e3, 1.85.0-dev.0.20260825072537-93e31b48545e"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,google.golang.org/grpc,v1.80.0,GHSA-hrxh-6v49-42gf,1.82.1
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,libapt-pkg6.0t64,2.8.3,CVE-2026-109518,2.8.4ubuntu0.1
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,libssl3t64,3.0.13-0ubuntu3.9,CVE-2026-45447,3.0.13-0ubuntu3.11
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,libssl3t64,3.0.13-0ubuntu3.9,CVE-2026-84782,3.0.13-0ubuntu3.16
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,openssl,3.0.13-0ubuntu3.9,CVE-2026-45447,3.0.13-0ubuntu3.11
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,openssl,3.0.13-0ubuntu3.9,CVE-2026-84782,3.0.13-0ubuntu3.16
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-111943,"1.26.10, 1.27.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-27145,"1.25.11, 1.26.4"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-33811,"1.25.10, 1.26.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-33814,"1.25.10, 1.26.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-33818,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-39820,"1.25.10, 1.26.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-39821,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-39822,"1.25.12, 1.26.5, 1.27.0-rc.2"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-39836,"1.25.10, 1.26.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-42499,"1.25.10, 1.26.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-42504,"1.25.11, 1.26.4"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-46600,"1.26.6, 1.27.0-rc.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-56853,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-56858,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-56859,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-56860,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-56862,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-78667,"1.26.9, 1.27.2"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-78669,"1.26.9, 1.27.2"
+Alloy,arm64,sha256:ade56961c874ccfa541d3795d6dd439949bb52b53af19d395c3157cbec68042d,HIGH,stdlib,v1.26.2,CVE-2026-97031,"1.26.9, 1.27.2"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,github.com/go-jose/go-jose/v4,v4.1.4,CVE-2026-116587,4.1.6
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,github.com/klauspost/compress,v1.18.5,CVE-2026-63209,1.18.7
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,github.com/prometheus/prometheus,v0.311.2-0.20260410083055-07c6232d159b,CVE-2026-42151,0.311.3
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,github.com/prometheus/prometheus,v0.311.2-0.20260410083055-07c6232d159b,CVE-2026-42154,"0.311.3, 0.305.2"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39828,0.52.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39829,0.52.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39830,0.52.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39831,0.52.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39832,0.52.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39835,0.52.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-42508,0.52.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-46595,0.52.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-46597,0.52.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-56854,0.55.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/net,v0.52.0,CVE-2026-25681,0.55.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/net,v0.52.0,CVE-2026-27136,0.55.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/net,v0.52.0,CVE-2026-33814,0.53.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/net,v0.52.0,CVE-2026-39821,0.55.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/net,v0.52.0,CVE-2026-46600,0.56.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/net,v0.52.0,CVE-2026-78661,0.62.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/net,v0.52.0,CVE-2026-78669,0.60.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/text,v0.35.0,CVE-2026-56851,0.41.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,golang.org/x/text,v0.35.0,CVE-2026-56852,0.39.0
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,google.golang.org/grpc,v1.80.0,CVE-2026-84304,1.83.1
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,google.golang.org/grpc,v1.80.0,CVE-2026-84445,"1.82.2, 1.83.2, 1.84.0-dev.0.20260825144003-d5a41119e0e3, 1.85.0-dev.0.20260825072537-93e31b48545e"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,google.golang.org/grpc,v1.80.0,GHSA-hrxh-6v49-42gf,1.82.1
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-111943,"1.26.10, 1.27.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-27145,"1.25.11, 1.26.4"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-33811,"1.25.10, 1.26.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-33814,"1.25.10, 1.26.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-33818,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-39820,"1.25.10, 1.26.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-39821,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-39822,"1.25.12, 1.26.5, 1.27.0-rc.2"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-39836,"1.25.10, 1.26.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-42499,"1.25.10, 1.26.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-42504,"1.25.11, 1.26.4"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-46600,"1.26.6, 1.27.0-rc.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-56853,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-56858,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-56859,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-56860,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-56862,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-78667,"1.26.9, 1.27.2"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-78669,"1.26.9, 1.27.2"
+Loki,arm64,sha256:8698c163da34b2365b56f08a945edf2b47d2d743d8a0ff9f298e10ccdaf6c631,HIGH,stdlib,v1.26.2,CVE-2026-97031,"1.26.9, 1.27.2"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,github.com/apache/thrift,v0.22.0,CVE-2026-41602,0.23.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,github.com/apache/thrift,v0.22.0,CVE-2026-43871,0.24.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,github.com/go-jose/go-jose/v4,v4.1.4,CVE-2026-116587,4.1.6
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,github.com/klauspost/compress,v1.18.2,CVE-2026-63209,1.18.7
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,github.com/prometheus/prometheus,v0.307.3,CVE-2026-42151,0.311.3
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,github.com/prometheus/prometheus,v0.307.3,CVE-2026-42154,"0.311.3, 0.305.2"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39828,0.52.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39829,0.52.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39830,0.52.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39831,0.52.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39832,0.52.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-39835,0.52.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-42508,0.52.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-46595,0.52.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-46597,0.52.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/crypto,v0.49.0,CVE-2026-56854,0.55.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/net,v0.52.0,CVE-2026-25681,0.55.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/net,v0.52.0,CVE-2026-27136,0.55.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/net,v0.52.0,CVE-2026-33814,0.53.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/net,v0.52.0,CVE-2026-39821,0.55.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/net,v0.52.0,CVE-2026-46600,0.56.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/net,v0.52.0,CVE-2026-78661,0.62.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/net,v0.52.0,CVE-2026-78669,0.60.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/text,v0.35.0,CVE-2026-56851,0.41.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,golang.org/x/text,v0.35.0,CVE-2026-56852,0.39.0
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,google.golang.org/grpc,v1.80.0,CVE-2026-84304,1.83.1
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,google.golang.org/grpc,v1.80.0,CVE-2026-84445,"1.82.2, 1.83.2, 1.84.0-dev.0.20260825144003-d5a41119e0e3, 1.85.0-dev.0.20260825072537-93e31b48545e"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,google.golang.org/grpc,v1.80.0,GHSA-hrxh-6v49-42gf,1.82.1
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-111943,"1.26.10, 1.27.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-27145,"1.25.11, 1.26.4"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-33811,"1.25.10, 1.26.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-33814,"1.25.10, 1.26.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-33818,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-39820,"1.25.10, 1.26.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-39821,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-39822,"1.25.12, 1.26.5, 1.27.0-rc.2"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-39836,"1.25.10, 1.26.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-42499,"1.25.10, 1.26.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-42504,"1.25.11, 1.26.4"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-46600,"1.26.6, 1.27.0-rc.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-56853,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-56858,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-56859,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-56860,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-56862,"1.25.13, 1.26.6, 1.27.0-rc.3"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-78667,"1.26.9, 1.27.2"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-78669,"1.26.9, 1.27.2"
+Tempo,arm64,sha256:bbc8358a83041e1b80f170cbf4aa03127b58382823ff92105a523477b6936b95,HIGH,stdlib,v1.26.2,CVE-2026-97031,"1.26.9, 1.27.2"
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,CRITICAL,certifi,2026.7.22,GHSA-6q48-6c7w-9gw2,2026.10.18
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-111064,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-111066,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-123817,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-128124,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-128126,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-128127,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-128128,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-128129,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-128130,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-128131,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,aiohttp,3.14.3,CVE-2026-128132,3.14.4
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,bsdutils,1:2.41.5-0+deb13u1,CVE-2026-76642,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,bsdutils,1:2.41.5-0+deb13u1,CVE-2026-78408,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,bsdutils,1:2.41.5-0+deb13u1,CVE-2026-78409,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,bsdutils,1:2.41.5-0+deb13u1,CVE-2026-78410,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,dnspython,2.8.0,CVE-2026-114605,2.9.0
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,dnspython,2.8.0,CVE-2026-128089,2.9.2
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-107364,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-112315,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-112316,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-112317,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-112318,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-112319,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-112320,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-112321,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-112322,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-112323,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-118380,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-119079,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-71199,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,krb5-locales,1.21.3-5+deb13u1,CVE-2026-71200,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libacl1,2.3.2-2+b1,CVE-2026-54369,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libblkid1,2.41.5-0+deb13u1,CVE-2026-76642,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libblkid1,2.41.5-0+deb13u1,CVE-2026-78408,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libblkid1,2.41.5-0+deb13u1,CVE-2026-78409,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libblkid1,2.41.5-0+deb13u1,CVE-2026-78410,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-107364,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-112315,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-112316,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-112317,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-112318,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-112319,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-112320,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-112321,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-112322,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-112323,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-118380,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-119079,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-71199,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libgssapi-krb5-2,1.21.3-5+deb13u1,CVE-2026-71200,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-107364,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-112315,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-112316,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-112317,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-112318,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-112319,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-112320,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-112321,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-112322,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-112323,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-118380,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-119079,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-71199,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libk5crypto3,1.21.3-5+deb13u1,CVE-2026-71200,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-107364,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-112315,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-112316,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-112317,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-112318,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-112319,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-112320,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-112321,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-112322,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-112323,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-118380,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-119079,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-71199,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5-3,1.21.3-5+deb13u1,CVE-2026-71200,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-107364,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-112315,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-112316,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-112317,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-112318,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-112319,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-112320,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-112321,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-112322,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-112323,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-118380,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-119079,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-71199,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libkrb5support0,1.21.3-5+deb13u1,CVE-2026-71200,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,liblastlog2-2,2.41.5-0+deb13u1,CVE-2026-76642,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,liblastlog2-2,2.41.5-0+deb13u1,CVE-2026-78408,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,liblastlog2-2,2.41.5-0+deb13u1,CVE-2026-78409,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,liblastlog2-2,2.41.5-0+deb13u1,CVE-2026-78410,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libmount1,2.41.5-0+deb13u1,CVE-2026-76642,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libmount1,2.41.5-0+deb13u1,CVE-2026-78408,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libmount1,2.41.5-0+deb13u1,CVE-2026-78409,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libmount1,2.41.5-0+deb13u1,CVE-2026-78410,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libncursesw6,6.5+20250216-2,CVE-2025-69720,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116304,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116306,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116307,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116309,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116314,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116315,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116316,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116317,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116319,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116320,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116323,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116325,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116326,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116328,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116330,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116331,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116332,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116335,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-116336,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120139,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120141,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120142,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120143,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120145,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120147,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120148,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120149,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120150,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120151,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-120153,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-14661,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-18447,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-6460,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libpq5,17.11-0+deb13u1,CVE-2026-6467,17.12-0+deb13u1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libsmartcols1,2.41.5-0+deb13u1,CVE-2026-76642,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libsmartcols1,2.41.5-0+deb13u1,CVE-2026-78408,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libsmartcols1,2.41.5-0+deb13u1,CVE-2026-78409,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libsmartcols1,2.41.5-0+deb13u1,CVE-2026-78410,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libsqlite3-0,3.46.1-7+deb13u2,CVE-2026-119373,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libsqlite3-0,3.46.1-7+deb13u2,CVE-2026-119374,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libsqlite3-0,3.46.1-7+deb13u2,CVE-2026-119379,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libssl3t64,3.5.7-1~deb13u3,CVE-2026-124709,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libsystemd0,257.13-1~deb13u1,CVE-2026-16742,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libtinfo6,6.5+20250216-2,CVE-2025-69720,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libudev1,257.13-1~deb13u1,CVE-2026-16742,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libuuid1,2.41.5-0+deb13u1,CVE-2026-76642,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libuuid1,2.41.5-0+deb13u1,CVE-2026-78408,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libuuid1,2.41.5-0+deb13u1,CVE-2026-78409,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,libuuid1,2.41.5-0+deb13u1,CVE-2026-78410,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,login,1:4.16.0-2+really2.41.5-0+deb13u1,CVE-2026-76642,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,login,1:4.16.0-2+really2.41.5-0+deb13u1,CVE-2026-78408,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,login,1:4.16.0-2+really2.41.5-0+deb13u1,CVE-2026-78409,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,login,1:4.16.0-2+really2.41.5-0+deb13u1,CVE-2026-78410,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,mount,2.41.5-0+deb13u1,CVE-2026-76642,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,mount,2.41.5-0+deb13u1,CVE-2026-78408,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,mount,2.41.5-0+deb13u1,CVE-2026-78409,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,mount,2.41.5-0+deb13u1,CVE-2026-78410,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,msgpack,1.1.2,CVE-2026-114613,1.2.3
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,msgpack,1.1.2,GHSA-6v7p-g79w-8964,1.2.1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,ncurses-base,6.5+20250216-2,CVE-2025-69720,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,ncurses-bin,6.5+20250216-2,CVE-2025-69720,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,oauthlib,3.3.1,CVE-2026-118669,4.0.0
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,oauthlib,3.3.1,CVE-2026-49272,4.0.1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,openssl,3.5.7-1~deb13u3,CVE-2026-124709,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,openssl-provider-legacy,3.5.7-1~deb13u3,CVE-2026-124709,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,perl-base,5.40.1-6+deb13u1,CVE-2026-9538,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,pyasn1,0.6.4,CVE-2026-119194,0.6.5
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,pyasn1,0.6.4,CVE-2026-119195,0.6.5
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,pyasn1,0.6.4,CVE-2026-119196,0.6.5
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,pyasn1,0.6.4,CVE-2026-119197,0.6.5
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,setuptools,70.3.0,CVE-2025-47273,78.1.1
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,urllib3,2.7.0,CVE-2026-97687,2.8.0
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,urllib3,2.7.0,CVE-2026-97689,2.8.0
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,util-linux,2.41.5-0+deb13u1,CVE-2026-76642,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,util-linux,2.41.5-0+deb13u1,CVE-2026-78408,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,util-linux,2.41.5-0+deb13u1,CVE-2026-78409,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,util-linux,2.41.5-0+deb13u1,CVE-2026-78410,
+Crash ingestion,amd64,sha256:adbfc45ae85e5835fe4426266df9f3e6d1a059b3ea2bae46449b521ba5cf2154,HIGH,zlib1g,1:1.3.dfsg+really1.3.1-1+b1,CVE-2026-85091,1:1.3.dfsg+really1.3.1-1+deb13u1

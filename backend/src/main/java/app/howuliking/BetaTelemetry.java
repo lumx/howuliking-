@@ -39,6 +39,8 @@ public class BetaTelemetry {
         var context = span.getSpanContext();
         String outcome = "success";
         long start = System.nanoTime();
+        String previousTrace = MDC.get("traceId");
+        String previousSpan = MDC.get("spanId");
         try (var scope = span.makeCurrent();
              var traceLog = MDC.putCloseable("traceId", context.getTraceId());
              var spanLog = MDC.putCloseable("spanId", context.getSpanId())) {
@@ -54,6 +56,8 @@ public class BetaTelemetry {
             if (!outcome.equals("not_found") && !outcome.equals("rejected")) span.setStatus(StatusCode.ERROR);
             throw failure;
         } finally {
+            if (previousTrace != null) MDC.put("traceId", previousTrace);
+            if (previousSpan != null) MDC.put("spanId", previousSpan);
             span.setAttribute("outcome", outcome);
             span.end();
             meters.timer("rating.operation", "operation", operation, "outcome", outcome)
