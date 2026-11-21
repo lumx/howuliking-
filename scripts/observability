@@ -8,7 +8,10 @@ export OBS_APP_DB_NAME="${RATING_DB_NAME:-howuliking}"
 
 if [[ "${1:-}" == size ]]; then
     gib="${2:-6}"
-    [[ "$gib" == 6 || "$gib" == 8 ]] || { echo 'Select 6 or 8 GiB.' >&2; exit 2; }
+    case "$gib" in
+        4|6|8) ;;
+        *) echo 'Select 4, 6, or 8 GiB.' >&2; exit 2 ;;
+    esac
     memory=$((gib * 1024))
     if [[ "${3:-}" == --apply ]]; then
         if [[ "$(podman machine inspect --format '{{.State}}')" != stopped ]]; then

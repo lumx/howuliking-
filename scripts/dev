@@ -132,7 +132,7 @@ Usage: $0 {up|down|auth:up|auth:down|status|logs|api:generate|backend:verify|che
        $0 {backend|mobile|ios|android} [local|dev|prod]
        $0 observability:{up|down|status} [metrics|infra|traces|crash|full]
        $0 observability:sample
-       $0 observability:size [6|8] [--apply]
+       $0 observability:size [4|6|8] [--apply]
        $0 android:apk [--offline] [--prebuild]
        $0 {android:ports|android:install} [emulator-serial]
        $0 ios:release [simulator-udid]

@@ -6,6 +6,14 @@ A private game for friends on iPhone and Android. Share a photo from a moment yo
 
 Use Java 25, Node.js 22.13 or newer, pnpm 12, and Podman with a Compose provider. Use Xcode and the iPhone Simulator for iOS. For Android, install Android Studio, an Android phone emulator, Android SDK platform tools with `adb` on your PATH, and the SDK requested by Gradle. Start your Podman machine on macOS before bringing up the local services.
 
+On macOS, use a 4 GiB Podman machine for daily development. To resize an existing machine, wait until its workloads can be interrupted, then run the following commands. The resize preserves named volumes. Use 6 GiB for heavier checks such as full observability, and 8 GiB if those checks hit memory pressure or out-of-memory failures.
+
+```sh
+podman machine stop
+./scripts/dev observability:size 4 --apply
+podman machine start
+```
+
 1. Copy [`.env.example`](.env.example) to `.env` and [`apps/mobile/.env.example`](apps/mobile/.env.example) to `apps/mobile/.env` if the files do not exist. The defaults run on this Mac. Replace any existing remote auth overrides with the local settings in the examples.
 2. Install dependencies, start PostgreSQL, S3Mock, and the local auth services, and generate the API client.
 
