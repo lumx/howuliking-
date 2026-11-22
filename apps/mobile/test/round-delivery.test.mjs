@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sendRoundDraft } from '../src/round-delivery.ts';
+import { recipientsForRoundSend, sendRoundDraft } from '../src/round-delivery.ts';
 
 const original = {
   photoName: 'saved-photo.jpg',
@@ -9,6 +9,24 @@ const original = {
   friendIds: ['friend'],
   idempotencyKey: 'publication',
 };
+
+test('Send captures the displayed friends before group membership changes', () => {
+  const draft = { ...original, groupIds: ['group'] };
+  const audience = [{ id: 'friend' }, { id: 'member' }, { id: 'friend' }];
+  const recipients = recipientsForRoundSend(draft, audience);
+  audience.push({ id: 'later-member' });
+  assert.deepEqual(recipients, { friendIds: ['friend', 'member'], groupIds: [] });
+  assert.deepEqual(draft.groupIds, ['group']);
+  assert.equal(recipientsForRoundSend(draft, undefined), undefined);
+  assert.equal(recipientsForRoundSend(draft, []), undefined);
+});
+
+test('a saved publication retries its original recipient payload, including legacy groups', () => {
+  const saved = { ...original, groupIds: ['legacy-group'], publishPending: true };
+  const replay = recipientsForRoundSend(saved, [{ id: 'later-member' }]);
+  assert.deepEqual(replay, { friendIds: ['friend'], groupIds: ['legacy-group'] });
+  assert.deepEqual(recipientsForRoundSend(saved, undefined), replay);
+});
 
 test('a failed publication keeps the uploaded photo and checks delivery before replay', async () => {
   const draft = { ...original, assetId: 'asset' };

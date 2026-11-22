@@ -21,12 +21,15 @@ const messages: Record<string, string> = {
   VOTING_ENDED: 'Voting has ended for this round.',
 };
 
-function retryAfter(header: string | null) {
+function retrySeconds(header: string | null) {
   if (!header) return undefined;
   const seconds = /^\d+$/.test(header) ? Number(header) : (Date.parse(header) - Date.now()) / 1000;
-  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : undefined;
+}
+
+function waitTime(seconds: number) {
   const minutes = Math.ceil(seconds / 60);
-  return seconds < 60 ? `${Math.ceil(seconds)} seconds` : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  return seconds < 60 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
 }
 
 export async function describeApiError(cause: unknown, fallback: string) {
@@ -43,14 +46,14 @@ export async function describeApiError(cause: unknown, fallback: string) {
   const problem: { code?: unknown } | null = await response.json().catch(() => null);
   const code = typeof problem?.code === 'string' ? problem.code : undefined;
   const knownMessage = code && Object.hasOwn(messages, code) ? messages[code] : undefined;
-  const wait = status === 429 ? retryAfter(response.headers.get('Retry-After')) : undefined;
+  const wait = status === 429 ? retrySeconds(response.headers.get('Retry-After')) : undefined;
   const reference = status >= 500 ? response.headers.get('X-Request-Id') : null;
   const message = knownMessage ?? (
     status === 401 ? 'Try again. If your session expired, sign in again.'
     : status === 403 ? 'Your account doesn’t have access to this action.'
-    : status === 429 ? (wait ? `Try again in ${wait}.` : 'Wait a moment before trying again.')
+    : status === 429 ? (wait ? `Try again in ${waitTime(wait)}.` : 'Wait a moment before trying again.')
     : status >= 500 ? 'The service is temporarily unavailable. Try again shortly.'
     : fallback
   );
-  return { code, status, message: reference ? `${message} Support reference ${reference}.` : message };
+  return { code, status, retryAfterSeconds: wait, message: reference ? `${message} Support reference ${reference}.` : message };
 }

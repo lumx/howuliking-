@@ -63,45 +63,92 @@ function transferName(id: string, variant: Variant) {
   return `photo-upload-${id}-${variant}`;
 }
 
-const iosTransfers = new Map<string, AbortController>();
+const iosTransfers = new Map<string, { controller: AbortController; completion: Promise<void> }>();
+class TransientPhotoTransferError extends Error {}
 
 async function transfer(job: MediaUploadStatus, key: string, target: MediaUploadTransfer, kind: MediaUploadKind) {
+  const name = transferName(job.id, target.variant);
+  const existing = iosTransfers.get(name);
+  if (existing) return existing.completion;
   const file = uploadFile(key, target.variant, kind);
   if (!file.exists) {
     if (kind === 'AVATAR') throw new PhotoPreparationError();
     throw new Error('The prepared photo is no longer on this device.');
   }
-  const name = transferName(job.id, target.variant);
   if (Platform.OS === 'android') {
     await androidTransfers().enqueue(name, file.uri, target.url, target.headers['x-amz-checksum-sha256'],
       Number(target.headers['content-length']), job.uploadUntil.getTime(), diagnosticEpoch() ?? null);
     return;
   }
-  if (iosTransfers.has(name)) return;
   const controller = new AbortController();
-  iosTransfers.set(name, controller);
-  const diagnostic = beginDiagnostic('PHOTO_PUT');
-  let hasResponse = false;
-  try {
-    const result = await file.createUploadTask(target.url, {
-      httpMethod: 'PUT', headers: target.headers, sessionType: 'background', signal: controller.signal,
-    }).uploadAsync();
-    hasResponse = true;
-    const ok = result.status >= 200 && result.status < 300;
-    diagnostic?.finish({ outcome: ok ? 'SUCCESS' : 'HTTP_ERROR', status: result.status, traceId: job.reservationTraceId });
-    if (!ok) throw new Error('The photo transfer failed.');
-  } catch (failure) {
-    if (!controller.signal.aborted && !hasResponse) {
-      diagnostic?.finish({ outcome: 'NETWORK_ERROR', traceId: job.reservationTraceId });
-    }
-    throw failure;
-  } finally {
-    iosTransfers.delete(name);
-  }
+  const completion = putPhoto(file, target, job, controller.signal).finally(() => iosTransfers.delete(name));
+  iosTransfers.set(name, { controller, completion });
+  return completion;
 }
 
-export async function transferPhoto(job: MediaUploadStatus, key: string, kind: MediaUploadKind = 'ROUND') {
-  await Promise.all((job.transfers ?? []).map((target) => transfer(job, key, target, kind)));
+async function putPhoto(file: File, target: MediaUploadTransfer, job: MediaUploadStatus, signal: AbortSignal) {
+  const diagnostic = beginDiagnostic('PHOTO_PUT');
+  let status: number;
+  try {
+    const result = await file.createUploadTask(target.url, {
+      httpMethod: 'PUT', headers: target.headers, sessionType: 'background', signal,
+    }).uploadAsync();
+    status = result.status;
+  } catch (failure) {
+    if (signal.aborted) throw failure;
+    diagnostic?.finish({ outcome: 'NETWORK_ERROR', traceId: job.reservationTraceId });
+    throw new TransientPhotoTransferError('The photo transfer was interrupted.');
+  }
+  const ok = status >= 200 && status < 300;
+  diagnostic?.finish({ outcome: ok ? 'SUCCESS' : 'HTTP_ERROR', status, traceId: job.reservationTraceId });
+  if (status === 408 || status === 429 || (status >= 500 && status < 600)) {
+    throw new TransientPhotoTransferError('The photo transfer was interrupted.');
+  }
+  if (!ok) throw new Error('The photo transfer failed.');
+}
+
+const retryDelays = [2_500, 5_000, 10_000];
+type VariantAttempt = { count: number; retryAt?: number; failed?: boolean };
+
+// One instance per reconciliation loop. Reopening the app or tapping Retry checks the same reservation.
+export class RoundPhotoTransfers {
+  private started = false;
+  private attempts = new Map<Variant, VariantAttempt>();
+
+  needsReservation(job: MediaUploadStatus) {
+    const now = Date.now();
+    return job.status === 'UPLOADING' && now < job.uploadUntil.getTime()
+      && (!this.started || [...this.attempts.values()].some(({ retryAt }) => retryAt !== undefined && now >= retryAt));
+  }
+
+  get failed() {
+    return [...this.attempts.values()].some((attempt) => attempt.failed);
+  }
+
+  sendMissing(job: MediaUploadStatus, key: string) {
+    this.started = true;
+    const expiresAt = job.uploadUntil.getTime();
+    if (job.status !== 'UPLOADING' || Date.now() >= expiresAt) return;
+    const targets = job.transfers ?? [];
+    // A lost PUT response can still leave the file staged. Only the refreshed reservation can tell.
+    for (const variant of this.attempts.keys()) {
+      if (!targets.some((target) => target.variant === variant)) this.attempts.delete(variant);
+    }
+    for (const target of targets) {
+      const previous = this.attempts.get(target.variant);
+      if (previous && (previous.retryAt === undefined || Date.now() < previous.retryAt)) continue;
+      const attempt: VariantAttempt = { count: (previous?.count ?? 0) + 1 };
+      this.attempts.set(target.variant, attempt);
+      void transfer(job, key, target, 'ROUND').catch((failure) => {
+        const retryAt = Date.now() + (retryDelays[attempt.count - 1] ?? Infinity);
+        if (failure instanceof TransientPhotoTransferError && retryAt < expiresAt) {
+          attempt.retryAt = retryAt;
+        } else {
+          attempt.failed = true;
+        }
+      });
+    }
+  }
 }
 
 export async function photoTransferFailed(job: MediaUploadStatus, hasThumbnail: boolean) {
@@ -128,7 +175,7 @@ export async function stopPhotoTransfer(id: string) {
   await Promise.all(variants.map(async (variant) => {
     const name = transferName(id, variant);
     if (Platform.OS === 'android') await androidTransfers().cancel(name);
-    else iosTransfers.get(name)?.abort();
+    else iosTransfers.get(name)?.controller.abort();
   }));
 }
 
@@ -137,19 +184,23 @@ export function uploadPending(job: MediaUploadStatus) {
 }
 
 export class PhotoProcessingError extends Error {
-  constructor(readonly code?: string) {
+  readonly code?: string;
+  constructor(code?: string) {
     super(code === 'PHOTO_FLAGGED' || code === 'INVALID_PHOTO' ? 'Choose a different photo.'
       : code === 'TEXT_FLAGGED' ? 'Edit the title or questions to focus on things and experiences.'
         : code === 'RECIPIENT_REQUIRED' ? 'Choose at least one accepted friend.'
           : code === 'TERMS_REQUIRED' ? 'Accept the current Terms of Use to send this round.'
             : code === 'UPLOAD_EXPIRED' ? 'The upload expired. Try again using your saved photo.'
               : 'Couldn’t finish processing this photo. Try again.');
+    this.code = code;
   }
 }
 
 export async function processAvatar(upload: PreparedUpload, sessionId: string) {
   let job = await api.reserveMediaUpload(upload.key, upload.input, sessionId);
-  if (job.status === 'UPLOADING') await transferPhoto(job, upload.key, 'AVATAR');
+  if (job.status === 'UPLOADING') {
+    await Promise.all((job.transfers ?? []).map((target) => transfer(job, upload.key, target, 'AVATAR')));
+  }
   const deadline = Date.now() + 60_000;
   while (uploadPending(job) && isApiSessionCurrent(sessionId) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 1_500));

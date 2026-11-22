@@ -7,8 +7,8 @@ import { api, isApiSessionCurrent } from '@/api';
 import { beginDiagnostic } from '@/diagnostic-events';
 import { describeApiError } from '@/api-errors';
 import { PhotoPreparationError } from '@/prepare-photo';
-import { discardUploadFiles, PhotoProcessingError, photoTransferFailed, prepareUpload, stopPhotoTransfer,
-  transferPhoto, uploadPending } from '@/photo-uploads';
+import { discardUploadFiles, PhotoProcessingError, photoTransferFailed, prepareUpload, RoundPhotoTransfers,
+  stopPhotoTransfer, uploadPending } from '@/photo-uploads';
 import { clearRoundDraft, draftPhoto, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
 import { useSession } from '@/state';
 
@@ -18,6 +18,7 @@ type Pending = {
   round: QueuedRoundInput;
   prepared?: MediaUploadInput;
   id?: string;
+  cancelRequested?: boolean;
 };
 
 type Progress = {
@@ -25,6 +26,8 @@ type Progress = {
   error?: string;
   code?: string;
   terminal?: boolean;
+  cancelling?: boolean;
+  retryScheduled?: boolean;
 };
 
 type RoundUpload = {
@@ -32,7 +35,7 @@ type RoundUpload = {
   pending: boolean;
   progress?: Progress;
   roundId?: string;
-  start(draft: RoundDraft): Promise<void>;
+  start(draft: RoundDraft, friendIds: string[]): Promise<void>;
   cancel(): Promise<void>;
   retry(): void;
   clearResult(): void;
@@ -42,6 +45,7 @@ const Context = createContext<RoundUpload | undefined>(undefined);
 const preparing = { message: 'Preparing photo…' };
 const transferring = { message: 'Uploading photo…' };
 const processing = { message: 'Processing photo and sending round…' };
+const cancellingSend = { message: 'Cancelling send…', cancelling: true };
 const syncMessage = 'Couldn’t check the upload. Your draft is saved.';
 
 export function RoundUploadProvider({ children }: PropsWithChildren) {
@@ -57,6 +61,8 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   const [roundId, setRoundId] = useState<string>();
   const starting = useRef(false);
   const cancelling = useRef(false);
+  const pendingWrite = useRef<Promise<void>>(undefined);
+  const retryAfter = useRef(0);
 
   useEffect(() => {
     if (!storageKey) return;
@@ -79,30 +85,42 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     if (!accountId || !storageKey || !sessionId || !job) return;
     let stopped = false;
     let running = false;
-    let scheduled = false;
-    let attempted = false;
+    const transfers = new RoundPhotoTransfers();
     let delay = 1_500;
     let timer: ReturnType<typeof setTimeout>;
     const active = () => !stopped && !cancelling.current
-      && current.current?.key === job.key && isApiSessionCurrent(sessionId);
+      && current.current?.key === job.key && current.current.cancelRequested === job.cancelRequested
+      && isApiSessionCurrent(sessionId);
     const schedule = () => {
       clearTimeout(timer);
       if (active() && AppState.currentState === 'active') {
-        timer = setTimeout(() => void reconcile(), delay);
+        timer = setTimeout(() => void reconcile(), Math.min(2_147_483_647,
+          Math.max(delay, retryAfter.current - Date.now())));
       }
     };
     const save = async (next: Pending) => {
-      await AsyncStorage.setItem(storageKey, JSON.stringify(next));
+      pendingWrite.current = AsyncStorage.setItem(storageKey, JSON.stringify(next));
+      await pendingWrite.current;
       if (active()) current.current = next;
     };
 
     async function reconcile() {
       if (!active() || running || cancelling.current) return;
+      if (Date.now() < retryAfter.current) {
+        schedule();
+        return;
+      }
       running = true;
       const diagnostic = beginDiagnostic('ROUND_RECONCILIATION');
       let reservationTraceId: string | undefined;
+      let reserving = false;
       let pending = current.current!;
       try {
+        if (pending.cancelRequested) {
+          setProgress(cancellingSend);
+          if (pending.id) await stopPhotoTransfer(pending.id).catch(() => {});
+          if (!active()) return;
+        }
         if (!pending.prepared) {
           setProgress(preparing);
           const photo = draftPhoto(accountId!, pending.photoName);
@@ -120,31 +138,35 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         const prepared = pending.prepared!;
         let status = pending.id ? await api.mediaUpload(pending.id, sessionId!) : undefined;
         if (!active()) return;
-        if (!status || (status.status === 'UPLOADING' && !scheduled && status.uploadUntil.getTime() > Date.now())) {
-          attempted = true;
+        reservationTraceId = status?.reservationTraceId;
+        if (!status || (!pending.cancelRequested && transfers.needsReservation(status))) {
+          reserving = true;
           status = await api.reserveMediaUpload(pending.key, prepared, sessionId!);
+          reserving = false;
           if (!active()) return;
           if (!pending.id) {
             pending = { ...pending, id: status.id };
             await save(pending);
           }
-          if (status.status === 'UPLOADING' && active()) {
-            scheduled = true;
+          if (!pending.cancelRequested && status.status === 'UPLOADING' && active()) {
             setProgress(transferring);
-            void transferPhoto(status, job!.key).catch(() => {
-              if (active()) setProgress({ ...transferring, error: 'Couldn’t upload the photo. Your draft is saved.' });
-            });
+            transfers.sendMissing(status, pending.key);
           }
         }
         if (!active()) return;
         reservationTraceId = status.reservationTraceId;
-        const transferFailed = await photoTransferFailed(status, true);
+        const transferFailed = !pending.cancelRequested && await photoTransferFailed(status, true);
         if (!active()) return;
-        if (status.status === 'SUCCEEDED' && status.roundId) {
-          await clearRoundDraft(accountId!);
+        if ((status.status === 'SUCCEEDED' && status.roundId) || pending.cancelRequested) {
+          if (pending.cancelRequested && uploadPending(status)) {
+            await api.cancelMediaUpload(status.id, sessionId!);
+          }
+          if (!active()) return;
+          if (status.roundId) await clearRoundDraft(accountId!);
           await AsyncStorage.removeItem(storageKey!);
           discardUploadFiles(job!.key);
           if (active()) {
+            diagnostic?.finish({ outcome: 'SUCCESS', traceId: reservationTraceId });
             current.current = undefined;
             setJob(undefined);
             setRoundId(status.roundId);
@@ -167,26 +189,33 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
 
         if (status.status === 'PROCESSING') {
           setProgress(processing);
-        } else if (transferFailed) {
+        } else if (transfers.failed || transferFailed) {
           setProgress({ ...transferring, error: 'Couldn’t upload the photo. Your draft is saved.' });
         } else {
-          setProgress((previous) => previous?.message === transferring.message && previous.error ? previous : transferring);
+          setProgress(transferring);
         }
         delay = 2_500;
       } catch (cause) {
         if (!active()) return;
-        const problem = await describeApiError(cause, syncMessage);
+        const problem = await describeApiError(cause, pending.cancelRequested
+          ? 'Couldn’t confirm cancellation. Your draft is saved.' : syncMessage);
         if (!active()) return;
+        if (problem.retryAfterSeconds) retryAfter.current = Date.now() + problem.retryAfterSeconds * 1_000;
         diagnostic?.finish({ outcome: problem.status ? 'HTTP_ERROR' : 'UNEXPECTED',
           status: problem.status, traceId: reservationTraceId });
         const permanent = cause instanceof PhotoPreparationError
-          || (!pending.id && attempted && problem.status !== undefined && [400, 409, 413, 415, 422].includes(problem.status));
+          || (!pending.id && reserving && problem.status !== undefined
+            && ([400, 409, 413, 415, 422].includes(problem.status)
+              || (problem.status === 403 && problem.code === 'TERMS_REQUIRED')));
         if (permanent) stopped = true;
         setProgress({
-          message: '',
-          error: cause instanceof PhotoPreparationError ? cause.message : problem.message,
+          message: problem.retryAfterSeconds ? 'The app will retry automatically.' : '',
+          error: cause instanceof PhotoPreparationError ? cause.message
+            : problem.code === 'TERMS_REQUIRED' ? new PhotoProcessingError(problem.code).message : problem.message,
           code: cause instanceof PhotoPreparationError ? 'INVALID_PHOTO' : problem.code,
           terminal: permanent,
+          cancelling: pending.cancelRequested && !permanent,
+          retryScheduled: Boolean(problem.retryAfterSeconds),
         });
         delay = Math.min(delay * 2, 12_000);
       } finally {
@@ -203,7 +232,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     return () => { stopped = true; clearTimeout(timer); listener.remove(); };
   }, [accountId, job, revision, sessionId, storageKey]);
 
-  async function start(draft: RoundDraft) {
+  async function start(draft: RoundDraft, friendIds: string[]) {
     if (!accountId || !storageKey || !draft.photoName || starting.current || current.current) return;
     starting.current = true;
     try {
@@ -212,7 +241,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         round: {
           publishKey: draft.idempotencyKey, title: draft.title.trim(),
           questions: draft.questions.map(({ prompt }) => prompt.trim()),
-          recipients: { friendIds: draft.friendIds, groupIds: draft.groupIds },
+          recipients: { friendIds: [...new Set(friendIds)], groupIds: [] },
         },
       };
       await saveRoundDraft(accountId, draft);
@@ -230,27 +259,27 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     const pending = current.current;
     if (!pending || !storageKey || !sessionId || cancelling.current) return;
     cancelling.current = true;
+    const next = { ...pending, cancelRequested: true };
+    current.current = next;
     try {
-      if (!progress?.terminal) {
-        setProgress({ message: 'Cancelling send…' });
-        const prepared = pending.prepared;
-        // A reservation response can be lost. Resolve the original key before giving up its send intent.
-        if (prepared) {
-          const id = pending.id ?? (await api.reserveMediaUpload(pending.key, prepared, sessionId)).id;
-          await api.cancelMediaUpload(id, sessionId);
-          await stopPhotoTransfer(id).catch(() => {});
-        }
+      await pendingWrite.current?.catch(() => {});
+      if (!progress?.terminal && pending.prepared) {
+        // A lost reservation or cancellation response must never resume the send on relaunch.
+        if (next.id) void stopPhotoTransfer(next.id).catch(() => {});
+        setProgress(cancellingSend);
+        await AsyncStorage.setItem(storageKey, JSON.stringify(next));
+        setJob(next);
+        return;
       }
-      current.current = undefined;
       await AsyncStorage.removeItem(storageKey);
+      current.current = undefined;
       discardUploadFiles(pending.key);
       setJob(undefined);
       setProgress(undefined);
     } catch (cause) {
-      current.current = pending;
       const problem = await describeApiError(cause, 'Couldn’t cancel. Check the round status and try again.');
-      setProgress({ message: '', error: problem.message, terminal: progress?.terminal, code: progress?.code });
-      if (!progress?.terminal) setRevision((value) => value + 1);
+      setProgress({ message: '', error: problem.message, terminal: progress?.terminal, code: progress?.code,
+        cancelling: !progress?.terminal });
       throw cause;
     } finally {
       cancelling.current = false;
@@ -260,8 +289,13 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   return <Context.Provider value={{
     loading, pending: Boolean(job), progress, roundId, start, cancel,
     retry: () => {
+      if (Date.now() < retryAfter.current) return;
+      if (progress?.cancelling && !job?.cancelRequested) {
+        void cancel().catch(() => {});
+        return;
+      }
       if (loading) setReadAttempt((value) => value + 1);
-      if (job) setProgress({ message: 'Checking upload…' });
+      if (job) setProgress(job.cancelRequested ? cancellingSend : { message: 'Checking upload…' });
       setRevision((value) => value + 1);
     },
     clearResult: () => setRoundId(undefined),

@@ -16,7 +16,7 @@ import { RoundSendFooter } from '@/components/round-send-footer';
 import { themedStyles, spacing, typography, useColors } from '@/theme';
 import { useData, useSession } from '@/state';
 import { clearRoundDraft, copyDraftPhoto, deleteDraftPhoto, draftPhoto, readRoundDraft, saveRoundDraft, type RoundDraft } from '@/round-draft';
-import { sendRoundDraft, type RoundDeliveryStage } from '@/round-delivery';
+import { recipientsForRoundSend, sendRoundDraft, type RoundDeliveryStage } from '@/round-delivery';
 import { testIds } from '@/test-ids';
 import { useRoundUpload } from '@/round-upload';
 
@@ -249,7 +249,8 @@ function RoundDraft({ accountId }: { accountId: string }) {
   async function publish() {
     const attempt = currentDraft.current;
     if (!sessionId || !attempt || attempt.textRejected || pickingPhoto.current || publishingNow.current || finished.current) return;
-    if (!attempt.publishPending && (replacePhoto || !canPreview || !hasQuestions || !hasRecipients)) return;
+    const recipients = recipientsForRoundSend(attempt, audience);
+    if (!recipients || (!attempt.publishPending && (replacePhoto || !canPreview || !hasQuestions))) return;
     publishingNow.current = true;
     Keyboard.dismiss();
     setSendError(undefined);
@@ -257,7 +258,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
     try {
       if (!attempt.assetId && !attempt.publishPending) {
         setStage('saving');
-        await background.start(attempt);
+        await background.start(attempt, recipients.friendIds);
         return;
       }
       const result = await sendRoundDraft(attempt, {
@@ -269,10 +270,10 @@ function RoundDraft({ accountId }: { accountId: string }) {
             throw cause;
           }
         },
-        save: (fields) => commitDraft({ ...attempt, ...fields }),
+        save: (fields) => commitDraft({ ...attempt, ...recipients, ...fields }),
         publish: (assetId) => api.createRound({
           title: attempt.title.trim(), assetId, questions: attempt.questions,
-          friendIds: attempt.friendIds, groupIds: attempt.groupIds, idempotencyKey: attempt.idempotencyKey,
+          ...recipients, idempotencyKey: attempt.idempotencyKey,
         }, sessionId),
         setStage: (value) => {
           phase = value;
@@ -372,11 +373,12 @@ function RoundDraft({ accountId }: { accountId: string }) {
           {progress?.error ? <Notice tone="error" message={progress.error} /> : null}
           {progress?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{progress.message}</Text> : null}
           {sendError?.message ? <Notice tone="error" message={sendError.message} /> : null}
-          {progress?.error && !progress.terminal
-            ? <Button label="Retry upload" testID={testIds.draft.send} onPress={background.retry} /> : null}
-          <Button label={progress?.terminal ? 'Return to draft' : 'Cancel send'} variant="secondary"
-            disabled={progress?.message === 'Cancelling send…'} onPress={finishBackgroundDraft} />
-          {!progress?.terminal ? <Text style={styles.note}>You can leave this screen while your round sends.</Text> : null}
+          {progress?.error && !progress.terminal && !progress.retryScheduled
+            ? <Button label={progress.cancelling ? 'Check cancellation' : 'Retry upload'}
+                testID={testIds.draft.send} onPress={background.retry} /> : null}
+          {!progress?.cancelling && <Button label={progress?.terminal ? 'Return to draft' : 'Cancel send'}
+            variant="secondary" onPress={finishBackgroundDraft} />}
+          {!progress?.terminal && !progress?.cancelling ? <Text style={styles.note}>You can leave this screen while your round sends.</Text> : null}
         </>}
       </ScrollScreen>
     );

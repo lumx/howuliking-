@@ -4,7 +4,8 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FeedList } from '@/components/feed-cards';
 import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type HomeView } from '@/components/feed-filters';
-import { Screen } from '@/components/ui';
+import { Notice, Screen } from '@/components/ui';
+import { useRoundUpload } from '@/round-upload';
 import { useHomeFeed } from '@/use-home-feed';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
@@ -20,6 +21,7 @@ export default function Home() {
   const [roundFilters, setRoundFilters] = useState(defaultRoundFilters);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const feed = useHomeFeed(view, roundFilters);
+  const upload = useRoundUpload();
   const showingRounds = view === 'rounds';
   const summary = showingRounds ? roundFilterSummary(roundFilters) : '';
 
@@ -45,6 +47,18 @@ export default function Home() {
           <Ionicons accessible={false} name="notifications-outline" size={22} color={colors.ink} />
         </Pressable>
       </View>
+
+      {upload.roundId ? (
+        <Notice message="Round sent." tone="success" action={{ label: 'View round', onPress: () => {
+          if (!upload.roundId) return;
+          router.push({ pathname: '/round/[id]', params: { id: upload.roundId } });
+          upload.clearResult();
+        } }} />
+      ) : upload.pending || upload.progress?.error ? (
+        <Notice message={upload.progress?.error || upload.progress?.message || 'Checking upload…'}
+          tone={upload.progress?.error ? 'error' : 'info'}
+          action={{ label: 'Open upload', onPress: () => router.push('/new-round') }} />
+      ) : null}
 
       <View style={styles.feedHeader}>
         <View accessibilityRole="tablist" style={styles.views}>

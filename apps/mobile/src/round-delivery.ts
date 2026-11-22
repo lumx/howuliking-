@@ -5,6 +5,15 @@ type DeliveryDraft = {
   publishPending?: boolean;
 };
 
+export function recipientsForRoundSend(
+  draft: { friendIds: string[]; groupIds: string[]; publishPending?: boolean },
+  audience: readonly { id: string }[] | undefined,
+) {
+  if (draft.publishPending) return { friendIds: draft.friendIds, groupIds: draft.groupIds };
+  if (!audience?.length) return undefined;
+  return { friendIds: [...new Set(audience.map((friend) => friend.id))], groupIds: [] };
+}
+
 export async function sendRoundDraft<Round>(
   draft: DeliveryDraft,
   actions: {

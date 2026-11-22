@@ -24,10 +24,9 @@ type Confirmation = { label: string; message: string; action: () => Promise<unkn
 
 export default function RoundScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { user, loading, sessionId } = useSession();
+  const { user, loading, sessionId, sessionError } = useSession();
   if (loading) return <Screen />;
-  if (!user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect: '/r/' + id } }} />;
-  if (!user.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/r/' + id } }} />;
+  if (sessionError || !user?.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/r/' + id } }} />;
   return <RoundDetail key={sessionId + ':' + id} id={id} sessionId={sessionId} accountId={user.id} />;
 }
 

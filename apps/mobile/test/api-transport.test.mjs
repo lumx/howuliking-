@@ -6,7 +6,7 @@ const origin = 'https://api.example.test';
 const session = { sessionId: 'first-session' };
 const path = origin + '/v1/me';
 
-function fixture(handle, timeout) {
+function fixture(handle, timeout, observe) {
   let currentSession = session.sessionId;
   let token = 'initial';
   let refreshCount = 0;
@@ -23,7 +23,7 @@ function fixture(handle, timeout) {
   const fetchApi = createApiTransport(origin, (url, init) => {
     requests.push({ url, ...init });
     return handle(init);
-  }, () => auth, timeout);
+  }, () => auth, timeout, observe);
   return {
     fetchApi,
     requests,
@@ -113,13 +113,20 @@ test('the deadline cancels a stalled write without replaying it', async () => {
   assert.equal(requests[0].signal.aborted, true);
 });
 
-test('the deadline also covers a stalled response body', async () => {
-  const { fetchApi, requests } = fixture(async () => {
-    const response = new Response();
-    response.json = () => new Promise(() => {});
-    return response;
-  }, 10);
-  const response = await fetchApi(path, {}, session);
-  await assert.rejects(response.json(), ApiTimeoutError);
-  assert.equal(requests[0].signal.aborted, true);
+test('stalled response bodies retain request correlation and produce one diagnostic per attempt', async () => {
+  for (const status of [200, 503]) {
+    const events = [];
+    const { fetchApi, requests } = fixture(async () => {
+      const response = new Response(null, { status, headers: { 'X-Request-ID': 'fixture' } });
+      response.json = () => new Promise(() => {});
+      return response;
+    }, 10, () => ({ attemptId: 'attempt', finish: (event) => events.push(event) }));
+    const response = await fetchApi(path, {}, session);
+    await assert.rejects(response.json(), ApiTimeoutError);
+    assert.equal(requests[0].signal.aborted, true);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, status === 200 ? 'TIMEOUT' : 'HTTP_ERROR');
+    assert.equal(events[0].status, status);
+    assert.equal(events[0].headers.get('X-Request-ID'), 'fixture');
+  }
 });

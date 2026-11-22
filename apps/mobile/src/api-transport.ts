@@ -113,12 +113,18 @@ export function createApiTransport(
         diagnostic?.finish({ outcome: 'HTTP_ERROR', status: response.status, headers: response.headers });
       }
       const read = <T>(reader: () => Promise<T>) => async () => {
-        const value = await bounded(() => {
-          checkCurrent();
-          return reader();
-        });
         checkCurrent();
-        return value;
+        try {
+          const value = await bounded(reader);
+          checkCurrent();
+          return value;
+        } catch (error) {
+          if (error instanceof ApiTimeoutError && response.status < 400 && !request.signal?.aborted) {
+            checkCurrent();
+            diagnostic?.finish({ outcome: 'TIMEOUT', status: response.status, headers: response.headers });
+          }
+          throw error;
+        }
       };
       response.json = read(response.json.bind(response));
       response.arrayBuffer = read(response.arrayBuffer.bind(response));
