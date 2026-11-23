@@ -231,6 +231,8 @@ class ModerationActivityTest {
         assertThat(jdbc.sql("select count(*) from push_deliveries").query(Long.class).single()).isZero();
         http.perform(delete("/v1/devices/{id}", first).with(firstSession)).andExpect(status().isNoContent());
         assertThat(intentCount()).isOne();
+        http.perform(get("/v1/devices/{id}", second).with(newSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registered").value(true));
         subscribe(first, firstSession, "rotated");
         subscribe(first, newSession, "rotated");
         http.perform(get("/v1/devices/{id}", first).with(firstSession)).andExpect(status().isOk())
@@ -250,6 +252,18 @@ class ModerationActivityTest {
                 .andExpect(jsonPath("$.registered").value(false));
         http.perform(get("/v1/devices/{id}", first).with(newSession)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.registered").value(true));
+        // Model a second intent already expanded by the separate sender. The first intent is still pending.
+        UUID expanded = round(host, owner);
+        activity.add(owner, "ROUND_INVITE", expanded);
+        assertThat(jdbc.sql("""
+                with expanded as (
+                    delete from notification_intents i using activity_items a
+                    where i.activity_id = a.id and a.entity_id = :round and a.user_id = :owner
+                    returning i.activity_id
+                )
+                insert into push_deliveries(activity_id, device_id)
+                select e.activity_id, d.id from expanded e cross join push_devices d where d.user_id = :owner
+                """).param("round", expanded).param("owner", owner).update()).isEqualTo(2);
         for (String category : java.util.List.of("friendActivity", "roundInvites", "roundUpdates")) {
             http.perform(patch("/v1/notification-preferences").with(newSession).contentType(MediaType.APPLICATION_JSON)
                     .content(json.writeValueAsString(Map.of("category", category, "enabled", false))))
@@ -267,6 +281,7 @@ class ModerationActivityTest {
                 .claim("sid", UUID.randomUUID().toString()).claim("email_code_at", java.util.List.of(Instant.now().toString())))))
                 .andExpect(status().isNoContent());
         assertThat(intentCount()).isZero();
+        assertThat(jdbc.sql("select count(*) from push_deliveries").query(Long.class).single()).isZero();
         assertThat(jdbc.sql("select count(*) from push_devices").query(Long.class).single()).isZero();
         assertThat(jdbc.sql("select count(*) from notification_preferences").query(Long.class).single()).isZero();
         http.perform(put("/v1/devices/{id}", second).with(newSession).contentType(MediaType.APPLICATION_JSON)
