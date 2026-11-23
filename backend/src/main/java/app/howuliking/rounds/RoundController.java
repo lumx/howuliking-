@@ -7,6 +7,7 @@ import app.howuliking.CurrentAccount;
 import app.howuliking.accounts.AccountService;
 import app.howuliking.generated.api.RoundsApi;
 import app.howuliking.generated.model.HiddenInput;
+import app.howuliking.generated.model.AudiencePreview;
 import app.howuliking.generated.model.PublishRoundRequest;
 import app.howuliking.generated.model.RecipientSelection;
 import app.howuliking.generated.model.Round;
@@ -44,9 +45,14 @@ class RoundController implements RoundsApi {
 
     @Override
     public ResponseEntity<RoundPage> listRounds(String sort, Boolean includeHidden, Boolean openOnly,
-            String month, Integer year, String timeZone, String cursor, String ifNoneMatch) {
+            String month, Integer year, String timeZone, String cursor, String q, String ifNoneMatch) {
         return conditional.of(rounds.list(CurrentAccount.id(), sort, Boolean.TRUE.equals(includeHidden),
-                Boolean.TRUE.equals(openOnly), month, year, timeZone, cursor));
+                Boolean.TRUE.equals(openOnly), month, year, timeZone, cursor, q));
+    }
+
+    @Override
+    public ResponseEntity<AudiencePreview> previewAudience(RecipientSelection selection, UUID roundId) {
+        return ResponseEntity.ok(rounds.previewAudience(accounts.requireTerms(CurrentAccount.id()), selection, roundId));
     }
 
     @Override

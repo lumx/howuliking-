@@ -63,7 +63,7 @@ class MediaUploadJob {
         executor.shutdownNow();
     }
 
-    @Scheduled(fixedDelayString = "${rating.photo-poll-ms:1000}", initialDelayString = "${rating.photo-poll-ms:1000}")
+    @Scheduled(fixedDelayString = "${rating.photo-poll-ms}", initialDelayString = "${rating.photo-poll-ms}")
     void dispatch() {
         while (slots.tryAcquire()) {
             Claim claim;

@@ -13,6 +13,10 @@ import app.howuliking.generated.model.FriendRequest;
 import app.howuliking.generated.model.FriendRequestInput;
 import app.howuliking.generated.model.Group;
 import app.howuliking.generated.model.GroupInput;
+import app.howuliking.generated.model.PersonPage;
+import app.howuliking.generated.model.RequestPage;
+import app.howuliking.generated.model.GroupPage;
+import app.howuliking.generated.model.GroupChanges;
 import app.howuliking.generated.model.Person;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
@@ -37,6 +41,36 @@ public class PeopleController implements PeopleApi, GroupsApi {
     private UUID user() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         return CurrentUser.accountId(authentication, accounts);
+    }
+
+    @Override
+    public ResponseEntity<PersonPage> pageFriends(String q, String cursor, UUID groupId) {
+        var page = people.friendsPage(accounts.requireTerms(user()), q, cursor, groupId);
+        return ResponseEntity.ok(new PersonPage(page.items()).nextCursor(page.nextCursor()));
+    }
+
+    @Override
+    public ResponseEntity<RequestPage> pageRequests(String q, String cursor) {
+        var page = people.requestsPage(accounts.requireTerms(user()), q, cursor);
+        return ResponseEntity.ok(new RequestPage(page.items()).nextCursor(page.nextCursor()));
+    }
+
+    @Override
+    public ResponseEntity<PersonPage> pageBlocks(String q, String cursor) {
+        var page = people.blocksPage(accounts.requireTerms(user()), q, cursor);
+        return ResponseEntity.ok(new PersonPage(page.items()).nextCursor(page.nextCursor()));
+    }
+
+    @Override
+    public ResponseEntity<GroupPage> pageGroups(String q, String cursor) {
+        var page = people.groupsPage(accounts.requireTerms(user()), q, cursor);
+        return ResponseEntity.ok(new GroupPage(page.items()).nextCursor(page.nextCursor()));
+    }
+
+    @Override
+    public ResponseEntity<Void> editGroupMembers(UUID id, GroupChanges changes) {
+        people.editMembers(accounts.requireTerms(user()), id, changes);
+        return ResponseEntity.noContent().build();
     }
 
     @Override

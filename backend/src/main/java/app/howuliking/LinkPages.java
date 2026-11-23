@@ -140,7 +140,9 @@ class LinkPages {
         return page("Privacy", """
                 How u liking? uses your email for sign-in and stores the profile, friends, rounds, photos and ratings
                 you submit. We also process reports, terms acceptance, notification preferences and a device
-                push token if you enable notifications. Round access is limited to the host and invited accounts.
+                push token if you enable notifications. You can turn off push on one phone and choose categories
+                across all your phones in Notification settings. Eligible activity stays under the Home bell.
+                Deleting your account removes all its push registrations and queued notifications. Round access is limited to the host and invited accounts.
                 Hosts see who submitted each
                 ballot. Voters see their own scores and can see averages after three ballots count. Public template
                 links show the shared questions. Blocking removes votes between the two accounts. You can delete your

@@ -6,14 +6,13 @@ import { DoneButton } from '@/components/done-button';
 import { api, type Person } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { themedStyles, spacing, typography } from '@/theme';
-import { useData, useSession } from '@/state';
+import { useSession } from '@/state';
 
 export default function FriendLink() {
   const router = useRouter();
   const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
   const { sessionId, demoMode, user } = useSession();
-  const { refresh } = useData();
   const [sender, setSender] = useState<Person>();
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string>();
@@ -48,7 +47,6 @@ export default function FriendLink() {
     setError(undefined);
     try {
       await api.acceptFriendLink(token, sessionId);
-      await refresh();
       setAccepted(true);
     } catch (cause) {
       const failure = await describeApiError(cause, 'Could not accept the request. Try again.');

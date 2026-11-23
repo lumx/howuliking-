@@ -73,6 +73,24 @@ class ModerationActivityTest {
     }
 
     @Test
+    void moderatorCanContinueAfterOneHundredReportsWithTheSameTimestamp() throws Exception {
+        profile(MODERATOR, "queue_reviewer");
+        jdbc.sql("""
+                insert into reports (reporter_id,target_type,target_id,reason)
+                select :reporter,'ROUND',gen_random_uuid(),'Fixture' from generate_series(1,101)
+                """).param("reporter", MODERATOR).update();
+        http.perform(get("/v1/moderation/reports/page").with(as(MODERATOR))).andExpect(status().isForbidden());
+        var first = http.perform(get("/v1/moderation/reports/page").with(moderator())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(100)).andReturn();
+        var page = json.readTree(first.getResponse().getContentAsString());
+        var second = http.perform(get("/v1/moderation/reports/page").with(moderator())
+                .param("cursor",page.get("nextCursor").asString())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1)).andReturn();
+        assertThat(page.at("/items/99/id").asString()).isLessThan(
+                json.readTree(second.getResponse().getContentAsString()).at("/items/0/id").asString());
+    }
+
+    @Test
     void onlyAnAllowlistedMfaOperatorCanProcessVerifiedDeletion() throws Exception {
         UUID owner = profile(UUID.randomUUID(), "verified_deletion");
         profile(MODERATOR, "moderation_reviewer");

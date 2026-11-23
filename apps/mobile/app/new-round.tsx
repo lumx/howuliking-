@@ -1,5 +1,5 @@
 import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Image, Keyboard, Linking, Pressable, type ScrollView, Share, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, FlatList, Image, Keyboard, Linking, Pressable, ScrollView, Share, Text, View, useWindowDimensions } from 'react-native';
 import { ResponseError, type Round } from '@howuliking/api-client';
 import { Ionicons } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
@@ -11,6 +11,7 @@ import { Dialog, DialogPrompt } from '@/components/dialog';
 import { api, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { QuestionEditor } from '@/components/question-editor';
+import { PageControls, templateRow, useDirectory } from '@/use-directory';
 import { RecipientPicker, useAudience } from '@/components/recipient-picker';
 import { RoundSendFooter } from '@/components/round-send-footer';
 import { themedStyles, spacing, typography, useColors } from '@/theme';
@@ -20,6 +21,7 @@ import { recipientsForRoundSend, sendRoundDraft, type RoundDeliveryStage } from 
 import { testIds } from '@/test-ids';
 import { useRoundUpload } from '@/round-upload';
 
+const noRecipients: string[] = [];
 const starters: Question[] = ['Overall', 'Creativity', 'Would try again'].map((prompt, position) => ({
   id: `default-${position}`, prompt, position,
 }));
@@ -51,12 +53,13 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const router = useRouter();
   const styles = useStyles();
   const { templateId } = useLocalSearchParams<{ templateId?: string }>();
-  const { templates, listStatus, refresh } = useData();
-  const { sessionId } = useSession();
+  const { templates: demoTemplates } = useData();
+  const { sessionId, demoMode } = useSession();
   const background = useRoundUpload();
   const [draft, setDraft] = useState<RoundDraft>();
-  const audience = useAudience({ friendIds: draft?.friendIds ?? [], groupIds: draft?.groupIds ?? [] });
   const [choosingAudience, setChoosingAudience] = useState(false);
+  const { audience, remaining, issue: audienceIssue, retry: checkAudience } = useAudience(
+    { friendIds: draft?.friendIds ?? noRecipients, groupIds: draft?.groupIds ?? noRecipients }, undefined, choosingAudience);
   const { fontScale } = useWindowDimensions();
   const composerScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -68,6 +71,10 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const [unsavedPhoto, setUnsavedPhoto] = useState<string>();
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [dialog, setDialog] = useState<'choose' | 'save' | Template>();
+  const [templateSearch, setTemplateSearch] = useState('');
+  const templatePage = useDirectory('templates', templateSearch, dialog === 'choose');
+  const [templateError, setTemplateError] = useState('');
+  const [templateRevision, setTemplateRevision] = useState(0);
   const handledTemplate = useRef<string>(undefined);
   const [templateSave, setTemplateSave] = useState<TemplateSave>();
   const currentDraft = useRef<RoundDraft>(undefined);
@@ -128,11 +135,23 @@ function RoundDraft({ accountId }: { accountId: string }) {
   useEffect(() => {
     if (!draft || background.pending || draft.publishPending || stage || preparingPhoto || pickingPhoto.current || finished.current
       || templateId === handledTemplate.current) return;
-    const template = templates.find((item) => item.id === templateId);
-    if (!template) return;
-    handledTemplate.current = template.id;
-    chooseTemplate(template);
-  }, [background.pending, chooseTemplate, draft, preparingPhoto, stage, templateId, templates]);
+    if (!templateId) return;
+    const request = new AbortController();
+    async function resolveTemplate() {
+      try {
+        const template = demoMode ? demoTemplates.find(item => item.id === templateId)
+          : sessionId ? templateRow(await api.clients(sessionId).templates.getTemplate({ id: templateId! }, { signal: request.signal })) : undefined;
+        if (!template || request.signal.aborted) return;
+        handledTemplate.current = template.id;
+        setTemplateError('');
+        chooseTemplate(template);
+      } catch {
+        if (!request.signal.aborted) setTemplateError('Couldn’t open this template.');
+      }
+    }
+    void resolveTemplate();
+    return () => request.abort();
+  }, [background.pending, chooseTemplate, draft, preparingPhoto, stage, templateId, templateRevision, sessionId, demoMode, demoTemplates]);
 
   if (!draft || background.loading) {
     return (
@@ -224,12 +243,10 @@ function RoundDraft({ accountId }: { accountId: string }) {
     try {
       await api.createTemplate(name, questions, sessionId);
       setTemplateSave({ status: 'saved' });
-      void refresh('templates');
     } catch (cause) {
       const problem = await describeApiError(cause, 'Couldn’t save the template. Try again.');
       setTemplateSave({ status: 'error', message: problem.status === undefined
         ? 'Couldn’t confirm the template was saved. Check your templates before trying again.' : problem.message });
-      void refresh('templates');
     }
   }
 
@@ -401,11 +418,17 @@ function RoundDraft({ accountId }: { accountId: string }) {
       if (currentDraft.current) void saveEdits(currentDraft.current);
     } }} /> : null;
   const templateDialog = dialog && (
-    <Dialog title={dialog === 'choose' ? 'Use a template' : dialog === 'save' ? 'Save as template' : 'Replace questions?'}
+    <Dialog scroll={dialog !== 'choose'} title={dialog === 'choose' ? 'Use a template' : dialog === 'save' ? 'Save as template' : 'Replace questions?'}
       onClose={() => setDialog(undefined)}>
-      {dialog === 'choose' ? templates.map((template) => (
-        <Button key={template.id} label={template.title} variant="secondary" onPress={() => chooseTemplate(template)} />
-      )) : dialog === 'save'
+      {dialog === 'choose' ? <>
+        <TextField label="Search templates" value={templateSearch} onChangeText={setTemplateSearch} maxLength={120} />
+        <FlatList style={{ maxHeight: 360, flexGrow: 0 }} data={templatePage.items}
+          keyboardShouldPersistTaps="handled" keyExtractor={item => item.id} onEndReached={templatePage.more}
+          renderItem={({ item }) => <Button label={item.name} variant="secondary" onPress={() => chooseTemplate(templateRow(item))} />}
+          ListFooterComponent={<PageControls page={templatePage} />}
+          ListEmptyComponent={!templatePage.loading && !templatePage.error ? <Text style={styles.note}>No matching templates.</Text> : undefined}
+        />
+      </> : dialog === 'save'
         ? <DialogPrompt label="Template name" submitLabel="Save template" maxLength={80} onSubmit={saveTemplate} />
         : <>
           <Text style={styles.note}>Use the questions from {dialog.title} in this draft?</Text>
@@ -417,11 +440,8 @@ function RoundDraft({ accountId }: { accountId: string }) {
         </>}
     </Dialog>
   );
-  const templateStatus = listStatus.templates === 'error'
-    ? <Notice message="Couldn’t load templates."
-      action={{ label: 'Retry loading templates', onPress: () => void refresh('templates') }} />
-    : listStatus.templates === 'loading'
-      ? <Text accessibilityLiveRegion="polite" style={styles.note}>Loading templates…</Text> : null;
+  const templateStatus = templateError ? <Notice message={templateError}
+    action={{ label: 'Retry', onPress: () => setTemplateRevision(v => v + 1) }} /> : null;
 
   if (step === 'questions') {
     return <Screen>
@@ -431,9 +451,8 @@ function RoundDraft({ accountId }: { accountId: string }) {
           {saveWarning}
           <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
           {draft.textRejected ? <Notice message={rejectedTextMessage} /> : null}
-          {templateStatus ?? (templates.length
-            ? <Button label="Use a template" onPress={() => setDialog('choose')} variant="secondary" />
-            : <Text style={styles.note}>No saved templates yet.</Text>)}
+          {templateStatus}
+          <Button label="Use a template" onPress={() => setDialog('choose')} variant="secondary" />
         </>}
         footer={<>
           {canPreview
@@ -499,12 +518,14 @@ function RoundDraft({ accountId }: { accountId: string }) {
           </View>
           {(retryPhotoSave || (retryUpload && !replacePhoto)) && !draft.publishPending && !busy
             ? <Button label="Replace photo" variant="secondary" onPress={() => pickPhoto(false)} /> : null}
-          {choosingAudience && <Dialog title="Private audience" closeLabel="Done" onClose={() => setChoosingAudience(false)}>
-            {audience?.length ? <>
-              <Text accessibilityRole="header" style={styles.audienceHeading}>Selected friends</Text>
-              <Text style={styles.note}>{audience.map((friend) => `${friend.displayName} (@${friend.username})`).join(', ')}</Text>
-            </> : null}
+          {choosingAudience && <Dialog scroll={false} title="Private audience" closeLabel="Done" onClose={() => setChoosingAudience(false)}>
+            {audienceIssue && <Notice message={audienceIssue} action={{ label: 'Check audience', onPress: checkAudience }} />}
+            {audience && remaining !== undefined && <Text style={styles.note}>{audience.length} selected · {remaining} invitations available</Text>}
             <RecipientPicker friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
+              header={audience?.length ? <>
+                <Text accessibilityRole="header" style={styles.audienceHeading}>Selected friends</Text>
+                <Text style={styles.note}>{audience.map((friend) => `${friend.displayName} (@${friend.username})`).join(', ')}</Text>
+              </> : undefined}
               onOpenFriends={() => setChoosingAudience(false)}
               setFriendIds={(value) => update({ friendIds: value })}
               setGroupIds={(value) => update({ groupIds: value })} />

@@ -338,7 +338,7 @@ class AppFlowTest {
         http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "queued-round"))
                 .andExpect(status().isNotFound());
         http.perform(put("/v1/groups/{id}", group).with(as(host)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("name", "Karaoke", "memberIds", List.of(original, added)))))
+                .content(json.writeValueAsString(Map.of("name", "Karaoke", "memberIds", List.of(added)))))
                 .andExpect(status().isOk());
         transfer(job, null, thumbnail);
 
@@ -759,6 +759,175 @@ class AppFlowTest {
                 .andExpect(jsonPath("$.nextCursor").doesNotExist());
         http.perform(get("/v1/me/rounds").with(as(host)).param("sort", "AVERAGE").param("cursor", cursor))
                 .andExpect(status().isBadRequest());
+    }
+
+    private List<UUID> seedFriends(UUID owner, int count) {
+        return jdbc.sql("""
+                with created as (
+                    insert into accounts(id, auth_subject, username, display_name)
+                    select id, id::text, left(cast(:owner as text),8) || '_fixture' || n, 'Same name' from
+                        (select n, gen_random_uuid() id from generate_series(1, :count) n) seed
+                    returning id
+                )
+                insert into friendships(user_id, friend_id) select :owner, id from created returning friend_id
+                """).param("owner", owner).param("count", count).query(UUID.class).list();
+    }
+
+    @Test
+    void directorySearchFindsUnloadedRowsAndGroupEditsPreserveUnloadedMembers() throws Exception {
+        UUID owner = profile("directoryowner");
+        UUID other = profile("directoryother");
+        var friends = seedFriends(owner, 10000);
+        var first = http.perform(get("/v1/friends/page").with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(20)).andReturn();
+        var second = http.perform(get("/v1/friends/page").with(as(owner)).param("cursor", field(first, "nextCursor")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20)).andReturn();
+        var ids = new java.util.HashSet<String>();
+        for (var result : List.of(first, second))
+            json.readTree(result.getResponse().getContentAsString()).get("items").forEach(row -> ids.add(row.get("id").asString()));
+        assertThat(ids).hasSize(40);
+        var match = http.perform(get("/v1/friends/page").with(as(owner)).param("q", "FIXTURE10000"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1)).andReturn();
+        var member = UUID.fromString(json.readTree(match.getResponse().getContentAsString()).at("/items/0/id").asString());
+        http.perform(get("/v1/friends/page").with(as(other)).param("q", "fixture10000"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(get("/v1/friends/page").with(as(owner)).param("cursor", "bad"))
+                .andExpect(status().isBadRequest());
+        http.perform(get("/v1/friends/page").with(as(owner)).param("cursor", "AA." + owner))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
+        UUID group = jdbc.sql("insert into friend_groups(owner_id,name) values (:owner,'Work') returning id")
+                .param("owner", owner).query(UUID.class).single();
+        jdbc.sql("insert into friend_group_members(group_id,user_id) values(:group,:member)")
+                .param("group", group).param("member", member).update();
+        UUID addition = friends.stream().filter(id -> !id.equals(member)).findFirst().orElseThrow();
+        http.perform(patch("/v1/groups/{id}/members", group).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("name", "Work", "add", List.of(addition), "remove", List.of()))))
+                .andExpect(status().isNoContent());
+        http.perform(get("/v1/groups/page").with(as(owner)).param("q", "wor"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].memberCount").value(2));
+        http.perform(get("/v1/friends/page").with(as(owner)).param("groupId", group.toString()).param("q", "fixture10000"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].groupMember").value(true));
+        for (String path : List.of("/v1/blocks/page", "/v1/friend-requests/page"))
+            http.perform(get(path).with(as(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+
+        jdbc.sql("""
+                with created as (insert into templates(owner_id,name) values(:owner,'Fixture') returning id)
+                insert into template_questions(template_id, position, prompt) select id,0,'Favourite instrument?' from created
+                """).param("owner", owner).update();
+        http.perform(get("/v1/templates/page").with(as(owner)).param("q", "INSTRUMENT"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].name").value("Fixture"));
+        http.perform(get("/v1/templates/page").with(as(other)).param("q", "instrument"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        seedHostedRounds(owner, 101);
+        http.perform(get("/v1/me/rounds").with(as(owner)).param("q", "Fixture 101"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+        jdbc.sql("""
+                insert into round_recipients(round_id, user_id)
+                select id, :viewer from rounds where owner_id = :owner
+                """).param("viewer", other).param("owner", owner).update();
+        jdbc.sql("""
+                insert into activity_items(user_id, kind, entity_id, created_at)
+                select :viewer, 'ROUND_INVITE', id, created_at from rounds where owner_id = :owner
+                """).param("viewer", other).param("owner", owner).update();
+        var page = http.perform(get("/v1/activity/feed").with(as(other))
+                .param("view", "NOTIFICATIONS").param("q", "round invite"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(50)).andReturn();
+        http.perform(get("/v1/activity/feed").with(as(other)).param("view", "NOTIFICATIONS")
+                        .param("q", "ROUND INVITE").param("cursor", field(page, "nextCursor")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].label").value("Fixture 51"));
+        for (String view : List.of("NOTIFICATIONS", "ACTIVE_VOTING")) {
+            http.perform(get("/v1/activity/feed").with(as(other)).param("view", view).param("q", "fixture 101"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].label").value("Fixture 101"));
+        }
+        http.perform(get("/v1/activity/feed").with(as(other)).param("view", "SUBMITTED_VOTES").param("q", "Fixture 101"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(get("/v1/activity/feed").with(as(owner)).param("view", "NOTIFICATIONS").param("q", "Fixture 101"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void requestsAndBlocksPageThroughTiedTimesAndSearchOnlyVisiblePeople() throws Exception {
+        UUID viewer = profile("requestpager");
+        UUID other = profile("blockpager");
+        var peers = seedFriends(other, 21);
+        jdbc.sql("""
+                insert into friend_requests(sender_id,recipient_id,created_at)
+                select case when n % 2 = 0 then :viewer else id end, case when n % 2 = 0 then id else :viewer end, now()
+                from (select id, row_number() over(order by id) n from accounts where id in (:ids)) peers
+                """).param("viewer", viewer).param("ids", peers).update();
+        jdbc.sql("insert into blocks(blocker_id,blocked_id) select :other,id from accounts where id in (:ids)")
+                .param("other", other).param("ids", peers).update();
+        for (var directory : Map.of("/v1/friend-requests/page", viewer, "/v1/blocks/page", other).entrySet()) {
+            String path = directory.getKey();
+            UUID owner = directory.getValue();
+            var first = http.perform(get(path).with(as(owner)).param("q", "SAME NAME"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20)).andReturn();
+            var last = http.perform(get(path).with(as(owner)).param("q", "same name").param("cursor", field(first, "nextCursor")))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.nextCursor").doesNotExist()).andReturn();
+            var lastId = json.readTree(last.getResponse().getContentAsString()).at("/items/0/id").asString();
+            json.readTree(first.getResponse().getContentAsString()).get("items")
+                    .forEach(row -> assertThat(row.get("id").asString()).isNotEqualTo(lastId));
+            http.perform(get(path).with(as(owner)).param("q", "fixture21"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+            http.perform(get(path).with(as(owner.equals(viewer) ? other : viewer)).param("q", "fixture21"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        }
+        http.perform(get("/v1/friends/page").with(as(other)).param("q", "fixture21"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void competingFinalInvitesRespectCapacityAndWithdrawnRecipientsStayWithdrawn() throws Exception {
+        UUID host = profile("capacityhost");
+        var friends = seedFriends(host, 101);
+        seedHostedRounds(host, 1);
+        UUID round = jdbc.sql("select id from rounds where owner_id=:host").param("host",host).query(UUID.class).single();
+        var selected = Map.of("friendIds", friends, "groupIds", List.of());
+        var selection = json.writeValueAsString(selected);
+        UUID mediaKey = UUID.randomUUID();
+        http.perform(reserveUpload(host, mediaKey, "ROUND", jpeg(100, 100), jpeg(80, 80),
+                queuedRound("large-round", friends, List.of())))
+                .andExpect(status().is(422)).andExpect(jsonPath("$.code").value("AUDIENCE_LIMIT"));
+        http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "large-direct")
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of(
+                        "title", "Fixture", "assetId", UUID.randomUUID(), "questions", List.of("Rating"), "recipients", selected))))
+                .andExpect(status().is(422)).andExpect(jsonPath("$.code").value("AUDIENCE_LIMIT"));
+        http.perform(post("/v1/rounds/audience").with(as(host)).contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.newCount").value(101)).andExpect(jsonPath("$.recipients").isEmpty());
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key","over")
+                .contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().is(422)).andExpect(jsonPath("$.code").value("AUDIENCE_LIMIT"));
+        assertThat(jdbc.sql("select count(*) from round_invite_sends where round_id=:r")
+                .param("r",round).query(Integer.class).single()).isZero();
+        var first = json.writeValueAsString(Map.of("friendIds",friends.subList(0,99), "groupIds",List.of()));
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key","first")
+                .contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(jsonPath("$.addedCount").value(99));
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var gate = new java.util.concurrent.CountDownLatch(1);
+            var sends = new java.util.ArrayList<Future<Integer>>();
+            for (var person : friends.subList(99,101)) {
+                sends.add(executor.submit(() -> {
+                    gate.await();
+                    return http.perform(post("/v1/rounds/{id}/invites",round).with(as(host))
+                            .header("Idempotency-Key",person).contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("friendIds",List.of(person),"groupIds",List.of()))))
+                            .andReturn().getResponse().getStatus();
+                }));
+            }
+            gate.countDown();
+            assertThat(List.of(sends.get(0).get(), sends.get(1).get())).containsExactlyInAnyOrder(200,422);
+        }
+        UUID withdrawn = friends.get(0);
+        acceptTerms(withdrawn);
+        http.perform(post("/v1/rounds/{id}/decline",round).with(as(withdrawn))).andExpect(status().isNoContent());
+        http.perform(post("/v1/rounds/audience").with(as(host)).param("roundId",round.toString())
+                .contentType(MediaType.APPLICATION_JSON).content(selection)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.newCount").value(1)).andExpect(jsonPath("$.remaining").value(1));
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key","replacement")
+                .contentType(MediaType.APPLICATION_JSON).content(selection)).andExpect(jsonPath("$.addedCount").value(1));
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key","first")
+                .contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(jsonPath("$.addedCount").value(99));
     }
 
     private void seedHostedRounds(UUID host, int count) {

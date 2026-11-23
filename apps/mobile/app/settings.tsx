@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { Alert, Linking, Text } from 'react-native';
-import { PeopleApi, type Person } from '@howuliking/api-client';
+import { Alert, FlatList, Linking, Text } from 'react-native';
+import { PeopleApi } from '@howuliking/api-client';
 import { apiBaseUrl, createApiConfiguration, termsVersion } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { TermsConsent } from '@/components/terms-consent';
-import { Button, Card, ErrorState, Header, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
+import { Button, Card, Header, Notice, Screen, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
 import { crashReportingAvailable, crashReportSmokeTest, crashSmokeAvailable,
   restoreCrashReporting, setCrashReporting } from '@/crash-reporting';
 import { useDiagnosticSettings } from '@/diagnostics-settings';
+import { PageControls, useDirectory } from '@/use-directory';
 import { ActionRow } from '@/components/action-row';
 import { AuthError, CodeVerificationError, useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
@@ -27,7 +28,8 @@ export default function Settings() {
   const [page, setPage] = useState<Page>(deleteOnOpen === '1' ? 'delete'
     : diagnosticsOnOpen === '1' ? 'diagnostics' : 'settings');
   const [showTerms, setShowTerms] = useState(false);
-  const [blocked, setBlocked] = useState<Person[]>([]);
+  const [search, setSearch] = useState('');
+  const blocks = useDirectory('blocks', search, page === 'blocked');
   const [nextEmail, setNextEmail] = useState('');
   const [emailStep, setEmailStep] = useState<EmailStep>('address');
   const [code, setCode] = useState('');
@@ -81,11 +83,7 @@ export default function Settings() {
       setEmailStep('address');
     }
     if (next === 'delete') setDeletionStarted(false);
-    if (next === 'blocked' && session.sessionId) void loadBlocked();
-  }
-
-  function loadBlocked() {
-    return perform(async () => setBlocked(await people.listBlocks()));
+    if (next === 'blocked') setSearch('');
   }
 
   function changeEmail() {
@@ -127,6 +125,28 @@ export default function Settings() {
 
   const title = { settings: 'Settings and privacy', blocked: 'Blocked accounts', email: 'Change email', delete: 'Delete account', diagnostics: 'Diagnostic sharing' }[page];
   const codeInput = <VerificationCodeField value={code} onChangeText={(value) => { setCode(value); setError(undefined); }} editable={!busy} />;
+
+  if (page === 'blocked') return <Screen>
+    <Header title="Blocked accounts" right={<Button label="Back" variant="ghost" onPress={() => open('settings')} />} />
+    <TextField label="Search blocked accounts" value={search} onChangeText={setSearch} maxLength={120} />
+    <FlatList data={blocks.items} keyExtractor={person => person.id} onEndReached={blocks.more}
+      ListFooterComponent={<PageControls page={blocks} />}
+      ListEmptyComponent={!blocks.loading && !blocks.error ? <Text style={styles.detail}>No blocked accounts found.</Text> : undefined}
+      renderItem={({ item: person }) => (
+            <Card key={person.id}>
+              <Text style={styles.name}>{person.displayName}</Text>
+              <Text style={styles.detail}>@{person.username}</Text>
+              {unblockError?.id === person.id ? <Notice message={unblockError.message} /> : null}
+              <Button label="Unblock" accessibilityLabel={`Unblock ${person.displayName}`} variant="secondary" disabled={busy} onPress={() => {
+                setUnblockError(undefined);
+                void perform(async () => {
+                  await people.unblockPerson({ id: person.id });
+                  blocks.remove(person.id);
+                }, (message) => { if (message) setUnblockError({ id: person.id, message }); });
+              }} />
+            </Card>
+      )} />
+  </Screen>;
 
   return (
     <ScrollScreen keyboard>
@@ -198,26 +218,6 @@ export default function Settings() {
             </Card>
           ) : null}
           <Notice message={error ?? ''} />
-        </>
-      ) : null}
-      {page === 'blocked' ? (
-        <>
-          {blocked.length === 0 && !busy && !error ? <Text style={styles.detail}>No blocked accounts.</Text> : null}
-          {blocked.map((person) => (
-            <Card key={person.id}>
-              <Text style={styles.name}>{person.displayName}</Text>
-              <Text style={styles.detail}>@{person.username}</Text>
-              {unblockError?.id === person.id ? <Notice message={unblockError.message} /> : null}
-              <Button label="Unblock" accessibilityLabel={`Unblock ${person.displayName}`} variant="secondary" disabled={busy} onPress={() => {
-                setUnblockError(undefined);
-                void perform(async () => {
-                  await people.unblockPerson({ id: person.id });
-                  setBlocked((current) => current.filter((item) => item.id !== person.id));
-                }, (message) => { if (message) setUnblockError({ id: person.id, message }); });
-              }} />
-            </Card>
-          ))}
-          {error ? <ErrorState message={error} action={{ label: 'Refresh blocked accounts', onPress: loadBlocked }} /> : null}
         </>
       ) : null}
       {page === 'email' ? (

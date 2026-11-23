@@ -1,4 +1,4 @@
-export type FeedPage<T> = { items: T[]; next?: string; tag?: string };
+export type FeedPage<T> = { items: T[]; next?: string; tag?: string; verifiedAt?: number };
 type LoadPage<T> = (cursor?: string, tag?: string) => Promise<FeedPage<T> | undefined>;
 
 export class FeedPageError<T> extends Error {
@@ -12,22 +12,32 @@ export class FeedPageError<T> extends Error {
   }
 }
 
-export async function updateFeedPages<T>(
-  previous: FeedPage<T>[], mode: 'refresh' | 'poll' | 'more', load: LoadPage<T>,
+export async function updateFeedPages<T extends { id: string }>(
+  previous: FeedPage<T>[], mode: 'refresh' | 'poll' | 'more', load: LoadPage<T>, visible: ReadonlySet<string>,
 ): Promise<FeedPage<T>[]> {
   if (mode === 'more') {
     const next = previous.at(-1)?.next;
     if (!next) return previous;
+    const verifiedAt = performance.now();
     const page = await load(next);
-    return page ? [...previous, page] : previous;
+    return page ? [...previous, { ...page, verifiedAt }] : previous;
   }
 
   const pages: FeedPage<T>[] = [];
   let cursor: string | undefined;
   for (let index = 0; index < Math.max(previous.length, 1); index += 1) {
     const previousCursor = index === 0 ? undefined : previous[index - 1]?.next;
+    if (index > 0) {
+      if (previousCursor !== cursor) break;
+      if (!previous[index].items.some(item => visible.has(item.id))) {
+        pages.push(previous[index]);
+        cursor = previous[index].next;
+        continue;
+      }
+    }
     const cached = mode === 'poll' && previousCursor === cursor ? previous[index] : undefined;
     let page: FeedPage<T> | undefined;
+    const verifiedAt = performance.now();
     try {
       page = await load(cursor, cached?.tag) ?? cached;
       if (!page) throw new Error('The feed page could not be revalidated.');
@@ -35,7 +45,7 @@ export async function updateFeedPages<T>(
       if (pages.length) throw new FeedPageError(pages, cause);
       throw cause;
     }
-    pages.push(page);
+    pages.push({ ...page, verifiedAt });
     cursor = page.next;
     if (!cursor) break;
   }

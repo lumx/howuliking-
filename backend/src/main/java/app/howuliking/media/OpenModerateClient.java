@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.List;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.OutboundTimeouts;
 import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.Context;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,7 +27,8 @@ public class OpenModerateClient {
     private final URI endpoint;
 
     OpenModerateClient(@Value("${rating.moderation-url}") String url,
-                       @Value("${rating.moderation-api-key}") String key, Environment environment) {
+                       @Value("${rating.moderation-api-key}") String key, Environment environment,
+                       OutboundTimeouts timeouts) {
         boolean local = environment.matchesProfiles("local & !deployed");
         if (local && url.isBlank()) {
             http = null;
@@ -47,8 +49,8 @@ public class OpenModerateClient {
         endpoint = origin.resolve("/v1/moderate");
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(3)).build());
-        factory.setReadTimeout(Duration.ofSeconds(15));
+                .connectTimeout(Duration.ofMillis(timeouts.moderationConnectMs())).build());
+        factory.setReadTimeout(Duration.ofMillis(timeouts.moderationReadMs()));
         http = RestClient.builder().requestFactory(factory).defaultHeader("X-API-Key", key).build();
     }
 

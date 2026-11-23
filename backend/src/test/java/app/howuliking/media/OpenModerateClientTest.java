@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.OutboundTimeouts;
 import com.sun.net.httpserver.HttpServer;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
@@ -20,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class OpenModerateClientTest {
     private static final byte[] PHOTO = "fixture-image-bytes".getBytes(StandardCharsets.UTF_8);
+    private static final OutboundTimeouts TIMEOUTS = new OutboundTimeouts(1000, 1000, 2000, 1000, 1000);
     private record Reply(int status, String body) {}
 
     @Test
@@ -48,7 +50,7 @@ class OpenModerateClientTest {
         });
         var environment = new MockEnvironment();
         environment.setActiveProfiles("local");
-        var client = new OpenModerateClient("http://127.0.0.1:" + server.getAddress().getPort(), "fixture-key", environment);
+        var client = new OpenModerateClient("http://127.0.0.1:" + server.getAddress().getPort(), "fixture-key", environment, TIMEOUTS);
         try {
             server.start();
             String traceId = "0af7651916cd43dd8448eb211c80319c";
@@ -77,13 +79,13 @@ class OpenModerateClientTest {
     void unconfiguredModerationIsLocalOnly() {
         var environment = new MockEnvironment();
         environment.setActiveProfiles("local");
-        assertThat(new OpenModerateClient("", "", environment).isSafe(PHOTO)).isTrue();
-        assertThatThrownBy(() -> new OpenModerateClient("https://moderation.example.test", "key", environment))
+        assertThat(new OpenModerateClient("", "", environment, TIMEOUTS).isSafe(PHOTO)).isTrue();
+        assertThatThrownBy(() -> new OpenModerateClient("https://moderation.example.test", "key", environment, TIMEOUTS))
                 .isInstanceOf(IllegalArgumentException.class);
 
         environment.setActiveProfiles("prod", "deployed");
-        assertThatThrownBy(() -> new OpenModerateClient("", "", environment)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new OpenModerateClient("http://openmoderate:8000", "", environment))
+        assertThatThrownBy(() -> new OpenModerateClient("", "", environment, TIMEOUTS)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new OpenModerateClient("http://openmoderate:8000", "", environment, TIMEOUTS))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

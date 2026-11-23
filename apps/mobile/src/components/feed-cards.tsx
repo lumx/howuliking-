@@ -1,11 +1,12 @@
-import { type ComponentProps } from 'react';
+import { privateViewTiming } from '@/client-policy';
+import { useRef, type ComponentProps } from 'react';
 import { ActivityIndicator, Alert, Pressable, SectionList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import type { ActivityItem, RoundCard } from '@howuliking/api-client';
 import { DoneButton } from '@/components/done-button';
-import { Button, ErrorState, Header, Notice, Screen } from '@/components/ui';
+import { Button, ErrorState, Header, Notice, Screen, TextField } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
 import { useSession } from '@/state';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
@@ -62,36 +63,49 @@ export function FeedList({ feed, view, emptyTitle, emptyDetail }: {
   const styles = useStyles();
   const colors = useColors();
   const retry = { label: 'Try again', onPress: feed.retry };
+  const latest = useRef(feed);
+  latest.current = feed;
+  const onVisible = useRef(({ viewableItems }: { viewableItems: { item: { id?: string } }[] }) =>
+    latest.current.viewChanged(viewableItems.flatMap(({ item }) => item?.id ? [item.id] : []))).current;
   return (
-    <SectionList
-      key={feed.listKey}
-      sections={feed.sections}
-      keyExtractor={(item) => `${'kind' in item ? 'activity' : 'round'}:${item.id}`}
-      stickySectionHeadersEnabled={false}
-      contentContainerStyle={styles.list}
-      refreshing={feed.pending && feed.hasData}
-      onRefresh={feed.refresh}
-      ListHeaderComponent={feed.error && feed.hasData ? <Notice message={feed.error} tone="error" action={retry} /> : undefined}
-      ListEmptyComponent={!feed.ready ? (
-        <ActivityIndicator accessibilityLabel="Loading feed" style={styles.spinner} color={colors.action} />
-      ) : feed.error && !feed.hasData ? (
-        <ErrorState message={feed.error} action={retry} />
-      ) : (
-        <View style={styles.empty}>
-          <Text style={styles.emptyTitle}>{emptyTitle}</Text>
-          {emptyDetail ? <Text style={styles.caption}>{emptyDetail}</Text> : null}
-        </View>
-      )}
-      ListFooterComponent={feed.hasMore ? (
-        <Button label="Load more" variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
-      ) : undefined}
-      renderSectionHeader={({ section }) => section.title
-        ? <Text accessibilityRole="header" style={styles.section}>{section.title}</Text> : null}
-      renderItem={({ item }) => {
-        if (!('kind' in item)) return <RoundRow round={item} sessionId={feed.sessionId} onChangeVisibility={() => feed.changeVisibility(item)} />;
-        return view === 'rounds' ? null : <ActivityRow item={item} view={view} sessionId={feed.sessionId} />;
-      }}
-    />
+    <View style={styles.feed}>
+      <TextField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
+        value={feed.search} onChangeText={feed.setSearch} maxLength={120} />
+      <SectionList
+        onEndReached={() => { if (feed.hasMore && !feed.pending && !feed.error) feed.loadMore(); }}
+        onViewableItemsChanged={onVisible}
+        key={feed.listKey}
+        sections={feed.sections}
+        keyExtractor={(item) => `${'kind' in item ? 'activity' : 'round'}:${item.id}`}
+        stickySectionHeadersEnabled={false}
+        contentContainerStyle={styles.list}
+        refreshing={feed.pending && feed.hasData}
+        onRefresh={feed.refresh}
+        ListHeaderComponent={feed.error && feed.hasData ? <Notice message={feed.error} tone="error" action={retry} /> : undefined}
+        ListEmptyComponent={!feed.ready ? (
+          <ActivityIndicator accessibilityLabel="Loading feed" style={styles.spinner} color={colors.action} />
+        ) : feed.error && !feed.hasData ? (
+          <ErrorState message={feed.error} action={retry} />
+        ) : (
+          <View style={styles.empty}>
+            <Text style={styles.emptyTitle}>{feed.search.trim() ? 'No matching results.' : emptyTitle}</Text>
+            {emptyDetail && !feed.search.trim() ? <Text style={styles.caption}>{emptyDetail}</Text> : null}
+          </View>
+        )}
+        ListFooterComponent={feed.hasMore ? (
+          <Button label="Load more" variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
+        ) : undefined}
+        renderSectionHeader={({ section }) => section.title
+          ? <Text accessibilityRole="header" style={styles.section}>{section.title}</Text> : null}
+        renderItem={({ item }) => {
+          if (performance.now() - (feed.verified.get(item.id) ?? 0) >= privateViewTiming.maxAgeMs) {
+            return <View style={styles.pendingRow}><Text style={styles.caption}>Checking access…</Text></View>;
+          }
+          if (!('kind' in item)) return <RoundRow round={item} sessionId={feed.sessionId} onChangeVisibility={() => feed.changeVisibility(item)} />;
+          return view === 'rounds' ? null : <ActivityRow item={item} view={view} sessionId={feed.sessionId} />;
+        }}
+      />
+    </View>
   );
 }
 
@@ -216,6 +230,8 @@ function Thumbnail({ assetId, sessionId, icon }: {
 }
 
 const useStyles = themedStyles((colors) => ({
+  feed: { flex: 1 },
+  pendingRow: { minHeight: 64, justifyContent: 'center' },
   list: { flexGrow: 1, paddingBottom: spacing.md },
   section: { ...typography.caption, color: colors.muted, marginTop: spacing.md, marginBottom: spacing.xs },
   spinner: { marginTop: spacing.xl },

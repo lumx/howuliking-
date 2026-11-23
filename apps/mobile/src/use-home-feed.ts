@@ -1,13 +1,13 @@
+import { privateViewTiming, searchDebounceMs } from '@/client-policy';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import {
-  ActivityApi, FetchError, ResponseError, RoundsApi, type ActivityItem, type ListActivityFeedViewEnum, type ListRoundsRequest,
+  ActivityApi, ResponseError, RoundsApi, type ActivityItem, type ListActivityFeedViewEnum, type ListRoundsRequest,
   type RoundCard,
 } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
-import { describeApiError } from '@/api-errors';
-import { ApiSessionError } from '@/api-transport';
+import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { defaultRoundFilters, type HomeView, type RoundFilters } from '@/components/feed-filters';
 import { FeedPageError, feedItems, updateFeedPages, type FeedPage } from '@/feed-pages';
 import { useSession } from '@/state';
@@ -35,6 +35,11 @@ const activityViews: Record<ActivityView, ListActivityFeedViewEnum> = {
 };
 
 export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) {
+  const [search, setSearch] = useState('');
+  const q = search.trim();
+  const visible = useRef(new Set<string>());
+  const recheckVisible = useRef(false);
+  const [, redrawVisibleRows] = useState(0);
   const { sessionId, demoMode } = useSession();
   const { roundId } = useRoundUpload();
   const [pendingKey, setPendingKey] = useState<string>();
@@ -54,7 +59,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
     year: sort === 'DATE' && month === undefined ? year : undefined,
     timeZone,
   }), [sort, includeHidden, year, month]);
-  const key = JSON.stringify([sessionId, view, showingRounds ? filters : undefined]);
+  const key = JSON.stringify([sessionId, view, q, showingRounds ? filters : undefined]);
   const clients = useMemo(() => {
     const configuration = createApiConfiguration({ sessionId });
     return { rounds: new RoundsApi(configuration), activity: new ActivityApi(configuration) };
@@ -66,8 +71,8 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
     setWindows(updated);
   }, [view]);
 
-  const load = useCallback(async (mode: FeedPageMode, focusSignal?: AbortSignal) => {
-    if (!sessionId || demoMode || !focusSignal || focusSignal.aborted || (mode !== 'refresh' && loading.current)) return;
+  const load = useCallback(async function load(mode: FeedPageMode, focusSignal?: AbortSignal): Promise<void> {
+    if (AppState.currentState !== 'active' || !sessionId || demoMode || !focusSignal || focusSignal.aborted || (mode !== 'refresh' && loading.current)) return;
     loading.current?.abort();
     const request = new AbortController();
     const { signal } = request;
@@ -82,16 +87,18 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
     const label = showingRounds ? 'rounds' : view === 'active' ? 'voting invites' : view === 'submitted' ? 'submitted votes' : 'notifications';
     try {
       const pages = await updateFeedPages<FeedItem>(previous ?? [], mode, (cursor, ifNoneMatch) => showingRounds
-        ? fetchPage(() => clients.rounds.listRoundsRaw({ ...filters, cursor, ifNoneMatch }, { signal }))
-        : fetchPage(() => clients.activity.listActivityFeedRaw({ view: activityViews[view], cursor, ifNoneMatch }, { signal })));
+        ? fetchPage(() => clients.rounds.listRoundsRaw({ ...filters, q, cursor, ifNoneMatch }, { signal }))
+        : fetchPage(() => clients.activity.listActivityFeedRaw({ view: activityViews[view], q, cursor, ifNoneMatch }, { signal })), visible.current);
       if (isCurrent()) saveWindow({ key, pages });
     } catch (cause) {
       const partial = cause instanceof FeedPageError ? cause : undefined;
       const failure = partial ? partial.failure : cause;
       const more = mode === 'more' || Boolean(partial);
+      if (!isCurrent()) return;
+      const denied = accessDenialStatus(failure) !== undefined;
+      if (denied) saveWindow({ key }, true);
       const error = await describeApiError(failure, `Couldn’t load ${more ? 'more ' : ''}${label}.`);
       if (!isCurrent()) return;
-      const denied = isAccessDenied(failure, error.status);
       const stale = !denied && !more && previous !== undefined;
       saveWindow({
         key,
@@ -106,9 +113,13 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
       if (loading.current === request) {
         loading.current = undefined;
         setPendingKey(undefined);
+        if (recheckVisible.current) {
+          recheckVisible.current = false;
+          void load('poll', focusSignal);
+        }
       }
     }
-  }, [clients, demoMode, filters, key, saveWindow, sessionId, showingRounds, view]);
+  }, [clients, demoMode, filters, q, key, saveWindow, sessionId, showingRounds, view]);
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
@@ -119,17 +130,22 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
       if (controller.signal.aborted || AppState.currentState !== 'active' || demoMode) return;
       timer = setTimeout(() => {
         void load('poll', controller.signal).finally(schedule);
-      }, 30_000);
+      }, privateViewTiming.feedPollMs);
     };
-    void load('refresh', controller.signal).finally(schedule);
+    timer = setTimeout(() => void load('refresh', controller.signal).finally(schedule), q ? searchDebounceMs : 0);
     const listener = AppState.addEventListener('change', (state) => {
       clearTimeout(timer);
-      if (state === 'active') void load('poll', controller.signal).finally(schedule);
+      if (state === 'active') void load('refresh', controller.signal).finally(schedule);
+      else {
+        recheckVisible.current = false;
+        loading.current?.abort();
+      }
     });
     return () => {
       controller.abort();
       focus.current = undefined;
       loading.current = undefined;
+      recheckVisible.current = false;
       clearTimeout(timer);
       listener.remove();
     };
@@ -148,7 +164,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
     } catch (cause) {
       const error = await describeApiError(cause, 'Try again in a moment.');
       if (signal.aborted) return;
-      if (isAccessDenied(cause, error.status)) {
+      if (accessDenialStatus(cause)) {
         loading.current?.abort();
         loading.current = undefined;
         setPendingKey(undefined);
@@ -160,6 +176,22 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
   };
 
   const current = windows[view]?.key === key && !demoMode ? windows[view] : undefined;
+  useFocusEffect(useCallback(() => {
+    if (!current?.pages) return;
+    const deadlines = [...new Set(current.pages.map(page => (page.verifiedAt ?? 0) + privateViewTiming.maxAgeMs))].sort((a, b) => a - b);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function schedule() {
+      const now = performance.now();
+      const next = deadlines.find(deadline => deadline > now);
+      if (next !== undefined) timer = setTimeout(() => {
+        redrawVisibleRows(value => value + 1);
+        schedule();
+      }, Math.ceil(next - now));
+    }
+    schedule();
+    return () => clearTimeout(timer);
+  }, [current?.pages]));
+
   const sections = useMemo<FeedSection[]>(() => {
     const items = feedItems(current?.pages ?? []);
     if (!items.length) return [];
@@ -175,7 +207,24 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
     return [...groups].map(([title, data]) => ({ title, data }));
   }, [current, month, showingRounds, sort]);
 
+  const verified = useMemo(() => {
+    const times = new Map<string, number>();
+    for (const page of current?.pages ?? []) {
+      for (const item of page.items) times.set(item.id, page.verifiedAt ?? 0);
+    }
+    return times;
+  }, [current?.pages]);
+  const viewChanged = (ids: string[]) => {
+    const previous = visible.current;
+    visible.current = new Set(ids);
+    if (ids.some(id => !previous.has(id) && performance.now() - (verified.get(id) ?? 0) >= privateViewTiming.maxAgeMs)) {
+      redrawVisibleRows(value => value + 1);
+      if (loading.current) recheckVisible.current = true;
+      else void load('poll', focus.current?.signal);
+    }
+  };
   return {
+    search, setSearch, viewChanged, verified,
     sections,
     listKey: key,
     error: current?.error?.message,
@@ -189,11 +238,6 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
     loadMore: () => { void load('more', focus.current?.signal); },
     changeVisibility,
   };
-}
-
-function isAccessDenied(cause: unknown, status?: number) {
-  const failure = cause instanceof FetchError ? cause.cause : cause;
-  return failure instanceof ApiSessionError || status === 401 || status === 403 || status === 404;
 }
 
 async function fetchPage<T>(

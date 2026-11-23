@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, SectionList, Share, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { TemplatesApi, type Template as ApiTemplate } from '@howuliking/api-client';
-import { Button, Card, ErrorState, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
+import { PageControls, templateRow as mapTemplate, useDirectory } from '@/use-directory';
+import { TemplatesApi } from '@howuliking/api-client';
+import { Button, Card, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
 import { describeApiError } from '@/api-errors';
 import { DoneButton } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
@@ -18,17 +19,6 @@ function templateClient(sessionId?: string) {
   return new TemplatesApi(createApiConfiguration({ sessionId }));
 }
 
-function mapTemplate(value: ApiTemplate): TemplateRow {
-  return {
-    id: value.id,
-    title: value.name,
-    builtIn: value.builtIn,
-    shareId: value.shareId,
-    isPublic: Boolean(value.shareId),
-    questions: value.questions.map((prompt, position) => ({ id: `${value.id}-${position}`, prompt, position })),
-  };
-}
-
 function shareUrl(shareId: string) {
   return `${apiBaseUrl.replace(/\/$/, '')}/t/${shareId}`;
 }
@@ -37,50 +27,19 @@ export default function Templates() {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
-  const { templates: demoTemplates, refresh } = useData();
+  const { templates: demoTemplates } = useData();
   const { sessionId, user, loading: sessionLoading, demoMode } = useSession();
-  const [items, setItems] = useState<TemplateRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const page = useDirectory('templates', search);
+  const [localItems, setItems] = useState<TemplateRow[]>(() => demoTemplates.map(t => ({ ...t, builtIn: t.id.startsWith('t-') })));
+  const items = useMemo(() => demoMode ? localItems.filter(t => [t.title, ...t.questions.map(q => q.prompt)].join(' ').toLowerCase().includes(search.toLowerCase()))
+    : page.items.map(mapTemplate), [demoMode, localItems, search, page.items]);
+  const loading = page.loading;
+  const loadError = page.error;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const [loadError, setLoadError] = useState('');
-  const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState<string>();
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      if (sessionLoading) return;
-      if (demoMode) {
-        if (active) {
-          setItems(demoTemplates.map((item) => ({ ...item, builtIn: item.id.startsWith('t-') })));
-          setLoading(false);
-        }
-        return;
-      }
-      if (!sessionId || !user) {
-        if (active) setLoading(false);
-        return;
-      }
-      setLoading(true);
-      setLoadError('');
-      try {
-        const next = (await templateClient(sessionId).listTemplates()).map(mapTemplate);
-        if (active) setItems(next);
-      } catch (cause) {
-        const failure = await describeApiError(cause, 'Couldn’t load templates.');
-        if (active) {
-          if (failure.status && [401, 403, 404].includes(failure.status)) setItems([]);
-          setLoadError(failure.message);
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    void load();
-    return () => { active = false; };
-  }, [demoMode, demoTemplates, revision, sessionId, sessionLoading, user]);
 
   const [managedId, setManagedId] = useState<string>();
   const managed = items.find(({ id }) => id === managedId);
@@ -128,14 +87,12 @@ export default function Templates() {
         return;
       }
       const client = templateClient(sessionId);
-      const response = draft.id
-        ? await client.saveTemplate({ id: draft.id, templateInput: { name: title, questions } })
-        : await client.createTemplate({ templateInput: { name: title, questions } });
-      const saved = mapTemplate(response);
-      setItems((current) => draft.id ? current.map((item) => item.id === draft.id ? saved : item) : [...current, saved]);
+      const templateInput = { name: title, questions };
+      if (draft.id) await client.saveTemplate({ id: draft.id, templateInput });
+      else await client.createTemplate({ templateInput });
       setDraft(null);
       setNotice('Template saved.');
-      await refresh();
+      await page.refresh();
     } catch (cause) {
       setError((await describeApiError(cause, 'Couldn’t save the template. Try again.')).message);
     } finally {
@@ -148,8 +105,6 @@ export default function Templates() {
   }
 
   async function useTemplate(item: TemplateRow) {
-    // New round reads from DataProvider, so refresh it before handing off the id.
-    if (!demoMode) await refresh();
     router.push({ pathname: '/new-round', params: { templateId: item.id } });
   }
 
@@ -167,7 +122,8 @@ export default function Templates() {
       const client = templateClient(sessionId);
       if (action === 'delete') {
         if (!demoMode) await client.deleteTemplate({ id: item.id });
-        setItems((current) => current.filter((value) => value.id !== item.id));
+        if (!demoMode) page.remove(item.id);
+        else setItems((current) => current.filter((value) => value.id !== item.id));
         setManagedId(undefined);
         setNotice('Template deleted.');
       } else {
@@ -175,10 +131,10 @@ export default function Templates() {
         const updated = demoMode
           ? { ...item, isPublic: publish, shareId: publish ? item.shareId ?? item.id : null }
           : mapTemplate(await (publish ? client.publishTemplate({ id: item.id }) : client.unpublishTemplate({ id: item.id })));
-        setItems((current) => current.map((value) => value.id === item.id ? updated : value));
+        if (demoMode) setItems((current) => current.map((value) => value.id === item.id ? updated : value));
         setNotice(publish ? 'Template published. You can share its link now.' : 'Template unpublished.');
       }
-      if (!demoMode) void refresh('templates');
+      if (!demoMode && action !== 'delete') void page.refresh();
     } catch (cause) {
       setError((await describeApiError(cause, `Couldn’t ${action} the template. Try again.`)).message);
     } finally {
@@ -229,6 +185,7 @@ export default function Templates() {
   return (
     <Screen>
       <SectionList
+        onEndReached={page.more} ListFooterComponent={<PageControls page={page} />}
         sections={sections}
         keyExtractor={(item) => item.id}
         stickySectionHeadersEnabled={false}
@@ -236,9 +193,8 @@ export default function Templates() {
         ListHeaderComponent={
           <>
             <Header title="Templates" right={<DoneButton />} />
+            <TextField label="Search templates" value={search} onChangeText={setSearch} maxLength={120} />
             {!managed ? <Notice message={notice ?? ''} tone="success" /> : null}
-            {loadError && items.length ? <Notice message="Templates may be out of date."
-              action={{ label: 'Retry', onPress: () => setRevision((value) => value + 1) }} /> : null}
             <Button label="New template" icon="add-outline" onPress={startNew} />
           </>
         }
@@ -251,8 +207,8 @@ export default function Templates() {
           }} />
         )}
         ListEmptyComponent={loading ? <ActivityIndicator accessibilityLabel="Loading templates" color={colors.action} style={styles.loader} />
-          : loadError ? <ErrorState message={loadError} action={{ label: 'Try again', onPress: () => setRevision((value) => value + 1) }} />
-          : <Text style={styles.empty}>No templates yet.</Text>}
+          : loadError ? undefined
+          : <Text style={styles.empty}>{search.trim() ? 'No matching templates.' : 'No templates yet.'}</Text>}
       />
       {managed ? (
         <Dialog title={managed.title} closeLabel="Close options" onClose={() => { if (!saving) setManagedId(undefined); }}>

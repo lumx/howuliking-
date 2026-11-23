@@ -6,7 +6,7 @@ import { DoneButton, exitScreen } from '@/components/done-button';
 import { Button, Card, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
 import { apiBaseUrl, createApiConfiguration } from '@/api';
 import { describeApiError } from '@/api-errors';
-import { useData, useSession } from '@/state';
+import { useSession } from '@/state';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
 
 type PublicTemplate = { shareId: string; name: string; questions: string[] };
@@ -26,7 +26,6 @@ export default function PublicTemplateLink() {
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
   const shareId = Array.isArray(rawId) ? rawId[0] : rawId;
   const { sessionId, user, loading: sessionLoading, demoMode } = useSession();
-  const { refresh } = useData();
   const [template, setTemplate] = useState<PublicTemplate>();
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
@@ -90,7 +89,6 @@ export default function PublicTemplateLink() {
       const copied = await client(sessionId).copyPublicTemplate({ shareId });
       if (!isCurrent()) return;
       // New round reads the account's templates from DataProvider.
-      await refresh();
       if (!isCurrent()) return;
       router.replace({ pathname: '/new-round', params: { templateId: copied.id } });
     } catch (cause) {

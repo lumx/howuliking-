@@ -77,7 +77,7 @@ async function authRequest(path: string, init: RequestInit = {}) {
   const diagnostic = beginDiagnostic('AUTH');
   if (diagnostic) headers.set('X-Mobile-Attempt-ID', diagnostic.attemptId);
   const timeout = init.signal ? undefined : new AbortController();
-  const timer = timeout ? setTimeout(() => timeout.abort(), 8_000) : undefined;
+  const timer = timeout ? setTimeout(() => timeout.abort(), requestDeadlines.authMs) : undefined;
   try {
     const response = await authFetch(authUrl(path).href, {
       ...init, headers, signal: init.signal ?? timeout?.signal, redirect: 'error', credentials: 'omit',
@@ -829,34 +829,23 @@ export function useSession() {
   return context;
 }
 
-type DataList = 'friends' | 'groups' | 'templates';
-export type ListStatus = 'loading' | 'ready' | 'error';
-
 type DataContextValue = {
   people: Person[];
   groups: Group[];
   templates: Template[];
   addGroup: (name: string, memberIds?: string[]) => Promise<string>;
-  saveGroup: (id: string, name: string, memberIds: string[]) => Promise<void>;
+  editGroup: (id: string, name: string, add: string[], remove: string[]) => Promise<void>;
   deleteGroup: (id: string) => Promise<void>;
-  listStatus: Record<DataList, ListStatus>;
-  refresh: (list?: DataList) => Promise<void>;
 };
 const DataContext = createContext<DataContextValue | null>(null);
 
 export function DataProvider({ children }: PropsWithChildren) {
-  const { sessionId, user, loading: sessionLoading } = useSession();
-  const [people, setPeople] = useState<Person[]>(demoMode ? demoPeople : []);
+  const { sessionId } = useSession();
+  const [people] = useState<Person[]>(demoMode ? demoPeople : []);
   const [storedGroups, setGroups] = useState<Omit<Group, 'members'>[]>(demoMode ? demoGroups : []);
-  const [templates, setTemplates] = useState<Template[]>(demoMode ? demoTemplates : []);
-  const account = useRef(user?.id);
-  const initialStatus = demoMode ? 'ready' : 'loading';
-  const [listStatus, setListStatus] = useState<DataContextValue['listStatus']>({
-    friends: initialStatus, groups: initialStatus, templates: initialStatus,
-  });
-  const refreshSequence = useRef({ friends: 0, groups: 0, templates: 0 });
-  const groupRevision = useRef(0);
+  const [templates] = useState<Template[]>(demoMode ? demoTemplates : []);
   const groupAttempts = useRef(new Map<string, string>());
+  useEffect(() => { groupAttempts.current.clear(); }, [sessionId]);
   const groups = useMemo(() => {
     const friends = new Map(people.map((person) => [person.id, person]));
     return storedGroups.map((item) => ({
@@ -864,56 +853,6 @@ export function DataProvider({ children }: PropsWithChildren) {
       members: item.memberIds.map((id) => friends.get(id)).filter((person): person is Person => Boolean(person)),
     }));
   }, [people, storedGroups]);
-
-  const refresh = useCallback(async (list?: DataList) => {
-    if (demoMode) return;
-    if (!sessionId || !user?.username) return;
-    const accountId = user.id;
-    async function load<T>(name: DataList, read: () => Promise<T>, apply: (value: T) => void) {
-      if (list && list !== name) return;
-      const request = ++refreshSequence.current[name];
-      const current = () => request === refreshSequence.current[name] && account.current === accountId;
-      setListStatus((status) => ({ ...status, [name]: 'loading' }));
-      try {
-        const value = await read();
-        if (!current()) return;
-        apply(value);
-        setListStatus((status) => ({ ...status, [name]: 'ready' }));
-      } catch (cause) {
-        if (!current()) return;
-        if (cause instanceof ResponseError && [401, 403, 404].includes(cause.response.status)) {
-          if (name === 'friends') setPeople([]);
-          else if (name === 'groups') setGroups([]);
-          else setTemplates([]);
-        }
-        setListStatus((status) => ({ ...status, [name]: 'error' }));
-      }
-    }
-    await Promise.all([
-      load('friends', () => api.friends(sessionId), setPeople),
-      load('groups', async () => {
-        let revision: number;
-        let snapshot: Awaited<ReturnType<typeof api.groups>>;
-        do {
-          revision = groupRevision.current;
-          snapshot = await api.groups(sessionId);
-        } while (revision !== groupRevision.current && account.current === accountId);
-        return snapshot;
-      }, setGroups),
-      load('templates', () => api.templates(sessionId), setTemplates),
-    ]);
-  }, [sessionId, user?.id, user?.username]);
-
-  useEffect(() => {
-    if (!demoMode && account.current !== user?.id) {
-      account.current = user?.id;
-      groupAttempts.current.clear();
-      setPeople([]);
-      setGroups([]);
-      setTemplates([]);
-    }
-    if (!sessionLoading) void refresh();
-  }, [user?.id, sessionLoading, refresh]);
 
   const addGroup = async (name: string, memberIds: string[] = []) => {
     if (demoMode) {
@@ -927,20 +866,21 @@ export function DataProvider({ children }: PropsWithChildren) {
     groupAttempts.current.set(attempt, idempotencyKey);
     const created = await api.createGroup(name, memberIds, sessionId, idempotencyKey);
     groupAttempts.current.delete(attempt);
-    groupRevision.current += 1;
-    setGroups((current) => [...current.filter(({ id }) => id !== created.id), created]);
     return created.id;
   };
 
-  const saveGroup = async (id: string, name: string, memberIds: string[]) => {
+  const editGroup = async (id: string, name: string, add: string[], remove: string[]) => {
     if (demoMode) {
-      setGroups((current) => current.map((group) => group.id === id ? { ...group, name, memberIds } : group));
+      setGroups(current => current.map(group => {
+        if (group.id !== id) return group;
+        const members = new Set([...group.memberIds, ...add]);
+        remove.forEach(member => members.delete(member));
+        return { ...group, name, memberIds: [...members] };
+      }));
       return;
     }
     if (!sessionId) throw new Error('Your session expired. Please sign in again.');
-    const saved = await api.saveGroup(id, name, memberIds, sessionId);
-    groupRevision.current += 1;
-    setGroups((current) => current.map((group) => group.id === id ? saved : group));
+    await api.clients(sessionId).groups.editGroupMembers({ id, groupChanges: { name, add, remove } });
   };
 
   const deleteGroup = async (id: string) => {
@@ -948,10 +888,9 @@ export function DataProvider({ children }: PropsWithChildren) {
       if (!sessionId) throw new Error('Your session expired. Please sign in again.');
       await api.deleteGroup(id, sessionId);
     }
-    groupRevision.current += 1;
     setGroups((current) => current.filter((group) => group.id !== id));
   };
 
-  return <DataContext.Provider value={{ people, groups, templates, listStatus, addGroup, saveGroup, deleteGroup, refresh }}>{children}</DataContext.Provider>;
+  return <DataContext.Provider value={{ people, groups, templates, addGroup, editGroup, deleteGroup }}>{children}</DataContext.Provider>;
 }
 export function useData() { const context = useContext(DataContext); if (!context) throw new Error('DataProvider is missing'); return context; }

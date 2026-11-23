@@ -33,7 +33,15 @@ services:
     image: localhost/howuliking-postgres:17-r1
     build: ./config/images/postgres
     pull_policy: never
-    command: [postgres, -c, max_locks_per_transaction=512]
+    command:
+      - postgres
+      - -c
+      - max_locks_per_transaction=512
+      # Planner estimate for the 512 MiB container, including shared buffers.
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - wal_compression=lz4
     environment:
       POSTGRES_DB: ${RATING_DB_NAME:-howuliking}
       POSTGRES_USER: ${RATING_DB_USER:-howuliking}
@@ -42,9 +50,11 @@ services:
       - "127.0.0.1:${RATING_DB_PORT:-5437}:5432"
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
-      interval: 2s
+      start_period: 30s
+      start_interval: 2s
+      interval: 10s
       timeout: 3s
-      retries: 20
+      retries: 3
     volumes:
       - postgres:/var/lib/postgresql/data
   pgdog:

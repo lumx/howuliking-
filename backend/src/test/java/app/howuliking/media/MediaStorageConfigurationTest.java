@@ -1,10 +1,15 @@
 package app.howuliking.media;
 
 import java.net.URI;
+import java.time.Duration;
 
 import app.howuliking.BetaTelemetry;
+import app.howuliking.OutboundTimeouts;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -13,8 +18,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 class MediaStorageConfigurationTest {
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(OutboundTimeouts.class)
+    static class TimeoutsConfiguration {}
+
     private final ApplicationContextRunner context = new ApplicationContextRunner()
-            .withUserConfiguration(MediaStorageConfiguration.class)
+            .withUserConfiguration(MediaStorageConfiguration.class, TimeoutsConfiguration.class)
+            .withInitializer(new ConfigDataApplicationContextInitializer())
             .withBean(BetaTelemetry.class, () -> mock(BetaTelemetry.class))
             .withPropertyValues(
                     "rating.storage-region=fsn1",
@@ -32,6 +42,16 @@ class MediaStorageConfigurationTest {
                 });
         active("local").withPropertyValues("rating.storage-endpoint=https://storage.example.test")
                 .run(result -> assertThat(result).hasFailed());
+    }
+
+    @Test
+    void storageClientUsesDeploymentTimeoutAndRejectsUnboundedTimeouts() {
+        var local = active("local").withPropertyValues("rating.storage-endpoint=http://127.0.0.1:9090");
+        local.withPropertyValues("RATING_STORAGE_CALL_MS=1250").run(result -> {
+            var sdk = result.getBean(S3Client.class).serviceClientConfiguration();
+            assertThat(sdk.overrideConfiguration().apiCallTimeout()).contains(Duration.ofMillis(1250));
+        });
+        local.withPropertyValues("RATING_MODERATION_READ_MS=0").run(result -> assertThat(result).hasFailed());
     }
 
     @Test

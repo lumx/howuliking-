@@ -8,6 +8,7 @@ import app.howuliking.accounts.CurrentUser;
 import app.howuliking.generated.api.TemplatesApi;
 import app.howuliking.generated.model.PublicTemplate;
 import app.howuliking.generated.model.Template;
+import app.howuliking.generated.model.TemplatePage;
 import app.howuliking.generated.model.TemplateInput;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -28,6 +29,13 @@ public class TemplateController implements TemplatesApi {
     private UUID user() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         return CurrentUser.accountId(authentication, accounts);
+    }
+
+    @Override
+    public ResponseEntity<TemplatePage> pageTemplates(String q, String cursor) {
+        var page = templates.page(accounts.requireTerms(user()), q, cursor);
+        return ResponseEntity.ok(new TemplatePage(page.items().stream().map(TemplateController::template).toList())
+                .nextCursor(page.nextCursor()));
     }
 
     @Override

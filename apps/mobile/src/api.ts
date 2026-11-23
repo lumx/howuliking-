@@ -28,7 +28,7 @@ const fetchApi = createApiTransport(baseUrl, async (url, init) => {
   const response = await (expoFetch as unknown as FetchAPI)(url, init);
   if (!init?.signal?.aborted) noteCrashCorrelation(response);
   return response;
-}, () => auth, 20_000, (path) =>
+}, () => auth, requestDeadlines.apiMs, (path) =>
   beginDiagnostic('API', path !== '/v1/diagnostics/mobile' && path !== '/v1/me/diagnostics-consent'));
 
 export function setApiAuthAdapter(adapter: ApiAuth | undefined) {
@@ -36,7 +36,7 @@ export function setApiAuthAdapter(adapter: ApiAuth | undefined) {
 }
 
 export function diagnosticsApi(sessionId: string) {
-  return new DiagnosticsApi(createApiConfiguration({ sessionId, deadlineMs: 8_000 }));
+  return new DiagnosticsApi(createApiConfiguration({ sessionId, deadlineMs: requestDeadlines.diagnosticsMs }));
 }
 
 export function isApiSessionCurrent(sessionId: string) {
@@ -106,6 +106,7 @@ function person(value: Omit<Person, 'initials'>): Person {
 export const newIdempotencyKey = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export const api = {
+  clients,
   me: async (sessionId: string) => person(await clients(sessionId).accounts.getMe()),
   acceptTerms: (sessionId: string) => clients(sessionId).accounts.acceptTerms({
     termsAcceptance: { version: termsVersion },
@@ -135,9 +136,7 @@ export const api = {
       },
     }),
 
-  friends: async (sessionId: string) => (await clients(sessionId).people.listFriends()).map(person),
   lookupPerson: async (username: string, sessionId: string) => person(await clients(sessionId).people.lookupPerson({ username: username.replace(/^@/, '') })),
-  friendRequests: (sessionId: string, signal?: AbortSignal) => clients(sessionId).people.listFriendRequests({ signal }),
   removeFriend: (id: string, sessionId: string) => clients(sessionId).people.removeFriend({ id }),
   blockPerson: (id: string, sessionId: string) => clients(sessionId).people.blockPerson({ id }),
   sendFriendRequest: (recipientId: string, sessionId: string) => clients(sessionId).people.sendFriendRequest({ friendRequestInput: { recipientId } }),
@@ -146,11 +145,8 @@ export const api = {
   getFriendLink: (tokenValue: string, sessionId: string) => clients(sessionId).people.getFriendLink({ token: tokenValue }),
   acceptFriendLink: (tokenValue: string, sessionId: string) => clients(sessionId).people.acceptFriendLink({ token: tokenValue }),
 
-  groups: (sessionId: string) => clients(sessionId).groups.listGroups(),
   createGroup: (name: string, memberIds: string[], sessionId: string, idempotencyKey: string) =>
     clients(sessionId).groups.createGroup({ groupInput: { name, memberIds }, idempotencyKey }),
-  saveGroup: (id: string, name: string, memberIds: string[], sessionId: string) =>
-    clients(sessionId).groups.saveGroup({ id, groupInput: { name, memberIds } }),
   deleteGroup: (id: string, sessionId: string) => clients(sessionId).groups.deleteGroup({ id }),
   publishedRound: (idempotencyKey: string, sessionId: string) =>
     clients(sessionId).rounds.getPublishedRound({ idempotencyKey }),
@@ -159,7 +155,6 @@ export const api = {
   mediaUpload: (id: string, sessionId: string) => clients(sessionId).media.getMediaUpload({ id }),
   cancelMediaUpload: (id: string, sessionId: string) => clients(sessionId).media.cancelMediaUpload({ id }),
 
-  templates: async (sessionId: string) => (await clients(sessionId).templates.listTemplates()).map((item) => ({ id: item.id, title: item.name, shareId: item.shareId, isPublic: Boolean(item.shareId), questions: item.questions.map((prompt, position) => ({ id: `${item.id}-${position}`, prompt, position })) })),
   createTemplate: async (title: string, questions: Question[], sessionId: string) => {
     const item = await clients(sessionId).templates.createTemplate({ templateInput: { name: title, questions: questions.map((value) => value.prompt) } });
     return { id: item.id, title: item.name, shareId: item.shareId, isPublic: Boolean(item.shareId), questions: item.questions.map((prompt, position) => ({ id: `${item.id}-${position}`, prompt, position })) };

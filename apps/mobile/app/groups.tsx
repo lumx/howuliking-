@@ -1,27 +1,28 @@
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Text } from 'react-native';
-import { useFocusEffect } from 'expo-router';
-import type { Group } from '@/api';
+import { PageControls, useDirectory } from '@/use-directory';
+import type { GroupSummary } from '@howuliking/api-client';
 import { describeApiError } from '@/api-errors';
 import { ActionRow, ChoiceRow } from '@/components/action-row';
 import { DoneButton } from '@/components/done-button';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { Button, ErrorState, Header, KeyboardLayout, Notice, Screen, TextField } from '@/components/ui';
+import { Button, Header, KeyboardLayout, Notice, Screen, TextField } from '@/components/ui';
 import { useData, useSession } from '@/state';
 import { themedStyles, spacing, typography, useColors } from '@/theme';
 
 export default function Groups() {
   const styles = useStyles();
   const colors = useColors();
-  const { groups, addGroup, listStatus, refresh } = useData();
+  const { addGroup } = useData();
+  const [search, setSearch] = useState('');
+  const page = useDirectory('groups', search);
+  const groups = page.items;
   const [name, setName] = useState('');
-  const [editing, setEditing] = useState<string>();
+  const [editing, setEditing] = useState<GroupSummary>();
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const creatingNow = useRef(false);
-  const group = groups.find(({ id }) => id === editing);
-  const retry = { label: 'Retry', onPress: () => { void refresh('groups'); } };
-  useFocusEffect(useCallback(() => { void refresh('groups'); }, [refresh]));
+  const group = editing;
 
   async function create() {
     const normalized = name.trim();
@@ -32,7 +33,7 @@ export default function Groups() {
     try {
       const id = await addGroup(normalized);
       setName('');
-      setEditing(id);
+      setEditing({ id, name: normalized, memberCount: 0 });
     } catch (cause) {
       const problem = await describeApiError(cause, 'Could not create the group. Try again.');
       setCreateError(problem.message);
@@ -42,21 +43,21 @@ export default function Groups() {
     }
   }
 
-  if (group) return <GroupEditor key={group.id} group={group} onClose={() => setEditing(undefined)} />;
+  if (group) return <GroupEditor key={group.id} group={group} onClose={() => { setEditing(undefined); void page.refresh(); }} />;
 
   return (
     <Screen>
       <KeyboardLayout>
         <FlatList
-          data={groups}
+          data={groups} onEndReached={page.more}
+          ListFooterComponent={<PageControls page={page} />}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <>
               <Header title="Groups" right={<DoneButton />} />
-              {listStatus.groups === 'error' && groups.length > 0
-                ? <Notice message="Your groups may be out of date." action={retry} /> : null}
+              <TextField label="Search groups" value={search} onChangeText={setSearch} maxLength={120} />
               <TextField label="New group" value={name} onChangeText={(value) => { setName(value); setCreateError(''); }}
                 onSubmitEditing={create} placeholder="Friday crew" maxLength={80} editable={!creating} returnKeyType="done" />
               <Notice message={createError} />
@@ -64,34 +65,37 @@ export default function Groups() {
             </>
           }
           renderItem={({ item }) => (
-            <ActionRow label={item.name} detail={`${item.members.length} ${item.members.length === 1 ? 'friend' : 'friends'}`}
-              onPress={() => setEditing(item.id)} />
+            <ActionRow label={item.name} detail={`${item.memberCount} ${item.memberCount === 1 ? 'friend' : 'friends'}`}
+              onPress={() => setEditing(item)} />
           )}
-          ListEmptyComponent={listStatus.groups === 'loading'
+          ListEmptyComponent={page.loading
             ? <ActivityIndicator accessibilityLabel="Loading groups" color={colors.action} style={styles.empty} />
-            : listStatus.groups === 'error' ? <ErrorState message="Couldn’t load your groups." action={retry} />
-            : <Text style={styles.empty}>Create your first group.</Text>}
+            : page.error ? undefined
+            : <Text style={styles.empty}>{search.trim() ? 'No matching groups.' : 'Create your first group.'}</Text>}
         />
       </KeyboardLayout>
     </Screen>
   );
 }
 
-function GroupEditor({ group, onClose }: { group: Group; onClose: () => void }) {
+function GroupEditor({ group, onClose }: { group: GroupSummary; onClose: () => void }) {
   const { sessionId } = useSession();
   const styles = useStyles();
   const colors = useColors();
-  const { people, saveGroup, deleteGroup, listStatus, refresh } = useData();
+  const { editGroup, deleteGroup } = useData();
+  const [search, setSearch] = useState('');
+  const page = useDirectory('friends', search, true, group.id);
+  const people = page.items;
   const [name, setName] = useState(group.name);
-  const [members, setMembers] = useState(() => new Set(group.memberIds));
+  const [changes, setChanges] = useState(new Map<string, boolean>());
   const [pending, setPending] = useState<'save' | 'delete'>();
   const [error, setError] = useState('');
 
-  function toggle(id: string) {
-    setMembers((current) => {
-      const next = new Set(current);
+  function toggle(id: string, member: boolean) {
+    setChanges(previous => {
+      const next = new Map(previous);
       if (next.has(id)) next.delete(id);
-      else next.add(id);
+      else next.set(id, !member);
       return next;
     });
   }
@@ -101,7 +105,10 @@ function GroupEditor({ group, onClose }: { group: Group; onClose: () => void }) 
     setPending('save');
     setError('');
     try {
-      await saveGroup(group.id, name.trim(), [...members]);
+      const add: string[] = [];
+      const remove: string[] = [];
+      changes.forEach((member, id) => (member ? add : remove).push(id));
+      await editGroup(group.id, name.trim(), add, remove);
       onClose();
     } catch (cause) {
       setError((await describeApiError(cause, 'Could not save the group. Try again.')).message);
@@ -133,7 +140,7 @@ function GroupEditor({ group, onClose }: { group: Group; onClose: () => void }) 
     <Screen>
       <KeyboardLayout>
         <FlatList
-          data={people}
+          data={people} onEndReached={page.more}
           keyExtractor={(person) => person.id}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
@@ -142,22 +149,21 @@ function GroupEditor({ group, onClose }: { group: Group; onClose: () => void }) 
               <Header title="Edit group" right={<Button label="Cancel" variant="ghost" disabled={Boolean(pending)} onPress={onClose} />} />
               <TextField label="Group name" value={name} onChangeText={setName} maxLength={80} editable={!pending} />
               <Text accessibilityRole="header" style={styles.members}>Members</Text>
-              {listStatus.friends === 'error' && people.length > 0 ? <Notice message="Your friends may be out of date."
-                action={{ label: 'Retry', onPress: () => { void refresh('friends'); } }} /> : null}
+              <TextField label="Search friends" value={search} onChangeText={setSearch} maxLength={120} />
             </>
           }
           renderItem={({ item }) => (
-            <ChoiceRow label={item.displayName} detail={`@${item.username}`} checked={members.has(item.id)}
+            <ChoiceRow label={item.displayName} detail={`@${item.username}`} checked={changes.get(item.id) ?? Boolean(item.groupMember)}
               leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
-              disabled={Boolean(pending)} onPress={() => toggle(item.id)} />
+              disabled={Boolean(pending)} onPress={() => toggle(item.id, Boolean(item.groupMember))} />
           )}
-          ListEmptyComponent={listStatus.friends === 'loading'
+          ListEmptyComponent={page.loading
             ? <ActivityIndicator accessibilityLabel="Loading friends" color={colors.action} style={styles.empty} />
-            : listStatus.friends === 'error' ? <ErrorState message="Couldn’t load your friends."
-                action={{ label: 'Retry', onPress: () => { void refresh('friends'); } }} />
-            : <Text style={styles.empty}>Add friends before choosing group members.</Text>}
+            : page.error ? undefined
+            : <Text style={styles.empty}>{search.trim() ? 'No matching friends.' : 'Add friends before choosing group members.'}</Text>}
           ListFooterComponent={
             <>
+              <PageControls page={page} />
               <Notice message={error} />
               <Button label={pending === 'save' ? 'Saving…' : 'Save group'} onPress={save} disabled={Boolean(pending) || !name.trim()} />
               <Button label={pending === 'delete' ? 'Deleting…' : 'Delete group'} variant="danger" onPress={confirmDelete} disabled={Boolean(pending)} />

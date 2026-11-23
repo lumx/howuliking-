@@ -1,3 +1,5 @@
+import { requestDeadlines } from './client-policy.ts';
+
 export type ApiAuth = {
   isCurrent: (sessionId: string) => boolean;
   getAccessToken: (sessionId: string) => Promise<string | undefined>;
@@ -59,7 +61,7 @@ async function withDeadline<T>(
 }
 
 export function createApiTransport(
-  baseUrl: string, fetchRequest: FetchRequest, getAuth: () => ApiAuth | undefined, timeoutMs = 20_000,
+  baseUrl: string, fetchRequest: FetchRequest, getAuth: () => ApiAuth | undefined, timeoutMs = requestDeadlines.apiMs,
   observe?: (path: string) => RequestDiagnostic | undefined,
 ) {
   const origin = new URL(baseUrl).origin;

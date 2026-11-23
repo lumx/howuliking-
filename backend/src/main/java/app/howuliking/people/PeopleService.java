@@ -15,6 +15,11 @@ import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import app.howuliking.ApiFailure;
+import app.howuliking.DirectoryPage;
+import app.howuliking.generated.model.FriendRequest;
+import app.howuliking.generated.model.GroupChanges;
+import app.howuliking.generated.model.GroupSummary;
+import app.howuliking.generated.model.Person;
 import app.howuliking.RelationshipLocks;
 import app.howuliking.WriteReplay;
 import app.howuliking.activity.ActivityWriter;
@@ -100,6 +105,75 @@ public class PeopleService {
                 new PersonView(rs.getObject("recipient_id", UUID.class), rs.getString("recipient_username"),
                     rs.getString("recipient_name"), null),
                 rs.getString("status"), rs.getObject("created_at", OffsetDateTime.class)), user, user);
+    }
+
+    public DirectoryPage<Person> friendsPage(UUID owner, String q, String cursor, UUID groupId) {
+        String query = """
+                select a.id, a.username, a.display_name, media.id as avatar_id, lower(coalesce(a.display_name, a.username)) page_key,
+                    exists (select 1 from friend_group_members m where m.group_id = :group and m.user_id = a.id) member
+                from friendships f join accounts a on a.id = f.friend_id
+                left join media_assets media on media.id = a.avatar_id and media.owner_id = a.id and media.kind = 'AVATAR' and media.ready
+                where f.user_id = :owner and a.deleted_at is null and a.suspended_at is null
+                    and (cast(:group as uuid) is null or exists (select 1 from friend_groups g where g.id = :group and g.owner_id = :owner))
+                    and not exists (select 1 from blocks b where (b.blocker_id, b.blocked_id) in ((:owner, a.id), (a.id, :owner)))
+                    and strpos(lower(concat_ws(' ', a.display_name, a.username)), lower(:q)) > 0
+                """;
+        var params = new HashMap<String, Object>(Map.of("owner", owner, "q", DirectoryPage.search(q)));
+        params.put("group", groupId);
+        return DirectoryPage.read(jdbc, query, params, cursor, false, (row, index) ->
+                new Person(row.getObject("id", UUID.class), row.getString("display_name"), row.getString("username"))
+                    .avatarId(row.getObject("avatar_id", UUID.class)).groupMember(row.getBoolean("member")));
+    }
+
+    public DirectoryPage<FriendRequest> requestsPage(UUID owner, String q, String cursor) {
+        String query = """
+                select r.id, r.created_at page_key, s.id sender, s.display_name sender_name, s.username sender_username,
+                    t.id recipient, t.display_name recipient_name, t.username recipient_username
+                from friend_requests r join accounts s on s.id = r.sender_id join accounts t on t.id = r.recipient_id
+                where :owner in (s.id,t.id) and r.status = 'PENDING'
+                    and s.deleted_at is null and s.suspended_at is null and t.deleted_at is null and t.suspended_at is null
+                    and not exists (select 1 from blocks b where (b.blocker_id, b.blocked_id) in ((s.id,t.id),(t.id,s.id)))
+                    and strpos(lower(case when s.id = :owner then concat_ws(' ',t.display_name,t.username)
+                        else concat_ws(' ',s.display_name,s.username) end), lower(:q)) > 0
+                """;
+        return DirectoryPage.read(jdbc, query, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, true,
+                (rs, n) -> new FriendRequest(rs.getObject("id", UUID.class),
+                        new Person(rs.getObject("sender", UUID.class), rs.getString("sender_name"), rs.getString("sender_username")),
+                        new Person(rs.getObject("recipient", UUID.class), rs.getString("recipient_name"), rs.getString("recipient_username")),
+                        FriendRequest.StateEnum.PENDING, rs.getObject("page_key", OffsetDateTime.class)));
+    }
+
+    public DirectoryPage<Person> blocksPage(UUID owner, String q, String cursor) {
+        return DirectoryPage.read(jdbc, """
+                select a.id, a.display_name, a.username, b.created_at page_key
+                from blocks b join accounts a on a.id=b.blocked_id
+                where b.blocker_id=:owner and a.deleted_at is null and a.suspended_at is null
+                    and strpos(lower(concat_ws(' ', a.display_name, a.username)), lower(:q)) > 0
+                """, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, true,
+                (rs, n) -> new Person(rs.getObject("id", UUID.class), rs.getString("display_name"), rs.getString("username")));
+    }
+
+    public DirectoryPage<GroupSummary> groupsPage(UUID owner, String q, String cursor) {
+        return DirectoryPage.read(jdbc, """
+                select g.id, g.name, lower(g.name) page_key, (select count(*) from friend_group_members m
+                    join accounts a on a.id=m.user_id and a.deleted_at is null and a.suspended_at is null
+                    where m.group_id=g.id) member_count
+                from friend_groups g where g.owner_id=:owner and strpos(lower(g.name), lower(:q)) > 0
+                """, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, false,
+                (rs, n) -> new GroupSummary(rs.getObject("id", UUID.class), rs.getString("name"), rs.getInt("member_count")));
+    }
+
+    @Transactional
+    public void editMembers(UUID owner, UUID group, GroupChanges changes) {
+        validateGroupName(changes.getName());
+        GroupRequest.validateMembers(changes.getAdd());
+        GroupRequest.validateMembers(changes.getRemove());
+        var adding = lockGroupMembers(owner, changes.getAdd());
+        lockGroup(owner, group);
+        jdbc.update("update friend_groups set name=?, updated_at=now() where id=?", changes.getName().strip(), group);
+        jdbc.update("delete from friend_group_members where group_id=? and user_id=any(?)", group,
+                new SqlArrayValue("uuid", changes.getRemove().toArray()));
+        insertMembers(owner, group, adding);
     }
 
     /** Returns a request by id for the request participants, including completed requests. */
@@ -517,6 +591,10 @@ public class PeopleService {
 
     private void replaceMembers(UUID owner, UUID group, List<UUID> members) {
         jdbc.update("delete from friend_group_members where group_id = ?", group);
+        insertMembers(owner, group, members);
+    }
+
+    private void insertMembers(UUID owner, UUID group, List<UUID> members) {
         // Member reads use created_at to preserve the caller's order.
         jdbc.update("""
                 insert into friend_group_members (group_id, user_id, created_at)
@@ -528,6 +606,7 @@ public class PeopleService {
                     select 1 from blocks b where (b.blocker_id = ? and b.blocked_id = candidate.id)
                         or (b.blocker_id = candidate.id and b.blocked_id = ?)
                 )
+                on conflict do nothing
                 """, group, new SqlArrayValue("uuid", members.toArray()), owner, owner, owner);
     }
 

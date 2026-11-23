@@ -1,0 +1,113 @@
+import { searchDebounceMs } from '@/client-policy';
+import { useCallback, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import type { FriendRequest, GroupSummary, Person as ApiPerson, Template as ApiTemplate } from '@howuliking/api-client';
+import { api, type Template } from '@/api';
+import { useData, useSession } from '@/state';
+import { accessDenialStatus, describeApiError } from '@/api-errors';
+import { Button, Notice } from '@/components/ui';
+
+type Page<T> = { items: T[]; nextCursor?: string | null };
+type Window<T> = Page<T> & { key: string; loading?: boolean; error?: string };
+type Rows = { friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
+
+export function useDirectory<K extends keyof Rows>(kind: K, search: string, enabled = true, groupId?: string) {
+  const { sessionId, demoMode } = useSession();
+  const demo = useData();
+  const q = kind === 'templates' || kind === 'groups' ? search.trim() : search.trim().replace(/^@(?=.)/, '');
+  const key = JSON.stringify([sessionId, kind, q, groupId, enabled]);
+  type Row = Rows[K];
+  const [window, setWindow] = useState<Window<Row>>();
+  const active = useRef<AbortController | undefined>(undefined);
+  const pending = useRef<AbortController | undefined>(undefined);
+  const latest = useRef<Window<Row> | undefined>(undefined);
+  const demoRef = useRef(demo);
+  demoRef.current = demo;
+
+  const read = useCallback(async (cursor?: string) => {
+    if (!enabled || !active.current || (!sessionId && !demoMode)) return;
+    if (cursor && pending.current) return;
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    const cached = latest.current?.key === key ? latest.current : undefined;
+    const save = (next: Window<Row>) => { latest.current = next; setWindow(next); };
+    save({ ...cached, items: cached?.items ?? [], key, loading: true, error: undefined });
+    try {
+      const params = { q, cursor, groupId };
+      const options = { signal: request.signal };
+      let page: Page<Rows[keyof Rows]>;
+      if (demoMode) {
+        const { people, groups, templates } = demoRef.current;
+        const items = kind === 'friends' ? people.map(p => ({ ...p, avatarId: p.avatarId ?? undefined, groupMember: groups.find(g => g.id === groupId)?.memberIds.includes(p.id) }))
+          : kind === 'groups' ? groups.map(g => ({ ...g, memberCount: g.members.length }))
+          : kind === 'templates' ? templates.map(t => ({ ...t, shareId: t.shareId ?? undefined, name: t.title, questions: t.questions.map(v => v.prompt), builtIn: t.id.startsWith('t-') }))
+          : [];
+        page = { items: items.filter(item => JSON.stringify(item).toLowerCase().includes(q.toLowerCase())) };
+      } else {
+        const clients = api.clients(sessionId!);
+        switch (kind) {
+          case 'friends': page = await clients.people.pageFriends(params, options); break;
+          case 'requests': page = await clients.people.pageRequests(params, options); break;
+          case 'groups': page = await clients.groups.pageGroups(params, options); break;
+          case 'blocks': page = await clients.people.pageBlocks(params, options); break;
+          case 'templates': page = await clients.templates.pageTemplates(params, options); break;
+          default: throw new Error('Unknown directory');
+        }
+      }
+      if (request.signal.aborted) return;
+      const rows = new Map((cursor ? cached?.items ?? [] : []).map(row => [row.id, row]));
+      for (const row of page.items) rows.set(row.id, row as Row);
+      save({ key, items: [...rows.values()], nextCursor: page.nextCursor });
+    } catch (failure) {
+      if (request.signal.aborted) return;
+      const denied = accessDenialStatus(failure);
+      if (denied) save({ key, items: [], loading: true });
+      const error = await describeApiError(failure, 'Couldn’t load this list.');
+      if (request.signal.aborted) return;
+      save({ key, items: denied ? [] : cached?.items ?? [], nextCursor: denied ? undefined : cursor, error: error.message });
+    } finally {
+      if (pending.current === request) pending.current = undefined;
+    }
+  }, [enabled, sessionId, demoMode, kind, key, q, groupId]);
+
+  useFocusEffect(useCallback(() => {
+    active.current = new AbortController();
+    const timer = setTimeout(() => void read(), q ? searchDebounceMs : 0);
+    return () => {
+      clearTimeout(timer);
+      active.current = undefined;
+      pending.current?.abort();
+      pending.current = undefined;
+    };
+  }, [read, q]));
+
+  const current = window?.key === key && enabled ? window : undefined;
+  const more = () => {
+    if (current?.nextCursor && !current.error && !current.loading) void read(current.nextCursor);
+  };
+  const remove = (id: string) => {
+    if (latest.current?.key !== key) return;
+    pending.current?.abort();
+    pending.current = undefined;
+    const next = { ...latest.current, loading: false, items: latest.current.items.filter(row => row.id !== id) };
+    latest.current = next;
+    setWindow(next);
+  };
+  return { items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
+    error: current?.error, hasMore: Boolean(current?.nextCursor), more, retry: () => void read(current?.nextCursor ?? undefined),
+    refresh: () => read(), remove };
+}
+
+type Paging = { loading: boolean; error?: string; hasMore: boolean; more: () => void; retry: () => void };
+
+export function PageControls({ page, label = 'Load more' }: { page: Paging; label?: string }) {
+  if (page.error) return <Notice message={page.error} action={{ label: 'Retry', onPress: page.retry }} />;
+  if (page.hasMore) return <Button label={label} disabled={page.loading} variant="secondary" onPress={page.more} />;
+  return null;
+}
+
+export function templateRow(value: ApiTemplate): Template & { builtIn: boolean } {
+  return { id: value.id, title: value.name, builtIn: value.builtIn, isPublic: Boolean(value.shareId), shareId: value.shareId,
+    questions: value.questions.map((prompt, position) => ({ id: `${value.id}-${position}`, prompt, position })) };
+}

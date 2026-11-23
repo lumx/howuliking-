@@ -1,5 +1,5 @@
 version: v26.2.0
-dsn: sqlite:///var/lib/kratos/auth.sqlite?_fk=true
+dsn: sqlite:///var/lib/kratos/auth.sqlite?_fk=true&_journal_mode=WAL&_synchronous=FULL
 
 serve:
   public:

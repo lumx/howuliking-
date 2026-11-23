@@ -100,6 +100,13 @@ management:
 rating:
   scrape-token: ${RATING_SCRAPE_TOKEN:}
   photo-workers: ${RATING_PHOTO_WORKERS:4}
+  photo-poll-ms: ${RATING_PHOTO_POLL_MS:1000}
+  outbound:
+    storage-call-ms: ${RATING_STORAGE_CALL_MS:8000}
+    moderation-connect-ms: ${RATING_MODERATION_CONNECT_MS:3000}
+    moderation-read-ms: ${RATING_MODERATION_READ_MS:15000}
+    auth-admin-connect-ms: ${RATING_AUTH_ADMIN_CONNECT_MS:5000}
+    auth-admin-read-ms: ${RATING_AUTH_ADMIN_READ_MS:10000}
   moderation-url: ${RATING_MODERATION_URL:}
   moderation-api-key: ${RATING_MODERATION_API_KEY:}
   push-enabled: ${RATING_PUSH_ENABLED:false}

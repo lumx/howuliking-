@@ -2,6 +2,7 @@ import { FetchError, ResponseError } from '@howuliking/api-client';
 import { ApiSessionError, ApiTimeoutError } from './api-transport';
 
 const messages: Record<string, string> = {
+  AUDIENCE_LIMIT: 'There are too many recipients for this round. Check the audience and choose fewer friends.',
   BALLOT_ALREADY_SUBMITTED: 'Your ratings were already saved. Check the recorded ratings below.',
   BALLOT_UNAVAILABLE: 'You can no longer rate this round.',
   IDEMPOTENCY_MISMATCH: 'This request was already used with different details.',
@@ -32,13 +33,23 @@ function waitTime(seconds: number) {
   return seconds < 60 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
 }
 
+export function accessDenialStatus(cause: unknown) {
+  const failure = cause instanceof FetchError ? cause.cause : cause;
+  if (failure instanceof ApiSessionError) return 401;
+  if (failure instanceof ResponseError) {
+    const status = failure.response.status;
+    if (status === 401 || status === 403 || status === 404) return status;
+  }
+  return undefined;
+}
+
 export async function describeApiError(cause: unknown, fallback: string) {
   const failure = cause instanceof FetchError ? cause.cause : cause;
   if (!(failure instanceof ResponseError)) {
     const message = failure instanceof ApiTimeoutError ? 'The request took too long. Check your connection and try again.'
       : failure instanceof ApiSessionError ? 'Your session changed. Try again or sign in again.'
       : cause instanceof FetchError || failure instanceof TypeError ? 'Check your connection and try again.' : fallback;
-    return { message, code: undefined, status: undefined };
+    return { message, code: undefined, status: accessDenialStatus(failure) };
   }
 
   const { response } = failure;

@@ -16,6 +16,10 @@ record FriendLinkView(String token, String url, OffsetDateTime expiresAt) {}
 record GroupView(UUID id, String name, List<UUID> memberIds) {}
 record GroupRequest(String name, List<UUID> memberIds) {
     GroupRequest {
+        validateMembers(memberIds);
+    }
+
+    static void validateMembers(List<UUID> memberIds) {
         if (memberIds == null || memberIds.stream().anyMatch(Objects::isNull)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST,
                     "INVALID_GROUP_MEMBERS", "Choose valid group members.");

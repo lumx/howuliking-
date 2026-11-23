@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.util.*;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.DirectoryPage;
 import app.howuliking.media.ContentScreeningService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -17,7 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class TemplateService {
     private static final String SELECT_TEMPLATE = """
-            select t.id, t.name, t.description, t.visibility, t.public_token, t.created_at, t.updated_at, t.owner_id,
+            select t.updated_at page_key, t.id, t.name, t.description, t.visibility, t.public_token, t.created_at, t.updated_at, t.owner_id,
                 array(select q.prompt from template_questions q where q.template_id = t.id order by q.position) as questions
             from templates t
             left join accounts owner on owner.id = t.owner_id and owner.deleted_at is null and owner.suspended_at is null
@@ -35,6 +36,15 @@ public class TemplateService {
         return jdbc.query(SELECT_TEMPLATE + """
             and (t.owner_id=? or t.owner_id is null) order by t.owner_id nulls first, t.updated_at desc
             """, this::template, owner);
+    }
+
+    public DirectoryPage<TemplateView> page(UUID owner, String q, String cursor) {
+        String query = SELECT_TEMPLATE + """
+                and (t.owner_id=:owner or t.owner_id is null) and
+                    (strpos(lower(t.name),lower(:q)) > 0 or exists (select 1 from template_questions q
+                     where q.template_id=t.id and strpos(lower(q.prompt),lower(:q)) > 0))
+                """;
+        return DirectoryPage.read(jdbc, query, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, true, this::template);
     }
 
     @Transactional

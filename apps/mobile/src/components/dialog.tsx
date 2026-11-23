@@ -4,15 +4,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, TextField } from '@/components/ui';
 import { spacing, themedStyles, typography } from '@/theme';
 
-export function Dialog({ title, onClose, onDismiss, visible = true, closeLabel = 'Cancel', children }: PropsWithChildren<{
+export function Dialog({ title, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, children }: PropsWithChildren<{
   title: string;
   onClose: () => void;
   onDismiss?: () => void;
   visible?: boolean;
+  scroll?: boolean;
   closeLabel?: string;
 }>) {
   const styles = useStyles();
   const heading = useRef<ComponentRef<typeof Text>>(null);
+  const Content = scroll ? ScrollView : View;
   return (
     <Modal transparent visible={visible} onRequestClose={onClose} onDismiss={onDismiss} onShow={() => {
       if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
@@ -20,10 +22,10 @@ export function Dialog({ title, onClose, onDismiss, visible = true, closeLabel =
       <SafeAreaView style={styles.overlay}>
         <KeyboardAvoidingView style={styles.layout} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.panel} accessibilityViewIsModal>
-            <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroll} bounces={false}>
+            <Content style={styles.scroll} {...(scroll ? { keyboardShouldPersistTaps: 'handled' as const, bounces: false } : {})}>
               <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>{title}</Text>
               {children}
-            </ScrollView>
+            </Content>
             <Button label={closeLabel} variant="ghost" onPress={onClose} />
           </View>
         </KeyboardAvoidingView>
@@ -57,5 +59,5 @@ const useStyles = themedStyles((colors) => ({
   layout: { flex: 1, justifyContent: 'center', padding: spacing.md },
   panel: { backgroundColor: colors.canvas, borderRadius: 12, padding: spacing.md, maxHeight: '95%' },
   title: { ...typography.heading, color: colors.ink, marginBottom: spacing.md },
-  scroll: { flexGrow: 0 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
 }));

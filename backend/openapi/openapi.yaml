@@ -143,6 +143,122 @@ paths:
                 "$ref": "#/components/schemas/Person"
         default:
           "$ref": "#/components/responses/Problem"
+  "/v1/friends/page":
+    get:
+      tags: [People]
+      operationId: pageFriends
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+        - {name: groupId, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonPage'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/friend-requests/page":
+    get:
+      tags: [People]
+      operationId: pageRequests
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequestPage'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/blocks/page":
+    get:
+      tags: [People]
+      operationId: pageBlocks
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonPage'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/groups/page":
+    get:
+      tags: [Groups]
+      operationId: pageGroups
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GroupPage'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/groups/{id}/members":
+    patch:
+      tags: [Groups]
+      operationId: editGroupMembers
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GroupChanges'}
+      responses:
+        '204': {description: Saved}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/templates/page":
+    get:
+      tags: [Templates]
+      operationId: pageTemplates
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TemplatePage'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/rounds/audience":
+    post:
+      tags: [Rounds]
+      operationId: previewAudience
+      parameters:
+        - {name: roundId, in: query, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RecipientSelection'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AudiencePreview'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/moderation/reports/page":
+    get:
+      tags: [Moderation]
+      operationId: pageReports
+      parameters:
+        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReportPage'}
+        default: {$ref: '#/components/responses/Problem'}
   "/v1/friends":
     get:
       tags:
@@ -667,6 +783,11 @@ paths:
             schema:
               "$ref": "#/components/schemas/PublishRoundRequest"
       responses:
+        "422":
+          description: Expanded audience exceeds the 100 active recipient limit (AUDIENCE_LIMIT).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         "200":
           description: "Success"
           content:
@@ -794,6 +915,7 @@ paths:
           schema:
             type: "string"
             maxLength: 160
+        - {name: q, in: query, schema: {type: string, maxLength: 120}}
         -
           name: "If-None-Match"
           in: "header"
@@ -842,6 +964,11 @@ paths:
             schema:
               "$ref": "#/components/schemas/RecipientSelection"
       responses:
+        "422":
+          description: Expanded audience exceeds the 100 active recipient limit (AUDIENCE_LIMIT).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         "200":
           description: "New invitations sent for this request. A replay returns the original count, or zero for older sends recorded without a count."
           content:
@@ -1003,6 +1130,11 @@ paths:
             schema:
               "$ref": "#/components/schemas/MediaUploadInput"
       responses:
+        "422":
+          description: Expanded audience exceeds the 100 active recipient limit (AUDIENCE_LIMIT).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         "202":
           description: "Upload reserved, or the current status of this exact request."
           content:
@@ -1126,6 +1258,7 @@ paths:
           schema:
             type: "string"
             maxLength: 128
+        - {name: q, in: query, schema: {type: string, maxLength: 120}}
         -
           name: "If-None-Match"
           in: "header"
@@ -1369,6 +1502,7 @@ components:
     Person:
       type: "object"
       properties:
+        groupMember: {type: boolean}
         id:
           type: "string"
           format: "uuid"
@@ -1600,6 +1734,66 @@ components:
         - "shareId"
         - "name"
         - "questions"
+    PersonPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Person'}}
+        nextCursor: {type: string}
+    RequestPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/FriendRequest'}}
+        nextCursor: {type: string}
+    GroupPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/GroupSummary'}}
+        nextCursor: {type: string}
+    TemplatePage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Template'}}
+        nextCursor: {type: string}
+    ReportPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/QueueReport'}}
+        nextCursor: {type: string}
+    GroupSummary:
+      type: object
+      required: [id, name, memberCount]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        memberCount: {type: integer, minimum: 0}
+    GroupChanges:
+      type: object
+      required: [name, add, remove]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+        add: {type: array, items: {type: string, format: uuid}}
+        remove: {type: array, items: {type: string, format: uuid}}
+    AudiencePreview:
+      type: object
+      required: [newCount, remaining, recipients]
+      properties:
+        recipients: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/Person'}}
+        newCount: {type: integer, minimum: 0}
+        remaining: {type: integer, minimum: 0}
+    QueueReport:
+      type: object
+      required: [id, targetType, targetId, reason, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        targetType: {type: string}
+        targetId: {type: string, format: uuid}
+        reason: {type: string}
+        createdAt: {type: string, format: date-time}
     RecipientSelection:
       type: "object"
       properties:

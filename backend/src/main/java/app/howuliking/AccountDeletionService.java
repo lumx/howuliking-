@@ -35,7 +35,8 @@ public class AccountDeletionService {
     private final TransactionTemplate transactions;
 
     AccountDeletionService(JdbcClient jdbc, MediaService media, RoundSummaries summaries, Clock clock, TransactionTemplate transactions,
-            @Value("${rating.auth-admin-url}") String url, @Value("${rating.auth-admin-token}") String token) {
+            @Value("${rating.auth-admin-url}") String url, @Value("${rating.auth-admin-token}") String token,
+            OutboundTimeouts timeouts) {
         this.jdbc = jdbc;
         this.media = media;
         this.summaries = summaries;
@@ -46,8 +47,8 @@ public class AccountDeletionService {
             return;
         }
         var factory = new JdkClientHttpRequestFactory(java.net.http.HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5)).build());
-        factory.setReadTimeout(Duration.ofSeconds(10));
+                .connectTimeout(Duration.ofMillis(timeouts.authAdminConnectMs())).build());
+        factory.setReadTimeout(Duration.ofMillis(timeouts.authAdminReadMs()));
         var client = RestClient.builder().baseUrl(url).requestFactory(factory);
         if (!token.isBlank()) client.defaultHeaders(headers -> headers.setBearerAuth(token));
         authAdmin = client.build();

@@ -10,6 +10,8 @@ import java.util.stream.Collectors;
 import app.howuliking.accounts.AccountService;
 import app.howuliking.generated.api.ModerationApi;
 import app.howuliking.generated.model.ReportInput;
+import app.howuliking.generated.model.QueueReport;
+import app.howuliking.generated.model.ReportPage;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.beans.factory.annotation.Value;
@@ -104,6 +106,29 @@ class ModerationController implements ModerationApi {
                 from reports where resolved_at is null order by created_at, id limit 100
                 """).query((row, index) -> new Report(row.getObject(1, UUID.class), row.getString(2),
                         row.getObject(3, UUID.class), row.getString(4), row.getObject(5, OffsetDateTime.class))).list();
+    }
+
+    @Override
+    @Transactional
+    public ResponseEntity<ReportPage> pageReports(String cursor) {
+        lockActiveModerator(requireModerator());
+        PageAnchor anchor;
+        try {
+            anchor = cursor == null ? null : PageAnchor.parse(cursor);
+        } catch (IllegalArgumentException | java.time.DateTimeException invalid) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the report queue.");
+        }
+        var rows = jdbc.sql("""
+                select id, target_type, target_id, reason, created_at from reports where resolved_at is null
+                and (cast(:time as timestamptz) is null or (created_at,id) > (:time,:id))
+                order by created_at,id limit :limit
+                """).param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
+                .param("limit", PageSizes.REPORTS + 1)
+                .query((row, i) -> new QueueReport(row.getObject(1, UUID.class), row.getString(2),
+                        row.getObject(3, UUID.class), row.getString(4), row.getObject(5, OffsetDateTime.class))).list();
+        if (rows.size() <= PageSizes.REPORTS) return ResponseEntity.ok(new ReportPage(rows));
+        var last = rows.get(PageSizes.REPORTS - 1);
+        return ResponseEntity.ok(new ReportPage(rows.subList(0, PageSizes.REPORTS)).nextCursor(new PageAnchor(last.getCreatedAt(), last.getId()).encode()));
     }
 
     @PatchMapping("/v1/moderation/reports/{id}")

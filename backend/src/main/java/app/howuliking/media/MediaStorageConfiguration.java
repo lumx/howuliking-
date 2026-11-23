@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 import app.howuliking.BetaTelemetry;
+import app.howuliking.OutboundTimeouts;
 import app.howuliking.generated.model.MediaUploadFile;
 import app.howuliking.generated.model.MediaUploadTransfer;
 import app.howuliking.generated.model.MediaUploadTransfer.VariantEnum;
@@ -45,7 +46,7 @@ class MediaStorageConfiguration {
     }
 
     @Bean
-    S3Client storageClient(Settings settings, Environment environment) {
+    S3Client storageClient(Settings settings, Environment environment, OutboundTimeouts timeouts) {
         boolean local = environment.acceptsProfiles(Profiles.of("local & !deployed"));
         URI endpoint = settings.storageEndpoint();
         String host = endpoint.getHost();
@@ -64,7 +65,7 @@ class MediaStorageConfiguration {
                 .forcePathStyle(local)
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(settings.storageAccessKey(), settings.storageSecretKey())))
-                .overrideConfiguration(options -> options.apiCallTimeout(Duration.ofSeconds(8)))
+                .overrideConfiguration(options -> options.apiCallTimeout(Duration.ofMillis(timeouts.storageCallMs())))
                 .build();
     }
 

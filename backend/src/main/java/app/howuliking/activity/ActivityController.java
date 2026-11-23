@@ -13,7 +13,9 @@ import app.howuliking.SessionRevocations;
 import app.howuliking.generated.model.DeviceStatus;
 import app.howuliking.generated.model.NotificationPreferenceChange;
 import app.howuliking.ConditionalResponse;
+import app.howuliking.DirectoryPage;
 import app.howuliking.PageAnchor;
+import app.howuliking.PageSizes;
 import app.howuliking.generated.api.ActivityApi;
 import app.howuliking.generated.model.ActivityItem;
 import app.howuliking.generated.model.ActivityItem.KindEnum;
@@ -30,7 +32,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class ActivityController implements ActivityApi {
-    private static final int PAGE_SIZE = 50;
     private final JdbcClient jdbc;
     private final ConditionalResponse conditional;
 
@@ -56,7 +57,7 @@ class ActivityController implements ActivityApi {
     }
 
     @Override
-    public ResponseEntity<ActivityPage> listActivityFeed(String view, String cursor, String ifNoneMatch) {
+    public ResponseEntity<ActivityPage> listActivityFeed(String view, String cursor, String q, String ifNoneMatch) {
         UUID owner = activeUser();
         if (!List.of("ACTIVE_VOTING", "PENDING", "HISTORY", "NOTIFICATIONS", "SUBMITTED_VOTES").contains(view)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ACTIVITY_VIEW", "Choose an activity view.");
@@ -73,6 +74,11 @@ class ActivityController implements ActivityApi {
                     select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
                         submitted_at, case when :submittedOnly then submitted_at else created_at end as sort_at
                     from visible_activity where user_id = :owner
+                        and (:q = '' or strpos(lower(concat_ws(' ', label, round_host_name,
+                            case kind when 'ROUND_INVITE' then 'Round invite'
+                            when 'ROUND_CLOSED' then 'Voting ended' when 'FIRST_BALLOT' then 'Your round has its first rating'
+                            when 'FRIEND_REQUEST' then 'Friend request' when 'FRIEND_ACCEPTED' then 'Friend request accepted' end)),
+                            lower(:q)) > 0)
                         and (:allStates or pending = :pending)
                         and (not :votingOnly or kind = 'ROUND_INVITE')
                         and (not :submittedOnly or (kind = 'ROUND_INVITE' and submitted_at is not null))
@@ -81,19 +87,19 @@ class ActivityController implements ActivityApi {
                 where cast(:time as timestamptz) is null or (sort_at, id) < (:time, :id)
                 order by sort_at desc, id desc
                 limit :limit
-                """).param("owner", owner).param("pending", !"HISTORY".equals(view))
+                """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", !"HISTORY".equals(view))
                 .param("allStates", submittedOnly || "NOTIFICATIONS".equals(view))
                 .param("submittedOnly", submittedOnly)
                 .param("votingOnly", "ACTIVE_VOTING".equals(view))
                 .param("time", anchor == null ? null : anchor.time())
-                .param("id", anchor == null ? null : anchor.id()).param("limit", PAGE_SIZE + 1)
+                .param("id", anchor == null ? null : anchor.id()).param("limit", PageSizes.ACTIVITY + 1)
                 .query((result, row) -> activityItem(result)).list();
-        if (items.size() <= PAGE_SIZE) {
+        if (items.size() <= PageSizes.ACTIVITY) {
             return conditional.of(new ActivityPage(items));
         }
-        var last = items.get(PAGE_SIZE - 1);
+        var last = items.get(PageSizes.ACTIVITY - 1);
         var sortAt = submittedOnly ? last.getSubmittedAt() : last.getCreatedAt();
-        return conditional.of(new ActivityPage(items.subList(0, PAGE_SIZE))
+        return conditional.of(new ActivityPage(items.subList(0, PageSizes.ACTIVITY))
                 .nextCursor(new PageAnchor(sortAt, last.getId()).encode()));
     }
 
