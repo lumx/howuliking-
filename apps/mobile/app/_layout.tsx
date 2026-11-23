@@ -10,6 +10,7 @@ import { firebasePush } from '@/push-platform';
 import { PushSettingsProvider } from '@/push-settings';
 import { DataProvider, SessionProvider, useSession } from '@/state';
 import { restoreCrashReporting } from '@/crash-reporting';
+import { ProductAnalyticsProvider } from '@/product-analytics';
 import { DiagnosticsProvider } from '@/diagnostics-settings';
 import { RoundUploadProvider } from '@/round-upload';
 import { useColors } from '@/theme';
@@ -52,11 +53,13 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
     && dismissedTermsFor !== accountBoundary;
   return (
     <DataProvider key={accountBoundary}>
-      <RoundUploadProvider>
-        <StatusBar style={dark ? 'light' : 'dark'} />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
-        {showTerms ? <TermsConsent onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
-      </RoundUploadProvider>
+      <ProductAnalyticsProvider>
+        <RoundUploadProvider>
+          <StatusBar style={dark ? 'light' : 'dark'} />
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
+          {showTerms ? <TermsConsent onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
+        </RoundUploadProvider>
+      </ProductAnalyticsProvider>
     </DataProvider>
   );
 }

@@ -53,6 +53,48 @@ paths:
           description: "Success"
         default:
           "$ref": "#/components/responses/Problem"
+  "/v1/me/product-analytics":
+    get:
+      tags: [ProductAnalytics]
+      operationId: getProductAnalytics
+      responses:
+        "200":
+          description: Current account choice
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProductChoice" }
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags: [ProductAnalytics]
+      operationId: setProductAnalytics
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductDecision" }
+      responses:
+        "200":
+          description: Current account choice
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProductChoice" }
+        default:
+          $ref: "#/components/responses/Problem"
+  "/v1/product-analytics/events":
+    post:
+      tags: [ProductAnalytics]
+      operationId: recordProductEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductEvent" }
+      responses:
+        "204":
+          description: Event accepted or already received
+        default:
+          $ref: "#/components/responses/Problem"
   "/v1/me/diagnostics-consent":
     get:
       tags: ["Diagnostics"]
@@ -1430,6 +1472,37 @@ paths:
           "$ref": "#/components/responses/Problem"
 components:
   schemas:
+    ProductChoice:
+      type: object
+      required: [available, decided, enabled, noticeVersion]
+      properties:
+        available: { type: boolean }
+        decided: { type: boolean }
+        enabled: { type: boolean }
+        noticeVersion: { type: integer }
+        revision: { type: string, format: uuid }
+    ProductDecision:
+      type: object
+      required: [enabled, noticeVersion]
+      properties:
+        enabled: { type: boolean }
+        noticeVersion: { type: integer }
+        revision: { type: string, format: uuid }
+    ProductEvent:
+      type: object
+      additionalProperties: false
+      required: [id, revision, name, platform, build, occurredAt]
+      properties:
+        id: { type: string, format: uuid }
+        revision: { type: string, format: uuid }
+        name:
+          type: string
+          enum: [APP_ACTIVE, COMPOSER_OPEN, SEND_ATTEMPT, UPLOAD_FAILED, RETRY_SUCCEEDED, TEMPLATE_APPLIED, BELL_OPEN, RESULTS_OPEN, BALLOT_OPEN, BALLOT_READY_FAST, BALLOT_READY_SLOW, BALLOT_LOAD_FAILED]
+        platform: { type: string, enum: [IOS, ANDROID] }
+        build: { type: string, pattern: '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$', maxLength: 14 }
+        occurredAt: { type: string, format: date-time }
+        visitId: { type: string, format: uuid, description: One ballot open and its outcome }
+        roundId: { type: string, format: uuid, description: Local attribution only for authorized ballot and results events }
     DiagnosticsConsent:
       type: object
       required: [enabled, noticeVersion]

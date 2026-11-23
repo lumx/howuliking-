@@ -1,0 +1,145 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
+import { AppState, Platform, Text } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
+import { randomUUID } from 'expo-crypto';
+import { addNetworkStateListener } from 'expo-network';
+import { ProductAnalyticsApi, ResponseError, type ProductChoice, type ProductEvent } from '@howuliking/api-client';
+import { createApiConfiguration, isApiSessionCurrent } from '@/api';
+import { Button, Notice } from '@/components/ui';
+import { Dialog } from '@/components/dialog';
+import { useSession } from '@/state';
+import { themedStyles, typography } from '@/theme';
+
+type RecordStep = (name: ProductEvent['name'], roundId?: string, visitId?: string) => void;
+const idle = () => {};
+type Controls = { choice?: ProductChoice; pending: boolean; busy: boolean; error: string;
+  decide: (enabled: boolean) => void; record: RecordStep; begin: () => RecordStep; refresh: () => void };
+const Context = createContext<Controls>({ pending: false, busy: false, error: '', decide: idle, record: idle, begin: () => idle, refresh: idle });
+export const useProductAnalytics = () => useContext(Context);
+export const productNotice = 'Help improve creating rounds, voting speed and feature choices. We measure selected actions, app version, platform and completed rounds and votes using self-hosted Umami. Linked events last up to 90 days. Turn this off in Profile to erase linked analytics across your phones. You can use every feature either way.';
+
+export function ProductAnalyticsProvider({ children }: PropsWithChildren) {
+  const { sessionId, sessionAccountId, demoMode } = useSession();
+  const [choice, setChoice] = useState<ProductChoice>();
+  const [pending, setPending] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const controls = useRef({ decide: (_enabled: boolean) => {}, record: idle as RecordStep, begin: () => idle as RecordStep, refresh: idle });
+  const record = useCallback<RecordStep>((...args) => controls.current.record(...args), []);
+  const begin = useCallback(() => controls.current.begin(), []);
+  const ready = !demoMode;
+  const styles = useStyles();
+  useEffect(() => {
+    setChoice(undefined); setError(''); setPending(false); setBusy(false);
+    if (!ready || !sessionAccountId || !sessionId) return;
+    const client = new ProductAnalyticsApi(createApiConfiguration({ sessionId, deadlineMs: 5000 }));
+    const key = 'product.withdraw.' + sessionAccountId;
+    const abort = new AbortController();
+    const active = () => !abort.signal.aborted && isApiSessionCurrent(sessionId);
+    const options = { signal: abort.signal };
+    let value: ProductChoice | undefined;
+    let stopped = false;
+    let fetching = 0;
+    let updating = false;
+    let sending = false;
+    let activeDay = '';
+    const queue: ProductEvent[] = [];
+    const apply = (result: ProductChoice) => {
+      if (result.revision !== value?.revision || !result.available || !result.enabled) {
+        queue.length = 0;
+        activeDay = '';
+      }
+      value = result;
+      setChoice(result);
+    };
+    async function flush() {
+      if (sending || stopped || !active()) return;
+      sending = true;
+      try {
+        while (queue.length && active() && !stopped) {
+          const event = queue[0];
+          try { await client.recordProductEvent({ productEvent: event }, options); }
+          catch (failure) {
+            if (!(failure instanceof ResponseError) || failure.response.status >= 500) return;
+            if (failure.response.status === 403) { queue.length = 0; void refresh(); return; }
+          }
+          if (queue[0] === event) queue.shift();
+        }
+      } finally { sending = false; }
+    }
+    const capture: RecordStep = (name, roundId, visitId) => {
+      if (!active() || stopped || !value?.available || !value.enabled || !value.revision || queue.length >= 50) return;
+      queue.push({ id: randomUUID(), revision: value.revision, name, roundId, visitId, occurredAt: new Date(),
+        build: Constants.expoConfig?.version ?? '0.0.0', platform: Platform.OS === 'ios' ? 'IOS' : 'ANDROID' });
+      void flush();
+    };
+    function activeVisit() {
+      const day = new Date().toISOString().slice(0,10);
+      if (value?.available && value.enabled && !stopped && activeDay !== day) {
+        activeDay = day;
+        capture('APP_ACTIVE');
+      }
+    }
+    async function refresh() {
+      if (!active() || updating || AppState.currentState !== 'active') return;
+      const read = ++fetching;
+      try {
+        const marker = await AsyncStorage.getItem(key);
+        if (!active() || read !== fetching) return;
+        if (marker) { stopped = true; setPending(true); }
+        let latest = await client.getProductAnalytics(options);
+        if (!active() || read !== fetching) return;
+        if (marker) {
+          if ((latest.revision ?? 'first') === marker) {
+            latest = await client.setProductAnalytics({ productDecision: { enabled: false, noticeVersion: 1,
+              revision: latest.revision } }, options);
+          }
+          if (!active() || read !== fetching) return;
+          await AsyncStorage.removeItem(key);
+        }
+        if (!active() || read !== fetching) return;
+        stopped = false; setPending(false); setError(''); apply(latest); activeVisit(); void flush();
+      } catch { if (active() && read === fetching) setError('Couldn’t confirm the analytics choice. Retry when connected.'); }
+    }
+    async function decide(enabled: boolean) {
+      if (!value || !active() || updating) return;
+      updating = true; fetching++; setBusy(true); setError('');
+      stopped = true; queue.length = 0;
+      try {
+        if (!enabled) { setPending(true); await AsyncStorage.setItem(key, value.revision ?? 'first'); }
+        const next = await client.setProductAnalytics({ productDecision: { enabled, noticeVersion: 1,
+          revision: value.revision } }, options);
+        if (!active()) return;
+        await AsyncStorage.removeItem(key);
+        if (!active()) return;
+        apply(next); stopped = false; setPending(false); activeVisit();
+      } catch {
+        if (active()) setError('Couldn’t confirm the analytics choice. Retry when connected.');
+      } finally {
+        updating = false;
+        if (active()) { setBusy(false); void refresh(); }
+      }
+    }
+    const begin = (): RecordStep => {
+      const revision = value?.available && value.enabled && !stopped && value.revision;
+      return revision ? (...args) => { if (value?.revision === revision) capture(...args); } : idle;
+    };
+    controls.current = { record: capture, begin, decide, refresh };
+    void refresh();
+    const foreground = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
+    const network = addNetworkStateListener(state => { if (state.isConnected) void refresh(); });
+    return () => { abort.abort(); queue.length = 0; controls.current = { record: idle, begin: () => idle, decide: idle, refresh: idle };
+      foreground.remove(); network.remove(); };
+  }, [sessionAccountId, sessionId, ready]);
+  return <Context.Provider value={{ choice, pending, busy, error, record, begin, decide: controls.current.decide, refresh: controls.current.refresh }}>
+    {children}
+    {choice?.available && !choice.decided && !pending && <Dialog title="Share beta product analytics?"
+      onClose={() => controls.current.decide(false)} closeLabel="Continue without">
+      <Text style={styles.body}>{productNotice}</Text>
+      <Notice message={error} />
+      <Button variant="ghost" label="Allow analytics" disabled={busy} onPress={() => controls.current.decide(true)} />
+    </Dialog>}
+  </Context.Provider>;
+}
+const useStyles = themedStyles(colors => ({ body: { ...typography.body, color: colors.ink } }));

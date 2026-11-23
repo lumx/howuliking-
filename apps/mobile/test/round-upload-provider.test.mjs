@@ -11,6 +11,7 @@ const bridges = {
   'react-native': 'export const AppState = {currentState:"background", addEventListener:() => ({remove(){}})}',
   '@/api': 'export const {api} = globalThis.roundFixture; export const isApiSessionCurrent = () => true',
   '@/state': 'export const useSession = () => ({user:{id:"account"}, sessionId:"session"})',
+  '@/product-analytics': 'const begin = () => () => {}; export const useProductAnalytics = () => ({begin})',
   '@/diagnostic-events': 'export const beginDiagnostic = () => ({finish: event => globalThis.roundFixture.events.push(event)})',
   '@/api-errors': 'export const describeApiError = async (error, fallback) => ({...error, message:fallback})',
   '@/prepare-photo': 'export class PhotoPreparationError extends Error {}',

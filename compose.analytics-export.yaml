@@ -1,0 +1,15 @@
+# Add this override only to the application stack. Start the standalone Umami project first.
+services:
+  api:
+    environment:
+      RATING_PRODUCT_EXPORT_ENABLED: "true"
+      RATING_PRODUCT_EXPORT_JDBC_URL: jdbc:postgresql://db:5432/umami?connectTimeout=3&socketTimeout=35
+      RATING_PRODUCT_EXPORT_USER: product_exporter
+      RATING_PRODUCT_EXPORT_PASSWORD: ${RATING_PRODUCT_EXPORT_PASSWORD:?Use the dedicated Umami exporter login}
+      RATING_PRODUCT_EXPORT_WEBSITE: ${RATING_PRODUCT_EXPORT_WEBSITE:?Set the exclusive product website UUID}
+    networks: [default, product-collector]
+
+networks:
+  product-collector:
+    external: true
+    name: ${RATING_PRODUCT_EXPORT_NETWORK:?Select the matching private Umami network}

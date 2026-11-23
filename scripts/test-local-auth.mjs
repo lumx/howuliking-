@@ -319,6 +319,29 @@ try {
     assert.equal((await jsonRequest('/v1/me', accessToken, 200)).id, identity);
     console.log('Fresh reauthentication and verified address change passed.');
 
+    const choicePath = '/v1/me/product-analytics';
+    const eventPath = '/v1/product-analytics/events';
+    const initial = await jsonRequest(choicePath, accessToken, 200);
+    assert.equal(initial.enabled, false);
+    let lateEvent;
+    if (initial.available) {
+      const grant = await jsonRequest(choicePath, accessToken, 200, 'PUT', { enabled: true, noticeVersion: 1 });
+      const secondChoice = await jsonRequest(choicePath, freshAccessToken, 200);
+      assert.equal(secondChoice.revision, grant.revision);
+      lateEvent = { id: randomUUID(), name: 'BELL_OPEN', platform: 'IOS', build: '1.0.0',
+        revision: grant.revision, occurredAt: new Date().toISOString() };
+      await jsonRequest(eventPath, accessToken, 204, 'POST', lateEvent);
+      await jsonRequest(eventPath, voterToken, 403, 'POST', lateEvent);
+      const off = await jsonRequest(choicePath, freshAccessToken, 200, 'PUT',
+        { enabled: false, noticeVersion: 1, revision: grant.revision });
+      assert.equal((await jsonRequest(choicePath, accessToken, 200)).enabled, false);
+      const next = await jsonRequest(choicePath, freshAccessToken, 200, 'PUT',
+        { enabled: true, noticeVersion: 1, revision: off.revision });
+      await jsonRequest(eventPath, accessToken, 403, 'POST', lateEvent);
+      lateEvent = { ...lateEvent, id: randomUUID(), revision: next.revision, occurredAt: new Date().toISOString() };
+      await jsonRequest(eventPath, freshAccessToken, 204, 'POST', lateEvent);
+    }
+
     const firstPhone = `/v1/devices/${randomUUID()}`;
     const secondPhone = `/v1/devices/${randomUUID()}`;
     const pushFixture = (await jsonRequest(firstPhone, accessToken, 200)).available;
@@ -345,6 +368,10 @@ try {
     assert.equal((await provider('/sessions/whoami?tokenize_as=api', { token: registered.session_token })).status, 401);
     assert.equal((await profile(freshAccessToken, { method: 'DELETE' })).status, 204);
     assert.equal((await profile(freshAccessToken)).status, 403, 'A deleted account cannot use its still-valid JWT.');
+    if (lateEvent) {
+      await jsonRequest(eventPath, freshAccessToken, 403, 'POST', lateEvent);
+      console.log('Signed account-wide analytics choice, stale event rejection and deletion passed.');
+    }
     if (pushFixture) {
       await jsonRequest(secondPhone, freshAccessToken, 403, 'PUT', { fcmToken: `local-fixture-${randomUUID()}` });
       console.log('Signed multi-device registration, session cleanup and rejection of late token refresh passed.');

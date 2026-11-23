@@ -1,5 +1,7 @@
+import { useProductAnalytics } from '@/product-analytics';
+import { randomUUID as analyticsVisitId } from 'expo-crypto';
 import { privateViewTiming } from '@/client-policy';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, FlatList, Pressable, Share, Text, View, useWindowDimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pendingInvites, type InviteAttempt } from '@/pending-invites';
@@ -59,6 +61,29 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
   const [dialog, setDialog] = useState<'menu' | 'report' | 'photo' | Confirmation>();
   const list = useRef<FlatList<NonNullable<RoundResults['ballots']>[number]>>(null);
   const ballotOffset = useRef(0);
+  const { begin } = useProductAnalytics();
+  const observation = useRef<{ record: ReturnType<typeof begin>; visit: string; start: number; ended: boolean; results: boolean }>(undefined);
+  useFocusEffect(useCallback(() => {
+    const visit = analyticsVisitId();
+    const record = begin();
+    observation.current = { record, visit, start: performance.now(), ended: false, results: false };
+    record('BALLOT_OPEN', id, visit);
+    return () => { observation.current = undefined; };
+  }, [id, begin]));
+  function ballotOutcome(failed: boolean) {
+    const open = observation.current;
+    if (!open || open.ended) return;
+    open.ended = true;
+    open.record(failed ? 'BALLOT_LOAD_FAILED' : performance.now()-open.start <= 3000
+      ? 'BALLOT_READY_FAST' : 'BALLOT_READY_SLOW', id, open.visit);
+  }
+  useEffect(() => {
+    const open = observation.current;
+    if (round?.role === 'HOST' && results?.summary && open && !open.results) {
+      open.results = true;
+      open.record('RESULTS_OPEN', id);
+    }
+  }, [id, results, round?.role]);
   const currentRead = useRef<AbortController>(undefined);
   const [access] = useState(() => new RoundAccess());
   const clients = useMemo(() => {
@@ -215,6 +240,7 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
         }
       } catch (cause) {
         if (signal.aborted) return;
+        if (!accessDenialStatus(cause)) ballotOutcome(true);
         const denial = accessDenialStatus(cause);
         if (denial) {
           access.clear();
@@ -530,7 +556,7 @@ function RoundDetail({ id, sessionId, accountId }: { id: string; sessionId?: str
               {!summary ? hostSharing : null}
               {canSeeResults && !summary && !error ? <Text style={styles.note}>Loading results…</Text> : null}
               {canSeeResults ? photo : null}
-              {canVote ? <View onLayout={({ nativeEvent }) => { ballotOffset.current = nativeEvent.layout.y; }}>
+              {canVote ? <View onLayout={({ nativeEvent }) => { ballotOffset.current = nativeEvent.layout.y; if (!busy && !reviewing) ballotOutcome(false); }}>
                 <RoundBallot questions={round.questions} scores={scores} reviewing={reviewing} busy={busy}
                   submissionPending={Boolean(ballotAttempt.current)} error={actionError}
                   onScore={selectScore} onReview={reviewBallot} onSubmit={submit} />

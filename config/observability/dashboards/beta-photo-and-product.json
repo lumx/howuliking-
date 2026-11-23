@@ -110,7 +110,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Core activity in the past 24 hours",
+      "title": "Opted-in product activity in the past 24 hours",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -122,7 +122,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (name) (rating_beta_kpi{name=~\"signups|rounds_published|votes_submitted|friend_links_accepted\"})",
+          "expr": "max by (name) (rating_beta_kpi{name=~\"new_analytics_grants|rounds_published|votes_submitted|friend_links_accepted\"})",
           "legendFormat": "{{name}}",
           "editorMode": "code"
         },

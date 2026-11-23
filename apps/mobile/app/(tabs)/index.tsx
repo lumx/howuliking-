@@ -1,3 +1,4 @@
+import { useProductAnalytics } from '@/product-analytics';
 import { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -13,6 +14,7 @@ import { testIds } from '@/test-ids';
 const homeViews = ['active', 'rounds'] as const;
 
 export default function Home() {
+  const { record } = useProductAnalytics();
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
@@ -42,7 +44,7 @@ export default function Home() {
         </Text>
         <Pressable
           accessibilityRole="button" accessibilityLabel="Notifications" testID={testIds.home.activity}
-          onPress={() => router.push('/activity')} style={({ pressed }) => [styles.iconAction, pressed && styles.pressed]}
+          onPress={() => { record('BELL_OPEN'); router.push('/activity'); }} style={({ pressed }) => [styles.iconAction, pressed && styles.pressed]}
         >
           <Ionicons accessible={false} name="notifications-outline" size={22} color={colors.ink} />
         </Pressable>

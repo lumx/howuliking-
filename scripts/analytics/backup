@@ -1,0 +1,18 @@
+#!/bin/sh
+# Supply ordinary libpq connection settings. Write stdout to a private encrypted archive.
+set -eu
+case "${1:-}" in
+    application)
+        schema=${RATING_DB_SCHEMA:-howuliking}
+        exec pg_dump -Fc --exclude-table-data="$schema.product_events" --exclude-table-data="$schema.product_consent"
+        ;;
+    umami)
+        # Configuration and dashboard accounts only. The exporter reconstructs the exclusive website's measurements.
+        set -- pg_dump -Fc
+        for table in website_event event_data revenue session session_data session_link heatmap_event session_replay session_replay_saved error_issue error_event; do
+            set -- "$@" "--exclude-table-data=public.$table"
+        done
+        exec "$@"
+        ;;
+    *) echo 'Usage: backup application|umami' >&2; exit 2 ;;
+esac

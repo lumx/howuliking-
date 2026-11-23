@@ -3,7 +3,7 @@ begin;
 set local search_path to public, pg_catalog;
 set local lock_timeout = '5s';
 set local statement_timeout = '30s';
-select now() - interval '90 days' as cutoff \gset
+select now() - interval '89 days 23 hours' as cutoff \gset
 
 -- Keep the cut between recent events and orphaned sessions consistent with ingestion.
 lock table website_event, event_data, revenue, session, session_data, session_link,

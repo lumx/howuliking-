@@ -1,3 +1,4 @@
+import { useProductAnalytics } from '@/product-analytics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
 import { createContext, type PropsWithChildren, useContext, useEffect, useRef, useState } from 'react';
@@ -51,6 +52,8 @@ const syncMessage = 'Couldn’t check the upload. Your draft is saved.';
 export function RoundUploadProvider({ children }: PropsWithChildren) {
   const { user, sessionId } = useSession();
   const accountId = user?.id;
+  const { begin } = useProductAnalytics();
+  const failedUpload = useRef<{ key: string; record: ReturnType<typeof begin> }>(undefined);
   const storageKey = accountId && roundUploadStorageKey(accountId);
   const [loading, setLoading] = useState(Boolean(storageKey));
   const [readAttempt, setReadAttempt] = useState(0);
@@ -169,6 +172,8 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
             diagnostic?.finish({ outcome: 'SUCCESS', traceId: reservationTraceId });
             current.current = undefined;
             setJob(undefined);
+            if (status.roundId && failedUpload.current?.key === pending.key) failedUpload.current.record('RETRY_SUCCEEDED');
+            failedUpload.current = undefined;
             setRoundId(status.roundId);
             setProgress(undefined);
           }
@@ -190,6 +195,10 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         if (status.status === 'PROCESSING') {
           setProgress(processing);
         } else if (transfers.failed || transferFailed) {
+          if (failedUpload.current?.key !== pending.key) {
+            failedUpload.current = { key: pending.key, record: begin() };
+            failedUpload.current.record('UPLOAD_FAILED');
+          }
           setProgress({ ...transferring, error: 'Couldn’t upload the photo. Your draft is saved.' });
         } else {
           setProgress(transferring);
@@ -230,7 +239,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       if (state === 'active') void reconcile();
     });
     return () => { stopped = true; clearTimeout(timer); listener.remove(); };
-  }, [accountId, job, revision, sessionId, storageKey]);
+  }, [accountId, begin, job, revision, sessionId, storageKey]);
 
   async function start(draft: RoundDraft, friendIds: string[]) {
     if (!accountId || !storageKey || !draft.photoName || starting.current || current.current) return;

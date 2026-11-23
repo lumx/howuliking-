@@ -39,6 +39,7 @@ import tools.jackson.databind.ObjectMapper;
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
         "rating.push-enabled=true",
+        "rating.product-analytics.enabled=true",
         "logging.file.name="
 })
 @ActiveProfiles("local")
@@ -329,6 +330,75 @@ class ModerationActivityTest {
         http.perform(patch("/v1/moderation/reports/{id}", report).with(moderator())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"REMOVE\"}"))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void productChoiceIsSharedAndOldRevisionsCannotResumeCollection() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "analytics_tester");
+        UUID other = profile(UUID.randomUUID(), "analytics_other");
+        String path = "/v1/me/product-analytics";
+        http.perform(get(path).with(as(owner))).andExpect(jsonPath("$.decided").value(false));
+        var consent = http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true,\"noticeVersion\":1}")).andExpect(status().isOk()).andReturn();
+        String revision = json.readTree(consent.getResponse().getContentAsString()).get("revision").asString();
+        var occurred = jdbc.sql("select changed_at from product_consent where account_id=:id")
+                .param("id", owner).query(java.time.OffsetDateTime.class).single().minusSeconds(1);
+        var event = Map.of("revision",revision,"id",UUID.randomUUID(),"name","COMPOSER_OPEN",
+                "platform","IOS","build","1.0.0","occurredAt",occurred.toString());
+        String payload = json.writeValueAsString(event);
+        String events = "/v1/product-analytics/events";
+        http.perform(post(events).with(as(other)).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isForbidden());
+        http.perform(post(events).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(payload.replace("COMPOSER_OPEN","PRIVATE_TEXT"))).andExpect(status().isBadRequest());
+        http.perform(post(events).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(payload.replace("{","{\"description\":\"test\","))).andExpect(status().isBadRequest());
+        for (int attempt=0;attempt<2;attempt++) {
+            http.perform(post(events).with(as(owner)).contentType(MediaType.APPLICATION_JSON).content(payload))
+                    .andExpect(status().isNoContent());
+        }
+        assertThat(jdbc.sql("select count(*) from product_export").query(Long.class).single()).isEqualTo(1);
+        var secondPhone = jwt().jwt(token -> token.subject(owner.toString()).claim("sid",UUID.randomUUID().toString())
+                .claim("session_end",Instant.now().plusSeconds(3600).toString()));
+        http.perform(get(path).with(secondPhone)).andExpect(jsonPath("$.revision").value(revision));
+        var off = http.perform(put(path).with(secondPhone).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("revision",revision,"enabled",false,"noticeVersion",1))))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(jdbc.sql("select count(*) from product_events").query(Long.class).single()).isZero();
+        var offRevision = json.readTree(off.getResponse().getContentAsString()).get("revision").asString();
+        http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("enabled",true,"revision",revision,"noticeVersion",1))))
+                .andExpect(status().isConflict());
+        http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("enabled",true,"revision",offRevision,"noticeVersion",1))))
+                .andExpect(status().isOk());
+        http.perform(post(events).with(as(owner)).contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void onlyRetainedStepsAndCommittedActionsDuringTheCurrentGrantAreMeasured() throws Exception {
+        UUID host = profile(UUID.randomUUID(), "measured_host");
+        UUID voter = profile(UUID.randomUUID(), "measured_voter");
+        UUID before = round(host, voter);
+        jdbc.sql("insert into ballots(round_id,voter_id) values (:round,:voter)")
+                .param("round", before).param("voter", voter).update();
+        jdbc.sql("insert into product_consent(account_id,enabled,notice_version) values (:host,true,1),(:voter,true,1)")
+                .param("host", host).param("voter", voter).update();
+        UUID after = round(host, voter);
+        jdbc.sql("insert into ballots(round_id,voter_id) values (:round,:voter)")
+                .param("round", after).param("voter", voter).update();
+        assertThat(jdbc.sql("select count(*) from product_export").query(Long.class).single()).isEqualTo(2);
+        jdbc.sql("""
+                insert into product_events(account_id,event_id,name,platform,build,occurred_at)
+                select :host, gen_random_uuid(), 'BELL_OPEN', 'IOS', '1.0.0', now() - age
+                from (values (interval '90 days'), (interval '89 days')) sample(age)
+                """).param("host", host).update();
+        context.getBean(ProductAnalyticsController.class).expire();
+        assertThat(jdbc.sql("select count(*) from product_events").query(Long.class).single()).isOne();
+        jdbc.sql("delete from product_consent where account_id=:host").param("host", host).update();
+        assertThat(jdbc.sql("select name from product_export").query(String.class).list())
+                .containsExactly("VOTE_SUBMITTED");
     }
 
     private UUID profile(UUID id, String username) throws Exception {

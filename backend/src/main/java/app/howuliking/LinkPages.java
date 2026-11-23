@@ -149,6 +149,13 @@ class LinkPages {
                 account from Settings or request deletion on this website. We use service providers for hosting,
                 email delivery, photo screening and push notifications. Moderation reports are retained for
                 90 days after submission. Operational backups have a 30-day retention period.
+                Where offered, optional beta product analytics helps us improve round creation, voting speed
+                and feature choices. After sign-in you can allow or decline it for your account. We use
+                self-hosted Umami to measure selected actions, platform, app version and completed rounds and
+                votes under a pseudonym. Linked events are retained for up to 90 days. Turn off Product
+                analytics in Settings and privacy to stop sharing and erase linked measurements across
+                your phones. An offline withdrawal takes effect on the server when your phone reconnects.
+                Account deletion also erases these measurements.
                 The app offers separate, optional settings for crash reports and diagnostics. Crash reports
                 include a stack trace, app build, operating system and a technical correlation ID when available.
                 Diagnostics include the type, timing and outcome of app operations and technical correlation IDs.

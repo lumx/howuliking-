@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RequestBodyLimitTest {
-    private final RequestBodyLimit limits = new RequestBodyLimit();
+    private final RequestBodyLimit limits = new RequestBodyLimit(new tools.jackson.databind.ObjectMapper());
 
     @Test
     void acceptsTheBoundaryAndEnforcesItWithOrWithoutADeclaredLength() throws IOException {

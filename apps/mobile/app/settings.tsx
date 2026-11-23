@@ -8,6 +8,7 @@ import { TermsConsent } from '@/components/terms-consent';
 import { Button, Card, Header, Notice, Screen, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
 import { crashReportingAvailable, crashReportSmokeTest, crashSmokeAvailable,
   restoreCrashReporting, setCrashReporting } from '@/crash-reporting';
+import { productNotice, useProductAnalytics } from '@/product-analytics';
 import { useDiagnosticSettings } from '@/diagnostics-settings';
 import { PageControls, useDirectory } from '@/use-directory';
 import { ActionRow } from '@/components/action-row';
@@ -21,6 +22,7 @@ export default function Settings() {
   const router = useRouter();
   const styles = useStyles();
   const session = useSession();
+  const analytics = useProductAnalytics();
   const diagnostics = useDiagnosticSettings();
   const [crashEnabled, setCrashEnabled] = useState<boolean>();
   const { delete: deleteOnOpen, diagnostics: diagnosticsOnOpen } =
@@ -170,6 +172,15 @@ export default function Settings() {
           <ActionRow label="Blocked accounts" onPress={() => open('blocked')} />
           <ActionRow label="Help and support"
             onPress={() => { void perform(() => Linking.openURL(`${apiBaseUrl}/support`)); }} />
+          {(analytics.choice?.available || analytics.choice?.enabled || analytics.pending) && <Card>
+            <Text style={styles.name}>Product analytics</Text>
+            <Text style={styles.detail}>{productNotice}</Text>
+            <Text style={styles.detail}>{analytics.pending ? 'Waiting to confirm withdrawal.' : analytics.choice?.enabled ? 'On for this account.' : 'Off for this account.'}</Text>
+            {analytics.pending ? <Button label="Retry withdrawal" onPress={analytics.refresh} /> :
+              <Button label={analytics.choice?.enabled ? 'Turn off and erase analytics' : 'Allow analytics'}
+                disabled={analytics.busy} onPress={() => analytics.decide(!analytics.choice?.enabled)} />}
+          </Card>}
+          {analytics.error && <Notice message={analytics.error} action={{ label: 'Retry', onPress: analytics.refresh }} />}
           {appDiagnosticsAvailable || crashReportingAvailable
             ? <ActionRow label="Diagnostic sharing" onPress={() => open('diagnostics')} /> : null}
           <ActionRow label="Privacy"

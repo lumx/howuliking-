@@ -1,10 +1,11 @@
 import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { useProductAnalytics } from '@/product-analytics';
 import { Alert, FlatList, Image, Keyboard, Linking, Pressable, ScrollView, Share, Text, View, useWindowDimensions } from 'react-native';
 import { ResponseError, type Round } from '@howuliking/api-client';
 import { Ionicons } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
-import { Redirect, useRouter, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, Redirect, useRouter, useLocalSearchParams } from 'expo-router';
 import { Button, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
 import { DoneButton } from '@/components/done-button';
 import { Dialog, DialogPrompt } from '@/components/dialog';
@@ -56,6 +57,8 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const { templates: demoTemplates } = useData();
   const { sessionId, demoMode } = useSession();
   const background = useRoundUpload();
+  const { record } = useProductAnalytics();
+  useFocusEffect(useCallback(() => { record('COMPOSER_OPEN'); }, [record]));
   const [draft, setDraft] = useState<RoundDraft>();
   const [choosingAudience, setChoosingAudience] = useState(false);
   const { audience, remaining, issue: audienceIssue, retry: checkAudience } = useAudience(
@@ -127,10 +130,11 @@ function RoundDraft({ accountId }: { accountId: string }) {
       || current.friendIds.length || current.groupIds.length || !samePrompts(current.questions, starters)) {
       setDialog(template);
     } else {
+      record('TEMPLATE_APPLIED');
       update({ questions: template.questions });
       setDialog(undefined);
     }
-  }, [update]);
+  }, [record, update]);
 
   useEffect(() => {
     if (!draft || background.pending || draft.publishPending || stage || preparingPhoto || pickingPhoto.current || finished.current
@@ -268,6 +272,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
     if (!sessionId || !attempt || attempt.textRejected || pickingPhoto.current || publishingNow.current || finished.current) return;
     const recipients = recipientsForRoundSend(attempt, audience);
     if (!recipients || (!attempt.publishPending && (replacePhoto || !canPreview || !hasQuestions))) return;
+    record('SEND_ATTEMPT');
     publishingNow.current = true;
     Keyboard.dismiss();
     setSendError(undefined);
@@ -433,6 +438,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
         : <>
           <Text style={styles.note}>Use the questions from {dialog.title} in this draft?</Text>
           <Button label="Replace questions" onPress={() => {
+            record('TEMPLATE_APPLIED');
             update({ questions: dialog.questions });
             setDialog(undefined);
           }} />
