@@ -13,6 +13,21 @@ scrape_configs:
       credentials_file: /etc/prometheus/scrape-token
     static_configs:
       - targets: [APP_METRICS_TARGETS]
+  - job_name: notifications
+    metrics_path: /actuator/prometheus
+    authorization:
+      credentials_file: /etc/prometheus/scrape-token
+    static_configs:
+      - targets: [NOTIFICATION_METRICS_TARGETS]
+  - job_name: redis
+    scrape_interval: 30s
+    scrape_timeout: 5s
+    static_configs:
+      - targets: [REDIS_METRICS_TARGET]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'redis_(up|memory_(used_bytes|used_rss_bytes|max_bytes)|cpu_(sys|user)_seconds_total|connected_clients|blocked_clients|pubsub_clients|commands_processed_total|evicted_keys_total|expired_keys_total|keyspace_(hits|misses)_total|rejected_connections_total|net_(input|output)_bytes_total)'
+        action: keep
   - job_name: pgdog
     static_configs:
       - targets: [pgdog:9090]

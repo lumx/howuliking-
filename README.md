@@ -48,7 +48,11 @@ Use `./scripts/dev mobile:doctor [ios|android]` to check local services and simu
 
 For a release-mode check without Metro, run `./scripts/dev ios:release [simulator-udid]` to build and install on a booted iOS simulator. On Android, run `./scripts/dev android:apk`, then `./scripts/dev android:install [emulator-serial]`. The local APK uses the emulator ABI and lives in `.dev/mobile/android-local.apk`. Use `--offline` when Gradle dependencies are cached and `--prebuild` when Android native Expo settings change.
 
-Local builds leave push delivery off. Notification preferences and the Activity feed still work. Local backend logs rotate under `backend/.data/logs/backend.log`. To surface errors only in the terminal while keeping the full application log:
+The Java build has two runnable applications, `backend` and `notification-service`, plus the shared `notification-events` contract. Run `backend/mvnw -f pom.xml package` at the repository root to package them together. The API image builds from the root context with `docker build -f backend/Dockerfile .`. The sender image packages the reactor-built JAR with `docker build notification-service`.
+
+For local notification delivery, start the API with push enabled and let Flyway apply the migrations. Run `./scripts/dev notifications:up` to build and start the fixture sender and its Redis instance. Both use the same primary as the API. Stop them with `./scripts/dev notifications:down`. Compose explicitly selects the local fixture. When launching the sender JAR directly, set `SPRING_PROFILES_ACTIVE=local` for synthetic delivery. A sender with no delivery profile fails startup. [Architecture diagram and deployment](docs/adr/0005-push-notification-service.md)
+
+Local builds leave push delivery off. To exercise registration on the simulators, start the local backend with `RATING_PUSH_ENABLED=true ./scripts/dev backend local` and build with `LOCAL_PUSH_FIXTURE=true ./scripts/dev ios:release` or `LOCAL_PUSH_FIXTURE=true ./scripts/dev android:apk --prebuild`. The fixture uses the OS permission dialog and a synthetic token. The local backend never starts the Firebase worker. Omit the fixture flag to check push-unavailable behavior. Notification preferences and the Activity feed still work. Local backend logs rotate under `backend/.data/logs/backend.log`. To surface errors only in the terminal while keeping the full application log:
 
 ```sh
 set -o pipefail
@@ -150,6 +154,28 @@ Use the `local` profile for day-to-day Xcode and Metro work. Release-profile com
 
 Run `./scripts/dev observability:up metrics` after starting the backend to add Prometheus and Grafana. Use `traces` for Alloy, Loki and Tempo, `infra` for infrastructure metrics and test alerts, or `crash` for GlitchTip. The `full` profile starts all four groups. Use `./scripts/dev observability:down full` to stop the optional services. See [ADR 0003](docs/adr/0003-privacy-and-gdpr.md) for the trace-enabled launcher, crash build variables, consent, and release checks.
 
+### Notification service monitoring
+
+Start the local database and let the API migrate it through V27. Run this command from the repository root to enable Redis and notification service metrics and create the shared local scrape credential.
+
+```bash
+OBS_REDIS_METRICS=true NOTIFICATION_METRICS_TARGETS=notification-service:8081 \
+  ./scripts/dev observability:up metrics
+```
+
+To enable tracing and start the local fixture worker, run both commands below.
+
+```sh
+./scripts/dev observability:up traces
+RATING_TRACING_EXPORT=true ./scripts/dev notifications:up
+```
+
+Launch or restart the local API with `RATING_PUSH_ENABLED=true RATING_TRACING_EXPORT=true RATING_LOG_FILE_FORMAT=logstash ./scripts/dev backend local`. Open **Public beta → Push notification delivery** in Grafana. The dashboard shows local P96, the exact proportion within 500 ms, provider wait, queue age, outcomes and sender resources. Use the internal worker paths `/actuator/health/liveness` and `/actuator/health/readiness` for probes. Metrics require the same bearer token as the API scrape. Compose keeps port 8081 on its private network. [Local dashboard](http://localhost:3000/d/push-delivery) · [Troubleshooting and trace lookup](docs/adr/0005-push-notification-service.md#operating-the-sender)
+
+Open **Redis health and capacity** to see whether Prometheus can reach the exporter, whether the exporter can reach Redis, and how much memory, CPU and network the shared instance uses. For a push incident, follow the dashboard link to **Push notification delivery** and compare hint and poll wake-ups, device claims, cache call P96 and primary fallback over the same time range. The Redis exporter is optional, private, and scraped every 30 seconds. Keep `OBS_REDIS_METRICS=true` on subsequent metrics launches while monitoring Redis. [Local Redis dashboard](http://localhost:3000/d/redis-health)
+
+Leave `NOTIFICATION_METRICS_TARGETS` empty when running without the optional sender. For multiple replicas, configure one stable host and port per process, comma-separated. Recreate Prometheus after changing targets. Hosted workers can set `RATING_LOG_FILE` to a stable per-replica path on the volume Alloy tails. Local Compose uses the container hostname to avoid concurrent writes to one file. Retire logs from decommissioned replicas according to the deployment’s retention policy.
+
 ## Verify
 
 ```sh
@@ -174,10 +200,10 @@ See the [architecture decision records](docs/adr/README.md) and the [workstation
 - Set `RATING_IOS_APP_ID` to the Apple Team ID followed by the matching iOS bundle ID. Set `RATING_ANDROID_PACKAGE_ID` to the matching Android application ID and `RATING_ANDROID_CERT_SHA256` to the colon-delimited SHA-256 fingerprint of the app signing certificate. If Play App Signing is in use, take the fingerprint from the app signing certificate in Play Console. Serve `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` directly over HTTPS. Both app profiles derive their associated host from `EXPO_PUBLIC_API_URL`. [Android App Links setup](https://developer.android.com/training/app-links/configure-assetlinks)
 - Configure the private OpenModerate endpoint and verify that an unsafe decision or a moderation outage prevents publication.
 - The first public beta uses PostgreSQL-backed Activity with Firebase push disabled. Omit the Firebase service files from this build.
-- To enable push in a later build, register its bundle ID and application ID in Firebase. Upload the matching APNs key and supply `GoogleService-Info.plist` and `google-services.json` as the EAS file variables `GOOGLE_SERVICES_IOS` and `GOOGLE_SERVICES_ANDROID`. Set `RATING_PUSH_ENABLED=true` and `RATING_FIREBASE_PROJECT_ID` on the backend and provide Google Application Default Credentials with FCM permission. Verify live push before releasing a push-enabled build. [Firebase iOS setup](https://firebase.google.com/docs/cloud-messaging/ios/get-started) · [Firebase Android setup](https://firebase.google.com/docs/cloud-messaging/android/get-started) · [Firebase Admin credentials](https://firebase.google.com/docs/admin/setup)
+- To enable push in a later build, register its bundle ID and application ID in Firebase. Upload the matching APNs key and supply `GoogleService-Info.plist` and `google-services.json` as the EAS file variables `GOOGLE_SERVICES_IOS` and `GOOGLE_SERVICES_ANDROID`. Set `RATING_PUSH_ENABLED=true` on API instances. On the dedicated sender, select `SPRING_PROFILES_ACTIVE=dev` or `prod`, set `RATING_PUSH_WORKER_ENABLED=true` and `RATING_FIREBASE_PROJECT_ID`, and provide Google Application Default Credentials with FCM permission. Complete the [signed Android push rehearsal](docs/runbooks/android-push-release-check.md) before releasing a push-enabled Android build. [Firebase iOS setup](https://firebase.google.com/docs/cloud-messaging/ios/get-started) · [Firebase Android setup](https://firebase.google.com/docs/cloud-messaging/android/get-started) · [Firebase Admin credentials](https://firebase.google.com/docs/admin/setup)
 - Verify live email, account deletion, camera access, and signed Universal Links and App Links before sending builds to reviewers. See [store copy, disclosure and review notes](apps/mobile/store/README.md).
 
-When running push workers separately, keep `RATING_PUSH_ENABLED=true` on API instances so they enqueue notifications, and set `RATING_PUSH_WORKER_ENABLED=false` there. Workers running with both flags enabled claim deliveries in PostgreSQL. A worker failure after Firebase accepts a message can lead to a retry. Activity stays available in PostgreSQL with push disabled.
+Configure `RATING_REDIS_URL` for both processes and a primary-routed `RATING_JDBC_URL` for the sender. Redis caches subscriptions and wakes senders. PostgreSQL retains pending intents and retries through an outage. A worker failure after Firebase accepts a message can lead to a second alert with the same logical dispatch ID. [Worker configuration and rollout](docs/adr/0005-push-notification-service.md#deployment-recovery-and-scaling)
 
 ### Support and moderation
 
@@ -188,6 +214,12 @@ For an emailed deletion request, confirm control of the address on the account. 
 Foreground polling refreshes scores using conditional HTTP requests. Firebase delivers event notifications, such as an invitation or the first ballot. PostgreSQL stores the round summary and notification queue.
 
 ## Backup retention
+
+After restoring a logical backup at schema V26 or later, keep all API writers and notification workers stopped. Set `RESTORED_DATABASE` to the restored primary database and run the command below with its schema name before applying new writes. It resolves pending intents against the backup’s original registrations and prepares surviving registrations for new events. Then reconcile consent changes, session revocations and account deletions since the backup, and review possible replay of sends already accepted before restarting workers. Physical backup recovery retains the existing transaction history. [Push recovery details](docs/adr/0005-push-notification-service.md#deployment-recovery-and-scaling)
+
+```sh
+psql -X -d "${RESTORED_DATABASE:?set the restored database}" -v schema=howuliking -f scripts/restore-push-audience.sql
+```
 
 The mobile app keeps unfinished round photos on the device. iOS excludes the app's Documents directory from backup, and Android disables app backup. On upgrade, the app keeps both prepared JPEGs for each pending round in their original locations so background transfers can resume. It removes abandoned avatar preparations at startup. New avatar preparations use the app cache.
 

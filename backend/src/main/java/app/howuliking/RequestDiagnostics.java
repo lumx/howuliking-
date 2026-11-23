@@ -34,7 +34,8 @@ class RequestDiagnostics extends OncePerRequestFilter {
             "/v1/me", "/v1/me/session", "/v1/me/diagnostics-consent", "/v1/diagnostics/mobile",
             "/v1/devices/{id}", "/v1/media/{id}", "/v1/media/uploads",
             "/v1/media/uploads/{id}", "/v1/rounds",
-            "/v1/activity", "/v1/activity/feed",
+            "/v1/activity", "/v1/activity/feed", "/v1/friend-requests", "/v1/friend-requests/{id}/decision",
+            "/v1/rounds/{id}/close",
             "/v1/rounds/published", "/v1/rounds/{id}", "/v1/rounds/{id}/invites", "/v1/rounds/{id}/decline",
             "/v1/rounds/{id}/ballot", "/v1/rounds/{id}/results", "/v1/friend-links/{token}/accept",
             "/v1/public/templates/{shareId}", "/v1/public/templates/{shareId}/copy");

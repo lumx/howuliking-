@@ -1,4 +1,11 @@
 spring:
+  data:
+    redis:
+      url: ${RATING_REDIS_URL:redis://127.0.0.1:${RATING_REDIS_PORT:6379}}
+      connect-timeout: 500ms
+      timeout: 500ms
+      repositories:
+        enabled: false
   application:
     name: how-u-liking
   threads:
@@ -45,6 +52,9 @@ spring:
 server:
   port: ${PORT:8080}
 management:
+  health:
+    redis:
+      enabled: false
   endpoint:
     health:
       probes:
@@ -92,7 +102,7 @@ rating:
   photo-workers: ${RATING_PHOTO_WORKERS:4}
   moderation-url: ${RATING_MODERATION_URL:}
   moderation-api-key: ${RATING_MODERATION_API_KEY:}
-  push-worker-enabled: ${RATING_PUSH_WORKER_ENABLED:true}
+  push-enabled: ${RATING_PUSH_ENABLED:false}
   public-url: ${RATING_PUBLIC_URL}
   app-scheme: howuliking
   install-url: ${RATING_INSTALL_URL:}

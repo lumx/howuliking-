@@ -30,6 +30,9 @@ if [[ "${1:-}" == sample ]]; then
 fi
 
 metrics=(prometheus grafana)
+if [[ ${OBS_REDIS_METRICS:-false} == true || "$1" == down || "$1" == status ]]; then
+    metrics+=(redis-exporter)
+fi
 infra=(alertmanager postgres-exporter node-exporter)
 traces=(alloy loki tempo)
 crash=(glitchtip)
@@ -48,7 +51,7 @@ compose_obs() {
         files+=(-f config/observability/glitchtip-mac.compose.yaml)
     fi
     podman compose "${files[@]}" \
-        --profile metrics --profile infra --profile traces --profile crash "$@"
+        --profile metrics --profile redis-metrics --profile infra --profile traces --profile crash "$@"
 }
 
 if [[ "$1" == status ]]; then compose_obs ps "${services[@]}"; exit; fi

@@ -4,6 +4,8 @@ providers:
     orgId: 1
     folder: Public beta
     type: file
+    # Poll bind mounts so dashboard updates also reach Grafana inside the Mac VM.
+    updateIntervalSeconds: 30
     allowUiUpdates: false
     options:
       path: /var/lib/howuliking-dashboards

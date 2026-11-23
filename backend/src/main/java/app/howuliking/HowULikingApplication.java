@@ -39,7 +39,7 @@ public class HowULikingApplication {
     @Bean
     ThreadPoolTaskScheduler taskScheduler() {
         var scheduler = new ThreadPoolTaskScheduler();
-        // Slow storage, identity cleanup and push jobs must leave a thread for database-only jobs.
+        // Slow storage and identity cleanup jobs must leave a thread for database-only jobs.
         scheduler.setPoolSize(4);
         scheduler.setThreadNamePrefix("rating-scheduler-");
         return scheduler;

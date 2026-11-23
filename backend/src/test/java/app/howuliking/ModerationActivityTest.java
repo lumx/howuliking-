@@ -38,6 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(properties = {
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
+        "rating.push-enabled=true",
         "logging.file.name="
 })
 @ActiveProfiles("local")
@@ -192,6 +193,75 @@ class ModerationActivityTest {
         http.perform(put("/v1/blocks/{id}", recipient).with(as(owner))).andExpect(status().isNoContent());
         http.perform(get("/v1/activity").with(as(recipient))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.entityId == '" + round + "')]").isEmpty());
+    }
+
+    @Test
+    void subscriptionsFollowEachPhoneAndDeletionClearsEveryDelivery() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "push_owner");
+        UUID host = profile(UUID.randomUUID(), "push_host");
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        var firstSession = as(owner);
+        var newSession = jwt().jwt(token -> token.subject(owner.toString())
+                .claim("sid", UUID.randomUUID().toString()));
+        subscribe(first, firstSession, "first");
+        subscribe(second, newSession, "second");
+        http.perform(get("/v1/devices/{id}", first).with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registered").value(false));
+        UUID invite = round(host, owner);
+        activity.add(owner, "ROUND_INVITE", invite);
+        assertThat(intentCount()).isOne();
+        assertThat(jdbc.sql("select count(*) from push_deliveries").query(Long.class).single()).isZero();
+        http.perform(delete("/v1/devices/{id}", first).with(firstSession)).andExpect(status().isNoContent());
+        assertThat(intentCount()).isOne();
+        subscribe(first, firstSession, "rotated");
+        subscribe(first, newSession, "rotated");
+        http.perform(get("/v1/devices/{id}", first).with(firstSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registered").value(false));
+        http.perform(delete("/v1/devices/{id}", first).with(firstSession)).andExpect(status().isNoContent());
+        UUID departing = UUID.randomUUID();
+        subscribe(departing, firstSession, "departing");
+        UUID unbound = jdbc.sql("""
+                insert into push_devices(id, user_id, token) values (gen_random_uuid(), :owner, 'legacy-fixture') returning id
+                """).param("owner", owner).query(UUID.class).single();
+        http.perform(delete("/v1/me/session").with(jwt().jwt(token -> token.subject(owner.toString())
+                .claim("sid", owner.toString()).claim("session_end", Instant.now().plusSeconds(3600).toString())
+                .expiresAt(Instant.now().plusSeconds(300))))).andExpect(status().isNoContent());
+        http.perform(get("/v1/devices/{id}", departing).with(newSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registered").value(false));
+        http.perform(get("/v1/devices/{id}", unbound).with(newSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registered").value(false));
+        http.perform(get("/v1/devices/{id}", first).with(newSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registered").value(true));
+        for (String category : java.util.List.of("friendActivity", "roundInvites", "roundUpdates")) {
+            http.perform(patch("/v1/notification-preferences").with(newSession).contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(Map.of("category", category, "enabled", false))))
+                    .andExpect(status().isOk());
+        }
+        var muted = round(host, owner);
+        activity.add(owner, "ROUND_INVITE", muted);
+        assertThat(intentCount()).isOne();
+        http.perform(get("/v1/notification-preferences").with(newSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.friendActivity").value(false)).andExpect(jsonPath("$.roundInvites").value(false))
+                .andExpect(jsonPath("$.roundUpdates").value(false));
+        http.perform(get("/v1/activity").with(newSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.entityId == '" + muted + "')]").isNotEmpty());
+        http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(owner.toString())
+                .claim("sid", UUID.randomUUID().toString()).claim("email_code_at", java.util.List.of(Instant.now().toString())))))
+                .andExpect(status().isNoContent());
+        assertThat(intentCount()).isZero();
+        assertThat(jdbc.sql("select count(*) from push_devices").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("select count(*) from notification_preferences").query(Long.class).single()).isZero();
+        http.perform(put("/v1/devices/{id}", second).with(newSession).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"fcmToken\":\"late-refresh\"}")).andExpect(status().isForbidden());
+    }
+
+    private long intentCount() {
+        return jdbc.sql("select count(*) from notification_intents").query(Long.class).single();
+    }
+
+    private void subscribe(UUID device, RequestPostProcessor session, String token) throws Exception {
+        http.perform(put("/v1/devices/{id}", device).with(session).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("fcmToken", token)))).andExpect(status().isNoContent());
     }
 
     private void reportAndRemove(UUID reporter, String type, String target) throws Exception {

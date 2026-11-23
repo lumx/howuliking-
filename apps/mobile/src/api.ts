@@ -1,3 +1,4 @@
+import { requestDeadlines } from '@/client-policy';
 import {
   AccountsApi,
   ActivityApi,
@@ -171,10 +172,15 @@ export const api = {
   },
 
   notificationPreferences: (sessionId: string) => clients(sessionId).activity.getNotificationPreferences(),
-  saveNotificationPreferences: (value: { friendActivity: boolean; roundInvites: boolean; roundUpdates: boolean }, sessionId: string) => clients(sessionId).activity.saveNotificationPreferences({ notificationPreferences: value }),
+  updateNotificationPreference: (category: 'friendActivity' | 'roundInvites' | 'roundUpdates', enabled: boolean, sessionId: string) =>
+    clients(sessionId).activity.updateNotificationPreference({ notificationPreferenceChange: { category, enabled } }),
+  deviceStatus: (id: string, sessionId: string) => clients(sessionId).activity.getDeviceStatus({ id }),
+  removeDevice: (id: string, sessionId: string) => clients(sessionId).activity.unregisterDevice({ id }),
   unregisterDevice: (id: string, logoutToken: string, signal: AbortSignal) =>
     new ActivityApi(signOutConfiguration(logoutToken)).unregisterDevice({ id }, { signal }),
-  registerDevice: (id: string, fcmToken: string, sessionId: string, signal?: AbortSignal) => clients(sessionId).activity.registerDevice({ id, deviceInput: { fcmToken } }, { signal }),
+  registerDevice: (id: string, fcmToken: string, sessionId: string) =>
+    new ActivityApi(createApiConfiguration({ sessionId, deadlineMs: requestDeadlines.pushRegistrationMs }))
+      .registerDevice({ id, deviceInput: { fcmToken } }),
   report: (targetType: 'ROUND' | 'TEMPLATE' | 'ACCOUNT', targetId: string, reason: string, sessionId: string) => clients(sessionId).moderation.submitReport({ reportInput: { targetType, targetId, reason } }),
 };
 

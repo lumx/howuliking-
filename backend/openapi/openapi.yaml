@@ -1179,7 +1179,47 @@ paths:
                 "$ref": "#/components/schemas/NotificationPreferences"
         default:
           "$ref": "#/components/responses/Problem"
+    patch:
+      tags:
+        - "Activity"
+      operationId: "updateNotificationPreference"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/NotificationPreferenceChange"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/NotificationPreferences"
+        default:
+          "$ref": "#/components/responses/Problem"
   "/v1/devices/{id}":
+    get:
+      tags:
+        - "Activity"
+      operationId: "getDeviceStatus"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+      responses:
+        "200":
+          description: "Push availability and registration for this installation under the signed-in account and session."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/DeviceStatus"
+        default:
+          "$ref": "#/components/responses/Problem"
     put:
       tags:
         - "Activity"
@@ -2016,6 +2056,23 @@ components:
         - "friendActivity"
         - "roundInvites"
         - "roundUpdates"
+    NotificationPreferenceChange:
+      type: object
+      required: [category, enabled]
+      properties:
+        category:
+          type: string
+          enum: [friendActivity, roundInvites, roundUpdates]
+        enabled:
+          type: boolean
+    DeviceStatus:
+      type: object
+      required: [available, registered]
+      properties:
+        available:
+          type: boolean
+        registered:
+          type: boolean
     DeviceInput:
       type: "object"
       properties:

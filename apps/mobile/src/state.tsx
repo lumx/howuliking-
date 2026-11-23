@@ -10,9 +10,10 @@ import { fetch as expoFetch } from 'expo/fetch';
 
 import { api, Group, Person, Question, Template, newIdempotencyKey, setApiAuthAdapter, termsVersion } from '@/api';
 import { clearAuthenticatedImageCache } from '@/media';
-import { unregisterPushDevice } from '@/push';
+import { clearDeletedPushDevices, unregisterPushDevice } from '@/push';
 import { inviteStoragePrefix } from '@/pending-invites';
 import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft } from '@/round-draft';
+import { requestDeadlines } from '@/client-policy';
 import { createSessionStorage } from '@/session-storage';
 
 import { clearCrashCorrelation } from '@/crash-correlation';
@@ -192,9 +193,9 @@ async function revokeSignedOutSession(opaqueToken: string | undefined, session: 
       accessToken = (await exchangeSessionToken(opaqueToken)).accessToken;
     }
     if (accessToken) {
-      await unregisterPushDevice(accessToken).catch(() => {});
+      if (session) await unregisterPushDevice(session.accountId, session.providerId, accessToken).catch(() => {});
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5_000);
+      const timer = setTimeout(() => controller.abort(), requestDeadlines.signOutStepMs);
       try {
         await api.revokeSession(accessToken, controller.signal);
         apiRevoked = true;
@@ -207,7 +208,7 @@ async function revokeSignedOutSession(opaqueToken: string | undefined, session: 
   }
   if (!opaqueToken) return apiRevoked;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5_000);
+  const timer = setTimeout(() => controller.abort(), requestDeadlines.signOutStepMs);
   try {
     const { response } = await authRequest('/self-service/logout/api', {
       method: 'DELETE',
@@ -242,6 +243,7 @@ type SessionContextValue = {
   user: Person | null;
   accountBoundary: number;
   sessionId?: string;
+  providerSessionId?: string;
   email?: string;
   loading: boolean;
   sessionError?: string;
@@ -415,8 +417,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
       }
       const previous = scope.current;
       const previousToken = latestSession.current?.accessToken;
-      if (previousToken && previous && previous.accountId !== next.accountId) {
-        void unregisterPushDevice(previousToken).catch(() => {});
+      if (previousToken && previous && (previous.accountId !== next.accountId || previous.providerId !== next.providerId)) {
+        void unregisterPushDevice(previous.accountId, previous.providerId, previousToken).catch(() => {});
       }
       latestSession.current = next;
       const scopeChanged = previous?.accountId !== next.accountId || previous.providerId !== next.providerId;
@@ -583,6 +585,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       user,
       accountBoundary,
       sessionId,
+      providerSessionId: scope.current?.providerId,
       email,
       loading,
       sessionError,
@@ -786,6 +789,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }
         try {
           await Promise.all([
+            clearDeletedPushDevices(user.id),
             clearPendingRoundUpload(user.id),
             clearRoundDraft(user.id),
             AsyncStorage.getAllKeys().then((keys) =>

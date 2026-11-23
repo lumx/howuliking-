@@ -6,7 +6,8 @@ import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { termsVersion } from '@/api';
 import { TermsConsent } from '@/components/terms-consent';
-import { pushEnabled, refreshPushDevice, registerDeviceToken } from '@/push';
+import { firebasePush } from '@/push-platform';
+import { PushSettingsProvider } from '@/push-settings';
 import { DataProvider, SessionProvider, useSession } from '@/state';
 import { restoreCrashReporting } from '@/crash-reporting';
 import { DiagnosticsProvider } from '@/diagnostics-settings';
@@ -16,10 +17,9 @@ import { useColors } from '@/theme';
 function PushNavigation() {
   const router = useRouter();
   const navigationKey = useRootNavigationState()?.key;
-  const { sessionId, user } = useSession();
 
   useEffect(() => {
-    if (!pushEnabled || !navigationKey) return;
+    if (!firebasePush || !navigationKey) return;
     let active = true;
     let unsubscribe: (() => void) | undefined;
     const open = (notification: { data?: Record<string, unknown> } | null) => {
@@ -42,19 +42,6 @@ function PushNavigation() {
     return () => { active = false; unsubscribe?.(); };
   }, [navigationKey, router]);
 
-  useEffect(() => {
-    if (!pushEnabled || !sessionId || !user?.username) return;
-    let active = true;
-    let unsubscribe: (() => void) | undefined;
-    void import('@react-native-firebase/messaging').then(async ({ getMessaging, onTokenRefresh }) => {
-      if (!active) return;
-      unsubscribe = onTokenRefresh(getMessaging(), (fcmToken) => {
-        if (active) void registerDeviceToken(sessionId, fcmToken).catch(() => {});
-      });
-      await refreshPushDevice(sessionId);
-    }).catch(() => {});
-    return () => { active = false; unsubscribe?.(); };
-  }, [sessionId, user?.username]);
   return null;
 }
 
@@ -95,9 +82,11 @@ export default function RootLayout() {
     <GestureHandlerRootView style={styles.root}>
       <ThemeProvider value={theme}>
         <SessionProvider>
-          <DiagnosticsProvider>
-            <AppNavigation dark={dark} backgroundColor={colors.canvas} />
-          </DiagnosticsProvider>
+          <PushSettingsProvider>
+            <DiagnosticsProvider>
+              <AppNavigation dark={dark} backgroundColor={colors.canvas} />
+            </DiagnosticsProvider>
+          </PushSettingsProvider>
           <PushNavigation />
         </SessionProvider>
       </ThemeProvider>

@@ -10,6 +10,13 @@ load_local_env() {
     fi
 }
 
+load_scrape_token() {
+    local scrape_token="${OBS_SECRETS_DIR:-$PWD/.data/observability}/scrape-token"
+    if [[ -z "${RATING_SCRAPE_TOKEN:-}" && -r "$scrape_token" ]]; then
+        export RATING_SCRAPE_TOKEN="$(<"$scrape_token")"
+    fi
+}
+
 validate_profile() {
     case "$1" in
         local|dev|prod) ;;
@@ -22,6 +29,7 @@ compose() {
 }
 
 maven() {
+    backend/mvnw -q -ntp -f pom.xml -pl notification-events -am install -DskipTests
     (cd backend && ./mvnw --batch-mode --no-transfer-progress "$@")
 }
 
@@ -35,7 +43,7 @@ backend_verify() {
         export DOCKER_HOST="unix://$socket"
         export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
     fi
-    maven verify "$@"
+    backend/mvnw -B -ntp -f pom.xml verify -Dsurefire.failIfNoSpecifiedTests=false "$@"
 }
 
 case "${1:-}" in
@@ -55,7 +63,17 @@ case "${1:-}" in
         echo "PostgreSQL through PgDog or the local S3 bucket did not become ready." >&2
         exit 1
         ;;
-    down) load_local_env; compose down ;;
+    notifications:up)
+        load_local_env
+        load_scrape_token
+        backend/mvnw -B -ntp -f pom.xml -pl notification-service -am -DskipTests package
+        compose --profile notifications up -d --build redis notification-service
+        ;;
+    notifications:down)
+        load_local_env
+        compose --profile notifications stop notification-service redis
+        ;;
+    down) load_local_env; compose --profile notifications down ;;
     auth:up|auth:down)
         auth_dir="$PWD/.data/auth"
         if [[ "$1" == auth:up ]]; then
@@ -85,10 +103,7 @@ case "${1:-}" in
             load_local_env
             export RATING_LOCAL_AUTH_JWKS_FILE="${RATING_LOCAL_AUTH_JWKS_FILE:-$PWD/.data/auth/public.jwks.json}"
             export RATING_AUTH_ADMIN_URL="${RATING_AUTH_ADMIN_URL:-http://127.0.0.1:4434}"
-            scrape_token="${OBS_SECRETS_DIR:-$PWD/.data/observability}/scrape-token"
-            if [[ -z "${RATING_SCRAPE_TOKEN:-}" && -r "$scrape_token" ]]; then
-                export RATING_SCRAPE_TOKEN="$(<"$scrape_token")"
-            fi
+            load_scrape_token
             if [[ "${RATING_LOG_FILE_FORMAT:-}" == logstash ]]; then
                 export RATING_LOG_FILE="${RATING_LOG_FILE:-${OBS_APP_LOG_DIR:-$PWD/.data/logs}/backend.log}"
             fi
@@ -129,6 +144,7 @@ case "${1:-}" in
     *)
         cat >&2 <<EOF
 Usage: $0 {up|down|auth:up|auth:down|status|logs|api:generate|backend:verify|check}
+       $0 notifications:{up|down}
        $0 {backend|mobile|ios|android} [local|dev|prod]
        $0 observability:{up|down|status} [metrics|infra|traces|crash|full]
        $0 observability:sample

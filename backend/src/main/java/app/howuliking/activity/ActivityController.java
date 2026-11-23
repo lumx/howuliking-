@@ -9,6 +9,9 @@ import java.util.UUID;
 
 import app.howuliking.ApiFailure;
 import app.howuliking.CurrentAccount;
+import app.howuliking.SessionRevocations;
+import app.howuliking.generated.model.DeviceStatus;
+import app.howuliking.generated.model.NotificationPreferenceChange;
 import app.howuliking.ConditionalResponse;
 import app.howuliking.PageAnchor;
 import app.howuliking.generated.api.ActivityApi;
@@ -18,6 +21,7 @@ import app.howuliking.generated.model.ActivityPage;
 import app.howuliking.generated.model.DeviceInput;
 import app.howuliking.generated.model.NotificationPreferences;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -128,10 +132,43 @@ class ActivityController implements ActivityApi {
 
     @Override
     @Transactional
+    public ResponseEntity<NotificationPreferences> updateNotificationPreference(NotificationPreferenceChange change) {
+        String column = switch (change.getCategory()) {
+            case FRIEND_ACTIVITY -> "friend_activity";
+            case ROUND_INVITES -> "round_invites";
+            case ROUND_UPDATES -> "round_updates";
+        };
+        jdbc.sql("""
+                insert into notification_preferences (user_id, %1$s) values (:owner, :enabled)
+                on conflict (user_id) do update set %1$s = excluded.%1$s
+                """.formatted(column)).param("owner", activeUser(true)).param("enabled", change.getEnabled()).update();
+        return getNotificationPreferences();
+    }
+
+    @Override
+    public ResponseEntity<DeviceStatus> getDeviceStatus(UUID id) {
+        boolean registered = jdbc.sql("""
+                select exists(select 1 from push_devices where id = :id and user_id = :owner
+                    and (session_id = :session or session_id is null))
+                """).param("id", id).param("owner", activeUser()).param("session", SessionRevocations.sessionId(CurrentAccount.jwt()))
+                .query(Boolean.class).single();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new DeviceStatus(pushEnabled, registered));
+    }
+
+    @Override
+    @Transactional
     public ResponseEntity<Void> registerDevice(UUID id, DeviceInput input) {
         UUID owner = activeUser(true);
         if (!pushEnabled) {
             return ResponseEntity.noContent().build();
+        }
+        UUID session = SessionRevocations.sessionId(CurrentAccount.jwt());
+        if (jdbc.sql("""
+                select exists(select 1 from api_session_revocations
+                    where account_id = :owner and session_id = :session and expires_at > now())
+                """).param("owner", owner).param("session", session).query(Boolean.class).single()) {
+            throw new ApiFailure(HttpStatus.FORBIDDEN, "ACCESS_DENIED", "Sign in again.");
         }
         // Serialize registration for a token even when no device row exists yet.
         jdbc.sql("select pg_advisory_xact_lock(hashtextextended('push-token:' || :token, 0))")
@@ -142,10 +179,10 @@ class ActivityController implements ActivityApi {
         jdbc.sql("delete from push_devices where token = :token and id <> :id")
                 .param("token", input.getFcmToken()).param("id", id).update();
         int registered = jdbc.sql("""
-                insert into push_devices (id, user_id, token) values (:id, :owner, :token)
-                on conflict(id) do update set user_id = excluded.user_id, token = excluded.token
+                insert into push_devices (id, user_id, token, session_id) values (:id, :owner, :token, :session)
+                on conflict(id) do update set user_id = excluded.user_id, token = excluded.token, session_id = excluded.session_id
                 where push_devices.user_id = excluded.user_id or push_devices.token = excluded.token
-                """).param("id", id).param("owner", owner).param("token", input.getFcmToken()).update();
+                """).param("id", id).param("owner", owner).param("session", session).param("token", input.getFcmToken()).update();
         if (registered == 0) {
             throw new ApiFailure(HttpStatus.CONFLICT, "DEVICE_ALREADY_REGISTERED", "Register this device again.");
         }
@@ -158,8 +195,11 @@ class ActivityController implements ActivityApi {
 
     @Override
     public ResponseEntity<Void> unregisterDevice(UUID id) {
-        jdbc.sql("delete from push_devices where id = :id and user_id = :owner")
-                .param("id", id).param("owner", CurrentAccount.id()).update();
+        jdbc.sql("""
+                delete from push_devices where id = :id and user_id = :owner
+                    and (session_id = :session or session_id is null)
+                """).param("id", id).param("owner", CurrentAccount.id())
+                .param("session", SessionRevocations.sessionId(CurrentAccount.jwt())).update();
         return ResponseEntity.noContent().build();
     }
 

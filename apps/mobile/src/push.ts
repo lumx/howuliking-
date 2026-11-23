@@ -1,58 +1,193 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
 import { randomUUID } from 'expo-crypto';
-import { Platform } from 'react-native';
 import { api, isApiSessionCurrent } from '@/api';
+import { requestDeadlines } from '@/client-policy';
+import { invalidatePushToken, pushEnabled, pushPermission, pushToken } from '@/push-platform';
 
-export const pushEnabled = Boolean(Constants.expoConfig?.extra?.firebasePush?.[Platform.OS]);
-const pushDeviceKey = 'hul-fcm-device-id';
-let deviceOperations = Promise.resolve();
+export type PhoneState = 'loading' | 'off' | 'on' | 'blocked' | 'enabling' | 'removing' | 'unavailable' | 'unknown';
+type Device = { id: string; choice: 'subscribe' | 'subscribed' | 'remove' };
+const legacyKey = 'hul-fcm-device-id';
+const tokenOwnerKey = 'push.token-owner';
+const accountPrefix = (account: string) => `push.device.${account}.`;
+const storageKey = (account: string, provider: string) => accountPrefix(account) + provider;
 
-function enqueueDeviceOperation(operation: () => Promise<void>) {
-  const result = deviceOperations.then(operation);
-  deviceOperations = result.catch(() => {});
-  return result;
+export async function clearDeletedPushDevices(account: string) {
+  const keys = await AsyncStorage.getAllKeys();
+  await AsyncStorage.multiRemove(keys.filter(key => key.startsWith(accountPrefix(account))));
 }
 
-async function withDeadline(milliseconds: number, operation: (signal: AbortSignal) => Promise<void>) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), milliseconds);
-  try {
-    await operation(controller.signal);
-  } finally {
-    clearTimeout(timer);
+let operations = Promise.resolve();
+function serialized(operation: () => Promise<void>) {
+  const next = operations.then(operation);
+  operations = next.catch(() => {});
+  return next;
+}
+
+async function readDevice(key: string): Promise<Device | undefined> {
+  const value = await AsyncStorage.getItem(key);
+  return value ? JSON.parse(value) : undefined;
+}
+
+// Native invalidation can fail offline. Retain the owner marker until it succeeds,
+// and retire the old token before a different signed-in session can use messaging.
+async function retireToken(owner: string) {
+  if (!pushEnabled || await AsyncStorage.getItem(tokenOwnerKey) !== owner) return;
+  await invalidatePushToken();
+  await AsyncStorage.removeItem(tokenOwnerKey);
+}
+
+// Old builds saved the installation ID after obtaining a native token, without an owner marker.
+async function retireLegacyDevice(id: string) {
+  if (!pushEnabled || await AsyncStorage.getItem(legacyKey) !== id) return;
+  if (!await AsyncStorage.getItem(tokenOwnerKey)) await invalidatePushToken();
+  await AsyncStorage.removeItem(legacyKey);
+}
+
+export function cleanSignedOutPhone() {
+  return serialized(async () => {
+    const owner = await AsyncStorage.getItem(tokenOwnerKey);
+    if (owner) await retireToken(owner);
+    const legacy = await AsyncStorage.getItem(legacyKey);
+    if (legacy) await retireLegacyDevice(legacy);
+  });
+}
+
+export function phoneSubscription(account: string, provider: string, session: string, show: (state: PhoneState) => void) {
+  const key = storageKey(account, provider);
+  let active = true;
+  let revision = 0;
+  let lastToken: string | undefined;
+  const probeId = randomUUID();
+  const current = () => active && isApiSessionCurrent(session);
+
+  function sync(change?: boolean) {
+    if (change !== undefined) revision++;
+    const version = revision;
+    const valid = () => current() && version === revision;
+    return serialized(async () => {
+      if (!valid()) return;
+      let fallback: PhoneState = 'unknown';
+      try {
+        const tokenOwner = await AsyncStorage.getItem(tokenOwnerKey);
+        if (tokenOwner && tokenOwner !== key) await retireToken(tokenOwner);
+        let device = await readDevice(key);
+        if (!valid()) return;
+        const legacy = !device && await AsyncStorage.getItem(legacyKey);
+        if (legacy && change === false) {
+          // Persist withdrawal even if the owner check is offline. DELETE checks owner and session.
+          device = { id: legacy, choice: 'remove' };
+        } else if (legacy) {
+          // A previous build saved the ID before registering. Verify ownership before adopting it.
+          const status = await api.deviceStatus(legacy, session);
+          if (!valid()) return;
+          if (status.registered) {
+            device = { id: legacy, choice: 'subscribe' };
+            await AsyncStorage.setItem(key, JSON.stringify(device));
+            await AsyncStorage.setItem(tokenOwnerKey, key);
+            await AsyncStorage.removeItem(legacyKey);
+          } else if (pushEnabled) {
+            await retireLegacyDevice(legacy);
+          }
+        }
+        if (!valid()) return;
+        if (!pushEnabled && !device) { show('unavailable'); return; }
+        const id = change === true && !device ? randomUUID() : device?.id ?? probeId;
+        const permission = !pushEnabled || change === false ? 'undetermined' : await pushPermission(change === true);
+        const allowed = permission === 'allowed';
+        if (!valid()) return;
+        if (change === false || (!allowed && device)) {
+          device = { id, choice: 'remove' };
+        } else if (change === true && allowed) {
+          device = { id, choice: 'subscribe' };
+        }
+        if (device && (change !== undefined || (!allowed && device.choice === 'remove'))) {
+          await AsyncStorage.setItem(key, JSON.stringify(device));
+        }
+        if (!valid()) return;
+        if (device?.choice === 'remove') {
+          fallback = 'removing';
+          show(fallback);
+          lastToken = undefined;
+          // Either endpoint can be temporarily offline. Always attempt both cleanup paths.
+          try {
+            await api.removeDevice(id, session);
+          } finally {
+            await retireToken(key);
+            await retireLegacyDevice(id);
+          }
+          if (!valid()) return;
+          await AsyncStorage.removeItem(key);
+          if (valid()) show(change === false || allowed ? 'off' : 'blocked');
+          return;
+        }
+        if (device?.choice === 'subscribe') {
+          fallback = 'enabling';
+          show(fallback);
+        }
+        const status = await api.deviceStatus(id, session);
+        if (!valid()) return;
+        if (!status.available) { show('unavailable'); return; }
+        if (!device || !allowed) {
+          show(permission === 'denied' ? 'blocked' : 'off');
+          return;
+        }
+        if (device.choice === 'subscribed' && !status.registered) {
+          await retireToken(key);
+          await AsyncStorage.removeItem(key);
+          if (valid()) show('off');
+          return;
+        }
+        await AsyncStorage.setItem(tokenOwnerKey, key);
+        if (!valid()) return;
+        const token = await pushToken(id);
+        if (!valid()) return;
+        if (!status.registered || token !== lastToken) {
+          // If the initial registration response is lost, a positive status confirms this token.
+          if (!status.registered) lastToken = token;
+          await api.registerDevice(id, token, session);
+          if (!valid()) return;
+          const confirmation = await api.deviceStatus(id, session);
+          if (!valid()) return;
+          if (!confirmation.available) { show('unavailable'); return; }
+          if (!confirmation.registered) { show('unknown'); return; }
+          lastToken = token;
+        }
+        if (device.choice !== 'subscribed') await AsyncStorage.setItem(key, JSON.stringify({ id, choice: 'subscribed' }));
+        if (valid()) show('on');
+      } catch {
+        if (valid()) show(fallback);
+      }
+    });
   }
+
+  return { sync, close() { active = false; } };
 }
 
-export function registerDeviceToken(sessionId: string, fcmToken: string, allowNewDevice = false) {
-  if (!pushEnabled) return Promise.resolve();
-  return enqueueDeviceOperation(async () => {
-    const saved = await AsyncStorage.getItem(pushDeviceKey);
-    if (!isApiSessionCurrent(sessionId) || (!saved && !allowNewDevice)) return;
-    const id = saved ?? randomUUID();
-    // Persist the id before the request so sign-out can clean up a partial registration.
-    if (!saved) await AsyncStorage.setItem(pushDeviceKey, id);
-    await withDeadline(10_000, (signal) => api.registerDevice(id, fcmToken, sessionId, signal));
+// Use the departing session's storage key and JWT even if a new account is already active.
+export async function unregisterPushDevice(account: string, provider: string, logoutToken: string) {
+  const key = storageKey(account, provider);
+  const controller = new AbortController();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  // OS token invalidation or a prior native request can wait for connectivity.
+  // Keep API session revocation independent of that local cleanup.
+  const deadline = new Promise<void>(resolve => {
+    timeout = setTimeout(() => { controller.abort(); resolve(); }, requestDeadlines.signOutStepMs);
   });
-}
-
-export async function refreshPushDevice(sessionId: string) {
-  if (!await AsyncStorage.getItem(pushDeviceKey)) return;
-  const { getMessaging, getToken } = await import('@react-native-firebase/messaging');
-  await registerDeviceToken(sessionId, await getToken(getMessaging()));
-}
-
-export async function registerPushDevice(sessionId: string) {
-  const { getMessaging, getToken } = await import('@react-native-firebase/messaging');
-  await registerDeviceToken(sessionId, await getToken(getMessaging()), true);
-}
-
-export function unregisterPushDevice(logoutToken: string) {
-  if (!pushEnabled) return Promise.resolve();
-  return enqueueDeviceOperation(async () => {
-    const id = await AsyncStorage.getItem(pushDeviceKey);
-    if (!id) return;
-    await AsyncStorage.removeItem(pushDeviceKey);
-    await withDeadline(5_000, (signal) => api.unregisterDevice(id, logoutToken, signal));
-  });
+  try {
+    await Promise.race([deadline, serialized(async () => {
+      const device = await readDevice(key);
+      const id = device?.id ?? await AsyncStorage.getItem(legacyKey);
+      if (!id) return;
+      await AsyncStorage.setItem(key, JSON.stringify({ id, choice: 'remove' }));
+      try {
+        await api.unregisterDevice(id, logoutToken, controller.signal);
+        await AsyncStorage.removeItem(key);
+      } finally {
+        await retireToken(key);
+        await retireLegacyDevice(id);
+      }
+    })]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }

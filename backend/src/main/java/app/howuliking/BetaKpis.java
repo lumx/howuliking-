@@ -16,7 +16,7 @@ class BetaKpis {
     private static final Logger log = LoggerFactory.getLogger(BetaKpis.class);
     private static final String[] KPIS = {"signups", "rounds_published", "votes_submitted", "friend_links_accepted",
             "activated_as_host", "activated_as_voter", "photo_uploading", "photo_processing", "photo_retrying",
-            "photo_dispatch_overdue_seconds"};
+            "photo_dispatch_overdue_seconds", "push_intent_overdue_seconds", "push_delivery_overdue_seconds"};
     private final AtomicReference<long[]> snapshot = new AtomicReference<>();
     private final JdbcClient jdbc;
 
@@ -54,10 +54,12 @@ class BetaKpis {
                            (select count(*) from signups s where exists (
                                select from rounds r where r.owner_id = s.id and r.status <> 'DELETED')),
                            (select count(*) from signups s where exists (select from ballots b where b.voter_id = s.id)),
-                           uploading, processing, retrying, overdue_seconds
+                           uploading, processing, retrying, overdue_seconds,
+                           greatest(0, extract(epoch from now() - (select min(created_at) from notification_intents)))::bigint,
+                           greatest(0, extract(epoch from now() - (select min(next_attempt_at) from push_deliveries)))::bigint
                     from recent cross join photo
                     """).query((rs, row) -> new long[] {rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4),
-                            rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getLong(10)}).single());
+                            rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getLong(10), rs.getLong(11), rs.getLong(12)}).single());
         } catch (DataAccessException failure) {
             snapshot.set(null);
             log.warn("Beta KPI refresh unavailable (exception={})", failure.getClass().getSimpleName());

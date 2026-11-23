@@ -10,6 +10,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SessionRevocations {
@@ -19,7 +20,7 @@ public class SessionRevocations {
         this.jdbc = jdbc;
     }
 
-    static UUID sessionId(Jwt jwt) {
+    public static UUID sessionId(Jwt jwt) {
         Object value = jwt.getClaims().get("sid");
         if (value instanceof String id) {
             var uuid = UUID.fromString(id);
@@ -33,6 +34,7 @@ public class SessionRevocations {
         throw new IllegalArgumentException("Missing session end");
     }
 
+    @Transactional
     public void revokeCurrentSession() {
         var token = CurrentAccount.jwt();
         UUID session;
@@ -47,6 +49,13 @@ public class SessionRevocations {
             throw new ApiFailure(HttpStatus.CONFLICT, "SESSION_REVOCATION_UNAVAILABLE",
                     "This access token is missing session revocation information.");
         }
+        UUID account = CurrentAccount.id();
+        // Registration holds a shared account lock through its revocation check and write.
+        jdbc.sql("select id from accounts where id = :account for update")
+                .param("account", account).query(UUID.class).optional();
+        // A registration predating session binding could belong to this departing session.
+        jdbc.sql("delete from push_devices where user_id = :account and (session_id = :session or session_id is null)")
+                .param("account", account).param("session", session).update();
         jdbc.sql("""
                 insert into api_session_revocations(account_id, session_id, expires_at)
                 values (:account, :session, :expiry)

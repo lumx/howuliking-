@@ -1,0 +1,13 @@
+**
+!pom.xml
+!backend/
+!backend/.mvn/**
+!backend/mvnw
+!backend/pom.xml
+!backend/openapi/**
+!backend/src/main/**
+!notification-events/
+!notification-events/pom.xml
+!notification-events/src/**
+!notification-service/
+!notification-service/pom.xml

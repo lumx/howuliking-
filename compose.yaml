@@ -1,5 +1,33 @@
 name: howuliking
 services:
+  redis:
+    profiles: [notifications]
+    image: docker.io/library/redis:8.10.1-alpine
+    mem_limit: 96m
+    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
+    ports:
+      - "127.0.0.1:${RATING_REDIS_PORT:-6379}:6379"
+  notification-service:
+    stop_grace_period: 60s
+    profiles: [notifications]
+    mem_limit: 384m
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      RATING_DB_SCHEMA: ${RATING_DB_SCHEMA:-howuliking}
+      RATING_JDBC_URL: jdbc:postgresql://pgdog:6432/${RATING_DB_NAME:-howuliking}
+      RATING_DB_USER: ${RATING_DB_USER:-howuliking}
+      RATING_DB_PASSWORD: ${RATING_DB_PASSWORD:-local-development}
+      RATING_REDIS_URL: redis://redis:6379
+      RATING_SCRAPE_TOKEN: ${RATING_SCRAPE_TOKEN:-}
+      RATING_TRACING_EXPORT: ${RATING_TRACING_EXPORT:-false}
+      RATING_OTLP_TRACES_URL: ${NOTIFICATION_OTLP_TRACES_URL:-http://alloy:4318/v1/traces}
+      RATING_LOG_FILE: /notification-logs/worker-$${HOSTNAME}.log
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"
+    volumes:
+      - notification-logs:/notification-logs
+    depends_on:
+      pgdog: {condition: service_started}
+    build: ./notification-service
   postgres:
     mem_limit: 512m
     image: localhost/howuliking-postgres:17-r1
@@ -46,5 +74,6 @@ services:
     volumes:
       - s3mock:/s3mockroot
 volumes:
+  notification-logs:
   postgres:
   s3mock:

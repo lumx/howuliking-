@@ -6,7 +6,7 @@ import { TermsLink } from '@/components/terms-consent';
 import { useSession } from '@/state';
 
 function destination(path?: string): Href {
-  if (path === '/templates' || path === '/new-round') return path;
+  if (path === '/activity' || path === '/templates' || path === '/new-round') return path;
   if (typeof path === 'string' && /^\/(r|f|t)\/[\w-]{1,100}$/.test(path)) return path as Href;
   return '/(tabs)';
 }

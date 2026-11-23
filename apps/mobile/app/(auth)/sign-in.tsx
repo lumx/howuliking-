@@ -39,7 +39,9 @@ export default function SignIn() {
     }
   }
 
-  if (focused && user?.username) return <Redirect href="/(tabs)" />;
+  if (focused && user?.username) {
+    return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
+  }
 
   return (
     <ScrollScreen keyboard contentStyle={styles.content}>

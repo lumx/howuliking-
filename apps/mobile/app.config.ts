@@ -41,6 +41,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
   const api = endpoint('EXPO_PUBLIC_API_URL', process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8080', local);
   const auth = endpoint('EXPO_PUBLIC_AUTH_URL', process.env.EXPO_PUBLIC_AUTH_URL ?? 'http://127.0.0.1:4433', local);
   const { suffix, scheme, label } = variants[profile];
+  const pushFixture = local && process.env.LOCAL_PUSH_FIXTURE === 'true';
   const firebaseIos = profile === 'local' ? undefined : process.env.GOOGLE_SERVICES_IOS;
   const firebaseAndroid = profile === 'local' ? undefined : process.env.GOOGLE_SERVICES_ANDROID;
   const crashDsn = process.env.CRASH_REPORTS_ENABLED === 'true' ? process.env.EXPO_PUBLIC_CRASH_DSN : undefined;
@@ -75,6 +76,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
     android: {
       ...android,
       allowBackup: false,
+      ...(pushFixture ? { permissions: [...(android.permissions ?? []), 'android.permission.POST_NOTIFICATIONS'] } : {}),
       package: android.package + suffix,
       googleServicesFile: firebaseAndroid,
       intentFilters: local ? undefined : [{
@@ -111,6 +113,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
       apiBaseUrl: api.href.replace(/\/$/, ''),
       authBaseUrl: auth.href.replace(/\/$/, ''),
       crashReporting: { dsn: crashDsn, smoke: crashSmoke },
+      pushFixture,
       firebasePush: { ios: Boolean(firebaseIos), android: Boolean(firebaseAndroid) },
     },
   };

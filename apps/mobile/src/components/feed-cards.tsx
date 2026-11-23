@@ -27,6 +27,9 @@ export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitte
   const notifications = view === 'notifications';
   const title = notifications ? 'Notifications' : 'Your activity';
   if (loading) return <Screen />;
+  if (notifications && !user?.username) {
+    return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/activity' } }} />;
+  }
   if (!user) return <Redirect href="/" />;
   if (!user.username) return <Redirect href="/(auth)/profile-setup" />;
 

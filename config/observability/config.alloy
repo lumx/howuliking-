@@ -111,6 +111,40 @@ loki.process "redacted" {
   forward_to = [loki.write.local.receiver]
 }
 
+local.file_match "notifications" {
+  path_targets = [{ "__path__" = "/notification-logs/*.log", "job" = "notifications" }]
+}
+
+loki.source.file "notifications" {
+  targets = local.file_match.notifications.targets
+  forward_to = [loki.process.notifications.receiver]
+}
+
+loki.process "notifications" {
+  stage.json {
+    expressions = { message = "message", level = "level", traceId = "traceId", spanId = "spanId", originTraceIds = "originTraceIds", stage = "stage", failureType = "failureType", claimed = "claimed", accepted = "accepted", local_us = "local_us", provider_us = "provider_us", rejected = "rejected", unregistered = "unregistered", retry = "retry", exhausted = "exhausted", affected = "affected", code = "code" }
+  }
+  stage.labels {
+    values = { event = "message", level = "level" }
+  }
+  stage.match {
+    selector = `{job="notifications", event!~"Push (batch complete|processing failed|provider failure|provider outcomes|shutdown incomplete)"}`
+    action = "drop"
+    drop_counter_reason = "not_allowlisted"
+  }
+  stage.label_drop {
+    values = ["event"]
+  }
+  stage.template {
+    source = "line"
+    template = `{{ dict "message" .message "traceId" .traceId "spanId" .spanId "originTraceIds" .originTraceIds "stage" .stage "failureType" .failureType "claimed" .claimed "accepted" .accepted "local_us" .local_us "provider_us" .provider_us "rejected" .rejected "unregistered" .unregistered "retry" .retry "exhausted" .exhausted "affected" .affected "code" .code | toJson }}`
+  }
+  stage.output {
+    source = "line"
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
 loki.write "local" {
   endpoint {
     url = "http://loki:3100/loki/api/v1/push"

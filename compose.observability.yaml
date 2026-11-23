@@ -7,6 +7,8 @@ services:
     environment:
       GOMEMLIMIT: 176MiB
       APP_METRICS_TARGET: ${APP_METRICS_TARGET:-host.containers.internal:8080}
+      OBS_REDIS_METRICS: ${OBS_REDIS_METRICS:-false}
+      NOTIFICATION_METRICS_TARGETS: ${NOTIFICATION_METRICS_TARGETS:-}
       APP_METRICS_TARGETS: ${APP_METRICS_TARGETS:-}
     ports: ["127.0.0.1:9091:9090"]
     volumes:
@@ -22,6 +24,7 @@ services:
     ports: ["127.0.0.1:3000:3000"]
     environment:
       GOMEMLIMIT: 352MiB
+      GF_DATABASE_WAL: "true"
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
@@ -53,6 +56,21 @@ services:
       DATA_SOURCE_URI: ${OBS_POSTGRES_HOST:-postgres}:5432/${OBS_APP_DB_NAME:-howuliking}?sslmode=${OBS_POSTGRES_SSLMODE:-disable}
       DATA_SOURCE_USER: rating_pg_metrics
       DATA_SOURCE_PASS: ${OBS_POSTGRES_EXPORTER_PASSWORD:-}
+  redis-exporter:
+    image: docker.io/oliver006/redis_exporter:v1.96.0@sha256:3d57b9eb142a62ffc600063606a41cd471cd53d81bed10be5b56b3a8918f2c26
+    profiles: [redis-metrics]
+    mem_limit: 48m
+    environment:
+      REDIS_ADDR: ${OBS_REDIS_ADDR:-redis://redis:6379}
+    command:
+      - -connection-timeout=2s
+      - -config-command=-
+      - -set-client-name=false
+      - -disable-scrape-endpoint
+      - -disable-exporting-key-values
+      - -exclude-latency-histogram-metrics
+      - -include-metrics-for-empty-databases=false
+      - -redis-only-metrics
   node-exporter:
     image: docker.io/prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     profiles: [infra]
@@ -78,6 +96,7 @@ services:
     volumes:
       - ./config/observability/config.alloy:/etc/alloy/config.alloy:ro
       - ${OBS_APP_LOG_DIR:-./.data/logs}:/app-logs:ro
+      - notification-logs:/notification-logs:ro
       - alloy:/var/lib/alloy
   loki:
     image: docker.io/grafana/loki:3.6.11
@@ -130,6 +149,7 @@ services:
       start_period: 2m
       retries: 3
 volumes:
+  notification-logs:
   prometheus:
   grafana:
   alertmanager:

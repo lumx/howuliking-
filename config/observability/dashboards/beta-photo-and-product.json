@@ -122,7 +122,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (name) (rating_beta_kpi{name!~\"photo_.*|activated_.*\"})",
+          "expr": "max by (name) (rating_beta_kpi{name=~\"signups|rounds_published|votes_submitted|friend_links_accepted\"})",
           "legendFormat": "{{name}}",
           "editorMode": "code"
         },

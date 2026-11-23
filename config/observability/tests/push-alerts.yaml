@@ -1,0 +1,74 @@
+rule_files:
+  - ../alerts.yaml
+evaluation_interval: 15s
+tests:
+  - name: Primary sees overdue work with no sender target configured
+    interval: 1m
+    input_series:
+      - series: 'rating_beta_kpi{job="spring",name="push_intent_overdue_seconds"}'
+        values: '121+60x5 0'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PushWorkOverdue
+        exp_alerts:
+          - exp_labels: {name: push_intent_overdue_seconds, severity: warning}
+            exp_annotations: {summary: "Push work overdue on the primary"}
+      - eval_time: 6m
+        alertname: PushWorkOverdue
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: PushSenderScrapeUnavailable
+        exp_alerts: []
+  - name: Page only for configured unreachable senders
+    interval: 1m
+    input_series:
+      - series: 'up{job="notifications",instance="sender-1:8081"}'
+        values: '0x3 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PushSenderScrapeUnavailable
+        exp_alerts:
+          - exp_labels: {job: notifications, instance: "sender-1:8081", severity: critical}
+            exp_annotations: {summary: "Configured sender metrics unavailable"}
+      - eval_time: 4m
+        alertname: PushSenderScrapeUnavailable
+        exp_alerts: []
+  - name: Frequent slow full batches breach the local sender target
+    interval: 1m
+    input_series:
+      - series: 'push_batch_local_seconds_count{job="notifications",size="full"}'
+        values: '0+10x18'
+      - series: 'push_batch_local_seconds_bucket{job="notifications",size="full",le="0.5"}'
+        values: '0+9x18'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: PushSenderProcessingSlow
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Fewer than 96% of full sender batches completed locally within 500 ms"}
+  - name: Sparse batches and slow provider calls leave the local latency alert quiet
+    interval: 1m
+    input_series:
+      - series: 'push_batch_local_seconds_count{job="notifications",size="full"}'
+        values: '0+1x18'
+      - series: 'push_batch_local_seconds_bucket{job="notifications",size="full",le="0.5"}'
+        values: '0x18'
+      - series: 'push_provider_wait_seconds_sum{job="notifications"}'
+        values: '0+1000x18'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: PushSenderProcessingSlow
+        exp_alerts: []
+  - name: Provider retries surface before the delivery budget is exhausted
+    interval: 1m
+    input_series:
+      - series: 'push_devices_total{job="notifications",outcome="retry"}'
+        values: '0+3x10'
+      - series: 'push_devices_total{job="notifications",outcome="accepted"}'
+        values: '0+5x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: PushProviderRetries
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Push provider retries exceed 20% of attempted device outcomes"}

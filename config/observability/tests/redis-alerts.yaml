@@ -1,0 +1,57 @@
+rule_files: [../alerts.yaml]
+evaluation_interval: 15s
+tests:
+  - name: Optional Redis scrape disabled
+    alert_rule_test:
+      - {eval_time: 10m, alertname: RedisExporterScrapeUnavailable, exp_alerts: []}
+      - {eval_time: 10m, alertname: RedisUnavailable, exp_alerts: []}
+      - {eval_time: 10m, alertname: RedisEvictionPressure, exp_alerts: []}
+  - name: Distinguish exporter loss from Redis loss and recovery
+    interval: 30s
+    input_series:
+      - series: 'up{job="redis",instance="cache"}'
+        values: '0x5 1x8'
+      - series: 'redis_up{job="redis",instance="cache"}'
+        values: '0x11 1x2'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: RedisExporterScrapeUnavailable
+        exp_alerts:
+          - exp_labels: {job: redis, instance: cache, severity: warning}
+            exp_annotations: {summary: "Configured Redis exporter scrape unavailable"}
+      - {eval_time: 2m30s, alertname: RedisUnavailable, exp_alerts: []}
+      - {eval_time: 5m, alertname: RedisExporterScrapeUnavailable, exp_alerts: []}
+      - eval_time: 5m
+        alertname: RedisUnavailable
+        exp_alerts:
+          - exp_labels: {job: redis, instance: cache, severity: warning}
+            exp_annotations: {summary: "Exporter cannot reach or authenticate to Redis"}
+      - {eval_time: 6m, alertname: RedisUnavailable, exp_alerts: []}
+  - name: Memory pressure needs a positive cap and recurring evictions
+    interval: 30s
+    input_series:
+      - series: 'redis_memory_used_bytes{job="redis",instance="churn"}'
+        values: '95x15'
+      - series: 'redis_memory_max_bytes{job="redis",instance="churn"}'
+        values: '100x15'
+      - series: 'redis_evicted_keys_total{job="redis",instance="churn"}'
+        values: '0+1x15'
+      - series: 'redis_memory_used_bytes{job="redis",instance="uncapped"}'
+        values: '95x15'
+      - series: 'redis_memory_max_bytes{job="redis",instance="uncapped"}'
+        values: '0x15'
+      - series: 'redis_evicted_keys_total{job="redis",instance="uncapped"}'
+        values: '0+1x15'
+      - series: 'redis_memory_used_bytes{job="redis",instance="quiet"}'
+        values: '95x15'
+      - series: 'redis_memory_max_bytes{job="redis",instance="quiet"}'
+        values: '100x15'
+      - series: 'redis_evicted_keys_total{job="redis",instance="quiet"}'
+        values: '0x15'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: RedisEvictionPressure, exp_alerts: []}
+      - eval_time: 7m
+        alertname: RedisEvictionPressure
+        exp_alerts:
+          - exp_labels: {job: redis, instance: churn, severity: warning}
+            exp_annotations: {summary: "Redis is near maxmemory with recurring evictions"}

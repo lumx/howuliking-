@@ -46,3 +46,58 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "Product snapshot query is unavailable"}
+  - name: redis
+    rules:
+      - alert: RedisExporterScrapeUnavailable
+        expr: up{job="redis"} == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Configured Redis exporter scrape unavailable"}
+      - alert: RedisUnavailable
+        expr: redis_up{job="redis"} == 0 and on(job, instance) up{job="redis"} == 1
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Exporter cannot reach or authenticate to Redis"}
+      - alert: RedisEvictionPressure
+        expr: |
+          (redis_memory_used_bytes{job="redis"} / (redis_memory_max_bytes{job="redis"} > 0) > 0.9)
+          and (increase(redis_evicted_keys_total{job="redis"}[5m]) > 0)
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Redis is near maxmemory with recurring evictions"}
+  - name: push
+    rules:
+      - alert: PushSenderScrapeUnavailable
+        expr: up{job="notifications"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Configured sender metrics unavailable"}
+      - alert: PushWorkOverdue
+        expr: max by (name) (rating_beta_kpi{job="spring",name=~"push_(intent|delivery)_overdue_seconds"}) > 120
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Push work overdue on the primary"}
+      - alert: PushWorkerErrors
+        expr: sum by (stage) (increase(push_worker_failures_total{job="notifications"}[5m])) >= 2
+        labels: {severity: warning}
+        annotations: {summary: "Recurring sender failures"}
+      - alert: PushProviderRetries
+        expr: |
+          (sum(increase(push_devices_total{job="notifications",outcome="retry"}[5m])) >= 5)
+          and (sum(rate(push_devices_total{job="notifications",outcome="retry"}[5m]))
+            / sum(rate(push_devices_total{job="notifications",outcome!="skipped"}[5m])) > 0.2)
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "Push provider retries exceed 20% of attempted device outcomes"}
+      - alert: PushProviderDeliveryFailed
+        expr: sum by (outcome) (increase(push_devices_total{job="notifications",outcome=~"exhausted|rejected"}[15m])) > 0
+        labels: {severity: warning}
+        annotations: {summary: "Push provider rejected a message or retries were exhausted"}
+      - alert: PushSenderProcessingSlow
+        expr: |
+          (sum(rate(push_batch_local_seconds_bucket{job="notifications",size="full",le="0.5"}[15m]))
+            / sum(rate(push_batch_local_seconds_count{job="notifications",size="full"}[15m])) < 0.96)
+          and (sum(increase(push_batch_local_seconds_count{job="notifications",size="full"}[15m])) >= 25)
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Fewer than 96% of full sender batches completed locally within 500 ms"}

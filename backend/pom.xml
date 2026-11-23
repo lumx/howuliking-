@@ -4,31 +4,17 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
-        <relativePath/>
+        <groupId>app.howuliking</groupId>
+        <artifactId>server-projects</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
     </parent>
-    <groupId>app.howuliking</groupId>
     <artifactId>how-u-liking</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
     <properties>
-        <java.version>25</java.version>
         <openapi-generator.version>7.27.0</openapi-generator.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <aws-sdk.version>2.59.2</aws-sdk.version>
-        <opentelemetry.version>1.67.0</opentelemetry.version>
         <openapi.spec>${project.basedir}/openapi/openapi.yaml</openapi.spec>
     </properties>
-    <dependencyManagement>
-        <dependencies>
-            <dependency>
-                <groupId>com.google.guava</groupId>
-                <artifactId>guava</artifactId>
-                <version>33.7.2-jre</version>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -87,9 +73,13 @@
             <version>${mapstruct.version}</version>
         </dependency>
         <dependency>
-            <groupId>com.google.firebase</groupId>
-            <artifactId>firebase-admin</artifactId>
-            <version>9.12.0</version>
+            <groupId>app.howuliking</groupId>
+            <artifactId>notification-events</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
