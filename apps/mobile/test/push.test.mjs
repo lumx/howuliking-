@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { register } from 'node:module';
 import test from 'node:test';
 
 const saved = new Map();
@@ -38,10 +38,13 @@ const modules = {
   '@/client-policy': 'export const requestDeadlines = {signOutStepMs:5000}',
   '@/push-platform': 'export const pushEnabled = true; export const {pushToken, pushPermission, invalidatePushToken} = globalThis.pushTest',
 };
-registerHooks({ resolve(specifier, context, next) {
-  const source = modules[specifier];
-  return source ? { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true } : next(specifier, context);
-} });
+register('data:text/javascript,' + encodeURIComponent(`
+  const modules = ${JSON.stringify(modules)};
+  export function resolve(specifier, context, next) {
+    if (!Object.hasOwn(modules, specifier)) return next(specifier, context);
+    return { url: 'data:text/javascript,' + encodeURIComponent(modules[specifier]), shortCircuit: true };
+  }
+`));
 const { phoneSubscription } = await import('../src/push.ts');
 
 test.beforeEach(() => {
