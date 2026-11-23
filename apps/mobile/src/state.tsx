@@ -10,7 +10,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 
 import { api, Group, Person, Question, Template, newIdempotencyKey, setApiAuthAdapter, termsVersion } from '@/api';
 import { clearAuthenticatedImageCache } from '@/media';
-import { clearDeletedPushDevices, unregisterPushDevice } from '@/push';
+import { clearDeletedPushDevices, prepareNewProfilePushOffer, unregisterPushDevice } from '@/push';
 import { inviteStoragePrefix } from '@/pending-invites';
 import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft } from '@/round-draft';
 import { requestDeadlines } from '@/client-policy';
@@ -244,6 +244,7 @@ type SessionContextValue = {
   accountBoundary: number;
   sessionId?: string;
   providerSessionId?: string;
+  sessionAccountId?: string;
   email?: string;
   loading: boolean;
   sessionError?: string;
@@ -586,6 +587,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       accountBoundary,
       sessionId,
       providerSessionId: scope.current?.providerId,
+      sessionAccountId: scope.current?.accountId,
       email,
       loading,
       sessionError,
@@ -688,6 +690,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
         const current = scope.current;
         if (!sessionId || current?.id !== sessionId) throw new Error('Your session expired. Sign in again.');
         const saved = await api.updateMe(profile, sessionId);
+        if (!user?.username && scope.current === current) {
+          await prepareNewProfilePushOffer(saved.id).catch(() => {});
+        }
         if (scope.current === current) setUser(saved);
       },
       async requestEmailChange(nextEmail) {

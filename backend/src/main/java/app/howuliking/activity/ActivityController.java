@@ -155,7 +155,7 @@ class ActivityController implements ActivityApi {
     public ResponseEntity<DeviceStatus> getDeviceStatus(UUID id) {
         boolean registered = jdbc.sql("""
                 select exists(select 1 from push_devices where id = :id and user_id = :owner
-                    and (session_id = :session or session_id is null))
+                    and expires_at > now() and (session_id = :session or session_id is null))
                 """).param("id", id).param("owner", activeUser()).param("session", SessionRevocations.sessionId(CurrentAccount.jwt()))
                 .query(Boolean.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -170,10 +170,11 @@ class ActivityController implements ActivityApi {
             return ResponseEntity.noContent().build();
         }
         UUID session = SessionRevocations.sessionId(CurrentAccount.jwt());
+        var sessionEnd = SessionRevocations.sessionEnd(CurrentAccount.jwt());
         if (jdbc.sql("""
-                select exists(select 1 from api_session_revocations
+                select :sessionEnd <= now() or exists(select 1 from api_session_revocations
                     where account_id = :owner and session_id = :session and expires_at > now())
-                """).param("owner", owner).param("session", session).query(Boolean.class).single()) {
+                """).param("owner", owner).param("session", session).param("sessionEnd", sessionEnd).query(Boolean.class).single()) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "ACCESS_DENIED", "Sign in again.");
         }
         // Serialize registration for a token even when no device row exists yet.
@@ -185,10 +186,13 @@ class ActivityController implements ActivityApi {
         jdbc.sql("delete from push_devices where token = :token and id <> :id")
                 .param("token", input.getFcmToken()).param("id", id).update();
         int registered = jdbc.sql("""
-                insert into push_devices (id, user_id, token, session_id) values (:id, :owner, :token, :session)
-                on conflict(id) do update set user_id = excluded.user_id, token = excluded.token, session_id = excluded.session_id
+                insert into push_devices (id, user_id, token, session_id, expires_at)
+                values (:id, :owner, :token, :session, least(:sessionEnd, now() + interval '30 days'))
+                on conflict(id) do update set user_id = excluded.user_id, token = excluded.token,
+                    session_id = excluded.session_id, expires_at = excluded.expires_at
                 where push_devices.user_id = excluded.user_id or push_devices.token = excluded.token
-                """).param("id", id).param("owner", owner).param("session", session).param("token", input.getFcmToken()).update();
+                """).param("id", id).param("owner", owner).param("session", session).param("token", input.getFcmToken())
+                .param("sessionEnd", sessionEnd).update();
         if (registered == 0) {
             throw new ApiFailure(HttpStatus.CONFLICT, "DEVICE_ALREADY_REGISTERED", "Register this device again.");
         }

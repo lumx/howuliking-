@@ -319,10 +319,25 @@ try {
     assert.equal((await jsonRequest('/v1/me', accessToken, 200)).id, identity);
     console.log('Fresh reauthentication and verified address change passed.');
 
+    const firstPhone = `/v1/devices/${randomUUID()}`;
+    const secondPhone = `/v1/devices/${randomUUID()}`;
+    const pushFixture = (await jsonRequest(firstPhone, accessToken, 200)).available;
+    const binding = { fcmToken: `local-fixture-${randomUUID()}` };
+    if (pushFixture) {
+      await jsonRequest(firstPhone, accessToken, 204, 'PUT', { fcmToken: `local-fixture-${randomUUID()}` });
+      await jsonRequest(secondPhone, freshAccessToken, 204, 'PUT', binding);
+      assert.equal((await jsonRequest(firstPhone, accessToken, 200)).registered, true);
+      assert.equal((await jsonRequest(secondPhone, freshAccessToken, 200)).registered, true);
+      assert.equal((await jsonRequest(firstPhone, freshAccessToken, 200)).registered, false);
+    }
     await jsonRequest('/v1/me/session', accessToken, 204, 'DELETE');
     await jsonRequest('/v1/me/session', accessToken, 204, 'DELETE');
     assert.equal((await profile(accessToken)).status, 403, 'The signed-out API session is immediately denied.');
     assert.equal((await profile(freshAccessToken)).status, 200, 'Another session for the same account keeps access.');
+    if (pushFixture) {
+      assert.equal((await jsonRequest(secondPhone, freshAccessToken, 200)).registered, true);
+      await jsonRequest(firstPhone, freshAccessToken, 204, 'PUT', { fcmToken: `local-fixture-${randomUUID()}` });
+    }
     const logout = await provider('/self-service/logout/api', {
       method: 'DELETE', body: { session_token: registered.session_token },
     });
@@ -330,6 +345,10 @@ try {
     assert.equal((await provider('/sessions/whoami?tokenize_as=api', { token: registered.session_token })).status, 401);
     assert.equal((await profile(freshAccessToken, { method: 'DELETE' })).status, 204);
     assert.equal((await profile(freshAccessToken)).status, 403, 'A deleted account cannot use its still-valid JWT.');
+    if (pushFixture) {
+      await jsonRequest(secondPhone, freshAccessToken, 403, 'PUT', { fcmToken: `local-fixture-${randomUUID()}` });
+      console.log('Signed multi-device registration, session cleanup and rejection of late token refresh passed.');
+    }
     const identityUrl = `${admin}/admin/identities/${identity}`;
     let removed = false;
     for (let attempt = 0; attempt < 45; attempt++) {

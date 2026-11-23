@@ -45,7 +45,8 @@ class IntentFanout {
                 ), expanded as (
                     insert into push_deliveries(activity_id, device_id, origin_trace_id, origin_span_id)
                     select r.activity_id, d.id, r.origin_trace_id, r.origin_span_id from ready r join push_devices d on d.user_id=r.user_id
-                    where d.id=any(:devices) and (d.registered_xid is null or pg_visible_in_snapshot(d.registered_xid, r.registrations))
+                    where d.id=any(:devices) and d.expires_at > now()
+                      and (d.registered_xid is null or pg_visible_in_snapshot(d.registered_xid, r.registrations))
                       and (r.categories & case when r.kind in ('FRIEND_REQUEST','FRIEND_ACCEPTED') then 1
                            when r.kind='ROUND_INVITE' then 2 else 4 end) <> 0
                     order by d.id for share of d on conflict do nothing

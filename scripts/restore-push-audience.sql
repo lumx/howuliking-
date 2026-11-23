@@ -5,6 +5,12 @@ begin;
 set local search_path to :"schema", pg_catalog;
 lock table notification_intents, push_devices, push_deliveries in share row exclusive mode nowait;
 
+select exists(select 1 from information_schema.columns where table_schema = :'schema'
+              and table_name = 'push_devices' and column_name = 'expires_at') as has_expiry \gset
+\if :has_expiry
+    delete from push_devices where expires_at <= now();
+\endif
+
 -- Both XID operands below came from the backup. Resolve that comparison
 -- before any registration or event can acquire a transaction ID on this cluster.
 select exists(select 1 from information_schema.columns where table_schema = :'schema'

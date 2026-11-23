@@ -220,7 +220,7 @@ class ModerationActivityTest {
         UUID first = UUID.randomUUID(), second = UUID.randomUUID();
         var firstSession = as(owner);
         var newSession = jwt().jwt(token -> token.subject(owner.toString())
-                .claim("sid", UUID.randomUUID().toString()));
+                .claim("sid", UUID.randomUUID().toString()).claim("session_end", Instant.now().plusSeconds(3600).toString()));
         subscribe(first, firstSession, "first");
         subscribe(second, newSession, "second");
         http.perform(get("/v1/devices/{id}", first).with(as(host))).andExpect(status().isOk())
@@ -288,6 +288,28 @@ class ModerationActivityTest {
                 .content("{\"fcmToken\":\"late-refresh\"}")).andExpect(status().isForbidden());
     }
 
+    @Test
+    void expiredSessionCannotRefreshAndCleanupPreservesTheOtherPhone() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "expiry_owner");
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        var end = Instant.now().plusSeconds(600).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var session = jwt().jwt(token -> token.subject(owner.toString()).claim("sid", owner.toString())
+                .claim("session_end", end.toString()));
+        subscribe(first, session, "first");
+        subscribe(second, as(owner), "second");
+        assertThat(jdbc.sql("select expires_at from push_devices where id=:id").param("id", first)
+                .query((row, i) -> row.getTimestamp(1).toInstant()).single()).isEqualTo(end);
+        jdbc.sql("update push_devices set expires_at=now() where id=:id").param("id", first).update();
+        http.perform(get("/v1/devices/{id}", first).with(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registered").value(false));
+        var expired = jwt().jwt(token -> token.subject(owner.toString()).claim("sid", owner.toString())
+                .claim("session_end", Instant.now().minusSeconds(1).toString()));
+        http.perform(put("/v1/devices/{id}", first).with(expired).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"fcmToken\":\"late\"}")).andExpect(status().isForbidden());
+        context.getBean(SessionRevocations.class).purgeExpired();
+        assertThat(jdbc.sql("select id from push_devices").query(UUID.class).list()).containsExactly(second);
+    }
+
     private long intentCount() {
         return jdbc.sql("select count(*) from notification_intents").query(Long.class).single();
     }
@@ -333,7 +355,8 @@ class ModerationActivityTest {
     }
 
     private static RequestPostProcessor as(UUID id) {
-        return jwt().jwt(token -> token.subject(id.toString()).claim("sid", id.toString()).claim("email", id + "@example.test"));
+        return jwt().jwt(token -> token.subject(id.toString()).claim("sid", id.toString()).claim("session_end", Instant.now().plusSeconds(3600).toString())
+                .claim("email", id + "@example.test"));
     }
 
     private static RequestPostProcessor moderator() {

@@ -26,6 +26,7 @@ class WorkerManagement {
                 // Resolve the required schema and check the current connection can write to the primary.
                 boolean writable = jdbc.sql("""
                         select not pg_is_in_recovery() and current_setting('transaction_read_only')='off'
+                        and not exists(select expires_at from push_devices limit 0)
                         and not exists(select origin_trace_id, origin_span_id from push_deliveries limit 0)
                         and not exists(select origin_trace_id, origin_span_id from notification_intents limit 0)
                         """).query(Boolean.class).single();

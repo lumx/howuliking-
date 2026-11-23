@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requireNativeModule } from 'expo';
-import { PermissionsAndroid, Platform } from 'react-native';
+import { Linking, PermissionsAndroid, Platform } from 'react-native';
 
 const config = Constants.expoConfig?.extra;
 export const firebasePush = Boolean(config?.firebasePush?.[Platform.OS]);
@@ -28,6 +28,12 @@ export async function pushPermission(prompt: boolean): Promise<Permission> {
   const status = await hasPermission(getMessaging());
   if (status === AuthorizationStatus.AUTHORIZED || status === AuthorizationStatus.PROVISIONAL) return 'allowed';
   return status === AuthorizationStatus.NOT_DETERMINED ? 'undetermined' : 'denied';
+}
+
+export async function openPushSettings() {
+  if (Platform.OS !== 'ios') return Linking.openSettings();
+  const native = requireNativeModule<{ openSettings(): Promise<boolean> }>('HowULikingNotificationPermission');
+  if (!await native.openSettings()) await Linking.openSettings();
 }
 
 export async function invalidatePushToken() {

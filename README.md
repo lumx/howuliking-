@@ -158,7 +158,7 @@ Run `./scripts/dev observability:up metrics` after starting the backend to add P
 
 ### Notification service monitoring
 
-Start the local database and let the API migrate it through V27. Run this command from the repository root to enable Redis and notification service metrics and create the shared local scrape credential.
+Start the local database and let the API migrate it through V28. Run this command from the repository root to enable Redis and notification service metrics and create the shared local scrape credential.
 
 ```bash
 OBS_REDIS_METRICS=true NOTIFICATION_METRICS_TARGETS=notification-service:8081 \

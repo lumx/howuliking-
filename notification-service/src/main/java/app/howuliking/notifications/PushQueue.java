@@ -48,8 +48,8 @@ class PushQueue {
                 from push_deliveries d join activity_items a on a.id = d.activity_id
                 join push_devices p on p.id = d.device_id
                 left join rounds r on r.id=a.entity_id and a.kind='ROUND_INVITE'
-                cross join lateral (select case when a.kind='ROUND_INVITE' then least(r.closes_at, a.created_at + interval '7 days')
-                    else a.created_at + interval '24 hours' end as deadline) expiry
+                cross join lateral (select least(p.expires_at, case when a.kind='ROUND_INVITE' then least(r.closes_at, a.created_at + interval '7 days')
+                    else a.created_at + interval '24 hours' end) as deadline) expiry
                 left join visible_activity v on v.id = a.id
                 left join notification_preferences n on n.user_id = a.user_id
                 where d.delivery_claim = :claim and d.next_attempt_at > now()

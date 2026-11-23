@@ -1,10 +1,11 @@
 import { useCallback, useState } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { DoneButton } from '@/components/done-button';
 import { Button, ErrorState, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
 import { describeApiError } from '@/api-errors';
 import { api } from '@/api';
+import { openPushSettings } from '@/push-platform';
 import { usePushSettings } from '@/push-settings';
 import { useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
@@ -100,7 +101,7 @@ export default function Notifications() {
       {phone.state === 'unknown' ? <Button label="Turn off on this phone" disabled={working}
         onPress={() => { void changePhone(false); }} /> : null}
       {phone.state === 'blocked' ? <Button label="Open phone settings" variant="secondary" onPress={() => {
-        void Linking.openSettings().catch(() => setActionError({ key: 'push', message: 'Open Settings on your phone to allow notifications.' }));
+        void openPushSettings().catch(() => setActionError({ key: 'push', message: 'Open Settings on your phone to allow notifications.' }));
       }} /> : null}
       <Text style={styles.note}>Categories apply to all your subscribed devices.</Text>
       {actionError?.key === 'push' ? <Notice message={actionError.message} /> : null}

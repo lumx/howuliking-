@@ -1,6 +1,8 @@
 import { addNetworkStateListener } from 'expo-network';
 import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
+import { Button } from '@/components/ui';
+import { Dialog } from '@/components/dialog';
 import { useSession } from '@/state';
 import { cleanSignedOutPhone, phoneSubscription, type PhoneState } from '@/push';
 import { firebasePush, pushEnabled } from '@/push-platform';
@@ -10,13 +12,17 @@ const idle: Controls = { state: 'unavailable', sync: async () => {} };
 const Context = createContext<Controls>(idle);
 
 export function PushSettingsProvider({ children }: PropsWithChildren) {
-  const { user, sessionId, providerSessionId, loading } = useSession();
-  const owner = user?.username ? user.id : undefined;
+  const { user, sessionId, providerSessionId, sessionAccountId, sessionError, loading } = useSession();
+  const profileReady = Boolean(user?.username);
+  // A verified identity can withdraw even when its profile could not be loaded.
+  const owner = profileReady || sessionError ? sessionAccountId : undefined;
   const subscription = useRef<ReturnType<typeof phoneSubscription>>(undefined);
   const [result, setResult] = useState<{ session: string; state: PhoneState }>();
+  const [offeredSession, setOfferedSession] = useState<string>();
   useEffect(() => {
     if (loading) return;
     if (!sessionId) {
+      if (sessionError) return;
       const cleanup = () => { void cleanSignedOutPhone().catch(() => {}); };
       cleanup();
       const network = addNetworkStateListener(state => { if (state.isConnected) cleanup(); });
@@ -26,8 +32,11 @@ export function PushSettingsProvider({ children }: PropsWithChildren) {
     let active = true;
     const phone = phoneSubscription(owner, providerSessionId, sessionId, state => setResult({ session: sessionId, state }));
     subscription.current = phone;
-    const refresh = () => { if (AppState.currentState === 'active') void phone.sync(); };
-    void phone.sync();
+    const offer = profileReady ? () => setOfferedSession(sessionId) : undefined;
+    const refresh = () => {
+      if (AppState.currentState === 'active') void phone.sync(undefined, offer);
+    };
+    refresh();
     const foreground = AppState.addEventListener('change', refresh);
     const network = addNetworkStateListener(state => { if (state.isConnected) refresh(); });
     let unsubscribe: (() => void) | undefined;
@@ -42,10 +51,18 @@ export function PushSettingsProvider({ children }: PropsWithChildren) {
       unsubscribe?.();
       subscription.current = undefined;
     };
-  }, [loading, owner, providerSessionId, sessionId]);
+  }, [loading, owner, profileReady, providerSessionId, sessionError, sessionId]);
   const state = pushEnabled && owner && sessionId ? (result?.session === sessionId ? result.state : 'loading') : 'unavailable';
   return <Context.Provider value={{ state, sync: (enabled) => subscription.current?.sync(enabled) ?? Promise.resolve() }}>
     {children}
+    {owner && sessionId && offeredSession === sessionId &&
+      <Dialog title="Turn on notifications for this account on this phone?" closeLabel="Keep off"
+        onClose={() => setOfferedSession(undefined)}>
+        <Button label="Turn on notifications" onPress={() => {
+          setOfferedSession(undefined);
+          void subscription.current?.sync(true);
+        }} />
+      </Dialog>}
   </Context.Provider>;
 }
 

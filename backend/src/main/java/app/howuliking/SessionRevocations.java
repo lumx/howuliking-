@@ -29,7 +29,7 @@ public class SessionRevocations {
         throw new IllegalArgumentException("Invalid session claim");
     }
 
-    static OffsetDateTime sessionEnd(Jwt jwt) {
+    public static OffsetDateTime sessionEnd(Jwt jwt) {
         if (jwt.getClaims().get("session_end") instanceof String end) return OffsetDateTime.parse(end);
         throw new IllegalArgumentException("Missing session end");
     }
@@ -64,8 +64,9 @@ public class SessionRevocations {
                 """).param("account", CurrentAccount.id()).param("session", session).param("expiry", retainUntil).update();
     }
 
-    @Scheduled(fixedDelay = 86_400_000, initialDelay = 86_400_000)
+    @Scheduled(fixedDelay = 3_600_000, initialDelay = 3_600_000)
     void purgeExpired() {
+        jdbc.sql("delete from push_devices where expires_at <= now()").update();
         jdbc.sql("delete from api_session_revocations where expires_at <= now()").update();
     }
 }

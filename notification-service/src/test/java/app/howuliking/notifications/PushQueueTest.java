@@ -378,6 +378,21 @@ class PushQueueTest {
     }
 
     @Test
+    void expiringBindingCapsProviderLifetimeAndRenewalDropsItsOldClaim() {
+        UUID device = queueRequest(1);
+        var queue = new PushQueue(jdbc);
+        UUID claim = UUID.randomUUID();
+        queue.claimDue(claim);
+        var end = jdbc.sql("update push_devices set expires_at=now()+interval '1 minute' where id=:id returning expires_at")
+                .param("id", device).query((row, i) -> row.getTimestamp(1).toInstant()).single();
+        assertThat(queue.forDispatch(claim).getFirst().expiresAt()).isEqualTo(end);
+        jdbc.sql("update push_devices set expires_at=now() where id=:id").param("id", device).update();
+        assertThat(queue.forDispatch(claim).getFirst().eligible()).isFalse();
+        jdbc.sql("update push_devices set expires_at=now()+interval '1 day' where id=:id").param("id", device).update();
+        assertThat(queue.forDispatch(claim)).isEmpty();
+    }
+
+    @Test
     void logicalRestorePreservesTheSourceAudienceAndRebasesFutureRegistrations() throws Exception {
         UUID kept = queueRequest(1);
         UUID activity = jdbc.sql("delete from push_deliveries where device_id=:id returning activity_id")
@@ -385,6 +400,8 @@ class PushQueueTest {
         UUID owner = jdbc.sql("select user_id from push_devices where id=:id").param("id", kept).query(UUID.class).single();
         UUID late = register(owner);
         UUID queued = register(owner);
+        UUID expired = register(owner);
+        jdbc.sql("update push_devices set expires_at=now() where id=:id").param("id", expired).update();
         jdbc.sql("""
                 insert into push_deliveries(activity_id,device_id,attempts,next_attempt_at)
                 values (:id,:device,3,'infinity')
@@ -410,6 +427,8 @@ class PushQueueTest {
                     + postgres.getMappedPort(5432) + "/" + database, user, postgres.getPassword());
             restoredSource.setSchema("howuliking");
             var restored = JdbcClient.create(restoredSource);
+            assertThat(restored.sql("select count(*) from push_devices where id=:id")
+                    .param("id", expired).query(Long.class).single()).isZero();
             assertThat(restored.sql("select device_id from push_deliveries where activity_id=:id")
                     .param("id", activity).query(UUID.class).list()).containsExactlyInAnyOrder(kept, queued);
             assertThat(restored.sql("""
