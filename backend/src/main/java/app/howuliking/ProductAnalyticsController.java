@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class ProductAnalyticsController implements ProductAnalyticsApi {
-    private static final int NOTICE = 1;
+    private static final int NOTICE = 2;
     private final JdbcClient jdbc;
     private final AccountService accounts;
     private final RoundService rounds;
@@ -41,9 +41,15 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
     }
 
     private ProductChoice choice(UUID owner) {
-        return jdbc.sql("select enabled, revision, notice_version from product_consent where account_id=:id")
-                .param("id", owner).query((r,n) -> new ProductChoice(available, r.getInt(3)==NOTICE,
-                        r.getBoolean(1) && r.getInt(3)==NOTICE, NOTICE).revision(r.getObject(2,UUID.class)))
+        return jdbc.sql("select enabled, revision, notice_version, audience_id from product_consent where account_id=:id")
+                .param("id", owner).query((row,index) -> {
+                    boolean enabled = row.getBoolean("enabled");
+                    boolean current = row.getInt("notice_version") == NOTICE;
+                    var choice = new ProductChoice(available, !enabled || current, enabled && current, NOTICE)
+                            .revision(row.getObject("revision", UUID.class));
+                    if (available && enabled && current) choice.analyticsId(row.getObject("audience_id", UUID.class));
+                    return choice;
+                })
                 .optional().orElseGet(() -> new ProductChoice(available, false, false, NOTICE));
     }
 
@@ -91,10 +97,19 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
             throw new ApiFailure(HttpStatus.BAD_REQUEST,"EVENT_TIME","Event outside the collection window.");
         }
         var name = event.getName().getValue();
+        boolean push = name.startsWith("PUSH_");
+        boolean hasPushContext = event.getDispatchId()!=null || event.getNotificationKind()!=null || event.getDestinationId()!=null;
+        if (push != hasPushContext) throw invalidContext();
+        if (push) {
+            if (event.getDispatchId()==null || event.getNotificationKind()==null || event.getDestinationId()==null
+                    || event.getRoundId()!=null || event.getVisitId()!=null) throw invalidContext();
+            recordNotification(owner, event);
+            return ResponseEntity.noContent().build();
+        }
         boolean ballot = name.startsWith("BALLOT_");
         boolean results = name.equals("RESULTS_OPEN");
         if ((ballot || results) != (event.getRoundId()!=null) || ballot != (event.getVisitId()!=null)) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_INPUT","Invalid event context.");
+            throw invalidContext();
         }
         if (event.getRoundId()!=null) {
             var round = rounds.view(owner,event.getRoundId());
@@ -111,6 +126,27 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
         return ResponseEntity.noContent().build();
     }
 
+    private void recordNotification(UUID owner, ProductEvent event) {
+        // Serialize attribution with withdrawal and other taps from this account. Derive the audience and
+        // destination from the worker receipt and current Activity access, never from a client user ID.
+        boolean open = event.getName()==ProductEvent.NameEnum.PUSH_OPEN;
+        String assignment = open ? "opened_at=least(p.opened_at,:time), received_at=clock_timestamp()"
+                : "ready_at=least(p.ready_at,:time)";
+        var query = jdbc.sql("update product_push_receipts p set " + assignment + """
+                 from measured_accounts c join visible_activity a on a.user_id=c.account_id
+                 where c.account_id=:owner and c.revision=:revision and c.audience_id=p.audience_id
+                   and a.id=p.activity_id and a.entity_id=:destination and a.kind=:kind
+                   and p.dispatch_id=:dispatch and :time >= p.prepared_at-interval '30 seconds'
+                """ + (open ? " and (p.opened_at is null or :time < p.opened_at)" : " and a.kind='ROUND_INVITE'"));
+        query.param("owner",owner).param("revision",event.getRevision()).param("destination",event.getDestinationId())
+                .param("kind",event.getNotificationKind().getValue()).param("dispatch",event.getDispatchId())
+                .param("time",event.getOccurredAt()).update();
+    }
+
+    private static ApiFailure invalidContext() {
+        return new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_INPUT","Invalid event context.");
+    }
+
     private void lock(UUID owner) {
         jdbc.sql("select id from accounts where id=:id and deleted_at is null and suspended_at is null for update")
                 .param("id",owner).query(UUID.class).optional().orElseThrow(ProductAnalyticsController::disabled);
@@ -118,6 +154,7 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
 
     @Scheduled(fixedDelay=3_600_000)
     void expire() {
+        jdbc.sql("delete from product_push_receipts where prepared_at <= now()-interval '89 days 23 hours'").update();
         jdbc.sql("delete from product_events where occurred_at <= now()-interval '89 days 23 hours'").update();
     }
 

@@ -177,6 +177,39 @@ class PushQueueTest {
     }
 
     @Test
+    void notificationOutcomesShareOneConsentedAudienceAcrossTwoPhones() {
+        UUID device = queueRequest(3);
+        UUID owner = jdbc.sql("select user_id from push_devices where id=:id").param("id",device).query(UUID.class).single();
+        UUID claim = UUID.randomUUID();
+        jdbc.sql("""
+                update push_deliveries d set delivery_claim=:claim,next_attempt_at=now()+interval '2 minutes'
+                from push_devices p where p.id=d.device_id and p.user_id=:owner
+                """).param("claim",claim).param("owner",owner).update();
+        var queue = new PushQueue(jdbc,true);
+        var jobs = queue.forDispatch(claim);
+        assertThat(jobs).hasSize(3).allMatch(PushQueue.Delivery::eligible);
+        queue.prepareMeasurements(claim,jobs);
+        assertThat(jdbc.sql("select count(*) from product_push_receipts").query(Integer.class).single()).isZero();
+        UUID audience = jdbc.sql("""
+                insert into product_consent(account_id,enabled,notice_version,changed_at)
+                values(:owner,true,2,now()-interval '1 minute') returning audience_id
+                """).param("owner",owner).query(UUID.class).single();
+        queue.prepareMeasurements(claim,jobs);
+        queue.prepareMeasurements(claim,jobs);
+        var accepted = jobs.subList(0,2);
+        queue.acknowledgeAccepted(UUID.randomUUID(),accepted);
+        assertThat(jdbc.sql("select name from product_export where audience_id=:id").param("id",audience).query(String.class).list()).isEmpty();
+        queue.acknowledgeAccepted(claim,accepted);
+        queue.acknowledgeAccepted(claim,accepted);
+        queue.completeBatch(claim,jobs.subList(2,3));
+        assertThat(jdbc.sql("select name from product_export where audience_id=:id").param("id",audience)
+                .query(String.class).list()).containsExactly("PUSH_ACCEPTED_FRIEND_REQUEST","PUSH_ACCEPTED_FRIEND_REQUEST");
+        jdbc.sql("delete from product_consent where account_id=:owner").param("owner",owner).update();
+        assertThat(jdbc.sql("select count(*) from product_push_receipts where audience_id=:id")
+                .param("id",audience).query(Integer.class).single()).isZero();
+    }
+
+    @Test
     void crashAfterAcceptanceCanReplayOnlyTheOriginalDispatchId() {
         UUID device = queueRequest(1);
         var attempts = new ArrayList<UUID>();

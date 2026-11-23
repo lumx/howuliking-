@@ -114,4 +114,40 @@ select date_trunc('week',occurred_at)::date as week,name,count(*) as actions,
 from product_export e left join first_publication using(audience_id) where occurred_at between :'retained_since'::timestamptz and :'as_of'
   and name in ('COMPOSER_OPEN','SEND_ATTEMPT','UPLOAD_FAILED','RETRY_SUCCEEDED','ROUND_PUBLISHED')
 group by 1,2 order by 1,2;
+-- Count per-device dispatches, and count distinct users separately. Give the phone another
+-- 24 hours to upload an offline tap before closing the comparable acceptance-day cohort.
+with dispatches as (
+    select a.kind,p.audience_id,p.accepted_at,p.opened_at,p.received_at,r.closes_at,
+           p.opened_at is not null and p.received_at<=:'as_of' as observed,
+           p.ready_at,p.ballot_id
+    from product_push_receipts p join measured_accounts c using(audience_id)
+    join activity_items a on a.id=p.activity_id
+    left join rounds r on r.id=a.entity_id and a.kind='ROUND_INVITE'
+    where p.prepared_at between :'retained_since'::timestamptz and :'as_of'
+      and p.accepted_at<=:'as_of'
+), cohorts as (
+    select *,date_trunc('day',accepted_at)::date as send_day,
+           observed and opened_at between accepted_at-interval '30 seconds' and accepted_at+interval '24 hours' as opened_24h
+    from dispatches
+)
+select send_day,kind,count(*) as accepted,
+       count(*) filter (where observed) as opened,count(distinct audience_id) filter (where observed) as users_who_opened,
+       count(*) filter (where opened_24h) as opened_24h,
+       case when (send_day+3)::timestamptz<=:'as_of' then round(avg(opened_24h::int),3) end as mature_24h_rate,
+       count(*) filter (where observed and opened_at<accepted_at) as taps_before_ack,
+       count(*) filter (where observed and received_at>opened_at+interval '1 hour') as uploaded_over_one_hour_later,
+       percentile_cont(array[0.5,0.96]) within group (order by extract(epoch from opened_at-accepted_at))
+           filter (where observed and opened_at>=accepted_at) as median_and_p96_seconds,
+       count(*) filter (where observed and closes_at<=:'as_of' and opened_at<=closes_at) as opened_before_invite_close,
+       count(*) filter (where observed and ready_at<=:'as_of') as ballots_ready,
+       count(*) filter (where observed and exists(select 1 from measured_ballots b
+           where b.id=cohorts.ballot_id and b.submitted_at<=:'as_of')) as votes_from_invite
+from cohorts group by send_day,kind order by send_day,kind;
+
+select a.kind,date_trunc('hour',p.opened_at) as opened_hour_utc,count(*) as opens,
+       count(*) filter (where p.accepted_at is null or p.accepted_at>:'as_of') as without_ack_at_snapshot
+from product_push_receipts p join measured_accounts c using(audience_id)
+join activity_items a on a.id=p.activity_id
+where p.opened_at between :'retained_since'::timestamptz and :'as_of' and p.received_at<=:'as_of'
+group by 1,2 order by 2,1;
 commit;

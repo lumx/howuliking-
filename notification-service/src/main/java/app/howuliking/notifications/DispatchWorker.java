@@ -109,12 +109,13 @@ class DispatchWorker {
             else completed.add(job);
         }
         long providerNanos = 0;
-        int accepted = 0;
+        var accepted = new ArrayList<PushQueue.Delivery>();
         int rejected = 0;
         var invalid = new ArrayList<PushQueue.Delivery>();
         var retries = new ArrayList<PushQueue.Delivery>();
         int exhausted = 0;
         if (!eligible.isEmpty()) {
+            queue.prepareMeasurements(claim, eligible);
             var batch = gateway.prepare(eligible);
             var result = telemetry.send(batch);
             var outcomes = result.outcomes();
@@ -122,10 +123,7 @@ class DispatchWorker {
             for (int i = 0; i < eligible.size(); i++) {
                 var job = eligible.get(i);
                 switch (outcomes.get(i)) {
-                    case ACCEPTED -> {
-                        completed.add(job);
-                        accepted++;
-                    }
+                    case ACCEPTED -> accepted.add(job);
                     case REJECTED -> {
                         completed.add(job);
                         rejected++;
@@ -142,7 +140,7 @@ class DispatchWorker {
                 }
             }
         }
-        telemetry.outcome("accepted", accepted);
+        telemetry.outcome("accepted", accepted.size());
         telemetry.outcome("rejected", rejected);
         telemetry.outcome("retry", retries.size());
         telemetry.outcome("skipped", jobs.size() - eligible.size());
@@ -150,6 +148,7 @@ class DispatchWorker {
         telemetry.outcome("unregistered", invalid.size());
         if (rejected + retries.size() + exhausted > 0)
             Span.current().setStatus(StatusCode.ERROR);
+        queue.acknowledgeAccepted(claim, accepted);
         queue.completeBatch(claim, completed);
         queue.retryBatch(claim, retries);
         invalid.forEach(job -> queue.removeInvalidDevice(claim, job));
@@ -158,9 +157,9 @@ class DispatchWorker {
                     .addKeyValue("retry", retries.size()).addKeyValue("exhausted", exhausted).log("Push provider outcomes");
         }
         long localNanos = System.nanoTime() - started - providerNanos;
-        telemetry.complete(count, accepted, localNanos, providerNanos);
+        telemetry.complete(count, accepted.size(), localNanos, providerNanos);
         log.debug("Notification batch claimed={} eligible={} accepted={} local_us={} provider_us={}",
-                count, eligible.size(), accepted, localNanos / 1000, providerNanos / 1000);
+                count, eligible.size(), accepted.size(), localNanos / 1000, providerNanos / 1000);
         return !retries.isEmpty() || exhausted > 0;
     }
 }

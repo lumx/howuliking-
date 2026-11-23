@@ -152,7 +152,8 @@ class LinkPages {
                 Where offered, optional beta product analytics helps us improve round creation, voting speed
                 and feature choices. After sign-in you can allow or decline it for your account. We use
                 self-hosted Umami to measure selected actions, platform, app version and completed rounds and
-                votes under a pseudonym. Linked events are retained for up to 90 days. Turn off Product
+                votes under a pseudonym shared across your phones. For notifications we measure provider acceptance,
+                which types you open, and whether a round invite leads to a usable ballot and a vote. Linked events are retained for up to 90 days. Turn off Product
                 analytics in Settings and privacy to stop sharing and erase linked measurements across
                 your phones. An offline withdrawal takes effect on the server when your phone reconnects.
                 Account deletion also erases these measurements.

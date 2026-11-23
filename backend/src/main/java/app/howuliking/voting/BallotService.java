@@ -20,6 +20,7 @@ import app.howuliking.generated.model.RoundSummary;
 import app.howuliking.generated.model.Score;
 import app.howuliking.rounds.RoundService;
 import app.howuliking.rounds.RoundSummaries;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -34,8 +35,11 @@ class BallotService {
     private final ActivityWriter activity;
     private final RoundService rounds;
     private final RoundSummaries summaries;
+    private final boolean measure;
 
-    BallotService(JdbcClient jdbc, ActivityWriter activity, RoundService rounds, RoundSummaries summaries) {
+    BallotService(JdbcClient jdbc, ActivityWriter activity, RoundService rounds, RoundSummaries summaries,
+            @Value("${rating.product-analytics.enabled:false}") boolean measure) {
+        this.measure = measure;
         this.jdbc = jdbc;
         this.activity = activity;
         this.rounds = rounds;
@@ -74,6 +78,18 @@ class BallotService {
         for (Score score : scores) {
             jdbc.sql("insert into ballot_scores(ballot_id, question_id, score) values (:id, :question, :score)")
                     .param("id", ballot.id()).param("question", score.getQuestionId()).param("score", score.getScore()).update();
+        }
+        // Only a new committed ballot can credit this invite, even if a retry uses another entry point.
+        var attribution = input.getNotificationAttribution();
+        if (measure && attribution != null) {
+            jdbc.sql("""
+                    update product_push_receipts p set ballot_id=:ballot
+                    from measured_accounts c join visible_activity a on a.user_id=c.account_id
+                    where c.account_id=:voter and c.revision=:revision and p.audience_id=c.audience_id
+                        and p.dispatch_id=:dispatch and p.activity_id=a.id
+                        and a.kind='ROUND_INVITE' and a.entity_id=:round
+                    """).param("ballot",ballot.id()).param("voter",voter).param("revision",attribution.getRevision())
+                    .param("dispatch",attribution.getDispatchId()).param("round",roundId).update();
         }
         summaries.refresh(roundId);
         var summary = summary(roundId, false);

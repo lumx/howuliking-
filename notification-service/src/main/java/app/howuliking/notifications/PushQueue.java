@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Component;
@@ -15,8 +17,15 @@ class PushQueue {
     static final int BATCH_SIZE = 25;
     static final int MAX_ATTEMPTS = 6;
     private final JdbcClient jdbc;
+    private final boolean measure;
 
     PushQueue(JdbcClient jdbc) {
+        this(jdbc, false);
+    }
+
+    @Autowired
+    PushQueue(JdbcClient jdbc, @Value("${RATING_PRODUCT_ANALYTICS_ENABLED:false}") boolean measure) {
+        this.measure = measure;
         this.jdbc = jdbc;
     }
 
@@ -57,6 +66,47 @@ class PushQueue {
                         rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getObject(5, UUID.class),
                         rs.getObject(6, UUID.class), rs.getInt(7), rs.getBoolean(8), rs.getTimestamp(9).toInstant(),
                         rs.getString(10), rs.getString(11))).list();
+    }
+
+    void prepareMeasurements(UUID claim, List<Delivery> jobs) {
+        if (!measure || jobs.isEmpty()) return;
+        jdbc.sql("""
+                insert into product_push_receipts(dispatch_id,audience_id,activity_id)
+                select j.dispatch,c.audience_id,a.id
+                from unnest(cast(:activities as uuid[]),cast(:devices as uuid[]),cast(:dispatches as uuid[])) j(activity,device,dispatch)
+                join push_deliveries d on d.activity_id=j.activity and d.device_id=j.device and d.delivery_claim=:claim
+                join activity_items a on a.id=d.activity_id
+                join measured_accounts m on m.account_id=a.user_id and a.created_at>=m.changed_at
+                join product_consent c on c.audience_id=m.audience_id and c.enabled and c.notice_version=2
+                order by c.account_id for share of c
+                on conflict(dispatch_id) do nothing
+                """).param("claim", claim)
+                .param("activities", new SqlArrayValue("uuid", jobs.stream().map(Delivery::activityId).toArray()))
+                .param("devices", new SqlArrayValue("uuid", jobs.stream().map(Delivery::deviceId).toArray()))
+                .param("dispatches", new SqlArrayValue("uuid", jobs.stream().map(Delivery::dispatchId).toArray())).update();
+    }
+
+    void acknowledgeAccepted(UUID claim, List<Delivery> jobs) {
+        if (jobs.isEmpty()) return;
+        if (!measure) {
+            completeBatch(claim, jobs);
+            return;
+        }
+        jdbc.sql("""
+                with batch as (
+                    select * from unnest(cast(:activities as uuid[]),cast(:devices as uuid[]),cast(:dispatches as uuid[]))
+                        as j(activity,device,dispatch)
+                ), acknowledged as (
+                    delete from push_deliveries d using batch j
+                    where d.delivery_claim=:claim and d.activity_id=j.activity and d.device_id=j.device
+                    returning j.dispatch
+                )
+                update product_push_receipts p set accepted_at=clock_timestamp()
+                from acknowledged where p.dispatch_id=acknowledged.dispatch and p.accepted_at is null
+                """).param("claim", claim)
+                .param("activities", new SqlArrayValue("uuid", jobs.stream().map(Delivery::activityId).toArray()))
+                .param("devices", new SqlArrayValue("uuid", jobs.stream().map(Delivery::deviceId).toArray()))
+                .param("dispatches", new SqlArrayValue("uuid", jobs.stream().map(Delivery::dispatchId).toArray())).update();
     }
 
     void completeBatch(UUID claim, List<Delivery> jobs) {

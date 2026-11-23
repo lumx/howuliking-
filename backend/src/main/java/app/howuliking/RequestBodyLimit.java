@@ -22,7 +22,7 @@ class RequestBodyLimit extends RequestBodyAdviceAdapter {
     private static final int DIAGNOSTIC_BYTES = 16 * 1024;
     private static final int API_BYTES = 1024 * 1024;
 
-    private static final Set<String> PRODUCT_FIELDS = Set.of("id", "revision", "occurredAt", "name", "platform", "build", "roundId", "visitId");
+    private static final Set<String> PRODUCT_FIELDS = Set.of("id", "revision", "occurredAt", "name", "platform", "build", "roundId", "visitId", "dispatchId", "notificationKind", "destinationId");
     private final ObjectMapper json;
 
     RequestBodyLimit(ObjectMapper json) {

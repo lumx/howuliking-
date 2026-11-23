@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, Stack, useRootNavigationState } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
@@ -6,6 +6,7 @@ import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { termsVersion } from '@/api';
 import { TermsConsent } from '@/components/terms-consent';
+import { notificationDestination, type NotificationTap } from '@/push-open';
 import { firebasePush } from '@/push-platform';
 import { PushSettingsProvider } from '@/push-settings';
 import { DataProvider, SessionProvider, useSession } from '@/state';
@@ -15,7 +16,7 @@ import { DiagnosticsProvider } from '@/diagnostics-settings';
 import { RoundUploadProvider } from '@/round-upload';
 import { useColors } from '@/theme';
 
-function PushNavigation() {
+function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
   const router = useRouter();
   const navigationKey = useRootNavigationState()?.key;
 
@@ -25,14 +26,14 @@ function PushNavigation() {
     let unsubscribe: (() => void) | undefined;
     const open = (notification: { data?: Record<string, unknown> } | null) => {
       if (!active) return;
-      const { kind, entityId } = notification?.data ?? {};
-      if (kind === 'FRIEND_REQUEST' || kind === 'FRIEND_ACCEPTED') {
-        router.navigate('/activity');
-      } else if ((kind === 'ROUND_INVITE' || kind === 'FIRST_BALLOT' || kind === 'ROUND_CLOSED')
-        && typeof entityId === 'string'
-        && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(entityId)) {
-        router.push({ pathname: '/r/[id]', params: { id: entityId } });
+      const target = notificationDestination(notification?.data);
+      if (!target) return;
+      if (target.friend) router.navigate('/activity');
+      else if (target.destinationId) {
+        router.push({ pathname: '/round/[id]', params: { id: target.destinationId,
+          ...(target.context?.notificationKind === 'ROUND_INVITE' && { pushInvite: target.context.dispatchId }) } });
       }
+      if (target.context) onTap({ ...target.context, occurredAt: new Date() });
     };
     void import('@react-native-firebase/messaging').then(async ({ getMessaging, onNotificationOpenedApp, getInitialNotification }) => {
       if (!active) return;
@@ -41,26 +42,38 @@ function PushNavigation() {
       open(await getInitialNotification(messaging));
     }).catch(() => {});
     return () => { active = false; unsubscribe?.(); };
-  }, [navigationKey, router]);
+  }, [navigationKey, router, onTap]);
 
   return null;
 }
 
 function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundColor: string }) {
-  const { accountBoundary, user, demoMode } = useSession();
+  const { accountBoundary, sessionAccountId, user, demoMode } = useSession();
+  const [taps, setTaps] = useState<NotificationTap[]>([]);
+  const previousAccount = useRef(sessionAccountId);
+  useEffect(() => {
+    if (previousAccount.current && previousAccount.current !== sessionAccountId) setTaps([]);
+    previousAccount.current = sessionAccountId;
+  }, [sessionAccountId]);
+  const onTap = useCallback((tap: NotificationTap) => setTaps(current =>
+    current.some(other => other.dispatchId === tap.dispatchId) ? current : [...current.slice(-15), tap]), []);
+  const consumed = useCallback((tap: NotificationTap) => setTaps(current => current.filter(other => other !== tap)), []);
   const [dismissedTermsFor, setDismissedTermsFor] = useState<number>();
   const showTerms = !demoMode && user?.username && user.acceptedTermsVersion !== termsVersion
     && dismissedTermsFor !== accountBoundary;
   return (
-    <DataProvider key={accountBoundary}>
-      <ProductAnalyticsProvider>
-        <RoundUploadProvider>
-          <StatusBar style={dark ? 'light' : 'dark'} />
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
-          {showTerms ? <TermsConsent onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
-        </RoundUploadProvider>
-      </ProductAnalyticsProvider>
-    </DataProvider>
+    <>
+      <PushNavigation onTap={onTap} />
+      <DataProvider key={accountBoundary}>
+        <ProductAnalyticsProvider tap={taps[0]} consumed={consumed}>
+          <RoundUploadProvider>
+            <StatusBar style={dark ? 'light' : 'dark'} />
+            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
+            {showTerms ? <TermsConsent onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
+          </RoundUploadProvider>
+        </ProductAnalyticsProvider>
+      </DataProvider>
+    </>
   );
 }
 
@@ -90,7 +103,6 @@ export default function RootLayout() {
               <AppNavigation dark={dark} backgroundColor={colors.canvas} />
             </DiagnosticsProvider>
           </PushSettingsProvider>
-          <PushNavigation />
         </SessionProvider>
       </ThemeProvider>
     </GestureHandlerRootView>

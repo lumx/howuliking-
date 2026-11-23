@@ -16,15 +16,18 @@ begin isolation level repeatable read read only;
 set local search_path to :"schema", pg_catalog;
 \copy (select c.* from product_consent c join accounts a on a.id=c.account_id where a.deleted_at is null) to 'choices'
 \copy (select e.* from product_events e join measured_accounts c using(account_id) where e.occurred_at>=c.changed_at and e.occurred_at>now()-interval '89 days 23 hours') to 'events'
+\copy (select p.* from product_push_receipts p join measured_accounts c using(audience_id) where p.prepared_at>now()-interval '89 days 23 hours') to 'receipts'
 commit;
 SQL
 )
 (cd "$stage" && PGSERVICE=$RESTORED_PGSERVICE psql -Xq -v ON_ERROR_STOP=1 -v schema="$schema" <<'SQL'
 begin;
 set local search_path to :"schema", pg_catalog;
-lock table product_consent, product_events in access exclusive mode;
+lock table product_consent, product_events, product_push_receipts in access exclusive mode;
 create temporary table choices (like product_consent) on commit drop;
 create temporary table events (like product_events) on commit drop;
+create temporary table receipts (like product_push_receipts) on commit drop;
+\copy receipts from 'receipts'
 \copy choices from 'choices'
 \copy events from 'events'
 delete from product_consent;
@@ -32,6 +35,11 @@ insert into product_consent select c.* from choices c join accounts a on a.id=c.
 insert into product_events select e.* from events e join measured_accounts c using(account_id)
 where e.occurred_at>=c.changed_at and e.occurred_at>now()-interval '89 days 23 hours'
     and (e.round_id is null or exists (select 1 from rounds r where r.id=e.round_id));
+insert into product_push_receipts
+select p.dispatch_id,p.audience_id,p.activity_id,p.prepared_at,p.accepted_at,p.opened_at,p.received_at,p.ready_at,b.id
+from receipts p join measured_accounts c using(audience_id) join activity_items a on a.id=p.activity_id and a.user_id=c.account_id
+left join measured_ballots b on b.id=p.ballot_id and b.round_id=a.entity_id and b.voter_id=c.account_id
+where p.prepared_at>now()-interval '89 days 23 hours';
 commit;
 SQL
 )

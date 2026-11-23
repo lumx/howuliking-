@@ -1481,6 +1481,7 @@ components:
         enabled: { type: boolean }
         noticeVersion: { type: integer }
         revision: { type: string, format: uuid }
+        analyticsId: { type: string, format: uuid, description: Current account-wide Umami visitor ID. Returned to the owner during an active grant. }
     ProductDecision:
       type: object
       required: [enabled, noticeVersion]
@@ -1497,12 +1498,15 @@ components:
         revision: { type: string, format: uuid }
         name:
           type: string
-          enum: [APP_ACTIVE, COMPOSER_OPEN, SEND_ATTEMPT, UPLOAD_FAILED, RETRY_SUCCEEDED, TEMPLATE_APPLIED, BELL_OPEN, RESULTS_OPEN, BALLOT_OPEN, BALLOT_READY_FAST, BALLOT_READY_SLOW, BALLOT_LOAD_FAILED]
+          enum: [APP_ACTIVE, COMPOSER_OPEN, SEND_ATTEMPT, UPLOAD_FAILED, RETRY_SUCCEEDED, TEMPLATE_APPLIED, BELL_OPEN, RESULTS_OPEN, BALLOT_OPEN, BALLOT_READY_FAST, BALLOT_READY_SLOW, BALLOT_LOAD_FAILED, PUSH_OPEN, PUSH_BALLOT_READY]
         platform: { type: string, enum: [IOS, ANDROID] }
         build: { type: string, pattern: '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$', maxLength: 14 }
         occurredAt: { type: string, format: date-time }
         visitId: { type: string, format: uuid, description: One ballot open and its outcome }
         roundId: { type: string, format: uuid, description: Local attribution only for authorized ballot and results events }
+        dispatchId: { type: string, format: uuid, description: Opaque per-device dispatch for notification events only }
+        notificationKind: { type: string, enum: [FRIEND_REQUEST, FRIEND_ACCEPTED, ROUND_INVITE, FIRST_BALLOT, ROUND_CLOSED] }
+        destinationId: { type: string, format: uuid, description: Activity destination validated on the primary and never exported }
     DiagnosticsConsent:
       type: object
       required: [enabled, noticeVersion]
@@ -2064,9 +2068,16 @@ components:
       required:
         - "questionId"
         - "score"
+    NotificationAttribution:
+      type: object
+      required: [revision, dispatchId]
+      properties:
+        revision: { type: string, format: uuid }
+        dispatchId: { type: string, format: uuid }
     BallotInput:
       type: "object"
       properties:
+        notificationAttribution: { $ref: "#/components/schemas/NotificationAttribution" }
         scores:
           type: "array"
           items:

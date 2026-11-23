@@ -6,20 +6,21 @@ import { randomUUID } from 'expo-crypto';
 import { addNetworkStateListener } from 'expo-network';
 import { ProductAnalyticsApi, ResponseError, type ProductChoice, type ProductEvent } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
+import type { NotificationContext, NotificationTap } from '@/push-open';
 import { Button, Notice } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import { useSession } from '@/state';
 import { themedStyles, typography } from '@/theme';
 
-type RecordStep = (name: ProductEvent['name'], roundId?: string, visitId?: string) => void;
+type RecordStep = (name: ProductEvent['name'], roundId?: string, visitId?: string, notification?: NotificationContext, occurredAt?: Date) => void;
 const idle = () => {};
 type Controls = { choice?: ProductChoice; pending: boolean; busy: boolean; error: string;
   decide: (enabled: boolean) => void; record: RecordStep; begin: () => RecordStep; refresh: () => void };
 const Context = createContext<Controls>({ pending: false, busy: false, error: '', decide: idle, record: idle, begin: () => idle, refresh: idle });
 export const useProductAnalytics = () => useContext(Context);
-export const productNotice = 'Help improve creating rounds, voting speed and feature choices. We measure selected actions, app version, platform and completed rounds and votes using self-hosted Umami. Linked events last up to 90 days. Turn this off in Profile to erase linked analytics across your phones. You can use every feature either way.';
+export const productNotice = 'Help improve creating rounds, voting speed and feature choices. We measure selected actions, app version, platform and completed rounds and votes using self-hosted Umami. Across your phones we also measure which notification types the push service accepts and which you open, and whether an invite leads to a usable ballot or vote. Linked events last up to 90 days. Turn this off in Profile to erase linked analytics across your phones. You can use every feature either way.';
 
-export function ProductAnalyticsProvider({ children }: PropsWithChildren) {
+export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithChildren<{ tap?: NotificationTap; consumed: (tap: NotificationTap) => void }>) {
   const { sessionId, sessionAccountId, demoMode } = useSession();
   const [choice, setChoice] = useState<ProductChoice>();
   const [pending, setPending] = useState(false);
@@ -68,9 +69,9 @@ export function ProductAnalyticsProvider({ children }: PropsWithChildren) {
         }
       } finally { sending = false; }
     }
-    const capture: RecordStep = (name, roundId, visitId) => {
+    const capture: RecordStep = (name, roundId, visitId, notification, occurredAt = new Date()) => {
       if (!active() || stopped || !value?.available || !value.enabled || !value.revision || queue.length >= 50) return;
-      queue.push({ id: randomUUID(), revision: value.revision, name, roundId, visitId, occurredAt: new Date(),
+      queue.push({ id: randomUUID(), revision: value.revision, name, roundId, visitId, ...notification, occurredAt,
         build: Constants.expoConfig?.version ?? '0.0.0', platform: Platform.OS === 'ios' ? 'IOS' : 'ANDROID' });
       void flush();
     };
@@ -92,7 +93,7 @@ export function ProductAnalyticsProvider({ children }: PropsWithChildren) {
         if (!active() || read !== fetching) return;
         if (marker) {
           if ((latest.revision ?? 'first') === marker) {
-            latest = await client.setProductAnalytics({ productDecision: { enabled: false, noticeVersion: 1,
+            latest = await client.setProductAnalytics({ productDecision: { enabled: false, noticeVersion: 2,
               revision: latest.revision } }, options);
           }
           if (!active() || read !== fetching) return;
@@ -108,7 +109,7 @@ export function ProductAnalyticsProvider({ children }: PropsWithChildren) {
       stopped = true; queue.length = 0;
       try {
         if (!enabled) { setPending(true); await AsyncStorage.setItem(key, value.revision ?? 'first'); }
-        const next = await client.setProductAnalytics({ productDecision: { enabled, noticeVersion: 1,
+        const next = await client.setProductAnalytics({ productDecision: { enabled, noticeVersion: 2,
           revision: value.revision } }, options);
         if (!active()) return;
         await AsyncStorage.removeItem(key);
@@ -132,6 +133,15 @@ export function ProductAnalyticsProvider({ children }: PropsWithChildren) {
     return () => { abort.abort(); queue.length = 0; controls.current = { record: idle, begin: () => idle, decide: idle, refresh: idle };
       foreground.remove(); network.remove(); };
   }, [sessionAccountId, sessionId, ready]);
+  // A native cold-start tap may precede the first authenticated choice read. Routing proceeds immediately.
+  useEffect(() => {
+    if (!tap || (!choice && !pending && !demoMode)) return;
+    if (choice?.enabled && choice.available && !pending) {
+      const { occurredAt, ...notification } = tap;
+      record('PUSH_OPEN', undefined, undefined, notification, occurredAt);
+    }
+    consumed(tap);
+  }, [tap, choice, pending, demoMode, record, consumed]);
   return <Context.Provider value={{ choice, pending, busy, error, record, begin, decide: controls.current.decide, refresh: controls.current.refresh }}>
     {children}
     {choice?.available && !choice.decided && !pending && <Dialog title="Share beta product analytics?"

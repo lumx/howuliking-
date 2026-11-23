@@ -339,7 +339,7 @@ class ModerationActivityTest {
         String path = "/v1/me/product-analytics";
         http.perform(get(path).with(as(owner))).andExpect(jsonPath("$.decided").value(false));
         var consent = http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"enabled\":true,\"noticeVersion\":1}")).andExpect(status().isOk()).andReturn();
+                .content("{\"enabled\":true,\"noticeVersion\":2}")).andExpect(status().isOk()).andReturn();
         String revision = json.readTree(consent.getResponse().getContentAsString()).get("revision").asString();
         var occurred = jdbc.sql("select changed_at from product_consent where account_id=:id")
                 .param("id", owner).query(java.time.OffsetDateTime.class).single().minusSeconds(1);
@@ -362,18 +362,92 @@ class ModerationActivityTest {
                 .claim("session_end",Instant.now().plusSeconds(3600).toString()));
         http.perform(get(path).with(secondPhone)).andExpect(jsonPath("$.revision").value(revision));
         var off = http.perform(put(path).with(secondPhone).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("revision",revision,"enabled",false,"noticeVersion",1))))
+                .content(json.writeValueAsString(Map.of("revision",revision,"enabled",false,"noticeVersion",2))))
                 .andExpect(status().isOk()).andReturn();
         assertThat(jdbc.sql("select count(*) from product_events").query(Long.class).single()).isZero();
         var offRevision = json.readTree(off.getResponse().getContentAsString()).get("revision").asString();
         http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("enabled",true,"revision",revision,"noticeVersion",1))))
+                .content(json.writeValueAsString(Map.of("enabled",true,"revision",revision,"noticeVersion",2))))
                 .andExpect(status().isConflict());
         http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("enabled",true,"revision",offRevision,"noticeVersion",1))))
+                .content(json.writeValueAsString(Map.of("enabled",true,"revision",offRevision,"noticeVersion",2))))
                 .andExpect(status().isOk());
         http.perform(post(events).with(as(owner)).contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void expandedNotificationNoticeRequiresRenewalAndPreservesPriorDeclines() throws Exception {
+        UUID granted = profile(UUID.randomUUID(),"prior_grant");
+        UUID declined = profile(UUID.randomUUID(),"prior_decline");
+        jdbc.sql("""
+                insert into product_consent(account_id,enabled,notice_version) values(:granted,true,1),(:declined,false,1)
+                """).param("granted",granted).param("declined",declined).update();
+        String path = "/v1/me/product-analytics";
+        http.perform(get(path).with(as(granted))).andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.decided").value(false)).andExpect(jsonPath("$.analyticsId").doesNotExist());
+        http.perform(get(path).with(as(declined))).andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.decided").value(true));
+        assertThat(jdbc.sql("select count(*) from measured_accounts").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void notificationJourneyBelongsToOneGrantAndOneAuthorizedDestination() throws Exception {
+        UUID host = profile(UUID.randomUUID(),"push_host");
+        UUID voter = profile(UUID.randomUUID(),"push_voter");
+        UUID a = round(host,voter), b = round(host,voter);
+        UUID dispatch = UUID.randomUUID();
+        String path="/v1/me/product-analytics";
+        var choice = http.perform(put(path).with(as(voter)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true,\"noticeVersion\":2}")).andExpect(status().isOk()).andReturn();
+        var body = json.readTree(choice.getResponse().getContentAsString());
+        UUID audience = UUID.fromString(body.get("analyticsId").asString());
+        UUID revision = UUID.fromString(body.get("revision").asString());
+        assertThat(audience).isNotEqualTo(voter);
+        jdbc.sql("""
+                with activity as (insert into activity_items(user_id,kind,entity_id)
+                    values(:voter,'ROUND_INVITE',:round) returning id)
+                insert into product_push_receipts(dispatch_id,audience_id,activity_id) select :id,:audience,id from activity
+                """).param("voter",voter).param("id",dispatch).param("audience",audience).param("round",a).update();
+        Instant tap = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        notificationEvent(voter,revision,dispatch,b,"PUSH_OPEN",tap);
+        assertThat(jdbc.sql("select count(opened_at) from product_push_receipts").query(Integer.class).single()).isZero();
+        notificationEvent(voter,revision,dispatch,a,"PUSH_OPEN",tap.plusSeconds(1));
+        notificationEvent(voter,revision,dispatch,a,"PUSH_OPEN",tap);
+        submitVoteFromInvite(voter,b,revision,dispatch);
+        assertThat(jdbc.sql("select count(ballot_id) from product_push_receipts").query(Integer.class).single()).isZero();
+        notificationEvent(voter,revision,dispatch,a,"PUSH_BALLOT_READY",tap);
+        submitVoteFromInvite(voter,a,revision,dispatch);
+        submitVoteFromInvite(voter,a,revision,dispatch);
+        jdbc.sql("update product_push_receipts set accepted_at=now()").update();
+        assertThat(jdbc.sql("select name from product_export where audience_id=:id").param("id",audience)
+                .query(String.class).list()).containsExactlyInAnyOrder("VOTE_SUBMITTED","VOTE_SUBMITTED","PUSH_OPENED_ROUND_INVITE",
+                        "PUSH_ACCEPTED_ROUND_INVITE","PUSH_BALLOT_READY_ROUND_INVITE","PUSH_VOTE_ROUND_INVITE");
+        jdbc.sql("update rounds set status='DELETED' where id=:id").param("id",a).update();
+        notificationEvent(voter,revision,dispatch,a,"PUSH_OPEN",tap.minusSeconds(5));
+        assertThat(jdbc.sql("select opened_at from product_push_receipts").query(java.time.OffsetDateTime.class)
+                .single().toInstant().toEpochMilli()).isEqualTo(tap.toEpochMilli());
+        http.perform(put(path).with(as(voter)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("enabled",false,"noticeVersion",2,"revision",revision))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.analyticsId").doesNotExist());
+        assertThat(jdbc.sql("select count(*) from product_push_receipts").query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("select count(*) from product_export").query(Integer.class).single()).isZero();
+    }
+
+    private void submitVoteFromInvite(UUID voter, UUID round, UUID revision, UUID dispatch) throws Exception {
+        UUID question = jdbc.sql("select id from round_questions where round_id=:round").param("round",round).query(UUID.class).single();
+        var ballot = Map.of("scores",java.util.List.of(Map.of("questionId",question,"score",2)),
+                "notificationAttribution",Map.of("dispatchId",dispatch,"revision",revision));
+        http.perform(put("/v1/rounds/{id}/ballot",round).with(as(voter)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(ballot))).andExpect(status().isOk());
+    }
+
+    private void notificationEvent(UUID owner, UUID revision, UUID dispatch, UUID destination,
+                                   String name, Instant time) throws Exception {
+        var event = Map.of("id",UUID.randomUUID(),"revision",revision,"name",name,"platform","IOS","build","1.0.0",
+                "occurredAt",time,"dispatchId",dispatch,"notificationKind","ROUND_INVITE","destinationId",destination);
+        http.perform(post("/v1/product-analytics/events").with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(event))).andExpect(status().isNoContent());
     }
 
     @Test
@@ -383,7 +457,7 @@ class ModerationActivityTest {
         UUID before = round(host, voter);
         jdbc.sql("insert into ballots(round_id,voter_id) values (:round,:voter)")
                 .param("round", before).param("voter", voter).update();
-        jdbc.sql("insert into product_consent(account_id,enabled,notice_version) values (:host,true,1),(:voter,true,1)")
+        jdbc.sql("insert into product_consent(account_id,enabled,notice_version) values (:host,true,2),(:voter,true,2)")
                 .param("host", host).param("voter", voter).update();
         UUID after = round(host, voter);
         jdbc.sql("insert into ballots(round_id,voter_id) values (:round,:voter)")
