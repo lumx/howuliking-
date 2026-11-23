@@ -63,7 +63,9 @@ services:
       timeout: 3s
       retries: 24
   redis:
-    image: docker.io/library/redis:8.10.1-alpine
+    image: localhost/howuliking-redis:8.10.1-r1
+    build: ./config/images/redis
+    pull_policy: never
     mem_limit: 96m
     command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
     ports:
@@ -92,7 +94,7 @@ services:
       retries: 24
   postgres:
     mem_limit: 512m
-    image: localhost/howuliking-postgres:17-r1
+    image: localhost/howuliking-postgres:17-r2
     build: ./config/images/postgres
     pull_policy: never
     command:
@@ -133,7 +135,7 @@ services:
       - ./config/pgdog/local.toml:/pgdog/local.toml:ro
   s3mock:
     mem_limit: 768m
-    image: localhost/howuliking-s3mock:5.2.3-r1
+    image: localhost/howuliking-s3mock:5.2.3-r2
     build: ./config/images/s3mock
     pull_policy: never
     environment:
@@ -157,7 +159,7 @@ services:
       - "127.0.0.1:18025:8025"
       - "127.0.0.1:1025:1025"
   kratos-migrate:
-    image: localhost/howuliking-kratos:v26.2.0-r1
+    image: localhost/howuliking-kratos:v26.2.0-r2
     build: ./config/images/kratos
     pull_policy: never
     command: migrate sql -e --yes --config /etc/kratos/kratos.yaml
@@ -165,8 +167,10 @@ services:
       - ./config/auth:/etc/kratos:ro
       - identities:/var/lib/kratos
   kratos:
-    image: localhost/howuliking-kratos:v26.2.0-r1
+    image: localhost/howuliking-kratos:v26.2.0-r2
     pull_policy: never
+    environment:
+      SELFSERVICE_FLOWS_REGISTRATION_ENABLED: ${LOCAL_SELF_REGISTRATION:-false}
     command: serve --watch-courier --sqa-opt-out --config /etc/kratos/kratos.yaml
     depends_on:
       kratos-migrate:
@@ -180,13 +184,17 @@ services:
       - ${LOCAL_AUTH_KEY_DIR:-./.data/auth}/signing.jwks.json:/run/kratos/signing.jwks.json:ro
       - identities:/var/lib/kratos
   auth-ingress:
-    image: docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    image: localhost/howuliking-auth-ingress:1.30.7-r1
+    build: ./config/images/auth-ingress
+    pull_policy: never
+    environment:
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
     depends_on:
       - kratos
     ports:
       - "127.0.0.1:4433:4433"
     volumes:
-      - ./config/auth/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./config/auth/ingress.conf.template:/etc/nginx/templates/default.conf.template:ro
     healthcheck:
       test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:4433/health/ready]
       interval: 5s
@@ -194,7 +202,7 @@ services:
       retries: 24
   openmoderate:
     profiles: [moderation]
-    image: localhost/howuliking-openmoderate:1.1.6-r1
+    image: localhost/howuliking-openmoderate:1.1.6-r2
     pull_policy: never
     build: ./config/openmoderate
     environment:
@@ -202,6 +210,11 @@ services:
       OPENMODERATE_ALLOW_URLS: "false"
       OMP_NUM_THREADS: "2"
       MKL_NUM_THREADS: "2"
+    healthcheck:
+      test: [CMD, python, -c, "import json,sys,urllib.request; sys.exit(json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)).get('model_loaded') is not True)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 2m
     ports:
       - "127.0.0.1:${RATING_MODERATION_PORT:-8000}:8000"
 

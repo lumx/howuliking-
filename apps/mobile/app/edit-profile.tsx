@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Redirect, useRouter } from 'expo-router';
 import { DoneButton, exitScreen } from '@/components/done-button';
 import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
 import { Button, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
+import type { ProfilePickerDraft } from '@/picker-recovery';
 import { useSession } from '@/state';
 
 export default function EditProfile() {
@@ -14,10 +15,15 @@ export default function EditProfile() {
 
 function ProfileForm() {
   const router = useRouter();
-  const { sessionId, user, completeProfile } = useSession();
+  const { sessionId, sessionAccountId, user, completeProfile } = useSession();
   const [name, setName] = useState(user?.displayName ?? '');
   const [username, setUsername] = useState(user?.username ?? '');
-  const photo = useProfilePhoto(user?.avatarId, sessionId);
+  const restoreDraft = useCallback((draft: ProfilePickerDraft) => {
+    setName(draft.name);
+    setUsername(draft.username);
+  }, []);
+  const photo = useProfilePhoto(user?.avatarId, sessionId, sessionAccountId, '/edit-profile',
+    { name, username }, restoreDraft);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -48,9 +54,9 @@ function ProfileForm() {
       <Header title="Edit profile" right={<DoneButton label="Cancel" fallback="/(tabs)/profile" disabled={saving} />} />
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
       <TextField label="Display name" value={name} onChangeText={(value) => { setName(value); setError(undefined); }}
-        autoCapitalize="words" maxLength={80} editable={!saving} />
+        autoCapitalize="words" maxLength={80} editable={!saving && !photo.choosing} />
       <TextField label="Username" value={username} onChangeText={(value) => { setUsername(value); setError(undefined); }}
-        autoCapitalize="none" autoCorrect={false} maxLength={25} editable={!saving} />
+        autoCapitalize="none" autoCorrect={false} maxLength={25} editable={!saving && !photo.choosing} />
       <Notice message={error ?? ''} />
       <Button label={saving ? 'Saving…' : 'Save changes'} onPress={save} disabled={saving || photo.choosing} />
     </ScrollScreen>

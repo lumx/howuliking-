@@ -83,9 +83,72 @@ All 12 previously reported critical package/advisory pairs cleared across the fi
 The app enforces a 30-second visibility deadline for private rounds and limits new rounds to 100 active recipients. The target-host release gates are recorded in [ADR 0004](adr/0004-closed-round-privacy-and-beta-capacity.md).
 
 - [ ] **Release artifact scan.** Scan the assembled release images on the target platform, record their immutable digests, and triage outstanding high advisories for runtime reachability and remediation or explicit acceptance. The CSV covers the image platforms listed above.
-- [ ] **Email-change UX.** Local Kratos sends a verification email after a profile change. The app also requests a verification flow for the new address, which can deliver a second email. Review this flow so the user receives one applicable code. The smoke test selects the message for its requested flow and checks the provider confirmed verification.
+- [x] **Email-change UX.** The app uses the verification continuation from Kratos after a settings change. The signed local check covered the original code, an explicit resend, an incorrect code, expiry and the verified address. [Candidate review](workstation-beta-review.md)
 - [ ] **Privacy · Continuously visible closed rounds.** Distribute a mobile build with the deadline to every beta tester. Repeat the local simulator and emulator checks on the distributed builds, including the photo viewer. Exercise offline expiry, resume, a block, moderator removal and a drop below three counted ballots.
 - [ ] **Capacity · Large audiences and lists.** Measure competing sends and blocks across instances at the 100-recipient limit. Measure query duration, lock waits, mobile memory and media requests while paging through 100, 1,000 and 10,000 directory entries. Include overlapping groups and on-demand host ballots.
 - [ ] **Capacity · Mixed load and failover.** Exercise eight stalled uploads plus concurrent fresh votes to the same round, Activity reads and telemetry on the beta-size host configuration. Record latency, pool occupancy, queue age, readiness during a primary outage and the effect of paused replica replay. Local fault checks through Nginx and PgDog covered a paused streaming standby, denial after a block, primary outage and fresh votes after recovery. Target-host mixed-load qualification remains open.
-- [ ] **Abuse and operations.** Define account and ingress budgets for repeated friend requests, invitations and reports. Verify rate-limit behavior for real auth email issuance, alert delivery/recovery, redaction at ingress and moderation staffing. The app already has upload and diagnostics limits.
+- [ ] **Abuse and operations.** The API now enforces independent PostgreSQL-backed account limits for friend requests, friend links, invitation recipients and reports. The HTTPS origin has a public route allowlist, a limit on auth flow creation and submission, redacted access logs and a network- and bearer-protected identity deletion listener. Local checks covered these controls. Verify real email issuance, tunnel and storage log redaction, alert delivery and recovery, and moderation staffing on the workstation. [Origin configuration](runbooks/workstation-benchmarks.md#invite-only-https-origin)
 - [ ] **Release environment.** Verify provider and origin isolation, token revocation and key rotation, object-store signatures and the two-day staging lifecycle for late-arriving uploads, backup restore, crash symbolication with consent, signed builds, universal/app links, and delivery settings. Keep external push opt-in. Run the remaining device accessibility and slow-network flows from the beta checklist.
+
+## Workstation candidate, 23 November 2026
+
+Trivy 0.72.0 used its 23 November vulnerability database for the ARM64 runtime and private rehearsal images below. The high column counts distinct advisory IDs within each image. Image identifiers refer to the architecture-specific image configuration. The chart and Compose pin the registry indexes for the updated upstream monitoring images. Linux release artifacts require their own scan.
+
+| Component | Image configuration SHA-256 | Critical | High |
+| --- | --- | ---: | ---: |
+| API | `8df08e14cf6de02b7e46777ac23bf584505ac4a91a3b39909d4126bb3cbe2c6d` | 0 | 0 |
+| Database migrations | `0a62d0797838296c1c7585e0e0a5861abeaee5b8520d6b9ebd4c9cdcf8cb4364` | 0 | 0 |
+| Notification sender | `9d4ece62c946735f9103b27abebdb81f39c5ae8d24a1036c873bf6e985eb14a7` | 0 | 0 |
+| PostgreSQL (application and Umami) | `b592d103c94ea5d457445ca879820a4a8717ed5765933e3cd3529ee06d7542c7` | 0 | 0 |
+| Public identity ingress | `df4a4be0b609e0d6610a1c87b4a72bf6d864f7af05e116ae51e6f02674c71e10` | 0 | 0 |
+| Kratos | `8095a4380c57edf45c3aa8fa3ce25724cf80d1e2527ae1929276bd62df13e238` | 0 | 4 |
+| Redis | `7f35615754f91379f91a22378555c4a2e23319540566288afaa678bc23a5635f` | 0 | 0 |
+| Local S3Mock | `63703205dd6f70e12a689d863a603377197b70f00e16f32af3c37cd7aad82951` | 0 | 0 |
+| OpenModerate | `6b2fc59f3730cf72161ed0c39db1e78a403dfbb72aca63d87be8a0e9bca2c606` | 0 | 13 |
+| Umami | `b2b0fd398c91f87afb0dacfa1f6b908a69f8f2e4a7fb0b605822e0a03c097e24` | 0 | 0 |
+| Workstation SeaweedFS | `92e8a2755d9ce667b8bd0f65d62a048901eb74f48bf650d7b15ac41ce2028f7d` | 0 | 0 |
+| Workstation moderator fixture | `94d1eead076d458cb389b75241958b21d0339e256eee248358fe5af92225e159` | 0 | 0 |
+| PgDog | `02447b3859b0540944bcc7f021346fb0073f3878c2ee6263aaacc2087ac2fab0` | 0 | 0 |
+| Mailpit | `3bb30f1db844aaf47fc5659cb8303a67a01a8c90ea781326e1572441d8da23dc` | 0 | 0 |
+| Redis exporter | `04ee0acc8f54d7ca8b319665e7e450aaafb3419316d5030b6b1274b34facdfe1` | 0 | 0 |
+| PostgreSQL exporter | `b36f3c2efd15133858f5f07eefcb928e94c29f4f128cde4cf447007cfe89b3f1` | 0 | 0 |
+| Prometheus | `7f85376d84dfaa45cefabdd37f9fc76ed8498301252223ff393f030e8e48a873` | 0 | 1 |
+| Alertmanager | `d26f93e3febc141ad9a2c00b34cd024d73d6d6bddcf962f45fbe14b26fc6b342` | 0 | 1 |
+| Alloy | `69252c90fc2fa8b65e47753e5751f647516a8b8b8a4160bd5f6c0f6c64f1a326` | 0 | 0 |
+| Loki | `dc9e75bea2fec9c5105ba6e04be2a4bc69e6b19aa007b4111a3e2b891eed857a` | 0 | 0 |
+| Tempo | `79518b84dc22d2cf463b45e49618290ba9110a916bd6be6f3692d5085505d788` | 0 | 2 |
+| Grafana | `8263319ac18e728263b1fd9f010ba871647216faf2abd1c93fb2a25f96efffe5` | 0 | 3 |
+
+The revised images cleared the critical findings in the previous Umami database and the initially selected synthetic storage and Node fixture. The synthetic fixture now uses Alpine's Node runtime and built-in modules. SeaweedFS uses the upstream 4.55 release. [SeaweedFS release](https://github.com/seaweedfs/seaweedfs/releases/tag/4.55)
+
+- **Kratos** retains CVE-2026-41567, CVE-2026-42306, CVE-2026-116587 and CVE-2026-32286 in the compiled binary. Trivy listed no fixed module version for these occurrences. The workstation uses SQLite and gives Kratos no Docker socket. The service handles identity and signs tokens, so network isolation alone cannot resolve the signing-library finding.
+- **OpenModerate** retains 13 distinct advisories across the Debian runtime. Trivy listed no fixed package version for the installed distribution. The private endpoint requires the model key, disables URL input and processes user images. Findings include CVE-2025-69720 and CVE-2026-54369, 76642, 78408, 78409, 78410, 9538, 16742, 107494, 119373, 119374, 119379 and 124709.
+- **Private monitoring** retains CVE-2026-78661 in Prometheus, Alertmanager and Tempo, CVE-2026-116587 in Tempo, and CVE-2026-21728, CVE-2026-28377 and CVE-2026-42151 in Grafana. The scanner lists component-level fixes. The scanned published service images still contain the affected components. Grafana 13.1.10 retained three findings and 13.2.6 and 13.3.1 each contained seven, so the existing pinned Grafana image was retained. Restrict the dashboards, exporters and ingestion endpoints to the private monitoring network.
+
+The second review rebuilt the three application images after the analytics migration, template-copy and account-budget changes. Trivy found the following results for these ARM64 image configurations on 23 November.
+
+| Rebuilt image | Image configuration SHA-256 | Critical | High |
+| --- | --- | ---: | ---: |
+| api | `a35373c0cd58a37fb9fb158eef4cc6f15c13c7f371e8a17e1a2b9c9c0bd068d2` | 0 | 0 |
+| migrate | `2d8ed40dc15fb8e821cdb15c6490b625de08922cfd6ede7e1306c79d3841685b` | 0 | 0 |
+| notification-service | `2c63f01631cbaecccecfa39f3915574835ff2da9963d08b18f732b7ef3366cb8` | 0 | 0 |
+
+The transaction review rebuilt these ARM64 images with migrations through V36. Trivy 0.72.0 scanned their operating-system and application packages with its 23 November vulnerability database.
+
+| Image | Image configuration SHA-256 | Critical | High |
+| --- | --- | ---: | ---: |
+| API | `45fd07fa03f34a0512caa676edca24f6ff0e8f2e39a2575228bad7b9e899c852` | 0 | 0 |
+| Migration runner | `cb9f077300bc6ef8e808564795a564dca460616558d32f739fd18330f1f85358` | 0 | 0 |
+| Notification service | `2b3e3393696dbde28afea4017c1225c531baaabd84bdc72f60f1e6fe1fd53e66` | 0 | 0 |
+
+Before inviting testers, rescan the exact Linux images, apply available upstream corrections and record the operator's decision for each residual exposure. The optional crash-ingestion image has its own outstanding review in the earlier inventory. Keep that integration disabled until its separate gate passes.
+
+### V37 database review, 24 November 2026
+
+The local ARM64 rebuild used the same cached 23 November Trivy vulnerability database. The release images for the target Linux workstation still require their own scan.
+
+| Image | Image configuration SHA-256 | Critical | High |
+| --- | --- | ---: | ---: |
+| API | `3600a29dd8670bd6f30990799d0b2b5e69d7d419100febc8484bcee0a0bcb36b` | 0 | 0 |
+| Migration runner | `20762ed1cb8de8eb3acbdb590a3d1e89ecc63a847d01387d7ec20b823184a591` | 0 | 0 |
+| Notification service | `48cfba504a883a1e2ad5c697d3bb3bfe447cb45d846db0ced4b14e1e914b8f96` | 0 | 0 |

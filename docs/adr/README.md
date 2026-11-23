@@ -10,3 +10,4 @@ The [configuration and decision reference](../configuration.md) connects these d
 | [0004 — Closed-round privacy and public beta capacity](0004-closed-round-privacy-and-beta-capacity.md) | Accepted and implemented · capacity qualification pending |
 | [0005 — Push notification service and device fan-out](0005-push-notification-service.md) | Accepted · workstation qualification pending |
 | [0006 — Beta product measurements and continuity into production](0006-beta-product-analytics.md) | Umami isolation and account continuity decided · collection and rollout proposed |
+| [0007 — PostgreSQL relationships, deletion and timestamps](0007-relational-integrity-and-deletion.md) | Accepted and implemented in V37 |

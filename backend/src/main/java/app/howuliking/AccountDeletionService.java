@@ -129,6 +129,7 @@ public class AccountDeletionService {
         update("delete from product_consent where account_id = :account", account);
         update("delete from mobile_diagnostics_consent where account_id = :account", account);
         update("delete from notification_preferences where user_id = :account", account);
+        update("delete from account_action_budgets where account_id = :account", account);
         update("delete from media_upload_buckets where id = :account", account);
         update("""
                 update media_uploads set status = 'CANCELLED', claim_id = null, payload = null

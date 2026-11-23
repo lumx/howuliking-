@@ -1,0 +1,17 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mailpit}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: mailpit}}
+  template:
+    metadata:
+      labels: {app: mailpit}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mailpit
+          image: {{ .Values.images.mailpit }}
+          imagePullPolicy: IfNotPresent
+          readinessProbe: {tcpSocket: {port: 1025}}

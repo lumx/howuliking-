@@ -6,11 +6,13 @@ import java.time.OffsetDateTime;
 import java.util.*;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.WriteReplay;
 import app.howuliking.DirectoryPage;
 import app.howuliking.media.ContentScreeningService;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,7 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class TemplateService {
     private static final String SELECT_TEMPLATE = """
-            select t.updated_at page_key, t.id, t.name, t.description, t.visibility, t.public_token, t.created_at, t.updated_at, t.owner_id,
+            select t.updated_at page_key, t.id, t.name, t.description, t.visibility, t.public_token, t.created_at, t.updated_at, t.owner_id, t.create_fingerprint,
                 array(select q.prompt from template_questions q where q.template_id = t.id order by q.position) as questions
             from templates t
             left join accounts owner on owner.id = t.owner_id and owner.deleted_at is null and owner.suspended_at is null
@@ -27,7 +29,10 @@ public class TemplateService {
     private final JdbcTemplate jdbc;
     private final ContentScreeningService screening;
 
-    public TemplateService(JdbcTemplate jdbc, ContentScreeningService screening) {
+    private final WriteReplay replay;
+
+    public TemplateService(JdbcTemplate jdbc, ContentScreeningService screening, WriteReplay replay) {
+        this.replay = replay;
         this.jdbc = jdbc;
         this.screening = screening;
     }
@@ -48,11 +53,23 @@ public class TemplateService {
     }
 
     @Transactional
-    public TemplateView create(UUID owner, TemplateRequest request) {
+    public TemplateView create(UUID owner, TemplateRequest request, String key) {
         lockActiveOwner(owner);
         validate(request);
-        UUID id = jdbc.queryForObject("insert into templates(owner_id,name,description) values (?,?,?) returning id",
-            UUID.class, owner, request.name().trim(), request.description());
+        String fingerprint = key == null ? null : replay.fingerprint(request.name().trim(), request.questions());
+        return insert(owner, request, key, fingerprint);
+    }
+
+    private TemplateView insert(UUID owner, TemplateRequest request, String key, String fingerprint) {
+        var inserted = jdbc.query("""
+                insert into templates(owner_id,name,description,create_key,create_fingerprint) values (?,?,?,?,?)
+                on conflict(owner_id,create_key) do nothing returning id
+                """, (row, index) -> row.getObject(1, UUID.class), owner, request.name().trim(), request.description(), key, fingerprint);
+        if (inserted.isEmpty()) {
+            return previousWrite(owner, key, fingerprint).orElseThrow(
+                    () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is unavailable"));
+        }
+        UUID id = inserted.getFirst();
         replaceQuestions(id, request.questions());
         return get(owner, id);
     }
@@ -112,9 +129,26 @@ public class TemplateService {
     }
 
     @Transactional
-    public TemplateView copy(UUID owner, String shareId) {
+    public TemplateView copy(UUID owner, String shareId, String key) {
+        lockActiveOwner(owner);
+        String fingerprint = key == null ? null : replay.fingerprint("copy", shareId);
+        if (key != null) {
+            // The committed copy belongs to this caller even after the author withdraws the source.
+            var previous = previousWrite(owner, key, fingerprint);
+            if (previous.isPresent()) return previous.get();
+        }
         TemplateView source = publicTemplate(shareId);
-        return create(owner, new TemplateRequest(source.name(), source.description(), source.questions()));
+        var request = new TemplateRequest(source.name(), source.description(), source.questions());
+        validate(request);
+        return insert(owner, request, key, fingerprint);
+    }
+
+    private Optional<TemplateView> previousWrite(UUID owner, String key, String fingerprint) {
+        return jdbc.query(SELECT_TEMPLATE + "and t.owner_id=? and t.create_key=? for share of t",
+                (row, index) -> {
+                    WriteReplay.requireMatch(row.getString("create_fingerprint"), fingerprint);
+                    return template(row, index);
+                }, owner, key).stream().findFirst();
     }
 
     private TemplateView template(ResultSet rs, int row) throws SQLException {
@@ -126,10 +160,11 @@ public class TemplateService {
 
     private void replaceQuestions(UUID id, List<String> questions) {
         jdbc.update("delete from template_questions where template_id=?", id);
-        for (int i = 0; i < questions.size(); i++) {
-            jdbc.update("insert into template_questions(template_id,position,prompt) values (?,?,?)",
-                id, i, questions.get(i).trim());
-        }
+        jdbc.update("""
+                insert into template_questions(template_id,position,prompt)
+                select ?, position - 1, prompt from unnest(?::text[]) with ordinality as q(prompt,position)
+                """, id, new SqlArrayValue("text",
+                    questions.stream().map(String::trim).toArray()));
     }
 
     private void validate(TemplateRequest request) {

@@ -54,8 +54,7 @@ class BetaKpis {
                     select (select count(*) from new_grants),
                            (select count(*) from measured_rounds where :enabled and created_at >= since),
                            (select count(*) from measured_ballots where :enabled and submitted_at >= since),
-                           (select count(*) from friend_links join measured_accounts c on c.account_id=accepted_by
-                            where :enabled and accepted_at >= changed_at and accepted_at >= since),
+                           (select count(*) from measured_friend_links where :enabled and accepted_at >= since),
                            (select count(*) from new_grants s where exists (
                                select from measured_rounds r where r.owner_id = s.account_id)),
                            (select count(*) from new_grants s where exists (select from measured_ballots b where b.voter_id = s.account_id)),

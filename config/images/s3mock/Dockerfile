@@ -15,6 +15,15 @@ RUN set -eu; \
       | sha512sum -c -; \
     sed -i '/tomcat-embed-/s/11\.0\.24\.jar/11.0.29.jar/' BOOT-INF/classpath.idx
 
+RUN set -eu; \
+    for jar in jackson-core jackson-databind; do \
+      wget -qO "BOOT-INF/lib/$jar-3.1.7.jar" "https://repo.maven.apache.org/maven2/tools/jackson/core/$jar/3.1.7/$jar-3.1.7.jar"; \
+      rm "BOOT-INF/lib/$jar-3.1.5.jar"; \
+    done; \
+    echo '1c37cd61544eb6fd422ae5990edc28141c58e067354d45d914bfb2264012388642dc0a37527278a684c8be77947b6610aec9a198e993aa9f1aa41abe0d4564f3  BOOT-INF/lib/jackson-core-3.1.7.jar' | sha512sum -c -; \
+    echo 'fe0b99b58de750a449286d12aa00c99bb0213f09ed082d1c5723bba1018f41738e8759e1e16f82cae70dfe91f42108fb5edbe6f121f0348b3df22be7f0d519e9  BOOT-INF/lib/jackson-databind-3.1.7.jar' | sha512sum -c -; \
+    sed -i '/jackson-\(core\|databind\)-3\.1\.5/s/3\.1\.5/3.1.7/' BOOT-INF/classpath.idx
+
 FROM docker.io/library/eclipse-temurin:25-jre@sha256:4ed132f6832e9804b123e89a849a7b4502756ae64a4ee08ebab939d9d5d0a9fa
 WORKDIR /app
 RUN mkdir /s3mockroot && chown 1000:1000 /s3mockroot

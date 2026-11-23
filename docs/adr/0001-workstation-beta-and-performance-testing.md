@@ -1,6 +1,6 @@
 # 0001 — Workstation beta hosting and performance testing
 
-**Status** Accepted · **Date** 2026-11-21 · **Updated** 2026-11-23
+**Status** Accepted · **Date** 2026-11-21 · **Updated** 2026-11-24
 
 ## Context
 
@@ -31,6 +31,8 @@ Compare one, two and four ready pods as workstation capacity permits. Count Hika
 Run the prepared Umami release during Phase 2 on the Linux workstation. Its bundled PostgreSQL instance owns a dedicated persistent volume. Use synthetic data and keep the chart checks pending until the workstation session. Record the chart and image versions, confirm a synthetic event appears in the dashboard, restart the database pod and verify the count persists. When exercising the analytics integration under load, record Umami and PostgreSQL CPU and memory alongside the existing API latency measurements. [Pinned install and workstation values](../runbooks/workstation-benchmarks.md#umami-on-the-workstation)
 
 ## Invite-only beta hosting
+
+The repository includes the Helm chart and launcher for the synthetic rehearsal. Use them to repeat the two-pod run on the Linux workstation before admitting testers. The chart generates fixture identities, storage and a private test CA. Keep the live identity store, database, media and certificates separate. Complete the USB Android check and the live HTTPS and restore checks in the release sequence. [Helm chart](../../config/benchmarks/workstation/chart/Chart.yaml) · [Rehearsal and release gates](../workstation-beta-review.md#physical-android-and-the-workstation)
 
 Expose public HTTPS API and Kratos hostnames through a named Cloudflare Tunnel on the Free plan. Keep internal services private and use real moderation for tester uploads. Move to Hetzner before opening the public beta. Keep the API and auth hostnames stable across the move. [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/)
 

@@ -1,0 +1,33 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ingress}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: ingress}}
+  template:
+    metadata:
+      labels: {app: ingress}
+      annotations:
+        checksum/config: {{ list (.Files.Get "files/nginx.conf") (.Files.Get "files/ingress.sh") | join "" | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: ingress
+          image: {{ .Values.images.nginx }}
+          imagePullPolicy: IfNotPresent
+          command: [sh, /bench/ingress.sh]
+          readinessProbe: {tcpSocket: {port: 18443}}
+          env:
+            - {name: BENCH_DNS_SUFFIX, value: "{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}"}
+            - {name: BENCH_STORAGE_UPSTREAM, value: {{ ternary "moderation-fixture:8334" "storage:8333" (eq .Values.moderation "fault") | quote }}}
+          volumeMounts:
+          - {name: config, mountPath: /bench/ingress.sh, readOnly: true, subPath: ingress.sh}
+          - {name: config, mountPath: /bench/nginx.conf, readOnly: true, subPath: nginx.conf}
+          - {name: tls, mountPath: /bench/admin.conf, readOnly: true, subPath: admin.conf}
+          - {name: tls, mountPath: /bench/public.json, readOnly: true, subPath: public.json}
+          - {name: tls, mountPath: /bench/server.crt, readOnly: true, subPath: server.crt}
+          - {name: tls, mountPath: /bench/server.key, readOnly: true, subPath: server.key}
+      volumes:
+      - {name: config, configMap: {name: bench-files}}
+      - {name: tls, secret: {secretName: bench-ingress}}

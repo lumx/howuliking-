@@ -142,7 +142,7 @@ export const api = {
   sendFriendRequest: (recipientId: string, sessionId: string) => clients(sessionId).people.sendFriendRequest({ friendRequestInput: { recipientId } }),
   decideFriendRequest: (id: string, decision: 'ACCEPT' | 'DECLINE' | 'DECLINE_AND_BLOCK' | 'CANCEL', sessionId: string) => clients(sessionId).people.decideFriendRequest({ id, friendDecision: { decision } }),
   createFriendLink: (sessionId: string) => clients(sessionId).people.createFriendLink(),
-  getFriendLink: (tokenValue: string, sessionId: string) => clients(sessionId).people.getFriendLink({ token: tokenValue }),
+  getFriendLink: (tokenValue: string, sessionId: string, signal?: AbortSignal) => clients(sessionId).people.getFriendLink({ token: tokenValue }, { signal }),
   acceptFriendLink: (tokenValue: string, sessionId: string) => clients(sessionId).people.acceptFriendLink({ token: tokenValue }),
 
   createGroup: (name: string, memberIds: string[], sessionId: string, idempotencyKey: string) =>
@@ -155,10 +155,6 @@ export const api = {
   mediaUpload: (id: string, sessionId: string) => clients(sessionId).media.getMediaUpload({ id }),
   cancelMediaUpload: (id: string, sessionId: string) => clients(sessionId).media.cancelMediaUpload({ id }),
 
-  createTemplate: async (title: string, questions: Question[], sessionId: string) => {
-    const item = await clients(sessionId).templates.createTemplate({ templateInput: { name: title, questions: questions.map((value) => value.prompt) } });
-    return { id: item.id, title: item.name, shareId: item.shareId, isPublic: Boolean(item.shareId), questions: item.questions.map((prompt, position) => ({ id: `${item.id}-${position}`, prompt, position })) };
-  },
   publishTemplate: (id: string, sessionId: string) => clients(sessionId).templates.publishTemplate({ id }),
   copyPublicTemplate: (shareId: string, sessionId: string) => clients(sessionId).templates.copyPublicTemplate({ shareId }),
   publicTemplate: async (shareId: string) => {

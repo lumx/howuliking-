@@ -31,13 +31,16 @@ class ModerationController implements ModerationApi {
     private final JdbcClient jdbc;
     private final AccountDeletionService deletions;
     private final AccountService accounts;
+    private final AccountActionBudget actionBudget;
     private final Set<UUID> moderators;
 
     ModerationController(JdbcClient jdbc, AccountDeletionService deletions, AccountService accounts,
+            AccountActionBudget actionBudget,
             @Value("${rating.moderator-ids}") String moderators) {
         this.jdbc = jdbc;
         this.deletions = deletions;
         this.accounts = accounts;
+        this.actionBudget = actionBudget;
         this.moderators = Arrays.stream(moderators.split(",")).map(String::strip).filter(id -> !id.isEmpty())
                 .map(UUID::fromString).collect(Collectors.toUnmodifiableSet());
     }
@@ -94,6 +97,7 @@ class ModerationController implements ModerationApi {
         if (inserted == 0) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_TARGET_UNAVAILABLE", "This item is unavailable.");
         }
+        actionBudget.consume(reporter, AccountActionBudget.Action.REPORTS, inserted);
         return ResponseEntity.noContent().build();
     }
 

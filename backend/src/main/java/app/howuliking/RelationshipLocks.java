@@ -1,7 +1,7 @@
 package app.howuliking;
 
 import java.util.Collection;
-import java.util.Comparator;
+import org.springframework.jdbc.support.SqlArrayValue;
 import java.util.List;
 import java.util.UUID;
 
@@ -35,20 +35,21 @@ public final class RelationshipLocks {
         if (left.equals(right)) {
             return;
         }
+        lockAll(left, List.of(right));
+    }
+
+    private static String key(UUID left, UUID right) {
         UUID first = left.compareTo(right) < 0 ? left : right;
         UUID second = left.compareTo(right) < 0 ? right : left;
-        String key = first + ":" + second;
-        jdbc.sql("select pg_advisory_xact_lock(hashtextextended(:key, 0))")
-                .param("key", key)
-                .query((row, index) -> Boolean.TRUE)
-                .single();
+        return first + ":" + second;
     }
 
     public void lockAll(UUID owner, Collection<UUID> others) {
-        others.stream()
-                .filter(other -> !owner.equals(other))
-                .distinct()
-                .sorted(Comparator.naturalOrder())
-                .forEach(other -> lock(owner, other));
+        // All writers take the same ordered pair locks. Preserve Java UUID ordering across mixed-version pods.
+        Object[] keys = others.stream().filter(other -> !owner.equals(other)).distinct().sorted()
+                .map(other -> key(owner, other)).toArray();
+        if (keys.length == 0) return;
+        jdbc.sql("select pg_advisory_xact_lock(hashtextextended(k,0)) from unnest(:keys::text[]) with ordinality t(k,pos) order by pos")
+                .param("keys", new SqlArrayValue("text", keys)).query((row, index) -> Boolean.TRUE).list();
     }
 }

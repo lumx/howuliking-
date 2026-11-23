@@ -1,0 +1,83 @@
+# Mount as the only template in /etc/nginx/templates. The tunnel targets 8443.
+# The backend reaches 9443 over its private network. See the workstation runbook.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+ssl_certificate /run/beta-tls/fullchain.pem;
+ssl_certificate_key /run/beta-tls/private.key;
+ssl_protocols TLSv1.2 TLSv1.3;
+
+log_format beta_status 'status=$status duration=$request_time upstream=$upstream_status';
+error_log /dev/stderr emerg;
+upstream beta_api { zone beta_api 64k; server ${BETA_API_UPSTREAM} resolve; }
+upstream identity { zone identity 64k; server ${BETA_KRATOS_PUBLIC} resolve; }
+upstream identity_admin { zone identity_admin 64k; server ${BETA_KRATOS_ADMIN} resolve; }
+# Starting a native flow also allocates state in Kratos.
+limit_req_zone $binary_remote_addr zone=auth_flow:1m rate=30r/m;
+limit_req_status 429;
+# Replace caller-supplied forwarding headers at the authenticated tunnel origin.
+proxy_set_header Host $host;
+proxy_set_header Forwarded "";
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Host $host;
+proxy_set_header X-Forwarded-Port 443;
+proxy_set_header X-Forwarded-Proto https;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header CF-Connecting-IP "";
+proxy_next_upstream off;
+
+server {
+    access_log /dev/stdout beta_status;
+    listen 8443 ssl default_server;
+    listen 9443 ssl default_server;
+    ssl_reject_handshake on;
+    return 404;
+}
+server {
+    access_log /dev/stdout beta_status;
+    listen 8443 ssl;
+    server_name ${BETA_API_HOST};
+    set_real_ip_from ${BETA_TUNNEL_ADDRESS};
+    real_ip_header CF-Connecting-IP;
+    location ~ ^/(v1/|[rft]/) { proxy_pass http://beta_api; }
+    location ~ ^/(support|terms|privacy|delete-account|\.well-known/(assetlinks\.json|apple-app-site-association))$ {
+        proxy_pass http://beta_api;
+    }
+    location / { return 404; }
+}
+server {
+    access_log /dev/stdout beta_status;
+    listen 8443 ssl;
+    server_name ${BETA_AUTH_HOST};
+    set_real_ip_from ${BETA_TUNNEL_ADDRESS};
+    real_ip_header CF-Connecting-IP;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "private, no-store" always;
+    location = /.well-known/jwks.json {
+        alias /run/beta-keys/public.jwks.json;
+        default_type application/json;
+    }
+    location ~ ^/self-service/(login|settings|verification)(/|$) {
+        limit_req zone=auth_flow burst=12 nodelay;
+        proxy_pass http://identity;
+    }
+    location = /self-service/logout/api { proxy_pass http://identity; }
+    location = /sessions/whoami { proxy_pass http://identity; }
+    location / { return 404; }
+}
+server {
+    access_log /dev/stdout beta_status;
+    listen 9443 ssl;
+    server_name ${BETA_ADMIN_HOST};
+    # This is the socket peer address. Never trust a forwarded client IP here.
+    allow ${BETA_BACKEND_CIDR};
+    deny all;
+    location ~ "^/admin/identities/[0-9a-fA-F-]{36}$" {
+        include /run/beta-secrets/admin-authorization.conf;
+        limit_except DELETE { deny all; }
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Host $host;
+        proxy_set_header Content-Length "";
+        proxy_pass http://identity_admin;
+    }
+    location / { return 404; }
+}

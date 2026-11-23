@@ -8,6 +8,8 @@ RUN pip install torch==2.15.0+cpu torchvision==0.29.2+cpu --index-url https://do
 
 # Copy the upstream model files without running its x86 image on ARM64.
 COPY --from=ghcr.io/karammm/openmoderate:1.1.6@sha256:0cf9959b800d4ff8a99d1136a29e53d6040b30d85e41579e6c34f748d6abac57 --chown=1000:1000 /models /models
+RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
+    && pip install 'setuptools==82.0.1' 'wheel==0.46.3' 'jaraco.context==6.1.0' && pip check
 USER moderator
 
 EXPOSE 8000

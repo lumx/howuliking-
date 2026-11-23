@@ -1,0 +1,45 @@
+{{- range $name := list "postgres" "standby" }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: {{ $name }}}
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector: {matchLabels: {app: {{ $name }}}}
+  template:
+    metadata: {labels: {app: {{ $name }}}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: {{ $.Values.images.postgres }}
+          imagePullPolicy: IfNotPresent
+          {{- if eq $name "postgres" }}
+          args: [postgres, -c, wal_level=replica, -c, max_locks_per_transaction=512, -c, shared_preload_libraries=pg_stat_statements, -c, track_io_timing=on]
+          {{- else }}
+          command: [sh, /bench/standby.sh]
+          {{- end }}
+          env:
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            {{- include "bench.secret" (list "BENCH_REPLICATION_PASSWORD" "BENCH_REPLICATION_PASSWORD") | nindent 12 }}
+            {{- if eq $name "postgres" }}
+            - {name: POSTGRES_DB, value: howuliking}
+            {{- include "bench.secret" (list "POSTGRES_PASSWORD" "BENCH_POSTGRES_PASSWORD") | nindent 12 }}
+            {{- include "bench.secret" (list "BENCH_DB_PASSWORD" "BENCH_DB_PASSWORD") | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            exec: {command: [sh, -ec, "psql -XAt -U postgres -d howuliking -c 'select pg_is_in_recovery()' | grep -qx {{ ternary "f" "t" (eq $name "postgres") }}"]}
+            periodSeconds: 3
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: config, mountPath: /bench}
+            {{- if eq $name "postgres" }}
+            - {name: config, mountPath: /docker-entrypoint-initdb.d/10-benchmark.sh, subPath: primary.sh}
+            {{- end }}
+      volumes:
+        - {name: config, configMap: {name: bench-files}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: {{ $.Values.storageSize }}}}}
+{{- end }}

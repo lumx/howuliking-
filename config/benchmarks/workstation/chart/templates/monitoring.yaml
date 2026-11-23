@@ -1,0 +1,368 @@
+{{- if .Values.monitoring.enabled }}
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus}
+spec:
+  selector: {app: prometheus}
+  ports:
+    - {name: tcp-9090, port: 9090}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: prometheus}}
+  template:
+    metadata:
+      labels: {app: prometheus}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 65534}
+      containers:
+        - name: prometheus
+          image: {{ index .Values.images "prometheus" }}
+          args: ["--config.file=/etc/prometheus/prometheus.yaml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=14d", "--storage.tsdb.retention.size=1GB"]
+          readinessProbe: {httpGet: {path: /-/ready, port: 9090}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus, readOnly: true}
+            - {name: token, mountPath: /run/bench, readOnly: true}
+            - {name: data, mountPath: /prometheus}
+      volumes:
+        - {name: config, configMap: {name: bench-metrics}}
+        - {name: token, secret: {secretName: bench-scrape}}
+        - {name: data, persistentVolumeClaim: {claimName: prometheus}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: alertmanager}
+spec:
+  selector: {app: alertmanager}
+  ports:
+    - {name: tcp-9093, port: 9093}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: alertmanager}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: alertmanager}}
+  template:
+    metadata:
+      labels: {app: alertmanager}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 65534}
+      containers:
+        - name: alertmanager
+          image: {{ index .Values.images "alertmanager" }}
+          args: ["--config.file=/etc/bench/alertmanager-local.yaml", "--cluster.listen-address="]
+          readinessProbe: {httpGet: {path: /-/ready, port: 9093}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/bench, readOnly: true}
+            - {name: data, mountPath: /alertmanager}
+      volumes:
+        - {name: config, configMap: {name: bench-metrics}}
+        - {name: data, persistentVolumeClaim: {claimName: alertmanager}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: alloy}
+spec:
+  selector: {app: alloy}
+  ports:
+    - {name: tcp-4318, port: 4318}
+    - {name: tcp-12345, port: 12345}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: alloy}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: alloy}}
+  template:
+    metadata:
+      labels: {app: alloy}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: alloy
+          image: {{ index .Values.images "alloy" }}
+          args: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/tmp/alloy", "/etc/bench/config.alloy"]
+          readinessProbe: {tcpSocket: {port: 4318}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/bench, readOnly: true}
+            - {name: api-logs, mountPath: /app-logs, readOnly: true}
+            - {name: sender-logs, mountPath: /notification-logs, readOnly: true}
+      volumes:
+        - {name: config, configMap: {name: bench-metrics}}
+        - {name: api-logs, persistentVolumeClaim: {claimName: api-logs}}
+        - {name: sender-logs, persistentVolumeClaim: {claimName: sender-logs}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: loki}
+spec:
+  selector: {app: loki}
+  ports:
+    - {name: tcp-3100, port: 3100}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: loki}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: loki}}
+  template:
+    metadata:
+      labels: {app: loki}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 10001}
+      containers:
+        - name: loki
+          image: {{ index .Values.images "loki" }}
+          args: ["-config.file=/etc/bench/loki.yaml"]
+          readinessProbe: {httpGet: {path: /ready, port: 3100}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/bench, readOnly: true}
+            - {name: data, mountPath: /loki}
+      volumes:
+        - {name: config, configMap: {name: bench-metrics}}
+        - {name: data, persistentVolumeClaim: {claimName: loki}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tempo}
+spec:
+  selector: {app: tempo}
+  ports:
+    - {name: tcp-3200, port: 3200}
+    - {name: tcp-4317, port: 4317}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tempo}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: tempo}}
+  template:
+    metadata:
+      labels: {app: tempo}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 10001}
+      containers:
+        - name: tempo
+          image: {{ index .Values.images "tempo" }}
+          args: ["-config.file=/etc/bench/tempo.yaml"]
+          readinessProbe: {httpGet: {path: /ready, port: 3200}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/bench, readOnly: true}
+            - {name: data, mountPath: /var/tempo}
+      volumes:
+        - {name: config, configMap: {name: bench-metrics}}
+        - {name: data, persistentVolumeClaim: {claimName: tempo}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: grafana}
+spec:
+  selector: {app: grafana}
+  ports:
+    - {name: tcp-3000, port: 3000}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: grafana}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: grafana}}
+  template:
+    metadata:
+      labels: {app: grafana}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 472}
+      containers:
+        - name: grafana
+          image: {{ index .Values.images "grafana" }}
+          readinessProbe: {httpGet: {path: /api/health, port: 3000}}
+          env:
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            - {name: GRAFANA_DIAGNOSTICS_HOST, value: "postgres:5432"}
+            - {name: GRAFANA_DIAGNOSTICS_DB, value: "howuliking"}
+            - {name: GRAFANA_DIAGNOSTICS_SSLMODE, value: "disable"}
+            {{- include "bench.secret" (list "GF_SECURITY_ADMIN_PASSWORD" "BENCH_GRAFANA_PASSWORD") | nindent 12 }}
+            {{- include "bench.secret" (list "GRAFANA_DIAGNOSTICS_PASSWORD" "BENCH_DIAGNOSTICS_PASSWORD") | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/grafana/provisioning/datasources/beta.yaml, subPath: sources.yaml, readOnly: true}
+            - {name: config, mountPath: /etc/grafana/provisioning/dashboards/beta.yaml, subPath: boards.yaml, readOnly: true}
+            - {name: config, mountPath: /var/lib/howuliking-dashboards/push-delivery.json, subPath: push-delivery.json, readOnly: true}
+            - {name: config, mountPath: /var/lib/howuliking-dashboards/beta-reliability.json, subPath: beta-reliability.json, readOnly: true}
+            - {name: config, mountPath: /var/lib/howuliking-dashboards/beta-photo-and-product.json, subPath: beta-photo-and-product.json, readOnly: true}
+            - {name: config, mountPath: /var/lib/howuliking-dashboards/redis-health.json, subPath: redis-health.json, readOnly: true}
+            - {name: data, mountPath: /var/lib/grafana}
+      volumes:
+        - {name: config, configMap: {name: bench-metrics}}
+        - {name: data, persistentVolumeClaim: {claimName: grafana}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis-exporter}
+spec:
+  selector: {app: redis-exporter}
+  ports:
+    - {name: tcp-9121, port: 9121}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis-exporter}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: redis-exporter}}
+  template:
+    metadata:
+      labels: {app: redis-exporter}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis-exporter
+          image: {{ index .Values.images "redis-exporter" }}
+          args: ["-connection-timeout=2s", "-config-command=-", "-set-client-name=false", "-disable-scrape-endpoint", "-disable-exporting-key-values", "-exclude-latency-histogram-metrics", "-include-metrics-for-empty-databases=false", "-redis-only-metrics"]
+          readinessProbe: {tcpSocket: {port: 9121}}
+          env:
+            - {name: REDIS_ADDR, value: "redis://redis:6379"}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres-exporter}
+spec:
+  selector: {app: postgres-exporter}
+  ports:
+    - {name: tcp-9187, port: 9187}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres-exporter}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: postgres-exporter}}
+  template:
+    metadata:
+      labels: {app: postgres-exporter}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        - name: metrics-roles
+          image: {{ .Values.images.postgres }}
+          command: [psql, -h, postgres, -U, postgres, -d, howuliking, -Xq, -v, ON_ERROR_STOP=1, -f, /etc/bench/roles.sql]
+          volumeMounts: [{name: config, mountPath: /etc/bench}]
+          env:
+            {{- include "bench.secret" (list "PGPASSWORD" "BENCH_POSTGRES_PASSWORD") | nindent 12 }}
+            {{- include "bench.secret" (list "BENCH_METRICS_PASSWORD" "BENCH_METRICS_PASSWORD") | nindent 12 }}
+            {{- include "bench.secret" (list "BENCH_DIAGNOSTICS_PASSWORD" "BENCH_DIAGNOSTICS_PASSWORD") | nindent 12 }}
+            {{- include "bench.secret" (list "BENCH_CRASH_PASSWORD" "BENCH_CRASH_PASSWORD") | nindent 12 }}
+      containers:
+        - name: postgres-exporter
+          image: {{ index .Values.images "postgres-exporter" }}
+          readinessProbe: {tcpSocket: {port: 9187}}
+          env:
+            - {name: DATA_SOURCE_URI, value: "postgres:5432/howuliking?sslmode=disable"}
+            - {name: DATA_SOURCE_USER, value: "rating_pg_metrics"}
+            {{- include "bench.secret" (list "DATA_SOURCE_PASS" "BENCH_METRICS_PASSWORD") | nindent 12 }}
+      volumes:
+        - {name: config, configMap: {name: bench-metrics}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: prometheus}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.storageSize }}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: alertmanager}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.storageSize }}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: grafana}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.storageSize }}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: loki}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.storageSize }}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: tempo}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.storageSize }}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: api-logs}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.storageSize }}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: sender-logs}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.storageSize }}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: spring-pods}
+spec:
+  clusterIP: None
+  selector: {component: api}
+  ports: [{port: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: notifications-pods}
+spec:
+  clusterIP: None
+  selector: {app: notification-service}
+  ports: [{port: 8081}]
+{{- end }}

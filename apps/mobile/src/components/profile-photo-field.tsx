@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
+import { useLocalSearchParams } from 'expo-router';
+import { clearPicker, pickForEditor, recoveredPhoto, type ProfilePickerDraft, type ProfilePickerScreen } from '@/picker-recovery';
 import { isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ProfileAvatar } from '@/components/profile-avatar';
@@ -10,7 +12,8 @@ import { spacing, themedStyles, typography } from '@/theme';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { discardUploadFiles, PhotoProcessingError, prepareUpload, processAvatar, type PreparedUpload } from '@/photo-uploads';
 
-export function useProfilePhoto(existingId: string | null | undefined, sessionId?: string) {
+export function useProfilePhoto(existingId: string | null | undefined, sessionId: string | undefined, owner: string | undefined,
+    screen: ProfilePickerScreen, draft: ProfilePickerDraft, restoreDraft: (restored: ProfilePickerDraft) => void) {
   const [selection, setSelection] = useState<{ uri: string; key: string } | null>();
   const [error, setError] = useState('');
   const [choosing, setChoosing] = useState(false);
@@ -28,20 +31,42 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     };
   }, [key, sessionId]);
 
+  const { resumePicker } = useLocalSearchParams<{ resumePicker?: string }>();
+  const [handledPicker, setHandledPicker] = useState<string>();
+  const restoring = Boolean(resumePicker && owner && sessionId && resumePicker !== handledPicker);
+  useEffect(() => {
+    if (!restoring || !resumePicker || !owner || !sessionId) return;
+    let current = true;
+    void recoveredPhoto(resumePicker, owner, screen).then(intent => {
+      if (!current || !intent || !isApiSessionCurrent(sessionId)) return;
+      if (intent.profile) restoreDraft(intent.profile);
+      const uri = intent.uri ?? intent.profile?.previousPhoto;
+      if (uri) setSelection({ uri, key: randomUUID() });
+      else if (uri === null) setSelection(null);
+      if (!intent.uri && !intent.canceled) setError('Photo selection was interrupted. Choose your picture again.');
+      void clearPicker(intent.id).catch(() => {});
+    }).catch(() => { if (current) setError('Couldn’t restore your picture. Choose it again.'); }).finally(() => {
+      if (current) setHandledPicker(resumePicker);
+    });
+    return () => { current = false; };
+  }, [restoring, resumePicker, owner, screen, sessionId, restoreDraft]);
+
   function discardPrepared() {
     if (prepared.current) discardUploadFiles(prepared.current.key, 'AVATAR');
     prepared.current = undefined;
   }
 
   async function choose() {
-    if (!sessionId || choosingNow.current) return;
+    if (!sessionId || !owner || restoring || choosingNow.current) return;
     choosingNow.current = true;
     setChoosing(true);
     setError('');
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await pickForEditor(owner, {
+        screen, profile: { ...draft, previousPhoto: selection === null ? null : selection?.uri },
+      }, () => ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 1,
-      });
+      }));
       if (!result.canceled && isApiSessionCurrent(sessionId)) {
         discardPrepared();
         setSelection({ uri: result.assets[0].uri, key: randomUUID() });
@@ -114,7 +139,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   }
 
   return { avatarId: selection === null ? null : existingId, uri: selection?.uri, sessionId,
-    error, choosing, choose, remove, upload, describeSaveError };
+    error, choosing: choosing || restoring, choose, remove, upload, describeSaveError };
 }
 
 export function ProfilePhotoField({ label, photo, disabled }: {

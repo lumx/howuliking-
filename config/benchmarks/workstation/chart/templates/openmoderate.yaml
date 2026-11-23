@@ -1,0 +1,24 @@
+{{- if eq .Values.moderation "model" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: openmoderate}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: openmoderate}}
+  template:
+    metadata:
+      labels: {app: openmoderate}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: openmoderate
+          image: {{ .Values.images.model }}
+          imagePullPolicy: IfNotPresent
+          readinessProbe: {exec: {command: [python, -c, "import json,sys,urllib.request; sys.exit(json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)).get('model_loaded') is not True)"]}, periodSeconds: 5}
+          env:
+            {{- include "bench.secret" (list "OPENMODERATE_API_KEY" "BENCH_MODEL_KEY") | nindent 12 }}
+            - {name: OPENMODERATE_ALLOW_URLS, value: "false"}
+            - {name: OMP_NUM_THREADS, value: "2"}
+            - {name: MKL_NUM_THREADS, value: "2"}
+{{- end }}

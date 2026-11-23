@@ -41,9 +41,9 @@ If the former `howuliking-auth` project is still running, stop its containers be
 
 The local iOS profile generates a simulator-only Keychain entitlement. If you have a generated iOS project from an earlier checkout, refresh it with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --platform ios` before rebuilding the simulator app.
 
-Use `./scripts/dev mobile:doctor [ios|android]` to check local services and simulator connectivity, and `./scripts/dev mobile:relaunch {ios|android} [simulator-id]` to restart the app while keeping its data. On Android, `./scripts/dev android:ports [emulator-serial]` restores local port forwarding without rebuilding.
+Use `./scripts/dev mobile:doctor [ios|android]` to check local services and simulator connectivity, and `./scripts/dev mobile:relaunch {ios|android} [simulator-id]` to restart the app while keeping its data. On Android, `./scripts/dev android:ports [serial]` forwards the API, Kratos and staged uploads over ADB. Pass the physical USB serial explicitly for the device rehearsal.
 
-For a release-mode check without Metro, run `./scripts/dev ios:release [simulator-udid]` to build and install on a booted iOS simulator. On Android, run `./scripts/dev android:apk`, then `./scripts/dev android:install [emulator-serial]`. The local APK uses the emulator ABI and lives in `.dev/mobile/android-local.apk`. Use `--offline` when Gradle dependencies are cached and `--prebuild` when Android native Expo settings change.
+For a release-mode check without Metro, run `./scripts/dev ios:release [simulator-udid]` to build and install on a booted iOS simulator. On Android, run `./scripts/dev android:apk`, then `./scripts/dev android:install [serial]`. Set `MOBILE_ANDROID_ABI` to the connected device’s ABI when it differs from the emulator default. The local APK uses the selected ABI and lives in `.dev/mobile/android-local.apk`. Use `--offline` when Gradle dependencies are cached and `--prebuild` when Android native Expo settings change.
 
 The Maven reactor packages the API, notification worker, shared event contract and one migration job. The root Dockerfile builds the `api-local`, `notification-service` and `migrate` targets from source. Build the hosted API with `docker build --target api .` and select `dev` or `prod` at runtime.
 
@@ -171,7 +171,11 @@ The November 20, 2026 local media check passed with 31 backend tests, 18 mobile 
 
 ## Architecture decisions and performance testing
 
+For invite-only workstation traffic, configure the named tunnel, TLS origin and private identity deletion listener using the [HTTPS origin procedure](docs/runbooks/workstation-benchmarks.md#invite-only-https-origin).
+
 The [workstation benchmark runbook](docs/runbooks/workstation-benchmarks.md#start-the-stack-and-verify-recovery) covers the workstation Helm topology, recovery scenarios and Linux load tests with real or fixture moderation. The [architecture decisions](docs/adr/README.md) record the release criteria.
+
+For a database upgrade, check the ballot-to-recipient preflight and the documented delete behavior. [PostgreSQL model and upgrade](docs/adr/0007-relational-integrity-and-deletion.md) · [Invite-only beta review](docs/workstation-beta-review.md)
 
 ## Configure store builds
 

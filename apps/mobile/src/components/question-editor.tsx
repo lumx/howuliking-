@@ -9,6 +9,7 @@ import { themedStyles, useColors, spacing, typography } from '@/theme';
 
 type Props = {
   value: Question[];
+  disabled?: boolean;
   onChange: (questions: Question[]) => void;
   header: ReactElement;
   footer: ReactElement;
@@ -17,20 +18,20 @@ type Props = {
 const maxQuestions = 10;
 const maxLength = 120;
 
-export function QuestionEditor({ value, onChange, header, footer, contentStyle }: Props) {
+export function QuestionEditor({ value, onChange, header, footer, contentStyle, disabled = false }: Props) {
   const styles = useStyles();
   const [newQuestion, setNewQuestion] = useState('');
   const list = useRef<FlatList<Question>>(null);
 
   function reorder(from: number, to: number) {
-    if (from !== to && to >= 0 && to < value.length) {
+    if (!disabled && from !== to && to >= 0 && to < value.length) {
       onChange(reorderItems(value, from, to).map((question, position) => ({ ...question, position })));
     }
   }
 
   function add() {
     const prompt = newQuestion.trim();
-    if (!prompt || value.length >= maxQuestions) return;
+    if (disabled || !prompt || value.length >= maxQuestions) return;
     onChange([...value, { id: `q-${Date.now()}`, prompt, position: value.length }]);
     setNewQuestion('');
   }
@@ -52,6 +53,7 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle }
             <View style={styles.addRow}>
               <Input
                 accessibilityLabel="New question"
+                editable={!disabled}
                 value={newQuestion}
                 onChangeText={setNewQuestion}
                 onSubmitEditing={add}
@@ -60,7 +62,7 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle }
                 maxLength={maxLength}
                 returnKeyType="done"
               />
-              <Button label="Add question" icon="add-outline" variant="secondary" onPress={add} disabled={!newQuestion.trim()} />
+              <Button label="Add question" icon="add-outline" variant="secondary" onPress={add} disabled={disabled || !newQuestion.trim()} />
             </View>
           ) : null}
           {footer}
@@ -68,6 +70,7 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle }
         onReorder={({ from, to }) => reorder(from, to)}
         renderItem={({ item, index }) => (
           <QuestionRow
+            disabled={disabled}
             question={item}
             index={index}
             count={value.length}
@@ -83,7 +86,8 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle }
   );
 }
 
-function QuestionRow({ question, index, count, move, reveal, update, remove }: {
+function QuestionRow({ question, index, count, move, reveal, update, remove, disabled }: {
+  disabled: boolean;
   question: Question;
   index: number;
   count: number;
@@ -114,6 +118,7 @@ function QuestionRow({ question, index, count, move, reveal, update, remove }: {
       <Input
         accessibilityLabel={`Question ${index + 1}`}
         value={question.prompt}
+        editable={!disabled}
         onChangeText={update}
         multiline
         scrollEnabled={false}
@@ -123,6 +128,7 @@ function QuestionRow({ question, index, count, move, reveal, update, remove }: {
       />
       {count > 1 && <Pressable
         ref={optionsButton}
+        disabled={disabled}
         accessibilityLabel={`Options for question ${index + 1}, ${question.prompt}`}
         accessibilityRole="button"
         accessibilityHint="Move or remove this question."
@@ -135,7 +141,7 @@ function QuestionRow({ question, index, count, move, reveal, update, remove }: {
       >
         <Ionicons accessible={false} name="ellipsis-horizontal" size={22} color={colors.ink} />
       </Pressable>}
-      {count > 1 && <Dialog title={`Question ${index + 1}`} visible={optionsOpen} onClose={() => setOptionsOpen(false)}
+      {count > 1 && <Dialog title={`Question ${index + 1}`} visible={optionsOpen && !disabled} onClose={() => setOptionsOpen(false)}
         onDismiss={() => {
           if (moved.current) {
             reveal();

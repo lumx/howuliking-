@@ -1,10 +1,14 @@
 # Synthetic workstation data. Install with the chart version pinned in the benchmark runbook.
 image:
-  tag: "3.5.0"
+  repository: localhost/howuliking-umami
+  tag: "3.5.0-r1"
 
 postgresql:
   enabled: true
   architecture: standalone
+  image:
+    repository: localhost/howuliking-postgres
+    tag: "17-r2"
 
 service:
   type: ClusterIP

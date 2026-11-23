@@ -1,0 +1,28 @@
+{{- if ne .Values.moderation "model" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: moderation-fixture}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: moderation-fixture}}
+  template:
+    metadata:
+      labels: {app: moderation-fixture}
+      annotations:
+        checksum/config: {{ list (.Files.Get "files/moderation.mjs") | join "" | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: moderation-fixture
+          image: {{ .Values.images.fixture }}
+          imagePullPolicy: IfNotPresent
+          command: [node, /bench/moderation.mjs]
+          readinessProbe: {tcpSocket: {port: 8000}}
+          env:
+            {{- include "bench.secret" (list "BENCH_MODEL_KEY" "BENCH_MODEL_KEY") | nindent 12 }}
+          volumeMounts:
+          - {name: config, mountPath: /bench}
+      volumes:
+      - {name: config, configMap: {name: bench-files}}
+{{- end }}

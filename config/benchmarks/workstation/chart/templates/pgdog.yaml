@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: pgdog}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: pgdog}}
+  template:
+    metadata:
+      labels: {app: pgdog}
+      annotations:
+        checksum/config: {{ list (.Files.Get "files/pgdog.toml") | join "" | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: pgdog
+          image: {{ .Values.images.pgdog }}
+          imagePullPolicy: IfNotPresent
+          command: [/usr/local/bin/pgdog, -c, /config/pgdog.toml, -u, /private/users.toml]
+          readinessProbe: {tcpSocket: {port: 6432}}
+          volumeMounts:
+          - {name: config, mountPath: /config}
+          - {name: users, mountPath: /private}
+      volumes:
+      - {name: config, configMap: {name: bench-files}}
+      - {name: users, secret: {secretName: bench-pgdog}}

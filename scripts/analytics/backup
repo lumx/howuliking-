@@ -4,7 +4,7 @@ set -eu
 case "${1:-}" in
     application)
         schema=${RATING_DB_SCHEMA:-howuliking}
-        exec pg_dump -Fc --exclude-table-data="$schema.product_push_receipts" --exclude-table-data="$schema.product_events" --exclude-table-data="$schema.product_consent"
+        exec pg_dump -Fc --exclude-table-data="$schema.product_export_pending" --exclude-table-data="$schema.product_push_receipts" --exclude-table-data="$schema.product_events" --exclude-table-data="$schema.product_consent"
         ;;
     umami)
         # Configuration and dashboard accounts only. The exporter reconstructs the exclusive website's measurements.

@@ -4,7 +4,8 @@ import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { ModerationApi, ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { DoneButton, exitScreen } from '@/components/done-button';
 import { Button, Card, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
-import { apiBaseUrl, createApiConfiguration } from '@/api';
+import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent } from '@/api';
+import { copyOrRetryTemplate } from '@/save-template';
 import { describeApiError } from '@/api-errors';
 import { useSession } from '@/state';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
@@ -86,11 +87,10 @@ export default function PublicTemplateLink() {
     setWorking(true);
     setError(undefined);
     try {
-      const copied = await client(sessionId).copyPublicTemplate({ shareId });
-      if (!isCurrent()) return;
-      // New round reads the account's templates from DataProvider.
-      if (!isCurrent()) return;
-      router.replace({ pathname: '/new-round', params: { templateId: copied.id } });
+      if (!user || !sessionId) return;
+      const id = await copyOrRetryTemplate(client(sessionId), user.id, shareId);
+      if (!isCurrent() || !isApiSessionCurrent(sessionId)) return;
+      router.replace({ pathname: '/new-round', params: { templateId: id } });
     } catch (cause) {
       const described = await describeApiError(cause, 'Couldn’t copy the template. Try again.');
       if (!isCurrent()) return;

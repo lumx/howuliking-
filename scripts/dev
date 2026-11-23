@@ -48,6 +48,7 @@ backend_verify() {
 
 prepare_local() {
     load_local_env
+    export LOCAL_SELF_REGISTRATION="${LOCAL_SELF_REGISTRATION:-true}"
     node scripts/local-auth-keys.mjs "${LOCAL_AUTH_KEY_DIR:-$PWD/.data/auth}"
     bash scripts/observability init
     load_scrape_token
@@ -66,9 +67,11 @@ ensure_image() {
 case "${1:-}" in
     up|deps:up)
         prepare_local
-        ensure_image localhost/howuliking-postgres:17-r1 config/images/postgres
-        ensure_image localhost/howuliking-s3mock:5.2.3-r1 config/images/s3mock
-        ensure_image localhost/howuliking-kratos:v26.2.0-r1 config/images/kratos
+        ensure_image localhost/howuliking-redis:8.10.1-r1 config/images/redis
+        ensure_image localhost/howuliking-postgres:17-r2 config/images/postgres
+        ensure_image localhost/howuliking-s3mock:5.2.3-r2 config/images/s3mock
+        ensure_image localhost/howuliking-auth-ingress:1.30.7-r1 config/images/auth-ingress
+        ensure_image localhost/howuliking-kratos:v26.2.0-r2 config/images/kratos
         build_apps
         if [[ "$1" == deps:up ]]; then
             bash scripts/observability app-targets host
@@ -86,13 +89,14 @@ case "${1:-}" in
         ;;
     migrate)
         load_local_env
-        ensure_image localhost/howuliking-postgres:17-r1 config/images/postgres
+        ensure_image localhost/howuliking-postgres:17-r2 config/images/postgres
         podman build -q --target migrate -t localhost/howuliking-migrate:local . >/dev/null
         compose run --rm migrate
         ;;
     notifications:up)
         prepare_local
-        ensure_image localhost/howuliking-postgres:17-r1 config/images/postgres
+        ensure_image localhost/howuliking-redis:8.10.1-r1 config/images/redis
+        ensure_image localhost/howuliking-postgres:17-r2 config/images/postgres
         build_apps
         bash scripts/observability sender-target up
         compose up -d --wait notification-service
@@ -106,7 +110,7 @@ case "${1:-}" in
         prepare_local
         moderation_url=
         if [[ "$1" == moderation:up ]]; then
-            ensure_image localhost/howuliking-openmoderate:1.1.6-r1 config/openmoderate
+            ensure_image localhost/howuliking-openmoderate:1.1.6-r2 config/openmoderate
             compose --profile moderation up -d --wait openmoderate
             moderation_url=http://openmoderate:8000
         else
@@ -123,7 +127,7 @@ case "${1:-}" in
         compose --profile moderation stop
         compose --profile moderation rm --force openmoderate
         ;;
-    auth:up) prepare_local; ensure_image localhost/howuliking-kratos:v26.2.0-r1 config/images/kratos; compose up -d auth-ingress ;;
+    auth:up) prepare_local; ensure_image localhost/howuliking-auth-ingress:1.30.7-r1 config/images/auth-ingress; ensure_image localhost/howuliking-kratos:v26.2.0-r2 config/images/kratos; compose up -d auth-ingress ;;
     auth:down) compose stop auth-ingress kratos mailpit ;;
     status) load_local_env; compose ps ;;
     observability:up|observability:down|observability:status|observability:sample|observability:size)
@@ -192,7 +196,7 @@ Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|api:generate|ba
        $0 observability:sample
        $0 observability:size [4|6|8] [--apply]
        $0 android:apk [--offline] [--prebuild]
-       $0 {android:ports|android:install} [emulator-serial]
+       $0 {android:ports|android:install} [serial]
        $0 ios:release [simulator-udid]
        $0 mobile:doctor [ios|android]
        $0 mobile:relaunch {ios|android} [simulator-id]

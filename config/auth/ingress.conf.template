@@ -1,0 +1,17 @@
+# Keep credentials, headers and request URIs out of proxy logs.
+access_log off;
+error_log /dev/stderr emerg;
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+upstream identity_public {
+    zone identity_public 64k;
+    server kratos:4433 resolve;
+}
+server {
+    listen 4433;
+    location / {
+        proxy_set_header Host $http_host;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "private, no-cache, no-store, must-revalidate" always;
+        proxy_pass http://identity_public;
+    }
+}

@@ -5,11 +5,14 @@ import { ResponseError, type Round } from '@howuliking/api-client';
 import { Ionicons } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
+import { clearPicker, pickForEditor, recoveredPhoto } from '@/picker-recovery';
 import { useFocusEffect, Redirect, useRouter, useLocalSearchParams } from 'expo-router';
 import { Button, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
 import { DoneButton } from '@/components/done-button';
 import { Dialog, DialogPrompt } from '@/components/dialog';
-import { api, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
+import { TemplatesApi } from '@howuliking/api-client';
+import { createOrRetryTemplate, type TemplateAttempt } from '@/save-template';
+import { api, createApiConfiguration, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { QuestionEditor } from '@/components/question-editor';
 import { PageControls, templateRow, useDirectory } from '@/use-directory';
@@ -29,6 +32,7 @@ const starters: Question[] = ['Overall', 'Creativity', 'Would try again'].map((p
 type SendError = { message: string; next: 'upload' | 'replace' | 'send' };
 type PhotoError = { message: string; next?: 'retry' | 'settings' };
 type TemplateSave = { status: 'saving' | 'saved' } | { status: 'error'; message: string };
+type TemplateRequest = { id: string; revision: number; status: 'resolved' | 'error' };
 const rejectedTextMessage = 'Edit the title or questions to focus on things and experiences.';
 
 function samePrompts(left: Question[], right: Question[]) {
@@ -53,7 +57,7 @@ export default function NewRound() {
 function RoundDraft({ accountId }: { accountId: string }) {
   const router = useRouter();
   const styles = useStyles();
-  const { templateId } = useLocalSearchParams<{ templateId?: string }>();
+  const { templateId, resumePicker } = useLocalSearchParams<{ templateId?: string; resumePicker?: string }>();
   const { templates: demoTemplates } = useData();
   const { sessionId, demoMode } = useSession();
   const background = useRoundUpload();
@@ -73,21 +77,36 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const [photoError, setPhotoError] = useState<PhotoError>();
   const [unsavedPhoto, setUnsavedPhoto] = useState<string>();
   const [preparingPhoto, setPreparingPhoto] = useState(false);
+  const [choosingPhoto, setChoosingPhoto] = useState(false);
+  const [handledPicker, setHandledPicker] = useState<string>();
   const [dialog, setDialog] = useState<'choose' | 'save' | Template>();
   const [templateSearch, setTemplateSearch] = useState('');
   const templatePage = useDirectory('templates', templateSearch, dialog === 'choose');
-  const [templateError, setTemplateError] = useState('');
+  const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
   const [templateRevision, setTemplateRevision] = useState(0);
-  const handledTemplate = useRef<string>(undefined);
+  const templateAttempt = useRef<TemplateAttempt | null>(null);
   const [templateSave, setTemplateSave] = useState<TemplateSave>();
   const currentDraft = useRef<RoundDraft>(undefined);
   const finished = useRef(false);
   const publishingNow = useRef(false);
   const pickingPhoto = useRef(false);
+  const editorVisit = useRef<object>(undefined);
   const returnFromQuestions = useRef<'moment' | 'send'>('moment');
+  const restoringPhoto = Boolean(resumePicker && sessionId && resumePicker !== handledPicker);
+  const photoBusy = choosingPhoto || restoringPhoto;
+  const templateSettled = templateRequest?.id === templateId && templateRequest?.revision === templateRevision;
+  const templateUnresolved = Boolean(templateId && (!templateSettled || templateRequest?.status === 'error'));
+  const draftLoaded = Boolean(draft);
+  const publishPending = Boolean(draft?.publishPending);
+  const backgroundBusy = Boolean(background.loading || background.pending || background.roundId);
   const saveEdits = useCallback((next: RoundDraft) =>
     saveRoundDraft(accountId, next).then(() => setSaveFailed(false), () => setSaveFailed(true)),
   [accountId]);
+
+  useFocusEffect(useCallback(() => {
+    editorVisit.current = {};
+    return () => { editorVisit.current = undefined; };
+  }, []));
 
   useEffect(() => {
     let active = true;
@@ -105,21 +124,21 @@ function RoundDraft({ accountId }: { accountId: string }) {
     setDraft(next);
   }, []);
 
-  async function commitDraft(next: RoundDraft) {
+  const commitDraft = useCallback(async (next: RoundDraft) => {
     await saveRoundDraft(accountId, next);
     showDraft(next);
     setSaveFailed(false);
-  }
+  }, [accountId, showDraft]);
 
   const update = useCallback((change: Partial<RoundDraft>) => {
     const current = currentDraft.current;
-    if (!current || current.publishPending || publishingNow.current || pickingPhoto.current || finished.current) return;
+    if (!current || current.publishPending || restoringPhoto || publishingNow.current || pickingPhoto.current || finished.current) return;
     setSendError(undefined);
     const next = { ...current, ...change };
     if (next.title !== current.title || !samePrompts(next.questions, current.questions)) next.textRejected = false;
     showDraft(next);
     void saveEdits(next);
-  }, [saveEdits, showDraft]);
+  }, [restoringPhoto, saveEdits, showDraft]);
 
   const chooseTemplate = useCallback((template: Template) => {
     const current = currentDraft.current;
@@ -137,25 +156,106 @@ function RoundDraft({ accountId }: { accountId: string }) {
   }, [record, update]);
 
   useEffect(() => {
-    if (!draft || background.pending || draft.publishPending || stage || preparingPhoto || pickingPhoto.current || finished.current
-      || templateId === handledTemplate.current) return;
-    if (!templateId) return;
+    if (!templateId || !draftLoaded || backgroundBusy || publishPending || stage || photoBusy || templateSettled || finished.current) return;
+    if (!demoMode && !sessionId) return;
+    const id = templateId;
     const request = new AbortController();
     async function resolveTemplate() {
       try {
-        const template = demoMode ? demoTemplates.find(item => item.id === templateId)
-          : sessionId ? templateRow(await api.clients(sessionId).templates.getTemplate({ id: templateId! }, { signal: request.signal })) : undefined;
-        if (!template || request.signal.aborted) return;
-        handledTemplate.current = template.id;
-        setTemplateError('');
+        const template = demoMode ? demoTemplates.find(item => item.id === id)
+          : templateRow(await api.clients(sessionId!).templates.getTemplate({ id }, { signal: request.signal }));
+        if (request.signal.aborted || pickingPhoto.current || (sessionId && !isApiSessionCurrent(sessionId))) return;
+        if (!template || template.id !== id) throw new Error('Template unavailable');
         chooseTemplate(template);
+        setTemplateRequest({ id, revision: templateRevision, status: 'resolved' });
       } catch {
-        if (!request.signal.aborted) setTemplateError('Couldn’t open this template.');
+        if (!request.signal.aborted) setTemplateRequest({ id, revision: templateRevision, status: 'error' });
       }
     }
     void resolveTemplate();
     return () => request.abort();
-  }, [background.pending, chooseTemplate, draft, preparingPhoto, stage, templateId, templateRevision, sessionId, demoMode, demoTemplates]);
+  }, [backgroundBusy, chooseTemplate, draftLoaded, photoBusy, publishPending, stage, templateId, templateRevision,
+    templateSettled, sessionId, demoMode, demoTemplates]);
+
+  const pickPhoto = useCallback(async (camera: boolean, retryUri?: string, restoreId?: string) => {
+    const current = currentDraft.current;
+    const visit = editorVisit.current;
+    if (!current || backgroundBusy || pickingPhoto.current || publishingNow.current || finished.current ||
+        !visit || (restoringPhoto && !restoreId) || (current.publishPending && !restoreId)) return;
+    pickingPhoto.current = true;
+    setChoosingPhoto(true);
+    const stillEditing = () => editorVisit.current === visit && (!sessionId || isApiSessionCurrent(sessionId));
+    const canSave = () => stillEditing() && currentDraft.current === current;
+    let selected = retryUri;
+    try {
+      if (restoreId) {
+        const intent = await recoveredPhoto(restoreId, accountId, '/new-round', current.idempotencyKey);
+        if (!canSave() || !intent || current.publishPending) return;
+        selected = intent.uri;
+        if (!selected) {
+          if (!intent.canceled) setPhotoError({ message: 'Photo selection was interrupted. Choose your photo again.' });
+          return;
+        }
+      } else if (!selected) {
+        if (camera) {
+          const permission = await ImagePicker.requestCameraPermissionsAsync();
+          if (!canSave()) return;
+          if (!permission.granted) {
+            setPhotoError(permission.canAskAgain
+              ? { message: 'Camera access is off. Try taking a photo again or choose one from your library.' }
+              : { message: 'Camera access is off. Enable it in Settings or choose a photo from your library.', next: 'settings' });
+            return;
+          }
+        }
+        const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 1 };
+        await saveRoundDraft(accountId, current);
+        if (!canSave()) return;
+        const result = await pickForEditor(accountId, {
+          screen: '/new-round', draft: current.idempotencyKey, templateId: templateUnresolved ? templateId : undefined,
+        },
+          () => camera ? ImagePicker.launchCameraAsync(options) : ImagePicker.launchImageLibraryAsync(options));
+        if (!canSave() || result.canceled) return;
+        selected = result.assets[0].uri;
+      }
+      setPreparingPhoto(true);
+      setUnsavedPhoto(selected);
+      const photo = await copyDraftPhoto(accountId, selected, randomUUID());
+      try {
+        if (!canSave()) {
+          deleteDraftPhoto(photo);
+          return;
+        }
+        await commitDraft({ ...current, photoName: photo.name, assetId: undefined, photoRejected: false });
+      } catch (cause) {
+        deleteDraftPhoto(photo);
+        throw cause;
+      }
+      deleteDraftPhoto(draftPhoto(accountId, current.photoName));
+      setUnsavedPhoto(undefined);
+      setSendError(undefined);
+      setPhotoError(undefined);
+    } catch {
+      if (stillEditing()) setPhotoError(selected
+        ? { message: 'Couldn’t save the selected photo. Try saving it again or choose another photo.', next: 'retry' }
+        : { message: restoreId ? 'Couldn’t restore your photo. Choose it again.' : camera
+          ? 'Couldn’t open the camera. Try again or choose a photo.' : 'Couldn’t open the photo library. Try again.' });
+    } finally {
+      if (restoreId) {
+        setHandledPicker(restoreId);
+        if (stillEditing()) void clearPicker(restoreId).catch(() => {});
+      }
+      pickingPhoto.current = false;
+      setChoosingPhoto(false);
+      setPreparingPhoto(false);
+    }
+  }, [accountId, backgroundBusy, commitDraft, restoringPhoto, sessionId, templateId, templateUnresolved]);
+
+  useFocusEffect(useCallback(() => {
+    if (!restoringPhoto || !resumePicker || !draftLoaded || backgroundBusy) return;
+    let current = true;
+    void Promise.resolve().then(() => { if (current) return pickPhoto(false, undefined, resumePicker); });
+    return () => { current = false; };
+  }, [restoringPhoto, resumePicker, draftLoaded, backgroundBusy, pickPhoto]));
 
   if (!draft || background.loading) {
     return (
@@ -176,7 +276,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const image = draftPhoto(accountId, photoName)?.uri;
   const hasQuestions = questions.length > 0 && questions.every(({ prompt }) => prompt.trim());
   const canPreview = Boolean((image || draft.assetId) && title.trim());
-  const busy = stage !== undefined || preparingPhoto;
+  const busy = stage !== undefined || photoBusy;
   const replacePhoto = !draft.publishPending && (draft.photoRejected || sendError?.next === 'replace' || (!image && !draft.assetId));
   const retryUpload = sendError?.next === 'upload';
   const hasRecipients = Boolean(audience?.length);
@@ -186,71 +286,18 @@ function RoundDraft({ accountId }: { accountId: string }) {
     update({ step: 'questions' });
   }
 
-  async function savePhoto(uri: string) {
-    const current = currentDraft.current;
-    if (!current || current.publishPending) return;
-    setUnsavedPhoto(uri);
-    const previous = draftPhoto(accountId, current.photoName);
-    const photo = await copyDraftPhoto(accountId, uri, randomUUID());
-    try {
-      await commitDraft({ ...current, photoName: photo.name, assetId: undefined, photoRejected: false });
-    } catch (cause) {
-      deleteDraftPhoto(photo);
-      throw cause;
-    }
-    deleteDraftPhoto(previous);
-    setUnsavedPhoto(undefined);
-    setSendError(undefined);
-  }
-
-  async function pickPhoto(camera: boolean, retryUri?: string) {
-    if (pickingPhoto.current || publishingNow.current || finished.current) return;
-    pickingPhoto.current = true;
-    let selected = retryUri;
-    try {
-      if (retryUri) {
-        setPreparingPhoto(true);
-        await savePhoto(retryUri);
-        setPhotoError(undefined);
-        return;
-      }
-      if (camera) {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) {
-          setPhotoError(permission.canAskAgain
-            ? { message: 'Camera access is off. Try taking a photo again or choose one from your library.' }
-            : { message: 'Camera access is off. Enable it in Settings or choose a photo from your library.', next: 'settings' });
-          return;
-        }
-      }
-      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 1 };
-      const result = camera ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
-      if (result.canceled) return;
-      selected = result.assets[0].uri;
-      setPreparingPhoto(true);
-      await savePhoto(selected);
-      setPhotoError(undefined);
-    } catch {
-      setPhotoError(selected
-        ? { message: 'Couldn’t save the selected photo. Try saving it again or choose another photo.', next: 'retry' }
-        : { message: camera ? 'Couldn’t open the camera. Try again or choose a photo.' : 'Couldn’t open the photo library. Try again.' });
-    } finally {
-      pickingPhoto.current = false;
-      setPreparingPhoto(false);
-    }
-  }
-
   async function saveTemplate(name: string) {
     if (!sessionId || !hasQuestions || templateSave?.status === 'saving') return;
     setDialog(undefined);
     setTemplateSave({ status: 'saving' });
     try {
-      await api.createTemplate(name, questions, sessionId);
+      const client = new TemplatesApi(createApiConfiguration({ sessionId }));
+      await createOrRetryTemplate(client, { name, questions: questions.map(q => q.prompt) }, templateAttempt);
       setTemplateSave({ status: 'saved' });
     } catch (cause) {
       const problem = await describeApiError(cause, 'Couldn’t save the template. Try again.');
       setTemplateSave({ status: 'error', message: problem.status === undefined
-        ? 'Couldn’t confirm the template was saved. Check your templates before trying again.' : problem.message });
+        ? 'Couldn’t confirm the template was saved. Try saving again.' : problem.message });
     }
   }
 
@@ -269,9 +316,9 @@ function RoundDraft({ accountId }: { accountId: string }) {
 
   async function publish() {
     const attempt = currentDraft.current;
-    if (!sessionId || !attempt || attempt.textRejected || pickingPhoto.current || publishingNow.current || finished.current) return;
+    if (!sessionId || !attempt || attempt.textRejected || photoBusy || pickingPhoto.current || publishingNow.current || finished.current) return;
     const recipients = recipientsForRoundSend(attempt, audience);
-    if (!recipients || (!attempt.publishPending && (replacePhoto || !canPreview || !hasQuestions))) return;
+    if (!recipients || (!attempt.publishPending && (replacePhoto || !canPreview || !hasQuestions || templateUnresolved))) return;
     record('SEND_ATTEMPT');
     publishingNow.current = true;
     Keyboard.dismiss();
@@ -446,8 +493,12 @@ function RoundDraft({ accountId }: { accountId: string }) {
         </>}
     </Dialog>
   );
-  const templateStatus = templateError ? <Notice message={templateError}
-    action={{ label: 'Retry', onPress: () => setTemplateRevision(v => v + 1) }} /> : null;
+  const templateStatus = templateId && templateUnresolved && !draft.publishPending ? templateSettled ? <>
+    <Notice message="Couldn’t open this template."
+      action={busy ? undefined : { label: 'Retry', onPress: () => setTemplateRevision(v => v + 1) }} />
+    <Button label="Keep draft questions" variant="secondary" disabled={busy}
+      onPress={() => setTemplateRequest({ id: templateId, revision: templateRevision, status: 'resolved' })} />
+  </> : <Text accessibilityLiveRegion="polite" style={styles.note}>Loading template…</Text> : null;
 
   if (step === 'questions') {
     return <Screen>
@@ -458,17 +509,17 @@ function RoundDraft({ accountId }: { accountId: string }) {
           <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
           {draft.textRejected ? <Notice message={rejectedTextMessage} /> : null}
           {templateStatus}
-          <Button label="Use a template" onPress={() => setDialog('choose')} variant="secondary" />
+          <Button label="Use a template" disabled={busy} onPress={() => setDialog('choose')} variant="secondary" />
         </>}
         footer={<>
           {canPreview
-            ? <Button label="Preview and send" disabled={!hasQuestions} onPress={() => update({ step: 'send' })} />
-            : <Button label="Back to moment" onPress={() => update({ step: 'moment' })} />}
+            ? <Button label="Preview and send" disabled={busy || !hasQuestions} onPress={() => update({ step: 'send' })} />
+            : <Button label="Back to moment" disabled={busy} onPress={() => update({ step: 'moment' })} />}
           {templateSave?.status === 'saved' ? <Notice tone="success" message="Template saved." /> : null}
           {templateSave?.status === 'error' ? <Notice message={templateSave.message} /> : null}
           <Button label={templateSave?.status === 'saving' ? 'Saving template…' : 'Save as template'} variant="secondary"
-            disabled={!sessionId || !hasQuestions || templateSave?.status === 'saving'} onPress={() => setDialog('save')} />
-          {canPreview ? <Button label="Back" icon="arrow-back" variant="ghost"
+            disabled={busy || !sessionId || !hasQuestions || templateSave?.status === 'saving'} onPress={() => setDialog('save')} />
+          {canPreview ? <Button label="Back" icon="arrow-back" variant="ghost" disabled={busy}
             onPress={() => update({ step: returnFromQuestions.current })} /> : null}
         </>}
       />
@@ -490,7 +541,8 @@ function RoundDraft({ accountId }: { accountId: string }) {
       onPress={() => setChoosingAudience(true)} disabled={busy} />}
     action={draft.textRejected ? { label: 'Edit title', testID: testIds.draft.editMoment, onPress: () => update({ step: 'moment' }) }
       : replacePhoto || retryPhotoSave ? photoAction : { label: sendLabel, testID: testIds.draft.send, onPress: publish }}
-    disabled={busy || (!draft.textRejected && !replacePhoto && !retryPhotoSave && !draft.publishPending && (!canPreview || !hasQuestions || !hasRecipients))}
+    disabled={busy || (!draft.textRejected && !replacePhoto && !retryPhotoSave && !draft.publishPending &&
+      (!canPreview || !hasQuestions || !hasRecipients || templateUnresolved))}
     stage={stage} savingPhoto={preparingPhoto} photoUploaded={Boolean(draft.assetId)}
     onRecoveryLayout={fontScale >= 1.6 ? () => composerScroll.current?.scrollToEnd({ animated: false }) : undefined}
     error={draft.textRejected ? rejectedTextMessage
@@ -508,7 +560,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
       {saveWarning}
       {step === 'moment' ? (
         <>
-          {templateId && handledTemplate.current !== templateId && !draft.publishPending ? templateStatus : null}
+          {templateStatus}
           <MomentForm title={title} image={image} photoFeedback={photoFeedback}
             titleFeedback={draft.textRejected ? rejectedTextMessage : undefined}
             busy={busy} canPreview={canPreview} setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto}
@@ -517,6 +569,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
         </>
       ) : (
         <>
+          {templateStatus}
           <MomentPreview title={title} image={image} questions={questions} uploaded={Boolean(draft.assetId)} />
           <View style={styles.editActions}>
             {!draft.textRejected ? <Button testID={testIds.draft.editMoment} label="Edit moment" icon="pencil-outline" variant="ghost" onPress={() => update({ step: 'moment' })} disabled={busy || draft.publishPending} /> : null}

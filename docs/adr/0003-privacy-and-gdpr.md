@@ -28,6 +28,8 @@ Beta accounts continue into production. The [beta measurement plan](0006-beta-pr
 
 ## Local verification and operation
 
+The relational model records how account erasure, report retention and consent withdrawal affect dependent rows. It also identifies the retained account and deletion-job timestamps. [PostgreSQL relationships and deletion](0007-relational-integrity-and-deletion.md)
+
 ```sh
 ./scripts/dev observability:size 6
 RATING_TRACING_EXPORT=true ./scripts/dev up

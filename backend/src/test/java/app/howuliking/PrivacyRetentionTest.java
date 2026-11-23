@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -22,13 +23,15 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+// Close the scheduled workers and connection pool before the class-scoped database stops.
+@Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
         "logging.file.name="
 })
 @ActiveProfiles("local")
-@Testcontainers
 class PrivacyRetentionTest {
     @Container
     static final PostgreSQLContainer postgres = BetaTestImages.postgres();
@@ -51,6 +54,46 @@ class PrivacyRetentionTest {
     @BeforeEach
     void clean() {
         jdbc.sql("truncate table accounts cascade").update();
+    }
+
+    @Test
+    void scoresMustBelongToTheBallotsRound() {
+        UUID host = account("scorehost");
+        UUID guest = account("scoreguest");
+        UUID first = round(host, guest, "OPEN");
+        UUID second = round(guest, host, "OPEN");
+        assertThatThrownBy(() -> jdbc.sql("""
+                insert into ballot_scores(ballot_id,question_id,score)
+                select b.id,q.id,0 from ballots b cross join round_questions q
+                where b.round_id=:first and q.round_id=:second
+                """).param("first", first).param("second", second).update())
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(jdbc.sql("select count(*) from ballot_scores where round_id in (:first,:second)")
+                .param("first", first).param("second", second).query(Integer.class).single()).isEqualTo(2);
+    }
+
+    @Test
+    void ballotRequiresItsOwnInvitationAndWholeRoundDeletionRemovesBoth() {
+        UUID host = account("invitehost");
+        UUID guest = account("inviteguest");
+        UUID anotherGuest = account("anotherguest");
+        UUID first = round(host, guest, "OPEN");
+        UUID second = round(host, anotherGuest, "OPEN");
+
+        assertThatThrownBy(() -> jdbc.sql("insert into ballots(round_id, voter_id) values (:round, :voter)")
+                .param("round", first).param("voter", anotherGuest).update())
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                .hasMessageContaining("ballot_recipient");
+        assertThatThrownBy(() -> jdbc.sql("delete from round_recipients where round_id = :round and user_id = :voter")
+                .param("round", first).param("voter", guest).update())
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                .hasMessageContaining("ballot_recipient");
+
+        jdbc.sql("delete from rounds where id = :round").param("round", first).update();
+        for (String table : java.util.List.of("round_recipients", "ballots", "ballot_scores", "round_questions", "round_summaries")) {
+            assertThat(jdbc.sql("select round_id from " + table).query(UUID.class).list())
+                    .as(table).containsExactly(second);
+        }
     }
 
     @Test

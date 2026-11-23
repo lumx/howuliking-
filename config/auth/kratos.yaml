@@ -33,7 +33,8 @@ selfservice:
       enabled: true
   flows:
     registration:
-      enabled: true
+      # Pilot accounts are provisioned through the private admin interface.
+      enabled: false
       after:
         code:
           hooks:
@@ -45,6 +46,10 @@ selfservice:
       enabled: false
     settings:
       privileged_session_max_age: 5m
+      after:
+        profile:
+          hooks:
+            - hook: show_verification_ui
 
 session:
   lifespan: 720h

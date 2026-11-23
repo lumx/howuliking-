@@ -26,8 +26,8 @@ group by 1 order by 1;
 -- Begin at the first observed acceptance in the current grant.
 with first_link as (
     select distinct on (accepted_by) accepted_by, creator_id, accepted_at
-    from friend_links join measured_accounts c on c.account_id=accepted_by and accepted_at>=c.changed_at
-    where accepted_by is not null and accepted_at between :'retained_since'::timestamptz and :'as_of'
+    from measured_friend_links
+    where accepted_at between :'retained_since'::timestamptz and :'as_of'
     order by accepted_by, accepted_at, token_hash
 )
 select date_trunc('week', l.accepted_at)::date as acceptance_week,
@@ -45,7 +45,7 @@ from first_link l
 left join lateral (
     select rr.round_id, rr.invited_at, r.closes_at, r.status from round_recipients rr join rounds r on r.id = rr.round_id
     join measured_accounts host on host.account_id=r.owner_id and rr.invited_at>=host.changed_at
-    where rr.user_id = l.accepted_by and r.owner_id = l.creator_id and r.status <> 'DELETED'
+    where rr.collection_enabled and rr.user_id = l.accepted_by and r.owner_id = l.creator_id and r.status <> 'DELETED'
       and rr.invited_at between l.accepted_at and least(l.accepted_at + interval '7 days', :'as_of')
     order by rr.invited_at, rr.round_id limit 1
 ) i on true
@@ -100,7 +100,7 @@ select p.week,count(*) as active_accounts,count(*) filter(where bell) as bell_us
        count(*) filter(where host.eligible) as eligible_active_hosts,
        count(*) filter(where host.eligible and results) as hosts_opening_results
 from people p cross join lateral (
-    select exists(select 1 from rounds r where r.owner_id=p.account_id and r.status<>'DELETED'
+    select exists(select 1 from measured_rounds r where r.owner_id=p.account_id
         and r.created_at < least(p.week+interval '7 days',:'as_of'::timestamptz+interval '1 microsecond')) as eligible
 ) host group by 1 order by 1;
 

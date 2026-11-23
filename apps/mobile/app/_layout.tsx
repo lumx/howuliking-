@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, Stack, useRootNavigationState } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, useColorScheme } from 'react-native';
+import { Linking, Platform, StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { termsVersion } from '@/api';
+import { isApiSessionCurrent, termsVersion } from '@/api';
 import { TermsConsent } from '@/components/terms-consent';
 import { randomUUID } from 'expo-crypto';
 import { nativeNotificationVisits, type NotificationTap } from '@/push-open';
@@ -14,6 +14,7 @@ import { DataProvider, SessionProvider, useSession } from '@/state';
 import { restoreCrashReporting } from '@/crash-reporting';
 import { ProductAnalyticsProvider } from '@/product-analytics';
 import { DiagnosticsProvider } from '@/diagnostics-settings';
+import { clearPicker, hasExplicitLaunchPath, interruptedPicker, recoveredPhoto } from '@/picker-recovery';
 import { RoundUploadProvider } from '@/round-upload';
 import { useColors } from '@/theme';
 
@@ -49,9 +50,38 @@ function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
 }
 
 function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundColor: string }) {
-  const { accountBoundary, sessionAccountId, user, demoMode } = useSession();
+  const { accountBoundary, sessionAccountId, sessionId, user, demoMode } = useSession();
   const [taps, setTaps] = useState<NotificationTap[]>([]);
   const previousAccount = useRef(sessionAccountId);
+  const explicitLaunch = useRef<Promise<boolean>>(undefined);
+  const resumedPicker = useRef<string>(undefined);
+  const router = useRouter();
+  const navigationKey = useRootNavigationState()?.key;
+  const profileComplete = Boolean(user?.username);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !navigationKey || !sessionAccountId || !sessionId || user?.id !== sessionAccountId) return;
+    const owner = sessionAccountId;
+    const session = sessionId;
+    let current = true;
+    async function resume() {
+      explicitLaunch.current ??= Linking.getInitialURL().then(hasExplicitLaunchPath);
+      const explicit = await explicitLaunch.current;
+      if (!current) return;
+      const intent = await interruptedPicker();
+      if (!intent || !current || intent.id === resumedPicker.current) return;
+      const setup = intent.screen === '/(auth)/profile-setup';
+      if (explicit || intent.owner !== owner || setup === profileComplete) {
+        await clearPicker(intent.id);
+        return;
+      }
+      const redirect = setup ? (await recoveredPhoto(intent.id, owner, '/(auth)/profile-setup'))?.profile?.redirect : undefined;
+      if (!current || !isApiSessionCurrent(session)) return;
+      resumedPicker.current = intent.id;
+      router.replace({ pathname: intent.screen, params: { resumePicker: intent.id, redirect, templateId: intent.templateId } });
+    }
+    void resume().catch(() => {});
+    return () => { current = false; };
+  }, [navigationKey, sessionAccountId, sessionId, user?.id, profileComplete, router]);
   useEffect(() => {
     if (previousAccount.current && previousAccount.current !== sessionAccountId) {
       nativeNotificationVisits.clear();

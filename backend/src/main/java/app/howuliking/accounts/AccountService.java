@@ -58,10 +58,7 @@ public class AccountService {
         try {
             return jdbc.queryForObject("""
             select id, username, display_name, avatar_id, accepted_terms_version
-            from accounts
-            where id = ? and deleted_at is null and suspended_at is null
-              and nullif(trim(username), '') is not null
-              and nullif(trim(display_name), '') is not null
+            from active_profiles where id = ?
             """, (rs, n) -> new AccountProfile(
                 rs.getObject("id", UUID.class), rs.getString("username"), rs.getString("display_name"),
                 rs.getObject("avatar_id", UUID.class),

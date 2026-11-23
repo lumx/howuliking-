@@ -1,0 +1,51 @@
+# Import these candidate images into the workstation cluster before installation.
+images:
+  api: localhost/howuliking-api:bench
+  migrate: localhost/howuliking-migrate:bench
+  sender: localhost/howuliking-notification-service:bench
+  postgres: localhost/howuliking-postgres:17-r2
+  redis: localhost/howuliking-redis:8.10.1-r1
+  kratos: localhost/howuliking-kratos:v26.2.0-r2
+  nginx: localhost/howuliking-auth-ingress:1.30.7-r1
+  model: localhost/howuliking-openmoderate:1.1.6-r2
+  pgdog: ghcr.io/pgdogdev/pgdog:v0.1.65
+  fixture: localhost/howuliking-benchmark-fixture:1
+  storage: docker.io/chrislusf/seaweedfs:4.55@sha256:1d857dc0ff7f0829e5f0228c7dd8d6907b4d1e7b01b553eb5c05c17c9a9a7b49
+  mailpit: docker.io/axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+  prometheus: docker.io/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+  alertmanager: docker.io/prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
+  alloy: docker.io/grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
+  loki: docker.io/grafana/loki:3.6.22@sha256:4cf4ceb20e88b0543c88b541a71797c22a46eade04dd588dcdebf9f2b9c36063
+  tempo: docker.io/grafana/tempo:2.10.10@sha256:12b0820f13ffa10ce956b6e9acc3b03f3cffded99109be6cc09d106fe56e5d38
+  grafana: docker.io/grafana/grafana:13.0.13@sha256:9b031995a5483a44f80a5dd214a70cecb31448b42d765b44d3756e17b855775f
+  redis-exporter: docker.io/oliver006/redis_exporter:v1.96.0@sha256:3d57b9eb142a62ffc600063606a41cd471cd53d81bed10be5b56b3a8918f2c26
+  postgres-exporter: ghcr.io/prometheus-community/postgres-exporter:v0.21.1@sha256:b0ba6fa4d10f8c0a567566058ddd56b5b1063e225631f1703db0bfac07805cb8
+monitoring:
+  enabled: false
+  hostTargets: []  # Private node-exporter endpoints on the Linux workstation.
+clusterDomain: cluster.local
+api:
+  a: 1
+  b: 1
+  pool: 8
+  photoWorkers: 4
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
+moderation: fixture  # fixture, fault (stalled storage and moderation), or model
+sender:
+  replicas: 1
+  delayMs: 0
+  enqueue: false
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {memory: 512Mi}
+analytics:
+  enabled: false
+  export: false
+  # Operator-created Secret containing RATING_PRODUCT_EXPORT_JDBC_URL, _WEBSITE and _PASSWORD.
+  secret: synthetic-umami-export
+storageSize: 4Gi
+tracing:
+  enabled: false
+  endpoint: http://alloy:4318/v1/traces

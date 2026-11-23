@@ -110,6 +110,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
     extra: {
       ...config.extra,
       profile,
+      registrationOpen: process.env.SELF_REGISTRATION_OPEN === undefined ? local : process.env.SELF_REGISTRATION_OPEN === 'true',
       apiBaseUrl: api.href.replace(/\/$/, ''),
       authBaseUrl: auth.href.replace(/\/$/, ''),
       crashReporting: { dsn: crashDsn, smoke: crashSmoke },

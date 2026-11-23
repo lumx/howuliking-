@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Constants from 'expo-constants';
 import { Redirect, useIsFocused, useRouter, useLocalSearchParams } from 'expo-router';
 import { Text } from 'react-native';
 import { Button, Notice, ScrollScreen, TextField } from '@/components/ui';
@@ -14,6 +15,7 @@ export default function SignIn() {
   const { codeRequestCoolingDown, requestCode, user } = useSession();
   const focused = useIsFocused();
   const [email, setEmail] = useState('');
+  const registrationOpen = Constants.expoConfig?.extra?.registrationOpen === true;
   const [mode, setMode] = useState<AuthMode>('sign-in');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
@@ -55,8 +57,8 @@ export default function SignIn() {
       <Notice message={codeRequestCoolingDown ? 'Wait before requesting another code.' : error} />
       <Button testID={testIds.auth.requestCode} label={sending ? 'Sending…' : mode === 'sign-in' ? 'Email me a code' : 'Create account'}
         onPress={continueWithEmail} disabled={sending || codeRequestCoolingDown} />
-      <Button label={mode === 'sign-in' ? 'Create an account' : 'Sign in instead'} variant="secondary"
-        onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} />
+      {registrationOpen ? <Button label={mode === 'sign-in' ? 'Create an account' : 'Sign in instead'} variant="secondary"
+        onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} /> : <Text style={styles.intro}>Sign in with your invited email address.</Text>}
       {crashReportingAvailable ? <Button label="Crash report settings" variant="ghost"
         onPress={() => router.push({ pathname: '/settings', params: { diagnostics: '1' } })} /> : null}
     </ScrollScreen>

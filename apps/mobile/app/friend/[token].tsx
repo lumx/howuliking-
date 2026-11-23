@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Text } from 'react-native';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
+import { AppState, Text } from 'react-native';
+import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
 import { DoneButton } from '@/components/done-button';
 import { api, type Person } from '@/api';
@@ -19,20 +19,39 @@ export default function FriendLink() {
   const [working, setWorking] = useState(false);
   const [loadError, setLoadError] = useState<'missing' | 'retry'>();
   const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    setSender(undefined);
-    setError(undefined);
-    setLoadError(undefined);
-    if (!token || !sessionId || demoMode) return;
-    let active = true;
-    void api.getFriendLink(String(token), sessionId).then((next) => {
-      if (active) setSender(next);
-    }).catch(async (cause) => {
-      const { status } = await describeApiError(cause, '');
-      if (active) setLoadError(status && [403, 404, 410].includes(status) ? 'missing' : 'retry');
-    });
-    return () => { active = false; };
-  }, [token, sessionId, demoMode, retry]);
+  const version = useRef(0);
+  useFocusEffect(useCallback(() => {
+    let request: AbortController | undefined;
+    setAccepted(false);
+    function refresh(foreground: boolean) {
+      version.current++;
+      request?.abort();
+      setSender(undefined);
+      setError(undefined);
+      setLoadError(undefined);
+      setWorking(false);
+      if (!foreground || !token || !sessionId || demoMode) return;
+      const controller = new AbortController();
+      request = controller;
+      void api.getFriendLink(token, sessionId, controller.signal).then(next => {
+        if (!controller.signal.aborted) setSender(next);
+      }).catch(async cause => {
+        const { status } = await describeApiError(cause, '');
+        if (!controller.signal.aborted) {
+          setAccepted(false);
+          setLoadError(status && [403, 404, 410].includes(status) ? 'missing' : 'retry');
+        }
+      });
+    }
+    refresh(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
+    const listener = AppState.addEventListener('change', state => refresh(state === 'active'));
+    return () => {
+      version.current++;
+      request?.abort();
+      listener.remove();
+      setSender(undefined);
+    };
+  }, [token, sessionId, demoMode, retry]));
   async function accept() {
     if (!token || working) return;
     if (demoMode) {
@@ -43,13 +62,15 @@ export default function FriendLink() {
       router.push({ pathname: '/(auth)/sign-in', params: { redirect: '/f/' + token } });
       return;
     }
+    const started = version.current;
     setWorking(true);
     setError(undefined);
     try {
       await api.acceptFriendLink(token, sessionId);
-      setAccepted(true);
+      if (started === version.current) setAccepted(true);
     } catch (cause) {
       const failure = await describeApiError(cause, 'Could not accept the request. Try again.');
+      if (started !== version.current) return;
       if (failure.status && [401, 403, 404, 410].includes(failure.status)) {
         setSender(undefined);
         setLoadError(failure.status === 401 ? 'retry' : 'missing');
@@ -57,7 +78,7 @@ export default function FriendLink() {
         setError(failure.message);
       }
     } finally {
-      setWorking(false);
+      if (started === version.current) setWorking(false);
     }
   }
 

@@ -95,6 +95,13 @@ management:
         otlp:
           endpoint: ${RATING_OTLP_TRACES_URL:http://127.0.0.1:4318/v1/traces}
 rating:
+  # Conservative invite-only beta defaults. Each counter resets after one window.
+  action-budgets:
+    window: ${RATING_ACTION_BUDGET_WINDOW:PT24H}
+    friend-requests: ${RATING_ACTION_BUDGET_FRIEND_REQUESTS:20}
+    friend-links: ${RATING_ACTION_BUDGET_FRIEND_LINKS:10}
+    round-invites: ${RATING_ACTION_BUDGET_ROUND_INVITES:100}
+    reports: ${RATING_ACTION_BUDGET_REPORTS:10}
   product-analytics:
     enabled: ${RATING_PRODUCT_ANALYTICS_ENABLED:false}
     export-enabled: ${RATING_PRODUCT_EXPORT_ENABLED:false}

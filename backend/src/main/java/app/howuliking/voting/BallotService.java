@@ -24,7 +24,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -71,14 +71,18 @@ class BallotService {
                 || !submittedIds.containsAll(questions)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INCOMPLETE_BALLOT", "Choose one score for each question.");
         }
-        var ballot = jdbc.sql("insert into ballots(round_id, voter_id) values (:round, :voter) returning id, submitted_at")
-                .param("round", roundId).param("voter", voter)
+        var ballot = jdbc.sql("insert into ballots(round_id, voter_id, collection_enabled) values (:round, :voter, :measure) returning id, submitted_at")
+                .param("round", roundId).param("voter", voter).param("measure", measure)
                 .query((row, index) -> new StoredBallot(row.getObject(1, UUID.class),
                         row.getObject(2, OffsetDateTime.class))).single();
-        for (Score score : scores) {
-            jdbc.sql("insert into ballot_scores(ballot_id, question_id, score) values (:id, :question, :score)")
-                    .param("id", ballot.id()).param("question", score.getQuestionId()).param("score", score.getScore()).update();
-        }
+        var byQuestion = scores.stream().collect(Collectors.toMap(Score::getQuestionId, Score::getScore));
+        // Summaries use question order, even when the caller sends scores out of order.
+        Integer[] orderedScores = questions.stream().map(byQuestion::get).toArray(Integer[]::new);
+        jdbc.sql("""
+                insert into ballot_scores(round_id, ballot_id, question_id, score)
+                select :round, :ballot, question, score from unnest(:questions::uuid[], :scores::integer[]) s(question,score)
+                """).param("round", roundId).param("ballot", ballot.id()).param("questions", new SqlArrayValue("uuid", questions.toArray()))
+                .param("scores", new SqlArrayValue("integer", (Object[]) orderedScores)).update();
         // Only a new committed ballot can credit this invite, even if a retry uses another entry point.
         var attribution = input.getNotificationAttribution();
         if (measure && attribution != null) {
@@ -91,7 +95,17 @@ class BallotService {
                     """).param("ballot",ballot.id()).param("voter",voter).param("revision",attribution.getRevision())
                     .param("dispatch",attribution.getDispatchId()).param("round",roundId).update();
         }
-        summaries.refresh(roundId);
+        // The locked round serializes this increment with revocation and summary rebuilds.
+        int updated = jdbc.sql("""
+                update round_summaries set voted_count=voted_count+1, score_count=score_count+:count,
+                    score_total=score_total+:total, question_totals=array(
+                        select old+added from unnest(question_totals, :scores::integer[]) with ordinality
+                        as s(old,added,pos) order by pos)
+                where round_id=:round and cardinality(question_totals)=:count
+                """).param("round", roundId).param("count", orderedScores.length)
+                .param("total", scores.stream().mapToInt(Score::getScore).sum())
+                .param("scores", new SqlArrayValue("integer", (Object[]) orderedScores)).update();
+        if (updated == 0) summaries.refresh(roundId);
         var summary = summary(roundId, false);
         if (summary.getVotedCount() == 1) {
             activity.add(round.owner().getId(), "FIRST_BALLOT", roundId);
@@ -100,8 +114,9 @@ class BallotService {
     }
 
     // PgDog can send BEGIN READ ONLY to a standby even with prefer_primary.
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    @Transactional
     public RoundResults results(UUID viewer, UUID roundId, boolean includeBallots) {
+        rounds.beginPrimarySnapshot();
         var round = rounds.view(viewer, roundId);
         var own = round.host() ? null : ownBallot(roundId, viewer);
         if (!round.host() && own == null) {
@@ -121,7 +136,7 @@ class BallotService {
     private List<Ballot> namedBallots(UUID roundId) {
         return jdbc.sql("""
                 select b.id, b.voter_id, a.display_name, a.username, b.submitted_at, q.id question_id, s.score
-                from ballots b join accounts a on a.id = b.voter_id
+                from ballots b join complete_profiles a on a.id = b.voter_id
                 join ballot_scores s on s.ballot_id = b.id join round_questions q on q.id = s.question_id
                 where b.round_id = :round order by b.submitted_at, b.id, q.position
                 """).param("round", roundId).query(row -> {

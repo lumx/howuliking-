@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 usage() {
     echo "Usage: ./scripts/dev mobile:doctor [ios|android]" >&2
     echo "       ./scripts/dev mobile:relaunch {ios|android} [simulator-id]" >&2
-    echo "       ./scripts/dev {android:ports|android:install} [emulator-serial]" >&2
+    echo "       ./scripts/dev {android:ports|android:install} [serial]" >&2
     echo "       ./scripts/dev ios:release [simulator-udid]" >&2
     exit 2
 }
@@ -75,13 +75,17 @@ android_target() {
             return 1
         fi
     fi
-    if [[ ! "$selected" =~ ^emulator-[0-9]+$ ]]; then
-        echo "Select a local Android emulator such as emulator-5554." >&2
+    if [[ ! "$selected" =~ ^emulator-[0-9]+$ && ( "${2:-}" != usb || -z "${1:-}" || ! "$selected" =~ ^[[:alnum:]_-]+$ ) ]]; then
+        if [[ ${2:-} == usb ]]; then
+            echo "Pass the connected USB serial or an emulator serial such as emulator-5554." >&2
+        else
+            echo "Select a local Android emulator such as emulator-5554." >&2
+        fi
         return 2
     fi
     adb_target=(-s "$selected")
     if [[ "$(adb "${adb_target[@]}" get-state)" != device ]]; then
-        echo "Android emulator unavailable. Run ./scripts/dev mobile:doctor android." >&2
+        echo "Android target unavailable. Check its connection with adb devices." >&2
         return 1
     fi
 }
@@ -115,7 +119,7 @@ case "${1:-}" in
         ;;
     android:ports|android:install)
         [[ $# -le 2 ]] || usage
-        android_target "${2:-}"
+        android_target "${2:-}" usb
         if [[ "$1" == android:install ]]; then
             apk=.dev/mobile/android-local.apk
             if [[ ! -f "$apk" ]]; then

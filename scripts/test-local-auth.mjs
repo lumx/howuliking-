@@ -18,7 +18,7 @@ let voterIdentity;
 let outsiderIdentity;
 let seeded = false;
 
-function provider(path, { body, token, method } = {}) {
+function provider(path, { body, token, method, redirect = 'error' } = {}) {
   return fetch(auth + path, {
     method: method ?? (body ? 'POST' : 'GET'),
     headers: {
@@ -28,7 +28,7 @@ function provider(path, { body, token, method } = {}) {
       ...(token ? { 'X-Session-Token': token } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
-    redirect: 'error',
+    redirect,
   });
 }
 
@@ -42,21 +42,16 @@ function verifyIssuanceCacheHeaders() {
   console.log('Credential and JWT issuance cache headers passed.');
 }
 
-async function nextCode(address = email, verificationFlowId) {
+async function nextCode(address = email) {
   for (let attempt = 0; attempt < 30; attempt++) {
     const search = new URL('/api/v1/search', mail);
     search.searchParams.set('query', `to:${address}`);
     const inbox = await fetch(search).then((response) => response.json());
-    // A settings update can send its own verification email before the requested flow arrives.
-    const candidates = (inbox.messages ?? []).slice(0, verificationFlowId ? 4 : 1);
+    const candidates = (inbox.messages ?? []).slice(0, 1);
     for (const message of candidates) {
       if (message.ID === lastMessageByAddress.get(address)) continue;
       const details = await fetch(`${mail}/api/v1/message/${message.ID}`).then((response) => response.json());
       const body = details.Text || details.HTML;
-      if (verificationFlowId) {
-        const links = body.match(/https?:\/\/[^\s<]+/g) ?? [];
-        if (!links.some((link) => new URL(link).searchParams.get('flow') === verificationFlowId)) continue;
-      }
       const code = body.match(/\b\d{6}\b/)?.[0];
       if (code) {
         lastMessageByAddress.set(address, message.ID);
@@ -292,7 +287,7 @@ try {
     const freshFlow = await provider('/self-service/login/api?refresh=true', { token: signedIn.session_token })
       .then((response) => response.json());
     const fresh = await completeCodeFlow(`/self-service/login?flow=${freshFlow.id}`, { identifier: email }, signedIn.session_token);
-    const changedEmail = `local-check-${randomUUID()}@howuliking.test`;
+    let changedEmail = `local-check-${randomUUID()}@howuliking.test`;
     const settings = await provider('/self-service/settings/api', { token: fresh.session_token }).then((response) => response.json());
     const updated = await provider(`/self-service/settings?flow=${settings.id}`, {
       token: fresh.session_token, body: { method: 'profile', traits: { email: changedEmail } },
@@ -300,18 +295,58 @@ try {
     assert.equal(updated.status, 200);
     const emailClaim = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).email;
     assert.equal(emailClaim(await bearer(fresh.session_token)), undefined, 'An unverified address is absent from JWT claims.');
-    const verification = await provider('/self-service/verification/api', { token: fresh.session_token })
-      .then((response) => response.json());
+    const settingsBody = await updated.json();
+    const verification = settingsBody.continue_with?.find(({action,flow}) =>
+      action === 'show_verification_ui' && flow.verifiable_address === changedEmail)?.flow;
+    assert.ok(verification?.id, 'Settings returns the challenge already sent to the changed address.');
     const verifyPath = `/self-service/verification?flow=${verification.id}`;
-    const challenge = await provider(verifyPath, {
-      token: fresh.session_token, body: { method: 'code', email: changedEmail },
+    const sentCode = await nextCode(changedEmail);
+    const wrong = await provider(verifyPath, {
+      token: fresh.session_token, body: { method: 'code', code: sentCode === '000000' ? '111111' : '000000' },
     });
-    assert.equal((await challenge.json()).state, 'sent_email');
+    assert.notEqual((await wrong.json()).state, 'passed_challenge', 'A wrong code cannot verify the new address');
     const verified = await provider(verifyPath, {
-      token: fresh.session_token, body: { method: 'code', code: await nextCode(changedEmail, verification.id) },
+      token: fresh.session_token, body: { method: 'code', code: sentCode },
     });
     assert.equal(verified.status, 200);
     assert.equal((await verified.json()).state, 'passed_challenge');
+    assert.equal(emailClaim(await bearer(fresh.session_token)), changedEmail);
+    const firstInbox = new URL('/api/v1/search', mail);
+    firstInbox.searchParams.set('query', 'to:' + changedEmail);
+    assert.equal((await (await fetch(firstInbox)).json()).messages.length, 1, 'One provider challenge for the first change');
+
+    // Simulate relaunch with only the stored session token. Recover the pending address from whoami.
+    changedEmail = `local-check-${randomUUID()}@howuliking.test`;
+    const edit = await provider('/self-service/settings/api', { token: fresh.session_token }).then(r => r.json());
+    const changed = await provider('/self-service/settings?flow=' + edit.id, {
+      token: fresh.session_token, body: { method: 'profile', traits: { email: changedEmail } },
+    }).then(r => r.json());
+    const interrupted = changed.continue_with.find(c => c.action === 'show_verification_ui').flow;
+    const abandoned = await nextCode(changedEmail);
+    const restored = await provider('/sessions/whoami', { token: fresh.session_token }).then(r => r.json());
+    assert.ok(restored.identity.verifiable_addresses.some(a => a.value === changedEmail && !a.verified));
+    if (process.env.LOCAL_AUTH_CHECK_SHORT_VERIFICATION === 'true') {
+      const expiresAt = Date.parse(interrupted.expires_at || (await provider(
+        '/self-service/verification/flows?id=' + interrupted.id, { token: fresh.session_token }).then(r => r.json())).expires_at);
+      const waitMs = Math.max(0, expiresAt - Date.now()) + 250;
+      assert.ok(waitMs < 30000, 'Configure a short flow lifespan for the expiry rehearsal');
+      await delay(waitMs);
+      const expired = await provider('/self-service/verification?flow=' + interrupted.id, {
+        token: fresh.session_token, body: { method: 'code', code: abandoned }, redirect: 'manual',
+      });
+      // Kratos may direct the client to a replacement flow. Never forward the session to that URL.
+      assert.ok([303, 400, 410].includes(expired.status), 'An expired challenge must be rejected');
+      const afterExpiry = await provider('/sessions/whoami', { token: fresh.session_token }).then(r => r.json());
+      assert.ok(afterExpiry.identity.verifiable_addresses.some(a => a.value === changedEmail && !a.verified));
+    }
+    const retry = await provider('/self-service/verification/api', { token: fresh.session_token }).then(r => r.json());
+    const retryPath = '/self-service/verification?flow=' + retry.id;
+    const resent = await provider(retryPath, { token: fresh.session_token, body: { method: 'code', email: changedEmail } });
+    assert.equal((await resent.json()).state, 'sent_email');
+    const confirmed = await provider(retryPath, {
+      token: fresh.session_token, body: { method: 'code', code: await nextCode(changedEmail) },
+    });
+    assert.equal((await confirmed.json()).state, 'passed_challenge');
     const freshAccessToken = await bearer(fresh.session_token);
     profileTokens.set(identity, freshAccessToken);
     assert.equal(emailClaim(freshAccessToken), changedEmail, 'The verified address appears in a newly issued JWT.');

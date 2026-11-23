@@ -2,7 +2,9 @@
 name: howuliking-umami-${UMAMI_ENV:?Set UMAMI_ENV to synthetic or beta}
 services:
   db:
-    image: &postgres-image docker.io/library/postgres:17-alpine3.24@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
+    image: &postgres-image localhost/howuliking-postgres:17-r2
+    build: ./config/images/postgres
+    pull_policy: never
     environment:
       POSTGRES_DB: umami
       POSTGRES_USER: umami
@@ -17,7 +19,9 @@ services:
     restart: unless-stopped
 
   umami:
-    image: ghcr.io/umami-software/umami:3.5.0@sha256:b64f40400d77bcadd39cf5c62a1e368c99524ca442024f96e1133355a19a5dbc
+    image: localhost/howuliking-umami:3.5.0-r1
+    build: ./config/images/umami
+    pull_policy: never
     environment:
       DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:?}@db:5432/umami
       APP_SECRET: ${UMAMI_APP_SECRET:?Generate an instance secret}
@@ -38,6 +42,7 @@ services:
 
   retention:
     image: *postgres-image
+    pull_policy: never
     environment:
       PGHOST: db
       PGUSER: umami

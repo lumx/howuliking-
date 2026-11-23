@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.AccountActionBudget;
 import app.howuliking.DirectoryPage;
 import app.howuliking.PageAnchor;
 import app.howuliking.PageSizes;
@@ -33,7 +34,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -46,11 +46,16 @@ public class RoundService {
     private final RoundSummaries summaries;
     private final WriteReplay replay;
     private final RelationshipLocks locks;
+    private final AccountActionBudget actionBudget;
     private final String publicUrl;
+    private final boolean measure;
 
     RoundService(JdbcClient jdbc, MediaService media, ContentScreeningService screening, ActivityWriter activity,
             RoundSummaries summaries, WriteReplay replay, RelationshipLocks locks,
-            @Value("${rating.public-url}") String publicUrl) {
+            AccountActionBudget actionBudget,
+            @Value("${rating.public-url}") String publicUrl,
+            @Value("${rating.product-analytics.enabled:false}") boolean measure) {
+        this.measure = measure;
         this.jdbc = jdbc;
         this.media = media;
         this.screening = screening;
@@ -58,6 +63,7 @@ public class RoundService {
         this.summaries = summaries;
         this.replay = replay;
         this.locks = locks;
+        this.actionBudget = actionBudget;
         this.publicUrl = publicUrl.replaceFirst("/+$", "");
     }
 
@@ -115,22 +121,22 @@ public class RoundService {
             throw recipientsRequired();
         }
         var created = jdbc.sql("""
-                insert into rounds (owner_id, title, asset_id, closes_at, publish_key, publish_fingerprint)
-                values (:owner, :title, :asset, now() + interval '24 hours', :key, :fingerprint)
+                insert into rounds (owner_id, title, asset_id, closes_at, publish_key, publish_fingerprint, collection_enabled)
+                values (:owner, :title, :asset, now() + interval '24 hours', :key, :fingerprint, :measure)
                 on conflict (owner_id, publish_key) do nothing returning id
                 """).param("owner", owner).param("title", title).param("asset", request.getAssetId()).param("key", key)
-                .param("fingerprint", fingerprint).query(UUID.class).optional();
+                .param("measure", measure).param("fingerprint", fingerprint).query(UUID.class).optional();
         if (created.isEmpty()) {
             return replayRound(owner, published(owner, key).orElseThrow(), fingerprint);
         }
         UUID id = created.get();
-        for (int position = 0; position < questions.size(); position++) {
-            jdbc.sql("insert into round_questions (round_id, position, prompt) values (:id, :position, :prompt)")
-                    .param("id", id).param("position", position).param("prompt", questions.get(position)).update();
-        }
-        invite(id, recipients);
+        jdbc.sql("""
+                insert into round_questions(round_id, position, prompt)
+                select :id, position-1, prompt from unnest(:questions::text[]) with ordinality as q(prompt,position)
+                """).param("id", id).param("questions", new SqlArrayValue("text", questions.toArray())).update();
+        invite(owner, id, recipients);
         summaries.refresh(id);
-        return get(owner, id);
+        return readRound(owner, id);
     }
 
     private void validatePublishText(String title, List<String> questions) {
@@ -185,15 +191,25 @@ public class RoundService {
         Set<UUID> lockedCandidates = Set.copyOf(candidates);
         List<UUID> recipients = eligible(owner, selection, id, lockedCandidates);
         checkCapacity(recipients.size(), remaining(id));
-        int addedCount = invite(id, recipients);
+        int addedCount = invite(owner, id, recipients);
         if (addedCount > 0) summaries.refresh(id);
         jdbc.sql("update round_invite_sends set added_count = :count where round_id = :id and send_key = :key")
                 .param("count", addedCount).param("id", id).param("key", key).update();
         return addedCount;
     }
 
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    @Transactional
     public Round get(UUID viewer, UUID id) {
+        beginPrimarySnapshot();
+        return readRound(viewer, id);
+    }
+
+    /** PgDog reuses server connections after commit. JDBC session isolation can leak to the next writer. */
+    public void beginPrimarySnapshot() {
+        jdbc.sql("set transaction isolation level repeatable read").update();
+    }
+
+    private Round readRound(UUID viewer, UUID id) {
         RoundState state = view(viewer, id);
         var questions = jdbc.sql("select id, prompt from round_questions where round_id = :id order by position")
                 .param("id", id).query((row, index) -> new Question(row.getObject(1, UUID.class), row.getString(2))).list();
@@ -226,8 +242,7 @@ public class RoundService {
 
     private void requireProfile(UUID account, boolean lock) {
         if (jdbc.sql("""
-                select id from accounts where id = :account and username is not null
-                    and deleted_at is null and suspended_at is null
+                select id from active_profiles where id = :account
                 """ + (lock ? " for share" : "")).param("account", account).query(UUID.class).optional().isEmpty()) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");
         }
@@ -368,11 +383,11 @@ public class RoundService {
                     r.status = 'OPEN' and r.closes_at > clock_timestamp() as open,
                     rr.status = 'DECLINED' as declined, b.id is not null as voted,
                     a.display_name, a.username
-                from rounds r join accounts a on a.id = r.owner_id
+                from rounds r join active_profiles a on a.id = r.owner_id
                 join accounts viewer on viewer.id = :viewer and viewer.deleted_at is null and viewer.suspended_at is null
                 left join round_recipients rr on rr.round_id = r.id and rr.user_id = :viewer
                 left join ballots b on b.round_id = r.id and b.voter_id = :viewer
-                where r.id = :id and r.status <> 'DELETED' and a.deleted_at is null and a.suspended_at is null
+                where r.id = :id and r.status <> 'DELETED'
                     and (r.owner_id = :viewer or (rr.status in ('INVITED', 'DECLINED')
                         and not exists (select 1 from blocks z
                             where (z.blocker_id = r.owner_id and z.blocked_id = :viewer)
@@ -394,11 +409,12 @@ public class RoundService {
         }
     }
 
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    @Transactional
     public Round getPublished(UUID owner, String key) {
+        beginPrimarySnapshot();
         requireProfile(owner, false);
         requireKey(key);
-        return get(owner, published(owner, key).orElseThrow(RoundService::missing).id());
+        return readRound(owner, published(owner, key).orElseThrow(RoundService::missing).id());
     }
 
     private java.util.Optional<Published> published(UUID owner, String key) {
@@ -409,12 +425,12 @@ public class RoundService {
 
     private Round replayRound(UUID owner, Published published, String fingerprint) {
         WriteReplay.requireMatch(published.fingerprint(), fingerprint);
-        return get(owner, published.id());
+        return readRound(owner, published.id());
     }
 
     private static final String ELIGIBLE = """
-                from accounts a join friendships f on f.friend_id = a.id and f.user_id = :owner
-                where a.deleted_at is null and a.suspended_at is null and (
+                from active_profiles a join friendships f on f.friend_id = a.id and f.user_id = :owner
+                where (
                     a.id = any(:friends) or exists (select 1 from friend_group_members m
                         join friend_groups g on g.id = m.group_id
                         where g.owner_id = :owner and g.id = any(:groups) and m.user_id = a.id))
@@ -438,8 +454,9 @@ public class RoundService {
         return query.query(UUID.class).list();
     }
 
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    @Transactional
     public AudiencePreview previewAudience(UUID owner, RecipientSelection selection, UUID round) {
+        beginPrimarySnapshot();
         if (round != null && !view(owner, round).host()) throw missing();
         int available = round == null ? AUDIENCE_LIMIT : remaining(round);
         int count = audienceQuery("count(*)", "", owner, selection, round).query(Integer.class).single();
@@ -460,13 +477,14 @@ public class RoundService {
                 "There is room for " + remaining + " more friends. Choose fewer recipients.");
     }
 
-    private int invite(UUID id, List<UUID> recipients) {
+    private int invite(UUID owner, UUID id, List<UUID> recipients) {
         List<UUID> added = jdbc.sql("""
-                insert into round_recipients (round_id, user_id)
-                select :id, recipient from unnest(:recipients) as recipient
+                insert into round_recipients (round_id, user_id, collection_enabled)
+                select :id, recipient, :measure from unnest(:recipients) as recipient
                 on conflict do nothing returning user_id
-                """).param("id", id).param("recipients", new SqlArrayValue("uuid", recipients.toArray()))
+                """).param("id", id).param("measure", measure).param("recipients", new SqlArrayValue("uuid", recipients.toArray()))
                 .query(UUID.class).list();
+        actionBudget.consume(owner, AccountActionBudget.Action.ROUND_INVITES, added.size());
         activity.addAll(added, "ROUND_INVITE", id, true);
         return added.size();
     }

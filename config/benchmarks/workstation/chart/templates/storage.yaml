@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: storage}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: storage}}
+  template:
+    metadata:
+      labels: {app: storage}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: storage
+          image: {{ .Values.images.storage }}
+          imagePullPolicy: IfNotPresent
+          args: [mini, -ip=storage, -dir=/data, -bucket=photos, -s3.domainName=objects.bench.test, -admin.ui=false, -master.telemetry=false]
+          readinessProbe: {tcpSocket: {port: 8333}}
+          env:
+            - {name: AWS_ACCESS_KEY_ID, value: bench}
+            {{- include "bench.secret" (list "AWS_SECRET_ACCESS_KEY" "BENCH_S3_PASSWORD") | nindent 12 }}
+          volumeMounts:
+          - {name: data, mountPath: /data}
+      volumes:
+      - {name: data, persistentVolumeClaim: {claimName: storage}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: storage}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.storageSize }}}}

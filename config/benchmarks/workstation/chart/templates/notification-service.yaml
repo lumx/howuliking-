@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: notification-service}
+spec:
+  replicas: {{ .Values.sender.replicas }}
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: notification-service}}
+  template:
+    metadata:
+      labels: {app: notification-service}
+    spec:
+      {{- if .Values.monitoring.enabled }}
+      securityContext: {fsGroup: 10001}
+      {{- end }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      initContainers:
+      {{- include "bench.migration" . | nindent 8 }}
+      containers:
+        - name: notification-service
+          image: {{ .Values.images.sender }}
+          imagePullPolicy: IfNotPresent
+          resources: {{- toYaml .Values.sender.resources | nindent 12 }}
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: 8081}, periodSeconds: 5, failureThreshold: 36}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: 8081}, periodSeconds: 10, timeoutSeconds: 4}
+          readinessProbe: {httpGet: {port: 8081, path: /actuator/health/readiness}, timeoutSeconds: 4}
+          env:
+            {{- if .Values.monitoring.enabled }}
+            - {name: RATING_LOG_FILE_FORMAT, value: logstash}
+            - {name: RATING_LOG_FILE, value: "/notification-logs/sender-${HOSTNAME}.log"}
+            {{- end }}
+            - {name: RATING_PRODUCT_ANALYTICS_ENABLED, value: {{ .Values.analytics.enabled | quote }}}
+            - {name: SPRING_PROFILES_ACTIVE, value: local}
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"}
+            - {name: NOTIFICATION_FIXTURE_DELAY_MS, value: {{ .Values.sender.delayMs | quote }}}
+            - {name: RATING_JDBC_URL, value: "jdbc:postgresql://pgdog:6432/howuliking?options=-c%20pgdog.role%3Dprimary"}
+            - {name: RATING_DB_USER, value: bench}
+            {{- include "bench.secret" (list "RATING_DB_PASSWORD" "BENCH_DB_PASSWORD") | nindent 12 }}
+            - {name: RATING_REDIS_URL, value: "redis://redis:6379"}
+            {{- include "bench.secret" (list "RATING_SCRAPE_TOKEN" "BENCH_SCRAPE_TOKEN") | nindent 12 }}
+            - {name: RATING_TRACING_EXPORT, value: {{ .Values.tracing.enabled | quote }}}
+            - {name: RATING_OTLP_TRACES_URL, value: {{ .Values.tracing.endpoint | quote }}}
+          {{- if .Values.monitoring.enabled }}
+          volumeMounts: [{name: logs, mountPath: /notification-logs}]
+      volumes: [{name: logs, persistentVolumeClaim: {claimName: sender-logs}}]
+      {{- end }}

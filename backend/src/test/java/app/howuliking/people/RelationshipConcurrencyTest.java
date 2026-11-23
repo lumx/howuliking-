@@ -16,6 +16,7 @@ import app.howuliking.ApiFailure;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -25,12 +26,14 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+// Close the scheduled workers and connection pool before the class-scoped database stops.
+@Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {
         "rating.public-url=http://localhost:8080",
         "logging.file.name="
 })
 @ActiveProfiles("local")
-@Testcontainers
 class RelationshipConcurrencyTest {
     @Container
     static final PostgreSQLContainer postgres = BetaTestImages.postgres();
@@ -173,7 +176,7 @@ class RelationshipConcurrencyTest {
     private UUID account(String username) {
         UUID id = UUID.randomUUID();
         jdbc.sql("insert into accounts(id, auth_subject, username, display_name) values (:id, :subject, :username, :name)")
-                .param("id", id).param("subject", id.toString()).param("username", username + id.toString().substring(0, 8))
+                .param("id", id).param("subject", id.toString()).param("username", id.toString().substring(0, 8))
                 .param("name", username).update();
         return id;
     }

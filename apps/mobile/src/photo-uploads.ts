@@ -183,15 +183,20 @@ export function uploadPending(job: MediaUploadStatus) {
   return job.status === 'UPLOADING' || job.status === 'PROCESSING';
 }
 
+const photoFailureMessages: Record<string, string> = {
+  PHOTO_FLAGGED: 'Choose a different photo.',
+  INVALID_PHOTO: 'Choose a different photo.',
+  TEXT_FLAGGED: 'Edit the title or questions to focus on things and experiences.',
+  RECIPIENT_REQUIRED: 'Choose at least one accepted friend.',
+  TERMS_REQUIRED: 'Accept the current Terms of Use to send this round.',
+  ROUND_INVITE_RATE_LIMIT: 'You reached the invitation limit. Your draft is saved. Try sending again later.',
+  UPLOAD_EXPIRED: 'The upload expired. Try again using your saved photo.',
+};
+
 export class PhotoProcessingError extends Error {
   readonly code?: string;
   constructor(code?: string) {
-    super(code === 'PHOTO_FLAGGED' || code === 'INVALID_PHOTO' ? 'Choose a different photo.'
-      : code === 'TEXT_FLAGGED' ? 'Edit the title or questions to focus on things and experiences.'
-        : code === 'RECIPIENT_REQUIRED' ? 'Choose at least one accepted friend.'
-          : code === 'TERMS_REQUIRED' ? 'Accept the current Terms of Use to send this round.'
-            : code === 'UPLOAD_EXPIRED' ? 'The upload expired. Try again using your saved photo.'
-              : 'Couldn’t finish processing this photo. Try again.');
+    super(photoFailureMessages[code ?? ''] ?? 'Couldn’t finish processing this photo. Try again.');
     this.code = code;
   }
 }

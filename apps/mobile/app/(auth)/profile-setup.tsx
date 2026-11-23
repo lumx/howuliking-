@@ -1,20 +1,15 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Redirect, useRouter, useLocalSearchParams, type Href } from 'expo-router';
 import { Button, ErrorState, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
 import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
 import { TermsLink } from '@/components/terms-consent';
+import { profileReturnPath, type ProfilePickerDraft } from '@/picker-recovery';
 import { useSession } from '@/state';
-
-function destination(path?: string): Href {
-  if (path === '/activity' || path === '/templates' || path === '/new-round') return path;
-  if (typeof path === 'string' && /^\/(r|f|t)\/[\w-]{1,100}$/.test(path)) return path as Href;
-  return '/(tabs)';
-}
 
 export default function ProfileSetup() {
   const { redirect } = useLocalSearchParams<{ redirect?: string }>();
   const { user, loading, sessionError, reloadProfile } = useSession();
-  const next = destination(redirect);
+  const returnPath = profileReturnPath(redirect);
 
   if (loading) return <Screen />;
   if (sessionError) return (
@@ -25,16 +20,21 @@ export default function ProfileSetup() {
     </ScrollScreen>
   );
   if (!user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect } }} />;
-  if (user.username) return <Redirect href={next} />;
-  return <ProfileSetupForm key={user.id} />;
+  if (user.username) return <Redirect href={(returnPath ?? '/(tabs)') as Href} />;
+  return <ProfileSetupForm key={user.id} redirect={returnPath} />;
 }
 
-function ProfileSetupForm() {
+function ProfileSetupForm({ redirect }: { redirect?: string }) {
   const router = useRouter();
-  const { sessionId, acceptTerms, completeProfile } = useSession();
-  const photo = useProfilePhoto(undefined, sessionId);
+  const { sessionId, sessionAccountId, acceptTerms, completeProfile } = useSession();
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
+  const restoreDraft = useCallback((draft: ProfilePickerDraft) => {
+    setName(draft.name);
+    setUsername(draft.username);
+  }, []);
+  const photo = useProfilePhoto(undefined, sessionId, sessionAccountId, '/(auth)/profile-setup',
+    { name, username, redirect }, restoreDraft);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -68,9 +68,9 @@ function ProfileSetupForm() {
     <ScrollScreen keyboard>
       <Header title="Set up your profile" subtitle="Friends can find you by your username." />
       <TextField label="Display name" value={name} onChangeText={(value) => { setName(value); setError(''); }} placeholder="Jules"
-        autoCapitalize="words" autoComplete="name" maxLength={80} editable={!saving} />
+        autoCapitalize="words" autoComplete="name" maxLength={80} editable={!saving && !photo.choosing} />
       <TextField label="Username" value={username} onChangeText={(value) => { setUsername(value); setError(''); }} placeholder="jules"
-        autoCapitalize="none" autoCorrect={false} autoComplete="username" maxLength={25} editable={!saving} />
+        autoCapitalize="none" autoCorrect={false} autoComplete="username" maxLength={25} editable={!saving && !photo.choosing} />
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
       <TermsLink />
       <Notice message={error} />

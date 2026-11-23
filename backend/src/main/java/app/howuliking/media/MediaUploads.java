@@ -20,6 +20,9 @@ import app.howuliking.generated.model.RecipientSelection;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import app.howuliking.rounds.RoundService;
 import io.opentelemetry.api.trace.Span;
+import org.postgresql.util.PSQLException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -37,19 +40,17 @@ class MediaUploads {
     private final JdbcClient jdbc;
     private final TransactionTemplate transactions;
     private final AccountService accounts;
-    private final UploadRateLimit limits;
     private final RoundService rounds;
     private final WriteReplay replay;
     private final ObjectMapper json;
     private final ObjectStore storage;
     private final Clock clock;
 
-    MediaUploads(JdbcClient jdbc, TransactionTemplate transactions, AccountService accounts, UploadRateLimit limits,
+    MediaUploads(JdbcClient jdbc, TransactionTemplate transactions, AccountService accounts,
                  RoundService rounds, WriteReplay replay, ObjectMapper json, ObjectStore storage, Clock clock) {
         this.jdbc = jdbc;
         this.transactions = transactions;
         this.accounts = accounts;
-        this.limits = limits;
         this.rounds = rounds;
         this.replay = replay;
         this.json = json;
@@ -72,29 +73,19 @@ class MediaUploads {
         var existing = find(owner, key, true);
         boolean resuming = existing != null;
         if (existing == null) {
-            limits.consume(owner);
-            existing = transactions.execute(transaction -> {
-                lockAccountWithTerms(owner);
-                UUID id = UUID.randomUUID();
-                var context = Span.current().getSpanContext();
-                int inserted = jdbc.sql("""
-                        insert into media_uploads(id, owner_id, upload_key, kind, fingerprint, reservation_trace_id, reservation_span_id)
-                        values (:id, :owner, :key, :kind, :fingerprint, :trace, :span)
-                        on conflict (owner_id, upload_key) do nothing
-                        """).param("id", id).param("owner", owner).param("key", key)
-                        .param("kind", input.getKind().name()).param("fingerprint", fingerprint)
-                        .param("trace", context.isValid() ? context.getTraceId() : null)
-                        .param("span", context.isValid() ? context.getSpanId() : null).update();
-                if (inserted == 1) {
-                    var roundInput = input.getRound();
-                    var audience = roundInput == null ? Set.<UUID>of()
-                            : Set.copyOf(rounds.queuedAudience(owner, roundInput.getTitle(), roundInput.getQuestions(),
-                                    roundInput.getRecipients()));
-                    jdbc.sql("update media_uploads set payload = cast(:payload as jsonb) where id = :id")
-                            .param("id", id).param("payload", json.writeValueAsString(new Payload(input, audience))).update();
-                }
-                return find(owner, key, true);
-            });
+            UUID proposedId = UUID.randomUUID();
+            try {
+                existing = createReservation(proposedId, owner, key, input, fingerprint);
+                resuming = !proposedId.equals(existing.status().getId());
+            } catch (DataIntegrityViolationException failure) {
+                if (!(failure.getMostSpecificCause() instanceof PSQLException pg)) throw failure;
+                var error = pg.getServerErrorMessage();
+                if (error == null || !"media_upload_minute_limit".equals(error.getConstraint())) throw failure;
+                var headers = new HttpHeaders();
+                headers.set(HttpHeaders.RETRY_AFTER, error.getDetail());
+                throw new ApiFailure(HttpStatus.TOO_MANY_REQUESTS, "MEDIA_UPLOAD_RATE_LIMIT",
+                        "Wait a moment before uploading another photo.", headers);
+            }
         }
         WriteReplay.requireMatch(existing.fingerprint(), fingerprint);
         var status = existing.status();
@@ -112,6 +103,30 @@ class MediaUploads {
             throw MediaService.unavailable();
         }
         return status;
+    }
+
+    private Reservation createReservation(UUID id, UUID owner, UUID key, MediaUploadInput input, String fingerprint) {
+        return transactions.execute(transaction -> {
+            lockAccountWithTerms(owner);
+            var context = Span.current().getSpanContext();
+            int inserted = jdbc.sql("""
+                    insert into media_uploads(id, owner_id, upload_key, kind, fingerprint, reservation_trace_id, reservation_span_id)
+                    values (:id, :owner, :key, :kind, :fingerprint, :trace, :span)
+                    on conflict (owner_id, upload_key) do nothing
+                    """).param("id", id).param("owner", owner).param("key", key)
+                    .param("kind", input.getKind().name()).param("fingerprint", fingerprint)
+                    .param("trace", context.isValid() ? context.getTraceId() : null)
+                    .param("span", context.isValid() ? context.getSpanId() : null).update();
+            if (inserted == 1) {
+                var roundInput = input.getRound();
+                var audience = roundInput == null ? Set.<UUID>of()
+                        : Set.copyOf(rounds.queuedAudience(owner, roundInput.getTitle(), roundInput.getQuestions(),
+                                roundInput.getRecipients()));
+                jdbc.sql("update media_uploads set payload = cast(:payload as jsonb) where id = :id")
+                        .param("id", id).param("payload", json.writeValueAsString(new Payload(input, audience))).update();
+            }
+            return find(owner, key, true);
+        });
     }
 
     private static void normalizeRound(QueuedRoundInput round) {

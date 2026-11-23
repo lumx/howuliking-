@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.*;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,6 +16,7 @@ import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import app.howuliking.ApiFailure;
+import app.howuliking.AccountActionBudget;
 import app.howuliking.DirectoryPage;
 import app.howuliking.generated.model.FriendRequest;
 import app.howuliking.generated.model.GroupChanges;
@@ -40,24 +42,28 @@ public class PeopleService {
     private final RoundSummaries summaries;
     private final WriteReplay replay;
     private final RelationshipLocks locks;
+    private final AccountActionBudget actionBudget;
+    private final boolean measure;
     private final SecureRandom random = new SecureRandom();
 
     public PeopleService(JdbcTemplate jdbc, ActivityWriter activity, RoundSummaries summaries, WriteReplay replay,
-            RelationshipLocks locks) {
+            RelationshipLocks locks, AccountActionBudget actionBudget,
+            @Value("${rating.product-analytics.enabled:false}") boolean measure) {
+        this.measure = measure;
         this.jdbc = jdbc;
         this.activity = activity;
         this.summaries = summaries;
         this.replay = replay;
         this.locks = locks;
+        this.actionBudget = actionBudget;
     }
 
     public List<PersonView> lookup(UUID viewer, String username) {
         if (username == null || username.isBlank()) return List.of();
         return jdbc.query("""
             select a.id, a.username, a.display_name
-            from accounts a
-            where a.deleted_at is null and a.suspended_at is null
-              and lower(a.username) = lower(?) and a.id <> ?
+            from active_profiles a
+            where lower(a.username) = lower(?) and a.id <> ?
               and not exists (
                   select 1 from blocks b
                   where (b.blocker_id = ? and b.blocked_id = a.id)
@@ -70,10 +76,10 @@ public class PeopleService {
     public List<PersonView> friends(UUID user) {
         return jdbc.query("""
             select a.id, a.username, a.display_name, m.id as avatar_id
-            from friendships f join accounts a on a.id = f.friend_id
+            from friendships f join active_profiles a on a.id = f.friend_id
             left join media_assets m on m.id = a.avatar_id and m.owner_id = a.id
                 and m.kind = 'AVATAR' and m.ready
-            where f.user_id = ? and a.deleted_at is null and a.suspended_at is null
+            where f.user_id = ?
                 and not exists (select 1 from blocks b where
                     (b.blocker_id = f.user_id and b.blocked_id = f.friend_id)
                     or (b.blocker_id = f.friend_id and b.blocked_id = f.user_id))
@@ -88,12 +94,10 @@ public class PeopleService {
               s.id sender_id, s.username sender_username, s.display_name sender_name,
               t.id recipient_id, t.username recipient_username, t.display_name recipient_name
             from friend_requests r
-              join accounts s on s.id = r.sender_id
-              join accounts t on t.id = r.recipient_id
+              join active_profiles s on s.id = r.sender_id
+              join active_profiles t on t.id = r.recipient_id
             where (r.sender_id = ? or r.recipient_id = ?)
               and r.status = 'PENDING'
-              and s.deleted_at is null and s.suspended_at is null
-              and t.deleted_at is null and t.suspended_at is null
               and not exists (select 1 from blocks b where
                   (b.blocker_id = r.sender_id and b.blocked_id = r.recipient_id)
                   or (b.blocker_id = r.recipient_id and b.blocked_id = r.sender_id))
@@ -111,9 +115,9 @@ public class PeopleService {
         String query = """
                 select a.id, a.username, a.display_name, media.id as avatar_id, lower(coalesce(a.display_name, a.username)) page_key,
                     exists (select 1 from friend_group_members m where m.group_id = :group and m.user_id = a.id) member
-                from friendships f join accounts a on a.id = f.friend_id
+                from friendships f join active_profiles a on a.id = f.friend_id
                 left join media_assets media on media.id = a.avatar_id and media.owner_id = a.id and media.kind = 'AVATAR' and media.ready
-                where f.user_id = :owner and a.deleted_at is null and a.suspended_at is null
+                where f.user_id = :owner
                     and (cast(:group as uuid) is null or exists (select 1 from friend_groups g where g.id = :group and g.owner_id = :owner))
                     and not exists (select 1 from blocks b where (b.blocker_id, b.blocked_id) in ((:owner, a.id), (a.id, :owner)))
                     and strpos(lower(concat_ws(' ', a.display_name, a.username)), lower(:q)) > 0
@@ -129,9 +133,8 @@ public class PeopleService {
         String query = """
                 select r.id, r.created_at page_key, s.id sender, s.display_name sender_name, s.username sender_username,
                     t.id recipient, t.display_name recipient_name, t.username recipient_username
-                from friend_requests r join accounts s on s.id = r.sender_id join accounts t on t.id = r.recipient_id
+                from friend_requests r join active_profiles s on s.id = r.sender_id join active_profiles t on t.id = r.recipient_id
                 where :owner in (s.id,t.id) and r.status = 'PENDING'
-                    and s.deleted_at is null and s.suspended_at is null and t.deleted_at is null and t.suspended_at is null
                     and not exists (select 1 from blocks b where (b.blocker_id, b.blocked_id) in ((s.id,t.id),(t.id,s.id)))
                     and strpos(lower(case when s.id = :owner then concat_ws(' ',t.display_name,t.username)
                         else concat_ws(' ',s.display_name,s.username) end), lower(:q)) > 0
@@ -146,8 +149,8 @@ public class PeopleService {
     public DirectoryPage<Person> blocksPage(UUID owner, String q, String cursor) {
         return DirectoryPage.read(jdbc, """
                 select a.id, a.display_name, a.username, b.created_at page_key
-                from blocks b join accounts a on a.id=b.blocked_id
-                where b.blocker_id=:owner and a.deleted_at is null and a.suspended_at is null
+                from blocks b join active_profiles a on a.id=b.blocked_id
+                where b.blocker_id=:owner
                     and strpos(lower(concat_ws(' ', a.display_name, a.username)), lower(:q)) > 0
                 """, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, true,
                 (rs, n) -> new Person(rs.getObject("id", UUID.class), rs.getString("display_name"), rs.getString("username")));
@@ -184,8 +187,8 @@ public class PeopleService {
                   s.id sender_id, s.username sender_username, s.display_name sender_name,
                   t.id recipient_id, t.username recipient_username, t.display_name recipient_name
                 from friend_requests r
-                  join accounts s on s.id = r.sender_id
-                  join accounts t on t.id = r.recipient_id
+                  join active_profiles s on s.id = r.sender_id
+                  join active_profiles t on t.id = r.recipient_id
                 where r.id = ? and (r.sender_id = ? or r.recipient_id = ?)
                 """, (rs, n) -> new FriendRequestView(
                     rs.getObject("id", UUID.class),
@@ -206,7 +209,8 @@ public class PeopleService {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "SELF_REQUEST", "Choose another person to add.");
         }
         lockAvailablePair(sender, recipient);
-        requireAvailablePerson(recipient);
+        requireCompleteProfile(sender);
+        requireAvailableProfile(recipient);
         if (isBlocked(sender, recipient) || isBlocked(recipient, sender)) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "PERSON_UNAVAILABLE", "This person is unavailable.");
         }
@@ -238,6 +242,7 @@ public class PeopleService {
                 insert into friend_requests(sender_id, recipient_id)
                 values (?, ?) returning id
                 """, UUID.class, sender, recipient);
+            actionBudget.consume(sender, AccountActionBudget.Action.FRIEND_REQUESTS, 1);
             activity.add(recipient, "FRIEND_REQUEST", id);
             return findRequest(sender, id);
         } catch (org.springframework.dao.DuplicateKeyException e) {
@@ -256,6 +261,8 @@ public class PeopleService {
             participants = jdbc.queryForMap("""
                 select sender_id, recipient_id from friend_requests
                 where id = ? and (sender_id = ? or recipient_id = ?)
+                  and exists (select 1 from active_profiles where id = sender_id)
+                  and exists (select 1 from active_profiles where id = recipient_id)
                 """, requestId, actor, actor);
         } catch (EmptyResultDataAccessException e) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "REQUEST_UNAVAILABLE", "This friend request is unavailable.");
@@ -304,7 +311,6 @@ public class PeopleService {
         }
         if (!actor.equals(recipient)) throw new org.springframework.security.access.AccessDeniedException("Only the recipient can decide");
         if ("ACCEPT".equals(normalized)) {
-            requireAvailablePerson(sender);
             if (isBlocked(sender, recipient) || isBlocked(recipient, sender)) {
                 throw new ApiFailure(HttpStatus.NOT_FOUND, "PERSON_UNAVAILABLE", "This person is unavailable.");
             }
@@ -342,8 +348,8 @@ public class PeopleService {
     public List<PersonView> blocked(UUID user) {
         return jdbc.query("""
             select a.id, a.username, a.display_name
-            from blocks b join accounts a on a.id=b.blocked_id
-            where b.blocker_id=? and a.deleted_at is null and a.suspended_at is null
+            from blocks b join active_profiles a on a.id=b.blocked_id
+            where b.blocker_id=?
             order by b.created_at desc
             """, (rs, n) -> person(rs), user);
     }
@@ -358,7 +364,6 @@ public class PeopleService {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "SELF_BLOCK", "Choose another person to block.");
         }
         lockAvailablePair(user, blocked);
-        requireAvailablePerson(blocked);
         // Acquire rounds before contact rows, matching account-deletion cleanup.
         // Every caller takes the pair lock first, so reverse-direction requests
         // cannot interleave partial updates here.
@@ -422,11 +427,13 @@ public class PeopleService {
     @Transactional
     public FriendLinkView createFriendLink(UUID creator, String baseUrl) {
         if (locks.lockActiveAccounts(List.of(creator)).isEmpty()) throw unavailablePerson();
+        requireCompleteProfile(creator);
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         jdbc.update("insert into friend_links(token_hash,creator_id,expires_at) values (?,?,now()+interval '7 days')",
             hash(token), creator);
+        actionBudget.consume(creator, AccountActionBudget.Action.FRIEND_LINKS, 1);
         return new FriendLinkView(token, baseUrl + "/f/" + token,
             jdbc.queryForObject("select expires_at from friend_links where token_hash=?", OffsetDateTime.class, hash(token)));
     }
@@ -436,9 +443,8 @@ public class PeopleService {
         try {
             return jdbc.queryForObject("""
                 select a.id,a.username,a.display_name,l.expires_at,l.accepted_by
-                from friend_links l join accounts a on a.id=l.creator_id
+                from friend_links l join active_profiles a on a.id=l.creator_id
                 where l.token_hash=? and l.expires_at > clock_timestamp()
-                  and a.deleted_at is null and a.suspended_at is null
                   and (l.accepted_by is null or l.creator_id = ? or (l.accepted_by = ? and exists (
                     select 1 from friendships f where f.user_id = l.creator_id and f.friend_id = l.accepted_by)))
                   and not exists (select 1 from blocks b
@@ -472,11 +478,12 @@ public class PeopleService {
         if (locks.lockActiveAccounts(List.of(creator, recipient)).size() != 2) throw unavailableLink();
         locks.lock(creator, recipient);
         FriendLinkInfo link = friendLink(recipient, token);
+        requireCompleteProfile(recipient);
         if (link.accepted()) return link;
         int updated = jdbc.update("""
-            update friend_links set accepted_by=?, accepted_at=now()
+            update friend_links set accepted_by=?, accepted_at=now(), collection_enabled=?
             where token_hash=? and accepted_by is null and expires_at > clock_timestamp()
-            """, recipient, hash(token));
+            """, recipient, measure, hash(token));
         if (updated == 0) {
             // The link may have been consumed by a concurrent recipient before
             // this transaction acquired the pair lock. Re-read the row under the
@@ -498,14 +505,21 @@ public class PeopleService {
         return new ApiFailure(HttpStatus.NOT_FOUND, "LINK_UNAVAILABLE", "This friend link has expired or is unavailable.");
     }
 
-    private void requireAvailablePerson(UUID user) {
-        Boolean active = jdbc.queryForObject("""
-            select exists (select 1 from accounts where id = ? and deleted_at is null
-                and suspended_at is null and username is not null)
-            """, Boolean.class, user);
-        if (!Boolean.TRUE.equals(active)) {
+    private void requireCompleteProfile(UUID user) {
+        if (!hasCompleteProfile(user)) {
+            throw new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");
+        }
+    }
+
+    private void requireAvailableProfile(UUID user) {
+        if (!hasCompleteProfile(user)) {
             throw unavailablePerson();
         }
+    }
+
+    private boolean hasCompleteProfile(UUID user) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists (select 1 from active_profiles where id=?)", Boolean.class, user));
     }
 
     private void lockAvailablePair(UUID first, UUID second) {

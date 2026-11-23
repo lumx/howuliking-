@@ -1,7 +1,6 @@
 package app.howuliking;
 
 import java.io.IOException;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -30,16 +29,6 @@ class RequestDiagnostics extends OncePerRequestFilter {
     static final String ATTRIBUTE = RequestDiagnostics.class.getName() + ".id";
     private static final Logger log = LoggerFactory.getLogger(RequestDiagnostics.class);
     private static final Pattern ATTEMPT_ID = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
-    private static final Set<String> ROUTES = Set.of(
-            "/v1/me", "/v1/me/session", "/v1/me/diagnostics-consent", "/v1/diagnostics/mobile",
-            "/v1/devices/{id}", "/v1/media/{id}", "/v1/media/uploads",
-            "/v1/media/uploads/{id}", "/v1/rounds",
-            "/v1/activity", "/v1/activity/feed", "/v1/friend-requests", "/v1/friend-requests/{id}/decision",
-            "/v1/rounds/{id}/close",
-            "/v1/rounds/published", "/v1/rounds/{id}", "/v1/rounds/{id}/invites", "/v1/rounds/{id}/decline",
-            "/v1/rounds/{id}/ballot", "/v1/rounds/{id}/results", "/v1/friend-links/{token}/accept",
-            "/v1/public/templates/{shareId}", "/v1/public/templates/{shareId}/copy");
-
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -67,7 +56,7 @@ class RequestDiagnostics extends OncePerRequestFilter {
         if (status >= 500) Span.current().setStatus(StatusCode.ERROR);
         Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         String route;
-        if (pattern instanceof String matched && ROUTES.contains(matched)) {
+        if (pattern instanceof String matched && matched.startsWith("/v1/") && !matched.contains("*")) {
             route = matched;
         } else if (pattern == null && status >= 400 && request.getRequestURI().startsWith("/v1/")) {
             route = "unmapped-api";

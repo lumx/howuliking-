@@ -1,0 +1,25 @@
+{{- if .Values.monitoring.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: bench-metrics}
+data:
+{{- range $path, $_ := .Files.Glob "metrics/*" }}
+  {{ base $path }}: |
+{{- if eq (base $path) "prometheus.yaml" }}
+{{- $config := $.Files.Get $path }}
+{{- range $job, $port := dict "spring" 8080 "notifications" 8081 }}
+{{- $original := printf "file_sd_configs:\n      - files: [/etc/prometheus/targets/%s.json]\n        refresh_interval: 5s" $job }}
+{{- $dns := printf "dns_sd_configs:\n      - names: [%s-pods.%s.svc.%s]\n        type: A\n        port: %v\n        refresh_interval: 5s" $job $.Release.Namespace $.Values.clusterDomain $port }}
+{{- $config = replace $original $dns $config }}
+{{- end }}
+{{ $config | replace "/etc/prometheus/targets/" "/etc/prometheus/" | replace "/etc/prometheus/scrape-token" "/run/bench/scrape-token" | indent 4 }}
+{{- else }}
+{{ $.Files.Get $path | indent 4 }}
+{{- end }}
+{{- end }}
+  alertmanager.json: "[{\"targets\": [\"alertmanager:9093\"]}]"
+  postgres.json: "[{\"targets\": [\"postgres-exporter:9187\"]}]"
+  redis.json: "[{\"targets\": [\"redis-exporter:9121\"]}]"
+  alloy.json: "[{\"targets\": [\"alloy:12345\"]}]"
+  host.json: {{ list (dict "targets" .Values.monitoring.hostTargets) | toJson | quote }}
+{{- end }}

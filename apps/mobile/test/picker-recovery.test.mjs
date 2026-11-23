@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { registerProvider } from './provider-fixture.mjs';
+
+const storage = new Map();
+const secureStorage = new Map();
+const key = 'hul-android-picker';
+const profileKey = 'hul-android-picker-profile';
+let reads = 0;
+const asset = { assets: [{ uri: 'file:///synthetic.jpg' }] };
+let pending = asset;
+globalThis.pickerFixture = {
+  getItem: async key => storage.get(key),
+  setItem: async (key, value) => storage.set(key, value),
+  removeItem: async key => storage.delete(key),
+  pending: async () => { reads++; return pending; },
+  getSecureItem: async key => secureStorage.get(key),
+  setSecureItem: async (key, value) => secureStorage.set(key, value),
+  deleteSecureItem: async key => secureStorage.delete(key),
+};
+registerProvider('picker-recovery.ts', {
+  '@react-native-async-storage/async-storage': 'export default globalThis.pickerFixture',
+  'expo-image-picker': 'export const getPendingResultAsync = globalThis.pickerFixture.pending',
+  'expo-secure-store': 'export const getItemAsync = globalThis.pickerFixture.getSecureItem, setItemAsync = globalThis.pickerFixture.setSecureItem, deleteItemAsync = globalThis.pickerFixture.deleteSecureItem',
+  'expo-linking': `export const unwrapDevLaunchURL = url => {
+    const link = new URL(url);
+    return link.searchParams.get('__expo_url') ?? (link.hostname === 'expo-development-client' ? link.searchParams.get('url') ?? '' : url);
+  }`,
+  'expo-crypto': 'export const randomUUID = () => crypto.randomUUID()',
+  'react-native': "export const Platform = { OS: 'android' }",
+});
+const { interruptedPicker, recoveredPhoto, clearPicker, hasExplicitLaunchPath, pickForEditor, profileReturnPath } = await import('../src/picker-recovery.ts');
+test('recovery consumes one native result and attaches it only to the recorded owner, screen and draft', async () => {
+  storage.set(key, '{broken');
+  assert.equal(await interruptedPicker(), undefined);
+  storage.set(key, JSON.stringify({ id: 'one', owner: 'A', screen: '/new-round', draft: 'first' }));
+  const [a, b] = await Promise.all([interruptedPicker(), interruptedPicker()]);
+  assert.deepEqual(a, b);
+  assert.equal(reads, 1);
+  assert.equal(await recoveredPhoto('one', 'B', '/new-round', 'first'), undefined);
+  assert.equal(await recoveredPhoto('one', 'A', '/new-round', 'second'), undefined);
+  assert.equal(await recoveredPhoto('one', 'A', '/edit-profile'), undefined);
+  assert.equal((await recoveredPhoto('one', 'A', '/new-round', 'first')).uri, asset.assets[0].uri);
+  await clearPicker('obsolete');
+  assert.ok(storage.has(key));
+  await clearPicker('one');
+  assert.equal(storage.size, 0);
+  await pickForEditor('B', { screen: '/new-round', draft: 'other', templateId: 'requested-template' }, async () => {
+    assert.equal(await interruptedPicker(), undefined);
+    assert.equal(JSON.parse(storage.get(key)).owner, 'B');
+    assert.equal(JSON.parse(storage.get(key)).templateId, 'requested-template');
+    return asset;
+  });
+  assert.equal(storage.size, 0);
+});
+
+test('setup fields and a friend link survive a canceled chooser on the same account', async () => {
+  const screen = '/(auth)/profile-setup';
+  const draft = { name: 'Synthetic account', username: '@sample', redirect: '/f/synthetic-token', previousPhoto: null };
+  let snapshot;
+  await pickForEditor('A', { screen, profile: draft }, async () => {
+    snapshot = [storage.get(key), secureStorage.get(profileKey)];
+    assert.doesNotMatch(snapshot[0], /Synthetic account|@sample|synthetic-token/);
+    return asset;
+  });
+  assert.equal(secureStorage.size, 0);
+  storage.set(key, snapshot[0]);
+  secureStorage.set(profileKey, snapshot[1]);
+  pending = { canceled: true, assets: null };
+  const { id } = await interruptedPicker();
+  assert.equal(await recoveredPhoto(id, 'B', screen), undefined);
+  assert.equal(await recoveredPhoto(id, 'A', '/edit-profile'), undefined);
+  const restored = await recoveredPhoto(id, 'A', screen);
+  assert.equal(restored.canceled, true);
+  assert.deepEqual(restored.profile, draft);
+  assert.doesNotMatch(storage.get(key), /synthetic-token/);
+  await clearPicker(id);
+  assert.equal(secureStorage.size, 0);
+  pending = asset;
+});
+
+test('profile recovery checks the secure snapshot identity', async () => {
+  storage.set(key, JSON.stringify({ id: 'second', owner: 'A', screen: '/edit-profile' }));
+  secureStorage.set(profileKey, JSON.stringify({ id: 'first', owner: 'A', screen: '/edit-profile', name: 'Old name', username: 'old_name' }));
+  await interruptedPicker();
+  assert.equal((await recoveredPhoto('second', 'A', '/edit-profile')).profile, undefined);
+  secureStorage.set(profileKey, JSON.stringify({ id: 'second', owner: 'A', screen: '/edit-profile', name: 'New name', username: 'new_name' }));
+  const { uri, profile } = await recoveredPhoto('second', 'A', '/edit-profile');
+  assert.equal(uri, asset.assets[0].uri);
+  assert.equal(profile.name, 'New name');
+  assert.equal(profile.username, 'new_name');
+  await clearPicker('second');
+});
+
+test('only allowed in-app destinations are restored and a cold link takes precedence', () => {
+  assert.equal(profileReturnPath('/r/example'), '/r/example');
+  assert.equal(profileReturnPath('/t/example'), '/t/example');
+  assert.equal(profileReturnPath('/new-round'), '/new-round');
+  for (const destination of ['https://example.test/f/id', '//example.test', '/f/id?redirect=/settings', '/settings', ['/r/example']]) {
+    assert.equal(profileReturnPath(destination), undefined);
+  }
+  assert.equal(hasExplicitLaunchPath(null), false);
+  assert.equal(hasExplicitLaunchPath('howuliking-local:///'), false);
+  assert.equal(hasExplicitLaunchPath('https://example.test/r/example'), true);
+  assert.equal(hasExplicitLaunchPath('howuliking-local://f/example'), true);
+  const devClient = 'howuliking-local://expo-development-client/?url=';
+  assert.equal(hasExplicitLaunchPath(devClient + encodeURIComponent('http://10.0.2.2:8081')), false);
+  assert.equal(hasExplicitLaunchPath(devClient + encodeURIComponent('http://10.0.2.2:8081/--/r/example')), true);
+  assert.equal(hasExplicitLaunchPath(devClient + encodeURIComponent('https://example.test/r/example')), true);
+});

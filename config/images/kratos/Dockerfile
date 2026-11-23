@@ -8,6 +8,9 @@ RUN wget -qO /tmp/kratos.tgz "https://codeload.github.com/ory/kratos/tar.gz/${RE
     && tar -xzf /tmp/kratos.tgz --strip-components=1 && rm /tmp/kratos.tgz
 ENV CGO_ENABLED=1 CGO_CPPFLAGS=-DSQLITE_DEFAULT_FILE_PERMISSIONS=0600
 RUN go get github.com/jackc/pgx/v5@v5.13.0 \
+        github.com/go-jose/go-jose/v3@v3.0.5 github.com/go-jose/go-jose/v4@v4.1.6 \
+        google.golang.org/grpc@v1.83.2 \
+        golang.org/x/net@v0.62.0 \
     && go build -p 2 -trimpath -tags sqlite \
        -ldflags="-X github.com/ory/kratos/driver/config.Version=v26.2.0 -X github.com/ory/kratos/driver/config.Commit=${REVISION}" \
        -o /out/kratos .

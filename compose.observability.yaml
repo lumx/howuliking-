@@ -1,6 +1,6 @@
 services:
   prometheus:
-    image: docker.io/prom/prometheus:v3.12.0
+    image: docker.io/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     profiles: [metrics]
     mem_limit: 256m
     command:
@@ -40,7 +40,7 @@ services:
       - ./config/observability/dashboards:/var/lib/howuliking-dashboards:ro
       - grafana:/var/lib/grafana
   alertmanager:
-    image: docker.io/prom/alertmanager:v0.33.0
+    image: docker.io/prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
     profiles: [infra]
     mem_limit: 128m
     ports: ["127.0.0.1:9094:9093"]
@@ -88,7 +88,7 @@ services:
       - /:/host:ro
       - ${OBS_TEXTFILE_DIR:-./.data/observability/textfile}:/metrics:ro
   alloy:
-    image: docker.io/grafana/alloy:v1.16.0
+    image: docker.io/grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
     profiles: [traces]
     mem_limit: 320m
     command: [run, --server.http.listen-addr=0.0.0.0:12345, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
@@ -100,7 +100,7 @@ services:
       - notification-logs:/notification-logs:ro
       - alloy:/var/lib/alloy
   loki:
-    image: docker.io/grafana/loki:3.6.11
+    image: docker.io/grafana/loki:3.6.22@sha256:4cf4ceb20e88b0543c88b541a71797c22a46eade04dd588dcdebf9f2b9c36063
     profiles: [traces]
     mem_limit: 384m
     command: [-config.file=/etc/loki/config.yaml]
@@ -108,7 +108,7 @@ services:
       - ./config/observability/loki.yaml:/etc/loki/config.yaml:ro
       - loki:/loki
   tempo:
-    image: docker.io/grafana/tempo:2.10.5
+    image: docker.io/grafana/tempo:2.10.10@sha256:12b0820f13ffa10ce956b6e9acc3b03f3cffded99109be6cc09d106fe56e5d38
     profiles: [traces]
     mem_limit: 384m
     command: [-config.file=/etc/tempo/config.yaml]

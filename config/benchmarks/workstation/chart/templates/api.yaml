@@ -1,0 +1,84 @@
+{{- range $suffix, $replicas := dict "a" .Values.api.a "b" .Values.api.b }}
+{{- $name := printf "api-%s" $suffix }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $name }}}
+spec:
+  replicas: {{ $replicas }}
+  selector: {matchLabels: {app: {{ $name }}}}
+  template:
+    metadata: {labels: {app: {{ $name }}, component: api}}
+    spec:
+      # The fault run abruptly removes a lease holder. Ordinary rollouts allow in-flight requests to drain.
+      terminationGracePeriodSeconds: {{ ternary 1 30 (eq $.Values.moderation "fault") }}
+      {{- if $.Values.monitoring.enabled }}
+      securityContext: {fsGroup: 10001}
+      {{- end }}
+      automountServiceAccountToken: false
+      initContainers:
+        {{- include "bench.migration" $ | nindent 8 }}
+        - name: private-dns
+          image: {{ $.Values.images.nginx }}
+          command: [sh, -ec]
+          args:
+            - 'cat /etc/hosts > /names/hosts; echo "${INGRESS_SERVICE_HOST:?} api.bench.test auth.bench.test objects.bench.test photos.objects.bench.test" >> /names/hosts'
+          volumeMounts: [{name: names, mountPath: /names}]
+      containers:
+        - name: api
+          image: {{ $.Values.images.api }}
+          imagePullPolicy: IfNotPresent
+          resources: {{- toYaml $.Values.api.resources | nindent 12 }}
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: 8080}, periodSeconds: 5, failureThreshold: 36}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: 8080}, periodSeconds: 10, timeoutSeconds: 4}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: 8080}, periodSeconds: 3, timeoutSeconds: 4}
+          env:
+            {{- if $.Values.monitoring.enabled }}
+            - {name: RATING_LOG_FILE_FORMAT, value: logstash}
+            - {name: RATING_LOG_FILE, value: "/app-logs/api-${HOSTNAME}.log"}
+            {{- end }}
+            - {name: SPRING_PROFILES_ACTIVE, value: "dev,workstation-synthetic"}
+            - {name: RATING_PRODUCT_ANALYTICS_ENABLED, value: {{ $.Values.analytics.enabled | quote }}}
+            - {name: RATING_PRODUCT_EXPORT_ENABLED, value: {{ $.Values.analytics.export | quote }}}
+            {{- if $.Values.analytics.export }}
+            - {name: RATING_PRODUCT_EXPORT_USER, value: product_exporter}
+            {{- range $key := list "RATING_PRODUCT_EXPORT_JDBC_URL" "RATING_PRODUCT_EXPORT_WEBSITE" "RATING_PRODUCT_EXPORT_PASSWORD" }}
+            - name: {{ $key }}
+              valueFrom: {secretKeyRef: {name: {{ $.Values.analytics.secret }}, key: {{ $key }}}}
+            {{- end }}
+            {{- end }}
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2 -Djavax.net.ssl.trustStore=/bench/trust.p12 -Djavax.net.ssl.trustStorePassword=changeit"}
+            - {name: RATING_JDBC_URL, value: "jdbc:postgresql://pgdog:6432/howuliking?options=-c%20pgdog.role%3Dprimary"}
+            - {name: RATING_DB_USER, value: bench}
+            - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
+            - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}
+            - {name: RATING_PUBLIC_URL, value: "https://api.bench.test:18443"}
+            - {name: RATING_JWT_ISSUER, value: "https://auth.bench.test:18443/"}
+            - {name: RATING_JWT_JWKS, value: "https://auth.bench.test:18443/.well-known/jwks.json"}
+            - {name: RATING_AUTH_ADMIN_URL, value: "https://auth.bench.test:8444"}
+            - {name: RATING_SUPPORT_EMAIL, value: operator@bench.test}
+            - {name: RATING_STORAGE_ENDPOINT, value: "https://objects.bench.test:18443"}
+            - {name: RATING_STORAGE_REGION, value: us-east-1}
+            - {name: RATING_STORAGE_BUCKET, value: photos}
+            - {name: RATING_STORAGE_ACCESS_KEY, value: bench}
+            - {name: RATING_MODERATION_URL, value: "http://{{ ternary "openmoderate" "moderation-fixture" (eq $.Values.moderation "model") }}:8000"}
+            - {name: RATING_PUSH_ENABLED, value: {{ $.Values.sender.enqueue | quote }}}
+            - {name: RATING_REDIS_URL, value: "redis://redis:6379"}
+            - {name: RATING_TRACING_EXPORT, value: {{ $.Values.tracing.enabled | quote }}}
+            - {name: RATING_OTLP_TRACES_URL, value: {{ $.Values.tracing.endpoint | quote }}}
+            {{- range $key,$secret := dict "RATING_DB_PASSWORD" "DB_PASSWORD" "RATING_AUTH_ADMIN_TOKEN" "ADMIN_TOKEN" "RATING_STORAGE_SECRET_KEY" "S3_PASSWORD" "RATING_MODERATION_API_KEY" "MODEL_KEY" "RATING_SCRAPE_TOKEN" "SCRAPE_TOKEN" }}
+            {{- include "bench.secret" (list $key (printf "BENCH_%s" $secret)) | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            {{- if $.Values.monitoring.enabled }}
+            - {name: logs, mountPath: /app-logs}
+            {{- end }}
+            - {name: trust, mountPath: /bench, readOnly: true}
+            - {name: names, mountPath: /etc/hosts, subPath: hosts, readOnly: true}
+      volumes:
+        {{- if $.Values.monitoring.enabled }}
+        - {name: logs, persistentVolumeClaim: {claimName: api-logs}}
+        {{- end }}
+        - {name: trust, secret: {secretName: bench-trust}}
+        - {name: names, emptyDir: {}}
+{{- end }}

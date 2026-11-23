@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -81,6 +82,9 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+// Close the scheduled workers and connection pool before the class-scoped database stops.
+@Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
         "rating.android-package-id=com.howuliking.app.dev",
@@ -93,7 +97,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.hikari.maximum-pool-size=8"
 })
 @ActiveProfiles("local")
-@Testcontainers
 class AppFlowTest {
     private static final String PHOTO_BUCKET = "fixture-photos";
 
@@ -134,7 +137,7 @@ class AppFlowTest {
     @BeforeEach
     void mvc() {
         when(moderation.isSafe(any(byte[].class))).thenReturn(true);
-        http = MockMvcBuilders.webAppContextSetup(context).addFilters(diagnostics).apply(springSecurity()).build();
+        http = MockMvcBuilders.webAppContextSetup(context).addFilters(diagnostics, context.getBean(ConditionalResponse.class)).apply(springSecurity()).build();
     }
 
     @Test
@@ -252,9 +255,27 @@ class AppFlowTest {
         UUID account = profile("limiteduploads");
         UUID other = profile("anotherupload");
         byte[] photo = jpeg(96, 96);
-        for (int attempt = 0; attempt < 10; attempt++) {
+        http.perform(reserveUpload(account, UUID.randomUUID(), "ROUND", photo, photo,
+                queuedRound("no-audience", List.of(), List.of())))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("RECIPIENT_REQUIRED"));
+        for (int attempt = 0; attempt < 9; attempt++) {
             http.perform(reserveUpload(account, UUID.randomUUID(), "AVATAR", photo, null))
                     .andExpect(status().isAccepted());
+        }
+        var lastKey = UUID.randomUUID();
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var retries = new java.util.ArrayList<Future<String>>();
+            for (int attempt = 0; attempt < 4; attempt++) {
+                retries.add(executor.submit(() -> {
+                    start.await();
+                    return field(http.perform(reserveUpload(account, lastKey, "AVATAR", photo, null))
+                            .andExpect(status().isAccepted()).andReturn(), "id");
+                }));
+            }
+            start.countDown();
+            String reserved = retries.getFirst().get(10, TimeUnit.SECONDS);
+            for (var retry : retries) assertThat(retry.get(10, TimeUnit.SECONDS)).isEqualTo(reserved);
         }
         http.perform(reserveUpload(account, UUID.randomUUID(), "AVATAR", new byte[]{0}, null))
                 .andExpect(status().isTooManyRequests())
@@ -262,8 +283,24 @@ class AppFlowTest {
                         .isBetween(1L, 60L))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("MEDIA_UPLOAD_RATE_LIMIT"));
-        http.perform(reserveUpload(other, UUID.randomUUID(), "AVATAR", photo, null))
-                .andExpect(status().isAccepted());
+        for (int attempt = 0; attempt < 9; attempt++) {
+            http.perform(reserveUpload(other, UUID.randomUUID(), "AVATAR", photo, null))
+                    .andExpect(status().isAccepted());
+        }
+        var competingStart = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var attempts = new java.util.ArrayList<Future<Integer>>();
+            for (int attempt = 0; attempt < 2; attempt++) {
+                attempts.add(executor.submit(() -> {
+                    competingStart.await();
+                    return http.perform(reserveUpload(other, UUID.randomUUID(), "AVATAR", photo, null))
+                            .andReturn().getResponse().getStatus();
+                }));
+            }
+            competingStart.countDown();
+            assertThat(List.of(attempts.getFirst().get(10, TimeUnit.SECONDS),
+                    attempts.getLast().get(10, TimeUnit.SECONDS))).containsExactlyInAnyOrder(202, 429);
+        }
     }
 
     @Test
@@ -925,6 +962,15 @@ class AppFlowTest {
                 .contentType(MediaType.APPLICATION_JSON).content(selection)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.newCount").value(1)).andExpect(jsonPath("$.remaining").value(1));
         http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key","replacement")
+                .contentType(MediaType.APPLICATION_JSON).content(selection)).andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("ROUND_INVITE_RATE_LIMIT"))
+                .andExpect(header().exists("Retry-After"));
+        // The 100 committed invites exhaust the daily account budget. Replays cost zero.
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key","first")
+                .contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(jsonPath("$.addedCount").value(99));
+        jdbc.sql("update account_action_budgets set window_started_at = now() - interval '2 days' where account_id=:host")
+                .param("host", host).update();
+        http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key","replacement")
                 .contentType(MediaType.APPLICATION_JSON).content(selection)).andExpect(jsonPath("$.addedCount").value(1));
         http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key","first")
                 .contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(jsonPath("$.addedCount").value(99));
@@ -1160,12 +1206,16 @@ class AppFlowTest {
         assertThat(etag).isNotBlank();
         http.perform(get("/v1/rounds/{id}/results", round).with(as(host)).header("If-None-Match", etag))
                 .andExpect(status().isNotModified());
-        http.perform(get("/v1/me/rounds").param("openOnly", "true").with(as(host)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(round));
+        var openRounds = get("/v1/me/rounds").param("openOnly", "true").with(as(host));
+        var feed = http.perform(openRounds)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(round)).andReturn();
+        String feedTag = feed.getResponse().getHeader("ETag");
+        assertThat(feedTag).isNotBlank();
+        http.perform(openRounds.header("If-None-Match", feedTag)).andExpect(status().isNotModified());
         http.perform(get("/v1/me/rounds").param("openOnly", "true").with(as(voter)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(post("/v1/rounds/{id}/close", round).with(as(host))).andExpect(status().isNoContent());
-        http.perform(get("/v1/me/rounds").param("openOnly", "true").with(as(host)))
+        http.perform(openRounds)
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(get("/v1/me/rounds").with(as(host)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].status").value("CLOSED"));
@@ -1343,6 +1393,21 @@ class AppFlowTest {
     }
 
     @Test
+    void templateCreationReplaysTheSameOwnerAndKey() throws Exception {
+        UUID owner = UUID.randomUUID();
+        acceptTerms(owner);
+        String input = "{\"name\":\"My template\",\"questions\":[\"First?\",\"Second?\"]}";
+        String key = UUID.randomUUID().toString();
+        var create = post("/v1/templates").with(as(owner)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(input);
+        String id = field(http.perform(create).andExpect(status().isOk()).andReturn(), "id");
+        http.perform(create).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id));
+        http.perform(post("/v1/templates").with(as(owner)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(input.replace("First?", "Changed?")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
+    }
+
+    @Test
     void publicTemplateKeepsOrderedCopiesAfterUnpublishing() throws Exception {
         UUID author = profile("templateauthor");
         UUID friend = profile("templatecopy");
@@ -1362,10 +1427,25 @@ class AppFlowTest {
                 .andExpect(status().isNoContent());
         assertThat(jdbc.sql("select target_id from reports where reporter_id = :reporter")
                 .param("reporter", friend).query(UUID.class).single()).isEqualTo(UUID.fromString(template));
-        String copy = field(http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend)))
+        String copy = field(http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
+                .header("Idempotency-Key", "copy-link"))
                 .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(put("/v1/templates/{id}", template).with(as(author))
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Updated","questions":["New question"]}
+                        """)).andExpect(status().isOk());
+        http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
+                .header("Idempotency-Key", "copy-link")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(copy))
+                .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
         http.perform(delete("/v1/templates/{id}/publish", template).with(as(author))).andExpect(status().isOk());
         http.perform(get("/v1/public/templates/{shareId}", share)).andExpect(status().isNotFound());
+        http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
+                .header("Idempotency-Key", "copy-link")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(copy))
+                .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
+        http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
+                .header("Idempotency-Key", "fresh-copy")).andExpect(status().isNotFound());
         http.perform(post("/v1/reports").with(as(friend)).contentType(MediaType.APPLICATION_JSON).content(report))
                 .andExpect(status().isNotFound());
 
@@ -1393,6 +1473,8 @@ class AppFlowTest {
             http.perform(post("/v1/friend-links/{token}/accept", token).with(as(friend)))
                     .andExpect(status().isOk());
         }
+        assertThat(jdbc.sql("select collection_enabled from friend_links where accepted_by=:friend")
+                .param("friend", friend).query(Boolean.class).single()).isFalse();
         http.perform(get("/v1/friend-links/{token}", token).with(as(other)))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.instance").value("/v1/friend-links"));
         http.perform(put("/v1/blocks/{id}", friend).with(as(host))).andExpect(status().isNoContent());

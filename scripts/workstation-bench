@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+chart=config/benchmarks/workstation/chart
+state=${BENCH_STATE_DIR:-.data/workstation-bench}
+namespace=howuliking-bench
+action=${1:-help}
+shift || true
+case "$action" in
+  init) exec python3 config/benchmarks/workstation/init.py ;;
+  build)
+    [[ -s $state/settings.env ]] || { echo 'Initialize the benchmark state first.' >&2; exit 1; }
+    engine=${CONTAINER_ENGINE:-podman}
+    for part in migrate api notification-service; do
+      "$engine" build --target "$part" -t "localhost/howuliking-$part:bench" .
+    done
+    for item in postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r2 auth-ingress:1.30.7-r1 benchmark-fixture:1; do
+      "$engine" build -t "localhost/howuliking-$item" "config/images/${item%%:*}"
+    done
+    if [[ ${BENCH_MODEL:-false} == true ]]; then
+      "$engine" build -t localhost/howuliking-openmoderate:1.1.6-r2 config/openmoderate
+    fi
+    # A changed build must change the pod template even when the checkout revision is the same.
+    refs=(api:bench migrate:bench notification-service:bench postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r2 auth-ingress:1.30.7-r1 benchmark-fixture:1)
+    [[ ${BENCH_MODEL:-false} != true ]] || refs+=(openmoderate:1.1.6-r2)
+    tmp=$(mktemp "$state/.images.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    echo 'images:' > "$tmp"
+    for item in "${refs[@]}"; do
+      image="localhost/howuliking-$item"
+      digest=$("$engine" image inspect --format '{{.Id}}' "$image")
+      digest=${digest#sha256:}
+      name=${item%%:*}
+      tag="localhost/howuliking-$name:bench-${digest:0:16}"
+      "$engine" tag "$image" "$tag"
+      case $name in notification-service) name=sender ;; auth-ingress) name=nginx ;; benchmark-fixture) name=fixture ;; openmoderate) name=model ;; esac
+      printf '  %s: %s\n' "$name" "$tag" >> "$tmp"
+    done
+    mv "$tmp" "$state/images.yaml"
+    exit ;;
+  archive)
+    [[ -s $state/images.yaml ]] || { echo 'Build the candidate images first.' >&2; exit 1; }
+    engine=${CONTAINER_ENGINE:-podman}
+    refs=()
+    while read -r ref; do refs+=("$ref"); done < <(awk 'NF == 2 {print $2}' "$state/images.yaml")
+    if [[ ${engine##*/} == podman ]]; then
+      "$engine" save --multi-image-archive --format docker-archive -o "$state/candidate-images.tar" "${refs[@]}"
+    else
+      "$engine" save -o "$state/candidate-images.tar" "${refs[@]}"
+    fi
+    exit ;;
+  lint)
+    helm lint "$chart" -n "$namespace"
+    helm template bench "$chart" -n "$namespace" --set monitoring.enabled=true,tracing.enabled=true,analytics.enabled=true,analytics.export=true >/dev/null
+    for mode in fixture fault model; do
+      helm template bench "$chart" -n "$namespace" --set "moderation=$mode" >/dev/null
+    done
+    exit ;;
+  install|forward|smoke|faults) ;;
+  *) echo "Usage: scripts/workstation-bench init|build|archive|lint|install [helm options]|forward|smoke|faults"; exit 2 ;;
+esac
+: "${BENCH_CONTEXT:?Set BENCH_CONTEXT to the disposable workstation Kubernetes context}"
+k=(kubectl --context "$BENCH_CONTEXT" -n "$namespace")
+if [[ $action == install ]]; then
+  current_namespace=$("${k[@]}" get namespace "$namespace" --ignore-not-found -o name)
+  if [[ -z $current_namespace ]]; then
+    printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n  labels: {purpose: howuliking-synthetic}\n' "$namespace" | "${k[@]}" create -f -
+  fi
+fi
+[[ $("${k[@]}" get namespace "$namespace" -o 'jsonpath={.metadata.labels.purpose}') == howuliking-synthetic ]] || {
+  echo 'The target namespace must be owned by this synthetic rehearsal.' >&2; exit 1;
+}
+case "$action" in
+  forward) exec "${k[@]}" port-forward --address 127.0.0.1 service/ingress 18443:18443 ;;
+  smoke)
+    run="smoke-$(node -p "require('node:crypto').randomUUID()")"
+    export BENCH_API=https://api.bench.test:18443 BENCH_ISSUER=https://auth.bench.test:18443/
+    export NODE_EXTRA_CA_CERTS="$state/ca.crt" BENCH_SIGNING_JWKS="$state/keys/signing.jwks.json"
+    node scripts/beta-capacity.mjs seed "$run" --smoke | "${k[@]}" exec -i statefulset/postgres -- \
+      env PGOPTIONS='-c search_path=howuliking' psql -Xq -v ON_ERROR_STOP=1 -U postgres -d howuliking
+    exec node scripts/beta-capacity.mjs run "$run" --smoke ;;
+  faults) exec node scripts/benchmark-faults.mjs ;;
+esac
+[[ -s $state/settings.env ]] || { echo 'Initialize the benchmark state first.' >&2; exit 1; }
+secret() {
+  "${k[@]}" create secret generic "$@" --dry-run=client -o yaml | "${k[@]}" apply --server-side --field-manager=workstation-bench -f - >/dev/null
+}
+current_ingress=$("${k[@]}" get secret bench-ingress --ignore-not-found -o name)
+if [[ -n $current_ingress ]]; then
+  existing=$("${k[@]}" get secret bench-ingress -o 'jsonpath={.data.public\.json}')
+  expected=$(base64 < "$state/keys/public.jwks.json" | tr -d '\n')
+  [[ $existing == "$expected" ]] || { echo 'This state belongs to a different synthetic installation.' >&2; exit 1; }
+fi
+secret bench-credentials --from-env-file="$state/settings.env"
+secret bench-pgdog --from-file="$state/users.toml"
+secret bench-signer --from-file="$state/keys/signing.jwks.json"
+secret bench-trust --from-file="$state/trust.p12"
+secret bench-scrape --from-file="$state/scrape-token"
+secret bench-ingress --from-file="$state/server.crt" --from-file="$state/server.key" --from-file="$state/admin.conf" --from-file="public.json=$state/keys/public.jwks.json"
+if [[ -s $state/images.yaml ]]; then set -- -f "$state/images.yaml" "$@"; fi
+exec helm upgrade --install bench "$chart" --kube-context "$BENCH_CONTEXT" -n "$namespace" --wait --timeout 8m "$@"

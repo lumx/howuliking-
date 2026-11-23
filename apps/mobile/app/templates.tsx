@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, SectionList, Share, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { PageControls, templateRow as mapTemplate, useDirectory } from '@/use-directory';
@@ -8,6 +8,7 @@ import { describeApiError } from '@/api-errors';
 import { DoneButton } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
 import { QuestionEditor } from '@/components/question-editor';
+import { createOrRetryTemplate, type TemplateAttempt } from '@/save-template';
 import { apiBaseUrl, createApiConfiguration, Question, Template } from '@/api';
 import { useData, useSession } from '@/state';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
@@ -39,6 +40,7 @@ export default function Templates() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const attempt = useRef<TemplateAttempt | null>(null);
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
 
   const [managedId, setManagedId] = useState<string>();
@@ -52,6 +54,7 @@ export default function Templates() {
   function startNew() {
     setNotice(undefined);
     setError(undefined);
+    attempt.current = null;
     setDraft({ title: '', questions: [] });
   }
 
@@ -89,7 +92,7 @@ export default function Templates() {
       const client = templateClient(sessionId);
       const templateInput = { name: title, questions };
       if (draft.id) await client.saveTemplate({ id: draft.id, templateInput });
-      else await client.createTemplate({ templateInput });
+      else await createOrRetryTemplate(client, templateInput, attempt);
       setDraft(null);
       setNotice('Template saved.');
       await page.refresh();
@@ -165,12 +168,12 @@ export default function Templates() {
   if (draft) {
     return (
       <Screen>
-        <QuestionEditor value={draft.questions} contentStyle={styles.content}
+        <QuestionEditor disabled={saving} value={draft.questions} contentStyle={styles.content}
           onChange={(questions) => setDraft((current) => current ? { ...current, questions } : current)}
           header={<>
             <Header title={draft.id ? 'Edit template' : 'New template'}
               right={<Button label="Cancel" variant="ghost" disabled={saving} onPress={() => { setDraft(null); setError(undefined); }} />} />
-            <TextField label="Name" value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
+            <TextField label="Name" editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
               placeholder="A night out" maxLength={80} />
           </>}
           footer={<>

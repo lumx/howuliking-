@@ -88,6 +88,15 @@ export default function Settings() {
     if (next === 'blocked') setSearch('');
   }
 
+  function resendVerification(address: string) {
+    return perform(async () => {
+      await session.resendEmailVerification(address);
+      open('email');
+      setNextEmail(address);
+      setEmailStep('newCode');
+    });
+  }
+
   function changeEmail() {
     return perform(async () => {
       if (emailStep === 'address') {
@@ -167,6 +176,8 @@ export default function Settings() {
           {session.email ? <Text selectable accessibilityLabel={`Signed in as ${session.email}`} style={styles.detail}>{session.email}</Text> : null}
           <Notice message={notice} tone="success" />
           <ActionRow label="Edit profile" onPress={() => router.push('/edit-profile')} />
+          {session.email && session.needsEmailVerification ?
+            <ActionRow label="Verify current email" onPress={() => resendVerification(session.email!)} /> : null}
           {session.email ? <ActionRow label="Change email" onPress={() => open('email')} /> : null}
           <ActionRow label="Notification settings" onPress={() => router.push('/notifications')} />
           <ActionRow label="Blocked accounts" onPress={() => open('blocked')} />
@@ -245,6 +256,8 @@ export default function Settings() {
           <Notice message={error ?? ''} />
           <Button label={busy ? 'Working…' : emailStep === 'address' ? 'Send verification codes' : 'Verify email'}
             onPress={changeEmail} disabled={busy || (emailStep !== 'address' && code.length !== 6)} />
+          {emailStep === 'newCode' ? <Button label="Send another code" variant="secondary"
+            disabled={busy} onPress={() => resendVerification(nextEmail)} /> : null}
         </>
       ) : null}
       {page === 'delete' ? (

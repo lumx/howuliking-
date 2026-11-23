@@ -6,7 +6,8 @@ default_pool_size = 8
 min_pool_size = 0
 checkout_timeout = 3000
 read_write_strategy = "conservative"
-read_write_split = "prefer_primary"
+# Application connections explicitly request primary. Replica probes must reach the standby.
+read_write_split = "exclude_primary"
 log_connections = false
 log_disconnections = false
 

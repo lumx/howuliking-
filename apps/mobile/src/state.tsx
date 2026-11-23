@@ -147,6 +147,7 @@ type KratosSession = {
   accessToken: string;
   accountId: string;
   email: string;
+  needsEmailVerification: boolean;
   providerId: string;
   expiresAt: number;
 };
@@ -175,11 +176,15 @@ async function exchangeSessionToken(opaqueToken: string): Promise<KratosSession>
       || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= Date.now() / 1000) {
     throw new AuthError(response.status, 'The sign-in service returned an invalid session.');
   }
+  const email = identityEmail(body, claims).toLowerCase();
+  const addresses = identity?.verifiable_addresses;
   return {
     opaqueToken,
     accessToken,
     accountId,
-    email: identityEmail(body, claims).toLowerCase(),
+    email,
+    needsEmailVerification: Array.isArray(addresses) && addresses.some((a: AuthJson) =>
+      typeof a.value === 'string' && a.value.toLowerCase() === email && a.verified === false),
     providerId,
     expiresAt,
   };
@@ -255,6 +260,8 @@ type SessionContextValue = {
   verifyCode: (email: string, code: string, mode?: AuthMode) => Promise<void>;
   completeProfile: (displayName: string, username: string, avatarId?: string | null) => Promise<void>;
   acceptTerms: () => Promise<void>;
+  needsEmailVerification: boolean;
+  resendEmailVerification: (address: string) => Promise<void>;
   requestEmailChange: (email: string) => Promise<void>;
   verifyEmailChange: (email: string, code: string) => Promise<boolean>;
   requestDeletionCode: () => Promise<void>;
@@ -291,6 +298,7 @@ async function submitCodeChallenge(path: string, payload: AuthJson, sessionToken
 
 export function SessionProvider({ children }: PropsWithChildren) {
   const [user, setUser] = useState<Person | null>(null);
+  const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
   const [email, setEmail] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string>();
@@ -367,6 +375,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           if (latestSession.current !== current) return latestSession.current?.accessToken;
           latestSession.current = updated;
           setEmail(updated.email);
+          setNeedsEmailVerification(updated.needsEmailVerification);
           return updated.accessToken;
         } catch (cause) {
           if (cause instanceof AuthError && cause.status === 401) {
@@ -431,7 +440,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setSessionId(scope.current.id);
       }
       setEmail(next.email);
+      setNeedsEmailVerification(next.needsEmailVerification);
       if (previous && previous.accountId !== next.accountId) {
+        emailCurrentFlow.current = undefined;
+        emailVerificationFlow.current = undefined;
+        pendingEmail.current = undefined;
         setUser(null);
         setAccountBoundary((value) => value + 1);
       }
@@ -469,6 +482,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       latestSession.current = undefined;
       setSessionId(undefined);
       setEmail(undefined);
+      setNeedsEmailVerification(false);
       setUser(null);
       setSessionError(undefined);
       setLoading(false);
@@ -589,6 +603,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       providerSessionId: scope.current?.providerId,
       sessionAccountId: scope.current?.accountId,
       email,
+      needsEmailVerification,
       loading,
       sessionError,
       demoMode,
@@ -706,6 +721,20 @@ export function SessionProvider({ children }: PropsWithChildren) {
         emailCurrentFlow.current = { id: flow.id, email: email.toLowerCase() };
         pendingEmail.current = address;
       },
+      async resendEmailVerification(address) {
+        const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
+        const current = latestSession.current;
+        const normalized = address.trim().toLowerCase();
+        if (!current || (emailVerificationFlow.current?.email !== normalized &&
+            !(current.needsEmailVerification && current.email === normalized))) {
+          throw new Error('Reopen Settings to check your current email address.');
+        }
+        const flow = await getFlow('/self-service/verification/api', current.opaqueToken);
+        await submitCodeChallenge(`/self-service/verification?flow=${encodeURIComponent(flow.id)}`,
+          { method: 'code', email: normalized }, current.opaqueToken);
+        requireCurrent(expected);
+        emailVerificationFlow.current = { id: flow.id, email: normalized };
+      },
       async verifyEmailChange(address, code) {
         if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
         const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
@@ -733,13 +762,13 @@ export function SessionProvider({ children }: PropsWithChildren) {
             method: 'profile', traits: { email: nextEmail },
           }, refreshed.opaqueToken);
           if (!settingsResult.response.ok) throw providerError(settingsResult.response, settingsResult.body);
-          const verification = await getFlow('/self-service/verification/api', refreshed.opaqueToken);
           requireCurrent(activeScope);
-          await submitCodeChallenge(`/self-service/verification?flow=${encodeURIComponent(verification.id)}`, {
-            method: 'code', email: nextEmail,
-          }, refreshed.opaqueToken);
-          requireCurrent(activeScope);
+          const verification = settingsResult.body.continue_with?.find((item: AuthJson) =>
+            item.action === 'show_verification_ui' && item.flow?.verifiable_address === nextEmail)?.flow;
+          if (typeof verification?.id !== 'string') throw new Error('Couldn’t continue the email change. Start it again.');
           emailVerificationFlow.current = { id: verification.id, email: nextEmail };
+          setEmail(nextEmail);
+          setNeedsEmailVerification(true);
           emailCurrentFlow.current = undefined;
           return true;
         }
@@ -749,6 +778,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           method: 'code', code,
         }, current.opaqueToken);
         if (!response.ok) throw providerError(response, body);
+        if (body.state !== 'passed_challenge') throw new Error('Check the verification code or request another.');
         const updated = await exchangeSessionToken(current.opaqueToken);
         await changeAuthSession(async () => {
           requireCurrent(expected);
@@ -823,7 +853,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       },
       signOut: () => signOut(scope.current?.id === sessionId ? scope.current : null),
     };
-  }, [accountBoundary, cancelCode, codeRequestRetryAt, email, loading, sessionError, sessionId, user]);
+  }, [accountBoundary, cancelCode, codeRequestRetryAt, email, needsEmailVerification, loading, sessionError, sessionId, user]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

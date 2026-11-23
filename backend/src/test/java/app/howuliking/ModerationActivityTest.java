@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
@@ -39,6 +40,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.MountableFile;
 import tools.jackson.databind.ObjectMapper;
 
+// Close the scheduled workers and connection pool before the class-scoped database stops.
+@Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
@@ -47,7 +51,6 @@ import tools.jackson.databind.ObjectMapper;
         "logging.file.name="
 })
 @ActiveProfiles("local")
-@Testcontainers
 class ModerationActivityTest {
     private static final UUID MODERATOR = UUID.fromString("11111111-1111-1111-1111-111111111111");
 
@@ -362,6 +365,9 @@ class ModerationActivityTest {
                     .andExpect(status().isNoContent());
         }
         assertThat(jdbc.sql("select count(*) from product_export").query(Long.class).single()).isEqualTo(1);
+        UUID audience = UUID.fromString(json.readTree(consent.getResponse().getContentAsString()).get("analyticsId").asString());
+        UUID pendingRevision = jdbc.sql("select revision from product_export_pending where audience_id=:id")
+                .param("id", audience).query(UUID.class).single();
         var secondPhone = jwt().jwt(token -> token.subject(owner.toString()).claim("sid",UUID.randomUUID().toString())
                 .claim("session_end",Instant.now().plusSeconds(3600).toString()));
         http.perform(get(path).with(secondPhone)).andExpect(jsonPath("$.revision").value(revision));
@@ -369,6 +375,10 @@ class ModerationActivityTest {
                 .content(json.writeValueAsString(Map.of("revision",revision,"enabled",false,"noticeVersion",2))))
                 .andExpect(status().isOk()).andReturn();
         assertThat(jdbc.sql("select count(*) from product_events").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("delete from product_export_pending where audience_id=:id and revision=:old")
+                .param("id", audience).param("old", pendingRevision).update()).isZero();
+        assertThat(jdbc.sql("select count(*) from product_export_pending where audience_id=:id")
+                .param("id", audience).query(Long.class).single()).isOne();
         var offRevision = json.readTree(off.getResponse().getContentAsString()).get("revision").asString();
         http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("enabled",true,"revision",revision,"noticeVersion",2))))
@@ -442,6 +452,22 @@ class ModerationActivityTest {
     }
 
     @Test
+    void hostRetainsScoresWhenAVotersProfileNeedsRepair() throws Exception {
+        UUID host = profile(UUID.randomUUID(), "history_host");
+        UUID voter = profile(UUID.randomUUID(), "history_voter");
+        UUID round = round(host, voter);
+        submitVoteFromInvite(voter, round, UUID.randomUUID(), UUID.randomUUID());
+        jdbc.sql("update accounts set username=null where id=:id").param("id", voter).update();
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.votedCount").value(1)).andExpect(jsonPath("$.ballots").isEmpty());
+        jdbc.sql("update accounts set username='history_voter', suspended_at=now() where id=:id")
+                .param("id", voter).update();
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.votedCount").value(1))
+                .andExpect(jsonPath("$.ballots[0].voter.username").value("history_voter"));
+    }
+
+    @Test
     void queuedReadinessCanArriveAfterTheVote() throws Exception {
         var host = profile(UUID.randomUUID(),"readiness_host");
         var voter = profile(UUID.randomUUID(),"readiness_voter");
@@ -450,9 +476,13 @@ class ModerationActivityTest {
                 insert into product_consent(account_id,enabled,notice_version,changed_at)
                 values (:voter,true,2,now()-interval '1 minute') returning revision
                 """).param("voter",voter).query(UUID.class).single();
-        var observed = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         submitVoteFromInvite(voter,round,revision,UUID.randomUUID());
-        for (var time : java.util.List.of(observed, Instant.now().plusSeconds(5))) {
+        var submitted = jdbc.sql("select submitted_at from ballots where round_id=:round and voter_id=:voter")
+                .param("round", round).param("voter", voter).query(OffsetDateTime.class).single()
+                .toInstant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        // The stored submission is the ordering boundary even if the host and database clocks differ.
+        var observed = submitted.minusMillis(1);
+        for (var time : java.util.List.of(observed, submitted.plusMillis(1))) {
             var event = Map.of("id",UUID.randomUUID(),"name","BALLOT_READY_FAST","revision",revision,
                     "platform","IOS","build","1.0.0","occurredAt",time.toString(),"roundId",round,"visitId",UUID.randomUUID());
             http.perform(post("/v1/product-analytics/events").with(as(voter)).contentType(MediaType.APPLICATION_JSON)
@@ -482,7 +512,7 @@ class ModerationActivityTest {
         var firstRetained = day.minusDays(40);
         for (var publication : java.util.List.of(day.minusDays(100),firstRetained,firstRetained.plusDays(7))) {
             var publishedRound = round(host,voter);
-            jdbc.sql("update rounds set created_at=:publication where id=:id")
+            jdbc.sql("update rounds set collection_enabled=true,created_at=:publication where id=:id")
                     .param("publication",publication).param("id",publishedRound).update();
         }
         jdbc.sql("""
@@ -530,8 +560,12 @@ class ModerationActivityTest {
                 .param("round", before).param("voter", voter).update();
         jdbc.sql("insert into product_consent(account_id,enabled,notice_version) values (:host,true,2),(:voter,true,2)")
                 .param("host", host).param("voter", voter).update();
-        UUID after = round(host, voter);
+        UUID paused = round(host, voter);
         jdbc.sql("insert into ballots(round_id,voter_id) values (:round,:voter)")
+                .param("round", paused).param("voter", voter).update();
+        UUID after = round(host, voter);
+        jdbc.sql("update rounds set collection_enabled=true where id=:round").param("round", after).update();
+        jdbc.sql("insert into ballots(round_id,voter_id,collection_enabled) values (:round,:voter,true)")
                 .param("round", after).param("voter", voter).update();
         assertThat(jdbc.sql("select count(*) from product_export").query(Long.class).single()).isEqualTo(2);
         jdbc.sql("""
@@ -544,6 +578,24 @@ class ModerationActivityTest {
         jdbc.sql("delete from product_consent where account_id=:host").param("host", host).update();
         assertThat(jdbc.sql("select name from product_export").query(String.class).list())
                 .containsExactly("VOTE_SUBMITTED");
+    }
+
+    @Test
+    void friendLinkMeasurementRequiresAnEnabledAcceptanceAndCurrentGrant() throws Exception {
+        UUID host = profile(UUID.randomUUID(), "link_host");
+        UUID voter = profile(UUID.randomUUID(), "link_voter");
+        jdbc.sql("insert into product_consent(account_id,enabled,notice_version) values (:voter,true,2)")
+                .param("voter", voter).update();
+        jdbc.sql("""
+                insert into friend_links(token_hash,creator_id,accepted_by,accepted_at,expires_at)
+                values ('paused-link',:host,:voter,now(),now()+interval '1 day')
+                """).param("host",host).param("voter",voter).update();
+        var response = http.perform(post("/v1/friend-links").with(as(host))).andExpect(status().isOk()).andReturn();
+        String link = json.readTree(response.getResponse().getContentAsString()).get("url").asString().split("/f/")[1];
+        http.perform(post("/v1/friend-links/{token}/accept",link).with(as(voter))).andExpect(status().isOk());
+        assertThat(jdbc.sql("select count(*) from measured_friend_links").query(Long.class).single()).isOne();
+        jdbc.sql("update product_consent set enabled=false where account_id=:voter").param("voter",voter).update();
+        assertThat(jdbc.sql("select count(*) from measured_friend_links").query(Long.class).single()).isZero();
     }
 
     private UUID profile(UUID id, String username) throws Exception {

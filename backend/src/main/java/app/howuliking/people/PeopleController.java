@@ -3,6 +3,7 @@ package app.howuliking.people;
 import java.util.List;
 import java.util.UUID;
 
+import app.howuliking.LegacyDirectory;
 import app.howuliking.accounts.AccountService;
 import app.howuliking.accounts.CurrentUser;
 import app.howuliking.generated.api.GroupsApi;
@@ -29,11 +30,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class PeopleController implements PeopleApi, GroupsApi {
     private final PeopleService people;
     private final AccountService accounts;
+    private final LegacyDirectory legacy;
 
     @Value("${rating.public-url}")
     private String publicUrl;
 
-    public PeopleController(PeopleService people, AccountService accounts) {
+    public PeopleController(PeopleService people, AccountService accounts, LegacyDirectory legacy) {
+        this.legacy = legacy;
         this.people = people;
         this.accounts = accounts;
     }
@@ -83,12 +86,12 @@ public class PeopleController implements PeopleApi, GroupsApi {
 
     @Override
     public ResponseEntity<List<Person>> listFriends() {
-        return ResponseEntity.ok(people.friends(user()).stream().map(PeopleController::person).toList());
+        return legacy.response("friends", people.friends(user()), PeopleController::person);
     }
 
     @Override
     public ResponseEntity<List<FriendRequest>> listFriendRequests() {
-        return ResponseEntity.ok(people.requests(user()).stream().map(PeopleController::friendRequest).toList());
+        return legacy.response("requests", people.requests(user()), PeopleController::friendRequest);
     }
 
     @Override
@@ -109,7 +112,7 @@ public class PeopleController implements PeopleApi, GroupsApi {
 
     @Override
     public ResponseEntity<List<Person>> listBlocks() {
-        return ResponseEntity.ok(people.blocked(user()).stream().map(PeopleController::person).toList());
+        return legacy.response("blocked", people.blocked(user()), PeopleController::person);
     }
 
     @Override
@@ -142,7 +145,7 @@ public class PeopleController implements PeopleApi, GroupsApi {
 
     @Override
     public ResponseEntity<List<Group>> listGroups() {
-        return ResponseEntity.ok(people.groups(user()).stream().map(PeopleController::group).toList());
+        return legacy.response("groups", people.groups(user()), PeopleController::group);
     }
 
     @Override
