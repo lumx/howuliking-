@@ -4,7 +4,7 @@ Keep the Spring Boot application and PostgreSQL as the core for beta. The reposi
 
 ## Public beta review, 21 November 2026
 
-The [follow-up code and security review](docs/public-beta-security-review.md) records subsequent fixes and the current status of these findings.
+The table records findings at the November 21 revision. Closed-round revalidation, the audience limit and server-paged directories have since been implemented. Target-host measurements remain open. [ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md) · [Follow-up security review](docs/public-beta-security-review.md)
 
 The review started from `b154b51`. Two defects received fixes during the review. The findings below identify the remaining work in priority order.
 
@@ -27,7 +27,7 @@ The review started from `b154b51`. Two defects received fixes during the review.
 - **Two API instances.** The signed smoke also passed through local Nginx, two independently started Spring instances, PgDog in transaction pooling mode, one disposable PostgreSQL primary and disposable S3Mock. Nginx recorded 25 requests to each instance, including readiness. This exercised shared state across processes. A sustained-load run and a standby with delayed replay remain separate checks. [Pool configuration](config/pgdog/local.toml) · [Signed smoke](scripts/test-local-auth.mjs)
 - **Native UI.** Opening a private-round link while signed out showed the sign-in screen on the installed iPhone simulator build and the local release APK on a fresh Android emulator. Neither screen showed the round's title, photo or scores. The email field and sign-in actions were visible on iPhone in light and dark appearance, and on Android in light appearance. This check covered the entry screen. The signed account flows above ran through the API. [Round route](apps/mobile/app/round/%5Bid%5D.tsx) · [Sign-in screen](apps/mobile/app/%28auth%29/sign-in.tsx)
 
-Keep the current worker leases, short publication transaction and PostgreSQL-backed Activity. The full capacity run still needs sustained mixed traffic, realistic moderation timing, pool and lock measurements, and an explicit service target. The native acceptance checks still include a signed host and voter completing the flows with large text and a screen reader. Hosted signature enforcement, staging expiry and a restore of identities and photos remain release checks. [Workstation benchmark](docs/runbooks/workstation-benchmarks.md) · [Mobile acceptance](TODO.md) · [Storage rollout](docs/adr/0002-private-r2-beta-photo-storage.md)
+Keep the current worker leases, short publication transaction and PostgreSQL-backed Activity. The full capacity run still needs sustained mixed traffic, realistic moderation timing, and pool and lock measurements against the service targets in ADR 0004. The native acceptance checks still include a signed host and voter completing the flows with large text and a screen reader. Hosted signature enforcement, staging expiry and a restore of identities and photos remain release checks. [Workstation benchmark](docs/runbooks/workstation-benchmarks.md) · [Mobile acceptance](TODO.md) · [Storage rollout](docs/adr/0002-private-r2-beta-photo-storage.md)
 
 ## Current architecture
 

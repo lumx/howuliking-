@@ -1,6 +1,6 @@
 # 0001 — Workstation beta hosting and performance testing
 
-**Status** Accepted · **Date** 2026-11-21
+**Status** Accepted · **Date** 2026-11-21 · **Updated** 2026-11-23
 
 ## Context
 
@@ -8,14 +8,31 @@ Earlier local tests showed that stalled photo uploads can affect unrelated API r
 
 ## Decision
 
-- Run the backend and its dependencies in Docker on the Ryzen 9 5950X workstation with 64 GB RAM and an RTX 3090. Run Nginx in front of two Spring Boot instances. Put PgDog between Spring and PostgreSQL, with one primary and one streaming read replica. Run Kratos, S3-compatible storage, and OpenModerate alongside them. Run Flyway against the primary directly. Keep authorization, live results, and read-after-write requests on the primary. Exercise replica routing with reads that can tolerate lag.
-- Use the MacBook for signed smoke tests, load generation over wired LAN, and profile analysis. Record JVM profiles on the workstation. Keep performance tests in a separate Docker project with synthetic accounts and dedicated volumes and credentials. Beta and benchmark activity share the workstation's resources, so schedule heavy runs outside tester sessions.
-- Run the same mixed workload with real CPU OpenModerate and with a fast private moderation fixture that accepts synthetic JPEGs. Both runs exercise signed uploads, storage, the worker queue, and publication. Run a separate API-only control to measure voting and reads without upload work. If CPU inference limits throughput, measure GPU-backed moderation as a separate variant.
-- For the invite-only beta, expose public HTTPS API and Kratos hostnames through a named Cloudflare Tunnel on the Free plan. Keep internal services private and use real moderation for tester uploads. Move to Hetzner before opening the public beta. Keep the API and auth hostnames stable across the move. [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/)
+Run workstation testing in two successive phases on the home Linux workstation (Ryzen 9 5950X, 64 GB RAM, RTX 3090). Both phases run the load generator, fault injection, telemetry and JVM profiling there. Keep the MacBook for short development checks within its existing resource limits. Schedule heavy runs outside beta tester sessions.
+
+### Phase 1 — Docker Compose capacity and transaction testing
+
+Use a dedicated benchmark Compose project with Nginx, two stateless Spring Boot instances, PgDog, a PostgreSQL primary and streaming standby, Kratos, S3-compatible storage, OpenModerate and telemetry. Use the [checked-in workstation topology](../../compose.benchmark.yaml) and [fault procedure](../runbooks/workstation-benchmarks.md#start-the-stack-and-verify-recovery) to rehearse the baseline. Run Flyway against the direct primary. Keep authorization, live results and read-after-write requests on the primary. Exercise replica routing with reads that tolerate lag.
+
+Start each independent run from an equivalent synthetic seed. Keep project-owned data volumes through restarts and fault injection, then export the evidence before discarding the volumes. Compare API-only traffic with mixed voting, Activity, result reads and signed photo uploads. Compare CPU moderation with a fast private fixture. Trial the RTX 3090 separately if CPU inference limits publication.
+
+**Completion evidence.** Reproduce the two-instance baseline and record sustained throughput, p95 latency, errors, runner drops and the first observed bottleneck, or the highest tested rate if no limit was reached. Stall uploads, pause replica replay and interrupt the primary. Reconcile ballots and publications after retries, verify current authorization and measure recovery against ADR 0004. Carry the workload, resource budgets and results into Phase 2. [Workloads and fault tests](../runbooks/workstation-benchmarks.md#run-the-workloads) · [Public beta release gate](0004-closed-round-privacy-and-beta-capacity.md#public-beta-release-gate)
+
+### Phase 2 — Kubernetes scaling and recovery under load
+
+Start with two API pods in a disposable single-node K3s cluster behind a private Service and ingress. Reuse the Phase 1 database, identity, storage, moderation and telemetry services over private endpoints. Match the API image, per-instance limits, seed and offered load for the initial comparison. Run Flyway once against the direct primary before rollout. Use primary-backed readiness for routing and process liveness for restarts. [K3s architecture](https://docs.k3s.io/architecture) · [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+
+Compare one, two and four ready pods as workstation capacity permits. Count Hikari connections and photo workers across all pods, including temporary pods during a rollout. Under traffic, roll forward and back, remove a pod holding a photo lease and interrupt the primary. Trial autoscaling only if fixed replicas demonstrate a gain and an observed metric reliably signals demand. [Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/)
+
+**Completion evidence.** Compare each replica count with the Compose baseline. Record the highest tested count that meets the latency and error targets within the database and worker budgets. Verify ballot retries return the original receipt, each accepted upload publishes once, and ready pods resume serving within the recovery target. Record any failed gate and the limiting resource. Use the results in the later Hetzner rehearsal and production orchestration decision. [Kubernetes experiments](../runbooks/workstation-benchmarks.md#kubernetes-rollout-and-scaling-experiments)
+
+## Invite-only beta hosting
+
+Expose public HTTPS API and Kratos hostnames through a named Cloudflare Tunnel on the Free plan. Keep internal services private and use real moderation for tester uploads. Move to Hetzner before opening the public beta. Keep the API and auth hostnames stable across the move. [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/)
 
 ## Consequences
 
-Running the client on a separate machine keeps load generation out of the server's CPU and memory budget. The workstation can validate multi-instance behavior and replica routing, and both PostgreSQL nodes still share a failure domain. Repeat a representative run with the intended Hetzner resource limits and verify its network, storage, and recovery behavior before public rollout.
+The load generator shares CPU, memory and disk with the services. A saturated runner makes the measured rate a lower bound. Record per-process or cgroup usage and repeat with reserved runner CPU if contention obscures the server limit. The workstation can validate multi-instance behavior and replica routing, and exercise pod replacement. Host loss, cross-host storage recovery and network failover require independent failure domains. Repeat a representative run with the intended Hetzner resource limits and verify its network, storage, and recovery behavior before public rollout.
 
 The [workstation benchmark runbook](../runbooks/workstation-benchmarks.md) covers setup, workloads, diagnostics, and the evidence to keep.
 
@@ -23,7 +40,7 @@ The [workstation benchmark runbook](../runbooks/workstation-benchmarks.md) cover
 
 ## Push sender qualification
 
-Run this on the Linux workstation with the fixture provider, an isolated database and the existing mixed vote, Activity and photo workloads. Configure both benchmark APIs with `RATING_PUSH_ENABLED=true`. Add the Redis and local notification-service definitions from the repository Compose file to the isolated benchmark project and build the sender JAR before starting it. The two APIs publish to the benchmark Redis. The worker uses the local sender profile. Register synthetic tokens beginning with `local-fixture-` through the normal device API. Capture the build SHA, limits, pool sizes and offered load. [Architecture and graph](0005-push-notification-service.md) · [Benchmark runbook](../runbooks/workstation-benchmarks.md)
+Run this on the Linux workstation with the fixture provider, an isolated database and the existing mixed vote, Activity and photo workloads. Follow the benchmark setup and build first. Use `BENCH_PUSH_ENABLED=true ./scripts/workstation-bench up-fixture`, then `./scripts/workstation-bench compose --profile notifications up -d redis notification-service`. The two APIs publish to the benchmark Redis. The worker uses the local sender profile. Register synthetic tokens beginning with `local-fixture-` through the normal device API. Capture the build SHA, limits, pool sizes and offered load. [Architecture and graph](0005-push-notification-service.md) · [Benchmark runbook](../runbooks/workstation-benchmarks.md)
 
 | Experiment | Procedure and evidence |
 | --- | --- |
@@ -31,7 +48,7 @@ Run this on the Linux workstation with the fixture provider, an isolated databas
 | Sender budget | Collect worker debug batch records from Compose. Compare exact ranks with the **Push notification delivery** dashboard’s 500 ms bucket and show the full-batch sample count on the same interval. Sort full-batch `local_us` samples and select nearest rank `ceil(0.96 × n)`. Pass at ≤ 500,000 µs for batches of 25. Also report sample size, p50/p95/p99, provider wait, API enqueue time and queue age separately. Compare equivalent successful, skipped and retried counts. |
 | Resource cost | Repeat with warm keys, evicted keys and Redis unavailable. Compare cache read/fill P96, call counts, primary fallbacks, poll claims and server evictions on the two linked dashboards. Record throughput, worker and Redis peak RSS, CPU seconds per 1,000 dispatches, database calls and time from pg_stat_statements, Hikari/PgDog waits and age of oldest due work. Confirm API latency still meets its existing gate during sender backlog. |
 | Consistency and recovery | Disconnect Pub/Sub during a committed event, pause a worker through lease expiry and restart Redis with an empty cache. Change category preferences, rotate tokens, revoke a session, transfer an installation, block a sender and add a device after event creation. Verify the exact expected device set, that durable work drains and that changed access takes effect. Seed expired invites and votes and expect zero sends. |
-| Slow provider and scaling | Start the benchmark sender with `NOTIFICATION_FIXTURE_DELAY_MS=750` and use the local fixture token prefixes in the runbook. Include accepted, unregistered, rejected and retry-once devices in the same batch. Kill a sender immediately after simulated acceptance in a separate run. Compare one and two worker processes with the same traffic using Compose `--scale notification-service=2`. Record duplicate attempts by logical dispatch ID and verify partial successes stay acknowledged. Inspect primary transaction state during the delay and confirm provider time only moves the provider clock. |
+| Slow provider and scaling | Start the benchmark sender with `BENCH_PUSH_PROVIDER_DELAY_MS=750` and use the local fixture token prefixes in the runbook. Include accepted, unregistered, rejected and retry-once devices in the same batch. Kill a sender immediately after simulated acceptance in a separate run. Compare one and two worker processes with the same traffic using Compose `--scale notification-service=2`. Record duplicate attempts by logical dispatch ID and verify partial successes stay acknowledged. Inspect primary transaction state during the delay and confirm provider time only moves the provider clock. |
 | Decision | Repeat each condition at least three times, retain sample counts and raw redacted timings, and report the first saturated resource. Increase concurrency only when it improves sustained throughput and preserves primary and API budgets. Repeat representative tests after changing the queue, pool or batch size. |
 
 During the two-replica run, point Prometheus at both individual sender addresses. Stop one replica and confirm its scrape alert fires while the other continues delivery. Stop all senders with pending work and verify the API reports increasing queue age. During a delayed send, correlate a signed API response’s trace ID through Loki to the worker trace and provider child. Repeat with telemetry enabled during resource measurements. [Dashboard and incident guide](0005-push-notification-service.md#operating-the-sender)

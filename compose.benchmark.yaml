@@ -1,0 +1,210 @@
+name: howuliking-bench
+x-api: &api
+  image: localhost/howuliking-bench-api:current
+  pull_policy: never
+  mem_limit: 768m
+  environment: &api-env
+    SPRING_PROFILES_ACTIVE: dev
+    SPRING_PROFILES_INCLUDE: container
+    JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore=/bench/trust.p12 -Djavax.net.ssl.trustStorePassword=changeit ${BENCH_JVM_OPTIONS:--XX:MaxRAMPercentage=60}"
+    RATING_JDBC_URL: jdbc:postgresql://pgdog:6432/howuliking
+    RATING_MIGRATION_JDBC_URL: jdbc:postgresql://postgres:5432/howuliking
+    RATING_DB_USER: bench
+    RATING_DB_PASSWORD: ${BENCH_DB_PASSWORD:?initialize the benchmark}
+    RATING_DB_POOL_SIZE: ${BENCH_POOL_SIZE:-8}
+    RATING_PHOTO_WORKERS: ${BENCH_PHOTO_WORKERS:-4}
+    RATING_PUBLIC_URL: https://api.bench.test:18443
+    RATING_JWT_ISSUER: https://auth.bench.test:18443/
+    RATING_JWT_JWKS: https://auth.bench.test:18443/.well-known/jwks.json
+    RATING_AUTH_ADMIN_URL: https://auth.bench.test:8444
+    RATING_AUTH_ADMIN_TOKEN: ${BENCH_ADMIN_TOKEN}
+    RATING_SUPPORT_EMAIL: operator@bench.test
+    RATING_STORAGE_ENDPOINT: https://objects.bench.test:18443
+    RATING_STORAGE_REGION: us-east-1
+    RATING_STORAGE_BUCKET: photos
+    RATING_STORAGE_ACCESS_KEY: bench
+    RATING_STORAGE_SECRET_KEY: ${BENCH_S3_PASSWORD}
+    RATING_MODERATION_URL: ${BENCH_MODERATION_URL:-http://openmoderate:8000}
+    RATING_MODERATION_API_KEY: ${BENCH_MODEL_KEY}
+    RATING_PUSH_ENABLED: ${BENCH_PUSH_ENABLED:-false}
+    RATING_REDIS_URL: redis://redis:6379
+    RATING_SCRAPE_TOKEN: ${BENCH_SCRAPE_TOKEN}
+    RATING_TRACING_EXPORT: ${BENCH_TRACING:-true}
+    RATING_OTLP_TRACES_URL: http://alloy:4318/v1/traces
+    RATING_LOG_FILE_FORMAT: logstash
+  volumes:
+    - ./.data/workstation-bench/trust.p12:/bench/trust.p12:ro
+    - ./.data/workstation-bench/logs:/logs
+  depends_on:
+    postgres: {condition: service_healthy}
+    pgdog: {condition: service_started}
+
+services:
+  redis:
+    profiles: [notifications]
+    image: docker.io/library/redis:8.10.1-alpine
+    mem_limit: 96m
+    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
+  notification-service:
+    stop_grace_period: 60s
+    profiles: [notifications]
+    mem_limit: 384m
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      LOGGING_LEVEL_APP_HOWULIKING_NOTIFICATIONS: DEBUG
+      LOGGING_LEVEL_APP_HOWULIKING_NOTIFICATIONS_FIXTURE: ${BENCH_PUSH_FIXTURE_LOG_LEVEL:-OFF}
+      NOTIFICATION_FIXTURE_DELAY_MS: ${BENCH_PUSH_PROVIDER_DELAY_MS:-0}
+      RATING_JDBC_URL: jdbc:postgresql://pgdog:6432/howuliking
+      RATING_DB_USER: bench
+      RATING_DB_PASSWORD: ${BENCH_DB_PASSWORD:?initialize the benchmark}
+      RATING_REDIS_URL: redis://redis:6379
+      RATING_SCRAPE_TOKEN: ${BENCH_SCRAPE_TOKEN}
+      RATING_TRACING_EXPORT: ${BENCH_TRACING:-true}
+      RATING_OTLP_TRACES_URL: http://alloy:4318/v1/traces
+      RATING_LOG_FILE: /notification-logs/worker-$${HOSTNAME}.log
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"
+    volumes:
+      - notification-logs:/notification-logs
+    depends_on:
+      pgdog: {condition: service_started}
+    image: localhost/howuliking-bench-notifications:current
+    pull_policy: never
+  postgres:
+    image: localhost/howuliking-postgres:17-r1
+    pull_policy: never
+    command: [postgres, -c, wal_level=replica, -c, max_locks_per_transaction=512, -c, shared_preload_libraries=pg_stat_statements, -c, track_io_timing=on]
+    environment:
+      POSTGRES_DB: howuliking
+      POSTGRES_PASSWORD: ${BENCH_POSTGRES_PASSWORD}
+      BENCH_DB_PASSWORD: ${BENCH_DB_PASSWORD}
+      BENCH_REPLICATION_PASSWORD: ${BENCH_REPLICATION_PASSWORD}
+    volumes:
+      - primary:/var/lib/postgresql/data
+      - ./config/benchmarks/workstation/primary.sh:/docker-entrypoint-initdb.d/10-benchmark.sh:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, howuliking]
+      interval: 2s
+      timeout: 2s
+      retries: 45
+  standby:
+    image: localhost/howuliking-postgres:17-r1
+    pull_policy: never
+    entrypoint: [sh, /bench/standby.sh]
+    healthcheck:
+      test: [CMD-SHELL, "psql -XAt -U postgres -d howuliking -c 'select pg_is_in_recovery()' | grep -qx t"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+    environment:
+      BENCH_REPLICATION_PASSWORD: ${BENCH_REPLICATION_PASSWORD}
+    volumes:
+      - standby:/var/lib/postgresql/data
+      - ./config/benchmarks/workstation/standby.sh:/bench/standby.sh:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+  pgdog:
+    image: ghcr.io/pgdogdev/pgdog:v0.1.65
+    command: [/usr/local/bin/pgdog, -c, /bench/pgdog.toml, -u, /bench/users.toml]
+    volumes:
+      - ./config/benchmarks/workstation/pgdog.toml:/bench/pgdog.toml:ro
+      - ./.data/workstation-bench/users.toml:/bench/users.toml:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      standby: {condition: service_healthy}
+  api-a:
+    <<: *api
+    environment:
+      <<: *api-env
+      RATING_LOG_FILE: /logs/api-a.log
+  api-b:
+    <<: *api
+    environment:
+      <<: *api-env
+      RATING_LOG_FILE: /logs/api-b.log
+  ingress:
+    image: docker.io/library/nginx:stable-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
+    entrypoint: [sh, /bench/ingress.sh]
+    environment:
+      BENCH_STORAGE_UPSTREAM: ${BENCH_STORAGE_UPSTREAM:-storage:8333}
+    ports: ["127.0.0.1:18443:18443"]
+    networks:
+      default:
+        aliases: [api.bench.test, a.bench.test, b.bench.test, auth.bench.test, objects.bench.test, photos.objects.bench.test]
+    volumes:
+      - ./config/benchmarks/workstation/ingress.sh:/bench/ingress.sh:ro
+      - ./config/benchmarks/workstation/nginx.conf:/bench/nginx.conf:ro
+      - ./.data/workstation-bench/server.crt:/bench/server.crt:ro
+      - ./.data/workstation-bench/server.key:/bench/server.key:ro
+      - ./.data/workstation-bench/admin.conf:/bench/admin.conf:ro
+      - ./.data/workstation-bench/keys/public.jwks.json:/bench/public.json:ro
+  storage:
+    image: docker.io/chrislusf/seaweedfs:4.29@sha256:d47c7ee99fcb951351d7194915f4e3a5ea604a8e8871183d713907dec4fb9bf5
+    command: [mini, -ip=storage, -dir=/data, -bucket=photos, -s3.domainName=objects.bench.test, -admin.ui=false, -master.telemetry=false]
+    environment:
+      AWS_ACCESS_KEY_ID: bench
+      AWS_SECRET_ACCESS_KEY: ${BENCH_S3_PASSWORD}
+    volumes: [objects:/data]
+  mailpit:
+    image: docker.io/axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+  kratos-migrate:
+    image: localhost/howuliking-kratos:v26.2.0-r1
+    pull_policy: never
+    command: migrate sql -e --yes --config /etc/kratos/kratos.yaml
+    volumes:
+      - ./config/auth:/etc/kratos:ro
+      - identities:/var/lib/kratos
+  kratos:
+    image: localhost/howuliking-kratos:v26.2.0-r1
+    pull_policy: never
+    command: serve --watch-courier --sqa-opt-out --config /etc/kratos/kratos.yaml
+    environment:
+      SERVE_PUBLIC_BASE_URL: https://auth.bench.test:18443/
+      SELFSERVICE_DEFAULT_BROWSER_RETURN_URL: https://api.bench.test:18443/
+      SECRETS_COOKIE: ${BENCH_COOKIE_SECRET}
+      SECRETS_CIPHER: ${BENCH_CIPHER_SECRET}
+    volumes:
+      - ./config/auth:/etc/kratos:ro
+      - ./.data/workstation-bench/keys/signing.jwks.json:/run/kratos/signing.jwks.json:ro
+      - identities:/var/lib/kratos
+    depends_on:
+      kratos-migrate: {condition: service_completed_successfully}
+      mailpit: {condition: service_started}
+  openmoderate:
+    profiles: [model]
+    image: localhost/howuliking-openmoderate:1.1.6-r1
+    pull_policy: never
+    environment:
+      OPENMODERATE_API_KEY: ${BENCH_MODEL_KEY}
+      OPENMODERATE_ALLOW_URLS: "false"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+  moderation-fixture:
+    profiles: [fixture]
+    image: docker.io/library/node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
+    command: [node, /bench/moderation.mjs]
+    environment:
+      BENCH_MODEL_KEY: ${BENCH_MODEL_KEY}
+    volumes:
+      - ./config/benchmarks/workstation/moderation.mjs:/bench/moderation.mjs:ro
+  runner:
+    profiles: [runner]
+    image: docker.io/library/node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
+    working_dir: /repo
+    entrypoint: [node, scripts/beta-capacity.mjs]
+    environment:
+      BENCH_API: https://api.bench.test:18443
+      BENCH_ISSUER: https://auth.bench.test:18443/
+      BENCH_SIGNING_JWKS: /bench/signing.json
+      NODE_EXTRA_CA_CERTS: /bench/ca.crt
+    volumes:
+      - ./scripts:/repo/scripts:ro
+      - ./config/benchmarks:/repo/config/benchmarks:ro
+      - ./.data/workstation-bench/keys/signing.jwks.json:/bench/signing.json:ro
+      - ./.data/workstation-bench/ca.crt:/bench/ca.crt:ro
+
+volumes:
+  notification-logs:
+  primary:
+  standby:
+  objects:
+  identities:

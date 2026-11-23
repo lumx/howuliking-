@@ -1,0 +1,9 @@
+{
+  "full": { "seconds": 1800, "viewers": 2000, "votesPerSecond": 80, "activityReadsPerSecond": 160 },
+  "smoke": { "seconds": 30, "viewers": 100, "votesPerSecond": 2, "activityReadsPerSecond": 4 },
+  "recipientsPerRound": 100,
+  "viewerPollSeconds": 15,
+  "voteP95Ms": 500,
+  "activityP95Ms": 300,
+  "maxFailureFractionExclusive": 0.001
+}

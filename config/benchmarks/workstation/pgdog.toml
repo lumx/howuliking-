@@ -1,0 +1,21 @@
+[general]
+workers = 1
+openmetrics_port = 9090
+pooler_mode = "transaction"
+default_pool_size = 8
+min_pool_size = 0
+checkout_timeout = 3000
+read_write_strategy = "conservative"
+read_write_split = "prefer_primary"
+log_connections = false
+log_disconnections = false
+
+[[databases]]
+name = "howuliking"
+host = "postgres"
+role = "primary"
+
+[[databases]]
+name = "howuliking"
+host = "standby"
+role = "replica"

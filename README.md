@@ -118,6 +118,8 @@ Staging cleanup runs after the signed URLs expire. Failed publication attempts k
 
 ## Environment profiles
 
+The [configuration and decision reference](docs/configuration.md) maps each profile to its inputs and defaults. It also covers client timing, API limits, worker leases, retention and beta acceptance criteria.
+
 | Profile | Backend | Expo |
 | --- | --- | --- |
 | `local` | Default. Podman PostgreSQL, Kratos, Mailpit, and S3Mock. | Local development client with app ID `com.howuliking.app.local`. Uses `apps/mobile/.env` and defaults to `http://localhost:8080`. |
@@ -192,7 +194,7 @@ The November 20, 2026 local media check passed with 31 backend tests, 18 mobile 
 
 ## Architecture decisions and performance testing
 
-See the [architecture decision records](docs/adr/README.md) and the [workstation benchmark runbook](docs/runbooks/workstation-benchmarks.md) for the Docker beta topology, Mac-side load tests, and capacity comparisons with and without model inference.
+The [workstation benchmark runbook](docs/runbooks/workstation-benchmarks.md#start-the-stack-and-verify-recovery) covers the dedicated Compose topology, the repeatable fault check and Linux load tests with real or fixture moderation. The [architecture decisions](docs/adr/README.md) record the release criteria.
 
 ## Configure store builds
 
@@ -211,7 +213,7 @@ Monitor the configured inbox and the in-app report queue. Investigate reports ab
 
 For an emailed deletion request, confirm control of the address on the account. When the user can access the app, guide them to the fresh-code deletion flow. Otherwise, locate the verified identity's UUID in the private identity console. An allowlisted moderator with MFA can call `DELETE /v1/moderation/accounts/{id}` for that UUID. The backend records the operator, revokes access and queues the same photo and identity cleanup used by in-app deletion. Confirm completion once the job has a `completed_at` timestamp in `account_deletions`. Keep encrypted backups for 30 days and moderation reports for 90 days after submission.
 
-Foreground polling refreshes scores using conditional HTTP requests. Firebase delivers event notifications, such as an invitation or the first ballot. PostgreSQL stores the round summary and notification queue.
+The mobile app revalidates a focused closed round every 15 seconds and hides private content when its 30-second authorization window expires. A send supports up to 100 active recipients per round. Friends, requests, groups, blocks, templates, notifications and round history support server-side search and cursor paging. PostgreSQL stores round summaries and Activity. Firebase can deliver event notifications when enabled. [Privacy, list sizes and beta capacity gates](docs/adr/0004-closed-round-privacy-and-beta-capacity.md)
 
 ## Backup retention
 

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+state="$PWD/.data/workstation-bench"
+case "${1:-}" in
+    init) exec python3 config/benchmarks/workstation/init.py ;;
+    build)
+        backend/mvnw -B -ntp -f pom.xml -DskipTests package
+        docker build -t localhost/howuliking-bench-notifications:current notification-service
+        context=$(mktemp -d)
+        trap 'rm -rf "$context"' EXIT
+        cp backend/target/how-u-liking-*.jar "$context/app.jar"
+        docker build -t localhost/howuliking-bench-api:current -f config/benchmarks/workstation/Dockerfile "$context"
+        for spec in postgres:17-r1 kratos:v26.2.0-r1; do
+            image="localhost/howuliking-$spec"
+            docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" "config/images/${spec%:*}"
+        done
+        exit ;;
+esac
+[[ -f "$state/settings.env" ]] || { echo 'Run scripts/workstation-bench init first.' >&2; exit 2; }
+unset COMPOSE_PROFILES
+set -a
+source "$state/settings.env"
+set +a
+export OBS_SECRETS_DIR="$state" OBS_APP_LOG_DIR="$state/logs" OBS_TEXTFILE_DIR="$state/textfile"
+export OBS_ALERTMANAGER_CONFIG="$state/alertmanager.yaml" OBS_POSTGRES_HOST=postgres OBS_APP_DB_NAME=howuliking OBS_POSTGRES_SSLMODE=disable
+export OBS_GRAFANA_DB_PASSWORD="$BENCH_DIAGNOSTICS_PASSWORD" OBS_POSTGRES_EXPORTER_PASSWORD="$BENCH_METRICS_PASSWORD"
+export OBS_CRASH_DB_PASSWORD="$BENCH_CRASH_PASSWORD" OBS_CRASH_SECRET_KEY="${BENCH_CRASH_KEY:-}"
+export OBS_CRASH_DOMAIN=http://localhost:18010
+export OBS_REDIS_METRICS="${OBS_REDIS_METRICS:-${BENCH_PUSH_ENABLED:-false}}"
+export APP_METRICS_TARGETS="api-a:8080,api-b:8080"
+if [[ ${BENCH_PUSH_ENABLED:-false} == true ]]; then
+    export NOTIFICATION_METRICS_TARGETS="${NOTIFICATION_METRICS_TARGETS:-notification-service:8081}"
+fi
+compose() {
+    docker compose --env-file "$state/settings.env" -p howuliking-bench -f compose.benchmark.yaml \
+        -f compose.observability.yaml -f config/benchmarks/workstation/telemetry.yaml "$@"
+}
+wait_ready() {
+    local host attempt
+    for host in a.bench.test b.bench.test; do
+        for ((attempt=0; attempt<90; attempt++)); do
+            if curl --noproxy '*' --silent --fail --max-time 3 --cacert "$state/ca.crt" \
+                --resolve "$host:18443:127.0.0.1" "https://$host:18443/actuator/health/readiness" >/dev/null; then break; fi
+            sleep 1
+        done
+        (( attempt < 90 )) || { echo "$host failed readiness." >&2; return 1; }
+    done
+}
+case "${1:-}" in
+    compose) shift; compose "$@" ;;
+    up|up-fault|up-fixture)
+        export BENCH_TRACING=true BENCH_STORAGE_UPSTREAM=storage:8333
+        if [[ "$1" == up ]]; then
+            docker image inspect localhost/howuliking-openmoderate:1.1.6-r1 >/dev/null 2>&1 ||
+                docker build -t localhost/howuliking-openmoderate:1.1.6-r1 config/openmoderate
+            profile=model
+            export BENCH_MODERATION_URL=http://openmoderate:8000
+        else
+            profile=fixture
+            export BENCH_MODERATION_URL=http://moderation-fixture:8000
+        fi
+        if [[ "$1" == up-fault ]]; then
+            export BENCH_TRACING=false BENCH_STORAGE_UPSTREAM=moderation-fixture:8334
+        fi
+        compose --profile "$profile" up -d
+        wait_ready
+        if [[ "$1" == up-fault ]]; then exit; fi
+        {
+            printf '\\set view_password %s\n\\set metrics_password %s\n\\set crash_password %s\n' \
+                "$BENCH_DIAGNOSTICS_PASSWORD" "$BENCH_METRICS_PASSWORD" "$BENCH_CRASH_PASSWORD"
+            cat config/observability/bootstrap.sql
+        } | compose exec -T postgres psql -Xq -v ON_ERROR_STOP=1 -v app_db=howuliking -v schema=howuliking -U postgres -d howuliking
+        monitoring=(prometheus grafana alertmanager postgres-exporter node-exporter alloy loki tempo)
+        if [[ "$OBS_REDIS_METRICS" == true ]]; then monitoring+=(redis-exporter); fi
+        compose --profile metrics --profile redis-metrics --profile infra --profile traces up -d --no-deps "${monitoring[@]}"
+        ;;
+    faults) exec node scripts/benchmark-faults.mjs ;;
+    down) compose --profile '*' down --remove-orphans ;;
+    *) echo 'Use init, build, up, up-fixture, up-fault, faults, compose or down.' >&2; exit 2 ;;
+esac

@@ -1,6 +1,6 @@
 # how u liking? MVP checklist
 
-The [public beta security review](docs/public-beta-security-review.md) tracks verified fixes, service image advisories, and release checks. [Proposed ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md) records the open closed-round privacy and capacity decisions.
+The [public beta security review](docs/public-beta-security-review.md) tracks verified fixes, service image advisories, and release checks. The 30-second round visibility deadline and 100-recipient limit are implemented. The workstation and target-host capacity runs remain release gates under [ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md).
 
 Reviewed November 19, 2026 against the [product brief](PRODUCT_BRIEF.md). Check off each item after its acceptance check passes. Use the item IDs and scope below for handoffs.
 
@@ -40,7 +40,7 @@ On November 20, `./scripts/dev check` passed with 26 backend tests, 18 mobile te
 - [x] **Check mobile diagnostics and request correlation.** A stalled successful HTTP response body records a timeout with the response identifiers. The terminal reconciliation event links to the reservation trace when available. A live 401 carried the same request ID in the response header, Problem Details and local log. A bounded sample of 52 request-completion lines contained no fixture email, bearer credential or signed URL. The final repository check passed 59 backend tests, 32 mobile tests and TypeScript.
 - [ ] **Check Android picker interruption before Android distribution.** Exercise Activity destruction while the camera or system picker owns the screen for both a round and an avatar. Verify the result returns to its originating account and editor. Check Expo ImagePicker's pending-result API if the selection is lost.
 
-Signed-device crash symbolication, hosted storage controls, end-to-end trace and alert delivery, and the TestFlight two-account smoke remain tracked in O1–O3 and R4 below. The closed-round privacy and capacity decisions remain open in [ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md).
+Signed-device crash symbolication, hosted storage controls, end-to-end trace and alert delivery, and the TestFlight two-account smoke remain tracked in O1–O3 and R4 below. Ship the updated mobile build to beta testers after the compatible API. Record the mixed-load and failover measurements before signing off on capacity. [ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md)
 
 ### Finish the core flows
 
