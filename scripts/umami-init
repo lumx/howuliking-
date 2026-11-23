@@ -1,0 +1,24 @@
+#!/bin/sh
+# Create fresh instance credentials without overwriting an existing deployment.
+set -eu
+case "${1:-}" in
+  synthetic) port=3300 ;;
+  beta) port=3301 ;;
+  *) echo 'Usage: scripts/umami-init synthetic|beta' >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")/.."
+umask 077
+dir=".data/umami/$1"
+mkdir -p "$dir"
+tmp=$(mktemp "$dir/.env.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+{
+  echo "UMAMI_ENV=$1"
+  echo "UMAMI_PORT=$port"
+  for key in UMAMI_DB_PASSWORD UMAMI_APP_SECRET UMAMI_2FA_KEY; do
+    secret=$(openssl rand -hex 32)
+    echo "$key=$secret"
+  done
+} > "$tmp"
+ln "$tmp" "$dir/instance.env"
+echo "Created $dir/instance.env"
