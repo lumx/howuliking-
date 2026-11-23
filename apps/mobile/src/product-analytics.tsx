@@ -14,9 +14,12 @@ import { themedStyles, typography } from '@/theme';
 
 type RecordStep = (name: ProductEvent['name'], roundId?: string, visitId?: string, notification?: NotificationContext, occurredAt?: Date) => void;
 const idle = () => {};
-type Controls = { choice?: ProductChoice; pending: boolean; busy: boolean; error: string;
+const noGrant = (): string | undefined => undefined;
+// Keep withdrawals across session refreshes even while the device cannot write its retry marker.
+const withdrawals = new Map<string, string>();
+type Controls = { currentGrant: () => string | undefined; choice?: ProductChoice; pending: boolean; busy: boolean; error: string;
   decide: (enabled: boolean) => void; record: RecordStep; begin: () => RecordStep; refresh: () => void };
-const Context = createContext<Controls>({ pending: false, busy: false, error: '', decide: idle, record: idle, begin: () => idle, refresh: idle });
+const Context = createContext<Controls>({ currentGrant: noGrant, pending: false, busy: false, error: '', decide: idle, record: idle, begin: () => idle, refresh: idle });
 export const useProductAnalytics = () => useContext(Context);
 export const productNotice = 'Help improve creating rounds, voting speed and feature choices. We measure selected actions, app version, platform and completed rounds and votes using self-hosted Umami. Across your phones we also measure which notification types the push service accepts and which you open, and whether an invite leads to a usable ballot or vote. Linked events last up to 90 days. Turn this off in Profile to erase linked analytics across your phones. You can use every feature either way.';
 
@@ -26,9 +29,10 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const controls = useRef({ decide: (_enabled: boolean) => {}, record: idle as RecordStep, begin: () => idle as RecordStep, refresh: idle });
+  const controls = useRef({ currentGrant: noGrant, decide: (_enabled: boolean) => {}, record: idle as RecordStep, begin: () => idle as RecordStep, refresh: idle });
   const record = useCallback<RecordStep>((...args) => controls.current.record(...args), []);
   const begin = useCallback(() => controls.current.begin(), []);
+  const currentGrant = useCallback(() => controls.current.currentGrant(), []);
   const ready = !demoMode;
   const styles = useStyles();
   useEffect(() => {
@@ -62,7 +66,7 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
           const event = queue[0];
           try { await client.recordProductEvent({ productEvent: event }, options); }
           catch (failure) {
-            if (!(failure instanceof ResponseError) || failure.response.status >= 500) return;
+            if (!(failure instanceof ResponseError) || [408, 429].includes(failure.response.status) || failure.response.status >= 500) return;
             if (failure.response.status === 403) { queue.length = 0; void refresh(); return; }
           }
           if (queue[0] === event) queue.shift();
@@ -86,9 +90,14 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
       if (!active() || updating || AppState.currentState !== 'active') return;
       const read = ++fetching;
       try {
-        const marker = await AsyncStorage.getItem(key);
+        const marker = withdrawals.get(key) ?? await AsyncStorage.getItem(key);
         if (!active() || read !== fetching) return;
-        if (marker) { stopped = true; setPending(true); }
+        if (marker) {
+          stopped = true; setPending(true);
+          if (withdrawals.has(key)) await AsyncStorage.setItem(key, marker).catch(() => {});
+          if (!active() || read !== fetching) return;
+          withdrawals.set(key, marker);
+        }
         let latest = await client.getProductAnalytics(options);
         if (!active() || read !== fetching) return;
         if (marker) {
@@ -98,22 +107,30 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
           }
           if (!active() || read !== fetching) return;
           await AsyncStorage.removeItem(key);
+          if (!active() || read !== fetching) return;
+          withdrawals.delete(key);
         }
         if (!active() || read !== fetching) return;
         stopped = false; setPending(false); setError(''); apply(latest); activeVisit(); void flush();
       } catch { if (active() && read === fetching) setError('Couldn’t confirm the analytics choice. Retry when connected.'); }
     }
     async function decide(enabled: boolean) {
-      if (!value || !active() || updating) return;
+      if (!value || !active() || updating || (enabled && withdrawals.has(key))) return;
       updating = true; fetching++; setBusy(true); setError('');
       stopped = true; queue.length = 0;
       try {
-        if (!enabled) { setPending(true); await AsyncStorage.setItem(key, value.revision ?? 'first'); }
+        if (!enabled) {
+          const marker = value.revision ?? 'first';
+          withdrawals.set(key, marker);
+          setPending(true);
+          await AsyncStorage.setItem(key, marker).catch(() => {});
+        }
         const next = await client.setProductAnalytics({ productDecision: { enabled, noticeVersion: 2,
           revision: value.revision } }, options);
         if (!active()) return;
         await AsyncStorage.removeItem(key);
         if (!active()) return;
+        withdrawals.delete(key);
         apply(next); stopped = false; setPending(false); activeVisit();
       } catch {
         if (active()) setError('Couldn’t confirm the analytics choice. Retry when connected.');
@@ -122,15 +139,16 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
         if (active()) { setBusy(false); void refresh(); }
       }
     }
+    const grant = () => active() && value?.available && value.enabled && !stopped ? value.revision : undefined;
     const begin = (): RecordStep => {
-      const revision = value?.available && value.enabled && !stopped && value.revision;
+      const revision = grant();
       return revision ? (...args) => { if (value?.revision === revision) capture(...args); } : idle;
     };
-    controls.current = { record: capture, begin, decide, refresh };
+    controls.current = { currentGrant: grant, record: capture, begin, decide, refresh };
     void refresh();
     const foreground = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
     const network = addNetworkStateListener(state => { if (state.isConnected) void refresh(); });
-    return () => { abort.abort(); queue.length = 0; controls.current = { record: idle, begin: () => idle, decide: idle, refresh: idle };
+    return () => { abort.abort(); queue.length = 0; controls.current = { currentGrant: noGrant, record: idle, begin: () => idle, decide: idle, refresh: idle };
       foreground.remove(); network.remove(); };
   }, [sessionAccountId, sessionId, ready]);
   // A native cold-start tap may precede the first authenticated choice read. Routing proceeds immediately.
@@ -142,7 +160,7 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
     }
     consumed(tap);
   }, [tap, choice, pending, demoMode, record, consumed]);
-  return <Context.Provider value={{ choice, pending, busy, error, record, begin, decide: controls.current.decide, refresh: controls.current.refresh }}>
+  return <Context.Provider value={{ choice, pending, busy, error, record, begin, currentGrant, decide: controls.current.decide, refresh: controls.current.refresh }}>
     {children}
     {choice?.available && !choice.decided && !pending && <Dialog title="Share beta product analytics?"
       onClose={() => controls.current.decide(false)} closeLabel="Continue without">

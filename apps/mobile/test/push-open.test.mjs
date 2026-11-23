@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { notificationDestination } from '../src/push-open.ts';
+import { notificationDestination, notificationVisits } from '../src/push-open.ts';
 
-test('native taps retain the same dispatch and destination across cold and background callbacks', () => {
+test('recognized native payloads retain their dispatch and destination', () => {
   const entityId = randomUUID(), dispatchId = randomUUID();
   for (const kind of ['FRIEND_REQUEST', 'FRIEND_ACCEPTED', 'ROUND_INVITE', 'FIRST_BALLOT', 'ROUND_CLOSED']) {
     const payload = { kind, entityId, dispatchId, title: 'ignored' };
     const expected = { friend: kind.startsWith('FRIEND'), destinationId: entityId,
       context: { destinationId: entityId, dispatchId, notificationKind: kind } };
     assert.deepEqual(notificationDestination(payload), expected);
-    assert.deepEqual(notificationDestination({ ...payload }), expected);
   }
 });
 
@@ -19,4 +18,22 @@ test('legacy alerts still navigate and malformed alerts cannot create measuremen
   assert.equal(notificationDestination({ kind: 'ROUND_INVITE', entityId: randomUUID(), dispatchId: 'bad' }).context, undefined);
   assert.equal(notificationDestination({ kind: 'ROUND_INVITE', entityId: 'bad' }), undefined);
   assert.equal(notificationDestination({ kind: 'OTHER' }), undefined);
+});
+
+test('cold and background callbacks route a dispatch once and only its native visit credits the round', () => {
+  const visits = notificationVisits();
+  const entityId = randomUUID();
+  const payload = { kind: 'ROUND_INVITE', entityId, dispatchId: randomUUID() };
+  const first = visits.open(payload, randomUUID, 'cold');
+  assert.equal(visits.open({ ...payload }, randomUUID, 'background'), undefined);
+  assert.equal(visits.invite(first.routeKey, entityId), payload.dispatchId);
+  assert.equal(visits.invite(payload.dispatchId, entityId), undefined);
+  assert.equal(visits.invite(first.routeKey, randomUUID()), undefined);
+  const next = visits.open({ ...payload, dispatchId: randomUUID() }, randomUUID);
+  assert.notEqual(next.routeKey, first.routeKey);
+  visits.clear();
+  assert.equal(visits.invite(first.routeKey, entityId), undefined);
+  const legacy = { kind: 'FRIEND_REQUEST' };
+  assert.ok(visits.open(legacy, randomUUID, 'legacy'));
+  assert.equal(visits.open(legacy, randomUUID, 'legacy'), undefined);
 });

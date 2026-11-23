@@ -19,3 +19,30 @@ export function notificationDestination(data?: Record<string, unknown>) {
     ? { notificationKind: kind, destinationId, dispatchId } : undefined;
   return { friend, destinationId, context };
 }
+
+// Only a native callback can issue the short-lived route key used for invite attribution.
+export function notificationVisits() {
+  const recent = new Map<string, { routeKey?: string; context?: NotificationContext }>();
+  return {
+    open(data: Record<string, unknown> | undefined, newRouteKey: () => string, messageId?: string) {
+      const target = notificationDestination(data);
+      if (!target) return;
+      const id = target.context?.dispatchId ?? messageId;
+      if (id && recent.has(id)) return;
+      const routeKey = target.context?.notificationKind === 'ROUND_INVITE' ? newRouteKey() : undefined;
+      if (id) {
+        recent.set(id, { routeKey, context: target.context });
+        if (recent.size > 64) recent.delete(recent.keys().next().value!);
+      }
+      return { ...target, routeKey };
+    },
+    invite(routeKey: unknown, roundId: string) {
+      if (typeof routeKey !== 'string') return;
+      for (const visit of recent.values()) {
+        if (visit.routeKey === routeKey && visit.context?.destinationId === roundId) return visit.context.dispatchId;
+      }
+    },
+    clear() { recent.clear(); },
+  };
+}
+export const nativeNotificationVisits = notificationVisits();

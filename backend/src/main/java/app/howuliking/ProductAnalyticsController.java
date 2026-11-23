@@ -113,7 +113,13 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
         }
         if (event.getRoundId()!=null) {
             var round = rounds.view(owner,event.getRoundId());
-            if (results ? !round.host() : round.host() || !round.open() || round.voted()) {
+            if (results ? !round.host() : round.host() || !round.open()) {
+                return ResponseEntity.noContent().build();
+            }
+            // A queued ballot-open or readiness observation can reach the API after the vote commits.
+            if (ballot && round.voted() && !jdbc.sql("""
+                    select exists(select 1 from ballots where round_id=:round and voter_id=:owner and submitted_at>=:time)
+                    """).param("round",event.getRoundId()).param("owner",owner).param("time",time).query(Boolean.class).single()) {
                 return ResponseEntity.noContent().build();
             }
         }
@@ -130,7 +136,7 @@ class ProductAnalyticsController implements ProductAnalyticsApi {
         // Serialize attribution with withdrawal and other taps from this account. Derive the audience and
         // destination from the worker receipt and current Activity access, never from a client user ID.
         boolean open = event.getName()==ProductEvent.NameEnum.PUSH_OPEN;
-        String assignment = open ? "opened_at=least(p.opened_at,:time), received_at=clock_timestamp()"
+        String assignment = open ? "opened_at=least(p.opened_at,:time), received_at=coalesce(p.received_at,clock_timestamp())"
                 : "ready_at=least(p.ready_at,:time)";
         var query = jdbc.sql("update product_push_receipts p set " + assignment + """
                  from measured_accounts c join visible_activity a on a.user_id=c.account_id

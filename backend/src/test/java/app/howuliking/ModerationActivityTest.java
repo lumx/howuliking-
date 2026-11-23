@@ -11,7 +11,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.file.Path;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
 
@@ -33,6 +36,7 @@ import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.utility.MountableFile;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(properties = {
@@ -413,7 +417,10 @@ class ModerationActivityTest {
         notificationEvent(voter,revision,dispatch,b,"PUSH_OPEN",tap);
         assertThat(jdbc.sql("select count(opened_at) from product_push_receipts").query(Integer.class).single()).isZero();
         notificationEvent(voter,revision,dispatch,a,"PUSH_OPEN",tap.plusSeconds(1));
+        var firstReceipt = jdbc.sql("select received_at from product_push_receipts").query(OffsetDateTime.class).single();
         notificationEvent(voter,revision,dispatch,a,"PUSH_OPEN",tap);
+        assertThat(jdbc.sql("select received_at from product_push_receipts").query(OffsetDateTime.class).single())
+                .isEqualTo(firstReceipt);
         submitVoteFromInvite(voter,b,revision,dispatch);
         assertThat(jdbc.sql("select count(ballot_id) from product_push_receipts").query(Integer.class).single()).isZero();
         notificationEvent(voter,revision,dispatch,a,"PUSH_BALLOT_READY",tap);
@@ -432,6 +439,70 @@ class ModerationActivityTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.analyticsId").doesNotExist());
         assertThat(jdbc.sql("select count(*) from product_push_receipts").query(Integer.class).single()).isZero();
         assertThat(jdbc.sql("select count(*) from product_export").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void queuedReadinessCanArriveAfterTheVote() throws Exception {
+        var host = profile(UUID.randomUUID(),"readiness_host");
+        var voter = profile(UUID.randomUUID(),"readiness_voter");
+        var round = round(host,voter);
+        var revision = jdbc.sql("""
+                insert into product_consent(account_id,enabled,notice_version,changed_at)
+                values (:voter,true,2,now()-interval '1 minute') returning revision
+                """).param("voter",voter).query(UUID.class).single();
+        var observed = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        submitVoteFromInvite(voter,round,revision,UUID.randomUUID());
+        for (var time : java.util.List.of(observed, Instant.now().plusSeconds(5))) {
+            var event = Map.of("id",UUID.randomUUID(),"name","BALLOT_READY_FAST","revision",revision,
+                    "platform","IOS","build","1.0.0","occurredAt",time.toString(),"roundId",round,"visitId",UUID.randomUUID());
+            http.perform(post("/v1/product-analytics/events").with(as(voter)).contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(event))).andExpect(status().isNoContent());
+        }
+        assertThat(jdbc.sql("select occurred_at from product_events").query(OffsetDateTime.class).single().toInstant()
+                .toEpochMilli()).isEqualTo(observed.toEpochMilli());
+    }
+
+    @Test
+    void weeklyReportUsesRetainedHistoryAndCountsEarlyTapsAtTheSnapshot() throws Exception {
+        var voter = profile(UUID.randomUUID(), "report_voter");
+        var audience = jdbc.sql("""
+                insert into product_consent(account_id,enabled,notice_version,changed_at)
+                values (:voter,true,2,now()-interval '10 days') returning audience_id
+                """).param("voter",voter).query(UUID.class).single();
+        var activityId = jdbc.sql("""
+                insert into activity_items(user_id,kind,entity_id) values (:voter,'ROUND_INVITE',gen_random_uuid()) returning id
+                """).param("voter",voter).query(UUID.class).single();
+        var day = OffsetDateTime.now(ZoneOffset.UTC).toLocalDate().minusDays(5).atTime(12,0).atOffset(ZoneOffset.UTC);
+        var cutoff = day.plusDays(4);
+        var host = profile(UUID.randomUUID(), "repeat_host");
+        jdbc.sql("""
+                insert into product_consent(account_id,enabled,notice_version,changed_at)
+                values (:host,true,2,now()-interval '120 days')
+                """).param("host",host).update();
+        var firstRetained = day.minusDays(40);
+        for (var publication : java.util.List.of(day.minusDays(100),firstRetained,firstRetained.plusDays(7))) {
+            var publishedRound = round(host,voter);
+            jdbc.sql("update rounds set created_at=:publication where id=:id")
+                    .param("publication",publication).param("id",publishedRound).update();
+        }
+        jdbc.sql("""
+                insert into product_push_receipts(dispatch_id,audience_id,activity_id,prepared_at,accepted_at,opened_at,received_at)
+                select gen_random_uuid(), :audience, :activity, ack-interval '5 minutes', ack, tap, receipt
+                from (values
+                  (:day::timestamptz,:day::timestamptz-interval '2 minutes',:day::timestamptz),
+                  (:day,:day::timestamptz+interval '25 hours',:day::timestamptz+interval '25 hours'),
+                  (:day,null,null),
+                  (:cutoff::timestamptz-interval '1 minute',:cutoff::timestamptz+interval '10 seconds',:cutoff::timestamptz)
+                ) times(ack,tap,receipt)
+                """).param("audience",audience).param("activity",activityId).param("day",day).param("cutoff",cutoff).update();
+        var report = Path.of("../scripts/analytics/beta-product-loop.sql").toAbsolutePath().normalize();
+        postgres.copyFileToContainer(MountableFile.forHostPath(report),"/tmp/product-report.sql");
+        var result = postgres.execInContainer("psql","-XqAt","-U",postgres.getUsername(),"-d",postgres.getDatabaseName(),
+                "-v","schema=howuliking","-v","as_of=" + cutoff,"-f","/tmp/product-report.sql");
+        assertThat(result.getExitCode()).as(result.getStderr()).isZero();
+        var hostWeek = firstRetained.toLocalDate().with(java.time.DayOfWeek.MONDAY);
+        assertThat(result.getStdout()).contains(hostWeek + "|1|1|1.000", day.toLocalDate() + "|ROUND_INVITE|3|2|1|1|0.333|1|0|",
+                cutoff.toLocalDate() + "|ROUND_INVITE|1|0|0|0||0|0|");
     }
 
     private void submitVoteFromInvite(UUID voter, UUID round, UUID revision, UUID dispatch) throws Exception {

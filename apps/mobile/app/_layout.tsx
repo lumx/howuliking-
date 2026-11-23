@@ -6,7 +6,8 @@ import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { termsVersion } from '@/api';
 import { TermsConsent } from '@/components/terms-consent';
-import { notificationDestination, type NotificationTap } from '@/push-open';
+import { randomUUID } from 'expo-crypto';
+import { nativeNotificationVisits, type NotificationTap } from '@/push-open';
 import { firebasePush } from '@/push-platform';
 import { PushSettingsProvider } from '@/push-settings';
 import { DataProvider, SessionProvider, useSession } from '@/state';
@@ -24,14 +25,14 @@ function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
     if (!firebasePush || !navigationKey) return;
     let active = true;
     let unsubscribe: (() => void) | undefined;
-    const open = (notification: { data?: Record<string, unknown> } | null) => {
+    const open = (notification: { data?: Record<string, unknown>; messageId?: string } | null) => {
       if (!active) return;
-      const target = notificationDestination(notification?.data);
+      const target = nativeNotificationVisits.open(notification?.data, randomUUID, notification?.messageId);
       if (!target) return;
       if (target.friend) router.navigate('/activity');
       else if (target.destinationId) {
         router.push({ pathname: '/round/[id]', params: { id: target.destinationId,
-          ...(target.context?.notificationKind === 'ROUND_INVITE' && { pushInvite: target.context.dispatchId }) } });
+          ...(target.routeKey && { pushInvite: target.routeKey }) } });
       }
       if (target.context) onTap({ ...target.context, occurredAt: new Date() });
     };
@@ -52,7 +53,10 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
   const [taps, setTaps] = useState<NotificationTap[]>([]);
   const previousAccount = useRef(sessionAccountId);
   useEffect(() => {
-    if (previousAccount.current && previousAccount.current !== sessionAccountId) setTaps([]);
+    if (previousAccount.current && previousAccount.current !== sessionAccountId) {
+      nativeNotificationVisits.clear();
+      setTaps([]);
+    }
     previousAccount.current = sessionAccountId;
   }, [sessionAccountId]);
   const onTap = useCallback((tap: NotificationTap) => setTaps(current =>

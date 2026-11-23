@@ -1,4 +1,4 @@
-import { isNotificationId } from '@/push-open';
+import { nativeNotificationVisits } from '@/push-open';
 import { useProductAnalytics } from '@/product-analytics';
 import { randomUUID as analyticsVisitId } from 'expo-crypto';
 import { privateViewTiming } from '@/client-policy';
@@ -30,7 +30,7 @@ type Confirmation = { label: string; message: string; action: () => Promise<unkn
 
 export default function RoundScreen() {
   const { id, pushInvite: routeInvite } = useLocalSearchParams<{ id: string; pushInvite?: string }>();
-  const pushInvite = isNotificationId(routeInvite) ? routeInvite : undefined;
+  const pushInvite = nativeNotificationVisits.invite(routeInvite, id);
   const { user, loading, sessionId, sessionError } = useSession();
   if (loading) return <Screen />;
   if (sessionError || !user?.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/r/' + id } }} />;
@@ -53,6 +53,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   const { audience, remaining, issue: audienceIssue, retry: checkAudience } = useAudience({ friendIds, groupIds }, id, inviting);
   const [inviteAttempt, setInviteAttempt] = useState<InviteAttempt>();
   const ballotAttempt = useRef<Score[]>(undefined);
+  const attemptGrant = useRef<string>(undefined);
   const busyNow = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -63,7 +64,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   const [dialog, setDialog] = useState<'menu' | 'report' | 'photo' | Confirmation>();
   const list = useRef<FlatList<NonNullable<RoundResults['ballots']>[number]>>(null);
   const ballotOffset = useRef(0);
-  const { begin, record, choice, pending: withdrawing, busy: changingChoice } = useProductAnalytics();
+  const { begin, record, currentGrant, choice, pending: withdrawing, busy: changingChoice } = useProductAnalytics();
   const [pushReadyAt, setPushReadyAt] = useState<Date>();
   useEffect(() => {
     if (!pushReadyAt || !choice || !pushInvite) return;
@@ -105,6 +106,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
 
   const clearBallotAttempt = useCallback(() => {
     ballotAttempt.current = undefined;
+    attemptGrant.current = undefined;
     void clearPendingBallot(accountId, id).catch(() => {});
   }, [accountId, id]);
 
@@ -482,6 +484,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
       const previous = ballotAttempt.current;
       const ratings = previous ?? round.questions.map(({ id: questionId }) => ({ questionId, score: scores[questionId] }));
       if (!previous) {
+        attemptGrant.current = currentGrant();
         try {
           await savePendingBallot(accountId, id, ratings);
         } catch {
@@ -491,8 +494,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
         ballotAttempt.current = ratings;
       }
       if (!previous || !(await clients.rounds.getRound({ id })).voted) {
-        const attribution = !previous && pushInvite && choice?.available && choice.enabled && choice.revision && !withdrawing && !changingChoice
-          ? { dispatchId: pushInvite, revision: choice.revision } : undefined;
+        const grant = currentGrant();
+        const attribution = pushInvite && grant && grant === attemptGrant.current
+          ? { dispatchId: pushInvite, revision: grant } : undefined;
         await clients.voting.submitBallot({ id, ballotInput: { scores: ratings, notificationAttribution: attribution } });
       }
       clearBallotAttempt();

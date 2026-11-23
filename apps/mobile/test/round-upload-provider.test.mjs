@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { mountProvider, registerProvider } from './provider-fixture.mjs';
 import test from 'node:test';
-import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { act } from 'react';
 
 // Render the provider with React. Device storage, app state, and server responses are fixtures.
 const bridges = {
@@ -29,21 +28,7 @@ const bridges = {
       sendMissing() { globalThis.roundFixture.puts++; }
     }`,
 };
-register('data:text/javascript,' + encodeURIComponent(`
-  import ts from ${JSON.stringify(import.meta.resolve('typescript'))};
-  import { readFile } from 'node:fs/promises';
-  const bridges = ${JSON.stringify(bridges)};
-  export function resolve(name, context, next) {
-    if (!Object.hasOwn(bridges, name)) return next(name, context);
-    return { url: 'data:text/javascript,' + encodeURIComponent(bridges[name]), shortCircuit: true };
-  }
-  export async function load(url, context, next) {
-    if (!url.endsWith('/round-upload.tsx')) return next(url, context);
-    const source = await readFile(new URL(url), 'utf8');
-    const js = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2022,
-      module:ts.ModuleKind.ESNext, jsx:ts.JsxEmit.ReactJSX}});
-    return {format:'module', source:js.outputText, shortCircuit:true};
-  }`));
+registerProvider('/round-upload.tsx', bridges);
 
 const saved = new Map();
 const fixture = globalThis.roundFixture = {
@@ -55,18 +40,7 @@ const fixture = globalThis.roundFixture = {
   },
 };
 const { RoundUploadProvider, useRoundUpload } = await import('../src/round-upload.tsx');
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const ownerDocument = { nodeType: 9, addEventListener() {}, documentElement: {} };
-ownerDocument.defaultView = globalThis.window = { document: ownerDocument, HTMLIFrameElement: class {} };
-
-async function mount() {
-  // This provider has no native views. React DOM only needs an event target for its empty root.
-  const root = createRoot({ nodeType: 1, tagName: 'DIV', ownerDocument, addEventListener() {} });
-  let state;
-  function ReadUpload() { state = useRoundUpload(); return null; }
-  await act(async () => root.render(createElement(RoundUploadProvider, null, createElement(ReadUpload))));
-  return { get state() { return state; }, close: () => act(async () => root.unmount()) };
-}
+const mount = () => mountProvider(RoundUploadProvider, useRoundUpload);
 
 const draft = { photoName: 'source.jpg', title: 'Food', questions: [{ prompt: 'Taste' }],
   friendIds: [], groupIds: ['group'], idempotencyKey: 'publish-key' };

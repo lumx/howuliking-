@@ -27,7 +27,7 @@ group by 1 order by 1;
 with first_link as (
     select distinct on (accepted_by) accepted_by, creator_id, accepted_at
     from friend_links join measured_accounts c on c.account_id=accepted_by and accepted_at>=c.changed_at
-    where accepted_by is not null and accepted_at <= :'as_of'
+    where accepted_by is not null and accepted_at between :'retained_since'::timestamptz and :'as_of'
     order by accepted_by, accepted_at, token_hash
 )
 select date_trunc('week', l.accepted_at)::date as acceptance_week,
@@ -36,6 +36,7 @@ select date_trunc('week', l.accepted_at)::date as acceptance_week,
        count(b.id) as voted,
        count(b.id) filter (where not exists (
            select 1 from measured_ballots earlier where earlier.voter_id=b.voter_id
+               and earlier.submitted_at >= :'retained_since'::timestamptz
                and (earlier.submitted_at,earlier.id)<(b.submitted_at,b.id)
        )) as first_observed_votes,
        count(*) filter (where l.accepted_at + interval '7 days' > :'as_of') as invite_windows_still_open,
@@ -56,12 +57,11 @@ left join lateral (
 ) phases on true
 left join measured_ballots b on b.round_id = i.round_id and b.voter_id = l.accepted_by
                    and b.submitted_at between i.invited_at and :'as_of'
-where l.accepted_at >= :'retained_since'::timestamptz
 group by 1 order by 1;
 
 with publications as (
     select owner_id, created_at, row_number() over by_host as position, lead(created_at) over by_host as next_at
-    from measured_rounds where created_at <= :'as_of'
+    from measured_rounds where created_at between :'retained_since'::timestamptz and :'as_of'
     window by_host as (partition by owner_id order by created_at, id)
 )
 select date_trunc('week', created_at)::date as first_observed_publication_week, count(*) as mature_hosts,
@@ -106,7 +106,8 @@ from people p cross join lateral (
 
 -- Count steps before or at the host's first observed publication separately from later use.
 with first_publication as (
-    select audience_id,min(created_at) as first_at from measured_rounds group by audience_id
+    select audience_id,min(created_at) as first_at from measured_rounds
+    where created_at between :'retained_since'::timestamptz and :'as_of' group by audience_id
 )
 select date_trunc('week',occurred_at)::date as week,name,count(*) as actions,
        count(distinct e.audience_id) as accounts,
@@ -118,7 +119,7 @@ group by 1,2 order by 1,2;
 -- 24 hours to upload an offline tap before closing the comparable acceptance-day cohort.
 with dispatches as (
     select a.kind,p.audience_id,p.accepted_at,p.opened_at,p.received_at,r.closes_at,
-           p.opened_at is not null and p.received_at<=:'as_of' as observed,
+           p.opened_at is not null and p.opened_at<=:'as_of' and p.received_at<=:'as_of' as observed,
            p.ready_at,p.ballot_id
     from product_push_receipts p join measured_accounts c using(audience_id)
     join activity_items a on a.id=p.activity_id
@@ -127,7 +128,7 @@ with dispatches as (
       and p.accepted_at<=:'as_of'
 ), cohorts as (
     select *,date_trunc('day',accepted_at)::date as send_day,
-           observed and opened_at between accepted_at-interval '30 seconds' and accepted_at+interval '24 hours' as opened_24h
+           observed and opened_at<=accepted_at+interval '24 hours' as opened_24h
     from dispatches
 )
 select send_day,kind,count(*) as accepted,
