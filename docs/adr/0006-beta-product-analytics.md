@@ -10,8 +10,8 @@ Offline sign-out can clear the local session before either server cleanup reques
 
 ## 2. Prove Umami on synthetic data
 
-- **Compose for the workstation and invite-only beta.** Adapt the upstream release Compose file as a standalone project. Pin the app and database images, replace the example credentials and encryption key, retain the secrets needed for restore, and choose a loopback port that leaves Grafana on 3000. Use separate projects, secrets and volumes for synthetic and live data. Verify heartbeat, event ingestion, dashboards and restore into a fresh instance. [Umami v3.5.0 Compose](https://github.com/umami-software/umami/blob/v3.5.0/docker-compose.yml)
-- **Helm for workstation phase 2.** HelmForge maintains a community chart with bundled PostgreSQL. Local rendering of chart 2.4.7 with `image.tag=3.5.0` produced the expected Umami Deployment and a PostgreSQL StatefulSet with persistent storage. The chart declares app 3.4.0. Upstream Compose uses PostgreSQL 15 while the rendered chart uses 18.6. Select compatible database versions and rehearse a logical restore before comparing the stacks. Keep this cluster disposable. [Chart](https://helmforge.dev/docs/charts/umami/) · [Workstation phases](0001-workstation-beta-and-performance-testing.md)
+- **Invite-only beta.** Use the upstream Compose file as a standalone project with its own PostgreSQL service, secrets, backups and volume. Pin images, replace example credentials and rehearse a logical restore before moving live data. [Umami release Compose](https://github.com/umami-software/umami/blob/v3.5.0/docker-compose.yml)
+- **Workstation testing.** The Helm values and pinned install command are ready for the Linux workstation. ADR 0001 owns chart installation, testing and evidence during the benchmarking session. [Workstation values](../../config/benchmarks/workstation/umami-values.yaml) · [Benchmarking ADR](0001-workstation-beta-and-performance-testing.md#umami-helm-qualification)
 
 ## 3. Measure the product loop
 

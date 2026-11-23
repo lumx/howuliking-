@@ -1,0 +1,13 @@
+# Synthetic workstation data. Install with the chart version pinned in the benchmark runbook.
+image:
+  tag: "3.5.0"
+
+postgresql:
+  enabled: true
+  architecture: standalone
+
+service:
+  type: ClusterIP
+
+ingress:
+  enabled: false

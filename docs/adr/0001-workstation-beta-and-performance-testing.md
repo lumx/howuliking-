@@ -26,6 +26,10 @@ Compare one, two and four ready pods as workstation capacity permits. Count Hika
 
 **Completion evidence.** Compare each replica count with the Compose baseline. Record the highest tested count that meets the latency and error targets within the database and worker budgets. Verify ballot retries return the original receipt, each accepted upload publishes once, and ready pods resume serving within the recovery target. Record any failed gate and the limiting resource. Use the results in the later Hetzner rehearsal and production orchestration decision. [Kubernetes experiments](../runbooks/workstation-benchmarks.md#kubernetes-rollout-and-scaling-experiments)
 
+### Umami Helm qualification
+
+Run the prepared Umami release during Phase 2 on the Linux workstation. Its bundled PostgreSQL instance owns a dedicated persistent volume. Use synthetic data and keep the chart checks pending until the workstation session. Record the chart and image versions, confirm a synthetic event appears in the dashboard, restart the database pod and verify the count persists. When exercising the analytics integration under load, record Umami and PostgreSQL CPU and memory alongside the existing API latency measurements. [Pinned install and workstation values](../runbooks/workstation-benchmarks.md#umami-on-the-workstation)
+
 ## Invite-only beta hosting
 
 Expose public HTTPS API and Kratos hostnames through a named Cloudflare Tunnel on the Free plan. Keep internal services private and use real moderation for tester uploads. Move to Hetzner before opening the public beta. Keep the API and auth hostnames stable across the move. [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/)

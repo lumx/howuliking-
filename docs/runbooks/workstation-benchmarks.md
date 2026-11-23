@@ -125,6 +125,20 @@ Test WAL compression off versus LZ4 with five-minute checkpoints. Separately com
 3. Roll a compatible API version under traffic, then roll back. Separately delete a pod holding a photo lease and retry a ballot through its peer. Verify traffic reaches ready pods, each replay returns the original ballot receipt and each accepted upload publishes once. Interrupt the primary and check that readiness removes affected pods from routing while their restart counts stay stable. Use the [ADR 0004 latency, correctness and recovery gates](../adr/0004-closed-round-privacy-and-beta-capacity.md#public-beta-release-gate).
 4. If fixed replicas demonstrate a gain, trial a bounded HorizontalPodAutoscaler with the observed safe replica ceiling and room for rollout surge. For a CPU-based trial, set pod CPU requests and verify resource metrics are available. Step load up and down and record time to readiness, p95, errors, queue recovery and scale-down behavior. Decide on production adoption from the measured benefit, rollout reliability and operating cost.
 
+### Umami on the workstation
+
+During ADR 0001 Phase 2, use the disposable K3s context and its default storage class. From the repository root, install the pinned community chart in a dedicated namespace and forward the UI to a loopback port. [Workstation values](../../config/benchmarks/workstation/umami-values.yaml) · [HelmForge chart](https://helmforge.dev/docs/charts/umami/)
+
+```sh
+helm install umami oci://ghcr.io/helmforgedev/helm/umami \
+  --version 2.4.7 --namespace umami-bench --create-namespace \
+  --values config/benchmarks/workstation/umami-values.yaml --wait
+umami_deployment=$(kubectl -n umami-bench get deployment -l app.kubernetes.io/instance=umami -o name)
+kubectl -n umami-bench port-forward "$umami_deployment" 3300:3000
+```
+
+Use the [benchmarking ADR](../adr/0001-workstation-beta-and-performance-testing.md#umami-helm-qualification) for the checks and evidence.
+
 ## Record the capacity limit
 
 Write down the revision, image versions, workload mix, dataset size, resource limits, moderation mode, pool sizes, worker count, measured rates and durations. Set latency and error targets before comparing runs. Report the highest sustained rate that meets those targets and keeps the publication queue stable, followed by the first rate that misses them. If every tested rate passes, report the highest measured rate as a lower bound. Note the first saturated resource or repeated wait and the evidence that identifies it.
