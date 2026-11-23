@@ -49,6 +49,8 @@ Use `SPRING_PROFILES_ACTIVE` for the backend and `APP_PROFILE` for Expo. Keep de
 - Push consent belongs to the signed-in account on one installation. Only fetch a messaging token after opt-in and OS permission. Reconcile on token rotation, foreground and reconnect. Unsubscribe removes one registration. Session revocation removes the session’s registrations and any legacy unbound registrations on that account. Account deletion removes every registration and queued delivery. Preserve account-wide category choices and in-app Activity independently. Exercise these paths with the local push fixture and two devices before testing real FCM or APNs.
 - Keep external Firebase delivery disabled in the first public beta build. When changing push, preserve both event-time subscription and send-time authorization. Acknowledge accepted messages before handling individual token failures. Retire a device only for confirmed unregistration of its current token and claim. Token rotation on the same binding retains the dispatch ID. Select an explicit sender profile and use `local` for fixture checks. [Push ADR and restore procedure](docs/adr/0005-push-notification-service.md)
 
+Keep Umami in its own Compose project with dedicated PostgreSQL storage and credentials. Workstation measurements use synthetic data. Live beta accounts continue into production with their privacy choices. Qualify product measurement separately from push delivery, diagnostics and crash reports. [Beta measurement plan](docs/adr/0006-beta-product-analytics.md)
+
 ## Verification
 
 ```sh

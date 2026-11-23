@@ -24,6 +24,8 @@ Firebase messaging auto-init and iOS automatic remote registration are disabled 
 
 Push operations record batch sizes, timings, bounded outcomes and server-generated technical correlation IDs. The worker log pipeline accepts named batch, failure and shutdown events and rebuilds each line from an explicit field list. Trace, span and origin IDs are searchable fields. Account, installation, registration token and dispatch ID stay out of telemetry labels. Product tap reporting requires its own consent and retention decision. [Push operating guide](0005-push-notification-service.md#operating-the-sender)
 
+Beta accounts continue into production. The [beta measurement plan](0006-beta-product-analytics.md) uses a dedicated Umami database and carries forward withdrawals, deletions and the applicable retention period at cutover. Product measurement has an open beta-default decision. Document the purposes and withdrawal rules in the [analytics stack research](../beta-analytics-research.md#open-decision-before-collecting-beta-measurements), then record the production review under R4. Handled diagnostics retain their account-level opt-in and crash reports their installation-level opt-in.
+
 ## Local verification and operation
 
 ```sh
