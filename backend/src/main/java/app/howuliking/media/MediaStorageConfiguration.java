@@ -39,6 +39,7 @@ class MediaStorageConfiguration {
     @ConfigurationProperties("rating")
     record Settings(
             @NotNull URI storageEndpoint,
+            URI storageUploadEndpoint,
             @NotBlank String storageRegion,
             @NotBlank String storageBucket,
             @NotBlank String storageAccessKey,
@@ -49,15 +50,9 @@ class MediaStorageConfiguration {
     S3Client storageClient(Settings settings, Environment environment, OutboundTimeouts timeouts) {
         boolean local = environment.acceptsProfiles(Profiles.of("local & !deployed"));
         URI endpoint = settings.storageEndpoint();
-        String host = endpoint.getHost();
-        boolean validOrigin = host != null && endpoint.getUserInfo() == null && endpoint.getQuery() == null
-                && endpoint.getFragment() == null && (endpoint.getPath().isEmpty() || endpoint.getPath().equals("/"));
-        boolean https = "https".equalsIgnoreCase(endpoint.getScheme());
-        boolean loopback = host != null && List.of("localhost", "127.0.0.1", "[::1]").stream()
-                .anyMatch(host::equalsIgnoreCase);
-        if (!validOrigin || (local ? !loopback || (!https && !"http".equalsIgnoreCase(endpoint.getScheme())) : !https)) {
-            throw new IllegalArgumentException("Storage endpoint must be a loopback origin locally or an HTTPS origin when deployed.");
-        }
+        boolean compose = environment.matchesProfiles("local & compose & !deployed");
+        validateOrigin(endpoint, local, compose && URI.create("http://s3mock:9090").equals(endpoint));
+        if (settings.storageUploadEndpoint() != null) validateOrigin(settings.storageUploadEndpoint(), local, false);
 
         return S3Client.builder()
                 .endpointOverride(endpoint)
@@ -69,10 +64,24 @@ class MediaStorageConfiguration {
                 .build();
     }
 
+    private static void validateOrigin(URI endpoint, boolean local, boolean internalMock) {
+        String host = endpoint.getHost();
+        boolean validOrigin = host != null && endpoint.getUserInfo() == null && endpoint.getQuery() == null
+                && endpoint.getFragment() == null && (endpoint.getPath().isEmpty() || endpoint.getPath().equals("/"));
+        boolean https = "https".equalsIgnoreCase(endpoint.getScheme());
+        boolean loopback = host != null && List.of("localhost", "127.0.0.1", "[::1]").stream()
+                .anyMatch(host::equalsIgnoreCase);
+        boolean allowed = local ? (loopback || internalMock) && (https || "http".equalsIgnoreCase(endpoint.getScheme())) : https;
+        if (!validOrigin || !allowed) {
+            throw new IllegalArgumentException("Invalid storage origin for the active profile: check the endpoint scheme and host.");
+        }
+    }
+
     @Bean
-    S3Presigner storagePresigner(S3Client s3, Environment environment) {
+    S3Presigner storagePresigner(S3Client s3, Settings settings, Environment environment) {
         var config = s3.serviceClientConfiguration();
-        return S3Presigner.builder().endpointOverride(config.endpointOverride().orElseThrow())
+        return S3Presigner.builder().endpointOverride(settings.storageUploadEndpoint() == null
+                        ? settings.storageEndpoint() : settings.storageUploadEndpoint())
                 .region(config.region()).credentialsProvider(config.credentialsProvider())
                 .serviceConfiguration(S3Configuration.builder()
                         .pathStyleAccessEnabled(environment.acceptsProfiles(Profiles.of("local & !deployed")))

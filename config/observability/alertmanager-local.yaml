@@ -1,5 +1,5 @@
 global:
-  smtp_smarthost: 'host.containers.internal:1025'
+  smtp_smarthost: 'mailpit:1025'
   smtp_from: 'observability@howuliking.test'
   smtp_require_tls: false
 route:

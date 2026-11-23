@@ -16,7 +16,7 @@ For API changes, update OpenAPI first, regenerate the Java interfaces and DTOs a
 
 ## Environments
 
-Run development and its verification on this Mac. Use the local Spring Boot server, Podman PostgreSQL and S3Mock, the Xcode iPhone Simulator, and the Android Emulator. Point app and service endpoints at local processes and containers. Use synthetic accounts and an on-machine mail sink or deterministic fixtures for email flows. Use local fixtures for external integrations such as moderation and push, and keep external delivery disabled in development. A feature's development checks must run without cloud credentials, a remote database, a hosted staging server, an EAS cloud build, or a physical phone.
+Run development and its verification on this Mac. Use the local Compose API, Podman PostgreSQL and S3Mock, the Xcode iPhone Simulator, and the Android Emulator. Point app and service endpoints at local processes and containers. Use synthetic accounts and an on-machine mail sink or deterministic fixtures for email flows. Use local fixtures for external integrations such as moderation and push, and keep external delivery disabled in development. A feature's development checks must run without cloud credentials, a remote database, a hosted staging server, an EAS cloud build, or a physical phone.
 
 To conserve host resources, run at most one iPhone Simulator device and one Android Emulator device at a time. The two platforms can run concurrently.
 
@@ -56,22 +56,20 @@ Use separate Umami Compose projects for synthetic and live beta data, each with 
 ```sh
 pnpm install --frozen-lockfile
 ./scripts/dev up
-./scripts/dev auth:up
 ./scripts/dev api:generate
-./scripts/dev backend local
 ./scripts/dev ios local
 ./scripts/dev android local
 ./scripts/dev check
 ```
 
-Run the backend and mobile commands in separate terminals when exercising the app. Run `check` for contract and cross-stack changes. It regenerates the client, verifies the backend with disposable PostgreSQL and S3Mock containers, and type-checks the app. For a running backend, use the README's error-only console filter and the rotating local log when additional evidence is needed.
+For host debugging, use `./scripts/dev deps:up` followed by `./scripts/dev backend local` in a dedicated terminal. Run `check` for contract and cross-stack changes. It regenerates the client, verifies the backend with disposable PostgreSQL and S3Mock containers, and type-checks the app. For a running backend, use the README's error-only console filter and the rotating local log when additional evidence is needed.
 
 On this Mac, `/usr/local/bin/docker` delegates to Podman. The Docker-compatible socket is `/var/run/docker.sock`, linked to `$HOME/.local/share/containers/podman/machine/podman.sock`. Run `podman machine start` if the VM is stopped. If the standard socket is absent, `./scripts/dev backend:verify` and `./scripts/dev check` obtain the current socket path from `podman machine inspect`. Use the local [mobile-build](.agents/skills/mobile-build/SKILL.md) and [mobile-debug](.agents/skills/mobile-debug/SKILL.md) skills for release-mode simulator builds and device diagnostics.
 
 | Change | Evidence to collect |
 | --- | --- |
 | API or database | Targeted PostgreSQL integration check, then `./scripts/dev check` for shared contracts. For a migration, cover fresh setup and upgrade from a disposable prior schema when relevant. |
-| PgDog routing or shared workers | Use two local app instances behind nginx with PgDog, a primary and a replica. Pause replica replay to check primary consistency. Exercise competing requests across instances and verify readiness with the primary unavailable. |
+| PgDog routing or shared workers | Qualify on workstation Helm with two API pods behind ingress, PgDog, a primary and a replica. Pause replica replay to check primary consistency. Exercise competing requests across instances and verify readiness with the primary unavailable. |
 | Push sender | Run `./scripts/dev backend:verify -pl notification-service -am` for claims, mixed provider outcomes, cache recovery and logical restore. Run `./scripts/dev check` when the API or session lifecycle changes. Exercise the private probes, authenticated scrape, API-origin span links and worker log allowlist when changing telemetry. Validate Redis changes against both the private exporter and the sender’s cache and wake-up meters. Exercise Redis outage and recovery on a disposable stack and run the Prometheus rule fixtures in `config/observability/tests`. Keep IDs and Redis keys out of metric and Loki labels. Measure full-batch sender P96 separately from provider wait on the workstation. [Qualification workload](docs/adr/0001-workstation-beta-and-performance-testing.md#push-sender-qualification) |
 | Expo UI or navigation | Type-check, then exercise the changed path in the relevant iPhone Simulator and Android Emulator builds. Check light and dark appearance and verify native gestures or permission prompts when they are part of the change. |
 | Profiles, auth or release | Resolve all three Expo configs locally with fixture values and verify the corresponding Spring profile behavior on this Mac. Exercise sign-in, refresh, Keychain recovery, relaunch, sign-out, account switching, and protected routes on the iPhone Simulator when affected. Use the local issuer or a loopback fixture to exercise real signed JWT validation. MockMvc's `jwt()` proves application behavior with a supplied principal. Verify link routing with simulator deep links and notification handling with simulator payloads when affected. |

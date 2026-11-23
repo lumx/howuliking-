@@ -80,7 +80,10 @@ otelcol.exporter.otlp "tempo" {
 }
 
 local.file_match "backend" {
-  path_targets = [{ "__path__" = "/app-logs/*.log", "job" = "spring" }]
+  path_targets = [
+    { "__path__" = "/app-logs/*.log", "job" = "spring" },
+    { "__path__" = "/host-app-logs/*.log", "job" = "spring" },
+  ]
 }
 
 loki.source.file "backend" {

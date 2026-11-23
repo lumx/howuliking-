@@ -28,6 +28,7 @@
     </dependencyManagement>
     <modules>
         <module>notification-events</module>
+        <module>db-migrations</module>
         <module>backend</module>
         <module>notification-service</module>
     </modules>

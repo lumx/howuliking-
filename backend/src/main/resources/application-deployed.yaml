@@ -13,3 +13,6 @@ rating:
   storage-secret-key: ${RATING_STORAGE_SECRET_KEY:}
   auth-admin-url: ${RATING_AUTH_ADMIN_URL}
   auth-admin-token: ${RATING_AUTH_ADMIN_TOKEN}
+spring:
+  data.redis.url: ${RATING_REDIS_URL}
+management.opentelemetry.tracing.export.otlp.endpoint: ${RATING_OTLP_TRACES_URL:}

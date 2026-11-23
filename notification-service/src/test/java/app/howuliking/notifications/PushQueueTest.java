@@ -60,7 +60,12 @@ class PushQueueTest {
         preMigrationDevice = queueRequest(1);
         jdbc.sql("update push_deliveries set next_attempt_at = 'infinity' where device_id = :device")
                 .param("device", preMigrationDevice).update();
-        migration.target("latest").load().migrate();
+        migration.target("27").load().migrate();
+        var current = migration.target("latest").load();
+        assertThat(current.info().current().getVersion().getVersion()).isEqualTo("27");
+        assertThat(current.migrate().migrationsExecuted).isPositive();
+        assertThat(current.info().applied()).anyMatch(entry -> entry.getVersion() != null && "28".equals(entry.getVersion().getVersion()));
+        assertThat(current.migrate().migrationsExecuted).isZero();
         connections = new LettuceConnectionFactory(redisServer.getHost(), redisServer.getMappedPort(6379));
         connections.afterPropertiesSet();
         redis = new StringRedisTemplate(connections);

@@ -30,13 +30,11 @@ Beta accounts continue into production. The [beta measurement plan](0006-beta-pr
 
 ```sh
 ./scripts/dev observability:size 6
-./scripts/dev up
-./scripts/dev auth:up
+RATING_TRACING_EXPORT=true ./scripts/dev up
 ./scripts/dev observability:up full
-RATING_TRACING_EXPORT=true RATING_LOG_FILE_FORMAT=logstash ./scripts/dev backend local
 ```
 
-Use `metrics`, `infra`, `traces`, or `crash` in place of `full` to run fewer services. Normal `./scripts/dev up` starts PostgreSQL, PgDog and S3Mock. Grafana listens on loopback port 3000, Prometheus on 9091, Alertmanager on 9094 and GlitchTip on 8010. Grafana's generated password is in `.data/observability/grafana-password`. After Flyway has applied V24, rerun `observability:up metrics` to grant the operator view to Grafana. Run `./scripts/dev observability:sample` once per minute during load tests or as a hosted timer to collect per-container metrics on the host. `./scripts/dev observability:down full` stops telemetry services and retains their volumes. By default, Spring's structured log tail reads the repository `.data/logs` directory through the launcher.
+Use `metrics`, `infra`, `traces`, or `crash` in place of `full` to run fewer services. Daily Compose includes the API, worker and local dependencies. Grafana listens on loopback port 3000, Prometheus on 9091, Alertmanager on 9094 and GlitchTip on 8010. Grafana's generated password is in `.data/observability/grafana-password`. The monitoring launcher provisions the Grafana operator view grant after application migration. Run `./scripts/dev observability:sample` once per minute during load tests or as a hosted timer to collect per-container metrics on the host. `./scripts/dev observability:down full` stops telemetry services and retains their volumes. Alloy tails the API and worker log volumes and the host debugging log directory.
 
 The memory starting point is 512 MiB for PostgreSQL, 768 MiB for S3Mock with a 384 MiB heap, 256 MiB for Prometheus, and 512 MiB for Grafana. GlitchTip starts at 512 MiB with a separate database and role, three pooled connections per process and an eight-connection role limit. Change the Mac VM while idle with `podman machine stop`, `./scripts/dev observability:size 6 --apply` and `podman machine start`. Node exporter measures the Linux VM on Mac. Keep heavy workload and capacity checks on the Linux workstation described in ADR 0001. [Workstation load plan](0001-workstation-beta-and-performance-testing.md)
 

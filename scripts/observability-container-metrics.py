@@ -19,9 +19,10 @@ def bytes_from_display(value):
 
 
 destination = Path(sys.argv[1])
-containers = [line for project in ("howuliking", "howuliking-auth") for line in podman(
+project = os.environ.get("COMPOSE_PROJECT_NAME", "howuliking")
+containers = podman(
     "ps", "--filter", f"label=com.docker.compose.project={project}", "--format", "{{.Names}}"
-).splitlines()]
+).splitlines()
 rows = json.loads(podman("stats", "--no-stream", "--format=json", *containers)) if containers else []
 with tempfile.NamedTemporaryFile(mode="w", dir=destination, delete=False) as output:
     for row in rows:

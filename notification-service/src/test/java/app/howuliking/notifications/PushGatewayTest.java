@@ -31,6 +31,25 @@ class PushGatewayTest {
     }
 
     @Test
+    void hostedProfilesResolveThePooledDatabaseRedisAndTraceCollector() {
+        var settings = new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
+                .withPropertyValues("RATING_JDBC_URL=jdbc:postgresql://pgdog:6432/fixture",
+                        "RATING_DB_SCHEMA=fixture", "RATING_REDIS_URL=redis://redis:6379",
+                        "RATING_TRACING_EXPORT=true", "RATING_OTLP_TRACES_URL=http://alloy:4318/v1/traces");
+        for (String profile : List.of("dev", "prod")) {
+            settings.withPropertyValues("spring.profiles.active=" + profile).run(context -> {
+                var env = context.getEnvironment();
+                assertThat(env.getRequiredProperty("spring.datasource.url")).isEqualTo("jdbc:postgresql://pgdog:6432/fixture");
+                assertThat(env.getRequiredProperty("spring.datasource.hikari.schema")).isEqualTo("fixture");
+                assertThat(env.getRequiredProperty("spring.data.redis.url")).isEqualTo("redis://redis:6379");
+                assertThat(env.getRequiredProperty("management.tracing.export.otlp.enabled", Boolean.class)).isTrue();
+                assertThat(env.getRequiredProperty("management.opentelemetry.tracing.export.otlp.endpoint"))
+                        .isEqualTo("http://alloy:4318/v1/traces");
+            });
+        }
+    }
+
+    @Test
     void delayedFixtureReturnsOrderedDeviceOutcomesAndRecoversTheRetry() {
         var fixture = new FixturePushGateway(20);
         var jobs = List.of(job("local-fixture-retry-once-a", 0), job("local-fixture-unregistered-b", 0),

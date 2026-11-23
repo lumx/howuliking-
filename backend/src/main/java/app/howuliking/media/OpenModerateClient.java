@@ -42,8 +42,10 @@ public class OpenModerateClient {
         boolean httpScheme = "http".equalsIgnoreCase(origin.getScheme()) || "https".equalsIgnoreCase(origin.getScheme());
         boolean loopback = origin.getHost() != null && List.of("localhost", "127.0.0.1", "[::1]")
                 .stream().anyMatch(origin.getHost()::equalsIgnoreCase);
-        if (!validOrigin || !httpScheme || (local && !loopback) || key.isBlank()) {
-            throw new IllegalArgumentException("OpenModerate requires an HTTP(S) origin and an API key. Use loopback locally.");
+        boolean composeModel = environment.matchesProfiles("local & compose & !deployed")
+                && URI.create("http://openmoderate:8000").equals(origin);
+        if (!validOrigin || !httpScheme || (local && !loopback && !composeModel) || key.isBlank()) {
+            throw new IllegalArgumentException("OpenModerate requires an HTTP(S) origin and an API key. Use loopback or the local Compose model.");
         }
 
         endpoint = origin.resolve("/v1/moderate");

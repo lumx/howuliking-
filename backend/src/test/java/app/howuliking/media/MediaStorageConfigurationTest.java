@@ -45,6 +45,18 @@ class MediaStorageConfigurationTest {
     }
 
     @Test
+    void onlyTheComposeStorageClientMayUseThePrivateMockAddress() {
+        String internal = "http://s3mock:9090";
+        var compose = active("local", "compose").withPropertyValues("rating.storage-endpoint=" + internal);
+        compose.withPropertyValues("rating.storage-upload-endpoint=http://127.0.0.1:9090")
+                .run(result -> assertThat(result).hasSingleBean(ObjectStore.class));
+        compose.withPropertyValues("rating.storage-upload-endpoint=" + internal)
+                .run(result -> assertThat(result).hasFailed());
+        active("local").withPropertyValues("rating.storage-endpoint=" + internal)
+                .run(result -> assertThat(result).hasFailed());
+    }
+
+    @Test
     void storageClientUsesDeploymentTimeoutAndRejectsUnboundedTimeouts() {
         var local = active("local").withPropertyValues("rating.storage-endpoint=http://127.0.0.1:9090");
         local.withPropertyValues("RATING_STORAGE_CALL_MS=1250").run(result -> {

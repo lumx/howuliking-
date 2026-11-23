@@ -15,20 +15,15 @@ podman machine start
 ```
 
 1. Copy [`.env.example`](.env.example) to `.env` and [`apps/mobile/.env.example`](apps/mobile/.env.example) to `apps/mobile/.env` if the files do not exist. The defaults run on this Mac. Replace any existing remote auth overrides with the local settings in the examples.
-2. Install dependencies, start PostgreSQL, S3Mock, and the local auth services, and generate the API client.
+2. Install dependencies, start the daily Compose stack, and generate the API client.
 
    ```sh
    pnpm install --frozen-lockfile
    ./scripts/dev up
-   ./scripts/dev auth:up
    ./scripts/dev api:generate
    ```
 
-3. Run the backend in one terminal and build the local app in another.
-
-   ```sh
-   ./scripts/dev backend local
-   ```
+3. Build the local app.
 
    ```sh
    ./scripts/dev ios local
@@ -42,17 +37,19 @@ podman machine start
 
 Create a test account or sign in using a synthetic email address. Read the code in the [local Mailpit inbox](http://127.0.0.1:18025). The local auth ingress serves Kratos on port 4433 and sets `Cache-Control: no-store` on its responses. Spring account cleanup uses the Kratos admin listener on port 4434. Both ports bind to loopback. `./scripts/dev auth:down` stops the auth stack and keeps the local identity volume. Generated signing keys live in the ignored `.data/auth` directory.
 
+If the former `howuliking-auth` project is still running, stop its containers before the first consolidated startup. Compose reuses `howuliking-auth_identities`, the signing files under `.data/auth`, and the existing `howuliking_postgres` and `howuliking_s3mock` volumes.
+
 The local iOS profile generates a simulator-only Keychain entitlement. If you have a generated iOS project from an earlier checkout, refresh it with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --platform ios` before rebuilding the simulator app.
 
 Use `./scripts/dev mobile:doctor [ios|android]` to check local services and simulator connectivity, and `./scripts/dev mobile:relaunch {ios|android} [simulator-id]` to restart the app while keeping its data. On Android, `./scripts/dev android:ports [emulator-serial]` restores local port forwarding without rebuilding.
 
 For a release-mode check without Metro, run `./scripts/dev ios:release [simulator-udid]` to build and install on a booted iOS simulator. On Android, run `./scripts/dev android:apk`, then `./scripts/dev android:install [emulator-serial]`. The local APK uses the emulator ABI and lives in `.dev/mobile/android-local.apk`. Use `--offline` when Gradle dependencies are cached and `--prebuild` when Android native Expo settings change.
 
-The Java build has two runnable applications, `backend` and `notification-service`, plus the shared `notification-events` contract. Run `backend/mvnw -f pom.xml package` at the repository root to package them together. The API image builds from the root context with `docker build -f backend/Dockerfile .`. The sender image packages the reactor-built JAR with `docker build notification-service`.
+The Maven reactor packages the API, notification worker, shared event contract and one migration job. The root Dockerfile builds the `api-local`, `notification-service` and `migrate` targets from source. Build the hosted API with `docker build --target api .` and select `dev` or `prod` at runtime.
 
-For local notification delivery, start the API with push enabled and let Flyway apply the migrations. Run `./scripts/dev notifications:up` to build and start the fixture sender and its Redis instance. Both use the same primary as the API. Stop them with `./scripts/dev notifications:down`. Compose explicitly selects the local fixture. When launching the sender JAR directly, set `SPRING_PROFILES_ACTIVE=local` for synthetic delivery. A sender with no delivery profile fails startup. [Architecture diagram and deployment](docs/adr/0005-push-notification-service.md)
+Daily startup uses one PostgreSQL database and schema. The migration job validates its Flyway history and applies pending versions on the primary before either application starts. Both processes use PgDog and share Redis. Compose uses the fixture sender. To debug the API on the Mac, run `./scripts/dev deps:up`, then `./scripts/dev backend local`. Keep that terminal open while debugging. Stop the host process before returning to `./scripts/dev up`. Run `./scripts/dev migrate` to apply the same job independently. [Sender architecture](docs/adr/0005-push-notification-service.md)
 
-Local builds leave push delivery off. To exercise registration on the simulators, start the local backend with `RATING_PUSH_ENABLED=true ./scripts/dev backend local` and build with `LOCAL_PUSH_FIXTURE=true ./scripts/dev ios:release` or `LOCAL_PUSH_FIXTURE=true ./scripts/dev android:apk --prebuild`. The fixture uses the OS permission dialog and a synthetic token. The local backend never starts the Firebase worker. Omit the fixture flag to check push-unavailable behavior. Notification preferences and the Activity feed still work. Local backend logs rotate under `backend/.data/logs/backend.log`. To surface errors only in the terminal while keeping the full application log:
+Local builds leave push delivery off. To exercise registration on the simulators, start the local backend with `RATING_PUSH_ENABLED=true ./scripts/dev up` and build with `LOCAL_PUSH_FIXTURE=true ./scripts/dev ios:release` or `LOCAL_PUSH_FIXTURE=true ./scripts/dev android:apk --prebuild`. The fixture uses the OS permission dialog and a synthetic token. The local backend never starts the Firebase worker. Omit the fixture flag to check push-unavailable behavior. Notification preferences and the Activity feed still work. Local backend logs rotate under `backend/.data/logs/backend.log`. To surface errors only in the terminal while keeping the full application log:
 
 ```sh
 set -o pipefail
@@ -67,15 +64,7 @@ The local backend stores photos in the `howuliking-local` bucket at `http://127.
 
 ### Local photo moderation
 
-For real photo checks, start the self-hosted CPU model before starting Spring. The first build downloads the runtime and bundles the upstream model weights. It uses no cloud account or per-image API fees. The container listens on loopback and requires the matching API key.
-
-```sh
-podman compose -f compose.moderation.yaml up --build -d
-curl --fail http://127.0.0.1:8000/health
-RATING_MODERATION_URL=http://127.0.0.1:8000 RATING_MODERATION_API_KEY=local-moderation ./scripts/dev backend local
-```
-
-Wait for `model_loaded` to be `true` before uploading a photo. Uncomment the matching settings in `.env` to enable the model for future local backend launches. When the URL is unset, the local profile accepts photos after the usual JPEG checks and skips model inference. Automated tests use fixtures. Stop the model with `podman compose -f compose.moderation.yaml down`. [OpenModerate server documentation](https://github.com/karammm/openmoderate-image-moderation/blob/v1.1.6/docs/guide/server.md)
+Run `./scripts/dev moderation:up` to start OpenModerate. A running Compose API switches to its private endpoint, and subsequent `./scripts/dev up` calls keep it enabled. Check `curl --fail http://127.0.0.1:8000/health` and wait for `model_loaded` before uploading. The first image build downloads the model. Run `./scripts/dev moderation:down` to restore the local JPEG-only path. Stopping the full stack also resets moderation for the next startup. For host debugging, set `RATING_MODERATION_URL=http://127.0.0.1:8000` and the matching API key before starting the debugger. [OpenModerate server documentation](https://github.com/karammm/openmoderate-image-moderation/blob/v1.1.6/docs/guide/server.md)
 
 ### Legacy local photos
 
@@ -96,7 +85,7 @@ The command prints local host, voter, and outsider addresses plus links to a rou
 3. As voter, open the new round from **Home → To vote** or the **Notifications** bell, submit scores including a zero, and reopen the saved ballot from **Profile → Your activity**. Check the host's results in **Home → My rounds**. Use **More** to report the round and **Friends → Options** to report or block the other account. Check that blocking revokes access to the shared round.
 4. Use a disposable account to read the terms during setup, try the public [deletion page](http://127.0.0.1:8080/delete-account), and check **Profile → Settings and privacy → Delete account** with a fresh Mailpit code.
 
-Flyway creates the `howuliking` schema on startup and connects directly to PostgreSQL at `127.0.0.1:5437`. The app uses PgDog at `127.0.0.1:6432`. Both point to the same local PostgreSQL instance. If you change local credentials to include URL-reserved characters, set `RATING_PGDOG_UPSTREAM_URL` with those characters percent-encoded. Use `./scripts/dev status` and `./scripts/dev logs` to inspect the stack. `./scripts/dev down` stops the services and keeps the data volume. Once the development app is installed, `./scripts/dev mobile local` starts Metro.
+The migration job connects to `postgres:5432`. The API and worker connect to `pgdog:6432`. The Mac can reach the primary on loopback port 5437 and PgDog on 6432. If you change local credentials to include URL-reserved characters, set `RATING_PGDOG_UPSTREAM_URL` with those characters percent-encoded. Use `./scripts/dev status` and `./scripts/dev logs` to inspect the stack. `./scripts/dev down` stops the services and keeps the data volume. Once the development app is installed, `./scripts/dev mobile local` starts Metro.
 
 ## Photo uploads and storage
 
@@ -126,7 +115,7 @@ The [configuration and decision reference](docs/configuration.md) maps each prof
 | `dev` | Deployment-only PostgreSQL, Kratos, private S3-compatible object storage, self-hosted OpenModerate, and optional Firebase Cloud Messaging. | Internal build with app ID `com.howuliking.app.dev`. EAS reads the `preview` environment. |
 | `prod` | Same integrations as dev, with separate production resources and credentials. | Store build with bundle ID `com.howuliking.app`. EAS reads the `production` environment. |
 
-For a hosted backend, set `SPRING_PROFILES_ACTIVE=dev` or `SPRING_PROFILES_ACTIVE=prod` on the same container image. Use local fixtures when verifying these profiles on your Mac. These profiles require `RATING_JDBC_URL`, `RATING_DB_USER`, `RATING_DB_PASSWORD`, `RATING_JWT_ISSUER`, `RATING_PUBLIC_URL`, `RATING_JWT_JWKS`, `RATING_AUTH_ADMIN_URL`, and `RATING_AUTH_ADMIN_TOKEN` for that environment.
+For a hosted backend, set `SPRING_PROFILES_ACTIVE=dev` or `SPRING_PROFILES_ACTIVE=prod` on the same container image. Use local fixtures when verifying these profiles on your Mac. These profiles require `RATING_JDBC_URL`, `RATING_DB_USER`, `RATING_DB_PASSWORD`, `RATING_JWT_ISSUER`, `RATING_PUBLIC_URL`, `RATING_JWT_JWKS`, `RATING_AUTH_ADMIN_URL`, `RATING_AUTH_ADMIN_TOKEN`, and `RATING_REDIS_URL` for that environment. Set `RATING_OTLP_TRACES_URL` when exporting traces. Run the `migrate` image first with `RATING_MIGRATION_JDBC_URL`, `RATING_MIGRATION_USER`, `RATING_MIGRATION_PASSWORD` and the same `RATING_DB_SCHEMA` as the applications. When the runtime role differs from the migration owner, provision its schema, table and sequence privileges for existing and future objects.
 
 ### Database connections
 
@@ -134,7 +123,7 @@ Java 25 virtual threads handle blocking servlet requests. Spring Boot manages Hi
 
 Set `RATING_PHOTO_WORKERS` per app instance based on CPU, memory, object storage, and moderation capacity. It defaults to four. Workers use short primary database operations to claim and finish jobs. They release database connections during storage and moderation calls. Run Flyway against the direct primary before starting a new application version.
 
-Hosted beta can start with `RATING_JDBC_URL` pointing directly at the primary. To use PgDog, adapt [the hosted example](config/pgdog/hosted.example.toml), supply `users.toml` through secret storage, and point `RATING_JDBC_URL` to the private PgDog listener. Enable verified TLS on both connections and set `RATING_MIGRATION_JDBC_URL` to the direct primary JDBC URL. The example supports adding a managed replica. Authorization, writes, media access, and live results use the primary. PgDog can route an explicit read-only transaction to a replica even with `prefer_primary`, so transactions that read permissions or freshly committed data use the default transaction access mode. Reserve `/* pgdog_role: replica */` for queries that can tolerate lag, such as offline reports. Verify replay lag and failover in hosted `dev` before enabling replica queries. [PgDog routing](https://docs.pgdog.dev/features/load-balancer/manual-routing/) · [Read-only transactions](https://docs.pgdog.dev/features/load-balancer/transactions/)
+For both hosted applications, adapt [the hosted example](config/pgdog/hosted.example.toml), supply `users.toml` through secret storage, and point `RATING_JDBC_URL` to the private PgDog listener. Enable verified TLS on both connections and set `RATING_MIGRATION_JDBC_URL` to the direct primary JDBC URL. The example supports adding a managed replica. Authorization, writes, media access, and live results use the primary. PgDog can route an explicit read-only transaction to a replica even with `prefer_primary`, so transactions that read permissions or freshly committed data use the default transaction access mode. Reserve `/* pgdog_role: replica */` for queries that can tolerate lag, such as offline reports. Verify replay lag and failover in hosted `dev` before enabling replica queries. [PgDog routing](https://docs.pgdog.dev/features/load-balancer/manual-routing/) · [Read-only transactions](https://docs.pgdog.dev/features/load-balancer/transactions/)
 
 ### Hosted photo storage
 
@@ -158,25 +147,13 @@ Run `./scripts/dev observability:up metrics` after starting the backend to add P
 
 ### Notification service monitoring
 
-Start the local database and let the API migrate it through V28. Run this command from the repository root to enable Redis and notification service metrics and create the shared local scrape credential.
+After daily startup, run `OBS_REDIS_METRICS=true ./scripts/dev observability:up metrics` to add Redis metrics. The launcher provisions a shared credential for the API, worker and Prometheus. The optional infra and trace targets follow the groups you start and stop. To send traces from both applications, run `./scripts/dev observability:up traces`, then `RATING_TRACING_EXPORT=true ./scripts/dev up`. The host-debug launcher switches the API scrape to the Mac. Set `RATING_LOG_FILE_FORMAT=logstash` for the host process to send structured logs to Alloy.
 
-```bash
-OBS_REDIS_METRICS=true NOTIFICATION_METRICS_TARGETS=notification-service:8081 \
-  ./scripts/dev observability:up metrics
-```
-
-To enable tracing and start the local fixture worker, run both commands below.
-
-```sh
-./scripts/dev observability:up traces
-RATING_TRACING_EXPORT=true ./scripts/dev notifications:up
-```
-
-Launch or restart the local API with `RATING_PUSH_ENABLED=true RATING_TRACING_EXPORT=true RATING_LOG_FILE_FORMAT=logstash ./scripts/dev backend local`. Open **Public beta → Push notification delivery** in Grafana. The dashboard shows local P96, the exact proportion within 500 ms, provider wait, queue age, outcomes and sender resources. Use the internal worker paths `/actuator/health/liveness` and `/actuator/health/readiness` for probes. Metrics require the same bearer token as the API scrape. Compose keeps port 8081 on its private network. [Local dashboard](http://localhost:3000/d/push-delivery) · [Troubleshooting and trace lookup](docs/adr/0005-push-notification-service.md#operating-the-sender)
+Open **Public beta → Push notification delivery** in Grafana. The dashboard shows local P96, the exact proportion within 500 ms, provider wait, queue age, outcomes and sender resources. Use the internal worker paths `/actuator/health/liveness` and `/actuator/health/readiness` for probes. Metrics require the same bearer token as the API scrape. Compose keeps port 8081 on its private network. [Local dashboard](http://localhost:3000/d/push-delivery) · [Troubleshooting and trace lookup](docs/adr/0005-push-notification-service.md#operating-the-sender)
 
 Open **Redis health and capacity** to see whether Prometheus can reach the exporter, whether the exporter can reach Redis, and how much memory, CPU and network the shared instance uses. For a push incident, follow the dashboard link to **Push notification delivery** and compare hint and poll wake-ups, device claims, cache call P96 and primary fallback over the same time range. The Redis exporter is optional, private, and scraped every 30 seconds. Keep `OBS_REDIS_METRICS=true` on subsequent metrics launches while monitoring Redis. [Local Redis dashboard](http://localhost:3000/d/redis-health)
 
-Leave `NOTIFICATION_METRICS_TARGETS` empty when running without the optional sender. For multiple replicas, configure one stable host and port per process, comma-separated. Recreate Prometheus after changing targets. Hosted workers can set `RATING_LOG_FILE` to a stable per-replica path on the volume Alloy tails. Local Compose uses the container hostname to avoid concurrent writes to one file. Retire logs from decommissioned replicas according to the deployment’s retention policy.
+Leave `NOTIFICATION_METRICS_TARGETS` empty when running without the optional sender. For multiple replicas, configure one stable host and port per process, comma-separated. Rerun the metrics launcher after changing explicit targets. Hosted workers can set `RATING_LOG_FILE` to a stable per-replica path on the volume Alloy tails. Local Compose uses the container hostname to avoid concurrent writes to one file. Retire logs from decommissioned replicas according to the deployment’s retention policy.
 
 ## Verify
 
@@ -186,7 +163,7 @@ Leave `NOTIFICATION_METRICS_TARGETS` empty when running without the optional sen
 
 This regenerates the API client, runs Spring integration tests against disposable PostgreSQL and S3Mock containers, and runs the Expo type check and mobile unit tests. On macOS, start the Podman machine before running checks. The launcher uses `/var/run/docker.sock` when present and discovers the Podman machine socket when the standard socket is absent. An explicit `DOCKER_HOST` takes precedence.
 
-Edit [`backend/openapi/openapi.yaml`](backend/openapi/openapi.yaml) to change mobile endpoints. Maven generates Java interfaces and DTOs during the backend build. `./scripts/dev api:generate` also generates the TypeScript Fetch client consumed by `apps/mobile`. Flyway migrations live under `backend/src/main/resources/db/migration`.
+Edit [`backend/openapi/openapi.yaml`](backend/openapi/openapi.yaml) to change mobile endpoints. Maven generates Java interfaces and DTOs during the backend build. `./scripts/dev api:generate` also generates the TypeScript Fetch client consumed by `apps/mobile`. Flyway migrations live under `db-migrations/src/main/resources/db/migration`.
 
 With local Kratos, Mailpit, and Spring running on the default ports, run `node scripts/test-local-auth.mjs` to exercise real email codes, verified address changes, signed-token validation, protected round images and profile pictures, upload retries, session revocation, and deletion using synthetic accounts.
 
@@ -194,7 +171,7 @@ The November 20, 2026 local media check passed with 31 backend tests, 18 mobile 
 
 ## Architecture decisions and performance testing
 
-The [workstation benchmark runbook](docs/runbooks/workstation-benchmarks.md#start-the-stack-and-verify-recovery) covers the dedicated Compose topology, the repeatable fault check and Linux load tests with real or fixture moderation. The [architecture decisions](docs/adr/README.md) record the release criteria.
+The [workstation benchmark runbook](docs/runbooks/workstation-benchmarks.md#start-the-stack-and-verify-recovery) covers the workstation Helm topology, recovery scenarios and Linux load tests with real or fixture moderation. The [architecture decisions](docs/adr/README.md) record the release criteria.
 
 ## Configure store builds
 

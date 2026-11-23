@@ -75,3 +75,9 @@ spring:
     url: ${RATING_JDBC_URL:jdbc:postgresql://127.0.0.1:6432/howuliking}
     username: ${RATING_DB_USER:howuliking}
     password: ${RATING_DB_PASSWORD:local-development}
+
+---
+spring:
+  config.activate.on-profile: dev | prod
+  data.redis.url: ${RATING_REDIS_URL}
+management.opentelemetry.tracing.export.otlp.endpoint: ${RATING_OTLP_TRACES_URL:}

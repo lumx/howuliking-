@@ -32,11 +32,8 @@ spring:
         connectTimeout: 3
         socketTimeout: ${RATING_DB_SOCKET_TIMEOUT_SECONDS:8}
   flyway:
-    url: ${RATING_MIGRATION_JDBC_URL:${spring.datasource.url}}
     schemas: ${RATING_DB_SCHEMA:howuliking}
     default-schema: ${RATING_DB_SCHEMA:howuliking}
-    user: ${RATING_MIGRATION_USER:${spring.datasource.username}}
-    password: ${RATING_MIGRATION_PASSWORD:${spring.datasource.password}}
   security:
     oauth2:
       resourceserver:

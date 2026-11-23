@@ -8,6 +8,12 @@
 !backend/src/main/**
 !notification-events/
 !notification-events/pom.xml
-!notification-events/src/**
+!notification-events/src/main/**
 !notification-service/
 !notification-service/pom.xml
+!notification-service/src/main/**
+!db-migrations/
+!db-migrations/pom.xml
+!db-migrations/src/main/**
+!scripts/
+!scripts/container-readiness

@@ -1,7 +1,67 @@
 name: howuliking
+x-application-env: &application-env
+  RATING_DB_SCHEMA: ${RATING_DB_SCHEMA:-howuliking}
+  RATING_JDBC_URL: jdbc:postgresql://pgdog:6432/${RATING_DB_NAME:-howuliking}
+  RATING_DB_USER: ${RATING_DB_USER:-howuliking}
+  RATING_DB_PASSWORD: ${RATING_DB_PASSWORD:-local-development}
+  RATING_REDIS_URL: redis://redis:6379
+  RATING_SCRAPE_TOKEN: ${RATING_SCRAPE_TOKEN:-}
+  RATING_TRACING_EXPORT: ${RATING_TRACING_EXPORT:-false}
+  RATING_OTLP_TRACES_URL: http://alloy:4318/v1/traces
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"
 services:
+  migrate:
+    image: localhost/howuliking-migrate:local
+    build: {context: ., target: migrate}
+    pull_policy: never
+    environment:
+      RATING_MIGRATION_JDBC_URL: jdbc:postgresql://postgres:5432/${RATING_DB_NAME:-howuliking}
+      RATING_MIGRATION_USER: ${RATING_MIGRATION_USER:-${RATING_DB_USER:-howuliking}}
+      RATING_MIGRATION_PASSWORD: ${RATING_MIGRATION_PASSWORD:-${RATING_DB_PASSWORD:-local-development}}
+      RATING_DB_SCHEMA: ${RATING_DB_SCHEMA:-howuliking}
+    depends_on:
+      postgres: {condition: service_healthy}
+  api:
+    image: localhost/howuliking-api:local
+    build: {context: ., target: api-local}
+    pull_policy: never
+    mem_limit: 640m
+    environment:
+      <<: *application-env
+      SPRING_PROFILES_ACTIVE: local,compose
+      RATING_AUTH_ADMIN_URL: http://kratos:4434
+      RATING_LOCAL_AUTH_JWKS_FILE: /run/keys/public.jwks.json
+      RATING_STORAGE_ENDPOINT: http://s3mock:9090
+      RATING_STORAGE_UPLOAD_ENDPOINT: http://127.0.0.1:9090
+      RATING_MODERATION_URL: ${COMPOSE_MODERATION_URL:-}
+      RATING_MODERATION_API_KEY: ${RATING_MODERATION_API_KEY:-local-moderation}
+      RATING_PUSH_ENABLED: ${RATING_PUSH_ENABLED:-false}
+      RATING_DB_POOL_SIZE: ${RATING_DB_POOL_SIZE:-8}
+      RATING_PHOTO_WORKERS: ${RATING_PHOTO_WORKERS:-4}
+      RATING_PHOTO_POLL_MS: ${RATING_PHOTO_POLL_MS:-1000}
+      RATING_STORAGE_CALL_MS: ${RATING_STORAGE_CALL_MS:-8000}
+      RATING_MODERATION_CONNECT_MS: ${RATING_MODERATION_CONNECT_MS:-3000}
+      RATING_MODERATION_READ_MS: ${RATING_MODERATION_READ_MS:-15000}
+      RATING_AUTH_ADMIN_CONNECT_MS: ${RATING_AUTH_ADMIN_CONNECT_MS:-5000}
+      RATING_AUTH_ADMIN_READ_MS: ${RATING_AUTH_ADMIN_READ_MS:-10000}
+      RATING_LOG_FILE: /app-logs/backend.log
+      RATING_LOG_FILE_FORMAT: logstash
+    volumes:
+      - ${LOCAL_AUTH_KEY_DIR:-./.data/auth}/public.jwks.json:/run/keys/public.jwks.json:ro
+      - api-logs:/app-logs
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      pgdog: {condition: service_started}
+      redis: {condition: service_started}
+      s3mock: {condition: service_healthy}
+      auth-ingress: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, readiness, "8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
   redis:
-    profiles: [notifications]
     image: docker.io/library/redis:8.10.1-alpine
     mem_limit: 96m
     command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
@@ -9,25 +69,26 @@ services:
       - "127.0.0.1:${RATING_REDIS_PORT:-6379}:6379"
   notification-service:
     stop_grace_period: 60s
-    profiles: [notifications]
     mem_limit: 384m
     environment:
+      <<: *application-env
       SPRING_PROFILES_ACTIVE: local
-      RATING_DB_SCHEMA: ${RATING_DB_SCHEMA:-howuliking}
-      RATING_JDBC_URL: jdbc:postgresql://pgdog:6432/${RATING_DB_NAME:-howuliking}
-      RATING_DB_USER: ${RATING_DB_USER:-howuliking}
-      RATING_DB_PASSWORD: ${RATING_DB_PASSWORD:-local-development}
-      RATING_REDIS_URL: redis://redis:6379
-      RATING_SCRAPE_TOKEN: ${RATING_SCRAPE_TOKEN:-}
-      RATING_TRACING_EXPORT: ${RATING_TRACING_EXPORT:-false}
-      RATING_OTLP_TRACES_URL: ${NOTIFICATION_OTLP_TRACES_URL:-http://alloy:4318/v1/traces}
+      NOTIFICATION_DB_POOL_SIZE: ${NOTIFICATION_DB_POOL_SIZE:-3}
       RATING_LOG_FILE: /notification-logs/worker-$${HOSTNAME}.log
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"
     volumes:
       - notification-logs:/notification-logs
     depends_on:
       pgdog: {condition: service_started}
-    build: ./notification-service
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+    image: localhost/howuliking-notification-service:local
+    build: {context: ., target: notification-service}
+    pull_policy: never
+    healthcheck:
+      test: [CMD, readiness, "8081"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
   postgres:
     mem_limit: 512m
     image: localhost/howuliking-postgres:17-r1
@@ -83,7 +144,70 @@ services:
       - "127.0.0.1:9090:9090"
     volumes:
       - s3mock:/s3mockroot
+      - ./scripts/container-readiness:/usr/local/bin/readiness:ro
+    healthcheck:
+      test: [CMD, bash, /usr/local/bin/readiness, "9090", "/howuliking-local?max-keys=0"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+  mailpit:
+    image: docker.io/axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    ports:
+      - "127.0.0.1:18025:8025"
+      - "127.0.0.1:1025:1025"
+  kratos-migrate:
+    image: localhost/howuliking-kratos:v26.2.0-r1
+    build: ./config/images/kratos
+    pull_policy: never
+    command: migrate sql -e --yes --config /etc/kratos/kratos.yaml
+    volumes:
+      - ./config/auth:/etc/kratos:ro
+      - identities:/var/lib/kratos
+  kratos:
+    image: localhost/howuliking-kratos:v26.2.0-r1
+    pull_policy: never
+    command: serve --watch-courier --sqa-opt-out --config /etc/kratos/kratos.yaml
+    depends_on:
+      kratos-migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    ports:
+      - "127.0.0.1:4434:4434"
+    volumes:
+      - ./config/auth:/etc/kratos:ro
+      - ${LOCAL_AUTH_KEY_DIR:-./.data/auth}/signing.jwks.json:/run/kratos/signing.jwks.json:ro
+      - identities:/var/lib/kratos
+  auth-ingress:
+    image: docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    depends_on:
+      - kratos
+    ports:
+      - "127.0.0.1:4433:4433"
+    volumes:
+      - ./config/auth/Caddyfile:/etc/caddy/Caddyfile:ro
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:4433/health/ready]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+  openmoderate:
+    profiles: [moderation]
+    image: localhost/howuliking-openmoderate:1.1.6-r1
+    pull_policy: never
+    build: ./config/openmoderate
+    environment:
+      OPENMODERATE_API_KEY: ${RATING_MODERATION_API_KEY:-local-moderation}
+      OPENMODERATE_ALLOW_URLS: "false"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+    ports:
+      - "127.0.0.1:${RATING_MODERATION_PORT:-8000}:8000"
+
 volumes:
+  api-logs:
+  identities:
+    name: ${LOCAL_IDENTITY_VOLUME:-${COMPOSE_PROJECT_NAME:-howuliking}-auth_identities}
   notification-logs:
   postgres:
   s3mock:

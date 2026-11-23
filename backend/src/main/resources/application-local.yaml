@@ -3,8 +3,6 @@ spring:
     url: ${RATING_JDBC_URL:jdbc:postgresql://127.0.0.1:${RATING_PGDOG_PORT:6432}/${RATING_DB_NAME:howuliking}}
     username: ${RATING_DB_USER:howuliking}
     password: ${RATING_DB_PASSWORD:local-development}
-  flyway:
-    url: ${RATING_MIGRATION_JDBC_URL:jdbc:postgresql://127.0.0.1:${RATING_DB_PORT:5437}/${RATING_DB_NAME:howuliking}}
   security:
     oauth2:
       resourceserver:
@@ -15,7 +13,8 @@ rating:
   public-url: ${RATING_PUBLIC_URL:http://localhost:8080}
   app-scheme: howuliking-local
   support-email: ${RATING_SUPPORT_EMAIL:support@howuliking.test}
-  storage-endpoint: http://127.0.0.1:9090
+  storage-endpoint: ${RATING_STORAGE_ENDPOINT:http://127.0.0.1:9090}
+  storage-upload-endpoint: ${RATING_STORAGE_UPLOAD_ENDPOINT:}
   storage-region: us-east-1
   storage-bucket: howuliking-local
   storage-access-key: local-development

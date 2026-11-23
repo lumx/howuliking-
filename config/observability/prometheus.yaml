@@ -4,26 +4,30 @@ global:
 rule_files: [/etc/prometheus/alerts.yaml]
 alerting:
   alertmanagers:
-    - static_configs:
-        - targets: [alertmanager:9093]
+    - file_sd_configs:
+        - files: [/etc/prometheus/targets/alertmanager.json]
+          refresh_interval: 5s
 scrape_configs:
   - job_name: spring
     metrics_path: /actuator/prometheus
     authorization:
       credentials_file: /etc/prometheus/scrape-token
-    static_configs:
-      - targets: [APP_METRICS_TARGETS]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/spring.json]
+        refresh_interval: 5s
   - job_name: notifications
     metrics_path: /actuator/prometheus
     authorization:
       credentials_file: /etc/prometheus/scrape-token
-    static_configs:
-      - targets: [NOTIFICATION_METRICS_TARGETS]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/notifications.json]
+        refresh_interval: 5s
   - job_name: redis
     scrape_interval: 30s
     scrape_timeout: 5s
-    static_configs:
-      - targets: [REDIS_METRICS_TARGET]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/redis.json]
+        refresh_interval: 5s
     metric_relabel_configs:
       - source_labels: [__name__]
         regex: 'redis_(up|memory_(used_bytes|used_rss_bytes|max_bytes)|cpu_(sys|user)_seconds_total|connected_clients|blocked_clients|pubsub_clients|commands_processed_total|evicted_keys_total|expired_keys_total|keyspace_(hits|misses)_total|rejected_connections_total|net_(input|output)_bytes_total)'
@@ -32,11 +36,14 @@ scrape_configs:
     static_configs:
       - targets: [pgdog:9090]
   - job_name: postgres
-    static_configs:
-      - targets: [postgres-exporter:9187]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/postgres.json]
+        refresh_interval: 5s
   - job_name: host
-    static_configs:
-      - targets: [node-exporter:9100]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/host.json]
+        refresh_interval: 5s
   - job_name: alloy
-    static_configs:
-      - targets: [alloy:12345]
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/alloy.json]
+        refresh_interval: 5s

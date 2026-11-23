@@ -3,19 +3,19 @@ services:
     image: docker.io/prom/prometheus:v3.12.0
     profiles: [metrics]
     mem_limit: 256m
-    entrypoint: ["/bin/sh", "/etc/prometheus/entrypoint.sh"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yaml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=14d
+      - --storage.tsdb.retention.size=1GB
     environment:
       GOMEMLIMIT: 176MiB
-      APP_METRICS_TARGET: ${APP_METRICS_TARGET:-host.containers.internal:8080}
-      OBS_REDIS_METRICS: ${OBS_REDIS_METRICS:-false}
-      NOTIFICATION_METRICS_TARGETS: ${NOTIFICATION_METRICS_TARGETS:-}
-      APP_METRICS_TARGETS: ${APP_METRICS_TARGETS:-}
     ports: ["127.0.0.1:9091:9090"]
     volumes:
-      - ./config/observability/prometheus.yaml:/etc/prometheus/template.yaml:ro
-      - ./config/observability/prometheus-entrypoint.sh:/etc/prometheus/entrypoint.sh:ro
+      - ./config/observability/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
       - ./config/observability/alerts.yaml:/etc/prometheus/alerts.yaml:ro
       - ${OBS_SECRETS_DIR:-./.data/observability}/scrape-token:/etc/prometheus/scrape-token:ro
+      - ${OBS_SECRETS_DIR:-./.data/observability}/targets:/etc/prometheus/targets:ro
       - prometheus:/prometheus
   grafana:
     image: docker.io/grafana/grafana:13.0.13@sha256:9b031995a5483a44f80a5dd214a70cecb31448b42d765b44d3756e17b855775f
@@ -95,7 +95,8 @@ services:
     ports: ["127.0.0.1:4318:4318"]
     volumes:
       - ./config/observability/config.alloy:/etc/alloy/config.alloy:ro
-      - ${OBS_APP_LOG_DIR:-./.data/logs}:/app-logs:ro
+      - api-logs:/app-logs:ro
+      - ${OBS_APP_LOG_DIR:-./.data/logs}:/host-app-logs:ro
       - notification-logs:/notification-logs:ro
       - alloy:/var/lib/alloy
   loki:
@@ -149,6 +150,7 @@ services:
       start_period: 2m
       retries: 3
 volumes:
+  api-logs:
   notification-logs:
   prometheus:
   grafana:

@@ -29,7 +29,7 @@ compose() {
 }
 
 maven() {
-    backend/mvnw -q -ntp -f pom.xml -pl notification-events -am install -DskipTests
+    backend/mvnw -q -ntp -f pom.xml -pl notification-events,db-migrations -am install -DskipTests
     (cd backend && ./mvnw --batch-mode --no-transfer-progress "$@")
 }
 
@@ -46,43 +46,85 @@ backend_verify() {
     backend/mvnw -B -ntp -f pom.xml verify -Dsurefire.failIfNoSpecifiedTests=false "$@"
 }
 
+prepare_local() {
+    load_local_env
+    node scripts/local-auth-keys.mjs "${LOCAL_AUTH_KEY_DIR:-$PWD/.data/auth}"
+    bash scripts/observability init
+    load_scrape_token
+}
+
+build_apps() {
+    for spec in migrate:migrate api:api-local notification-service:notification-service; do
+        podman build -q --target "${spec#*:}" -t "localhost/howuliking-${spec%:*}:local" . >/dev/null
+    done
+}
+
+ensure_image() {
+    podman image exists "$1" || podman build -q -t "$1" "$2" >/dev/null
+}
+
 case "${1:-}" in
-    up)
-        load_local_env
-        compose up -d
-        for ((attempt = 0; attempt < 40; attempt++)); do
-            if compose exec -T -e PGPASSWORD="${RATING_DB_PASSWORD:-local-development}" postgres \
-                psql -h pgdog -p 6432 -U "${RATING_DB_USER:-howuliking}" -d "${RATING_DB_NAME:-howuliking}" \
-                -X -qAt -v ON_ERROR_STOP=1 -c 'select 1' >/dev/null 2>&1 \
-                && curl --fail --silent --max-time 2 --noproxy '*' http://127.0.0.1:9090/howuliking-local >/dev/null; then
-                exit 0
+    up|deps:up)
+        prepare_local
+        ensure_image localhost/howuliking-postgres:17-r1 config/images/postgres
+        ensure_image localhost/howuliking-s3mock:5.2.3-r1 config/images/s3mock
+        ensure_image localhost/howuliking-kratos:v26.2.0-r1 config/images/kratos
+        build_apps
+        if [[ "$1" == deps:up ]]; then
+            bash scripts/observability app-targets host
+            compose stop api
+            compose up -d --wait notification-service s3mock auth-ingress
+        else
+            bash scripts/observability app-targets compose
+            moderator=$(compose --profile moderation ps --all --quiet openmoderate)
+            if [[ -n "$moderator" ]]; then
+                COMPOSE_MODERATION_URL=http://openmoderate:8000 compose --profile moderation up -d --wait
+            else
+                compose up -d --wait
             fi
-            sleep 1
-        done
-        compose logs --tail=12 postgres pgdog s3mock
-        echo "PostgreSQL through PgDog or the local S3 bucket did not become ready." >&2
-        exit 1
+        fi
+        ;;
+    migrate)
+        load_local_env
+        ensure_image localhost/howuliking-postgres:17-r1 config/images/postgres
+        podman build -q --target migrate -t localhost/howuliking-migrate:local . >/dev/null
+        compose run --rm migrate
         ;;
     notifications:up)
-        load_local_env
-        load_scrape_token
-        backend/mvnw -B -ntp -f pom.xml -pl notification-service -am -DskipTests package
-        compose --profile notifications up -d --build redis notification-service
+        prepare_local
+        ensure_image localhost/howuliking-postgres:17-r1 config/images/postgres
+        build_apps
+        bash scripts/observability sender-target up
+        compose up -d --wait notification-service
         ;;
     notifications:down)
         load_local_env
-        compose --profile notifications stop notification-service redis
+        compose stop notification-service
+        bash scripts/observability sender-target down
         ;;
-    down) load_local_env; compose --profile notifications down ;;
-    auth:up|auth:down)
-        auth_dir="$PWD/.data/auth"
-        if [[ "$1" == auth:up ]]; then
-            node scripts/local-auth-keys.mjs "$auth_dir"
-            podman compose -f compose.auth.yaml up -d
+    moderation:up|moderation:down)
+        prepare_local
+        moderation_url=
+        if [[ "$1" == moderation:up ]]; then
+            ensure_image localhost/howuliking-openmoderate:1.1.6-r1 config/openmoderate
+            compose --profile moderation up -d --wait openmoderate
+            moderation_url=http://openmoderate:8000
         else
-            podman compose -f compose.auth.yaml down
+            compose --profile moderation rm --stop --force openmoderate
+        fi
+        running_api=$(compose ps --status running --quiet api)
+        if [[ -n "$running_api" ]]; then
+            COMPOSE_MODERATION_URL="$moderation_url" compose up -d --wait api
         fi
         ;;
+    down)
+        load_local_env
+        bash scripts/observability down full
+        compose --profile moderation stop
+        compose --profile moderation rm --force openmoderate
+        ;;
+    auth:up) prepare_local; ensure_image localhost/howuliking-kratos:v26.2.0-r1 config/images/kratos; compose up -d auth-ingress ;;
+    auth:down) compose stop auth-ingress kratos mailpit ;;
     status) load_local_env; compose ps ;;
     observability:up|observability:down|observability:status|observability:sample|observability:size)
         load_local_env
@@ -90,7 +132,7 @@ case "${1:-}" in
         ;;
     logs)
         load_local_env
-        compose logs --tail=30 -f postgres pgdog s3mock 2>&1 |
+        compose logs --tail=30 -f api notification-service migrate postgres pgdog s3mock 2>&1 |
             awk 'tolower($0) ~ /(^|[^[:alpha:]])(error|fatal|panic)([^[:alpha:]]|$)/ { print; fflush() }'
         ;;
     api:generate)
@@ -101,7 +143,7 @@ case "${1:-}" in
         validate_profile "$profile"
         if [[ "$profile" == local ]]; then
             load_local_env
-            export RATING_LOCAL_AUTH_JWKS_FILE="${RATING_LOCAL_AUTH_JWKS_FILE:-$PWD/.data/auth/public.jwks.json}"
+            export RATING_LOCAL_AUTH_JWKS_FILE="${RATING_LOCAL_AUTH_JWKS_FILE:-${LOCAL_AUTH_KEY_DIR:-$PWD/.data/auth}/public.jwks.json}"
             export RATING_AUTH_ADMIN_URL="${RATING_AUTH_ADMIN_URL:-http://127.0.0.1:4434}"
             load_scrape_token
             if [[ "${RATING_LOG_FILE_FORMAT:-}" == logstash ]]; then
@@ -143,8 +185,8 @@ case "${1:-}" in
         ;;
     *)
         cat >&2 <<EOF
-Usage: $0 {up|down|auth:up|auth:down|status|logs|api:generate|backend:verify|check}
-       $0 notifications:{up|down}
+Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|api:generate|backend:verify|check}
+       $0 {notifications|moderation}:{up|down}
        $0 {backend|mobile|ios|android} [local|dev|prod]
        $0 observability:{up|down|status} [metrics|infra|traces|crash|full]
        $0 observability:sample

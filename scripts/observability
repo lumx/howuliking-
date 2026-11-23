@@ -29,6 +29,95 @@ if [[ "${1:-}" == sample ]]; then
     exec python3 scripts/observability-container-metrics.py "$OBS_TEXTFILE_DIR"
 fi
 
+# The same credential is available before either application or Prometheus starts.
+if [[ "$1" == init || "$1" == up ]]; then
+    umask 077
+    mkdir -p "$OBS_SECRETS_DIR"
+    chmod 0700 "$OBS_SECRETS_DIR"
+    if [[ ! -s "$OBS_SECRETS_DIR/scrape-token" ]]; then
+        token_file=$(mktemp "$OBS_SECRETS_DIR/.token.XXXXXX")
+        if [[ -n "${RATING_SCRAPE_TOKEN:-}" ]]; then
+            printf '%s' "$RATING_SCRAPE_TOKEN" > "$token_file"
+        else
+            openssl rand -hex 32 > "$token_file"
+        fi
+        chmod 0444 "$token_file"
+        ln "$token_file" "$OBS_SECRETS_DIR/scrape-token" 2>/dev/null || test -s "$OBS_SECRETS_DIR/scrape-token"
+        rm "$token_file"
+    fi
+    if [[ -n "${RATING_SCRAPE_TOKEN:-}" && "$RATING_SCRAPE_TOKEN" != "$(<"$OBS_SECRETS_DIR/scrape-token")" ]]; then
+        echo 'RATING_SCRAPE_TOKEN differs from the local Prometheus credential.' >&2
+        exit 1
+    fi
+    [[ "$1" != init ]] || exit 0
+fi
+
+compose_obs() {
+    local files=(-f compose.yaml -f compose.observability.yaml)
+    if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then
+        files+=(-f config/observability/glitchtip-mac.compose.yaml)
+    fi
+    podman compose "${files[@]}" \
+        --profile metrics --profile redis-metrics --profile infra --profile traces --profile crash "$@"
+}
+
+# File discovery tracks operator intent. A failed exporter stays a scrape target.
+write_target() {
+    local name="$1" addr="$2" tmp
+    if [[ -n "$addr" && ! "$addr" =~ ^[a-zA-Z0-9.:-]+(,[a-zA-Z0-9.:-]+)*$ ]]; then
+        echo "Invalid scrape address for $name." >&2
+        return 1
+    fi
+    mkdir -p "$OBS_SECRETS_DIR/targets"
+    chmod 0755 "$OBS_SECRETS_DIR/targets"
+    tmp=$(mktemp "$OBS_SECRETS_DIR/targets/.target.XXXXXX")
+    python3 -c 'import json, sys
+addresses = sys.argv[1]
+json.dump([{"targets": addresses.split(",")}] if addresses else [], sys.stdout)' "$addr" > "$tmp"
+    chmod 0644 "$tmp"
+    mv "$tmp" "$OBS_SECRETS_DIR/targets/$name.json"
+}
+
+update_targets() {
+    local group="${2:-metrics}" action="$1" name enabled=""
+    [[ "$action" != up ]] || enabled=true
+    for name in redis postgres host alertmanager alloy; do
+        [[ -f "$OBS_SECRETS_DIR/targets/$name.json" ]] || write_target "$name" ""
+    done
+    if [[ "$group" == metrics || "$group" == full ]]; then
+        local redis=""
+        if [[ "$action" == up && "${OBS_REDIS_METRICS:-false}" == true ]]; then redis=redis-exporter:9121; fi
+        write_target redis "$redis"
+    fi
+    if [[ "$group" == infra || "$group" == full ]]; then
+        write_target postgres "${enabled:+postgres-exporter:9187}"
+        write_target host "${enabled:+node-exporter:9100}"
+        write_target alertmanager "${enabled:+alertmanager:9093}"
+    fi
+    if [[ "$group" == traces || "$group" == full ]]; then
+        write_target alloy "${enabled:+alloy:12345}"
+    fi
+}
+
+case "$1" in
+    app-targets)
+        case "$2" in
+            compose) api=api:8080 ;;
+            host) api=host.containers.internal:8080 ;;
+            *) exit 2 ;;
+        esac
+        write_target spring "${APP_METRICS_TARGETS:-${APP_METRICS_TARGET:-$api}}"
+        write_target notifications "${NOTIFICATION_METRICS_TARGETS-notification-service:8081}"
+        exit ;;
+    sender-target)
+        case "$2" in
+            up) write_target notifications "${NOTIFICATION_METRICS_TARGETS-notification-service:8081}" ;;
+            down) write_target notifications "" ;;
+            *) exit 2 ;;
+        esac
+        exit ;;
+esac
+
 metrics=(prometheus grafana)
 if [[ ${OBS_REDIS_METRICS:-false} == true || "$1" == down || "$1" == status ]]; then
     metrics+=(redis-exporter)
@@ -45,26 +134,17 @@ case "${2:-metrics}" in
     *) echo 'Select metrics, infra, traces, crash, or full.' >&2; exit 2 ;;
 esac
 
-compose_obs() {
-    local files=(-f compose.yaml -f compose.observability.yaml)
-    if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then
-        files+=(-f config/observability/glitchtip-mac.compose.yaml)
-    fi
-    podman compose "${files[@]}" \
-        --profile metrics --profile redis-metrics --profile infra --profile traces --profile crash "$@"
-}
-
 if [[ "$1" == status ]]; then compose_obs ps "${services[@]}"; exit; fi
-if [[ "$1" == down ]]; then compose_obs stop "${services[@]}"; exit; fi
+if [[ "$1" == down ]]; then compose_obs stop "${services[@]}"; update_targets "$@"; exit; fi
 [[ "$1" == up ]] || exit 2
 
 umask 077
 mkdir -p "$OBS_SECRETS_DIR" "$OBS_TEXTFILE_DIR" "$OBS_APP_LOG_DIR"
 chmod 0755 "$OBS_TEXTFILE_DIR" "$OBS_APP_LOG_DIR"
-for name in scrape-token grafana-password grafana-db-password postgres-exporter-password crash-db-password crash-secret-key; do
+for name in grafana-password grafana-db-password postgres-exporter-password crash-db-password crash-secret-key; do
     if [[ ! -s "$OBS_SECRETS_DIR/$name" ]]; then
         openssl rand -hex 32 > "$OBS_SECRETS_DIR/$name"
-        if [[ "$name" == scrape-token || "$name" == grafana-password ]]; then
+        if [[ "$name" == grafana-password ]]; then
             chmod 0444 "$OBS_SECRETS_DIR/$name"
         fi
     fi
@@ -75,6 +155,7 @@ export OBS_CRASH_DB_PASSWORD="$(<"$OBS_SECRETS_DIR/crash-db-password")"
 export OBS_CRASH_SECRET_KEY="$(<"$OBS_SECRETS_DIR/crash-secret-key")"
 
 if [[ "${2:-metrics}" != traces ]]; then
+    podman compose -f compose.yaml run --rm --no-deps migrate
     # Stream values to psql to keep the role passwords out of its process arguments.
     # Generated passwords are hex. Quote the configurable identifiers as psql variables.
     schema="${RATING_DB_SCHEMA:-howuliking}"
@@ -86,5 +167,17 @@ if [[ "${2:-metrics}" != traces ]]; then
     } | podman compose -f compose.yaml exec -T postgres \
         psql -Xq -v ON_ERROR_STOP=1 -v app_db="$OBS_APP_DB_NAME" -v schema="$schema" \
         -U "${RATING_DB_USER:-howuliking}" -d "$OBS_APP_DB_NAME"
+fi
+if [[ "${2:-metrics}" == metrics || "${2:-metrics}" == full ]]; then
+    if [[ ! -f "$OBS_SECRETS_DIR/targets/spring.json" || -n "${APP_METRICS_TARGETS:-${APP_METRICS_TARGET:-}}" ]]; then
+        write_target spring "${APP_METRICS_TARGETS:-${APP_METRICS_TARGET:-api:8080}}"
+    fi
+    if [[ ! -f "$OBS_SECRETS_DIR/targets/notifications.json" || -n "${NOTIFICATION_METRICS_TARGETS+x}" ]]; then
+        write_target notifications "${NOTIFICATION_METRICS_TARGETS-notification-service:8081}"
+    fi
+fi
+update_targets "$@"
+if [[ "${2:-metrics}" == metrics || "${2:-metrics}" == full ]] && [[ "${OBS_REDIS_METRICS:-false}" != true ]]; then
+    compose_obs stop redis-exporter
 fi
 compose_obs up -d --no-deps "${services[@]}"
