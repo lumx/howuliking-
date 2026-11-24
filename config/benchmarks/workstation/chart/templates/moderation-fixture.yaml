@@ -21,8 +21,15 @@ spec:
           readinessProbe: {tcpSocket: {port: 8000}}
           env:
             {{- include "bench.secret" (list "BENCH_MODEL_KEY" "BENCH_MODEL_KEY") | nindent 12 }}
+            - {name: BENCH_STORAGE_FAULT, value: {{ eq .Values.moderation "fault" | quote }}}
           volumeMounts:
+          {{- if eq .Values.moderation "fault" }}
+          - {name: tls, mountPath: /tls, readOnly: true}
+          {{- end }}
           - {name: config, mountPath: /bench}
       volumes:
+      {{- if eq .Values.moderation "fault" }}
+      {{- include "bench.storageTLS" . | nindent 6 }}
+      {{- end }}
       - {name: config, configMap: {name: bench-files}}
 {{- end }}

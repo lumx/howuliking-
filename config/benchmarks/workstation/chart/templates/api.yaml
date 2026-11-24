@@ -5,7 +5,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: {name: {{ $name }}}
 spec:
-  replicas: {{ $replicas }}
+  replicas: {{ ternary 0 $replicas (ne $.Values.nativeHost "") }}
+  strategy: {type: Recreate, rollingUpdate: null}
   selector: {matchLabels: {app: {{ $name }}}}
   template:
     metadata: {labels: {app: {{ $name }}, component: api}}
@@ -22,7 +23,7 @@ spec:
           image: {{ $.Values.images.nginx }}
           command: [sh, -ec]
           args:
-            - 'cat /etc/hosts > /names/hosts; echo "${INGRESS_SERVICE_HOST:?} api.bench.test auth.bench.test objects.bench.test photos.objects.bench.test" >> /names/hosts'
+            - 'cat /etc/hosts > /names/hosts; echo "${INGRESS_SERVICE_HOST:?} api.bench.test auth.bench.test" >> /names/hosts; echo "${PRIVATE_STORAGE_SERVICE_HOST:?} objects.bench.test photos.objects.bench.test" >> /names/hosts'
           volumeMounts: [{name: names, mountPath: /names}]
       containers:
         - name: api
@@ -57,7 +58,8 @@ spec:
             - {name: RATING_JWT_JWKS, value: "https://auth.bench.test:18443/.well-known/jwks.json"}
             - {name: RATING_AUTH_ADMIN_URL, value: "https://auth.bench.test:8444"}
             - {name: RATING_SUPPORT_EMAIL, value: operator@bench.test}
-            - {name: RATING_STORAGE_ENDPOINT, value: "https://objects.bench.test:18443"}
+            - {name: RATING_STORAGE_ENDPOINT, value: "https://objects.bench.test:8445"}
+            - {name: RATING_STORAGE_UPLOAD_ENDPOINT, value: "https://objects.bench.test:18443"}
             - {name: RATING_STORAGE_REGION, value: us-east-1}
             - {name: RATING_STORAGE_BUCKET, value: photos}
             - {name: RATING_STORAGE_ACCESS_KEY, value: bench}

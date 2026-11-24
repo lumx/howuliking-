@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "nativeHost": {
+      "description": "Private MacBook IPv4 address, or empty for Linux pods",
+      "anyOf": [
+        {"const": ""},
+        {"type": "string", "format": "ipv4", "pattern": "^(10[.]|192[.]168[.]|172[.](1[6-9]|2[0-9]|3[01])[.])"}
+      ]
+    },
+    "identityStore": {"enum": ["postgres", "sqlite"]},
+    "api": {
+      "type": "object",
+      "required": ["a", "b"],
+      "properties": {
+        "a": {"const": 1},
+        "b": {"type": "integer", "minimum": 0, "maximum": 1}
+      }
+    }
+  }
+}

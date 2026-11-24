@@ -6,9 +6,23 @@ import subprocess
 import tempfile
 
 state = Path(os.environ.get("BENCH_STATE_DIR", ".data/workstation-bench"))
+
+
+def identity_password(directory):
+    # Link a completed file so concurrent initializers never replace an existing password.
+    with tempfile.NamedTemporaryFile(dir=directory) as tmp:
+        tmp.write(secrets.token_hex(32).encode())
+        tmp.flush()
+        try:
+            os.link(tmp.name, directory / "kratos-password")
+        except FileExistsError:
+            pass
+
+
 if state.is_dir():
     if not (state / "settings.env").is_file():
         raise SystemExit("Benchmark state is incomplete.")
+    identity_password(state)
     raise SystemExit(0)
 
 os.umask(0o077)
@@ -47,4 +61,5 @@ with tempfile.TemporaryDirectory(dir=state.parent) as tmp:
         "-CA", ca, "-CAkey", Path(tmp) / "ca.key", "-CAcreateserial", "-extfile", out / "leaf.ext", "-out", leaf)
     run("keytool", "-importcert", "-noprompt", "-alias", "bench", "-file", ca,
         "-storetype", "PKCS12", "-keystore", out / "trust.p12", "-storepass", "changeit")
+    identity_password(out)
     out.rename(state)

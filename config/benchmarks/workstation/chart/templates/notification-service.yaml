@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: {name: notification-service}
 spec:
-  replicas: {{ .Values.sender.replicas }}
+  replicas: {{ ternary 0 .Values.sender.replicas (ne .Values.nativeHost "") }}
   strategy: {type: Recreate}
   selector: {matchLabels: {app: notification-service}}
   template:

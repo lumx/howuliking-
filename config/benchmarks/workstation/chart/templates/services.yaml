@@ -1,4 +1,4 @@
-{{- range $name, $ports := dict "postgres" (list 5432) "standby" (list 5432) "pgdog" (list 6432 9090) "redis" (list 6379) "kratos" (list 4433 4434) "mailpit" (list 1025 8025) "storage" (list 8333 9340) "moderation-fixture" (list 8000 8334) "openmoderate" (list 8000) "ingress" (list 18443 8444) "api-a" (list 8080) "api-b" (list 8080) "notification-service" (list 8081) }}
+{{- range $name, $ports := dict "postgres" (list 5432) "standby" (list 5432) "pgdog" (list 6432 9090) "redis" (list 6379) "kratos" (list 4433 4434) "mailpit" (list 1025 8025) "storage" (list 8333 9340) "moderation-fixture" (list 8000) "openmoderate" (list 8000) "ingress" (list 18443 8444) "api-a" (list 8080) "api-b" (list 8080) "notification-service" (list 8081) }}
 ---
 apiVersion: v1
 kind: Service
@@ -22,3 +22,10 @@ metadata: {name: api}
 spec:
   selector: {component: api}
   ports: [{name: http, port: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: private-storage}
+spec:
+  selector: {app: {{ ternary "moderation-fixture" "storage" (eq .Values.moderation "fault") }}}
+  ports: [{name: https, port: 8445, targetPort: 8445}]

@@ -17,8 +17,14 @@ spec:
       - name: migrate-identities
         image: {{ .Values.images.kratos }}
         args: [migrate, sql, -e, --yes, --config, /etc/kratos/kratos.yaml]
+        {{- if eq .Values.identityStore "postgres" }}
+        env:
+          {{- include "bench.identityDSN" . | nindent 10 }}
+        {{- end }}
         volumeMounts:
+          {{- if eq .Values.identityStore "sqlite" }}
           - {name: data, mountPath: /var/lib/kratos}
+          {{- end }}
           - {name: config, mountPath: /etc/kratos}
           - {name: signing, mountPath: /run/kratos}
       containers:
@@ -28,19 +34,27 @@ spec:
           args: [serve, --watch-courier, --sqa-opt-out, --config, /etc/kratos/kratos.yaml]
           readinessProbe: {httpGet: {port: 4434, path: /health/ready}}
           env:
+            {{- if eq .Values.identityStore "postgres" }}
+            {{- include "bench.identityDSN" . | nindent 12 }}
+            {{- end }}
             - {name: SERVE_PUBLIC_BASE_URL, value: "https://auth.bench.test:18443/"}
             - {name: SELFSERVICE_DEFAULT_BROWSER_RETURN_URL, value: "https://api.bench.test:18443/"}
             - {name: SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: "true"}
             {{- include "bench.secret" (list "SECRETS_COOKIE" "BENCH_COOKIE_SECRET") | nindent 12 }}
             {{- include "bench.secret" (list "SECRETS_CIPHER" "BENCH_CIPHER_SECRET") | nindent 12 }}
           volumeMounts:
+          {{- if eq .Values.identityStore "sqlite" }}
           - {name: data, mountPath: /var/lib/kratos}
+          {{- end }}
           - {name: config, mountPath: /etc/kratos}
           - {name: signing, mountPath: /run/kratos}
       volumes:
+      {{- if eq .Values.identityStore "sqlite" }}
       - {name: data, persistentVolumeClaim: {claimName: kratos}}
+      {{- end }}
       - {name: config, configMap: {name: bench-files}}
       - {name: signing, secret: {secretName: bench-signer}}
+{{- if eq .Values.identityStore "sqlite" }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -48,3 +62,4 @@ metadata: {name: kratos}
 spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: {{ .Values.storageSize }}}}
+{{- end }}

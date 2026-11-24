@@ -24,9 +24,13 @@ monitoring:
   enabled: false
   hostTargets: []  # Private node-exporter endpoints on the Linux workstation.
 clusterDomain: cluster.local
+# Set to the MacBook's private IPv4 address for native Java processes.
+# Empty runs API and sender pods on the workstation.
+nativeHost: ""
+identityStore: postgres  # sqlite is for existing synthetic installations
 api:
   a: 1
-  b: 1
+  b: 0  # Set to 1 after measuring A to exercise cross-pod retries and recovery.
   pool: 8
   photoWorkers: 4
   resources:

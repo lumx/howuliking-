@@ -269,7 +269,14 @@ const lock = state + '/faults.lock';
 assert.equal(await kube('get', 'namespace', 'howuliking-bench', '-o', 'jsonpath={.metadata.labels.purpose}'), 'howuliking-synthetic');
 mkdirSync(lock);
 try {
-  assert.equal(await inside('ingress', 'printenv', 'BENCH_STORAGE_UPSTREAM'), 'moderation-fixture:8334', 'Start the up-fault stack');
+  assert.equal(await kube('get', 'configmap', 'native-placement', '--ignore-not-found', '-o', 'name'), '',
+    'The destructive pod fault drill requires the all-K3s placement.');
+  for (const service of ['api-a', 'api-b']) {
+    assert.equal(await kube('get', resource(service), '-o', 'jsonpath={.spec.replicas}'), '1',
+      'The cross-pod fault drill requires api.a=1,api.b=1,moderation=fault');
+  }
+  assert.equal(await kube('get', 'service/private-storage', '-o', 'jsonpath={.spec.selector.app}'), 'moderation-fixture',
+    'Install the workstation chart with moderation=fault for this drill');
   for (const service of ['api-a', 'api-b']) {
     assert.equal(await inside(service, 'printenv', 'RATING_MODERATION_URL'), 'http://moderation-fixture:8000');
     assert.equal(await inside(service, 'printenv', 'RATING_PHOTO_WORKERS'), '4', 'Four workers per API');

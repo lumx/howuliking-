@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Prepare or run the native Java processes for the private workstation rehearsal."""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+NAMESPACE = "howuliking-bench"
+PORTS = {"api-a": 18080, "api-b": 18082, "sender-a": 18081, "sender-b": 18083}
+
+
+def prepare(destination):
+    context = os.environ.get("BENCH_CONTEXT")
+    if not context or destination.exists():
+        raise SystemExit("Set BENCH_CONTEXT and choose a new output directory for the private bundle.")
+
+    def get(kind, name=None):
+        command = ["kubectl", "--context", context, "-n", NAMESPACE, "get", kind]
+        if name:
+            command.append(name)
+        return json.loads(subprocess.check_output([*command, "-o", "json"]))
+
+    if get("namespace", NAMESPACE)["metadata"]["labels"].get("purpose") != "howuliking-synthetic":
+        raise SystemExit("Select the synthetic workstation namespace.")
+    host = get("configmap", "native-placement")["data"]["host"]
+    services = {s["metadata"]["name"]: s["spec"]["clusterIP"] for s in get("services")["items"]}
+    secrets = {}
+
+    def secret(reference):
+        name = reference["name"]
+        if name not in secrets:
+            secrets[name] = get("secret", name)["data"]
+        return base64.b64decode(secrets[name][reference["key"]], validate=True)
+
+    os.umask(0o077)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        out = Path(tmp) / "bundle"
+        out.mkdir()
+        (out / "trust.p12").write_bytes(secret({"name": "bench-trust", "key": "trust.p12"}))
+        (out / "hosts.txt").write_text(
+            f"{services['ingress']} api.bench.test auth.bench.test\n"
+            f"{services['private-storage']} objects.bench.test photos.objects.bench.test\n")
+        for app, source in [("api", "api-a"), ("sender", "notification-service")]:
+            deployment = get("deployment", source)["spec"]
+            if deployment["replicas"] != 0:
+                raise SystemExit("The release must use native placement.")
+            env = {}
+            for entry in deployment["template"]["spec"]["containers"][0]["env"]:
+                name = entry["name"]
+                if name in {"JAVA_TOOL_OPTIONS", "RATING_LOG_FILE"}:
+                    continue
+                value = entry.get("value")
+                if value is None:
+                    value = secret(entry["valueFrom"]["secretKeyRef"]).decode()
+                # Resolve only cluster Service names. Preserve signed and TLS hostnames.
+                env[name] = re.sub(r"(://)([a-z][a-z0-9-]*)(?=[:/])",
+                                   lambda m: m[1] + services.get(m[2], m[2]), value)
+            env["SERVER_ADDRESS"] = host
+            (out / (app + ".json")).write_text(json.dumps(env))
+        out.rename(destination)
+    print("Prepared private runtime files in", destination)
+
+
+def start(directory, instance, jar):
+    api = instance.startswith("api")
+    env = json.loads((directory / ("api.json" if api else "sender.json")).read_text())
+    env["SERVER_PORT" if api else "NOTIFICATION_MANAGEMENT_PORT"] = str(PORTS[instance])
+    env["RATING_LOG_FILE"] = str(directory / (instance + ".log"))
+    env["RATING_LOG_FILE_FORMAT"] = "logstash"
+    java = str(Path(os.environ["JAVA_HOME"]) / "bin/java") if "JAVA_HOME" in os.environ else shutil.which("java")
+    if not java or not jar.is_file():
+        raise SystemExit("Select Java 25 and pass the packaged application JAR.")
+    for key in ("HOME", "PATH", "LANG", "TMPDIR"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    os.umask(0o077)
+    heap = "422m" if api else "281m"
+    os.execve(java, [java, "-Xmx" + heap, "-XX:ActiveProcessorCount=2", "-Djava.awt.headless=true",
+              "-Djavax.net.ssl.trustStore=" + str(directory / "trust.p12"),
+              "-Djavax.net.ssl.trustStorePassword=changeit", "-jar", str(jar)], env)
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+commands = parser.add_subparsers(dest="action", required=True)
+commands.add_parser("prepare").add_argument("directory", type=Path)
+runner = commands.add_parser("run")
+runner.add_argument("directory", type=Path)
+runner.add_argument("instance", choices=PORTS)
+runner.add_argument("jar", type=Path)
+args = parser.parse_args()
+if args.action == "prepare":
+    prepare(args.directory.resolve())
+else:
+    start(args.directory.resolve(), args.instance, args.jar.resolve())

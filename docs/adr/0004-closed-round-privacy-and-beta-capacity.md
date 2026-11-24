@@ -34,6 +34,8 @@ Deploy the compatible API before distributing the mobile build that uses the pag
 
 ## Public beta release gate
 
+Establish the throughput limit with one native MacBook API and Linux infrastructure, then repeat at the same load with two APIs. Repeat with one and two Linux pods. Hold the sender count, data, PgDog pool and upload rate fixed. Compare fast fixture and real moderation in separate runs. Run the release workload below on the two-pod topology. [Workstation procedure](../runbooks/workstation-benchmarks.md#find-the-capacity-of-each-placement)
+
 Use two API instances behind Nginx and PgDog, a PostgreSQL primary and standby, telemetry enabled, and eight stalled uploads. For 30 minutes sustain **80 fresh ballots/second**, **160 Activity reads/second**, and **2,000 visible closed-round viewers** revalidating once per 15 seconds with staggered starts. Target vote p95 ≤ 500 ms, Activity p95 ≤ 300 ms, unexpected failures < 0.1% and zero dropped load-generator iterations. During fault exercises, authorization must stay current with replica replay paused. Readiness must fail while the primary is unavailable. Within 60 seconds of restoring the primary, both instances must serve authorized reads and fresh votes. Confirm exact replay, counts, and a draining upload queue after recovery. [Workstation topology](0001-workstation-beta-and-performance-testing.md) · [Benchmark and verification procedure](../runbooks/workstation-benchmarks.md)
 
 ## Local verification on 2026-11-22

@@ -9,7 +9,7 @@ spec:
     metadata:
       labels: {app: ingress}
       annotations:
-        checksum/config: {{ list (.Files.Get "files/nginx.conf") (.Files.Get "files/ingress.sh") | join "" | sha256sum }}
+        checksum/config: {{ list (tpl (.Files.Get "files/nginx.conf") .) (.Files.Get "files/ingress.sh") | join "" | sha256sum }}
     spec:
       automountServiceAccountToken: false
       containers:
@@ -18,9 +18,6 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [sh, /bench/ingress.sh]
           readinessProbe: {tcpSocket: {port: 18443}}
-          env:
-            - {name: BENCH_DNS_SUFFIX, value: "{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}"}
-            - {name: BENCH_STORAGE_UPSTREAM, value: {{ ternary "moderation-fixture:8334" "storage:8333" (eq .Values.moderation "fault") | quote }}}
           volumeMounts:
           - {name: config, mountPath: /bench/ingress.sh, readOnly: true, subPath: ingress.sh}
           - {name: config, mountPath: /bench/nginx.conf, readOnly: true, subPath: nginx.conf}

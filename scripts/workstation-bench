@@ -51,13 +51,16 @@ case "$action" in
     exit ;;
   lint)
     helm lint "$chart" -n "$namespace"
-    helm template bench "$chart" -n "$namespace" --set monitoring.enabled=true,tracing.enabled=true,analytics.enabled=true,analytics.export=true >/dev/null
+    helm template bench "$chart" -n "$namespace" --set api.b=1,moderation=fault,monitoring.enabled=true,tracing.enabled=true,analytics.enabled=true,analytics.export=true >/dev/null
     for mode in fixture fault model; do
       helm template bench "$chart" -n "$namespace" --set "moderation=$mode" >/dev/null
+      helm template bench "$chart" -n "$namespace" --set-string nativeHost=192.168.50.20 \
+        --set "moderation=$mode,api.b=1,sender.replicas=2,monitoring.enabled=true,tracing.enabled=true" >/dev/null
     done
+    helm template bench "$chart" -n "$namespace" --set identityStore=sqlite >/dev/null
     exit ;;
-  install|forward|smoke|faults) ;;
-  *) echo "Usage: scripts/workstation-bench init|build|archive|lint|install [helm options]|forward|smoke|faults"; exit 2 ;;
+  install|forward|smoke|measure|faults) ;;
+  *) echo "Usage: scripts/workstation-bench init|build|archive|lint|install [helm options]|forward|smoke|measure [--load-percent=N --seconds=N]|faults"; exit 2 ;;
 esac
 : "${BENCH_CONTEXT:?Set BENCH_CONTEXT to the disposable workstation Kubernetes context}"
 k=(kubectl --context "$BENCH_CONTEXT" -n "$namespace")
@@ -72,13 +75,25 @@ fi
 }
 case "$action" in
   forward) exec "${k[@]}" port-forward --address 127.0.0.1 service/ingress 18443:18443 ;;
-  smoke)
-    run="smoke-$(node -p "require('node:crypto').randomUUID()")"
+  smoke|measure)
+    run="$action-$(node -p "require('node:crypto').randomUUID()")"
+    workload=("$run" "$@")
+    if [[ $action == smoke ]]; then workload+=(--smoke); fi
     export BENCH_API=https://api.bench.test:18443 BENCH_ISSUER=https://auth.bench.test:18443/
     export NODE_EXTRA_CA_CERTS="$state/ca.crt" BENCH_SIGNING_JWKS="$state/keys/signing.jwks.json"
-    node scripts/beta-capacity.mjs seed "$run" --smoke | "${k[@]}" exec -i statefulset/postgres -- \
-      env PGOPTIONS='-c search_path=howuliking' psql -Xq -v ON_ERROR_STOP=1 -U postgres -d howuliking
-    exec node scripts/beta-capacity.mjs run "$run" --smoke ;;
+    api_b=$("${k[@]}" get configmap native-placement --ignore-not-found -o 'jsonpath={.data.apiB}')
+    if [[ -z $api_b ]]; then
+      api_b=$("${k[@]}" get deployment api-b -o 'jsonpath={.spec.replicas}')
+    fi
+    node --input-type=module -e '
+      for (const slot of (process.argv[1] === "1" ? ["a", "b"] : ["a"])) {
+        const response = await fetch("https://" + slot + ".bench.test:18443/actuator/health/readiness",
+          { redirect: "error", signal: AbortSignal.timeout(5000) });
+        if (!response.ok || (await response.json()).status !== "UP") throw Error("API " + slot + " is unready");
+      }' "$api_b"
+    node scripts/beta-capacity.mjs seed "${workload[@]}" | "${k[@]}" exec -i statefulset/postgres -- \
+      env PGOPTIONS='-c search_path=howuliking' psql -Xq -v ON_ERROR_STOP=1 -U postgres -d howuliking >&2
+    exec node scripts/beta-capacity.mjs run "${workload[@]}" ;;
   faults) exec node scripts/benchmark-faults.mjs ;;
 esac
 [[ -s $state/settings.env ]] || { echo 'Initialize the benchmark state first.' >&2; exit 1; }
@@ -91,6 +106,8 @@ if [[ -n $current_ingress ]]; then
   expected=$(base64 < "$state/keys/public.jwks.json" | tr -d '\n')
   [[ $existing == "$expected" ]] || { echo 'This state belongs to a different synthetic installation.' >&2; exit 1; }
 fi
+python3 config/benchmarks/workstation/init.py
+secret bench-identity-db --from-file="password=$state/kratos-password"
 secret bench-credentials --from-env-file="$state/settings.env"
 secret bench-pgdog --from-file="$state/users.toml"
 secret bench-signer --from-file="$state/keys/signing.jwks.json"
@@ -98,4 +115,4 @@ secret bench-trust --from-file="$state/trust.p12"
 secret bench-scrape --from-file="$state/scrape-token"
 secret bench-ingress --from-file="$state/server.crt" --from-file="$state/server.key" --from-file="$state/admin.conf" --from-file="public.json=$state/keys/public.jwks.json"
 if [[ -s $state/images.yaml ]]; then set -- -f "$state/images.yaml" "$@"; fi
-exec helm upgrade --install bench "$chart" --kube-context "$BENCH_CONTEXT" -n "$namespace" --wait --timeout 8m "$@"
+exec helm upgrade --install bench "$chart" --kube-context "$BENCH_CONTEXT" -n "$namespace" --wait --wait-for-jobs --timeout 8m "$@"

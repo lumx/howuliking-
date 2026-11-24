@@ -1,6 +1,7 @@
 // A private synthetic moderator. Hold requests only after the uploaded body arrives.
 import { createServer, request } from 'node:http';
-import { existsSync, writeFileSync } from 'node:fs';
+import { createServer as createTlsServer } from 'node:https';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const active = { storage: 0, moderation: 0 };
@@ -37,7 +38,7 @@ createServer(async (req, res) => {
 
 // Preserve the host, signed headers, path and bytes presented to the real S3
 // service. Only staged GETs are delayed, so signed device PUTs still complete.
-createServer(async (req, res) => {
+async function proxyStorage(req, res) {
   if (req.method === 'GET' && req.url.startsWith('/staging/')) await gate('storage', res);
   if (res.destroyed) return;
   const upstream = request({ hostname: 'storage', port: 8333, method: req.method,
@@ -52,4 +53,7 @@ createServer(async (req, res) => {
     else res.writeHead(502).end();
   });
   req.pipe(upstream);
-}).listen(8334);
+}
+if (process.env.BENCH_STORAGE_FAULT === 'true') {
+  createTlsServer({ cert: readFileSync('/tls/server.crt'), key: readFileSync('/tls/server.key') }, proxyStorage).listen(8445);
+}

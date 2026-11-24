@@ -2,13 +2,38 @@
 
 Follow this runbook to prepare the workstation and collect the measurements described in [ADR 0001](../adr/0001-workstation-beta-and-performance-testing.md).
 
+## Single-API Compose control
+
+On the MacBook, measure the current candidate with one Spring API container before the USB Android session. Use a clean checkout with the default local settings, no project dotenv overrides, a running Podman machine and the Compose ports free. Use a new project and signing directory so the seed lands on a disposable primary. Run from the repository root in Bash.
+
+```bash
+(
+  set -euo pipefail
+  run="compose-$(node -p "require('node:crypto').randomUUID()")"
+  export COMPOSE_PROJECT_NAME="howuliking-$run"
+  export LOCAL_IDENTITY_VOLUME="${COMPOSE_PROJECT_NAME}-auth_identities"
+  state="$PWD/.data/$run"
+  export LOCAL_AUTH_KEY_DIR="$state/auth" OBS_SECRETS_DIR="$state/observability"
+  trap 'podman compose -p "$COMPOSE_PROJECT_NAME" -f compose.yaml down --volumes' EXIT
+  ./scripts/dev up
+  node scripts/beta-capacity.mjs seed "$run" --smoke |
+    podman compose -p "$COMPOSE_PROJECT_NAME" -f compose.yaml exec -T postgres \
+      env PGOPTIONS='-c search_path=howuliking' psql -Xq -v ON_ERROR_STOP=1 -U howuliking -d howuliking
+  BENCH_API=http://127.0.0.1:8080 BENCH_ISSUER=http://127.0.0.1:4433/ \
+    BENCH_SIGNING_JWKS="$LOCAL_AUTH_KEY_DIR/signing.jwks.json" \
+    node scripts/beta-capacity.mjs run "$run" --smoke | tee "$state/smoke.json"
+)
+```
+
+The 30-second control schedules 60 fresh ballots, 120 Activity reads and 200 closed-result reads. Keep the JSON and candidate revision with the run evidence. The workstation capacity baseline uses one pod on Linux. To investigate Kubernetes overhead specifically, collect a one-container control on **the same Linux host**, matching the image, dependencies, network path, resource limits, seed and load. Daily Compose and workstation Helm differ in several of those settings.
+
 ## Prepare the two environments
 
 1. On the Linux Ryzen 9 5950X workstation (64 GB RAM, RTX 3090), prepare a disposable K3s cluster with Helm and a Linux runner with the repository’s Node version, psql and JDK 25 profiling tools. Record the revision, image versions, disk/filesystem and available CPU and memory before each comparison. Schedule heavy runs outside tester sessions.
-2. Use the chart below to provision two API pods behind ingress, PgDog, a PostgreSQL primary and streaming standby, Kratos/Mailpit, S3-compatible storage and a private moderator in the disposable workstation Helm environment. Both API deployments and the sender run the candidate Flyway image against the direct primary before serving. Keep run evidence outside its volumes.
+2. Use the chart below for native MacBook applications first and then for one API pod behind ingress, PgDog, a PostgreSQL primary and streaming standby, Kratos/Mailpit, S3-compatible storage and a private moderator in the disposable workstation Helm environment. Native placement runs the candidate Flyway image in a Job. In pod placement each API and sender runs it in an init container against the direct primary. Keep run evidence outside its volumes.
 3. Use `SPRING_PROFILES_ACTIVE=dev` for production-like runs. Use private HTTPS origins trusted by the Linux runner and participating containers. Set `RATING_JDBC_URL` to PgDog and `RATING_MIGRATION_JDBC_URL` to the direct primary. Use the same signing, auth, and storage rules in both moderation runs. The signed storage hostname, including the bucket hostname for virtual-host addressing, must resolve from the Linux runner and backend containers. Pass the signed PUT URL and headers through without rewriting them. Use Mailpit and synthetic identities for benchmarks. Keep external push off in both environments. [Hosted profile settings](../../README.md#environment-profiles)
-4. Bind benchmark Nginx and the signed-upload ingress to the private network. Allow the Linux runner to reach them and keep direct app ports, PgDog, PostgreSQL, the Kratos admin listener, and the moderation service private. Run migrations before application traffic starts. Check both app instances through Nginx and verify that `pg_is_in_recovery()` returns `false` on the primary and `true` on the standby. Exercise an explicit replica read through PgDog. With replay delayed, verify immediate read-after-write behavior and session revocation through both app instances. [PgDog routing](https://docs.pgdog.dev/features/load-balancer/manual-routing/)
-5. Create a distinct beta project for real testers. Configure its own Kratos signing keys and SMTP, persistent S3-compatible storage with signed PUT enforcement and staging lifecycle cleanup, and encrypted off-host backups. Use a named Cloudflare Tunnel for public API and auth, with a phone-reachable HTTPS origin for staged uploads. Before inviting testers, verify a restore and run a low-volume smoke test from a phone on cellular through sign-in, background upload, publication, and voting. [Hosted configuration](../../README.md#environment-profiles) · [Backup retention](../../README.md#backup-retention)
+4. Bind benchmark Nginx and the signed-upload ingress to the private network. Allow the Linux runner to reach them and keep direct app ports, PgDog, PostgreSQL, the Kratos admin listener, and the moderation service private. Run migrations before application traffic starts. Check each ready app instance through Nginx and verify that `pg_is_in_recovery()` returns `false` on the primary and `true` on the standby. Exercise an explicit replica read through PgDog. In the two-pod fault drill, delay replay and verify immediate read-after-write behavior and session revocation through both app instances. [PgDog routing](https://docs.pgdog.dev/features/load-balancer/manual-routing/)
+5. Create a distinct beta project for real testers. Configure its own Kratos signing keys and SMTP, persistent S3-compatible storage with signed PUT enforcement and staging lifecycle cleanup, and encrypted off-host backups. Manage the tester domain in Cloudflare DNS and route the public API and auth hostnames through a named Cloudflare Tunnel. Give the phone signed PUTs to a private Hetzner Object Storage bucket. Approved photos go through the authenticated API, with media CDN caching deferred. Before inviting testers, verify a restore and run a low-volume smoke test from a phone on cellular through sign-in, background upload, publication, and voting. [Hosted configuration](../../README.md#environment-profiles) · [Backup retention](../../README.md#backup-retention)
    Keep Kratos self-service registration disabled in the tester namespace. The Mac `./scripts/dev` launcher enables registration for synthetic fixtures. Build the tester app with `SELF_REGISTRATION_OPEN=false`. On the identity host, or with the private admin service forwarded to loopback, provision each approved address using `node scripts/admit-beta-account.mjs < private-invited-address.txt`. First sign-in requires the emailed code. Verify an admitted login and a denied registration at the tester origin before opening access.
 6. Provision monitoring in the workstation namespace with its own credentials and per-pod scrape targets. Use the [monitoring configuration](../../config/observability) for dashboards, rules and log allowlists. Mount a shared log directory read-only in Alloy and give each Spring instance its own `RATING_LOG_FILE` in that directory. Set `RATING_LOG_FILE_FORMAT=logstash`, `RATING_TRACING_EXPORT=true`, and the private `RATING_OTLP_TRACES_URL` for each instance. Supply private node-exporter addresses with `monitoring.hostTargets` for host disk, CPU and textfile backup metrics. Verify the host target is up before measuring. Sample the benchmark project once per minute using pod resource metrics. Capture runner CPU, memory and dropped iterations separately. Keep Alertmanager on Mailpit for synthetic tests. Start GlitchTip when testing mobile crash ingestion. [Telemetry settings and verification](../adr/0003-privacy-and-gdpr.md)
 
@@ -16,7 +41,7 @@ Follow this runbook to prepare the workstation and collect the measurements desc
 
 The benchmark ingress belongs to the synthetic cluster. For tester traffic, run the [Nginx origin template](../../config/workstation/beta-ingress.conf.template) in the separate persistent beta environment. Use the candidate Nginx image with its standard template entrypoint.
 
-1. Mount the template as the only file in `/etc/nginx/templates`. Set `NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1`. Set `BETA_API_HOST`, `BETA_AUTH_HOST` and `BETA_ADMIN_HOST` to three distinct DNS names. Set `BETA_API_UPSTREAM`, `BETA_KRATOS_PUBLIC` and `BETA_KRATOS_ADMIN` to the private service names and ports. Bind Kratos admin and the upstream API to the private network.
+1. Mount the template as the only file in `/etc/nginx/templates`. Set `NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1`. Set `BETA_API_HOST` and `BETA_AUTH_HOST` to distinct public names in the tester’s Cloudflare zone. Set `BETA_ADMIN_HOST` to a third name resolved only on the private network. Set `BETA_API_UPSTREAM`, `BETA_KRATOS_PUBLIC` and `BETA_KRATOS_ADMIN` to the private service names and ports. Bind Kratos admin and the upstream API to the private network.
 2. Mount the certificate chain and key for the origin names at `/run/beta-tls/fullchain.pem` and `/run/beta-tls/private.key`. Mount only the exported public signing keys at `/run/beta-keys/public.jwks.json`. Mount these directories read-only. Configure the mobile API and identity URLs, Kratos public URL, JWT issuer and backend verification URLs consistently with the tester hostnames.
 3. Configure the named tunnel with an API hostname rule and an identity hostname rule, each targeting the private HTTPS origin on port 8443. Set each origin's TLS server name to its respective hostname and verify the certificate against a trusted CA. End the tunnel rules with a 404 catch-all. Restrict network access to 8443 to the dedicated connector. Set `BETA_TUNNEL_ADDRESS` to that connector's private socket peer address so the auth flow limit sees the original client IP. Login, verification and settings share a 30-request-per-minute limit per client with a burst of 12, covering flow creation and code submission. The separate signed-storage HTTPS origin must preserve the signed host, path, query and headers.
 4. Set `RATING_AUTH_ADMIN_URL` to the private admin HTTPS origin on port 9443. Allow only the API's private address or isolated backend subnet through the firewall and `BETA_BACKEND_CIDR`. Keep 9443 outside the tunnel. Set `RATING_AUTH_ADMIN_TOKEN` to a dedicated random 64-character hex value. Provision `/run/beta-secrets/admin-authorization.conf` read-only, using a private file generated by the secret manager with the line `if ($http_authorization != "Bearer <token>") { return 403; }`. Replace the placeholder during provisioning. Keep the bearer and rendered file outside source control.
@@ -26,7 +51,7 @@ The API defaults to 20 friend requests, 10 friend links, 100 new invitation reci
 
 ## Start the stack and verify recovery
 
-Build the rehearsal from this checkout. The chart creates its own labeled namespace through the launcher. Every service uses a ClusterIP. Pod traffic into this namespace is limited to its own pods on clusters with NetworkPolicy enforcement. The forward binds private HTTPS to loopback. Keep the named synthetic origins pointing to loopback on the workstation runner. Trust only the generated CA for those requests.
+Build the rehearsal from this checkout. The chart creates its own labeled namespace through the launcher. Services use ClusterIP addresses. The default policy admits namespace pods. Native placement also permits the Mac’s private address to reach the specific dependency ports it needs. The forward binds private HTTPS to loopback. Use loopback for the forwarded smoke and fault drill. For capacity runs, point the Linux runner directly at the ingress Service IP. Trust only the generated CA for those requests. Use the private runner host mappings described [below](#prepare-the-linux-runner) before starting the smoke.
 
 ```sh
 export BENCH_CONTEXT=your-disposable-k3s-context
@@ -35,11 +60,71 @@ BENCH_MODEL=true scripts/workstation-bench build
 scripts/workstation-bench archive
 sudo k3s ctr images import .data/workstation-bench/candidate-images.tar
 scripts/workstation-bench lint
-scripts/workstation-bench install --set moderation=fault,monitoring.enabled=true,tracing.enabled=true
+```
+
+Fresh installations use a dedicated `kratos` PostgreSQL database and login on the core primary. The app and sender share `howuliking` behind PgDog. Optional Umami uses its own PostgreSQL. A release with an existing Kratos SQLite claim must keep `--set identityStore=sqlite` for in-place upgrades. Use a fresh disposable cluster and state directory to qualify the PostgreSQL configuration. Keep a matching database and identity backup for any live cutover.
+
+### Native MacBook Java first
+
+1. Give the MacBook a stable RFC 1918 IPv4 address. Use a private routed VPN to the workstation. Route the cluster Service CIDR from the Mac through Linux and preserve the Mac’s source address. Linux pods must be able to reach that Mac address. Limit that route at the workstation firewall to this rehearsal. On the Mac allow the Linux pod/node sources to reach TCP 18080 and 18082 (APIs) and 18081 and 18083 (sender metrics). PgDog, Redis and the synthetic moderator use unencrypted application protocols inside the private tunnel. The managed Hetzner bucket is outside this synthetic test.
+2. Install from the workstation. Supply the actual Mac address. The native release keeps the Spring Deployments at zero, runs Flyway in a Job on the direct primary, and configures Nginx and Prometheus for native processes. `install` waits for migration completion. The benchmark runner and signing key stay on Linux.
+
+```sh
+export BENCH_MAC_IP=192.168.50.20  # replace with the MacBook VPN address
+native_settings="nativeHost=$BENCH_MAC_IP,moderation=fixture,monitoring.enabled=true,tracing.enabled=true"
+scripts/workstation-bench install --set "$native_settings"
+scripts/workstation-native prepare .data/native-baseline
+```
+
+3. Copy only the generated private `.data/native-baseline` directory to the Mac over SSH. It contains the per-service runtime credentials, the public CA truststore and `hosts.txt`. Add those two host mappings on the Mac. If enabling the optional Umami export for native processes, supply a private JDBC address resolvable and reachable from the Mac. The Linux runner resolves the same signed names to the **ingress** Service IP. Verify routes, TLS, and that unauthorized clients cannot reach the private listeners. Refresh the bundle and host mappings after changing services, secrets, moderation, tracing or push settings.
+4. On the Mac use the same checkout and Java 25. Start one process per terminal. The launcher binds the private address and selects the fixture sender. Each JVM writes its own local structured log. Metrics and enabled traces go to Linux. Cluster Alloy tails its pod volumes, so retain the Mac logs with the split-host run.
+
+```sh
+backend/mvnw -B -ntp -f pom.xml -DskipTests package
+scripts/workstation-native run .data/native-baseline api-a backend/target/how-u-liking-*.jar
+# Separate terminal
+scripts/workstation-native run .data/native-baseline sender-a notification-service/target/notification-service-*.jar
+```
+
+5. Verify the named A readiness route through Nginx, one healthy API and one sender scrape, and one signed photo upload and authorized read. Run the capacity ladder below. For the second native API, start `api-b` with the same API JAR on port 18082. Verify its direct private readiness, then repeat `scripts/workstation-bench install --set "$native_settings" --set api.b=1`. Verify both named readiness routes and scrapes before repeating identical traffic. Native Nginx uses the configured addresses. The operator adds ready processes and removes them before shutdown. For sender scaling, keep the API count fixed, enable `sender.enqueue=true`, refresh the bundle and restart the APIs, then start `sender-b` and set `sender.replicas=2` for its scrape target. Stop native processes before switching placement so old workers cannot keep claiming jobs.
+
+### Find the capacity of each placement
+
+Use the Linux runner and keep its private DNS entries, telemetry and network path fixed. For sustained traffic, map the runner’s benchmark names to the ingress ClusterIP on Linux so the load avoids the Kubernetes API server. The loopback port-forward is sufficient for the short smoke and is required by the pod fault script. Warm up each topology and restore an equivalent migrated dataset between comparisons. A fresh run ID creates new ballots but leaves the previous seed on disk.
+
+```sh
+scripts/workstation-bench smoke
+scripts/workstation-bench measure --load-percent=25 --seconds=300 > .data/workstation-bench/a-25.json
+```
+
+Repeat five-minute steps at 50%, 75% and 100%, and continue in increments of 25% while the previous step passes. Use a distinct evidence filename per placement, replica count and load. Narrow the gap around the first miss and confirm the highest passing rate for 30 minutes. At 100%, the workload is 80 fresh ballots/s, 160 Activity reads/s and 2,000 staggered viewers polling every 15 seconds. The pass targets are ballot p95 ≤ 500 ms, Activity p95 ≤ 300 ms, unexpected failures < 0.1%, zero dropped iterations and exact ballot reconciliation. Report the last passing and first failing rate, or the highest tested rate if every step passed. A saturated runner gives a lower bound. Compare one and two APIs at the same offered load first. Record achieved throughput, both JVMs, PgDog waits, DB CPU/I/O/locks, storage latency, moderation backlog and sender queue age. Keep the sender count and shared pool fixed.
+
+The capacity generator drives ballots, Activity and closed-result reads. Add `--uploads-per-minute=12` to drive a fixed concurrent photo stream with rotating owners, signed detail and thumbnail PUTs, status polling and recipient reads. The JSON includes publication p95 and failures by stage. Hold the chosen upload rate constant for the replica and model comparisons. Compare real CPU inference with the fast fixture at the same upload rate, and repeat the eight-stall recovery test on the two-pod topology. Keep the ADR 0004 30-minute mixed release gate distinct from a passing API-only step.
+
+### Repeat with application pods on Linux
+
+With native processes stopped, install the chart with the single-pod defaults. The same seed, rates and metrics now measure the all-Linux placement.
+
+```sh
+bench_settings=nativeHost=,moderation=fixture,monitoring.enabled=true,tracing.enabled=true
+scripts/workstation-bench install --set "$bench_settings" --set api.a=1,api.b=0
 # In a separate workstation terminal using the same BENCH_CONTEXT
 scripts/workstation-bench forward
-# From the original terminal with api.bench.test resolving to 127.0.0.1
+# Run smoke using the forward. For measure, resolve the names to the ingress Service IP.
 scripts/workstation-bench smoke
+scripts/workstation-bench measure > .data/workstation-bench/one-api.json
+```
+
+`smoke` checks the wiring in 30 seconds. `measure` seeds fresh identities and runs the 30-minute ballot, Activity and closed-result workload. It exits nonzero on a missed target. Record that outcome and inspect saturation even if the single pod misses the release target. Use the optional upload stream for mixed traffic and the fault fixture for controlled stalls. For the replica comparison, keep the same images, limits per pod, upstream pool, moderation, telemetry, offered load and warm-up. Start from an equivalent database snapshot or clean, migrated volumes for each measured topology. Preserve the first result outside the test volumes.
+
+```sh
+# Same context, images and bench_settings as the single-pod run
+scripts/workstation-bench install --set "$bench_settings" --set api.a=1,api.b=1
+# Reopen the private port-forward if the cluster or ingress was recreated.
+scripts/workstation-bench smoke
+scripts/workstation-bench measure > .data/workstation-bench/two-api.json
+# After collecting steady-state results, enable the delay fixture for the separate drill.
+scripts/workstation-bench install --set "$bench_settings" --set api.b=1,moderation=fault
 scripts/workstation-bench faults
 ```
 
@@ -53,7 +138,7 @@ Collect the build revision, limits, timings and results before disposing of the 
 
 ## Exercise the push sender
 
-Enable API enqueueing, Redis and a local-profile fixture worker in the synthetic namespace. Compare zero provider delay with 750 ms per batch. Scrape each worker pod independently and confirm both appear in Grafana when testing two replicas.
+Enable API enqueueing, Redis and a local-profile fixture worker in the synthetic namespace. Compare zero provider delay with 750 ms per batch. Scrape each native sender or pod independently and confirm both appear in Grafana when testing two senders.
 
 The push-enabled fixture enables the private Redis scrape. Check **Redis health and capacity** for one healthy exporter and Redis server. Record server CPU, peak RSS, command rate, expirations and evictions over the same window as sender cache read/fill P96, calls, failures and account lookup outcomes. On the disposable stack, stop Redis with a pending event. Verify that the exporter stays reachable, the Redis health warning fires after two minutes, and poll-driven claims drain while the sender stays ready. Restart Redis, allow a 30-second scrape and alert evaluation, then confirm recovery of the subscriber and cache fills. [Redis and sender signals](../adr/0005-push-notification-service.md#operating-the-sender)
 
@@ -63,9 +148,9 @@ To reproduce a crash between acceptance and acknowledgement, start a single dela
 
 ## Prepare the Linux runner
 
-Run the seed and traffic generator on the workstation. The MacBook is for local development and short correctness checks. Keep those measurements separate from workstation results.
+Run the seed and traffic generator on Linux for both native MacBook and all-K3s measurements. Record Mac CPU, JVM heap, network RTT and throughput as well as the Linux metrics for the split placement.
 
-Use `127.0.0.1 api.bench.test a.bench.test b.bench.test auth.bench.test objects.bench.test photos.objects.bench.test` in the Linux runner’s private hosts file with the loopback forward active. Set `BENCH_API=https://api.bench.test:18443`, `BENCH_ISSUER=https://auth.bench.test:18443/`, `BENCH_SIGNING_JWKS=$PWD/.data/workstation-bench/keys/signing.jwks.json` and `NODE_EXTRA_CA_CERTS=$PWD/.data/workstation-bench/ca.crt`. Generate seed SQL with `node scripts/beta-capacity.mjs seed "$bench_run"` and load it into the disposable primary with the application search path. Run `node scripts/beta-capacity.mjs run "$bench_run"` from the workstation runner and save its JSON. [Workload runner](../../scripts/beta-capacity.mjs) · [Fixture SQL](../../scripts/fixtures/beta-capacity.sql)
+In the Linux runner’s private hosts file, map `api.bench.test a.bench.test b.bench.test auth.bench.test objects.bench.test photos.objects.bench.test` to the IP from `kubectl --context "$BENCH_CONTEXT" -n howuliking-bench get service ingress -o jsonpath='{.spec.clusterIP}'`. Use 127.0.0.1 with the forward for a short smoke. The fault drill always uses the loopback forward. Set `BENCH_API=https://api.bench.test:18443`, `BENCH_ISSUER=https://auth.bench.test:18443/`, `BENCH_SIGNING_JWKS=$PWD/.data/workstation-bench/keys/signing.jwks.json` and `NODE_EXTRA_CA_CERTS=$PWD/.data/workstation-bench/ca.crt`. Generate seed SQL with `node scripts/beta-capacity.mjs seed "$bench_run"` and load it into the disposable primary with the application search path. Run `node scripts/beta-capacity.mjs run "$bench_run"` from the workstation runner and save its JSON. [Workload runner](../../scripts/beta-capacity.mjs) · [Fixture SQL](../../scripts/fixtures/beta-capacity.sql)
 
 For a 30-second wiring check, append `--smoke` after `"$bench_run"` on both the seed and runner commands. Use a new run ID for every measurement. The full seed prepares 144,000 eligible voter/round pairs, with each successive 100 ballots converging on one round, and 2,000 viewers who have already voted on closed rounds. The three independent streams measure fresh votes, visible notifications and conditional closed-result reads including response transfer. Before timing, the runner authenticates as the fixture host and checks the expected audience and zero recorded votes on every open round. After timing it reconciles each round’s recorded count with successful submissions. Each closed viewer must receive an ETag on its initial read and a 304 on unchanged conditional reads. Each stream records statuses, invalid responses, transport failures, drops, bytes and p50/p95/p99 in milliseconds. The exit status checks the traffic and latency targets in [ADR 0004](../adr/0004-closed-round-privacy-and-beta-capacity.md).
 
@@ -85,8 +170,8 @@ Give each new ballot a fresh voter and round pair. Exact replays return the reco
 
 For run B, configure `RATING_MODERATION_URL` to a private benchmark-only fixture and set `RATING_MODERATION_API_KEY` to its test key. The fixture must accept an authenticated multipart `POST /v1/moderate` with the `file` part, consume the request body, and return HTTP `200` with `{"is_safe":true}`. Verify it receives both JPEG variants and that the normal publish and cleanup paths run. This preserves moderation HTTP overhead and removes inference. The existing blank-URL bypass is available only in the `local` profile for on-machine smoke tests. Keep the fixture address and key out of beta configuration. [Moderation client contract](../../backend/src/main/java/app/howuliking/media/OpenModerateClient.java)
 
-1. Start from the same seeded snapshot or an equivalent fresh seed for each run. Warm the JVM, database, and model when present. Hold traffic at a steady rate long enough to see queue growth or recovery. Start with eight concurrent round uploads to reproduce the earlier regression, then step up the offered request and upload rates. Use a constant arrival rate for capacity runs and record dropped iterations and runner CPU use so load-generator saturation is visible.
-2. Compare A and B with the same two app instances, dataset, rates, PgDog settings, and `RATING_PHOTO_WORKERS` (default four per instance). Compare four and eight Hikari connections per app instance using `RATING_DB_POOL_SIZE`. Keep the PgDog upstream budget fixed during that comparison and record it. Then vary one setting per run, such as one versus two app instances or worker concurrency. Model GPU mode and Hetzner-sized resource limits are separate runs.
+1. Start from the same seeded snapshot or an equivalent fresh seed for each run. Warm the JVM, database, and model when present. Hold traffic at a steady rate long enough to see queue growth or recovery. Offer eight concurrent round uploads. With four workers on one pod, up to four jobs run at once and the rest queue. The two-pod drill can stall all eight simultaneously. Then step up the offered request and upload rates. Use a constant arrival rate for capacity runs and record dropped iterations and runner CPU use so load-generator saturation is visible.
+2. Compare the real model and fixture at the same API replica count, dataset, rates, PgDog settings and `RATING_PHOTO_WORKERS` (default four per instance). Compare four and eight Hikari connections per app instance using `RATING_DB_POOL_SIZE`. Keep the PgDog upstream budget fixed during that comparison and record it. Then vary one setting per run, such as one versus two app instances or worker concurrency. Model GPU mode and Hetzner-sized resource limits are separate runs.
 3. During fault isolation, confirm that workers reach the delayed call. Verify that those workers hold zero checked-out database connections or open transactions during the delay and that vote and Activity requests still complete. Correlate Hikari, PostgreSQL, and worker timing to identify connections owned by upload work. Allow delayed work to recover and verify that each accepted Send produces at most one round and that the queue drains. In a separate smoke test, make moderation return an error and confirm the round stays unpublished until it can be screened successfully. [Upload worker](../../backend/src/main/java/app/howuliking/media/MediaUploadJob.java)
 
 4. During a separate recovery run, interrupt one API instance after it claims a photo job and direct the retry to its peer. Let the lease expire, then reconcile the published round, invitations and Activity against the original Send. Repeat a ballot submission through the other instance and verify the original receipt and one counted ballot. Capture the transaction or lease state before and after recovery.
@@ -101,13 +186,13 @@ For run B, configure `RATING_MODERATION_URL` to a private benchmark-only fixture
 | PostgreSQL | Connections, transaction ages, lock waits and blockers, query time and calls, WAL replay lag, and disk latency. Enable `pg_stat_statements` on the benchmark server and compare per-run counter deltas. Inspect slow plans against the disposable seed data. [PostgreSQL monitoring](https://www.postgresql.org/docs/17/monitoring-stats.html) · [Query statistics](https://www.postgresql.org/docs/17/pgstatstatements.html) |
 | Storage and workstation | Storage request latency, errors, and throughput. Record host CPU, memory, disk, and NIC use and per-container stats. Record GPU use and memory only for the GPU variant. |
 
-Capture JFR on the workstation during a repeatable steady-load window and export the recordings to the run directory. For attach-based profiling, use the Java 25 **JDK** as the runtime image for the benchmark container, with the same app jar, JVM flags, and container limits. The shipped runtime Dockerfile uses a JRE. Run the following on the workstation after setting `BENCH_APP_CONTAINER` to the Compose container ID of the app instance you want to measure. Use the Java process ID if an init wrapper takes PID `1`. Repeat for the second instance with a distinct output file.
+Capture JFR on the workstation during a repeatable steady-load window and export the recordings to the run directory. For attach-based profiling, use the Java 25 **JDK** as the runtime image for the benchmark container, with the same app jar, JVM flags, and container limits. The shipped runtime Dockerfile uses a JRE. Set `BENCH_APP_POD` to the target API pod. For native Java, use the Mac JDK and attach to the process with `jcmd`. Use the Java process ID if an init wrapper takes PID `1`. Repeat for the second instance with a distinct output file.
 
 ```sh
-kubectl exec "$BENCH_APP_POD" -- jcmd 1 JFR.start \
+kubectl --context "$BENCH_CONTEXT" -n howuliking-bench exec "$BENCH_APP_POD" -- jcmd 1 JFR.start \
   name=benchmark settings=profile duration=120s filename=/tmp/benchmark.jfr
 # After the recording ends, copy the result out of the container.
-kubectl cp "${BENCH_APP_POD}:/tmp/benchmark.jfr" ./app-a.jfr
+kubectl --context "$BENCH_CONTEXT" -n howuliking-bench cp "${BENCH_APP_POD}:/tmp/benchmark.jfr" ./app-a.jfr
 ```
 
 Use `jfr summary app-a.jfr` or JDK Mission Control on Linux. Compare JVM CPU, allocations, pauses, and blocking with the load, storage, and database metrics for that window. Keep profiled runs labeled so headline throughput comes from runs with the same diagnostics enabled. [JFR configuration](https://docs.oracle.com/en/java/javase/25/jfapi/flight-recorder-configurations.html) · [jcmd](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html)
@@ -120,10 +205,10 @@ Test WAL compression off versus LZ4 with five-minute checkpoints. Separately com
 
 ## Kubernetes rollout and scaling experiments
 
-1. Establish the baseline on two K3s pods using the same image, fresh equivalent seed, PgDog upstream budget, moderation mode, telemetry and offered load. Run one API topology at a time. Verify signed access, upload publication, per-pod scraping and primary-backed readiness through the benchmark ingress before collecting timings.
-2. Compare one, two and four ready pods where workstation headroom permits. Start with API-only traffic, then repeat with uploads. Record per-pod CPU and memory, total Hikari capacity, active photo workers, PgDog checkout waits, PostgreSQL lock waits, publication backlog and the load generator’s dropped iterations. A growing DB lock wait or moderation queue identifies where to investigate before adding pods.
-3. Roll a compatible API version under traffic, then roll back. Separately delete a pod holding a photo lease and retry a ballot through its peer. Verify traffic reaches ready pods, each replay returns the original ballot receipt and each accepted upload publishes once. Interrupt the primary and check that readiness removes affected pods from routing while their restart counts stay stable. Use the [ADR 0004 latency, correctness and recovery gates](../adr/0004-closed-round-privacy-and-beta-capacity.md#public-beta-release-gate).
-4. If fixed replicas demonstrate a gain, trial a bounded HorizontalPodAutoscaler with the observed safe replica ceiling and room for rollout surge. For a CPU-based trial, set pod CPU requests and verify resource metrics are available. Step load up and down and record time to readiness, p95, errors, queue recovery and scale-down behavior. Decide on production adoption from the measured benefit, rollout reliability and operating cost.
+1. Establish the baseline on one K3s API pod using the same image, fresh equivalent seed, PgDog upstream budget, moderation mode, telemetry and offered load. Run one API topology at a time. Verify signed access, upload publication, per-pod scraping and primary-backed readiness through the benchmark ingress before collecting timings.
+2. Repeat with two ready pods. Two is the maximum for this rehearsal. Start with API-only traffic, then repeat with uploads. Record per-pod CPU and memory, total Hikari capacity, active photo workers, PgDog checkout waits, PostgreSQL lock waits, publication backlog and the load generator’s dropped iterations. A growing DB lock wait or moderation queue identifies where to investigate before adding pods.
+3. Roll a compatible API image under traffic one Deployment at a time. Use `kubectl --context "$BENCH_CONTEXT" -n howuliking-bench set image deploy/api-a api="$CANDIDATE_IMAGE"`, wait for its rollout and verify its named readiness before updating B. Reverse the sequence using the previous image for rollback. Reconcile the selected image in Helm afterwards. Each singleton Deployment uses Recreate, so its old pod terminates before the replacement starts during an upgrade. Separately delete a pod holding a photo lease and retry a ballot through its peer. Verify traffic reaches ready pods, each replay returns the original ballot receipt and each accepted upload publishes once. Interrupt the primary and check that readiness removes affected pods from routing while their restart counts stay stable. Use the [ADR 0004 latency, correctness and recovery gates](../adr/0004-closed-round-privacy-and-beta-capacity.md#public-beta-release-gate).
+4. Keep replica counts fixed throughout each measurement. Compare the highest repeatable passing throughput and per-operation latency at identical offered load. If a second API leaves throughput flat while PgDog, PostgreSQL, storage or moderation queues grow, report that dependency as the next investigation. Profile before considering more replicas.
 
 ### Umami on the workstation
 

@@ -25,6 +25,8 @@ spec:
             {{- include "bench.secret" (list "BENCH_REPLICATION_PASSWORD" "BENCH_REPLICATION_PASSWORD") | nindent 12 }}
             {{- if eq $name "postgres" }}
             - {name: POSTGRES_DB, value: howuliking}
+            - name: KRATOS_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: bench-identity-db, key: password}}
             {{- include "bench.secret" (list "POSTGRES_PASSWORD" "BENCH_POSTGRES_PASSWORD") | nindent 12 }}
             {{- include "bench.secret" (list "BENCH_DB_PASSWORD" "BENCH_DB_PASSWORD") | nindent 12 }}
             {{- end }}

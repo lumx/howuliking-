@@ -1,0 +1,19 @@
+{{- if .Values.nativeHost }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: native-placement}
+data: {host: {{ .Values.nativeHost | quote }}, apiB: {{ .Values.api.b | quote }}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: native-migrate-{{ .Release.Revision }}}
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+      {{- include "bench.migration" . | nindent 6 }}
+{{- end }}

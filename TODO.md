@@ -1,6 +1,6 @@
 # how u liking? MVP checklist
 
-The [public beta security review](docs/public-beta-security-review.md) tracks verified fixes, service image advisories, and release checks. The 30-second round visibility deadline and 100-recipient limit are implemented. The workstation and target-host capacity runs remain release gates under [ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md).
+The [public beta security review](docs/public-beta-security-review.md) tracks verified fixes, service image advisories, and release checks. The 30-second round visibility deadline and 100-recipient limit are implemented. Measure one native MacBook API with Linux infrastructure, then two, before repeating the same load with one and two Linux pods. The workstation and target-host capacity runs remain release gates under [ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md).
 
 Reviewed November 19, 2026 against the [product brief](PRODUCT_BRIEF.md). Check off each item after its acceptance check passes. Use the item IDs and scope below for handoffs.
 
@@ -38,7 +38,7 @@ On November 20, `./scripts/dev check` passed with 26 backend tests, 18 mobile te
 - [x] **Respect cancellation and backoff.** The iPhone release build returned a stalled send to its editable draft. Android received a 20-second Retry-After, displayed the wait and made its next reservation after 20 seconds. Provider tests covered loss of the cancellation response, relaunch, and the race where publication finished first.
 - [x] **Check interruption and accessibility on Home.** A signed iPhone round link opened the recovery screen during a local API outage and returned to the private round after retry. XCTest found no contrast, clipped-text or hit-region issues on Home with a pending upload in light appearance or in dark appearance with the largest accessibility text setting.
 - [x] **Check mobile diagnostics and request correlation.** A stalled successful HTTP response body records a timeout with the response identifiers. The terminal reconciliation event links to the reservation trace when available. A live 401 carried the same request ID in the response header, Problem Details and local log. A bounded sample of 52 request-completion lines contained no fixture email, bearer credential or signed URL. The final repository check passed 59 backend tests, 32 mobile tests and TypeScript.
-- [ ] **Check Android picker interruption before Android distribution.** Exercise Activity destruction while the camera or system picker owns the screen for both a round and an avatar. Verify the result returns to its originating account and editor. Check Expo ImagePicker's pending-result API if the selection is lost.
+- [ ] **Check Android picker interruption before Android distribution.** Gallery process-death recovery passed on the emulator. On a physical phone interrupt the camera and gallery for a round, and the gallery for an avatar. Verify return to the originating account, draft and editor, or an actionable reselect prompt.
 
 Signed-device crash symbolication, hosted storage controls, end-to-end trace and alert delivery, and the TestFlight two-account smoke remain tracked in O1–O3 and R4 below. Ship the updated mobile build to beta testers after the compatible API. Record the mixed-load and failover measurements before signing off on capacity. [ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md)
 
@@ -108,7 +108,7 @@ Signed-device crash symbolication, hosted storage controls, end-to-end trace and
 
 - [ ] **L1 · Review growth and activation.** Keep accounts and voting free. Measure friend acceptance, first vote, and repeat hosting without collecting invite tokens, photos, or ratings. Use the results to decide where the invite flow needs work.
 - [ ] **L2 · Research public template discovery.** Compare a short category list with tags using PostgreSQL. Base the choice on search quality, moderation effort, and operating cost once there are enough public templates to test it. Evaluate a separate search service only if measurements justify it.
-- [ ] **L3 · Finish and verify Android parity.** Provide Android-compatible equivalents for the iOS-only round menus and template prompts. Check the same account, camera, link, share, voting, and push flows on a physical Android device, including TalkBack and Android App Links.
+- [ ] **L3 · Finish and verify Android parity.** Verify the shared round menus and template dialogs on hardware, including Back, focus, text entry and submission. Check the same account, camera, link, share, voting, and push flows on a physical Android device, including TalkBack and Android App Links.
 
 ## Previously verified
 

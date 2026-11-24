@@ -14,14 +14,16 @@ spec:
         - name: storage
           image: {{ .Values.images.storage }}
           imagePullPolicy: IfNotPresent
-          args: [mini, -ip=storage, -dir=/data, -bucket=photos, -s3.domainName=objects.bench.test, -admin.ui=false, -master.telemetry=false]
+          args: [mini, -ip=storage, -dir=/data, -bucket=photos, -s3.domainName=objects.bench.test, -s3.port.https=8445, -s3.cert.file=/tls/server.crt, -s3.key.file=/tls/server.key, -admin.ui=false, -master.telemetry=false]
           readinessProbe: {tcpSocket: {port: 8333}}
           env:
             - {name: AWS_ACCESS_KEY_ID, value: bench}
             {{- include "bench.secret" (list "AWS_SECRET_ACCESS_KEY" "BENCH_S3_PASSWORD") | nindent 12 }}
           volumeMounts:
           - {name: data, mountPath: /data}
+          - {name: tls, mountPath: /tls, readOnly: true}
       volumes:
+      {{- include "bench.storageTLS" . | nindent 6 }}
       - {name: data, persistentVolumeClaim: {claimName: storage}}
 ---
 apiVersion: v1

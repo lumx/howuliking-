@@ -7,6 +7,7 @@ logging:
       file: ${RATING_LOG_FILE_FORMAT:}
 rating:
   storage-endpoint: ${RATING_STORAGE_ENDPOINT:}
+  storage-upload-endpoint: ${RATING_STORAGE_UPLOAD_ENDPOINT:}
   storage-region: ${RATING_STORAGE_REGION:}
   storage-bucket: ${RATING_STORAGE_BUCKET:}
   storage-access-key: ${RATING_STORAGE_ACCESS_KEY:}

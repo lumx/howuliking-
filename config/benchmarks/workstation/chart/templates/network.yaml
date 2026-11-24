@@ -7,3 +7,25 @@ spec:
   ingress:
     - from:
         - podSelector: {}
+{{- if .Values.nativeHost }}
+{{- $moderator := ternary "openmoderate" "moderation-fixture" (eq .Values.moderation "model") }}
+{{- $storage := ternary "moderation-fixture" "storage" (eq .Values.moderation "fault") }}
+{{- $routes := dict "ingress" (list 18443 8444) "pgdog" (list 6432) "redis" (list 6379) $moderator (list 8000) }}
+{{- $_ := set $routes $storage (append (get $routes $storage | default list) 8445) }}
+{{- if .Values.tracing.enabled }}{{- $_ := set $routes "alloy" (list 4318) }}{{- end }}
+{{- range $app, $ports := $routes }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: native-{{ $app }}}
+spec:
+  podSelector: {matchLabels: {app: {{ $app }}}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ipBlock: {cidr: {{ printf "%s/32" $.Values.nativeHost | quote }}}}]
+      ports:
+      {{- range $ports }}
+        - {protocol: TCP, port: {{ . }}}
+      {{- end }}
+{{- end }}
+{{- end }}
