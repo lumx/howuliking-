@@ -1,3 +1,4 @@
+{{- if eq .Values.environment "workstation" }}
 {{- if ne .Values.moderation "model" }}
 apiVersion: apps/v1
 kind: Deployment
@@ -16,6 +17,7 @@ spec:
       containers:
         - name: moderation-fixture
           image: {{ .Values.images.fixture }}
+          resources: {{- toYaml (index .Values.resources "moderation-fixture") | nindent 12 }}
           imagePullPolicy: IfNotPresent
           command: [node, /bench/moderation.mjs]
           readinessProbe: {tcpSocket: {port: 8000}}
@@ -24,7 +26,7 @@ spec:
             - {name: BENCH_STORAGE_FAULT, value: {{ eq .Values.moderation "fault" | quote }}}
           volumeMounts:
           {{- if eq .Values.moderation "fault" }}
-          - {name: tls, mountPath: /tls, readOnly: true}
+          - {name: certificate, mountPath: /tls, readOnly: true}
           {{- end }}
           - {name: config, mountPath: /bench}
       volumes:
@@ -32,4 +34,5 @@ spec:
       {{- include "bench.storageTLS" . | nindent 6 }}
       {{- end }}
       - {name: config, configMap: {name: bench-files}}
+{{- end }}
 {{- end }}

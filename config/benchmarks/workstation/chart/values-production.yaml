@@ -1,0 +1,22 @@
+# Combine with a site file pinning deployable image digests. See docs/runbooks/application-chart.md.
+environment: production
+moderation: model
+identityStore: postgres
+production:
+  apiReplicas: 1
+  senderReplicas: 0
+# Match the workstation baseline for app workloads. Size for the measured site before deployment.
+api:
+  resources:
+    requests: {cpu: 1, memory: 512Mi}
+sender:
+  resources:
+    requests: {cpu: 500m, memory: 256Mi}
+modelRuntime:
+  threads: 4
+resources:
+  openmoderate:
+    requests: {cpu: 4, memory: 2Gi}
+    limits: {memory: 6Gi}
+  pgdog:
+    requests: {cpu: 250m, memory: 64Mi}

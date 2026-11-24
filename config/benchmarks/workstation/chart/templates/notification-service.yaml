@@ -1,8 +1,9 @@
+{{- $live := eq .Values.environment "production" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: notification-service}
 spec:
-  replicas: {{ ternary 0 .Values.sender.replicas (ne .Values.nativeHost "") }}
+  replicas: {{ ternary .Values.production.senderReplicas (ternary 0 .Values.sender.replicas (ne .Values.nativeHost "")) $live }}
   strategy: {type: Recreate}
   selector: {matchLabels: {app: notification-service}}
   template:
@@ -14,8 +15,10 @@ spec:
       {{- end }}
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
+      {{- if not $live }}
       initContainers:
       {{- include "bench.migration" . | nindent 8 }}
+      {{- end }}
       containers:
         - name: notification-service
           image: {{ .Values.images.sender }}
@@ -24,13 +27,27 @@ spec:
           startupProbe: {httpGet: {path: /actuator/health/liveness, port: 8081}, periodSeconds: 5, failureThreshold: 36}
           livenessProbe: {httpGet: {path: /actuator/health/liveness, port: 8081}, periodSeconds: 10, timeoutSeconds: 4}
           readinessProbe: {httpGet: {port: 8081, path: /actuator/health/readiness}, timeoutSeconds: 4}
+          {{- if $live }}
+          envFrom: [{secretRef: {name: app-sender}}]
+          {{- end }}
           env:
+            - {name: NOTIFICATION_DB_POOL_SIZE, value: {{ .Values.sender.pool | quote }}}
+            {{- if $live }}
+            - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            - {name: RATING_PUSH_WORKER_ENABLED, value: "true"}
+            - {name: GOOGLE_APPLICATION_CREDENTIALS, value: /run/firebase/credentials.json}
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"}
+            {{- else }}
             {{- if .Values.monitoring.enabled }}
             - {name: RATING_LOG_FILE_FORMAT, value: logstash}
             - {name: RATING_LOG_FILE, value: "/notification-logs/sender-${HOSTNAME}.log"}
             {{- end }}
             - {name: RATING_PRODUCT_ANALYTICS_ENABLED, value: {{ .Values.analytics.enabled | quote }}}
-            - {name: SPRING_PROFILES_ACTIVE, value: local}
+            - {name: SPRING_PROFILES_ACTIVE, value: {{ ternary "dev" "local" (ne .Values.device.domain "") }}}
+            {{- if .Values.device.domain }}
+            - {name: RATING_PUSH_WORKER_ENABLED, value: "true"}
+            - {name: RATING_FIREBASE_PROJECT_ID, value: {{ .Values.device.firebaseProject | quote }}}
+            {{- end }}
             - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"}
             - {name: NOTIFICATION_FIXTURE_DELAY_MS, value: {{ .Values.sender.delayMs | quote }}}
             - {name: RATING_JDBC_URL, value: "jdbc:postgresql://pgdog:6432/howuliking?options=-c%20pgdog.role%3Dprimary"}
@@ -40,7 +57,15 @@ spec:
             {{- include "bench.secret" (list "RATING_SCRAPE_TOKEN" "BENCH_SCRAPE_TOKEN") | nindent 12 }}
             - {name: RATING_TRACING_EXPORT, value: {{ .Values.tracing.enabled | quote }}}
             - {name: RATING_OTLP_TRACES_URL, value: {{ .Values.tracing.endpoint | quote }}}
-          {{- if .Values.monitoring.enabled }}
+            {{- end }}
+          {{- if $live }}
+          volumeMounts:
+            - {name: db-ca, mountPath: /run/db-tls, readOnly: true}
+            - {name: firebase, mountPath: /run/firebase, readOnly: true}
+      volumes:
+        - {name: db-ca, configMap: {name: app-db-ca}}
+        - {name: firebase, secret: {secretName: app-firebase}}
+          {{- else if .Values.monitoring.enabled }}
           volumeMounts: [{name: logs, mountPath: /notification-logs}]
       volumes: [{name: logs, persistentVolumeClaim: {claimName: sender-logs}}]
       {{- end }}

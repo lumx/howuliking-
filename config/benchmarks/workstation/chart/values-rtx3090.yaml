@@ -1,0 +1,5 @@
+# Layer over values-workstation.yaml. Import the separate Linux/amd64 CUDA image first.
+moderation: model
+modelRuntime:
+  device: cuda
+  cudaImage: localhost/howuliking-openmoderate:1.1.6-cu132

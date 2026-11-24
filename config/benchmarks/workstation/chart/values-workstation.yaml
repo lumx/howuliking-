@@ -1,0 +1,37 @@
+# Ryzen 9 5950X (16 physical cores / 32 threads), 64 GB. Apply from the first install.
+# Leave CPU burst capacity for the load generator, host, K3s, checkpoints and telemetry.
+environment: workstation
+monitoring:
+  enabled: true
+tracing:
+  enabled: true
+moderation: model
+modelRuntime:
+  threads: 4
+postgres:
+  sharedBuffers: 1GB
+  effectiveCacheSize: 3GB
+api:
+  resources:
+    requests: {cpu: 1, memory: 512Mi}
+sender:
+  enqueue: false
+  resources:
+    requests: {cpu: 500m, memory: 256Mi}
+resources:
+  postgres:  # Per instance, including the streaming standby.
+    requests: {cpu: 1, memory: 2Gi}
+    limits: {memory: 4Gi}
+  openmoderate:
+    requests: {cpu: 4, memory: 2Gi}
+    limits: {memory: 6Gi}
+  storage:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  pgdog:
+    requests: {cpu: 250m, memory: 64Mi}
+  prometheus:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 1Gi}
+# Core DB, standby and object storage PVCs. Telemetry retains the base storageSize.
+dataVolumeSize: 32Gi

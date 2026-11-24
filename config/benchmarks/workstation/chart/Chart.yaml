@@ -1,5 +1,5 @@
 apiVersion: v2
 name: howuliking-workstation
-description: Private synthetic workstation qualification stack
-version: 0.3.0
+description: Application services for workstation qualification and private cloud deployment
+version: 0.4.0
 type: application

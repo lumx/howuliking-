@@ -1,3 +1,4 @@
+{{- if eq .Values.environment "workstation" }}
 {{- if .Values.monitoring.enabled }}
 apiVersion: v1
 kind: Service
@@ -25,6 +26,7 @@ spec:
       containers:
         - name: prometheus
           image: {{ index .Values.images "prometheus" }}
+          resources: {{- toYaml (index .Values.resources "prometheus") | nindent 12 }}
           args: ["--config.file=/etc/prometheus/prometheus.yaml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=14d", "--storage.tsdb.retention.size=1GB"]
           readinessProbe: {httpGet: {path: /-/ready, port: 9090}}
           volumeMounts:
@@ -62,6 +64,7 @@ spec:
       containers:
         - name: alertmanager
           image: {{ index .Values.images "alertmanager" }}
+          resources: {{- toYaml (index .Values.resources "alertmanager") | nindent 12 }}
           args: ["--config.file=/etc/bench/alertmanager-local.yaml", "--cluster.listen-address="]
           readinessProbe: {httpGet: {path: /-/ready, port: 9093}}
           volumeMounts:
@@ -97,6 +100,7 @@ spec:
       containers:
         - name: alloy
           image: {{ index .Values.images "alloy" }}
+          resources: {{- toYaml (index .Values.resources "alloy") | nindent 12 }}
           args: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/tmp/alloy", "/etc/bench/config.alloy"]
           readinessProbe: {tcpSocket: {port: 4318}}
           volumeMounts:
@@ -134,6 +138,7 @@ spec:
       containers:
         - name: loki
           image: {{ index .Values.images "loki" }}
+          resources: {{- toYaml (index .Values.resources "loki") | nindent 12 }}
           args: ["-config.file=/etc/bench/loki.yaml"]
           readinessProbe: {httpGet: {path: /ready, port: 3100}}
           volumeMounts:
@@ -170,6 +175,7 @@ spec:
       containers:
         - name: tempo
           image: {{ index .Values.images "tempo" }}
+          resources: {{- toYaml (index .Values.resources "tempo") | nindent 12 }}
           args: ["-config.file=/etc/bench/tempo.yaml"]
           readinessProbe: {httpGet: {path: /ready, port: 3200}}
           volumeMounts:
@@ -205,8 +211,10 @@ spec:
       containers:
         - name: grafana
           image: {{ index .Values.images "grafana" }}
+          resources: {{- toYaml (index .Values.resources "grafana") | nindent 12 }}
           readinessProbe: {httpGet: {path: /api/health, port: 3000}}
           env:
+            - {name: GF_DATABASE_WAL, value: "true"}
             - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
             - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "false"}
             - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
@@ -253,6 +261,7 @@ spec:
       containers:
         - name: redis-exporter
           image: {{ index .Values.images "redis-exporter" }}
+          resources: {{- toYaml (index .Values.resources "redis-exporter") | nindent 12 }}
           args: ["-connection-timeout=2s", "-config-command=-", "-set-client-name=false", "-disable-scrape-endpoint", "-disable-exporting-key-values", "-exclude-latency-histogram-metrics", "-include-metrics-for-empty-databases=false", "-redis-only-metrics"]
           readinessProbe: {tcpSocket: {port: 9121}}
           env:
@@ -283,6 +292,7 @@ spec:
       initContainers:
         - name: metrics-roles
           image: {{ .Values.images.postgres }}
+          resources: {{- toYaml (index .Values.resources "init") | nindent 12 }}
           command: [psql, -h, postgres, -U, postgres, -d, howuliking, -Xq, -v, ON_ERROR_STOP=1, -f, /etc/bench/roles.sql]
           volumeMounts: [{name: config, mountPath: /etc/bench}]
           env:
@@ -293,6 +303,7 @@ spec:
       containers:
         - name: postgres-exporter
           image: {{ index .Values.images "postgres-exporter" }}
+          resources: {{- toYaml (index .Values.resources "postgres-exporter") | nindent 12 }}
           readinessProbe: {tcpSocket: {port: 9187}}
           env:
             - {name: DATA_SOURCE_URI, value: "postgres:5432/howuliking?sslmode=disable"}
@@ -365,4 +376,5 @@ spec:
   clusterIP: None
   selector: {app: notification-service}
   ports: [{port: 8081}]
+{{- end }}
 {{- end }}

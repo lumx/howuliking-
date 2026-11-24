@@ -9,6 +9,8 @@ Use this guide to find the setting that owns a behavior, its default and the evi
 | [Cleanup and retention](#background-work-cleanup-and-retention) · [Observability](#observability-settings) · [Local topology and builds](#local-topology-build-pins-and-release-boundaries) | Where the underlying services and tools set their limits |
 | [Beta numbers](#how-to-read-the-beta-numbers) · [Verification](#verifying-changes) | What each test measures and what qualifies a deployment |
 
+The [shared application chart](runbooks/application-chart.md) defines the 5950X workstation budgets, optional RTX 3090 settings and production secret contracts. The [editable architecture](diagrams/architecture.drawio) shows the client, network and storage paths for each environment.
+
 ## How to read the beta numbers
 
 | Question | Measurement and decision |

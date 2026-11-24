@@ -38,6 +38,7 @@ api:
     limits: {memory: 768Mi}
 moderation: fixture  # fixture, fault (stalled storage and moderation), or model
 sender:
+  pool: 3
   replicas: 1
   delayMs: 0
   enqueue: false
@@ -53,3 +54,80 @@ storageSize: 4Gi
 tracing:
   enabled: false
   endpoint: http://alloy:4318/v1/traces
+
+# The default preserves existing disposable installations. Use values-production.yaml for live data.
+environment: workstation
+production:
+  apiReplicas: 1
+  senderReplicas: 0
+device:
+  # Dedicated native Android FCM rehearsal. Use private DNS and a publicly trusted TLS Secret.
+  domain: ""
+  androidIP: ""
+  firebaseProject: ""
+postgres:
+  sharedBuffers: 256MB
+  effectiveCacheSize: 640MB
+resources:
+  postgres:
+    requests: {cpu: 200m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  pgdog:
+    requests: {cpu: 100m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  redis:
+    requests: {cpu: 50m, memory: 48Mi}
+    limits: {memory: 96Mi}
+  kratos:
+    requests: {cpu: 100m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  ingress:
+    requests: {cpu: 100m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  storage:
+    requests: {cpu: 150m, memory: 192Mi}
+    limits: {memory: 768Mi}
+  mailpit:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  moderation-fixture:
+    requests: {cpu: 50m, memory: 48Mi}
+    limits: {memory: 192Mi}
+  openmoderate:
+    requests: {cpu: 1, memory: 1Gi}
+    limits: {memory: 4Gi}
+  prometheus:
+    requests: {cpu: 150m, memory: 128Mi}
+    limits: {memory: 384Mi}
+  alertmanager:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  alloy:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 320Mi}
+  loki:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 384Mi}
+  tempo:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 384Mi}
+  grafana:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {memory: 512Mi}
+  redis-exporter:
+    requests: {cpu: 25m, memory: 16Mi}
+    limits: {memory: 48Mi}
+  postgres-exporter:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {memory: 96Mi}
+  init:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {memory: 256Mi}
+  migrate:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+modelRuntime:
+  threads: 2
+  device: cpu
+  cudaImage: ""
+  runtimeClass: nvidia

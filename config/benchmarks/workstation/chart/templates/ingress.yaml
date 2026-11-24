@@ -1,3 +1,4 @@
+{{- if eq .Values.environment "workstation" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: ingress}
@@ -15,6 +16,7 @@ spec:
       containers:
         - name: ingress
           image: {{ .Values.images.nginx }}
+          resources: {{- toYaml (index .Values.resources "ingress") | nindent 12 }}
           imagePullPolicy: IfNotPresent
           command: [sh, /bench/ingress.sh]
           readinessProbe: {tcpSocket: {port: 18443}}
@@ -23,8 +25,10 @@ spec:
           - {name: config, mountPath: /bench/nginx.conf, readOnly: true, subPath: nginx.conf}
           - {name: tls, mountPath: /bench/admin.conf, readOnly: true, subPath: admin.conf}
           - {name: tls, mountPath: /bench/public.json, readOnly: true, subPath: public.json}
-          - {name: tls, mountPath: /bench/server.crt, readOnly: true, subPath: server.crt}
-          - {name: tls, mountPath: /bench/server.key, readOnly: true, subPath: server.key}
+          - {name: certificate, mountPath: /bench/server.crt, readOnly: true, subPath: server.crt}
+          - {name: certificate, mountPath: /bench/server.key, readOnly: true, subPath: server.key}
       volumes:
       - {name: config, configMap: {name: bench-files}}
+      {{- include "bench.storageTLS" . | nindent 6 }}
       - {name: tls, secret: {secretName: bench-ingress}}
+{{- end }}

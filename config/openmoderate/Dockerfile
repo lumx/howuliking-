@@ -2,7 +2,8 @@ FROM docker.io/library/python:3.12.16-slim-trixie@sha256:b18b261e1b4974b4f321451
 
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 OPENMODERATE_CACHE_DIR=/models HF_HOME=/models/hf HF_HUB_OFFLINE=1
 
-RUN pip install torch==2.15.0+cpu torchvision==0.29.2+cpu --index-url https://download.pytorch.org/whl/cpu \
+ARG TORCH_WHEEL=cpu
+RUN pip install "torch==2.15.0+${TORCH_WHEEL}" "torchvision==0.29.2+${TORCH_WHEEL}" --index-url "https://download.pytorch.org/whl/${TORCH_WHEEL}" \
     && pip install 'openmoderate[server]==1.1.6' 'open_clip_torch==4.2.2' \
     && useradd --create-home --uid 1000 moderator
 

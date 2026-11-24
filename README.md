@@ -173,6 +173,8 @@ The November 20, 2026 local media check passed with 31 backend tests, 18 mobile 
 
 For invite-only workstation traffic, configure Cloudflare DNS, the named Cloudflare Tunnel, TLS origin and private identity deletion listener using the [HTTPS origin procedure](docs/runbooks/workstation-benchmarks.md#invite-only-https-origin).
 
+The [editable deployment diagrams](docs/diagrams/architecture.drawio) and [chart site settings](docs/runbooks/application-chart.md) cover direct local access, the native split, Linux pods and the first Hetzner deployment. The 5950X/64 GB profile includes a CPU moderation baseline and optional RTX 3090 trial. The isolated physical Android FCM run uses the iPhone Simulator as its second account.
+
 The [workstation benchmark runbook](docs/runbooks/workstation-benchmarks.md#single-api-compose-control) covers the Mac Compose control, one then two native MacBook API processes using Linux infrastructure, and the matched one- and two-pod Linux measurements. It includes private networking, staged load, real versus fixture moderation and fault recovery. The [architecture diagrams](ARCHITECTURE_REVIEW.md) show the client, storage and database routes for all three placements. The [architecture decisions](docs/adr/README.md) record the release criteria.
 
 For a database upgrade, check the ballot-to-recipient preflight and the documented delete behavior. [PostgreSQL model and upgrade](docs/adr/0007-relational-integrity-and-deletion.md) · [Invite-only beta review](docs/workstation-beta-review.md)

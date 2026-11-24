@@ -58,6 +58,16 @@ case "$action" in
         --set "moderation=$mode,api.b=1,sender.replicas=2,monitoring.enabled=true,tracing.enabled=true" >/dev/null
     done
     helm template bench "$chart" -n "$namespace" --set identityStore=sqlite >/dev/null
+    ws=(-f "$chart/values-workstation.yaml")
+    helm template bench "$chart" -n "$namespace" "${ws[@]}" -f "$chart/values-rtx3090.yaml" >/dev/null
+    helm template bench "$chart" -n "$namespace" "${ws[@]}" --set \
+      nativeHost=192.168.50.20,device.androidIP=192.168.50.21,device.domain=mobile.example.test,device.firebaseProject=fixture-project,sender.enqueue=true >/dev/null
+    site=(-f "$chart/values-production.yaml" --set production.origin.apiHost=api.example.test,production.origin.authHost=auth.example.test,production.origin.adminHost=private.example.test,production.origin.connectorIP=10.1.0.10,production.origin.backendCIDR=10.42.0.0/16)
+    for image in api migrate sender nginx kratos pgdog redis model; do
+      site+=(--set-string "images.$image=registry.example.test/$image@sha256:$(printf '%064d' 1)")
+    done
+    helm lint "$chart" -n howuliking-live "${site[@]}"
+    helm template app "$chart" -n howuliking-live "${site[@]}" --set production.apiReplicas=2,production.senderReplicas=2 >/dev/null
     exit ;;
   install|forward|smoke|measure|faults) ;;
   *) echo "Usage: scripts/workstation-bench init|build|archive|lint|install [helm options]|forward|smoke|measure [--load-percent=N --seconds=N]|faults"; exit 2 ;;
@@ -73,6 +83,12 @@ fi
 [[ $("${k[@]}" get namespace "$namespace" -o 'jsonpath={.metadata.labels.purpose}') == howuliking-synthetic ]] || {
   echo 'The target namespace must be owned by this synthetic rehearsal.' >&2; exit 1;
 }
+case "$action" in
+  smoke|measure|faults)
+    device_domain=$("${k[@]}" get configmap rehearsal-purpose --ignore-not-found -o 'jsonpath={.data.domain}')
+    [[ -z $device_domain ]] || { echo 'Select the separate fixture installation for synthetic load or faults.' >&2; exit 1; }
+    ;;
+esac
 case "$action" in
   forward) exec "${k[@]}" port-forward --address 127.0.0.1 service/ingress 18443:18443 ;;
   smoke|measure)

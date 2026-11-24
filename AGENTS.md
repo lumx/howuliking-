@@ -14,6 +14,8 @@ Keep the implementation small. Prefer Spring Boot auto-configuration, Security's
 
 For API changes, update OpenAPI first, regenerate the Java interfaces and DTOs and the TypeScript client through the build, and verify the behavior through the normal API and mobile entry points. Put handwritten adaptations beside callers and keep generated files out of patches. Add forward Flyway migrations for schema changes and preserve migrations already applied in shared environments. Use disposable PostgreSQL for tests that modify data.
 
+When deployment topology, service ownership or client routing changes, edit the relevant page in [the draw.io source](docs/diagrams/architecture.drawio), regenerate the four tracked previews with `scripts/export-architecture` (draw.io Desktop 27.0.2 or later), and update [the architecture review](ARCHITECTURE_REVIEW.md) in the same change.
+
 ## Environments
 
 Run development and its verification on this Mac. Use the local Compose API, Podman PostgreSQL and S3Mock, the Xcode iPhone Simulator, and the Android Emulator. Point app and service endpoints at local processes and containers. Use synthetic accounts and an on-machine mail sink or deterministic fixtures for email flows. Use local fixtures for external integrations such as moderation and push, and keep external delivery disabled in development. A feature's development checks must run without cloud credentials, a remote database, a hosted staging server, an EAS cloud build, or a physical phone.

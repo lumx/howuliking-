@@ -1,3 +1,4 @@
+{{- if eq .Values.environment "workstation" }}
 {{- if ne .Release.Namespace "howuliking-bench" }}{{ fail "Install the synthetic chart in howuliking-bench" }}{{ end }}
 {{- if not (has .Values.moderation (list "fixture" "fault" "model")) }}{{ fail "Choose fixture, fault or model moderation" }}{{ end }}
 {{- if and .Values.nativeHost (not (has (int .Values.sender.replicas) (list 1 2))) }}{{ fail "Native mode supports one or two fixture senders" }}{{ end }}
@@ -10,6 +11,16 @@
 {{- end }}
 {{- end }}
 {{- end }}
+{{- $previous := lookup "v1" "ConfigMap" .Release.Namespace "rehearsal-purpose" }}
+{{- $device := ne .Values.device.domain "" }}
+{{- if and $device (or (not .Values.nativeHost) (not .Values.device.androidIP) (not .Values.device.firebaseProject) (not .Values.sender.enqueue) (ne (int .Values.sender.replicas) 1) (ne .Values.moderation "model")) }}{{ fail "Device rehearsal requires nativeHost, device.androidIP, device.firebaseProject, real moderation, enqueue and one sender" }}{{ end }}
+{{- if and $device .Release.IsInstall (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "data-postgres-0") }}{{ fail "Device rehearsal requires a fresh dedicated database volume" }}{{ end }}
+{{- if and .Release.IsUpgrade (or (ne (dig "data" "domain" "" ($previous | default dict)) .Values.device.domain) (ne (dig "data" "project" "" ($previous | default dict)) .Values.device.firebaseProject)) }}{{ fail "Use a fresh disposable installation for the physical-device database" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: rehearsal-purpose}
+data: {domain: {{ .Values.device.domain | quote }}, project: {{ .Values.device.firebaseProject | quote }}}
+---
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: bench-files}
@@ -17,4 +28,5 @@ data:
 {{- range $path, $_ := .Files.Glob "files/*" }}
   {{ base $path }}: |
 {{ tpl ($.Files.Get $path) $ | indent 4 }}
+{{- end }}
 {{- end }}

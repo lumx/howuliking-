@@ -15,6 +15,7 @@ spec:
       containers:
         - name: pgdog
           image: {{ .Values.images.pgdog }}
+          resources: {{- toYaml (index .Values.resources "pgdog") | nindent 12 }}
           imagePullPolicy: IfNotPresent
           command: [/usr/local/bin/pgdog, -c, /config/pgdog.toml, -u, /private/users.toml]
           readinessProbe: {tcpSocket: {port: 6432}}
@@ -22,5 +23,10 @@ spec:
           - {name: config, mountPath: /config}
           - {name: users, mountPath: /private}
       volumes:
+      {{- if eq .Values.environment "production" }}
+      - {name: config, secret: {secretName: app-pgdog}}
+      - {name: users, secret: {secretName: app-pgdog, items: [{key: users.toml, path: users.toml}]}}
+      {{- else }}
       - {name: config, configMap: {name: bench-files}}
       - {name: users, secret: {secretName: bench-pgdog}}
+      {{- end }}

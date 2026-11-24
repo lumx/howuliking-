@@ -1,3 +1,5 @@
+{{- $domain := default "bench.test" .Values.device.domain }}
+{{- if eq .Values.environment "workstation" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: storage}
@@ -13,15 +15,16 @@ spec:
       containers:
         - name: storage
           image: {{ .Values.images.storage }}
+          resources: {{- toYaml (index .Values.resources "storage") | nindent 12 }}
           imagePullPolicy: IfNotPresent
-          args: [mini, -ip=storage, -dir=/data, -bucket=photos, -s3.domainName=objects.bench.test, -s3.port.https=8445, -s3.cert.file=/tls/server.crt, -s3.key.file=/tls/server.key, -admin.ui=false, -master.telemetry=false]
+          args: [mini, -ip=storage, -dir=/data, -bucket=photos, -s3.domainName=objects.{{ $domain }}, -s3.port.https=8445, -s3.cert.file=/tls/server.crt, -s3.key.file=/tls/server.key, -admin.ui=false, -master.telemetry=false]
           readinessProbe: {tcpSocket: {port: 8333}}
           env:
             - {name: AWS_ACCESS_KEY_ID, value: bench}
             {{- include "bench.secret" (list "AWS_SECRET_ACCESS_KEY" "BENCH_S3_PASSWORD") | nindent 12 }}
           volumeMounts:
           - {name: data, mountPath: /data}
-          - {name: tls, mountPath: /tls, readOnly: true}
+          - {name: certificate, mountPath: /tls, readOnly: true}
       volumes:
       {{- include "bench.storageTLS" . | nindent 6 }}
       - {name: data, persistentVolumeClaim: {claimName: storage}}
@@ -31,4 +34,5 @@ kind: PersistentVolumeClaim
 metadata: {name: storage}
 spec:
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: {{ .Values.storageSize }}}}
+  resources: {requests: {storage: {{ default .Values.storageSize .Values.dataVolumeSize }}}}
+{{- end }}

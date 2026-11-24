@@ -4,6 +4,8 @@
 
 On 23 November 2026 a cold Activity link opened sign-in on the Android Emulator and iPhone Simulator. Both returned to the Notifications feed after an email-code login through local Kratos and the API. These runs entered through the app URL. The tray tap and provider-delivery rows below remain open.
 
+For the split-host workstation run, use the [device DNS, TLS, native sender and profiling instructions](workstation-benchmarks.md#physical-android-and-iphone-simulator). The physical Android is the Firebase target and the iPhone Simulator on the Mac is the second account.
+
 ## Set up an isolated rehearsal
 
 Use a release-signed internal Android build from the candidate commit, a physical phone with Google Play services and Android 13 or later, and two synthetic accounts. Record the commit, build number, package ID, Android version, device model, test date and operator. Record the signing-certificate fingerprint and Firebase project alias from the release configuration. Use nonproduction credentials and a separate database containing only rehearsal accounts.

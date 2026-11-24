@@ -1,6 +1,6 @@
 # Architecture decision records
 
-The [configuration and decision reference](../configuration.md) connects these decisions to their implementation, deployment settings and verification.
+The [configuration and decision reference](../configuration.md) connects these decisions to their implementation, deployment settings and verification. See the [editable topology](../diagrams/architecture.drawio) and [shared chart profiles](../runbooks/application-chart.md) for the workstation and Hetzner placements.
 
 | Record | Status |
 | --- | --- |

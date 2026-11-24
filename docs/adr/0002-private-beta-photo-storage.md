@@ -4,6 +4,8 @@
 
 The November 24 decision selects Hetzner Object Storage in place of the original Cloudflare R2 choice. Cloudflare hosts the domain. The beta launches without a media CDN.
 
+The [deployment diagrams](../diagrams/architecture.drawio) show both client and worker paths. The workstation uses SeaweedFS and signed PUTs via Nginx. Production values use the private Hetzner bucket directly for signed uploads. [Site inputs](../runbooks/application-chart.md#production-site-inputs)
+
 ## Context
 
 People upload private photos for rounds shared with selected recipients and for profiles visible according to friendship and block rules. The app prepares the JPEGs on the device, sends them directly to S3-compatible staging under a short-lived signature, and lets Spring validate, moderate, and publish them. Spring authorizes photo reads against PostgreSQL. We need storage for 20–30 beta testers that can keep the same object keys and media URLs when we move the API from the workstation to Hetzner and if we add a CDN later. [ADR 0001](0001-workstation-beta-and-performance-testing.md)

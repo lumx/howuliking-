@@ -7,6 +7,7 @@
 {{- define "bench.migration" -}}
 - name: migrate
   image: {{ .Values.images.migrate }}
+  resources: {{- toYaml .Values.resources.migrate | nindent 4 }}
   imagePullPolicy: IfNotPresent
   env:
     - {name: RATING_MIGRATION_JDBC_URL, value: "jdbc:postgresql://postgres:5432/howuliking"}
@@ -15,14 +16,24 @@
 {{- end -}}
 
 {{- define "bench.storageTLS" -}}
-- name: tls
+- name: certificate
   secret:
-    secretName: bench-ingress
-    items: [{key: server.crt, path: server.crt}, {key: server.key, path: server.key}]
+    secretName: {{ ternary "device-tls" "bench-ingress" (ne .Values.device.domain "") }}
+    items: [{key: {{ ternary "tls.crt" "server.crt" (ne .Values.device.domain "") }}, path: server.crt}, {key: {{ ternary "tls.key" "server.key" (ne .Values.device.domain "") }}, path: server.key}]
 {{- end -}}
 
 {{- define "bench.identityDSN" -}}
 - name: KRATOS_DB_PASSWORD
   valueFrom: {secretKeyRef: {name: bench-identity-db, key: password}}
 - {name: DSN, value: "postgres://kratos:$(KRATOS_DB_PASSWORD)@postgres:5432/kratos?sslmode=disable"}
+{{- end -}}
+
+{{- define "app.nginxMain" -}}
+worker_processes 2;
+events { worker_connections 4096; }
+http {
+    include /etc/nginx/mime.types;
+    access_log off;
+    include /etc/nginx/conf.d/*.conf;
+}
 {{- end -}}

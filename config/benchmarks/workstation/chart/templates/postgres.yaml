@@ -1,3 +1,4 @@
+{{- if eq .Values.environment "workstation" }}
 {{- range $name := list "postgres" "standby" }}
 ---
 apiVersion: apps/v1
@@ -14,12 +15,19 @@ spec:
       containers:
         - name: postgres
           image: {{ $.Values.images.postgres }}
+          resources: {{- toYaml (index $.Values.resources "postgres") | nindent 12 }}
           imagePullPolicy: IfNotPresent
-          {{- if eq $name "postgres" }}
-          args: [postgres, -c, wal_level=replica, -c, max_locks_per_transaction=512, -c, shared_preload_libraries=pg_stat_statements, -c, track_io_timing=on]
-          {{- else }}
+          {{- if eq $name "standby" }}
           command: [sh, /bench/standby.sh]
           {{- end }}
+          args:
+            {{- if eq $name "postgres" }}
+            - postgres
+            {{- end }}
+            {{- range $setting := list "wal_level=replica" "max_locks_per_transaction=512" "shared_preload_libraries=pg_stat_statements" "track_io_timing=on" "wal_compression=lz4" (printf "shared_buffers=%s" $.Values.postgres.sharedBuffers) (printf "effective_cache_size=%s" $.Values.postgres.effectiveCacheSize) }}
+            - -c
+            - {{ $setting | quote }}
+            {{- end }}
           env:
             - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
             {{- include "bench.secret" (list "BENCH_REPLICATION_PASSWORD" "BENCH_REPLICATION_PASSWORD") | nindent 12 }}
@@ -34,14 +42,17 @@ spec:
             exec: {command: [sh, -ec, "psql -XAt -U postgres -d howuliking -c 'select pg_is_in_recovery()' | grep -qx {{ ternary "f" "t" (eq $name "postgres") }}"]}
             periodSeconds: 3
           volumeMounts:
+            - {name: shm, mountPath: /dev/shm}
             - {name: data, mountPath: /var/lib/postgresql/data}
             - {name: config, mountPath: /bench}
             {{- if eq $name "postgres" }}
             - {name: config, mountPath: /docker-entrypoint-initdb.d/10-benchmark.sh, subPath: primary.sh}
             {{- end }}
       volumes:
+        - {name: shm, emptyDir: {medium: Memory, sizeLimit: 256Mi}}
         - {name: config, configMap: {name: bench-files}}
   volumeClaimTemplates:
     - metadata: {name: data}
-      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: {{ $.Values.storageSize }}}}}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: {{ default $.Values.storageSize $.Values.dataVolumeSize }}}}}
+{{- end }}
 {{- end }}

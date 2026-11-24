@@ -1,4 +1,10 @@
 {{- if eq .Values.moderation "model" }}
+{{- $gpu := eq .Values.modelRuntime.device "cuda" }}
+{{- $resources := deepCopy .Values.resources.openmoderate }}
+{{- if $gpu }}
+{{- $_ := set $resources.limits "nvidia.com/gpu" 1 }}
+{{- $_ := set $resources.requests "nvidia.com/gpu" 1 }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: openmoderate}
@@ -11,14 +17,24 @@ spec:
       labels: {app: openmoderate}
     spec:
       automountServiceAccountToken: false
+      {{- if $gpu }}
+      runtimeClassName: {{ .Values.modelRuntime.runtimeClass | quote }}
+      nodeSelector: {kubernetes.io/arch: amd64}
+      {{- end }}
       containers:
         - name: openmoderate
-          image: {{ .Values.images.model }}
+          image: {{ if $gpu }}{{ required "Supply a CUDA-capable modelRuntime.cudaImage" .Values.modelRuntime.cudaImage }}{{ else }}{{ .Values.images.model }}{{ end }}
+          resources: {{- toYaml $resources | nindent 12 }}
           imagePullPolicy: IfNotPresent
-          readinessProbe: {exec: {command: [python, -c, "import json,sys,urllib.request; sys.exit(json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)).get('model_loaded') is not True)"]}, periodSeconds: 5}
+          readinessProbe: {exec: {command: [python, -c, "import json,sys,urllib.request; sys.exit(json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)).get('model_loaded') is not True)"]}, periodSeconds: 5, timeoutSeconds: 4}
           env:
+            {{- if eq .Values.environment "production" }}
+            - {name: OPENMODERATE_API_KEY, valueFrom: {secretKeyRef: {name: app-api, key: RATING_MODERATION_API_KEY}}}
+            {{- else }}
             {{- include "bench.secret" (list "OPENMODERATE_API_KEY" "BENCH_MODEL_KEY") | nindent 12 }}
+            {{- end }}
             - {name: OPENMODERATE_ALLOW_URLS, value: "false"}
-            - {name: OMP_NUM_THREADS, value: "2"}
-            - {name: MKL_NUM_THREADS, value: "2"}
+            - {name: OPENMODERATE_DEVICE, value: {{ .Values.modelRuntime.device | quote }}}
+            - {name: OMP_NUM_THREADS, value: {{ .Values.modelRuntime.threads | quote }}}
+            - {name: MKL_NUM_THREADS, value: {{ .Values.modelRuntime.threads | quote }}}
 {{- end }}

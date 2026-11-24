@@ -1,8 +1,9 @@
+{{- if eq .Values.environment "workstation" }}
 {{- if .Values.nativeHost }}
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: native-placement}
-data: {host: {{ .Values.nativeHost | quote }}, apiB: {{ .Values.api.b | quote }}}
+data: {host: {{ .Values.nativeHost | quote }}, deviceDomain: {{ .Values.device.domain | quote }}, apiB: {{ .Values.api.b | quote }}}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -16,4 +17,5 @@ spec:
       automountServiceAccountToken: false
       containers:
       {{- include "bench.migration" . | nindent 6 }}
+{{- end }}
 {{- end }}

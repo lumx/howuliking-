@@ -1,12 +1,19 @@
-{{- range $suffix, $replicas := dict "a" .Values.api.a "b" .Values.api.b }}
-{{- $name := printf "api-%s" $suffix }}
+{{- $domain := default "bench.test" .Values.device.domain }}
+{{- $live := eq .Values.environment "production" }}
+{{- $apps := dict "api-a" .Values.api.a "api-b" .Values.api.b }}
+{{- if $live }}{{- $apps = dict "api" .Values.production.apiReplicas }}{{- end }}
+{{- range $name, $replicas := $apps }}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: {{ $name }}}
 spec:
   replicas: {{ ternary 0 $replicas (ne $.Values.nativeHost "") }}
+  {{- if $live }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  {{- else }}
   strategy: {type: Recreate, rollingUpdate: null}
+  {{- end }}
   selector: {matchLabels: {app: {{ $name }}}}
   template:
     metadata: {labels: {app: {{ $name }}, component: api}}
@@ -17,14 +24,17 @@ spec:
       securityContext: {fsGroup: 10001}
       {{- end }}
       automountServiceAccountToken: false
+      {{- if not $live }}
       initContainers:
         {{- include "bench.migration" $ | nindent 8 }}
         - name: private-dns
           image: {{ $.Values.images.nginx }}
+          resources: {{- toYaml (index $.Values.resources "init") | nindent 12 }}
           command: [sh, -ec]
           args:
-            - 'cat /etc/hosts > /names/hosts; echo "${INGRESS_SERVICE_HOST:?} api.bench.test auth.bench.test" >> /names/hosts; echo "${PRIVATE_STORAGE_SERVICE_HOST:?} objects.bench.test photos.objects.bench.test" >> /names/hosts'
+            - 'cat /etc/hosts > /names/hosts; echo "${INGRESS_SERVICE_HOST:?} api.{{ $domain }} auth.{{ $domain }}" >> /names/hosts; echo "${PRIVATE_STORAGE_SERVICE_HOST:?} objects.{{ $domain }} photos.objects.{{ $domain }}" >> /names/hosts'
           volumeMounts: [{name: names, mountPath: /names}]
+      {{- end }}
       containers:
         - name: api
           image: {{ $.Values.images.api }}
@@ -33,7 +43,22 @@ spec:
           startupProbe: {httpGet: {path: /actuator/health/liveness, port: 8080}, periodSeconds: 5, failureThreshold: 36}
           livenessProbe: {httpGet: {path: /actuator/health/liveness, port: 8080}, periodSeconds: 10, timeoutSeconds: 4}
           readinessProbe: {httpGet: {path: /actuator/health/readiness, port: 8080}, periodSeconds: 3, timeoutSeconds: 4}
+          {{- if $live }}
+          envFrom: [{secretRef: {name: app-api}}]
+          {{- end }}
           env:
+            - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
+            - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}
+            {{- if $live }}
+            - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            - {name: RATING_PUBLIC_URL, value: "https://{{ $.Values.production.origin.apiHost }}"}
+            - {name: RATING_JWT_ISSUER, value: "https://{{ $.Values.production.origin.authHost }}/"}
+            - {name: RATING_JWT_JWKS, value: "https://{{ $.Values.production.origin.adminHost }}:9443/.well-known/jwks.json"}
+            - {name: RATING_AUTH_ADMIN_URL, value: "https://{{ $.Values.production.origin.adminHost }}:9443"}
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"}
+            - {name: RATING_MODERATION_URL, value: "http://openmoderate:8000"}
+            - {name: RATING_PUSH_ENABLED, value: {{ gt (int $.Values.production.senderReplicas) 0 | quote }}}
+            {{- else }}
             {{- if $.Values.monitoring.enabled }}
             - {name: RATING_LOG_FILE_FORMAT, value: logstash}
             - {name: RATING_LOG_FILE, value: "/app-logs/api-${HOSTNAME}.log"}
@@ -51,15 +76,13 @@ spec:
             - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2 -Djavax.net.ssl.trustStore=/bench/trust.p12 -Djavax.net.ssl.trustStorePassword=changeit"}
             - {name: RATING_JDBC_URL, value: "jdbc:postgresql://pgdog:6432/howuliking?options=-c%20pgdog.role%3Dprimary"}
             - {name: RATING_DB_USER, value: bench}
-            - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
-            - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}
-            - {name: RATING_PUBLIC_URL, value: "https://api.bench.test:18443"}
-            - {name: RATING_JWT_ISSUER, value: "https://auth.bench.test:18443/"}
-            - {name: RATING_JWT_JWKS, value: "https://auth.bench.test:18443/.well-known/jwks.json"}
-            - {name: RATING_AUTH_ADMIN_URL, value: "https://auth.bench.test:8444"}
-            - {name: RATING_SUPPORT_EMAIL, value: operator@bench.test}
-            - {name: RATING_STORAGE_ENDPOINT, value: "https://objects.bench.test:8445"}
-            - {name: RATING_STORAGE_UPLOAD_ENDPOINT, value: "https://objects.bench.test:18443"}
+            - {name: RATING_PUBLIC_URL, value: "https://api.{{ $domain }}:18443"}
+            - {name: RATING_JWT_ISSUER, value: "https://auth.{{ $domain }}:18443/"}
+            - {name: RATING_JWT_JWKS, value: "https://auth.{{ $domain }}:18443/.well-known/jwks.json"}
+            - {name: RATING_AUTH_ADMIN_URL, value: "https://auth.{{ $domain }}:8444"}
+            - {name: RATING_SUPPORT_EMAIL, value: operator@{{ $domain }}}
+            - {name: RATING_STORAGE_ENDPOINT, value: "https://objects.{{ $domain }}:8445"}
+            - {name: RATING_STORAGE_UPLOAD_ENDPOINT, value: "https://objects.{{ $domain }}:18443"}
             - {name: RATING_STORAGE_REGION, value: us-east-1}
             - {name: RATING_STORAGE_BUCKET, value: photos}
             - {name: RATING_STORAGE_ACCESS_KEY, value: bench}
@@ -71,6 +94,11 @@ spec:
             {{- range $key,$secret := dict "RATING_DB_PASSWORD" "DB_PASSWORD" "RATING_AUTH_ADMIN_TOKEN" "ADMIN_TOKEN" "RATING_STORAGE_SECRET_KEY" "S3_PASSWORD" "RATING_MODERATION_API_KEY" "MODEL_KEY" "RATING_SCRAPE_TOKEN" "SCRAPE_TOKEN" }}
             {{- include "bench.secret" (list $key (printf "BENCH_%s" $secret)) | nindent 12 }}
             {{- end }}
+            {{- end }}
+          {{- if $live }}
+          volumeMounts: [{name: db-ca, mountPath: /run/db-tls, readOnly: true}]
+      volumes: [{name: db-ca, configMap: {name: app-db-ca}}]
+          {{- else }}
           volumeMounts:
             {{- if $.Values.monitoring.enabled }}
             - {name: logs, mountPath: /app-logs}
@@ -83,4 +111,5 @@ spec:
         {{- end }}
         - {name: trust, secret: {secretName: bench-trust}}
         - {name: names, emptyDir: {}}
+          {{- end }}
 {{- end }}

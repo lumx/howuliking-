@@ -4,77 +4,33 @@
 
 **24 November 2026 · Ready for a physical Android USB rehearsal.** The previous application qualification covered `bb939771c6bd` (Flyway V37). The next commit, `730f9d84708e`, changed only documentation. The recorded Mac run passed 81 API, 17 notification-service and 54 mobile tests. Through two API pods it completed 380 of 380 operations, reconciled 60 fresh ballots, denied revoked access on both pods during replica lag and recovered all eight interrupted photo jobs exactly once. The updated chart also passed one- and two-process native Java checks on the Mac. Outstanding evidence covers the handset, the physical workstation network and sustained load, and the live tester environment. [Chart rehearsal](docs/workstation-beta-review.md#workstation-chart-rehearsal-on-the-mac) [Candidate evidence](docs/workstation-beta-review.md#database-review-on-24-november) · [Decision records 0001–0007](docs/adr/README.md)
 
+The four diagrams share an [editable draw.io source](docs/diagrams/architecture.drawio). After a topology change, update the source and regenerate all four previews with [the export script](scripts/export-architecture). [Workstation sizing and cloud site configuration](docs/runbooks/application-chart.md)
+
 ### MacBook · daily Podman Compose and USB Android
 
-```mermaid
-flowchart TB
-    Phone["Android app over USB"] -->|4433 · sign-in| Auth["Nginx → Kratos<br/>SQLite + Mailpit"]
-    Phone -->|8080 · API and photos| API["1 Spring API container<br/>+ photo workers"]
-    Phone -->|9090 · signed PUT| S3["S3Mock"]
-    API -->|photo storage| S3
-    API -.->|optional| Model["OpenModerate"]
-    API --> Pool["PgDog → PostgreSQL primary"]
-    Sender["Fixture sender"] --> Pool
-    API -->|wake-ups| Redis["Redis"]
-    Sender --> Redis
-```
+![Daily MacBook Compose and direct API access](docs/diagrams/local.png)
 
 The Mac reaches Spring and S3Mock on their published loopback ports. ADB reverse forwards the same ports and the sign-in port over USB. The only local Nginx adds `Cache-Control: no-store` to Kratos responses. Direct registration and login on the pinned release omit it. It can be removed once direct Kratos passes the credential-response check. The API validates Kratos-issued JWTs with the local public key. PostgreSQL owns rounds, ballots, Activity and durable jobs. The photo worker moderates outside the database transaction, then commits the round, invitations and Activity together. The API checks access before serving an approved image. Compose runs Flyway directly against the single primary. Daily photo checks use local JPEG validation unless OpenModerate is enabled. The sender uses a fixture and enqueueing defaults off. [Compose](compose.yaml) · [Local launch and moderation](README.md#run-locally) · [USB launcher](scripts/mobile-debug) · [Credential-response check](scripts/test-local-auth.mjs)
 
-### Linux workstation · all-pod comparison
-
-```mermaid
-flowchart TB
-    Runner["Linux test runner"] -->|private HTTPS| Edge["Nginx in K3s"]
-    Edge -->|API and private photo reads| APIs["1 Spring API pod at baseline<br/>2 for scaling and recovery"]
-    Edge -->|sign-in| Auth["Kratos → identity PostgreSQL<br/>Mailpit"]
-    Edge -->|signed uploads| S3["SeaweedFS · S3"]
-    APIs -->|private HTTPS| S3
-    APIs --> Mod["Moderation fixture or OpenModerate"]
-    APIs --> Pool["PgDog"]
-    Sender["Fixture notification sender"] --> Pool
-    APIs --> Redis["Redis"]
-    Sender -->|subscribe and cache| Redis
-    Pool --> Primary["PostgreSQL primary"]
-    Primary -->|streaming replication| Standby["PostgreSQL standby"]
-    Pool -.->|explicit replica reads| Standby
-```
-
-With `nativeHost` empty, the chart starts one API pod (A) with four photo workers and an eight-connection Hikari limit, plus one fixture sender. Measure A first. Set `api.b=1` for the matched two-pod comparison, then test cross-pod retries and recovery of eight photo jobs. The API and sender both route to the primary. The standby is for replication, lag and routing tests. All Services are private. The Linux capacity runner reaches the ingress ClusterIP. Short checks can use a loopback port-forward. Monitoring and tracing can add Prometheus, Alertmanager, Grafana, Alloy, Loki and Tempo. Product analytics is separately switched off by default. When enabled for a rehearsal, Spring exports consented events to the dedicated synthetic Umami database. Umami has its own Compose project on the Mac and a separately installed Helm release in workstation Phase 2. [Chart defaults](config/benchmarks/workstation/chart/values.yaml) · [PgDog routes](config/benchmarks/workstation/pgdog.toml) · [Monitoring and Umami](docs/runbooks/workstation-benchmarks.md)
-
-**Where real testers connect later.** Cloudflare DNS hosts the tester domain. The phone’s API and auth traffic goes through a named Cloudflare Tunnel to a restricted HTTPS Nginx origin. The phone uploads to a private Hetzner Object Storage bucket with a signed URL and reads photos through the authenticated API. The beta starts without a media CDN. The live environment needs its own database, identities, keys, real SMTP, OpenModerate and backups. The synthetic chart enables registration, uses test hostnames and provisions a test CA. The live origin template and admission procedure exist. Provisioning and qualifying that separate environment is still open. [Tester origin](docs/runbooks/workstation-benchmarks.md#invite-only-https-origin) · [Beta photo storage decision](docs/adr/0002-private-beta-photo-storage.md)
-
-## First workstation test · native Java on the MacBook
+### First workstation test · native Java on the MacBook
 
 Use native Java on the MacBook first. Set `nativeHost` to its private IPv4 address. Helm runs the Linux infrastructure, migrations and Nginx, and routes to one or two native API processes. Clearing that value selects the all-pod placement. Daily MacBook Compose remains the USB Android environment. [Native launch and network setup](docs/runbooks/workstation-benchmarks.md#native-macbook-java-first)
 
-```mermaid
-flowchart TB
-    Client["Synthetic client"] -->|HTTPS| Edge
-    subgraph Linux["16-core Linux workstation · private infrastructure"]
-        Edge["Nginx"]
-        Identity["Kratos"] --> Core[("PostgreSQL primary<br/>kratos and howuliking databases")]
-        Pool["PgDog"] --> Core
-        Store["SeaweedFS · private S3"]
-        Mod["OpenModerate or fast fixture"]
-        Redis["Redis"]
-        Edge -->|sign-in| Identity
-        Edge -->|signed PUT| Store
-    end
-    subgraph Mac["MacBook · application processes"]
-        API["Spring API × 1 initially"]
-        Sender["Notification sender × 1 initially"]
-    end
-    Edge -->|API and photo reads| API
-    API -->|private S3 HTTPS| Store
-    API --> Mod
-    API --> Pool
-    Sender --> Pool
-    API --> Redis
-    Sender --> Redis
-```
+![Workstation infrastructure and native applications on MacBook](docs/diagrams/workstation.png)
 
 Linux owns the runner, primary and streaming standby, Kratos, Mailpit, telemetry and optional Umami. The Mac reaches selected Service IPs over a private routed VPN. Helm limits the allowed native source and dependency ports. Nginx and Prometheus reach explicitly configured Mac ports. [Native runtime bundle](scripts/workstation-native) · [Namespace network policy](config/benchmarks/workstation/chart/templates/network.yaml)
+
+### Linux workstation · all-pod comparison
+
+![All-pod comparison on the Linux workstation](docs/diagrams/kubernetes.png)
+
+With `nativeHost` empty, the chart starts one API pod (A) with four photo workers and an eight-connection Hikari limit, plus one fixture sender. Measure A first. Set `api.b=1` for the matched two-pod comparison, then test cross-pod retries and recovery of eight photo jobs. The API and sender both route to the primary. The standby is for replication, lag and routing tests. All Services are private. The Linux capacity runner reaches the ingress ClusterIP. Short checks can use a loopback port-forward. Monitoring and tracing can add Prometheus, Alertmanager, Grafana, Alloy, Loki and Tempo. Product analytics is separately switched off by default. When enabled for a rehearsal, Spring exports consented events to the dedicated synthetic Umami database. Umami has its own Compose project on the Mac and a separately installed Helm release in workstation Phase 2. [Chart defaults](config/benchmarks/workstation/chart/values.yaml) · [PgDog routes](config/benchmarks/workstation/pgdog.toml) · [Monitoring and Umami](docs/runbooks/workstation-benchmarks.md)
+
+### Live beta · Cloudflare and Hetzner
+
+![Live beta with Cloudflare and private Hetzner Object Storage](docs/diagrams/cloud.png)
+
+Cloudflare DNS hosts the tester domain. The phone’s API and auth traffic goes through a named Cloudflare Tunnel to a restricted HTTPS Nginx origin. The phone uploads to a private Hetzner Object Storage bucket with a signed URL and reads photos through the authenticated API. The beta starts without a media CDN. The live environment needs its own database, identities, keys, real SMTP, OpenModerate and backups. The workstation values use fixture credentials. The production values of the same application chart use site-owned secrets, the closed origin and a migration Job. Live provisioning and qualification remain open. [Tester origin](docs/runbooks/workstation-benchmarks.md#invite-only-https-origin) · [Beta photo storage decision](docs/adr/0002-private-beta-photo-storage.md)
 
 ### Where the object-storage traffic goes
 
@@ -119,7 +75,7 @@ Start the live beta with private Hetzner storage and authenticated reads through
 | Physical Android picker recovery remains open. | Recovery is implemented and gallery process death passed on the emulator for the round and profile editors. On hardware, interrupt the **camera and gallery for a round**, and the **gallery for an avatar**. Verify return to the original account, draft and invite, or a usable reselect action. The avatar editor offers the library. [Candidate retests](docs/workstation-beta-review.md#second-review-on-23-november) · [Round picker](apps/mobile/app/new-round.tsx) · [Avatar picker](apps/mobile/src/components/profile-photo-field.tsx) |
 | Android menus and template prompts still need hardware verification. The older simulator history also mentions Supabase. | The current round menu and template-name prompt use shared React Native dialogs. Verify Android Back, focus, text entry and submission on the phone. Use Kratos and Mailpit for every current auth check. [Shared dialog](apps/mobile/src/components/dialog.tsx) · [Round options](apps/mobile/app/round/%5Bid%5D.tsx) · [Template prompt](apps/mobile/app/new-round.tsx) · [Token checks](TOKEN_HANDLING_PLAN.md) |
 | A local release-mode APK, a signed HTTPS build and a Firebase-enabled build answer different questions. | Use the `.local` APK for USB, private Activity and custom-scheme links. Expo config adds verified HTTPS intent filters to `dev` and `prod`. Verify Android App Links with the matching package, signing fingerprint and served association file. Real tray delivery needs the isolated signed Firebase rehearsal. External delivery stays off for the first beta. [Expo config](apps/mobile/app.config.ts) · [Signed Android runbook](docs/runbooks/android-push-release-check.md) |
-| ADR 0001 calls for one Flyway run before rollout. The native placement runs a migration Job. The all-pod placement runs a migration init container on each API and sender pod. | Both paths target the direct primary. Keep the current chart behavior visible in the fault run. Before testing a live rolling upgrade, settle who runs the migration and verify its completion before routing candidate traffic. For populated databases, use the V37 ballot-to-invitation preflight. [API template](config/benchmarks/workstation/chart/templates/api.yaml) · [Sender template](config/benchmarks/workstation/chart/templates/notification-service.yaml) · [ADR 0007](docs/adr/0007-relational-integrity-and-deletion.md#upgrading-an-existing-database) |
+| ADR 0001 calls for one Flyway run before rollout. The native placement runs a migration Job. The all-pod placement runs a migration init container on each API and sender pod. | Both paths target the direct primary. Keep the current chart behavior visible in the fault run. The production values run a direct-primary Helm pre-install/pre-upgrade Job before workloads roll out. Verify the migration and rollback procedure on restored production-shaped data. For populated databases, use the V37 ballot-to-invitation preflight. [API template](config/benchmarks/workstation/chart/templates/api.yaml) · [Sender template](config/benchmarks/workstation/chart/templates/notification-service.yaml) · [ADR 0007](docs/adr/0007-relational-integrity-and-deletion.md#upgrading-an-existing-database) |
 | JFR attach targets depend on where Spring runs. | For native Java, attach the Mac JDK to the individual process. For pods, select a JDK 25 profiling image and an API pod from the disposable K3s context and `howuliking-bench` namespace. Use that same context, namespace and pod for recording and copying the result. The shipped runtime uses a JRE. [Profiling procedure](docs/runbooks/workstation-benchmarks.md#measure-and-profile) |
 
 ## Remaining checks in execution order
@@ -129,7 +85,7 @@ Start the live beta with private Hetzner storage and authenticated reads through
 | **1 · Final MacBook pass** | The single-API Compose control, signed Kratos/Mailpit smoke and full repository check passed on disposable data. For the phone session, start the Podman VM and daily stack with `./scripts/dev up`. Use `node scripts/test-local-auth.mjs --seed-review` to create the host, voter and outsider in that stack. Once the accounts can sign in and the API and staged storage respond, the handset rehearsal can begin. The simulator can serve as the second client. [Local review](README.md#review-the-local-app) · [Verification commands](README.md#verify) |
 | **2 · USB Android on the MacBook** | Build the candidate with `./scripts/dev android:apk` for the handset ABI. Install with `./scripts/dev android:install <serial>`, which also forwards 8080, 4433 and 9090. Check denied camera permission, picker interruption, resume after termination, cold/warm links, receipt in another sharing app and switching accounts. Interrupt the forwarded API or storage connection for the offline case. With a second client, send a round, submit an explicit zero, retry after response loss and verify one counted ballot. Verify outsider photo denial, loss of the photo after a block or removal, hidden voter averages when three ballots drop to two, and the 30-second private-view deadline while offline. Check TalkBack, large text and both appearances. Record build, device/OS and observed outcomes. [Device scope](docs/workstation-beta-review.md#physical-android-and-the-workstation) · [Acceptance scenarios](PRODUCT_BRIEF.md#end-to-end-acceptance-check) |
 | **Candidate UI checks across the two clients** | Finish the open M1/M3/M4/M6 cases, including cancelling and declining requests, reordering draft questions, overlapping groups, Home bands and hide/restore, retaining a template copy after the original is unpublished, and authorized and unauthorized links. M2 retry evidence already exists. The iOS editor audit still flags partial Dynamic Type support on three multiline fields. Verify spoken errors and confirmation on iPhone as part of M5. [Open checklist](TODO.md) · [UI evidence](UI_RESEARCH.md#local-beta-verification) |
-| **3 · Linux workstation** | Install the synthetic chart with identified Linux images. Measure one native MacBook JVM, then two, with Linux infrastructure. Repeat with one and two Linux API pods. Compare matched API-only and mixed-photo steps. Run the two-pod faults separately and the ADR 0004 workload with eight stalled uploads. Compare fixture and real CPU moderation. Record latency, errors, dropped requests/iterations, queue age, pool and lock waits, and readiness recovery. Measure competing 100-recipient sends and directory paging at 100/1,000/10,000 entries. Phase 2 covers rollout, rollback and lease recovery. Verify the separate Umami release persists through restart and reconciles grant, withdrawal and deletion. Qualify one/two fixture senders, Redis loss and slow providers with 1,000 warm full batches per condition and a 500 ms sender P96 target. [Workstation phases and sender protocol](docs/adr/0001-workstation-beta-and-performance-testing.md) · [Capacity gates](docs/adr/0004-closed-round-privacy-and-beta-capacity.md#public-beta-release-gate) |
+| **3 · Linux workstation** | First exercise the signed Android dev build with real FCM and the iPhone Simulator as its second account on the isolated device installation. Use the separate fixture installation for load. [Device and profiling procedure](docs/runbooks/workstation-benchmarks.md#physical-android-and-iphone-simulator) Install the workstation values with identified Linux images. Measure one native MacBook JVM, then two, with Linux infrastructure. Repeat with one and two Linux API pods. Compare matched API-only and mixed-photo steps. Run the two-pod faults separately and the ADR 0004 workload with eight stalled uploads. Compare fixture and real CPU moderation. Record latency, errors, dropped requests/iterations, queue age, pool and lock waits, and readiness recovery. Measure competing 100-recipient sends and directory paging at 100/1,000/10,000 entries. Phase 2 covers rollout, rollback and lease recovery. Verify the separate Umami release persists through restart and reconciles grant, withdrawal and deletion. Qualify one/two fixture senders, Redis loss and slow providers with 1,000 warm full batches per condition and a 500 ms sender P96 target. [Workstation phases and sender protocol](docs/adr/0001-workstation-beta-and-performance-testing.md) · [Capacity gates](docs/adr/0004-closed-round-privacy-and-beta-capacity.md#public-beta-release-gate) |
 | **4 · Before inviting testers** | Scan the actual Linux images and resolve or accept the remaining advisories. Qualify the tunnel, closed admission, real mail, app associations, real moderation, support contact and operator alerts. On an isolated Hetzner bucket, test the Android and iOS signed headers/checksum, invalid or expired writes and two-day expiry of staging only. Rehearse a matched, encrypted off-host restore of app data, identities and media, including intervening deletions and withdrawals. Check phone use over cellular and time the returning host (60 s), three-question voter (30 s) and ballot readiness (at least 75% within 3 s on simulated 4G). [Security register](docs/public-beta-security-review.md#open-findings-and-release-checks) · [Storage rollout](docs/adr/0002-private-beta-photo-storage.md#rollout-verification) · [Acceptance targets](docs/configuration.md#how-to-read-the-beta-numbers) |
 | **5 · Before enabling optional collection or delivery** | Product measurement requires the live notice and approvals, isolated Umami, 90-day raw expiry, cross-device withdrawal and erasure in both stores. Check owned-invite attribution, duplicate callbacks and account changes with synthetic data. Diagnostics and crash reporting have separate choices. Signed crash builds still need symbolication, offline retry and withdrawal. For live push, complete the isolated signed Android FCM and iPhone APNs rehearsals, including pre-opt-in identifiers, cold/background taps, same-install token rotation, and sign-out with stalled cleanup. [Privacy ADR](docs/adr/0003-privacy-and-gdpr.md) · [Measurement ADR](docs/adr/0006-beta-product-analytics.md) · [Sender ADR](docs/adr/0005-push-notification-service.md) |
 | **6 · Public release and later work** | Qualify Hetzner and the matched live-data cutover, scheduled backups and 30-day retention, production issuer/key rollover and urgent revocation. Repeat the sustained ADR 0004 gate on the target host. Complete signed store builds, iPhone VoiceOver and Universal Links, TestFlight/Play testing, refreshed listing assets, disclosures and reviewer access. The separate moderation app is P5 before public release. Growth measurement and public-template discovery are later L1/L2 work. [Release checklist](TODO.md#before-submitting-to-the-app-store) · [Token plan](TOKEN_HANDLING_PLAN.md#release-verification) · [Store preparation](apps/mobile/store/README.md) |

@@ -13,6 +13,19 @@ spec:
       containers:
         - name: redis
           image: {{ .Values.images.redis }}
+          resources: {{- toYaml (index .Values.resources "redis") | nindent 12 }}
           imagePullPolicy: IfNotPresent
+          {{- if eq .Values.environment "production" }}
+          args: [redis-server, /run/redis/redis.conf, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
+          volumeMounts: [{name: redis-config, mountPath: /run/redis, readOnly: true}]
+          {{- else }}
           args: [redis-server, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
-          readinessProbe: {exec: {command: [redis-cli, ping]}}
+          {{- end }}
+          {{- if eq .Values.environment "production" }}
+          env:
+            - {name: REDISCLI_AUTH, valueFrom: {secretKeyRef: {name: app-redis, key: password}}}
+          {{- end }}
+          readinessProbe: {exec: {command: [sh, -ec, 'test "$(redis-cli --raw ping)" = PONG']}}
+      {{- if eq .Values.environment "production" }}
+      volumes: [{name: redis-config, secret: {secretName: app-redis, items: [{key: redis.conf, path: redis.conf}]}}]
+      {{- end }}

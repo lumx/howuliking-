@@ -2,6 +2,7 @@
 """Prepare or run the native Java processes for the private workstation rehearsal."""
 import argparse
 import base64
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -27,7 +28,10 @@ def prepare(destination):
 
     if get("namespace", NAMESPACE)["metadata"]["labels"].get("purpose") != "howuliking-synthetic":
         raise SystemExit("Select the synthetic workstation namespace.")
-    host = get("configmap", "native-placement")["data"]["host"]
+    placement = get("configmap", "native-placement")["data"]
+    host = placement["host"]
+    device_domain = placement.get("deviceDomain", "")
+    domain = device_domain or "bench.test"
     services = {s["metadata"]["name"]: s["spec"]["clusterIP"] for s in get("services")["items"]}
     secrets = {}
 
@@ -42,16 +46,20 @@ def prepare(destination):
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         out = Path(tmp) / "bundle"
         out.mkdir()
-        (out / "trust.p12").write_bytes(secret({"name": "bench-trust", "key": "trust.p12"}))
+        if not device_domain:
+            (out / "trust.p12").write_bytes(secret({"name": "bench-trust", "key": "trust.p12"}))
         (out / "hosts.txt").write_text(
-            f"{services['ingress']} api.bench.test auth.bench.test\n"
-            f"{services['private-storage']} objects.bench.test photos.objects.bench.test\n")
+            "127.0.0.1 localhost\n"
+            f"{services['ingress']} api.{domain} auth.{domain}\n"
+            f"{services['private-storage']} objects.{domain} photos.objects.{domain}\n")
         for app, source in [("api", "api-a"), ("sender", "notification-service")]:
             deployment = get("deployment", source)["spec"]
             if deployment["replicas"] != 0:
                 raise SystemExit("The release must use native placement.")
             env = {}
-            for entry in deployment["template"]["spec"]["containers"][0]["env"]:
+            container = deployment["template"]["spec"]["containers"][0]
+            (out / (app + ".memory")).write_text(str(memory_bytes(container["resources"]["limits"]["memory"])))
+            for entry in container["env"]:
                 name = entry["name"]
                 if name in {"JAVA_TOOL_OPTIONS", "RATING_LOG_FILE"}:
                     continue
@@ -67,7 +75,16 @@ def prepare(destination):
     print("Prepared private runtime files in", destination)
 
 
-def start(directory, instance, jar):
+def memory_bytes(quantity):
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGT]i?|)", str(quantity))
+    if not match:
+        raise SystemExit("Use bytes, K/M/G/T or Ki/Mi/Gi/Ti for the native JVM memory budget.")
+    suffix = match[2].rstrip("i")
+    power = "KMGT".index(suffix) + 1 if suffix else 0
+    return int(Decimal(match[1]) * (1024 if match[2].endswith("i") else 1000) ** power)
+
+
+def start(directory, instance, jar, credentials):
     api = instance.startswith("api")
     env = json.loads((directory / ("api.json" if api else "sender.json")).read_text())
     env["SERVER_PORT" if api else "NOTIFICATION_MANAGEMENT_PORT"] = str(PORTS[instance])
@@ -80,10 +97,25 @@ def start(directory, instance, jar):
         if key in os.environ:
             env[key] = os.environ[key]
     os.umask(0o077)
-    heap = "422m" if api else "281m"
-    os.execve(java, [java, "-Xmx" + heap, "-XX:ActiveProcessorCount=2", "-Djava.awt.headless=true",
-              "-Djavax.net.ssl.trustStore=" + str(directory / "trust.p12"),
-              "-Djavax.net.ssl.trustStorePassword=changeit", "-jar", str(jar)], env)
+    firebase = not api and env.get("RATING_PUSH_WORKER_ENABLED") == "true"
+    if firebase:
+        if instance != "sender-a" or not credentials or not credentials.is_file():
+            raise SystemExit("Run only sender-a with --credentials pointing to the dedicated Firebase ADC file.")
+        env["GOOGLE_APPLICATION_CREDENTIALS"] = str(credentials.resolve())
+    elif credentials:
+        raise SystemExit("--credentials belongs to the dedicated device sender.")
+
+    memory = directory / ("api.memory" if api else "sender.memory")
+    # Bundles prepared before resource limits were exported used 768/512 MiB.
+    budget = int(memory.read_text()) if memory.exists() else (768 if api else 512) * 1024**2
+    options = ["-XX:MaxRAM=" + str(budget), "-XX:MaxRAMPercentage=55", "-XX:ActiveProcessorCount=2",
+               "-Djava.awt.headless=true"]
+    trust = directory / "trust.p12"
+    if api and not trust.is_file():
+        options.append("-Djdk.net.hosts.file=" + str(directory / "hosts.txt"))
+    if api and trust.is_file():
+        options.extend(["-Djavax.net.ssl.trustStore=" + str(trust), "-Djavax.net.ssl.trustStorePassword=changeit"])
+    os.execve(java, [java, *options, "-jar", str(jar)], env)
 
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -93,8 +125,9 @@ runner = commands.add_parser("run")
 runner.add_argument("directory", type=Path)
 runner.add_argument("instance", choices=PORTS)
 runner.add_argument("jar", type=Path)
+runner.add_argument("--credentials", type=Path, help="ADC file for the physical Android rehearsal sender")
 args = parser.parse_args()
 if args.action == "prepare":
     prepare(args.directory.resolve())
 else:
-    start(args.directory.resolve(), args.instance, args.jar.resolve())
+    start(args.directory.resolve(), args.instance, args.jar.resolve(), args.credentials)
