@@ -20,3 +20,67 @@ resources:
     limits: {memory: 6Gi}
   pgdog:
     requests: {cpu: 250m, memory: 64Mi}
+
+# The first beta runs one durable Raft member. Provision an independent off-host snapshot.
+openbao:
+  enabled: true
+  fullnameOverride: openbao
+  global:
+    tlsDisable: false
+  injector:
+    enabled: false
+  server:
+    image:
+      tag: 2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    resources:
+      requests: {cpu: 250m, memory: 256Mi}
+      limits: {memory: 1Gi}
+    volumes:
+      - {name: tls, secret: {secretName: openbao-tls}}
+    volumeMounts:
+      - {name: tls, mountPath: /openbao/tls, readOnly: true}
+    extraEnvironmentVars:
+      BAO_CACERT: /openbao/tls/ca.crt
+    readinessProbe:
+      path: /v1/sys/health?standbyok=true
+    dataStorage:
+      enabled: true
+      size: 5Gi
+    auditStorage:
+      enabled: true
+      size: 2Gi
+    standalone:
+      enabled: false
+    ha:
+      enabled: true
+      replicas: 1
+      raft:
+        enabled: true
+        setNodeId: true
+        config: |
+          disable_mlock = true
+          listener "tcp" {
+            address = "[::]:8200"
+            cluster_address = "[::]:8201"
+            tls_cert_file = "/openbao/tls/tls.crt"
+            tls_key_file = "/openbao/tls/tls.key"
+          }
+          storage "raft" {
+            path = "/openbao/data"
+          }
+          audit "file" "private-file" {
+            options {
+              file_path = "/openbao/audit/audit.log"
+            }
+          }
+          service_registration "kubernetes" {}
+    networkPolicy:
+      enabled: true
+      ingress:
+        - from:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: external-secrets}}
+              podSelector: {matchLabels: {app.kubernetes.io/name: external-secrets}}
+          ports: [{port: 8200, protocol: TCP}]
+        - from:
+            - podSelector: {matchLabels: {app.kubernetes.io/name: openbao, component: server}}
+          ports: [{port: 8200, protocol: TCP}, {port: 8201, protocol: TCP}]

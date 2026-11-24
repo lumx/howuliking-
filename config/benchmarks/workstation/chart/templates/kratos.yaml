@@ -1,3 +1,4 @@
+{{- if not .Values.production.secretsOnly }}
 {{- $domain := default "bench.test" .Values.device.domain }}
 {{- $live := eq .Values.environment "production" }}
 apiVersion: apps/v1
@@ -90,4 +91,5 @@ metadata: {name: kratos}
 spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: {{ .Values.storageSize }}}}
+{{- end }}
 {{- end }}

@@ -67,6 +67,11 @@ case "$action" in
       site+=(--set-string "images.$image=registry.example.test/$image@sha256:$(printf '%064d' 1)")
     done
     helm lint "$chart" -n howuliking-live "${site[@]}"
+    bootstrap=$(helm template app "$chart" -n howuliking-live "${site[@]}" --set production.secretsOnly=true)
+    if grep -Eq '^kind: (Deployment|Job)$' <<<"$bootstrap" || ! grep -q '^kind: SecretStore$' <<<"$bootstrap"; then
+      echo "Production bootstrap must install the secret store before migrations and application workloads." >&2
+      exit 1
+    fi
     helm template app "$chart" -n howuliking-live "${site[@]}" --set production.apiReplicas=2,production.senderReplicas=2 >/dev/null
     exit ;;
   install|forward|smoke|measure|faults) ;;

@@ -127,6 +127,12 @@ A fresh device installation ran the native migration Job and real CPU model. The
 
 The production values installed and upgraded in a disposable local cluster using synthetic site inputs and smaller CPU requests. Its six enabled Deployments became ready with the beta sender at zero. The public support page and JWKS returned HTTP 200. Registration, admin and metrics requests through the public listener returned 404. From the API pod, Java verified the private listener's TLS certificate and retrieved the same signing keys. The site database and external integrations still require qualification on their actual TLS, network, storage and backup configuration. [Chart settings and site inputs](runbooks/application-chart.md)
 
+### Production credentials in chart 0.5.0
+
+A disposable kind cluster on the Mac ran OpenBao 2.7.3 and External Secrets Operator 2.15.0 with synthetic credentials. Eight baseline Secrets synced over private TLS. The origin certificate and key matched their inputs, a source update reached the API Secret, and enabling the sender added its two targets. The controller could request a token for the chart’s reader account and was denied a token for the default account. It also adopted a previously unmanaged target in an upgrade rehearsal.
+
+The rendered Flyway Job, using the local migration image and its synchronized credential, applied all 37 migrations to disposable PostgreSQL over verified TLS. A Raft snapshot restore recovered the pre-change value. The last synchronized Kubernetes Secret stayed available through a seal/unseal cycle. Both workstation placements produced identical manifests to chart 0.4.0. The target site still needs its own key-custody, off-host restore, rotation, network policy and paging rehearsal. [Production procedure](runbooks/production-secrets.md)
+
 ## Physical Android and the workstation
 
 1. Connect the USB device and record its serial, OS and installed build. The local release APK can use ADB reverse for API, Kratos and staged storage. Test camera and gallery interruption, denied permissions, cold and warm links, account switching, recovery offline, TalkBack and sending and voting across devices. Repeat the accessibility and Universal Link checks on a signed iPhone build.

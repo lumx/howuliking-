@@ -36,7 +36,7 @@ Mobile launchers select the argument, then `APP_PROFILE`, then `local`. They set
 
 ## Backend deployment settings
 
-Names below are environment variables. Local loopback addresses and development credentials belong to fixtures. Provide deployed secrets through the server environment or secret store. Keep the database, identity, signed storage and Firebase settings aligned per environment.
+Names below are environment variables. Local loopback addresses and development credentials belong to fixtures. In production, seed the service bundles in private OpenBao on Hetzner. External Secrets Operator projects them into the namespace for the chart to mount or inject. [Production secret provisioning](runbooks/production-secrets.md) Keep the database, identity, signed storage and Firebase settings aligned per environment.
 
 | Area | Inputs and defaults | Decision and effect |
 | --- | --- | --- |

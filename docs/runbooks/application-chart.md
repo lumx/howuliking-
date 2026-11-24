@@ -8,6 +8,7 @@ Use the same chart package and candidate images for the workstation and Hetzner.
 | Ingress and storage | Private Nginx for API, auth and signed PUTs. Java reaches SeaweedFS privately. | Connector to Nginx on 8443. API-only identity deletion on private 9443. Signed PUTs go directly to Hetzner. Reads require API authorization. |
 | PostgreSQL | Primary and streaming standby. Separate logical databases for Kratos and app data. | External durable primary with separate app and identity databases and roles. Size the standby and rehearse restore and failover independently. |
 | Telemetry and push | In-cluster Prometheus, Alloy, Loki, Tempo, Grafana and Mailpit. Native JVM logs stay on Mac. Fixture workers carry bulk load. | Site monitoring and paging. First beta has zero sender replicas and API enqueue disabled. |
+| Credentials | The launcher generates Kubernetes Secrets for synthetic services. | The chart installs private OpenBao. A namespace-scoped External Secrets Operator syncs each service’s credentials before rollout. [Bootstrap, rotation and restore](production-secrets.md) |
 | Analytics | Optional isolated upstream Umami release and its own PostgreSQL | Separate live Umami store, access and backup policy when consented analytics launches |
 
 ## Workstation sizing
@@ -66,7 +67,7 @@ Use a dedicated namespace with a NetworkPolicy-enforcing CNI. Provision the priv
 
 The site values file supplies `production.origin.{apiHost,authHost,adminHost,connectorIP,backendCIDR}` and registry digest references for `images.{api,migrate,sender,nginx,kratos,pgdog,redis,model}`. Set `production.apiReplicas` to the measured count. Keep `production.senderReplicas: 0` for the first beta. The production overlay starts the application and model with the workstation CPU requests, memory budgets and four inference threads. Size these requests for the target host and repeat the mixed run there. A rolling API update can add one pod temporarily. Include that pod in database and memory budgets.
 
-Create these namespace-scoped objects from the site's secret manager. All environment variable values are strings. Keep production credentials, JWKS private keys and the site file containing local infrastructure details outside Git.
+Seed one OpenBao KV v2 object per Secret at `secret/<namespace>/<secret-name>`. The production chart syncs eight baseline Secrets and two more when the sender is enabled. Provision the public ConfigMaps separately. All environment variable values are strings. Keep production credentials, JWKS private keys and the site file containing local infrastructure details outside Git.
 
 | Object | Required contents and consumer |
 | --- | --- |
@@ -86,9 +87,8 @@ chart=config/benchmarks/workstation/chart
 helm lint "$chart" -n "$APP_NAMESPACE" -f "$chart/values-production.yaml" -f "$SITE_VALUES"
 helm template app "$chart" -n "$APP_NAMESPACE" -f "$chart/values-production.yaml" -f "$SITE_VALUES" |
   kubectl --context "$APP_CONTEXT" -n "$APP_NAMESPACE" apply --dry-run=server -f -
-# Run at the approved deployment window after the backup / restore and migration preflight.
-helm upgrade --install app "$chart" --kube-context "$APP_CONTEXT" -n "$APP_NAMESPACE" \
-  -f "$chart/values-production.yaml" -f "$SITE_VALUES" --wait --wait-for-jobs --timeout 12m
 ```
+
+Run the server-side preflight after installing the production ESO CRDs and webhook. At first installation bootstrap and unseal OpenBao, sync the credentials and then upgrade the same release to run the migration and start workloads. [Production deployment and existing-site upgrade](production-secrets.md)
 
 Use private per-pod scrapes from Prometheus in the `monitoring` namespace with label `app.kubernetes.io/name=prometheus`, including the Spring bearer token. Configure redacted stdout collection, OTLP endpoint, trace export and an operator alert receiver at the site. Rotate mounted keys with a coordinated rollout, verify origin TLS/JWKS and private deletion after rotation, and confirm restore and mobile upload checks before admitting testers. [Hosted environment settings](../configuration.md) · [Operational alerts](../adr/0005-push-notification-service.md#operating-the-sender)

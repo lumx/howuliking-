@@ -58,6 +58,7 @@ tracing:
 # The default preserves existing disposable installations. Use values-production.yaml for live data.
 environment: workstation
 production:
+  secretsOnly: false  # First production install, before the Flyway hook can use its credentials.
   apiReplicas: 1
   senderReplicas: 0
 device:
@@ -131,3 +132,7 @@ modelRuntime:
   device: cpu
   cudaImage: ""
   runtimeClass: nvidia
+
+# The packaged dependency is inactive for every workstation profile.
+openbao:
+  enabled: false

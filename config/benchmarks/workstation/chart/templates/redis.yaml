@@ -1,3 +1,4 @@
+{{- if not .Values.production.secretsOnly }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: redis}
@@ -29,3 +30,4 @@ spec:
       {{- if eq .Values.environment "production" }}
       volumes: [{name: redis-config, secret: {secretName: app-redis, items: [{key: redis.conf, path: redis.conf}]}}]
       {{- end }}
+{{- end }}

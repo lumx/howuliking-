@@ -1,5 +1,10 @@
 apiVersion: v2
 name: howuliking-workstation
 description: Application services for workstation qualification and private cloud deployment
-version: 0.4.0
+version: 0.5.0
 type: application
+dependencies:
+  - name: openbao
+    version: 0.30.8
+    repository: https://openbao.github.io/openbao-helm
+    condition: openbao.enabled

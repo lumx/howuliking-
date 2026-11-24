@@ -1,3 +1,4 @@
+{{- if not .Values.production.secretsOnly }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: pgdog}
@@ -30,3 +31,4 @@ spec:
       - {name: config, configMap: {name: bench-files}}
       - {name: users, secret: {secretName: bench-pgdog}}
       {{- end }}
+{{- end }}
