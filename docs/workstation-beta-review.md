@@ -1,6 +1,8 @@
 # Invite-only workstation beta review
 
-23–24 November 2026. The Mac and its disposable Linux containers used synthetic identities, local email and private endpoints. The release sequence is USB Android, Linux workstation rehearsal, invited testers on the workstation, then a separate Hetzner release decision.
+**Commit `bb939771c6bd` is ready for physical-device and workstation testing.** The Mac rehearsal on 23–24 November 2026 used Flyway V37, synthetic identities, local email and private endpoints. The full suite passed 152 tests. The two-API run completed 380 operations and verified all 60 new ballots. [Verification results](#database-review-on-24-november)
+
+Use this revision for the USB Android check and Linux workstation rehearsal. Admission of invited testers follows the device, analytics, HTTPS, storage and restore checks below. Public rollout on Hetzner has a later release decision. [Remaining release checks](#physical-android-and-the-workstation)
 
 ## Findings and retests
 
