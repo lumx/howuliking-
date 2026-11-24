@@ -67,9 +67,15 @@ case "$action" in
       site+=(--set-string "images.$image=registry.example.test/$image@sha256:$(printf '%064d' 1)")
     done
     helm lint "$chart" -n howuliking-live "${site[@]}"
-    bootstrap=$(helm template app "$chart" -n howuliking-live "${site[@]}" --set production.secretsOnly=true)
+    recovery=(-f "$chart/values-production.yaml" --set production.secretsOnly=true)
+    bootstrap=$(helm template app "$chart" -n howuliking-live "${recovery[@]}")
     if grep -Eq '^kind: (Deployment|Job)$' <<<"$bootstrap" || ! grep -q '^kind: SecretStore$' <<<"$bootstrap"; then
       echo "Production bootstrap must install the secret store before migrations and application workloads." >&2
+      exit 1
+    fi
+    hook=$(helm template app "$chart" -n howuliking-live "${recovery[@]}" --show-only charts/openbao/templates/tests/server-test.yaml)
+    if grep -Eq 'secretName:|secretKeyRef:|secretRef:' <<<"$hook" || ! grep -q 'name: openbao-ca' <<<"$hook"; then
+      echo "The Helm test pod must only receive the public OpenBao CA." >&2
       exit 1
     fi
     helm template app "$chart" -n howuliking-live "${site[@]}" --set production.apiReplicas=2,production.senderReplicas=2 >/dev/null

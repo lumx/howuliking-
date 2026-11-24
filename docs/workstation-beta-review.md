@@ -133,6 +133,12 @@ A disposable kind cluster on the Mac ran OpenBao 2.7.3 and External Secrets Oper
 
 The rendered Flyway Job, using the local migration image and its synchronized credential, applied all 37 migrations to disposable PostgreSQL over verified TLS. A Raft snapshot restore recovered the pre-change value. The last synchronized Kubernetes Secret stayed available through a seal/unseal cycle. Both workstation placements produced identical manifests to chart 0.4.0. The target site still needs its own key-custody, off-host restore, rotation, network policy and paging rehearsal. [Production procedure](runbooks/production-secrets.md)
 
+### OpenBao recovery in chart 0.5.1
+
+A disposable kind cluster on the Mac ran the source and recovery members in separate namespaces with distinct volumes and initialization keys. The source upgraded from chart 0.5.0, kept its TLS Secret and data, and unsealed after pod replacement. An ordinary restore rejected the different keys. A forced restore followed by a recovery pod restart loaded the original two-of-three threshold. Two original shares unsealed the member, and External Secrets synced only the marker from the snapshot into the recovery namespace. The source had a newer marker at the time of the check.
+
+The OpenBao service account could submit TokenReviews and was denied permission to patch pods. PgDog started from its single production Secret mount. Both workstation placements rendered identically to chart 0.5.0. The Hetzner backup and independently held keys still require the site rehearsal before admitting testers. [Production gate R8](../TODO.md#hetzner-production-gate)
+
 ## Physical Android and the workstation
 
 1. Connect the USB device and record its serial, OS and installed build. The local release APK can use ADB reverse for API, Kratos and staged storage. Test camera and gallery interruption, denied permissions, cold and warm links, account switching, recovery offline, TalkBack and sending and voting across devices. Repeat the accessibility and Universal Link checks on a signed iPhone build.

@@ -1,4 +1,5 @@
 {{- if not .Values.production.secretsOnly }}
+{{- $live := eq .Values.environment "production" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: pgdog}
@@ -9,8 +10,10 @@ spec:
   template:
     metadata:
       labels: {app: pgdog}
+      {{- if not $live }}
       annotations:
-        checksum/config: {{ list (.Files.Get "files/pgdog.toml") | join "" | sha256sum }}
+        checksum/config: {{ .Files.Get "files/pgdog.toml" | sha256sum }}
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       containers:
@@ -18,15 +21,16 @@ spec:
           image: {{ .Values.images.pgdog }}
           resources: {{- toYaml (index .Values.resources "pgdog") | nindent 12 }}
           imagePullPolicy: IfNotPresent
-          command: [/usr/local/bin/pgdog, -c, /config/pgdog.toml, -u, /private/users.toml]
+          command: [/usr/local/bin/pgdog, -c, /config/pgdog.toml, -u, {{ ternary "/config/users.toml" "/private/users.toml" $live }}]
           readinessProbe: {tcpSocket: {port: 6432}}
           volumeMounts:
           - {name: config, mountPath: /config}
+          {{- if not $live }}
           - {name: users, mountPath: /private}
+          {{- end }}
       volumes:
-      {{- if eq .Values.environment "production" }}
+      {{- if $live }}
       - {name: config, secret: {secretName: app-pgdog}}
-      - {name: users, secret: {secretName: app-pgdog, items: [{key: users.toml, path: users.toml}]}}
       {{- else }}
       - {name: config, configMap: {name: bench-files}}
       - {name: users, secret: {secretName: bench-pgdog}}

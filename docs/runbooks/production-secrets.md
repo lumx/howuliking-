@@ -12,10 +12,11 @@ k() { kubectl --context "$APP_CONTEXT" -n "$APP_NAMESPACE" "$@"; }
 apphelm() { helm "$@" --kube-context "$APP_CONTEXT" -n "$APP_NAMESPACE"; }
 # Create the application namespace on a fresh cluster.
 k create namespace "$APP_NAMESPACE"
-k create secret generic openbao-tls --from-file=tls.crt="$PKI_DIR/tls.crt" \
-  --from-file=tls.key="$PKI_DIR/tls.key" --from-file=ca.crt="$PKI_DIR/ca.crt"
+k create secret tls openbao-tls --cert="$PKI_DIR/tls.crt" --key="$PKI_DIR/tls.key"
 k create configmap openbao-ca --from-file=ca.crt="$PKI_DIR/ca.crt"
 ```
+
+When upgrading from chart 0.5.0, the existing Opaque `openbao-tls` Secret with `tls.crt` and `tls.key` also works. Chart 0.5.1 reads the client CA from the separate `openbao-ca` ConfigMap.
 
 Install the production cluster's ESO release once. These settings scope its controller to the application namespace. The application chart grants token creation for the `app-secret-reader` service account only. Keep the controller release and namespace names shown here to match the RoleBinding and network policy. Wait for the CRDs, controller and validating webhook before installing the app chart. [ESO Helm chart](https://github.com/external-secrets/external-secrets/tree/helm-chart-2.15.0/deploy/charts/external-secrets)
 
@@ -42,10 +43,11 @@ helm template app "$chart" -n "$APP_NAMESPACE" -f "$chart/values-production.yaml
    ```sh
    apphelm install app "$chart" -f "$chart/values-production.yaml" -f "$SITE_VALUES" \
      --set production.secretsOnly=true
-   k get pod openbao-0 -w
+   k wait --for=create pod/openbao-0 --timeout=2m
+   k wait --for=jsonpath='{.status.phase}'=Running pod/openbao-0 --timeout=5m
    ```
 
-2. Once the pod is running, open a private connection in a separate terminal using the same context and namespace. Use the local `bao` CLI with the site's public CA. Run initialization once with a separate PGP public key for each share and one for the initial root token. Deliver the encrypted shares to their custodians and keep recovery material off the cluster. Each custodian enters a decrypted share at the hidden `bao operator unseal` prompt until the threshold is met. Use a protected operator session and local token helper for login.
+2. Once the pod is running, open a private connection in a separate terminal using the same context and namespace. Wait until `bao status` reaches the listener and reports sealed before initialization. Use the local `bao` CLI with the site's public CA. Run initialization once with a separate PGP public key for each share and one for the initial root token. Deliver the encrypted shares to their custodians and keep recovery material off the cluster. Each custodian enters a decrypted share at the hidden `bao operator unseal` prompt until the threshold is met. Use a protected operator session and local token helper for login.
 
    ```sh
    kubectl --context "$APP_CONTEXT" -n "$APP_NAMESPACE" port-forward --address 127.0.0.1 pod/openbao-0 18200:8200
@@ -86,6 +88,7 @@ helm template app "$chart" -n "$APP_NAMESPACE" -f "$chart/values-production.yaml
    )
    k create configmap app-db-ca --from-file=root.crt="$DB_CA_FILE"
    k create configmap app-public-jwks --from-file=public.jwks.json="$PUBLIC_JWKS_FILE"
+   k wait --for=condition=Ready pod/openbao-0 --timeout=2m
    k annotate secretstore app-production reconcile-at="$(date +%s)" --overwrite
    k wait --for=condition=Ready secretstore/app-production --timeout=5m
    k annotate externalsecret -l app.kubernetes.io/instance=app force-sync="$(date +%s)" --overwrite
@@ -105,5 +108,26 @@ helm template app "$chart" -n "$APP_NAMESPACE" -f "$chart/values-production.yaml
 
 - **Rotate a credential** at the issuer with overlap where supported, then update the matching OpenBao bundle. ESO refreshes every five minutes. To request an immediate refresh use `k annotate externalsecret app-api force-sync="$(date +%s)" --overwrite`. Verify `status.refreshTime` advanced, roll the consuming workloads and exercise the affected operation before revoking the old credential. Environment variables are captured at process start. Coordinate shared Redis, admin bearer and TLS changes across their consumers. Preserve the required verification window when rotating JWT keys and publish matching public JWKS. [ESO refresh behavior](https://external-secrets.io/latest/api/externalsecret/)
 - **Enable the sender** by first seeding `app-sender` and `app-firebase`, then upgrading with a positive `production.senderReplicas` value. Those two additional ExternalSecrets reconcile before the new sender can start. With zero sender replicas they are omitted. Removing an ExternalSecret removes its owned Kubernetes Secret. Deleting a provider value alone retains the last synchronized Secret and raises a sync error. Revoke compromised credentials at the issuer.
-- **Recover the manager** from encrypted off-host Raft snapshots with independent custody of the unseal shares and bootstrap PKI. Take a snapshot using `bao operator raft snapshot save` with a private destination, including before chart upgrades. Restore into an isolated installation, unseal using the original shares, verify Kubernetes auth against the recovery cluster and sync a disposable consumer before declaring the backup usable. A single beta Raft member requires operator unseal after a restart and cannot survive loss of its volume without a backup. If availability requires it, provision three voting members on independent hosts and volumes, configure peer discovery and TLS, then verify quorum under host loss. [OpenBao Raft recovery](https://openbao.org/docs/concepts/integrated-storage/) · [Helm operation](https://openbao.org/docs/platform/k8s/helm/run/)
+- **Back up Raft** on a schedule with an authenticated private connection. Run `bao operator raft snapshot save "$SNAPSHOT_FILE"`, checksum the snapshot and send it to encrypted off-host storage. Retain the timestamp and checksum in the backup inventory. Verify the backup can be retrieved using recovery credentials held independently of this cluster. [Raft snapshot commands](https://openbao.org/docs/commands/operator/raft/)
+- **Upgrade the single member** during a window with a current off-host snapshot and the unseal custodians available. The StatefulSet uses `OnDelete`. An image or chart-managed HCL change updates its desired pod revision. Compare `k get sts openbao -o jsonpath='{.status.updateRevision}'` with `k get pod openbao-0 -o jsonpath='{.metadata.labels.controller-revision-hash}'`. If they differ, replace the pod during that window, reconnect the private port-forward, unseal it, and verify the running revision, pod readiness and a fresh ESO sync. The client Service routes to ready members. Use the pod port-forward for unseal and `bao status` during maintenance. The upstream Helm test pod has the public CA and the production network policy excludes it from the listener. [OpenBao Helm upgrades](https://openbao.org/docs/platform/k8s/helm/run/)
 - **Monitor** sealed state, unavailable members, ESO `Ready`/refresh failures, backup age and available space on the data and audit volumes. The chart enables a private file audit device. Restrict and rotate its logs and signal OpenBao with `SIGHUP` on rotation. A full or unwritable audit volume can stop requests. Exercise site paging, credential rotation, restore, TLS renewal and allowed/denied network paths on Hetzner before live admission. [OpenBao file audit operation](https://openbao.org/docs/audit/file/)
+
+## Rehearse loss of the single member
+
+Complete [R8](../../TODO.md#hetzner-production-gate) on Hetzner before tester admission. Use the actual off-host backup path, independent share custodians and an empty recovery volume. Keep the recovery cluster isolated from the live cluster, database, mail and push providers. Run only the credential bootstrap phase.
+
+1. **Prepare a marker and retrieve the backup.** Reserve a recovery namespace name different from the production namespace. Before the scheduled backup, write a unique, non-sensitive marker at `secret/<recovery-namespace>/app-api` in the source KV v2 store, using one field named `recovery_marker`. Record its value. Retrieve the snapshot from encrypted off-host storage and verify its checksum against the backup inventory. Custodians keep their shares separate from the snapshot.
+
+2. **Start an empty member.** Set `APP_CONTEXT`, `APP_NAMESPACE` and `PKI_DIR` to the isolated recovery site in a separate operator shell. Prepare the bootstrap TLS Secret, public CA and namespace-scoped ESO. Install the same OpenBao version with the production overlay and `production.secretsOnly=true`. For default storage, use `apphelm install app "$chart" -f "$chart/values-production.yaml" --set production.secretsOnly=true`. Otherwise add a values file with the recovery site's storage settings. Confirm the recovery member has a new data PVC. Forward the pod port over TLS, initialize and unseal using temporary keys, and log in to the empty store.
+
+3. **Restore the snapshot.** Verify the recovery context, namespace and forwarded pod. Run the following against that disposable member. The force option accepts a snapshot made with a different initialization key. Wait for the restore to finish and the member to seal. [Raft restore command](https://openbao.org/docs/commands/operator/raft/) · [Force-restore semantics](https://openbao.org/docs/api/system/storage/raft/#force-restore-raft-using-a-snapshot)
+
+   ```sh
+   bao operator raft snapshot restore -force "$VERIFIED_SNAPSHOT"
+   ```
+
+4. **Recover access.** Restart the recovery pod on its restored PVC and reconnect the private port-forward. OpenBao 2.7.3 retained the temporary share threshold in memory until this restart in the local drill. Check that `bao status` reports the source share count and threshold. Have the original custodians enter their shares interactively until the member unseals. Log in with a snapshot-era operator authentication method available in isolation.
+
+5. **Verify delivery to Kubernetes.** Point the restored Kubernetes auth configuration at the recovery cluster. Bind the reader role to the recovery namespace only. Grant read on `secret/data/<recovery-namespace>/app-api` and `sys/mounts/secret`. Wait for pod readiness, request SecretStore reconciliation and wait for its Ready condition using the bootstrap commands. Refresh `externalsecret/app-api` and verify the disposable Kubernetes Secret contains exactly the expected marker field and value.
+
+6. **Record the result.** Record the backup timestamp and checksum, elapsed recovery time and pass/fail result. Keep tokens, shares and application credentials out of the record. Tear down the isolated copy and its volumes. Use the observed recovery time when deciding whether the beta needs a multi-host quorum.

@@ -30,17 +30,28 @@ openbao:
   injector:
     enabled: false
   server:
+    configAnnotation: true
+    service:
+      publishNotReadyAddresses: false
+      active: {enabled: false}
+      standby: {enabled: false}
+    serviceAccount:
+      serviceDiscovery: {enabled: false}
     image:
       tag: 2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
     resources:
       requests: {cpu: 250m, memory: 256Mi}
       limits: {memory: 1Gi}
+    # The pinned subchart copies volumes and volumeMounts into its Helm test pod.
+    # Its server-only extraVolumes keeps the listener private key on the server.
+    extraVolumes:
+      - {type: secret, name: openbao-tls, defaultMode: 0440}
     volumes:
-      - {name: tls, secret: {secretName: openbao-tls}}
+      - {name: ca, configMap: {name: openbao-ca}}
     volumeMounts:
-      - {name: tls, mountPath: /openbao/tls, readOnly: true}
+      - {name: ca, mountPath: /openbao/ca, readOnly: true}
     extraEnvironmentVars:
-      BAO_CACERT: /openbao/tls/ca.crt
+      BAO_CACERT: /openbao/ca/ca.crt
     readinessProbe:
       path: /v1/sys/health?standbyok=true
     dataStorage:
@@ -62,8 +73,8 @@ openbao:
           listener "tcp" {
             address = "[::]:8200"
             cluster_address = "[::]:8201"
-            tls_cert_file = "/openbao/tls/tls.crt"
-            tls_key_file = "/openbao/tls/tls.key"
+            tls_cert_file = "/openbao/userconfig/openbao-tls/tls.crt"
+            tls_key_file = "/openbao/userconfig/openbao-tls/tls.key"
           }
           storage "raft" {
             path = "/openbao/data"
@@ -73,7 +84,6 @@ openbao:
               file_path = "/openbao/audit/audit.log"
             }
           }
-          service_registration "kubernetes" {}
     networkPolicy:
       enabled: true
       ingress:

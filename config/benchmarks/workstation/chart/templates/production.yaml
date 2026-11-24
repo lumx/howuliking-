@@ -2,6 +2,7 @@
 {{- if or (has .Release.Namespace (list "default" "howuliking-bench")) .Values.nativeHost .Values.device.domain (ne .Values.identityStore "postgres") (ne .Values.moderation "model") .Values.monitoring.enabled .Values.analytics.export .Values.analytics.enabled .Values.sender.enqueue .Values.tracing.enabled }}
 {{- fail "Use a dedicated production namespace, PostgreSQL, model moderation and the production settings in the site file" }}
 {{- end }}
+{{- if not .Values.production.secretsOnly }}
 {{- range $app := list "api" "migrate" "sender" "nginx" "kratos" "redis" "model" "pgdog" }}
 {{- if not (regexMatch "^[^/]+[.][^/]+/.+@sha256:[0-9a-f]{64}$" (index $.Values.images $app)) }}{{ fail (printf "Supply a registry image pinned by digest for images.%s" $app) }}{{ end }}
 {{- end }}
@@ -14,7 +15,6 @@
 {{- $peer := required "Supply production.origin.connectorIP" $origin.connectorIP }}
 {{- $backend := required "Supply production.origin.backendCIDR" $origin.backendCIDR }}
 {{- $fqdn := printf "%s.svc.%s" .Release.Namespace .Values.clusterDomain }}
-{{- if not .Values.production.secretsOnly }}
 apiVersion: batch/v1
 kind: Job
 metadata:
