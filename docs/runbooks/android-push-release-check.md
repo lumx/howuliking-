@@ -1,10 +1,49 @@
 # Signed Android push release check
 
-**Physical-device verification is pending.** The local fixture exercises registration, queueing, retries and revocation. This rehearsal checks the signed Android build, Google Play services, the matching Firebase project and the system notification tray together. Keep live customer delivery disabled until the release gates pass.
+**The Mac rehearsal passed background and cold tray taps, voting, Android hosting, installation withdrawal, stale-invite access checks and analytics erasure on Android 17 on 24 November 2026.** The ten-minute secure-lock check was deferred. [Handset results and remaining gates](extended-device-rehearsal.md#results-and-exit) The local fixture exercises registration, queueing, retries and revocation. This rehearsal checks the signed Android build, Google Play services, the matching Firebase project and the system notification tray together. Keep live customer delivery disabled until the release gates pass.
 
-On 23 November 2026 a cold Activity link opened sign-in on the Android Emulator and iPhone Simulator. Both returned to the Notifications feed after an email-code login through local Kratos and the API. These runs entered through the app URL. The tray tap and provider-delivery rows below remain open.
+On 23 November 2026 a cold Activity link opened sign-in on the Android Emulator and iPhone Simulator. Both returned to the Notifications feed after an email-code login through local Kratos and the API. These runs entered through the app URL. The handset ledger records subsequent Android tray taps and Firebase delivery.
 
 For the split-host workstation run, use the [device DNS, TLS, native sender and profiling instructions](workstation-benchmarks.md#physical-android-and-iphone-simulator). The physical Android is the Firebase target and the iPhone Simulator on the Mac is the second account.
+
+## MacBook with one Android phone
+
+The Mac runs all backend services. The iPhone Simulator hosts the round and the physical Android receives FCM. Use a zsh login shell in the repository. The project settings in `~/.zprofile` end in `_HOW_U_LIKING_ENV`.
+
+| When | Operator action | Evidence |
+| --- | --- | --- |
+| Before connecting | On the prepared Mac run `scripts/mac-device check`. After a shutdown, run `scripts/mac-device observe` first. | The check refreshes the container sample, checks the three HTTPS origins, four dashboards, seven scrape targets and recent Umami export, then follows one denied API request through Loki and Tempo. Allow about a minute for tail sampling. |
+| At the desk | Open [Push delivery](http://127.0.0.1:3000/d/push-delivery?from=now-15m&to=now), [synthetic Umami](http://127.0.0.1:3302) and [Mailpit](http://127.0.0.1:18025). Both dashboards use the local `admin` login. Password files are `.data/mac-device/observability/grafana-password` and `.data/umami/mac-device/admin-password`. | Use the dashboard menu to keep the same time window across API logs, photo and product activity, push and Redis. Healthy-trace sampling is 100% for this device session. |
+| Connect | Unlock the phone. For USB, authorize debugging and run `scripts/mac-device install`. For paired Wi-Fi debugging, use `scripts/mac-device install "<wireless serial>"` with the online wireless entry from `adb devices -l`. If it is missing, use `adb connect` with the address and connection port shown in Wireless debugging. Sign in using the voter from `.data/mac-device/handset-accounts.txt`. The simulator is signed in as the host and has a photo ready. Dismiss or answer its analytics choice before starting the round. | Record the UTC start, APK build, handset model and Android version. The installer forwards 18443 for API, 18444 for auth and 18445 for signed uploads. |
+| First friend request | Finish Android onboarding and decline the notification permission. Send a friend request from the simulator. Check Android Activity and accept the request. Then grant OS permission and enable **Push on this phone**. | Activity appears with delivery off. After explicit opt-in the same installation has one current registration. |
+| One invite and one vote | On Android opt in to product measurement. Background the app. On the simulator publish a photo round inviting the voter. Observe the Android tray, tap once, cast the ballot and view the result on the simulator. | Record provider acceptance, observed arrival, destination and committed vote separately. In Grafana select the handset time window, expand the sender event from `worker.log` and follow **Trace**. In Umami check the invite open and attributed ballot after the next export. |
+| Privacy and follow-up | Withdraw product consent and verify erasure for the test visitor after reconciliation. Use the matrix below for cold-start taps, revoked access, and token or session lifecycle. A second independent handset is required for the two-phone arrival claim. End with `scripts/mac-device stop`. | Record remaining rows individually. Mobile diagnostics and fatal crash capture each have a separate consent control. The prepared Firebase builds have crash capture disabled. [Crash and symbolication checks](../adr/0003-privacy-and-gdpr.md) |
+
+**Preflight on 24 November 2026.** The simulator passed sign-in, Notifications and process relaunch. Disposable accounts completed the photo and vote flow. The fixture sender produced an accepted batch with a Loki record and a Tempo link to the API origin. The synthetic analytics exporter mirrored one duplicate-submitted event once, then erased the event and visitor on withdrawal. The diagnostics view passed opt-in, deduplication and erasure. A local test alert reached Mailpit and a synthetic envelope appeared in GlitchTip. Fixture sender records use `preflight.log`. The final handset run uses the dev Firebase sender.
+
+For a fresh rehearsal database, provision the two synthetic identities with `scripts/admit-beta-account.mjs`. Keep the sender credential private to the worker. Its single Firebase permission is `cloudmessaging.messages.create`.
+
+The signed APK is already prepared. Rebuild with `scripts/android-device-apk` after app, Firebase or endpoint changes. Both Android registrations share `how-u-liking`: `com.howuliking.app.dev` for this session and `com.howuliking.app` for public beta. Keep the private signing files backed up. The first public build omits the Firebase file. For a later push-enabled release, map `GOOGLE_SERVICES_ANDROID_PROD_HOW_U_LIKING_ENV` to `GOOGLE_SERVICES_ANDROID` and use the distribution signing process. [FCM pricing](https://firebase.google.com/pricing)
+
+### Rebuild the iPhone Simulator app
+
+From the mobile workspace in an isolated checkout with dependencies installed and the API client generated, build the simulator variant with these settings. The simulator-specific Keychain group is needed for native session storage. The output directory is the original checkout's ignored `.dev/mobile` directory.
+
+```sh
+export APP_PROFILE=dev EXPO_NO_DOTENV=1 NODE_ENV=production
+export EXPO_PUBLIC_API_URL=https://localhost:18443 EXPO_PUBLIC_AUTH_URL=https://localhost:18444
+unset GOOGLE_SERVICES_IOS GOOGLE_SERVICES_ANDROID
+pnpm exec expo prebuild --platform ios --no-install
+(cd ios && pod install)
+entitlements=ios/howulikingDev/howulikingDev.entitlements
+group=SIMULATOR.com.howuliking.app.dev
+plutil -replace application-identifier -string "$group" "$entitlements"
+plutil -replace keychain-access-groups -json "[\"$group\"]" "$entitlements"
+pnpm exec expo run:ios --device generic --configuration Release --no-bundler --output ./simulator-output
+ditto ./simulator-output/howulikingDev.app "$REHEARSAL_REPO/.dev/mobile/ios-dev-simulator.app"
+```
+
+Set `REHEARSAL_REPO` to the original checkout before copying. Run `scripts/mac-device simulator` from that checkout. For a fresh simulator, add the sample to Photos with `xcrun simctl addmedia booted scripts/fixtures/review-karaoke-square.jpg`.
 
 ## Set up an isolated rehearsal
 
@@ -17,6 +56,8 @@ Apply every candidate Flyway migration to the direct primary, point the API and 
 For a USB-only local rehearsal select the physical serial explicitly with `./scripts/dev android:ports <serial>`. The local app reaches the API on 8080, Kratos on 4433 and staged uploads on 9090 over ADB. For the signed dev profile use the phone-reachable HTTPS API, auth and private bucket’s signed upload origin.
 
 ## Run and record
+
+After the first physical round passes, use the [extended device rehearsal](extended-device-rehearsal.md) for agent assignments, the longer sequence and its results.
 
 | Check | Action and pass evidence |
 | --- | --- |

@@ -1,0 +1,19 @@
+rule_files: [../alerts.yaml]
+evaluation_interval: 15s
+tests:
+  - name: Analytics export disabled
+    alert_rule_test:
+      - {eval_time: 10m, alertname: ProductExportStalled, exp_alerts: []}
+  - name: Enabled exporter stalls and then recovers
+    interval: 1m
+    input_series:
+      - series: 'rating_analytics_export_last_success_seconds{job="spring"}'
+        values: '0x6 420 480'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: ProductExportStalled, exp_alerts: []}
+      - eval_time: 6m
+        alertname: ProductExportStalled
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "No successful Umami reconciliation for the enabled exporter"}
+      - {eval_time: 8m, alertname: ProductExportStalled, exp_alerts: []}

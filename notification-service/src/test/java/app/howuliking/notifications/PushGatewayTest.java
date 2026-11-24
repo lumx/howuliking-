@@ -69,6 +69,11 @@ class PushGatewayTest {
     }
 
     @Test
+    void hostedMessageBuildsWithBothPlatformConfigurations() {
+        assertThat(FirebasePushGateway.message(job("synthetic-token", 0))).isNotNull();
+    }
+
+    @Test
     void onlyConfirmedUnregistrationRetiresAnInstallation() {
         assertThat(FirebasePushGateway.failureOutcome(MessagingErrorCode.UNREGISTERED)).isEqualTo(PushGateway.Outcome.INVALID_DEVICE);
         assertThat(FirebasePushGateway.failureOutcome(MessagingErrorCode.INVALID_ARGUMENT)).isEqualTo(PushGateway.Outcome.REJECTED);

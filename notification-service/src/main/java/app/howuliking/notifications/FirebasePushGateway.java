@@ -13,6 +13,8 @@ import com.google.firebase.FirebaseOptions;
 import com.google.firebase.messaging.AndroidConfig;
 import com.google.firebase.messaging.AndroidNotification;
 import com.google.firebase.messaging.ApnsConfig;
+import com.google.firebase.messaging.Aps;
+import com.google.firebase.messaging.ApsAlert;
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.FirebaseMessagingException;
 import com.google.firebase.messaging.Message;
@@ -68,7 +70,7 @@ class FirebasePushGateway implements PushGateway {
         return Outcome.RETRY;
     }
 
-    private static Message message(Delivery job) {
+    static Message message(Delivery job) {
         String text = switch (NotificationEvent.Kind.valueOf(job.kind())) {
             case FRIEND_REQUEST -> "You have a friend request.";
             case FRIEND_ACCEPTED -> "A friend accepted your request.";
@@ -81,7 +83,9 @@ class FirebasePushGateway implements PushGateway {
         return Message.builder().setToken(job.token())
                 .setAndroidConfig(AndroidConfig.builder().setTtl(remaining)
                         .setNotification(AndroidNotification.builder().setTag(dispatch).build()).build())
-                .setApnsConfig(ApnsConfig.builder().putHeader("apns-collapse-id", dispatch)
+                .setApnsConfig(ApnsConfig.builder()
+                        .setAps(Aps.builder().setAlert(ApsAlert.builder().setTitle("how u liking?").setBody(text).build()).build())
+                        .putHeader("apns-collapse-id", dispatch)
                         .putHeader("apns-expiration", Long.toString(job.expiresAt().getEpochSecond())).build())
                 .putData("dispatchId", dispatch)
                 .setNotification(Notification.builder().setTitle("how u liking?").setBody(text).build())

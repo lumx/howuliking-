@@ -11,3 +11,4 @@ The [configuration and decision reference](../configuration.md) connects these d
 | [0005 — Push notification service and device fan-out](0005-push-notification-service.md) | Accepted · workstation qualification pending |
 | [0006 — Beta product measurements and continuity into production](0006-beta-product-analytics.md) | Umami isolation and account continuity decided · collection and rollout proposed |
 | [0007 — PostgreSQL relationships, deletion and timestamps](0007-relational-integrity-and-deletion.md) | Accepted and implemented in V37 |
+| [0008 — Beta user testing and remaining release checks](0008-beta-user-testing-and-release-evidence.md) | Proposed · supervised user testing and release evidence |

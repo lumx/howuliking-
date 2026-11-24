@@ -1,0 +1,21 @@
+map $server_port $device_upstream {
+    18443 api:8080;
+    18444 kratos:4433;
+    18445 s3mock:9090;
+}
+
+server {
+    listen 18443 ssl;
+    listen 18444 ssl;
+    listen 18445 ssl;
+    server_name localhost;
+    ssl_certificate /run/device-tls/server.pem;
+    ssl_certificate_key /run/device-tls/server.key;
+    client_max_body_size 32m;
+    location / {
+        proxy_set_header Host $http_host;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "private, no-store" always;
+        proxy_pass http://$device_upstream;
+    }
+}

@@ -2,6 +2,8 @@
 
 Use **synthetic** for local fixtures and workstation rehearsal. Reserve **beta** for invited adults in EU member states and Kosovo after the collection decision in ADR 0003. The two environments have separate application data sources, Umami servers, website IDs, credentials, private Compose networks, PostgreSQL volumes and backup directories. A synthetic build or exporter gets only the synthetic destination. Keep the beta destination in the beta exporter configuration. Promote only the live beta database into production. [Privacy decision](../adr/0003-privacy-and-gdpr.md#push-subscriptions-and-optional-product-measurement)
 
+For the physical-device rehearsal, `scripts/mac-device observe` prepares a dedicated synthetic instance on loopback port 3302, rotates the initial admin password and configures the exporter. Its private network, website and volume belong to the Mac rehearsal. The ordinary synthetic instance on 3300 serves a separate application database. [Device session and operator logins](android-push-release-check.md#macbook-with-one-android-phone)
+
 ## Local setup
 
 From the repository root, initialize the synthetic instance once. The script generates private credentials under the ignored `.data/umami/synthetic/` directory and refuses to replace them.

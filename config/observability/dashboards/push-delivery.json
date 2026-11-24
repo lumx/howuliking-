@@ -83,6 +83,107 @@
       ]
     },
     {
+      "id": 7,
+      "title": "Device outcomes",
+      "description": "Attempt outcomes observed before database acknowledgement. A retry after an uncertain acknowledgement can count again. Skipped includes ineligible or expired jobs.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (increase(push_devices_total{job=\"notifications\"}[15m]))",
+          "legendFormat": "{{outcome}}",
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Worker failures",
+      "description": "Exceptions in dispatch, durable queue operations or subscription reconciliation.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (stage) (increase(push_worker_failures_total{job=\"notifications\"}[15m]))",
+          "legendFormat": "{{stage}}",
+          "editorMode": "code",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "logs",
+      "title": "Sender events and trace links",
+      "description": "Expand a structured event and follow Trace to Tempo. Search originTraceIds in Explore using the API trace ID.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"notifications\"}",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
       "id": 3,
       "title": "Local sender P96 by batch size",
       "description": "Completed batches over 15 minutes. Local time includes expansion, claim, eligibility, payload preparation and queue settlement. The target applies to full batches of 25.",
@@ -93,7 +194,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 7,
+        "y": 23,
         "w": 12,
         "h": 7
       },
@@ -128,7 +229,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 7,
+        "y": 23,
         "w": 12,
         "h": 7
       },
@@ -163,7 +264,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 30,
         "w": 12,
         "h": 7
       },
@@ -198,7 +299,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 30,
         "w": 12,
         "h": 7
       },
@@ -223,41 +324,6 @@
       ]
     },
     {
-      "id": 7,
-      "title": "Device outcomes",
-      "description": "Attempt outcomes observed before database acknowledgement. A retry after an uncertain acknowledgement can count again. Skipped includes ineligible or expired jobs.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 21,
-        "w": 12,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (outcome) (increase(push_devices_total{job=\"notifications\"}[15m]))",
-          "legendFormat": "{{outcome}}",
-          "editorMode": "code",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
       "id": 8,
       "title": "Subscription lookups",
       "description": "Accounts resolved from Redis, primary cache misses and primary fallback during cache outages.",
@@ -267,8 +333,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
-        "y": 21,
+        "x": 0,
+        "y": 37,
         "w": 12,
         "h": 7
       },
@@ -293,41 +359,6 @@
       ]
     },
     {
-      "id": 9,
-      "title": "Worker failures",
-      "description": "Exceptions in dispatch, durable queue operations or subscription reconciliation.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 28,
-        "w": 12,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (stage) (increase(push_worker_failures_total{job=\"notifications\"}[15m]))",
-          "legendFormat": "{{stage}}",
-          "editorMode": "code",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
       "id": 10,
       "title": "Database connections",
       "description": "Active and waiting connections per sender.",
@@ -338,7 +369,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 28,
+        "y": 37,
         "w": 12,
         "h": 7
       },
@@ -383,7 +414,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 44,
         "w": 12,
         "h": 7
       },
@@ -418,7 +449,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 35,
+        "y": 44,
         "w": 12,
         "h": 7
       },
@@ -453,7 +484,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 51,
         "w": 24,
         "h": 6
       },
@@ -488,7 +519,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 57,
         "w": 12,
         "h": 7
       },
@@ -523,7 +554,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 48,
+        "y": 57,
         "w": 12,
         "h": 7
       },
@@ -568,7 +599,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 55,
+        "y": 64,
         "w": 12,
         "h": 7
       },
@@ -603,7 +634,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 55,
+        "y": 64,
         "w": 12,
         "h": 7
       },
@@ -636,46 +667,18 @@
           }
         }
       ]
-    },
-    {
-      "id": 13,
-      "type": "logs",
-      "title": "Sender events and trace links",
-      "description": "Expand a structured event and follow Trace to Tempo. Search originTraceIds in Explore using the API trace ID.",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 62,
-        "w": 24,
-        "h": 9
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "{job=\"notifications\"}",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "queryType": "range"
-        }
-      ],
-      "options": {
-        "showTime": true,
-        "sortOrder": "Descending"
-      }
     }
   ],
   "links": [
     {
-      "type": "link",
-      "title": "Redis health and capacity",
-      "url": "/d/redis-health",
-      "keepTime": true,
-      "targetBlank": false
+      "type": "dashboards",
+      "title": "Beta dashboards",
+      "tags": [
+        "public-beta"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true
     }
   ]
 }

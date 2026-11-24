@@ -151,6 +151,72 @@
     },
     {
       "type": "timeseries",
+      "title": "Time since last successful Umami export",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - max(rating_analytics_export_last_success_seconds > 0)",
+          "legendFormat": "Time since last successful Umami export",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Umami export failures in the last 15 minutes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(rating_analytics_export_failures_total[15m])) or (0 * max(rating_analytics_export_last_success_seconds))",
+          "legendFormat": "Umami export failures in the last 15 minutes",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "id": 9,
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
       "title": "Opted-in direct PUT p95 by outcome",
       "datasource": {
         "type": "postgres",
@@ -178,7 +244,7 @@
       "id": 5,
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 24,
         "w": 12,
         "h": 8
       }
@@ -210,7 +276,7 @@
       "id": 6,
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 24,
         "w": 12,
         "h": 8
       }
@@ -260,10 +326,22 @@
       "id": 7,
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 32,
         "w": 24,
         "h": 8
       }
+    }
+  ],
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Beta dashboards",
+      "tags": [
+        "public-beta"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true
     }
   ]
 }

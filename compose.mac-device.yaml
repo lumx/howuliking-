@@ -1,0 +1,36 @@
+# Used only by scripts/mac-device with its own synthetic database and identities.
+services:
+  auth-ingress:
+    volumes:
+      - ./config/auth/mac-device-https.conf.template:/etc/nginx/templates/mac-device.conf.template:ro
+      - ${MAC_DEVICE_TLS_DIR_HOW_U_LIKING_ENV:?}/server.pem:/run/device-tls/server.pem:ro
+      - ${MAC_DEVICE_TLS_DIR_HOW_U_LIKING_ENV:?}/server.key:/run/device-tls/server.key:ro
+    ports:
+      - "127.0.0.1:18443:18443"
+      - "127.0.0.1:18444:18444"
+      - "127.0.0.1:18445:18445"
+  api:
+    environment:
+      RATING_PUSH_ENABLED: "true"
+      RATING_PUBLIC_URL: https://localhost:18443
+      RATING_APPSCHEME: howuliking-dev
+      RATING_STORAGE_UPLOAD_ENDPOINT: https://localhost:18445
+      RATING_MODERATION_URL: http://openmoderate:8000
+    depends_on:
+      openmoderate: {condition: service_healthy}
+  notification-service:
+    profiles: [delivery]
+    user: "${MAC_DEVICE_UID:?}"
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      RATING_PUSH_WORKER_ENABLED: "true"
+      RATING_FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID_HOW_U_LIKING_ENV:?}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/firebase/adc.json
+      RATING_LOG_FILE: /notification-logs/worker.log
+    volumes:
+      - ./.data/mac-device/sender-logs:/notification-logs
+      - type: bind
+        source: ${GOOGLE_APPLICATION_CREDENTIALS_HOW_U_LIKING_ENV:?}
+        target: /run/firebase/adc.json
+        read_only: true
+        bind: {create_host_path: false}

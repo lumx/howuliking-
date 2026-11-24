@@ -406,7 +406,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * rating_container_memory_bytes / rating_container_memory_limit_bytes",
+          "expr": "(100 * rating_container_memory_bytes / rating_container_memory_limit_bytes) and on(job, instance) (time() - node_textfile_mtime_seconds{file=~\".*containers[.]prom\"} < 90)",
           "legendFormat": "{{container}}",
           "editorMode": "code"
         }
@@ -423,7 +423,8 @@
         "y": 32,
         "w": 12,
         "h": 8
-      }
+      },
+      "description": "Podman snapshots appear for 90 seconds after collection. The Mac rehearsal check refreshes the sample."
     },
     {
       "type": "timeseries",
@@ -439,7 +440,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rating_container_cpu_cores",
+          "expr": "(rating_container_cpu_cores) and on(job, instance) (time() - node_textfile_mtime_seconds{file=~\".*containers[.]prom\"} < 90)",
           "legendFormat": "{{container}}",
           "editorMode": "code"
         }
@@ -454,7 +455,8 @@
         "y": 40,
         "w": 12,
         "h": 8
-      }
+      },
+      "description": "Podman snapshots appear for 90 seconds after collection. The Mac rehearsal check refreshes the sample."
     },
     {
       "type": "timeseries",
@@ -549,6 +551,18 @@
         "w": 24,
         "h": 8
       }
+    }
+  ],
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "Beta dashboards",
+      "tags": [
+        "public-beta"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true
     }
   ]
 }

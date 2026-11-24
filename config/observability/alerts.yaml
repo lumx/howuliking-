@@ -46,6 +46,11 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "Product snapshot query is unavailable"}
+      - alert: ProductExportStalled
+        expr: time() - max(rating_analytics_export_last_success_seconds{job="spring"}) > 180
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "No successful Umami reconciliation for the enabled exporter"}
   - name: redis
     rules:
       - alert: RedisExporterScrapeUnavailable

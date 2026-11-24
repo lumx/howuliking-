@@ -14,11 +14,14 @@
   },
   "links": [
     {
-      "type": "link",
-      "title": "Push notification delivery",
-      "url": "/d/push-delivery",
-      "keepTime": true,
-      "targetBlank": false
+      "type": "dashboards",
+      "title": "Beta dashboards",
+      "tags": [
+        "public-beta"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true
     }
   ],
   "panels": [

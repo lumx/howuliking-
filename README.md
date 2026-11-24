@@ -143,6 +143,8 @@ Use the `local` profile for day-to-day Xcode and Metro work. Release-profile com
 
 ## Local observability
 
+For the physical Android and iPhone Simulator session, use `scripts/mac-device observe` once and `scripts/mac-device check` before connecting. The signed dev APK, real sender and synthetic Umami instance use the Mac rehearsal project. [Device session checklist](docs/runbooks/android-push-release-check.md#macbook-with-one-android-phone)
+
 Run `./scripts/dev observability:up metrics` after starting the backend to add Prometheus and Grafana. Use `traces` for Alloy, Loki and Tempo, `infra` for infrastructure metrics and test alerts, or `crash` for GlitchTip. The `full` profile starts all four groups. Use `./scripts/dev observability:down full` to stop the optional services. See [ADR 0003](docs/adr/0003-privacy-and-gdpr.md) for the trace-enabled launcher, crash build variables, consent, and release checks.
 
 ### Notification service monitoring

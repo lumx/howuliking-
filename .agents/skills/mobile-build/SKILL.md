@@ -1,9 +1,11 @@
 ---
 name: mobile-build
-description: Build the how u liking? Expo app locally for an iPhone simulator or Android emulator, including standalone Android APKs for release-mode checks.
+description: Build or reuse the correct local Expo artifact for simulators, emulators and the signed physical Android rehearsal.
 ---
 
 # Mobile build
+
+- For the physical Firebase rehearsal, reuse the signed dev APK with `scripts/mac-device install [ADB_SERIAL]` (USB by default, explicit transport for paired Wi-Fi) and the prepared dev simulator app with `scripts/mac-device simulator [UDID]`. Rebuild only when the app or build inputs change. [Rehearsal build instructions](../../../docs/runbooks/android-push-release-check.md#macbook-with-one-android-phone)
 
 - For JavaScript or TypeScript edits with an installed development client, run `pnpm typecheck` and reuse Metro with `./scripts/dev mobile local`. Build again when native dependencies or Expo native configuration change, or when the change needs release-mode verification.
 - For a development client, run `./scripts/dev ios local` or `./scripts/dev android local`. Boot the target first. If native Expo settings changed, run `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --platform ios` or the equivalent for Android before building.

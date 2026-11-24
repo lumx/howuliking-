@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Build the internal Firebase APK for the USB-connected MacBook rehearsal.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+: "${GOOGLE_SERVICES_ANDROID_DEV_HOW_U_LIKING_ENV:?Load the project settings from ~/.zprofile}"
+: "${ANDROID_KEYSTORE_HOW_U_LIKING_ENV:?Set the internal Android keystore path}"
+: "${ANDROID_KEYSTORE_PASSWORD_FILE_HOW_U_LIKING_ENV:?Set the private password file path}"
+: "${MAC_DEVICE_TLS_DIR_HOW_U_LIKING_ENV:?Set the MacBook TLS directory}"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+export JAVA_HOME="${MOBILE_ANDROID_JAVA_HOME:-$(/usr/libexec/java_home -F -v 17)}"
+export APP_PROFILE=dev EXPO_NO_DOTENV=1 NODE_ENV=production
+export GOOGLE_SERVICES_ANDROID="$GOOGLE_SERVICES_ANDROID_DEV_HOW_U_LIKING_ENV"
+unset GOOGLE_SERVICES_IOS
+export EXPO_PUBLIC_API_URL=https://localhost:18443 EXPO_PUBLIC_AUTH_URL=https://localhost:18444
+
+# Expo prebuild and native modules write into the source and dependency trees.
+# Isolate them from simulator builds, including their generated local-profile code.
+umask 077
+mkdir -p "$repo/.dev/mobile"
+stage=$(mktemp -d "${TMPDIR:-/tmp}/howuliking-android.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cp "$repo"/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml} "$stage/"
+mkdir -p "$stage/apps/mobile" "$stage/packages"
+rsync -a --exclude=node_modules --exclude=.expo --exclude=.env\* --exclude=/android/ --exclude=/ios/ \
+  --exclude=build/ --exclude=.cxx/ "$repo/apps/mobile/" "$stage/apps/mobile/"
+rsync -a --exclude=node_modules "$repo/packages/" "$stage/packages/"
+cd "$stage"
+pnpm install --frozen-lockfile --prod=false
+cd apps/mobile
+pnpm exec expo prebuild --platform android --no-install
+cd android
+install -d app/src/main/res/{raw,xml}
+cp "$MAC_DEVICE_TLS_DIR_HOW_U_LIKING_ENV/ca.pem" app/src/main/res/raw/mac_rehearsal_ca.pem
+cat >app/src/main/res/xml/mac_rehearsal_network.xml <<'XML'
+<network-security-config>
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="false">localhost</domain>
+    <trust-anchors><certificates src="@raw/mac_rehearsal_ca"/></trust-anchors>
+  </domain-config>
+</network-security-config>
+XML
+python3 - <<'PY'
+from pathlib import Path
+p = Path('app/src/main/AndroidManifest.xml')
+manifest = p.read_text()
+if manifest.count('<application ') != 1 or 'android:networkSecurityConfig=' in manifest:
+    raise SystemExit('Check the generated application network security configuration.')
+p.write_text(manifest.replace('<application ', '<application android:networkSecurityConfig="@xml/mac_rehearsal_network" ', 1))
+PY
+./gradlew app:assembleRelease "-PreactNativeArchitectures=${MOBILE_ANDROID_ABI:-arm64-v8a}"
+signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -r | head -1)
+apk="$stage/android-dev-fcm.apk"
+"$signer" sign --ks "$ANDROID_KEYSTORE_HOW_U_LIKING_ENV" --ks-key-alias beta-dev \
+  --ks-pass "file:$ANDROID_KEYSTORE_PASSWORD_FILE_HOW_U_LIKING_ENV" --out "$apk" \
+  app/build/outputs/apk/release/app-release.apk
+"$signer" verify "$apk"
+mv "$apk" "$repo/.dev/mobile/android-dev-fcm.apk"
+echo "Signed APK: $repo/.dev/mobile/android-dev-fcm.apk"

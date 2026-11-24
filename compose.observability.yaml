@@ -24,6 +24,8 @@ services:
     ports: ["127.0.0.1:3000:3000"]
     environment:
       GOMEMLIMIT: 352MiB
+      GF_DATABASE_QUERY_RETRIES: "20"
+      GF_DATABASE_TRANSACTION_RETRIES: "20"
       GF_DATABASE_WAL: "true"
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
       GF_USERS_ALLOW_SIGN_UP: "false"
@@ -91,13 +93,15 @@ services:
     image: docker.io/grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
     profiles: [traces]
     mem_limit: 320m
+    environment:
+      OBS_HEALTHY_TRACE_PERCENT: ${OBS_HEALTHY_TRACE_PERCENT:-10}
     command: [run, --server.http.listen-addr=0.0.0.0:12345, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
     ports: ["127.0.0.1:4318:4318"]
     volumes:
       - ./config/observability/config.alloy:/etc/alloy/config.alloy:ro
       - api-logs:/app-logs:ro
       - ${OBS_APP_LOG_DIR:-./.data/logs}:/host-app-logs:ro
-      - notification-logs:/notification-logs:ro
+      - ${OBS_NOTIFICATION_LOG_VOLUME:-notification-logs}:/notification-logs:ro
       - alloy:/var/lib/alloy
   loki:
     image: docker.io/grafana/loki:3.6.22@sha256:4cf4ceb20e88b0543c88b541a71797c22a46eade04dd588dcdebf9f2b9c36063
@@ -110,7 +114,9 @@ services:
   tempo:
     image: docker.io/grafana/tempo:2.10.10@sha256:12b0820f13ffa10ce956b6e9acc3b03f3cffded99109be6cc09d106fe56e5d38
     profiles: [traces]
-    mem_limit: 384m
+    mem_limit: ${OBS_TEMPO_MEMORY_LIMIT:-384m}
+    environment:
+      GOMEMLIMIT: ${OBS_TEMPO_HEAP_LIMIT:-256MiB}
     command: [-config.file=/etc/tempo/config.yaml]
     volumes:
       - ./config/observability/tempo.yaml:/etc/tempo/config.yaml:ro
