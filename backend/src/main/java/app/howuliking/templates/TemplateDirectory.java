@@ -51,7 +51,10 @@ class TemplateDirectory {
     private final JdbcClient jdbc;
     private final WriteReplay replay;
 
-    TemplateDirectory(JdbcClient jdbc, WriteReplay replay) {
+    private final TemplateAccess access;
+
+    TemplateDirectory(JdbcClient jdbc, WriteReplay replay, TemplateAccess access) {
+        this.access = access;
         this.jdbc=jdbc;
         this.replay=replay;
     }
@@ -242,6 +245,8 @@ class TemplateDirectory {
 
     @Transactional
     public void interact(UUID viewer,UUID token,Action action,Integer stars) {
+        UUID author = access.lockActorAndFindAuthor(viewer, token.toString());
+        access.lockSharingPair(viewer, author);
         String lock = action == Action.SAVE ? " for share of t" : " for update of t";
         var t=jdbc.sql("select t.id,t.owner_id,t.listed from templates t "+AUTHORS+
                 " where t.public_token=:token and t.visibility='PUBLIC' and "+VISIBLE+lock)

@@ -694,7 +694,9 @@ paths:
       tags:
         - "Templates"
       operationId: "saveTemplate"
+      description: An edit with expectedRevision returns 409 TEMPLATE_CHANGED if another edit changed the edition. Replaying the already applied edit succeeds.
       parameters:
+        - {name: expectedRevision, in: query, schema: {type: integer, format: int64, minimum: 1}}
         -
           name: "id"
           in: "path"
@@ -1947,6 +1949,7 @@ components:
     Template:
       type: "object"
       properties:
+        editRevision: {type: integer, format: int64, description: Revision of the editable content and sharing settings.}
         description: {type: string, maxLength: 160}
         tagIds: {type: array, maxItems: 3, uniqueItems: true, items: {type: string}}
         sourceId: {type: string, format: uuid}

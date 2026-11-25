@@ -4,8 +4,10 @@ import { ResponseError } from '@howuliking/api-client';
 import { newIdempotencyKey } from './api';
 
 export type TemplateAttempt = {
-  input: TemplateInput; key: string; saved?: TemplateInput; id?: string; everListed?: boolean; parent?: TemplateAttempt;
+  input: TemplateInput; key: string; saved?: TemplateInput; id?: string; everListed?: boolean; editRevision?: number; changedSinceCreate?: boolean; parent?: TemplateAttempt;
 };
+
+export class TemplateEditConflict extends Error {}
 
 function sameQuestions(a: TemplateInput, b: TemplateInput) {
   return a.questions.length === b.questions.length && a.questions.every((prompt, i) => prompt === b.questions[i]);
@@ -26,6 +28,16 @@ export async function createOrRetryTemplate(client: TemplatesApi, input: Templat
       original.id = created.id;
       original.saved = original.input;
       original.everListed = created.everListed;
+      original.editRevision = created.editRevision;
+      if (created.editRevision !== undefined) {
+        const submitted = original.input;
+        original.changedSinceCreate = !sameInput(
+          { ...submitted, name: submitted.name.trim(), questions: submitted.questions.map(q => q.trim()),
+            visibility: submitted.visibility ?? 'PRIVATE', sourceId: undefined, description: submitted.description ?? '' },
+          { name: created.name, questions: created.questions, tagIds: created.tagIds, description: created.description ?? '',
+            visibility: created.listed ? 'LISTED' : created.shareId ? 'LINK' : 'PRIVATE' },
+        );
+      }
     } catch (error) {
       if (error instanceof ResponseError && [400, 403, 409, 422].includes(error.response.status)) {
         attempt.current = original.parent ?? null;
@@ -40,7 +52,9 @@ export async function createOrRetryTemplate(client: TemplatesApi, input: Templat
     attempt.current = { input: fork, parent: original, key: newIdempotencyKey() };
     return createOrRetryTemplate(client, fork, attempt);
   }
-  const updated = await client.saveTemplate({ id: original.id, templateInput: desired });
+  if (original.changedSinceCreate) throw new TemplateEditConflict();
+  const updated = await client.saveTemplate({ id: original.id, templateInput: desired, expectedRevision: original.editRevision });
+  original.editRevision = updated?.editRevision;
   original.saved = desired;
   original.everListed = updated?.everListed ?? original.everListed;
   return original.id;

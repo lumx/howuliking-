@@ -23,7 +23,7 @@ test('an edited retry recovers the original create and updates it once', async (
     async createTemplate(request) {
       posts.push(request);
       if (posts.length === 1) throw new Error('response lost after commit');
-      return { id: 'first' };
+      return { id: 'first', editRevision: 7, name: 'First', questions: ['Score'] };
     },
     async saveTemplate(request) { edits.push(request); },
   };
@@ -35,7 +35,7 @@ test('an edited retry recovers the original create and updates it once', async (
   await createOrRetryTemplate(client, edit, attempt);
   assert.deepEqual(posts.length, 2);
   assert.deepEqual(posts[1], posts[0]);
-  assert.deepEqual(edits, [{ id: 'first', templateInput: edit }]);
+  assert.deepEqual(edits, [{ id: 'first', templateInput: edit, expectedRevision: 7 }]);
 });
 
 test('a lost copy response survives reopening and simultaneous retries reuse one copy', async () => {
@@ -88,4 +88,15 @@ test('correcting a rejected fork keeps its original edition as the source', asyn
   const corrected = { ...original, questions: ['Difficulty'] };
   assert.equal(await createOrRetryTemplate(client, corrected, attempt), 'fork');
   assert.deepEqual(posts[2].templateInput, { ...corrected, sourceId: 'original' });
+});
+
+test('an edited retry keeps a second phone’s committed edit when the first create response was lost', async () => {
+  const first = { name: 'Original', questions: ['Sound'] };
+  const client = { async createTemplate() {
+    return { id: 'first', editRevision: 2, name: 'Other phone', questions: ['Sound'] };
+  }, async saveTemplate() { assert.fail('attempted to overwrite a newer edit'); } };
+  const { TemplateEditConflict } = await import('../src/save-template.ts');
+  const attempt = { current: { input: first, key: 'lost-response' } };
+  await assert.rejects(createOrRetryTemplate(client, { ...first, name: 'My edit' }, attempt), TemplateEditConflict);
+  assert.equal(attempt.current.id, 'first');
 });

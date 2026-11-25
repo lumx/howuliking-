@@ -1,11 +1,12 @@
 package app.howuliking;
 
 import java.util.Collection;
-import org.springframework.jdbc.support.SqlArrayValue;
 import java.util.List;
+import java.util.TreeSet;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Component;
 
 /**
@@ -38,6 +39,12 @@ public final class RelationshipLocks {
         lockAll(left, List.of(right));
     }
 
+    public void lockShared(UUID left, UUID right) {
+        if (left.equals(right)) return;
+        jdbc.sql("select pg_advisory_xact_lock_shared(hashtextextended(:pair,0))")
+                .param("pair", key(left, right)).query((rs, n) -> true).single();
+    }
+
     private static String key(UUID left, UUID right) {
         UUID first = left.compareTo(right) < 0 ? left : right;
         UUID second = left.compareTo(right) < 0 ? right : left;
@@ -45,11 +52,24 @@ public final class RelationshipLocks {
     }
 
     public void lockAll(UUID owner, Collection<UUID> others) {
-        // All writers take the same ordered pair locks. Preserve Java UUID ordering across mixed-version pods.
-        Object[] keys = others.stream().filter(other -> !owner.equals(other)).distinct().sorted()
-                .map(other -> key(owner, other)).toArray();
-        if (keys.length == 0) return;
-        jdbc.sql("select pg_advisory_xact_lock(hashtextextended(k,0)) from unnest(:keys::text[]) with ordinality t(k,pos) order by pos")
-                .param("keys", new SqlArrayValue("text", keys)).query((row, index) -> Boolean.TRUE).list();
+        lockAll(owner, others, null);
+    }
+
+    public void lockAll(UUID owner, Collection<UUID> others, UUID readOnlyAuthor) {
+        // Include an optional source author in the same order as recipient locks.
+        // A recipient always takes the exclusive lock, even when they wrote the template.
+        var peers = new TreeSet<>(others);
+        peers.remove(owner);
+        String readKey = null;
+        if (readOnlyAuthor != null && !owner.equals(readOnlyAuthor) && peers.add(readOnlyAuthor))
+            readKey = key(owner, readOnlyAuthor);
+        if (peers.isEmpty()) return;
+        Object[] keys = peers.stream().map(peer -> key(owner, peer)).toArray();
+        String lock = readKey == null ? "pg_advisory_xact_lock(hashtextextended(k,0))"
+                : "case when k=:shared then pg_advisory_xact_lock_shared(hashtextextended(k,0)) else pg_advisory_xact_lock(hashtextextended(k,0)) end";
+        var query = jdbc.sql("select " + lock + " from unnest(:keys::text[]) with ordinality t(k,pos) order by pos")
+                .param("keys", new SqlArrayValue("text", keys));
+        if (readKey != null) query = query.param("shared", readKey);
+        query.query((row, index) -> Boolean.TRUE).list();
     }
 }

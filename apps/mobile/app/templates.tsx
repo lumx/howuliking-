@@ -15,14 +15,14 @@ import { readRoundDraft } from '@/round-draft';
 import { Dialog } from '@/components/dialog';
 import { QuestionEditor } from '@/components/question-editor';
 import { appendPendingQuestion, questionDraftError, type QuestionDraft } from '@/question-draft';
-import { copyOrRetryTemplate, createOrRetryTemplate, type TemplateAttempt } from '@/save-template';
+import { copyOrRetryTemplate, createOrRetryTemplate, TemplateEditConflict, type TemplateAttempt } from '@/save-template';
 import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent, type Template } from '@/api';
 import { useData, useSession } from '@/state';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
 
 type TemplateRow = Template & { builtIn: boolean; alsoOnline?: boolean };
 type Destination = 'PHONE' | 'PRIVATE' | 'LINK' | 'LISTED';
-type TemplateDraft = QuestionDraft & { original?: TemplateRow; title: string; description: string; tags: string[]; destination: Destination; sourceId?: string };
+type TemplateDraft = QuestionDraft & { original?: TemplateRow; title: string; description: string; tags: string[]; destination: Destination; sourceId?: string; conflictSourceId?: string };
 const destinations = [
   { key: 'PHONE', label: 'On this phone' }, { key: 'PRIVATE', label: 'Private online' },
   { key: 'LINK', label: 'Anyone signed in with the link' }, { key: 'LISTED', label: 'Public directory' },
@@ -112,6 +112,7 @@ function Library() {
   }, [demoMode, demoTemplates, search, page.items, local]);
   const loading = page.loading;
   const loadError = page.error;
+  const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -145,7 +146,7 @@ function Library() {
   }
 
   async function saveDraft() {
-    if (!draft || saving) return;
+    if (!draft || busy.current) return;
     const title = draft.title.trim();
     if (!title) { setError('Add a template name.'); return; }
     const issue = questionDraftError(draft);
@@ -154,6 +155,7 @@ function Library() {
     if (!ready) return;
     const questions = ready.questions.map((question) => question.prompt.trim());
     if (!demoMode && !sessionId) { goToSignIn(); return; }
+    busy.current = true;
     setSaving(true);
     setError(undefined);
     try {
@@ -198,7 +200,7 @@ function Library() {
         if (original?.phone && original.borrowed) await syncReceipt(owner, sessionId, original as PhoneTemplate);
         const templateInput = { name: title, questions, description: draft.description.trim(), tagIds: new Set(draft.tags), sourceId, visibility: draft.destination };
         const updating = original && !original.phone && !fork;
-        if (updating) await client.saveTemplate({ id: original.id, templateInput });
+        if (updating) await client.saveTemplate({ id: original.id, templateInput, expectedRevision: original.editRevision });
         else await createOrRetryTemplate(client, templateInput, attempt);
         if (!isApiSessionCurrent(sessionId)) return;
         if (original?.phone && !fork) deletePhoneTemplate(owner, original.id);
@@ -209,8 +211,15 @@ function Library() {
       setNotice('Template saved.');
       await page.refresh();
     } catch (cause) {
-      setError((await describeApiError(cause, 'Couldn’t save the template. Try again.')).message);
+      const failure = await describeApiError(cause, 'Couldn’t save the template. Try again.');
+      if (cause instanceof TemplateEditConflict || failure.code === 'TEMPLATE_CHANGED') {
+        const source = draft.original?.id ?? attempt.current?.id;
+        setDraft(current => current && { ...current, conflictSourceId: source });
+        setError('This template changed on another device. Your edits are still here.');
+        void page.refresh();
+      } else setError(failure.message);
     } finally {
+      busy.current = false;
       setSaving(false);
     }
   }
@@ -229,8 +238,9 @@ function Library() {
   }
 
   async function manage(item: TemplateRow, action: 'unpublish' | 'delete' | 'share' | 'online') {
-    if (saving) return;
+    if (busy.current) return;
     if (!demoMode && !sessionId) { goToSignIn(); return; }
+    busy.current = true;
     setSaving(true);
     setError(undefined);
     setNotice(undefined);
@@ -263,6 +273,7 @@ function Library() {
     } catch (cause) {
       setError((await describeApiError(cause, `Couldn’t ${action} the template. Try again.`)).message);
     } finally {
+      busy.current = false;
       setSaving(false);
     }
   }
@@ -279,8 +290,9 @@ function Library() {
   }
 
   async function deleteSelected() {
-    if (saving || !selected.length) return;
+    if (busy.current || !selected.length) return;
     if (!demoMode && !sessionId) { goToSignIn(); return; }
+    busy.current = true;
     setSaving(true);
     setError(undefined);
     const client = templateClient(sessionId);
@@ -301,6 +313,7 @@ function Library() {
       const problem = await describeApiError(failure, 'Couldn’t finish deleting the selection.');
       setError(problem.message);
     } finally {
+      busy.current = false;
       setSaving(false);
     }
   }
@@ -353,7 +366,11 @@ function Library() {
                   checked={draft.destination === d.key} disabled={saving} onPress={() => setDraft({ ...draft, destination: d.key })} />)}
               {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
             </>}
-            <Notice message={error ?? ''} />
+            <Notice message={error ?? ''} action={draft.conflictSourceId ? { label: 'Keep as a new draft', onPress: () => {
+              attempt.current = null;
+              setDraft({ ...draft, original: undefined, sourceId: draft.conflictSourceId, conflictSourceId: undefined });
+              setError(undefined);
+            } } : undefined} />
             <Button label={saving ? 'Saving…' : 'Save template'} onPress={saveDraft} disabled={saving} />
           </>}
         />

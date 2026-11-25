@@ -59,8 +59,8 @@ public class TemplateController implements TemplatesApi {
     }
 
     @Override
-    public ResponseEntity<Template> saveTemplate(UUID id, TemplateInput input) {
-        return ResponseEntity.ok(template(templates.update(accounts.requireTerms(user()), id, request(input))));
+    public ResponseEntity<Template> saveTemplate(UUID id, TemplateInput input, Long expectedRevision) {
+        return ResponseEntity.ok(template(templates.update(accounts.requireTerms(user()), id, request(input), expectedRevision)));
     }
 
     @Override
@@ -98,7 +98,7 @@ public class TemplateController implements TemplatesApi {
         UUID shareId = value.shareId() == null ? null : UUID.fromString(value.shareId());
         Template result = new Template(value.id(), value.name(), value.questions(), value.builtIn());
         result.setShareId(shareId);
-        return result.description(value.description()).tagIds(value.tagIds()).sourceId(value.sourceId()).listed(value.listed())
+        return result.editRevision(value.editRevision()).description(value.description()).tagIds(value.tagIds()).sourceId(value.sourceId()).listed(value.listed())
                 .everListed(value.everListed()).borrowed(value.borrowed());
     }
 

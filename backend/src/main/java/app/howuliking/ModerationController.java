@@ -172,7 +172,8 @@ class ModerationController implements ModerationApi {
                     jdbc.sql("""
                             update templates set visibility = 'UNPUBLISHED', public_token = null,
                                 moderation_removed = true, updated_at = now()
-                            where owner_id = :id and visibility = 'PUBLIC'
+                            where id in (select id from templates where owner_id = :id and visibility = 'PUBLIC'
+                                order by id for update)
                             """)
                             .param("id", target.id()).update();
                     jdbc.sql("delete from push_devices where user_id = :id").param("id", target.id()).update();

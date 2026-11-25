@@ -15,7 +15,11 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 
 import app.howuliking.activity.ActivityWriter;
@@ -34,6 +38,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -71,6 +76,7 @@ class ModerationActivityTest {
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper json;
     @Autowired ActivityWriter activity;
+    @Autowired PlatformTransactionManager transactions;
 
     private MockMvc http;
 
@@ -762,6 +768,157 @@ class ModerationActivityTest {
     }
 
     @Test
+    void simultaneousEditsPreserveTheWinnerAndAllowItsLostResponseToReplay() throws Exception {
+        UUID author = profile(UUID.randomUUID(), "two_phones");
+        var created = http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Music\",\"questions\":[\"Sound\"]}")).andExpect(status().isOk()).andReturn();
+        var template = json.readTree(created.getResponse().getContentAsString());
+        String path = "/v1/templates/" + template.get("id").asString();
+        String revision = template.get("editRevision").asString();
+        http.perform(put(path).with(as(author)).param("expectedRevision", revision).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Music\",\"questions\":[\"Sound\"],\"visibility\":\"PRIVATE\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.editRevision").value(template.get("editRevision").asLong()));
+        var first = put(path).with(as(author)).param("expectedRevision", revision).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"First phone\",\"questions\":[\"Melody\"]}");
+        var second = put(path).with(as(author)).param("expectedRevision", revision).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Second phone\",\"questions\":[\"Tempo\"]}");
+        var winner = raceCommit(() -> http.perform(first).andExpect(status().isOk()).andReturn(),
+                () -> http.perform(second).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEMPLATE_CHANGED")));
+        long committedRevision = json.readTree(winner.getResponse().getContentAsString()).get("editRevision").asLong();
+        http.perform(first).andExpect(status().isOk()).andExpect(jsonPath("$.editRevision").value(committedRevision))
+                .andExpect(jsonPath("$.questions[0]").value("Melody"));
+    }
+
+    @Test
+    void publicWritesRecheckDeletionAndBlocksAfterWaiting() throws Exception {
+        UUID author = profile(UUID.randomUUID(), "share_author");
+        UUID viewer = profile(UUID.randomUUID(), "share_viewer");
+        UUID departing = profile(UUID.randomUUID(), "share_departing");
+        profile(MODERATOR, "cleanup_moderator");
+        var created = http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Music","description":"Music night","questions":["Sound"],"visibility":"LISTED"}
+                        """)).andExpect(status().isOk()).andReturn();
+        var edition = json.readTree(created.getResponse().getContentAsString());
+        String path = "/v1/public/templates/" + edition.get("shareId").asString();
+        raceCommit(() -> http.perform(put("/v1/blocks/{id}", viewer).with(as(author))).andExpect(status().isNoContent()),
+                () -> http.perform(post(path + "/copy").with(as(viewer))).andExpect(status().isNotFound()));
+        raceCommit(() -> http.perform(delete("/v1/moderation/accounts/{id}", departing).with(moderator())).andExpect(status().isNoContent()),
+                () -> http.perform(put(path + "/favourite").with(as(departing))).andExpect(status().isForbidden()));
+        http.perform(get(path).with(as(author))).andExpect(jsonPath("$.listing.favouriteCount").value(0));
+        assertThat(jdbc.sql("select count(*) from templates where owner_id=:viewer").param("viewer", viewer)
+                .query(Long.class).single()).isZero();
+    }
+
+    private <T> T raceCommit(Callable<T> first, Callable<?> second) throws Exception {
+        return raceCommit(first, second, () -> null);
+    }
+
+    // Hold a real request open until PostgreSQL confirms the competing request is waiting on it.
+    private <T> T raceCommit(Callable<T> first, Callable<?> second, Callable<?> finishFirst) throws Exception {
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var transaction = transactions.getTransaction(null);
+            try {
+                T result = first.call();
+                var pending = executor.submit(second);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                var waiting = jdbc.sql("""
+                        select exists(select from pg_locks where not granted and pg_backend_pid()=any(pg_blocking_pids(pid)))
+                        """).query(Boolean.class);
+                while (!waiting.single()) {
+                    if (pending.isDone()) { pending.get(); throw new AssertionError("Competing write did not wait"); }
+                    if (System.nanoTime() >= deadline) throw new AssertionError("Timed out waiting for the competing write");
+                    Thread.sleep(10);
+                }
+                finishFirst.call();
+                transactions.commit(transaction);
+                pending.get(5, TimeUnit.SECONDS);
+                return result;
+            } finally {
+                if (!transaction.isCompleted()) transactions.rollback(transaction);
+            }
+        }
+    }
+
+    @Test
+    void suspendingAnAuthorLocksTheirPublicEditionsInTheSameOrderAsCleanup() throws Exception {
+        UUID author = profile(UUID.randomUUID(), "suspension_order");
+        UUID reporter = profile(UUID.randomUUID(), "reporter_order");
+        profile(MODERATOR, "suspend_moderator");
+        UUID first = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        UUID second = UUID.fromString("ffffffff-ffff-4000-8000-000000000002");
+        // Store the larger ID first so table order disagrees with the cleanup order.
+        jdbc.sql("""
+                insert into templates(id,owner_id,name,visibility,public_token)
+                values(:second,:author,'Second','PUBLIC',gen_random_uuid()::text),
+                      (:first,:author,'First','PUBLIC',gen_random_uuid()::text)
+                """).param("second", second).param("first", first).param("author", author).update();
+        raceCommit(() -> jdbc.sql("select id from templates where id=:id for update").param("id", first).query(UUID.class).single(),
+                () -> { reportAndRemove(reporter, "ACCOUNT", author.toString()); return null; },
+                () -> jdbc.sql("select id from templates where id=:id for update nowait").param("id", second).query(UUID.class).single());
+        assertThat(jdbc.sql("select count(*) from templates where owner_id=:id and public_token is not null")
+                .param("id", author).query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void deletingAnEditionWhileAnotherAccountWithdrawsItsUsesCompletesBothWrites() throws Exception {
+        UUID author = profile(UUID.randomUUID(), "delete_edition");
+        UUID viewer = profile(UUID.randomUUID(), "withdraw_uses");
+        var created = http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Music","description":"Music night","questions":["Sound"],"visibility":"LISTED"}
+                        """)).andExpect(status().isOk()).andReturn();
+        UUID edition = UUID.fromString(json.readTree(created.getResponse().getContentAsString()).get("id").asString());
+        String path = "/v1/me/product-analytics";
+        var grant = http.perform(put(path).with(as(viewer)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true,\"noticeVersion\":3}")).andExpect(status().isOk()).andReturn();
+        String revision = json.readTree(grant.getResponse().getContentAsString()).get("revision").asString();
+        jdbc.sql("""
+                insert into template_use_contributions(audience_id, template_id, uses)
+                select audience_id,:edition,1 from product_consent where account_id=:viewer
+                """).param("edition", edition).param("viewer", viewer).update();
+        raceCommit(() -> jdbc.sql("select id from templates where id=:edition for update").param("edition", edition).query(UUID.class).single(),
+                () -> http.perform(put(path).with(as(viewer)).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("enabled", false, "noticeVersion", 3, "revision", revision))))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false)),
+                () -> http.perform(delete("/v1/templates/{id}", edition).with(as(author))).andExpect(status().isNoContent()));
+        assertThat(jdbc.sql("select count(*) from template_use_contributions").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void simultaneousRatingsAndFavouritesKeepExactCounters() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "popular_author");
+        var created = http.perform(post("/v1/templates").with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Live","description":"Live music","questions":["Sound"],"visibility":"LISTED"}
+                        """)).andExpect(status().isOk()).andReturn();
+        var edition = json.readTree(created.getResponse().getContentAsString());
+        String path = "/v1/public/templates/" + edition.get("shareId").asString();
+        var viewers = new java.util.ArrayList<UUID>();
+        for (int i = 0; i < 12; i++) viewers.add(profile(UUID.randomUUID(), "listener_" + i));
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var calls = viewers.stream().map(viewer -> workers.submit(() -> {
+                start.await();
+                http.perform(put(path + "/save").with(as(viewer))).andExpect(status().isNoContent());
+                for (int value : new int[]{2, 5, 5})
+                    http.perform(put(path + "/rating").with(as(viewer)).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"stars\":" + value + "}")).andExpect(status().isNoContent());
+                http.perform(put(path + "/favourite").with(as(viewer))).andExpect(status().isNoContent());
+                http.perform(delete(path + "/favourite").with(as(viewer))).andExpect(status().isNoContent());
+                return true;
+            })).toList();
+            start.countDown();
+            for (var call : calls) call.get(10, TimeUnit.SECONDS);
+        }
+        http.perform(get(path).with(as(owner))).andExpect(jsonPath("$.listing.ratingCount").value(12))
+                .andExpect(jsonPath("$.listing.starSum").value(60)).andExpect(jsonPath("$.listing.favouriteCount").value(0));
+        http.perform(put("/v1/templates/{id}", edition.get("id").asString()).with(as(owner))
+                .param("expectedRevision", edition.get("editRevision").asString()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Live show\",\"questions\":[\"Sound\"]}")).andExpect(status().isOk());
+    }
+
+    @Test
     void onlyCommittedMatchingRoundsUnderTheCurrentGrantCountAsUses() throws Exception {
         UUID author = profile(UUID.randomUUID(),"use_author");
         UUID host = profile(UUID.randomUUID(),"use_host");
@@ -786,6 +943,14 @@ class ModerationActivityTest {
         for (int i=0; i<2; i++) http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key","edition-exact")
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isOk());
         assertThat(count.query(Long.class).single()).isOne();
+        UUID other = profile(UUID.randomUUID(), "another_recipient");
+        jdbc.sql("insert into friendships(user_id,friend_id) values(:host,:other)").param("host", host).param("other", other).update();
+        body.put("recipients", Map.of("friendIds", List.of(other), "groupIds", List.of()));
+        raceCommit(() -> http.perform(put("/v1/blocks/{id}", host).with(as(author))).andExpect(status().isNoContent()),
+                () -> http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key","blocked-source-only")
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isOk()));
+        assertThat(count.query(Long.class).single()).isOne();
+        http.perform(delete("/v1/blocks/{id}", host).with(as(author))).andExpect(status().isNoContent());
         body.put("questions",java.util.List.of("Song"));
         http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key","edition-edited")
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isOk());

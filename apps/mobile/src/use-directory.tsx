@@ -108,7 +108,7 @@ export function PageControls({ page, label = 'Load more' }: { page: Paging; labe
 }
 
 export function templateRow(value: ApiTemplate): Template & { builtIn: boolean } {
-  return { id: value.id, title: value.name, description: value.description, tagIds: [...(value.tagIds ?? [])], sourceId: value.sourceId,
+  return { id: value.id, editRevision: value.editRevision, title: value.name, description: value.description, tagIds: [...(value.tagIds ?? [])], sourceId: value.sourceId,
     borrowed: value.borrowed, listed: value.listed, everListed: value.everListed, builtIn: value.builtIn, isPublic: Boolean(value.shareId), shareId: value.shareId,
     questions: value.questions.map((prompt, position) => ({ id: `${value.id}-${position}`, prompt, position })) };
 }

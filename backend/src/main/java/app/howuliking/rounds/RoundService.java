@@ -114,7 +114,11 @@ public class RoundService {
         // Hold every relationship lock before creating the round. A concurrent
         // block then waits for this transaction and removes the invitation after
         // commit; a block that won the lock is observed by the fresh recheck.
-        locks.lockAll(owner, candidates);
+        UUID sourceAuthor = null;
+        if (measure && request.getSourceEditionId() != null && request.getMeasurementRevision() != null)
+            sourceAuthor = jdbc.sql("select owner_id from templates where id=:edition and listed")
+                    .param("edition", request.getSourceEditionId()).query(UUID.class).optional().orElse(null);
+        locks.lockAll(owner, candidates, sourceAuthor);
         Set<UUID> lockedCandidates = Set.copyOf(candidates);
         List<UUID> recipients = eligible(owner, audience, null, lockedCandidates);
         if (recipients.isEmpty()) {
@@ -134,14 +138,13 @@ public class RoundService {
                 insert into round_questions(round_id, position, prompt)
                 select :id, position-1, prompt from unnest(:questions::text[]) with ordinality as q(prompt,position)
                 """).param("id", id).param("questions", new SqlArrayValue("text", questions.toArray())).update();
-        creditTemplate(owner,request,questions);
+        if (sourceAuthor != null) creditTemplate(owner,request,questions);
         invite(owner, id, recipients);
         summaries.refresh(id);
         return readRound(owner, id);
     }
 
     private void creditTemplate(UUID owner, PublishRoundRequest request, List<String> questions) {
-        if (!measure || request.getSourceEditionId()==null || request.getMeasurementRevision()==null) return;
         // Lock the uninterrupted grant and edition before inserting its contribution. A replay
         // returns before this method and withdrawal deletes the total in its own transaction.
         jdbc.sql("""

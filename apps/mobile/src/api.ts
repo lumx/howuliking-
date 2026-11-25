@@ -54,7 +54,7 @@ export type Person = {
 export type Group = { id: string; name: string; members: Person[]; memberIds: string[] };
 export type Template = { id: string; title: string; questions: Question[]; isPublic?: boolean; shareId?: string | null;
   description?: string; tagIds?: string[]; borrowed?: boolean; sourceId?: string; sourceShareId?: string;
-  listed?: boolean; everListed?: boolean; phone?: boolean };
+  listed?: boolean; everListed?: boolean; editRevision?: number; phone?: boolean };
 type CreateRoundInput = {
   sourceEditionId?: string; measurementRevision?: string;
   title: string;

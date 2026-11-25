@@ -125,6 +125,21 @@ public class AccountDeletionService {
         update("delete from friend_requests where sender_id = :account or recipient_id = :account", account);
         update("delete from friend_links where creator_id = :account or accepted_by = :account", account);
         update("delete from blocks where blocker_id = :account or blocked_id = :account", account);
+        // Counter triggers and source-link cleanup also write editions owned by other people.
+        // Match template deletion and consent withdrawal: editions first, in UUID order.
+        jdbc.sql("""
+                with owned as materialized (select id from templates where owner_id=:account),
+                targets as (
+                    select id from owned
+                    union all select t.id from templates t join owned on owned.id=t.source_id
+                    union all select template_id from template_ratings where account_id=:account
+                    union all select template_id from template_favourites where account_id=:account
+                    union all select c.template_id from template_use_contributions c join product_consent p using(audience_id)
+                        where p.account_id=:account
+                )
+                select count(*) from (select t.id from templates t where t.id in (select id from targets)
+                    order by t.id for no key update of t) locked
+                """).param("account", account).query(Long.class).single();
         update("delete from template_ratings where account_id=:account", account);
         update("delete from template_favourites where account_id=:account", account);
         update("delete from template_saves where account_id=:account", account);
