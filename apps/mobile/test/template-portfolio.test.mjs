@@ -25,7 +25,6 @@ registerProvider('template-discovery.tsx', {
       return createElement(Fragment, null, props.ListHeaderComponent,
         props.data.length ? props.renderItem({ item: props.data[0] }) : null);
     }`,
-  '@expo/vector-icons': 'export const Ionicons = () => null;',
   '@howuliking/api-client': `
     export class DiscoveryApi {
       searchListings({ cursor }) { return fixture.search(cursor); }

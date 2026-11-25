@@ -79,6 +79,4 @@ export async function describeApiError(cause: unknown, fallback: string) {
   return { code, status, retryAfterSeconds: wait, message: reference ? `${message} Support reference ${reference}.` : message };
 }
 
-export function writeOutcomeUncertain(status?: number) {
-  return !status || status === 408 || status >= 500;
-}
+export { writeOutcomeUncertain } from './client-policy';

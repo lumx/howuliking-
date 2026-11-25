@@ -1,6 +1,13 @@
+import { writeOutcomeUncertain } from './client-policy.ts';
+
 export type RoundDeliveryStage = 'checking' | 'saving' | 'sending';
+export type RoundDeliveryOutcome = 'rejected' | 'unknown';
 export const deliveryUnconfirmed = 'We couldn’t confirm whether your round was sent.';
 export const audienceChanged = 'Your audience changed. Review who can still receive invites.';
+
+export function deliveryOutcome(status?: number): RoundDeliveryOutcome {
+  return writeOutcomeUncertain(status) ? 'unknown' : 'rejected';
+}
 
 export function requiresAudienceReview(code?: string) {
   return code === 'AUDIENCE_CHANGED' || code === 'RECIPIENT_REQUIRED';

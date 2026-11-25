@@ -11,7 +11,7 @@ import { PhotoPreparationError } from '@/prepare-photo';
 import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepareUpload, prepareUploadFromFiles, RoundPhotoTransfers,
   stopPhotoTransfer, uploadPending } from '@/photo-uploads';
 import { clearRoundDraft, draftPhoto, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
-import { audienceChanged, deliveryUnconfirmed, requiresAudienceReview } from '@/round-delivery';
+import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/round-delivery';
 import type { PhotoFrame } from '@/photo-framing';
 import { useSession } from '@/state';
 
@@ -36,6 +36,7 @@ type Progress = {
   cancelling?: boolean;
   retryScheduled?: boolean;
   recovery?: 'check-delivery' | 'resume-upload' | 'prepare';
+  outcome?: RoundDeliveryOutcome;
 };
 
 type RoundUpload = {
@@ -131,7 +132,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       try {
         if (pending.audienceReviewRequired) {
           stopped = true;
-          setProgress({ message: '', error: audienceChanged, code: 'AUDIENCE_CHANGED', terminal: true });
+          setProgress({ message: '', error: audienceChanged, code: 'AUDIENCE_CHANGED', terminal: true, outcome: 'rejected' });
           return;
         }
         if (pending.cancelRequested) {
@@ -214,6 +215,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
               : new PhotoProcessingError(status.errorCode).message,
             code: status.errorCode,
             terminal: true,
+            outcome: 'rejected',
           });
           return;
         }
@@ -225,7 +227,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
             failedUpload.current = { key: pending.key, record: begin() };
             failedUpload.current.record('UPLOAD_FAILED');
           }
-          setProgress({ message: '', error: 'Photo upload interrupted.', recovery: 'resume-upload' });
+          setProgress({ message: '', error: 'Photo upload interrupted.', recovery: 'resume-upload', outcome: 'rejected' });
         } else {
           setProgress(transferring);
         }
@@ -243,6 +245,10 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
             && ([400, 409, 413, 415, 422].includes(problem.status)
               || (problem.status === 403 && problem.code === 'TERMS_REQUIRED')));
         const audienceReviewRequired = permanent && requiresAudienceReview(problem.code);
+        const outcome: RoundDeliveryOutcome = checkingRemote && !pending.cancelRequested
+          ? deliveryOutcome(problem.status) : 'rejected';
+        const unknownDelivery = !pending.cancelRequested && checkingRemote && outcome === 'unknown'
+          && !problem.retryAfterSeconds;
         if (audienceReviewRequired) {
           await save({ ...pending, audienceReviewRequired }).catch(() => {});
           if (!active()) return;
@@ -253,13 +259,14 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           error: cause instanceof PhotoPreparationError ? cause.message
             : audienceReviewRequired ? audienceChanged
             : problem.code === 'TERMS_REQUIRED' ? new PhotoProcessingError(problem.code).message
-            : !permanent && !pending.cancelRequested && checkingRemote && !problem.retryAfterSeconds ? deliveryUnconfirmed
+            : !permanent && unknownDelivery ? deliveryUnconfirmed
             : problem.message,
           code: cause instanceof PhotoPreparationError ? 'INVALID_PHOTO' : problem.code,
           terminal: permanent,
           cancelling: pending.cancelRequested && !permanent,
           retryScheduled: Boolean(problem.retryAfterSeconds),
-          recovery: checkingRemote ? 'check-delivery' : 'prepare',
+          recovery: unknownDelivery ? 'check-delivery' : 'prepare',
+          outcome,
         });
         delay = Math.min(delay * 2, 12_000);
       } finally {

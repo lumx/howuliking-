@@ -8,14 +8,14 @@ The [editable architecture](docs/diagrams/architecture.drawio) and [shared Helm 
 
 ## Mobile presentation follow-up
 
-Reviewed November 26, 2026 against the Expo screens and the editable gallery. These items supplement the redesign acceptance checks. [Findings and examples](UI_RESEARCH.md#notifications-feedback-friends-and-the-launcher)
+Reviewed November 26, 2026. [Design decisions and participant tasks](UI_RESEARCH.md#notifications-feedback-friends-and-the-launcher) · [Android evidence and scope](docs/adr/0009-mobile-redesign-and-photo-framing.md#android-presentation-review--november-26-2026)
 
-- [ ] **D04 · Unconfirmed round delivery.** Carry uncertainty as a distinct display state through the send footer and the background upload screen. Drop the publish response and reopen the draft. Both paths should show “We couldn’t confirm whether your round was sent” with a neutral treatment and **Check delivery**. A confirmed rejection should still explain the correction. Checking a committed round should lead to its single receipt.
-- [ ] **D06 · Add friends feedback.** Put a username correction beside the field, a relationship failure beside the matched account, and a sharing failure beside **Share invite link**. Force a lookup failure followed by a link-creation failure. Both should remain recoverable, and the latter should be visible with the keyboard open. Keep one labeled button on Friends as the entry point.
-- [ ] **D02/D09 · Inbox recency and announcements.** Show the local time for today’s rows and the date for older rows. Open two similar invitations at large text, retry a failed earlier page, then allow access to expire. The time should follow its row’s visibility. Check with Android TalkBack that a background refresh failure with usable rows stays polite and repeated polls do not interrupt the reader. [Try the inbox proposal](docs/design/screen-gallery.html#bell)
-- [ ] **D08 · Explain unavailable phone alerts.** In the push-disabled beta, put “Phone alerts are off in this version. You can still find invites and updates under the bell on Home” beside the disabled switch. Keep device permission denial distinct, with its existing **Open phone settings** action. Confirm that the two explanations match their actual states.
-- [ ] **D01 · Ship the vector-derived launcher.** Compare warm gold and app yellow, select the release background, regenerate the Expo and Play assets, and configure the Android monochrome layer. Inspect the installed launcher with themed icons on and off. Use the same SVG for every export. [Artwork and export command](docs/design/icon-taxonomy.md#launcher-mark)
-- [ ] **D01 · Enforce the editable icon family.** Restrict shared icon props to the names backed by the artboard and remove the unused font fallback. Type-check real callers and confirm a newly added unmapped name is rejected. Keep the general tag glyph for unknown server topic IDs.
+- [x] **D04 · Unconfirmed round delivery.** Both send paths preserve the original attempt, show neutral uncertainty and provide **Check delivery**. Known rejections retain their correction.
+- [x] **D06 · Add friends feedback.** One labeled button opens lookup. Username, relationship and sharing errors appear next to their own controls. Sharing keeps the username editable.
+- [x] **D02/D09 · Inbox recency and announcements.** Today’s rows show a local time and older rows a date. Private times expire with their rows. Earlier-page errors stay in the footer. An ongoing refresh failure retains its first support reference and uses a polite announcement. [Interactive inbox](docs/design/screen-gallery.html#bell)
+- [x] **D08 · Unavailable phone alerts.** The disabled beta switch directs people to Home’s bell. Denied device permission offers **Open phone settings**.
+- [x] **D01 · Launcher artwork.** Approved **#FFE600** and delivered the flat, adaptive, Play and Android monochrome assets from one editable SVG. [Artwork and reproducible exports](docs/design/icon-taxonomy.md#launcher-mark)
+- [x] **D01 · Shared icon family.** All 56 glyphs have editable sources. Native icon names are type-checked, unknown topic IDs use the tag glyph, and the renderer’s unused font fallback is gone.
 
 The checks below record the November 19, 2026 [product brief](PRODUCT_BRIEF.md) baseline and subsequent release work.
 

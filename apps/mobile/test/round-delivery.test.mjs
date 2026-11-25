@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recipientsForRoundSend, sendRoundDraft } from '../src/round-delivery.ts';
+import { deliveryOutcome, recipientsForRoundSend, sendRoundDraft } from '../src/round-delivery.ts';
 
 const original = {
   photoName: 'saved-photo.jpg',
@@ -9,6 +9,11 @@ const original = {
   friendIds: ['friend'],
   idempotencyKey: 'publication',
 };
+
+test('delivery keeps committed-outcome uncertainty separate from a rejected request', () => {
+  for (const status of [undefined, 408, 500, 503]) assert.equal(deliveryOutcome(status), 'unknown');
+  for (const status of [400, 401, 403, 409, 422, 429]) assert.equal(deliveryOutcome(status), 'rejected');
+});
 
 test('Send captures the displayed friends before group membership changes', () => {
   const draft = { ...original, groupIds: ['group'] };

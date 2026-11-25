@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--background", default="#FFD451", help="Flat and store icon background")
+    parser.add_argument("--background", default="#FFE600", help="Flat and store icon background")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     source = Path(__file__).resolve().parents[1] / "docs/design/assets/app-mark.svg"

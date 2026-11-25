@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, Pressable, SectionList, Share, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Alert, AppState, BackHandler, Keyboard, Pressable, SectionList, Share, Text, type TextInput, View } from 'react-native';
 import { PageControls, useDirectory } from '@/use-directory';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { createURL } from 'expo-linking';
@@ -57,7 +57,9 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
   const [pending, setPending] = useState<'work' | 'share'>();
   const working = pending === 'work';
   const sharing = pending === 'share';
-  const [actionError, setActionError] = useState('');
+  const [lookupError, setLookupError] = useState('');
+  const usernameField = useRef<ComponentRef<typeof TextInput>>(null);
+  const [relationshipError, setRelationshipError] = useState('');
   const [notice, setNotice] = useState('');
   const [noticeFriend, setNoticeFriend] = useState<Person>();
   const [noticeError, setNoticeError] = useState('');
@@ -67,6 +69,13 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
   const [requestNotice, setRequestNotice] = useState('');
   const [shareError, setShareError] = useState('');
   const { capture, invalidate } = useFocusedActionScope(JSON.stringify([adding, view, requestId, openLookup]));
+
+  useEffect(() => {
+    const field = usernameField.current;
+    if (!lookupError || !field) return;
+    if (field.isFocused()) AccessibilityInfo.sendAccessibilityEvent(field, 'focus');
+    else field.focus();
+  }, [lookupError]);
 
   useEffect(() => { if (openLookup) setAdding(true); }, [openLookup]);
 
@@ -80,7 +89,8 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
   useFocusEffect(useCallback(() => () => {
     setMatch(undefined);
     setUsername('');
-    setActionError('');
+    setLookupError('');
+    setRelationshipError('');
     setShareError('');
     setFriendDialog(undefined);
     setNotice('');
@@ -120,13 +130,13 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
     const value = username.trim().replace(/^@/, '');
     const current = capture();
     if (!value || pendingAction.current || !current()) return;
-    Keyboard.dismiss();
     setMatch(undefined);
+    setRelationshipError('');
     if (!usernamePattern.test(value)) {
-      setActionError(`Use ${usernameHint}`);
+      setLookupError(`Use ${usernameHint}`);
       return;
     }
-    setActionError('');
+    setLookupError('');
     const finish = beginAction('work', current);
     if (!finish) return;
     try {
@@ -139,12 +149,12 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
       }
       if (!current()) return;
       setMatch(person);
-      if (!person) setActionError('No match. Check the exact username and try again.');
+      if (!person) setLookupError('No match. Check the exact username and try again.');
     } catch (failure) {
       const message = failure instanceof ResponseError && failure.response.status === 404
         ? 'No match. Check the exact username and try again.'
         : (await describeApiError(failure, 'Couldn’t look up this username. Try again.')).message;
-      if (current()) setActionError(message);
+      if (current()) setLookupError(message);
     } finally {
       finish();
     }
@@ -157,7 +167,7 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
     const current = capture();
     const finish = beginAction('work', current);
     if (!finish) return;
-    setActionError('');
+    setRelationshipError('');
     try {
       const request = incoming ? await api.decideFriendRequest(incoming, 'ACCEPT', sessionId)
         : await api.sendFriendRequest(match.id, sessionId);
@@ -174,7 +184,7 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
       else if (problem.code === 'REQUEST_PENDING') finishLookup('requests', 'Your request is already pending.');
       else {
         if ([401, 403, 404, 409].includes(problem.status ?? 0)) setMatch(undefined);
-        setActionError(problem.status === 404 ? 'Check the username and try again.' : problem.message);
+        setRelationshipError(problem.status === 404 ? 'Check the username and try again.' : problem.message);
       }
     } finally {
       finish();
@@ -188,6 +198,7 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
     setSearching(false);
     setAdding(false);
     setNotice(message);
+    setRelationshipError('');
     setNoticeFriend(undefined);
     setNoticeError('');
     setRequestError(undefined);
@@ -356,7 +367,8 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
     invalidate();
     setMatch(undefined);
     setUsername('');
-    setActionError('');
+    setLookupError('');
+    setRelationshipError('');
     setShareError('');
     setAdding(true);
   }
@@ -366,14 +378,14 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
       <GalleryBack onPress={closeAddFriends} />
     </View>
     <Header title="Add friends" />
-    <TextField label="Exact username" value={username} onChangeText={(value) => {
+    <TextField ref={usernameField} label="Exact username" value={username} error={lookupError} onChangeText={(value) => {
       setUsername(value);
       setMatch(undefined);
-      setActionError('');
-    }} onSubmitEditing={findPerson} maxLength={25} editable={!pending}
+      setLookupError('');
+      setRelationshipError('');
+    }} onSubmitEditing={findPerson} submitBehavior="submit" maxLength={25} editable={!working}
       placeholder="@username" autoCapitalize="none" autoCorrect={false} />
     <Button label="Find account" onPress={findPerson} disabled={Boolean(pending) || !username.trim().replace(/^@/, '')} busy={working && !match} />
-    <Notice message={actionError || shareError} />
     {match ? <>
       <View style={styles.friend}><FriendRow {...match} sessionId={sessionId} /></View>
       <Text style={[styles.username, styles.lookupHandle]}>@{match.username}</Text>
@@ -386,8 +398,11 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
           ? <Button label="Accept friend request" onPress={updateRelationship} busy={working} disabled={sharing} />
           : match.relationship === 'NONE' ? <Button label="Send friend request" onPress={updateRelationship} busy={working} disabled={sharing} />
           : <Button label="View requests" variant="secondary" onPress={() => finishLookup('requests', '')} />}
+      <Notice message={relationshipError} />
     </> : null}
+    {!match && <Notice message={relationshipError} />}
     <Button label="Share invite link" variant="ghost" busy={sharing} disabled={sharing || working} onPress={shareFriendLink} />
+    <Notice message={shareError} />
   </ScrollScreen>;
 
   return (

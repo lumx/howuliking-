@@ -4,7 +4,7 @@
 
 Open the HTML files directly in a browser. The entire interactive reference travels with this folder, including styles, scripts, illustrations and the sample photo. It needs no install, build, login, network or API. Each gallery phone is an independent synthetic scenario. Pick a starting screen to reset it, or select the same screen twice in **Mixed** appearance to compare light and dark.
 
-The November 26 review adds visible sample times in [Notifications](screen-gallery.html#bell) and the existing native **Share invite link** action in [Add friends](screen-gallery.html#friends). The gallery explains where the system share sheet opens. The timestamps are a proposal for the native inbox. [Current behavior and decisions](../../UI_RESEARCH.md#notifications-feedback-friends-and-the-launcher) · [Compare launcher colors and themed treatment](app-icon-review.png)
+The November 26 review adds visible sample times in [Notifications](screen-gallery.html#bell) and the existing native **Share invite link** action in [Add friends](screen-gallery.html#friends). The gallery explains where the system share sheet opens. The native inbox uses local time for today’s items and a local date for earlier ones. Notification settings explains the beta’s phone-alert setting alongside its disabled switch. [Current behavior and decisions](../../UI_RESEARCH.md#notifications-feedback-friends-and-the-launcher) · [Compare launcher colors and themed treatment](app-icon-review.png)
 
 | Start here | What to exercise | Implementation item |
 | --- | --- | --- |
@@ -29,6 +29,8 @@ The November 26 review adds visible sample times in [Notifications](screen-galle
 Use the appearance controls to repeat a case in dark mode. The [ADR message catalogue](../adr/0009-mobile-redesign-and-photo-framing.md#beta-message-copy) also covers connectivity, permissions, storage, photo checks, voting, settings and account recovery.
 
 ## Android review follow-up
+
+The November 26 [native presentation captures](android-presentation-review.webp) show interrupted sends, keyboard-open Friends errors and the restored earlier inbox page. The [Pixel Home captures](android-pinned-launcher.webp) show the same pinned app with themed icons off and on. [Build and verification details](../adr/0009-mobile-redesign-and-photo-framing.md#android-presentation-review--november-26-2026)
 
 The [whole-flow Android review](../../ARCHITECTURE_REVIEW.md#android-whole-flow-follow-up) records current implementation and verification. The captures below identify the builds used for visual comparison.
 

@@ -24,6 +24,7 @@ type FeedPageMode = 'refresh' | 'poll' | 'more';
 type FeedError = {
   kind: 'initial' | 'refresh' | 'more' | 'denied';
   message: string;
+  reference?: string;
   retryAt?: number;
 };
 type FeedWindow = {
@@ -133,15 +134,16 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
       }
       if (kind === 'refresh') message = showingActivity ? `${message} This list may be out of date.`
         : `This list may be out of date. ${message}`;
-      if (showingActivity && failure instanceof ResponseError && failure.response.status >= 500) {
-        const reference = failure.response.headers.get('X-Request-Id');
-        if (reference) message = `${message}\nSupport reference ${reference}.`;
-      }
+      const samePollFailure = mode === 'poll' && current?.error?.kind === kind && current.error.message === message;
+      const reference = showingActivity && failure instanceof ResponseError && failure.response.status >= 500
+        ? (samePollFailure ? current?.error?.reference : undefined) ?? failure.response.headers.get('X-Request-Id') ?? undefined
+        : undefined;
       saveWindow({
         key,
         pages: denied ? undefined : partial?.pages ?? previous,
         error: {
           message,
+          reference,
           kind,
           retryAt: showingActivity && error.retryAfterSeconds ? Date.now() + 1_000 * error.retryAfterSeconds : undefined,
         },
@@ -279,7 +281,8 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
   return {
     search, setSearch, viewChanged, verified,
     sections,
-    error: current?.error?.message,
+    error: current?.error?.reference
+      ? `${current.error.message}\nSupport reference ${current.error.reference}.` : current?.error?.message,
     errorKind: current?.error?.kind,
     canRetry: (retryAt ?? 0) <= Date.now(),
     hasData: Boolean(current?.pages),

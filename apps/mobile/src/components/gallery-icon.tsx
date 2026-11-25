@@ -1,11 +1,8 @@
-import { Ionicons } from '@expo/vector-icons';
-import type { ComponentProps } from 'react';
 import Svg, { Path } from 'react-native-svg';
 import paths from '../../assets/icon-paths.json';
 
 type Glyph = keyof typeof paths;
-type IconName = ComponentProps<typeof Ionicons>['name'];
-const glyphByName: Partial<Record<IconName, Glyph>> = {
+const glyphByName = {
   'chevron-back': 'back', 'chevron-forward': 'chev', 'home-outline': 'home', home: 'home', add: 'plus',
   'add-outline': 'plus', 'arrow-back': 'back', 'chevron-up': 'up', 'chevron-down': 'down', close: 'close',
   'close-outline': 'close', 'search-outline': 'search', 'ellipsis-horizontal': 'more',
@@ -18,7 +15,9 @@ const glyphByName: Partial<Record<IconName, Glyph>> = {
   'person-outline': 'person', person: 'person', 'time-outline': 'time', 'documents-outline': 'sheets',
   'people-outline': 'friends', 'folder-open-outline': 'groups', 'notifications-outline': 'bell',
   'options-outline': 'settings', 'lock-closed-outline': 'lock', checkmark: 'check', star: 'star', 'star-outline': 'star',
-};
+} as const satisfies Record<string, Glyph>;
+
+export type GalleryIconName = keyof typeof glyphByName;
 
 function GlyphIcon({ glyph, size, color, fill = 'none' }: { glyph: Glyph; size: number; color: string; fill?: string }) {
   return <Svg accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
@@ -27,10 +26,9 @@ function GlyphIcon({ glyph, size, color, fill = 'none' }: { glyph: Glyph; size: 
   </Svg>;
 }
 
-export function GalleryIcon({ name, size, color, fill }: { name: IconName; size: number; color: string; fill?: string }) {
-  const glyph = glyphByName[name];
-  return glyph ? <GlyphIcon glyph={glyph} size={size} color={color} fill={fill ?? (name === 'star' || name === 'heart' ? color : 'none')} />
-    : <Ionicons accessible={false} name={name} size={size} color={color} />;
+export function GalleryIcon({ name, size, color, fill }: { name: GalleryIconName; size: number; color: string; fill?: string }) {
+  return <GlyphIcon glyph={glyphByName[name]} size={size} color={color}
+    fill={fill ?? (name === 'star' || name === 'heart' ? color : 'none')} />;
 }
 
 const topics = new Map<string, Glyph>([

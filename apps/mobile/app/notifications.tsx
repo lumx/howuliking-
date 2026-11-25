@@ -7,7 +7,7 @@ import { GalleryBack } from '@/components/gallery-art';
 import { Button, ErrorState, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
 import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { api } from '@/api';
-import { openPushSettings } from '@/push-platform';
+import { openPushSettings, pushEnabled } from '@/push-platform';
 import { usePushSettings } from '@/push-settings';
 import { useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
@@ -120,7 +120,8 @@ function NotificationPreferences() {
     enabling: 'Waiting to confirm registration. Reconnect or retry.',
     removing: 'Waiting to confirm removal. Reconnect or retry.',
     unknown: 'Couldn’t confirm this phone’s status. Reconnect or retry.',
-    unavailable: 'Push is unavailable in this configuration.',
+    unavailable: pushEnabled ? 'Phone alerts are unavailable for this account.'
+      : 'Phone alerts are off in this version. You can still find invites and updates under the bell on Home.',
   }[phone.state];
   const retry = { label: 'Check saved settings', onPress: () => { void load(); } };
   return (
@@ -154,7 +155,7 @@ function NotificationPreferences() {
         </View>
       )) : !loadError && (sessionId || demoMode) ? <Text accessibilityLiveRegion="polite" style={styles.note}>
         {unconfirmed ? 'Checking your saved setting…' : 'Loading preferences…'}</Text> : null}
-      <Text style={styles.note}>Find invites and updates under the bell on Home.</Text>
+      {pushEnabled && <Text style={styles.note}>Find invites and updates under the bell on Home.</Text>}
     </ScrollScreen>
   );
 }

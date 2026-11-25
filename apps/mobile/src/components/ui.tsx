@@ -1,7 +1,6 @@
-import { GalleryIcon } from '@/components/gallery-icon';
+import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
 import type { ComponentProps, ComponentRef, PropsWithChildren, ReactNode, Ref } from 'react';
 import { Children, useEffect } from 'react';
-import type { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from 'expo-router';
 import {
   AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
@@ -77,7 +76,7 @@ export function Button({ label, onPress, variant = 'primary', disabled = false, 
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   disabled?: boolean;
   busy?: boolean;
-  icon?: ComponentProps<typeof Ionicons>['name'];
+  icon?: GalleryIconName;
   testID?: string;
 }) {
   const styles = useStyles();
@@ -144,7 +143,7 @@ export function TextField({ label, hint, required, error, style, ...props }: Nat
 
 export function IconButton({ label, icon, onPress, disabled, accent, testID }: {
   label: string;
-  icon: ComponentProps<typeof Ionicons>['name'];
+  icon: GalleryIconName;
   onPress: () => void;
   disabled?: boolean;
   accent?: boolean;

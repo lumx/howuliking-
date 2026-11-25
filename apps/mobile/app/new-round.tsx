@@ -24,7 +24,7 @@ import { RoundSendFooter } from '@/components/round-send-footer';
 import { themedStyles, radius, roundPhotoAspectRatio, spacing, typography, useColors } from '@/theme';
 import { useData, useSession } from '@/state';
 import { clearRoundDraft, copyDraftPhoto, copyDraftPhotoVariant, deleteDraftPhoto, draftPhoto, readRoundDraft, saveRoundDraft, type RoundDraft } from '@/round-draft';
-import { audienceChanged, deliveryUnconfirmed, recipientsForRoundSend, requiresAudienceReview, sendRoundDraft, type RoundDeliveryStage } from '@/round-delivery';
+import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, recipientsForRoundSend, requiresAudienceReview, sendRoundDraft, type RoundDeliveryOutcome, type RoundDeliveryStage } from '@/round-delivery';
 import { testIds } from '@/test-ids';
 import { useRoundUpload } from '@/round-upload';
 import { centeredPhotoFrame, type PhotoFrame } from '@/photo-framing';
@@ -32,7 +32,7 @@ import { PhotoFramingEditor } from '@/components/photo-framing-editor';
 import { deletePhotoFile, PhotoPreparationError, preparePhoto } from '@/prepare-photo';
 
 const noRecipients: string[] = [];
-type SendError = { message: string; next: 'upload' | 'replace' | 'send' };
+type SendError = { message: string; next: 'upload' | 'replace' | 'send'; outcome?: RoundDeliveryOutcome };
 type PhotoError = { message: string; next?: 'retry' | 'settings' };
 type FramingPhoto = { uri: string; name: string; temporary: boolean; frame: PhotoFrame };
 type TemplateRequest = { id: string; revision: number; status: 'resolved' | 'error' };
@@ -506,9 +506,10 @@ function RoundDraft({ accountId }: { accountId: string }) {
       });
       return;
     }
-    if (phase === 'sending' && problem.code !== 'IDEMPOTENCY_MISMATCH'
+    const outcome = deliveryOutcome(problem.status);
+    if (phase === 'sending' && outcome === 'rejected' && problem.code !== 'IDEMPOTENCY_MISMATCH'
       && problem.status !== undefined && problem.status >= 400 && problem.status < 500
-      && ![401, 403, 408, 429].includes(problem.status)) {
+      && ![401, 403, 429].includes(problem.status)) {
       const next = { ...current, publishPending: false, publishRecipientIds: undefined };
       if (problem.code === 'ROUND_UNAVAILABLE') next.idempotencyKey = newIdempotencyKey();
       showDraft(next);
@@ -516,9 +517,9 @@ function RoundDraft({ accountId }: { accountId: string }) {
     }
     setSendError({ message: problem.code === 'IDEMPOTENCY_MISMATCH'
       ? 'An earlier version was already sent. Check delivery to open that round.'
-      : currentDraft.current?.publishPending && !problem.retryAfterSeconds
+      : currentDraft.current?.publishPending && outcome === 'unknown' && !problem.retryAfterSeconds
         ? deliveryUnconfirmed
-      : problem.message, next: 'send' });
+      : problem.message, next: 'send', outcome: problem.code === 'IDEMPOTENCY_MISMATCH' ? 'unknown' : outcome });
   }
 
   async function finishBackgroundDraft() {
@@ -559,7 +560,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
         <GalleryBack onPress={() => exitScreen(router)} />
         <Header title={title || 'Sending round'} />
         <MomentPreview title={title} image={image} questions={questions} uploaded={false} />
-        {progress?.error ? <Notice tone="error" message={progress.error} /> : null}
+        {progress?.error ? <Notice tone={progress.outcome === 'unknown' ? 'info' : 'error'} message={progress.error} /> : null}
         {progress?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{progress.message}</Text> : null}
         {sendError?.message ? <Notice tone="error" message={sendError.message} /> : null}
         {progress?.error && !progress.terminal && !progress.retryScheduled
@@ -662,8 +663,9 @@ function RoundDraft({ accountId }: { accountId: string }) {
     stage={stage} savingPhoto={preparingPhoto} photoUploaded={Boolean(draft.assetId)}
     onRecoveryLayout={fontScale >= 1.6 ? () => composerScroll.current?.scrollToEnd({ animated: false }) : undefined}
     error={draft.textRejected ? rejectedTextMessage
-      : photoError?.message || sendError?.message || (draft.photoRejected ? 'This photo couldn’t be used. Choose a different photo.'
+      : photoError?.message || sendError?.message || (draft.publishPending ? deliveryUnconfirmed : draft.photoRejected ? 'This photo couldn’t be used. Choose a different photo.'
         : draft.audienceReviewRequired ? audienceChanged : undefined)}
+    outcome={sendError ? sendError.outcome : draft.publishPending ? 'unknown' : undefined}
     hint={draft.publishPending ? 'Your photo is uploaded. Check whether your round was sent.'
       : replacePhoto ? 'Your questions and recipients are saved.'
       : !audience ? 'Open your audience to check the recipient lists.'

@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect } from 'react';
 import { AccessibilityInfo, Platform, Text, View } from 'react-native';
 import { ActionFooter, Button, Notice } from '@/components/ui';
-import type { RoundDeliveryStage } from '@/round-delivery';
+import type { RoundDeliveryOutcome, RoundDeliveryStage } from '@/round-delivery';
 import { spacing, themedStyles, typography } from '@/theme';
 
 const stageLabels: Record<RoundDeliveryStage, string> = {
@@ -18,12 +18,13 @@ type FooterProps = {
   savingPhoto: boolean;
   photoUploaded: boolean;
   error?: string;
+  outcome?: RoundDeliveryOutcome;
   hint?: string;
   onRecoveryLayout?: () => void;
 };
 
 export function RoundSendFooter({
-  audience, action, disabled, stage, savingPhoto, photoUploaded, error, hint, onRecoveryLayout,
+  audience, action, disabled, stage, savingPhoto, photoUploaded, error, outcome, hint, onRecoveryLayout,
 }: FooterProps) {
   const styles = useStyles();
   const progress = stage ? stageLabels[stage] : savingPhoto ? 'Saving photo to draft…' : undefined;
@@ -45,7 +46,7 @@ export function RoundSendFooter({
       <Button {...action} label={progress ?? action.label} disabled={disabled} busy={Boolean(progress)} />
       {error && !progress ? (
         <View onLayout={onRecoveryLayout}>
-          <Notice message={error} />
+          <Notice message={error} tone={outcome === 'unknown' ? 'info' : 'error'} />
         </View>
       ) : hint && !progress ? <Text style={styles.hint}>{hint}</Text> : null}
     </ActionFooter>

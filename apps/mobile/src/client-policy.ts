@@ -16,3 +16,7 @@ export const requestDeadlines = {
   signOutStepMs: 5_000,
   pushRegistrationMs: 10_000,
 };
+
+export function writeOutcomeUncertain(status?: number) {
+  return !status || status === 408 || status >= 500;
+}

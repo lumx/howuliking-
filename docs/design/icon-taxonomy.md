@@ -25,20 +25,25 @@ This is the vocabulary for the beta. A destination, an action, and a template ta
 
 The [directory seed](../../db-migrations/src/main/resources/db/migration/V38__template_directory.sql) defines the initial topics. When the directory adds a tag, check the existing vocabulary before commissioning another glyph.
 
-On November 26 the artboard, native JSON and gallery data matched across all 56 glyphs. The 15 template topics reuse that vocabulary. A TypeScript check restricted to the mapped icon names passed for current callers. The production component still accepts additional Ionicons names and falls back to a font glyph for them. The beta checklist tracks closing that gap so a new screen cannot silently introduce a different drawing. The decorative poster stickers remain illustrations. [Native renderer](../../apps/mobile/src/components/gallery-icon.tsx) · [Follow-up](../../TODO.md#mobile-presentation-follow-up)
+On November 26 the artboard, native JSON and gallery data matched exactly across all 56 glyphs. The 15 template topics reuse that vocabulary. `GalleryIcon` accepts only the mapped `GalleryIconName` union; an isolated TypeScript check assigning `not-a-gallery-icon` to that type failed with `TS2322`, as intended. Add a name by editing the SVG source, regenerating both registries, and mapping the name before using it in a screen. The decorative poster stickers remain illustrations. [Native renderer](../../apps/mobile/src/components/gallery-icon.tsx)
 
 ## Launcher mark
 
 Edit the question mark and its star as two named paths on a transparent 1024-unit artboard. The launcher has a filled silhouette that stays recognizable at a small size. Navigation and action glyphs retain the thinner outline needed beside text. [Editable launcher SVG](assets/app-mark.svg) · [Launcher comparison at 48 and 24 pixels](app-icon-review.png)
 
-The current app package uses raster artwork. The new master was traced from the existing launcher. At 1024 pixels its dark silhouette has 99.3% overlap with the original, measured as intersection over union. The current Android background is warm gold, `#FFD451`. The proposal uses the app’s light-theme accent, `#FFE600`. Android supplies the colors for a themed icon.
+The approved background is the app’s yellow, `#FFE600`. One SVG generates the opaque app and Play icons, the inset adaptive foreground and the white-on-transparent monochrome foreground. Expo supplies the yellow adaptive background and Android supplies the themed palette. The new master was traced from the existing launcher; at 1024 pixels its dark silhouette has 99.3% overlap with the original, measured as intersection over union.
 
-From the repository root, with Python 3 and librsvg’s `rsvg-convert` installed, render into a new directory. The default is warm gold. To compare the brighter proposal, pass its color explicitly.
+From the repository root, with Python 3 and librsvg’s `rsvg-convert` installed, regenerate the complete launcher delivery into a disposable directory. Keep the background argument explicit so the release color cannot drift with a script default.
 
 ```sh
-python3 scripts/export-app-icon.py /tmp/howuliking-gold
-python3 scripts/export-app-icon.py /tmp/howuliking-yellow --background '#FFE600'
+python3 scripts/export-app-icon.py /tmp/howuliking-icons --background '#FFE600'
+cmp /tmp/howuliking-icons/app-icon.png apps/mobile/assets/app-icon.png
+cmp /tmp/howuliking-icons/google-play-icon.png apps/mobile/store/artwork/google-play-icon.png
+cmp /tmp/howuliking-icons/adaptive-icon.png apps/mobile/assets/adaptive-icon.png
+cmp /tmp/howuliking-icons/monochrome-icon.png apps/mobile/assets/monochrome-icon.png
 ```
+
+A successful comparison prints nothing. After editing the SVG, regenerate all four files and review them together.
 
 | Export | Intended use |
 | --- | --- |
@@ -47,4 +52,4 @@ python3 scripts/export-app-icon.py /tmp/howuliking-yellow --background '#FFE600'
 | `adaptive-icon.png` | Transparent 1024 × 1024 Android foreground, paired with the selected background in Expo |
 | `monochrome-icon.png` | Same inset and alpha silhouette, ready for Android’s themed launcher |
 
-The adaptive and monochrome exports have a maximum ink radius of 28.5 dp on Android’s 108 dp layer, inside the 33 dp safe radius. Launcher masks belong to the OS. The comparison uses illustrative masks and a sample device tint. When adopting the exports, copy each file to its delivery location, set `android.adaptiveIcon.backgroundColor` and `monochromeImage`, and check the installed Android launcher. [Expo launcher configuration](https://docs.expo.dev/develop/user-interface/splash-screen-and-app-icon/#app-icon) · [Android adaptive icon sizing](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive)
+The adaptive and monochrome exports have a maximum ink radius of 28.5 dp on Android’s 108 dp layer, inside the 33 dp safe radius. Launcher masks and themed-icon tint belong to the OS. The comparison uses illustrative masks and a sample device tint. When changing the launcher, keep the four destination paths and Expo’s adaptive background/monochrome references aligned, then check the installed Android launcher in the release verification owned by the mobile build workflow. [Expo launcher configuration](https://docs.expo.dev/develop/user-interface/splash-screen-and-app-icon/#app-icon) · [Android adaptive icon sizing](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive)

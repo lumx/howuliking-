@@ -10,13 +10,14 @@ registerProvider('notifications.tsx', {
   '@/components/account-screen': 'export const AccountScreen = ({children}) => children;',
   '@/components/done-button': 'export const exitScreen = () => {};',
   '@/components/gallery-art': 'export const GalleryBack = () => null;',
-  '@/components/ui': `export const Button = () => null, Header = () => null, Notice = () => null, ScrollScreen = ({children}) => children;
+  '@/components/ui': `export function Button(props) { fixture.buttons?.set(props.label, props); return null; }
+    export const Header = () => null, Notice = () => null, ScrollScreen = ({children}) => children;
     export function ErrorState(props) { fixture.error = props; return null; }
-    export function ToggleRow(props) { if (props.label === 'Round invites') fixture.toggle = props; return null; }`,
+    export function ToggleRow(props) { if (props.label === 'Round invites') fixture.toggle = props; if (props.label === 'Push on this phone') fixture.phone = props; return null; }`,
   '@/api-errors': 'export const describeApiError = async () => ({}), accessDenialStatus = () => undefined, writeOutcomeUncertain = () => true;',
   '@/api': 'export const api = {notificationPreferences: () => fixture.read(), updateNotificationPreference: (...args) => fixture.patch(...args)};',
-  '@/push-platform': 'export const openPushSettings = () => {};',
-  '@/push-settings': "export const usePushSettings = () => ({state: 'unavailable'});",
+  '@/push-platform': 'export const openPushSettings = () => {}, pushEnabled = false;',
+  '@/push-settings': "export const usePushSettings = () => ({state: fixture.phoneState ?? 'unavailable'});",
   '@/state': "export const useSession = () => ({sessionId: 'session'});",
   '@/theme': 'export const themedStyles = () => () => ({}), spacing = {}, typography = {};',
 });
@@ -42,4 +43,19 @@ test('lost preference response reconciles with GET and an offline retry never re
     assert.equal(writes, 1);
     assert.equal(fixture.toggle.value, false);
   } finally { await mounted.close(); }
+});
+
+test('the beta switch explains the Home bell and permission denial offers phone settings', async () => {
+  for (const [phoneState, copy, settingsAvailable] of [
+    ['unavailable', /off in this version.*bell on Home/, false],
+    ['blocked', /Phone settings control notification permission/, true],
+  ]) {
+    globalThis.fixture = { phoneState, buttons: new Map(), read: async () => ({}) };
+    const mounted = await mountProvider(Notifications, () => null);
+    try {
+      assert.equal(fixture.phone.disabled, true);
+      assert.match(fixture.phone.detail, copy);
+      assert.equal(fixture.buttons.has('Open phone settings'), settingsAvailable);
+    } finally { await mounted.close(); }
+  }
 });

@@ -110,7 +110,11 @@ function screenContent(v,s){
  case 'groups':return title('Groups')+groups.map((g,i)=>row(g.name,g.members.length+' members','group-'+i,'groups')).join('');
  case 'members':return title(groups[v.pendingGroup].name)+'<p class="sub">Members of this saved group</p>'+items(groups[v.pendingGroup].members);
  case 'settings':return title('Settings and privacy')+row('Edit profile','','edit','person')+row('Notification settings','','preferences','bell')+'<p class="section">Other account controls</p>'+['Change email','Blocked accounts','Diagnostics','Delete account'].map(t=>'<div class="readrow">'+esc(t)+'</div>').join('');
- case 'preferences':return title('Notification settings')+'<p class="section">This device</p>'+notice('Push is off on this phone. In-app notifications are available from Home.')+'<p class="section">Account preferences</p>'+['Friend activity','Round invites','Round updates'].map((t,i)=>'<label class="pick">'+t+'<input data-pref="'+i+'" type="checkbox" '+(v.pref[i]?'checked':'')+'></label>').join('');
+ case 'preferences':return title('Notification settings')+'<p class="section">This phone</p>'+
+  '<label class="pick"><span>Push on this phone<br><small class="sub">Phone alerts are off in this version. You can still find invites and updates under the bell on Home.</small></span><input type="checkbox" role="switch" disabled></label>'+
+  '<p class="section">Account categories</p><p class="hint">These choices apply to all your subscribed devices.</p>'+
+  [['Friend activity','Requests and accepted friends'],['Round invites','When someone invites you to vote'],['Round updates','The first vote and the end of voting']].map(([label,detail],i)=>
+   '<label class="pick"><span>'+label+'<br><small class="sub">'+detail+'</small></span><input data-pref="'+i+'" type="checkbox" role="switch" '+(v.pref[i]?'checked':'')+'></label>').join('');
  case 'home':return title('Home')+switcher(['To vote','My rounds'],v.homeTab,'hm-')+(v.homeTab?(v.committed?row(v.committed.title,'No ratings yet · 0 of '+v.committed.to.length+' voted','hostresult','time'):row('Friday night set','Hosted by you · 3 of 5 voted','hostresult','time')):notice('You’re all caught up. New invitations from your friends will appear here.'));
  case 'bell':return title('Notifications')+(v.request==='pending'?row('Friend request','River wants to be friends','requests','friends'):notice('You’re up to date.'));
  default:return '';

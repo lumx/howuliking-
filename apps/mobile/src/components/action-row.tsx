@@ -1,13 +1,11 @@
-import { GalleryIcon } from '@/components/gallery-icon';
-import type { ComponentProps, ReactNode } from 'react';
-import type { Ionicons } from '@expo/vector-icons';
+import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
+import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 
-type Icon = ComponentProps<typeof Ionicons>['name'];
 type RowProps = { label: string; detail?: string; onPress: () => void; disabled?: boolean };
 
-export function ActionRow({ label, detail, icon, onPress, disabled }: RowProps & { icon?: Icon }) {
+export function ActionRow({ label, detail, icon, onPress, disabled }: RowProps & { icon?: GalleryIconName }) {
   const styles = useStyles();
   const colors = useColors();
   return (

@@ -171,9 +171,26 @@ The D01–D10 qualification boxes above track the remaining device, accessibilit
 
 The [whole-flow review](../../ARCHITECTURE_REVIEW.md#android-whole-flow-follow-up) maps these changes to their screens and verification. D01–D10 above retain the outstanding candidate and release checks.
 
+### Android presentation review · November 26, 2026
+
+The six presentation changes share the existing send, Friends and feed components. Home’s top-right bell opens Notifications. Profile keeps private vote history. One **Add friends** button below the Friends banner opens username lookup and invite-link sharing. The app and Play listing use the question mark and star on **#FFE600**. Android’s themed launcher uses the same silhouette and supplies the colors. [Research and beta participant tasks](../../UI_RESEARCH.md#notifications-feedback-friends-and-the-launcher) · [Tracked changes](../../TODO.md#mobile-presentation-follow-up)
+
+The Android walkthrough used a Google Play Pixel emulator on API 36.1, English locale and 130% text. A signed synthetic account used local Kratos, the API, PostgreSQL and object storage. A loopback fixture supplied an earlier-page cursor, controlled timestamps and withheld selected responses. The device’s actual TalkBack service and Pixel Launcher supplied the speech and themed icons.
+
+| Journey | Evidence |
+| --- | --- |
+| Send | Withhold the response after a direct publication and, separately, the receipt after a background photo upload commits. The direct case used an older preuploaded draft. The background case used a replacement chosen in the Android picker and framed on the device. Both displayed neutral uncertainty and **Check delivery** after restart. Restoring the response opened **Round sent**. A bounded PostgreSQL read found one round and one recipient in each case. The undersized first photo produced a correction and **Return to draft**. |
+| Notifications | Two Today rows showed different local times. A failed earlier page left them visible and **Try again** restored the older date. After 30 seconds without a successful recheck, the headings, event details and times disappeared together. TalkBack 16 spoke the focused invitation with its date and time in both appearances. Its speech log recorded one stale-list announcement across a failed refresh and a subsequent failed poll with a different support reference. |
+| Friends | The directory exposed one **Add friends** button. With the on-screen keyboard open, an invalid username and a failed share kept both messages visible in light and dark. A matched account’s request failure appeared below its action and above sharing. The walkthrough caught the field losing focus during sharing. Keeping it editable during that independent action fixed the keyboard dismissal. TalkBack returned to the username box and spoke its correction. |
+| Phone alerts | The beta switch pointed to the Home bell in light and dark. In a second local build with fixture registration available, **Don’t allow** on the Android permission prompt produced the permission-specific message. **Open phone settings** opened the system Settings app. External delivery stayed off throughout. |
+| Launcher | Pinned the installed app on Pixel Home. With themed icons off the yellow and ink remained the same in both appearances. With themed icons on, the same question mark and star took the system’s light and dark tints. [Four installed launcher captures](../design/android-pinned-launcher.webp) |
+| Vector delivery | The editable master reproduced the four shipped PNGs byte for byte. The SVG artboard, gallery data and native registry matched for 56 glyphs. All real callers type-checked. Assigning an unmapped name to the icon type produced TS2322. [Editable artwork and commands](../design/icon-taxonomy.md) |
+
+The final local Android release APK has SHA-256 `5dfa4a91766c54c24c1e7b06079818f0ca0e86687edeff445b8974ee78317bb3`. The full `./scripts/dev check` passed contract generation, 98 backend tests, 19 notification-service tests, 104 mobile tests and the mobile type-check. [Native screen captures](../design/android-presentation-review.webp)
+
 ### Frontend issues to resolve during the replacement
 
-The November 26 [presentation review](../../UI_RESEARCH.md#notifications-feedback-friends-and-the-launcher) retains the top-right Home bell and one **Add friends** button opening a dedicated lookup. The [active checklist](../../TODO.md#mobile-presentation-follow-up) records the newly identified gaps in unconfirmed delivery, error placement, inbox timestamps and announcements, and vector icon delivery. The [launcher source](../design/icon-taxonomy.md#launcher-mark) is ready for a release color decision.
+The table below preserves the original replacement risks and their closure checks. The [implementation checklist](#implementation-checklist) tracks broader candidate and release qualification.
 
 | Item | Specific issue or risk | Closure check |
 | --- | --- | --- |

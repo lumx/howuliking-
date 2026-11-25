@@ -19,7 +19,8 @@
       "package": "com.howuliking.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#FFD451"
+        "monochromeImage": "./assets/monochrome-icon.png",
+        "backgroundColor": "#FFE600"
       }
     },
     "plugins": [

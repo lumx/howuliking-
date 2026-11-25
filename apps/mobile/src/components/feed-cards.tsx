@@ -1,9 +1,8 @@
-import { GalleryIcon } from '@/components/gallery-icon';
+import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
 import { hasCurrentFeedAccess } from '@/feed-pages';
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Pressable, SectionList, Text, View, useWindowDimensions } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
-import type { Ionicons } from '@expo/vector-icons';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import type { ActivityItem, RoundCard } from '@howuliking/api-client';
 import { exitScreen } from '@/components/done-button';
@@ -16,6 +15,8 @@ import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
 import { useHomeFeed, type ActivityView } from '@/use-home-feed';
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const inboxTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
+const inboxDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 const activityLabels = {
   FRIEND_REQUEST: { label: 'Friend request', icon: 'person-add-outline' },
@@ -23,7 +24,7 @@ const activityLabels = {
   ROUND_INVITE: { label: 'Round invite', icon: 'mail-outline' },
   FIRST_BALLOT: { label: 'Your round has its first rating', icon: 'star-outline' },
   ROUND_CLOSED: { label: 'Voting ended', icon: 'checkmark-circle-outline' },
-} as const satisfies Record<ActivityItem['kind'], { label: string; icon: ComponentProps<typeof Ionicons>['name'] }>;
+} as const satisfies Record<ActivityItem['kind'], { label: string; icon: GalleryIconName }>;
 
 export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitted' }) {
   const router = useRouter();
@@ -165,7 +166,8 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
           {searchVisible && <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
             value={feed.search} onChangeText={feed.setSearch} autoFocus={focusSearch} action={searchAction} />}
           {filterSummary ? <Text style={styles.summary}>{filterSummary}</Text> : null}
-          {showHeaderError && feed.error ? <Notice message={feed.error} tone="error" action={retry} /> : null}
+          {showHeaderError && feed.error ? <Notice message={feed.error}
+            tone={isActivity && feed.errorKind === 'refresh' ? 'info' : 'error'} action={retry} /> : null}
         </>}
         ListEmptyComponent={!feed.ready ? (
           <ActivityIndicator accessibilityLabel={loadingLabel} style={styles.spinner} color={colors.action} />
@@ -200,7 +202,7 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
         renderSectionHeader={({ section }) => section.title && section.data.some(item => hasCurrentFeedAccess(feed.verified.get(item.id)))
           ? view === 'notifications' ? <Text accessibilityRole="header" style={styles.dayHeading}>{section.title}</Text>
             : <SectionHeading title={section.title} /> : null}
-        renderItem={({ item }) => {
+        renderItem={({ item, section }) => {
           if (!hasCurrentFeedAccess(feed.verified.get(item.id))) {
             return <View style={styles.pendingRow}><Text style={styles.caption}>Checking access…</Text></View>;
           }
@@ -208,14 +210,16 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
           if (item.id === featuredId) {
             return <FeaturedInvitation item={item} sessionId={feed.sessionId} showPhoto={item.id === visibleFeaturedId} />;
           }
-          return view === 'rounds' ? null : <ActivityRow item={item} view={view} sessionId={feed.sessionId} />;
+          const when = view === 'notifications'
+            ? (section.title === 'Today' ? inboxTime : inboxDate).format(item.createdAt) : undefined;
+          return view === 'rounds' ? null : <ActivityRow item={item} view={view} sessionId={feed.sessionId} when={when} />;
         }}
       />
     </View>
   );
 }
 
-function ActivityRow({ item, view, sessionId }: { item: ActivityItem; view: ActivityView; sessionId?: string }) {
+function ActivityRow({ item, view, sessionId, when }: { item: ActivityItem; view: ActivityView; sessionId?: string; when?: string }) {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
@@ -256,6 +260,7 @@ function ActivityRow({ item, view, sessionId }: { item: ActivityItem; view: Acti
       <View style={styles.copy}>
         <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventTitle}>{title}</Text>
         <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>
+        {when && <Text style={styles.eventDetail}>{when}</Text>}
       </View>
       {active && <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />}
       <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />
@@ -329,7 +334,7 @@ function RoundRow({ round, sessionId, onChangeVisibility }: {
 }
 
 function Thumbnail({ assetId, sessionId, icon }: {
-  assetId?: string; sessionId?: string; icon: ComponentProps<typeof Ionicons>['name'];
+  assetId?: string; sessionId?: string; icon: GalleryIconName;
 }) {
   const styles = useStyles();
   const colors = useColors();

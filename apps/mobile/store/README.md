@@ -38,6 +38,8 @@ Use the production HTTPS origin with `/support` as the support URL, `/privacy` a
 - iPhone screenshots from the local build at 1206 × 2622 px. [Home](artwork/screenshots/iphone/iphone-01-home.png) · [Host results](artwork/screenshots/iphone/iphone-02-results.png) · [New round](artwork/screenshots/iphone/iphone-03-create.png) · [Apple screenshot sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/).
 - Android screenshots from the local build at 1344 × 2992 px. [Activity](artwork/screenshots/android/android-01-activity.png) · [Ballot](artwork/screenshots/android/android-02-vote.png) · [Saved ratings](artwork/screenshots/android/android-03-results.png) · [Google Play listing artwork](https://support.google.com/googleplay/android-developer/answer/9866151).
 
+The standard launcher and Play listing use **#FFE600**. Android’s adaptive and monochrome foregrounds share the vector master and platform-safe inset. Regenerate and compare all four exports when the master changes. [Source and export commands](../../docs/design/icon-taxonomy.md#launcher-mark)
+
 The screenshots use synthetic accounts and a [karaoke photo](artwork/review-karaoke.jpg) made with the built-in image generation tool.
 
 Refresh the Home, ballot and results screenshots from the current build before uploading the listing. Include the centered New round action and an average with a partial star.

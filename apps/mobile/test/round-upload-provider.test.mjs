@@ -89,6 +89,7 @@ test('a lost status reply checks the original send and shows the receipt without
     await act(async () => fixture.reconcile('active'));
     assert.equal(app.state.progress.recovery, 'check-delivery');
     assert.equal(app.state.progress.error, 'We couldn’t confirm whether your round was sent.');
+    assert.equal(app.state.progress.outcome, 'unknown');
     outcome = 'SUCCEEDED';
     await act(async () => app.state.retry());
     assert.equal(app.state.roundId, 'sent-round');
@@ -109,6 +110,7 @@ test('a confirmed audience change at reservation survives relaunch until the hos
     await act(async () => before.state.start(draft, ['alice', 'bob']));
     assert.equal(before.state.progress.code, 'AUDIENCE_CHANGED');
     assert.equal(before.state.progress.terminal, true);
+    assert.equal(before.state.progress.outcome, 'rejected');
   } finally { await before.close(); }
 
   const after = await mount();

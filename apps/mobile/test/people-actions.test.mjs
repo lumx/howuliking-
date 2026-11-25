@@ -13,13 +13,13 @@ const bridges = {
     export const Redirect = () => null;`,
   'react-native': `import { createElement, Fragment } from ${JSON.stringify(import.meta.resolve('react'))};
     const container = ({ children }) => children ?? null;
-    export const ActivityIndicator = () => null, Text = () => null, View = container,
+    export const AccessibilityInfo = { sendAccessibilityEvent() {} }, ActivityIndicator = () => null, Text = () => null, View = container,
       Pressable = container;
     export const SectionList = ({ sections, renderItem }) =>
       sections.flatMap(({ data }) => data.map(item => createElement(Fragment, { key: item.request?.id ?? item.person?.id }, renderItem({ item }))));
     export const AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) };
     export const Alert = { alert: (_title, _message, actions) => { people.confirmation = actions; } };
-    export const Keyboard = { dismiss() {} };
+    export const Keyboard = { dismiss() { ++people.keyboardDismissed; } };
     export const BackHandler = { addEventListener: (_event, callback) => {
       people.back = callback;
       return { remove() { if (people.back === callback) people.back = undefined; } };
@@ -35,21 +35,25 @@ const bridges = {
       remove: () => { people.request = undefined; }
     });`,
   '@/api': `export const api = {
-      createFriendLink: () => { ++people.creates; return people.link; },
+      createFriendLink: async () => { ++people.creates; if (people.shareFailure) throw people.shareFailure; return people.link; },
       getFriendLink: () => { ++people.reads; },
+      lookupPerson: async () => { if (people.lookupFailure) throw people.lookupFailure; return people.lookup; },
+      sendFriendRequest: async () => { if (people.relationshipFailure) throw people.relationshipFailure; return people.request; },
       decideFriendRequest: async (...args) => { people.decisions.push(args); return people.request; }
     };
     export const isApiSessionCurrent = session => session === people.currentSession;
     export const usernameHint = '', usernamePattern = /.+/;`,
-  '@/api-errors': 'export const describeApiError = async () => ({}), writeOutcomeUncertain = () => false;',
+  '@/api-errors': 'export const describeApiError = async (failure, fallback) => failure?.problem ?? { message: fallback }, writeOutcomeUncertain = () => false;',
   '@/state': 'export const useSession = () => people.session, useData = () => ({people: []});',
   '@/theme': `export const themedStyles = () => () => ({}), useColors = () => ({}), spacing = {}, typography = {};`,
   '@/components/ui': `const container = ({ children }) => children ?? null;
     export const Button = ({ label, onPress }) => { people.buttons.set(label, onPress); return null; };
     export const ErrorState = ({ message, action }) => { people.error = { message, action }; return null; };
     export const KeyboardLayout = container, Screen = container, ScrollScreen = container;
-    export const Header = () => null, IconButton = () => null, Notice = () => null,
-      SearchField = () => null, SectionHeading = () => null, Segments = () => null, TextField = () => null;`,
+    export const Header = () => null, IconButton = () => null,
+      Notice = props => { people.notices.push(props); return null; },
+      SearchField = () => null, SectionHeading = () => null, Segments = () => null,
+      TextField = props => { people.field = props; return null; };`,
   '@/components/account-screen': 'export const AccountScreen = ({ children }) => children;',
   '@/components/done-button': 'export const exitScreen = () => {};',
   '@/components/gallery-art': 'export const Bulletin = () => null, GalleryBack = () => null, IdentityPoster = () => null;',
@@ -77,6 +81,8 @@ function screen() {
     reads: 0,
     decisions: [],
     shared: [],
+    notices: [],
+    keyboardDismissed: 0,
     link: link.promise,
   };
   return link.resolve;
@@ -120,9 +126,44 @@ test('repeated taps while a current invite link is pending open one share sheet'
       share();
     });
     assert.equal(people.creates, 1);
+    assert.equal(people.field.editable, true);
     const url = 'https://example.test/f/private';
     await act(async () => finish({ url }));
     assert.deepEqual(people.shared, [url]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('lookup corrections stay with the username while share failures stay with sharing', async () => {
+  screen();
+  people.lookup = undefined;
+  people.shareFailure = { problem: { message: 'Sharing is unavailable.' } };
+  const app = await mountProvider(Friends, () => {});
+  try {
+    await act(async () => people.field.onChangeText('missing'));
+    await act(async () => people.buttons.get('Find account')());
+    assert.equal(people.field.error, 'No match. Check the exact username and try again.');
+    await act(async () => people.buttons.get('Share invite link')());
+    assert.equal(people.field.error, 'No match. Check the exact username and try again.');
+    assert.ok(people.notices.some(notice => notice.message === 'Sharing is unavailable.'));
+    assert.equal(people.keyboardDismissed, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('relationship failures stay beside the matched account', async () => {
+  screen();
+  people.lookup = { id: 'target', username: 'river', displayName: 'River', relationship: 'NONE' };
+  people.relationshipFailure = { problem: { message: 'Couldn’t send the friend request.', status: 500 } };
+  const app = await mountProvider(Friends, () => {});
+  try {
+    await act(async () => people.field.onChangeText('river'));
+    await act(async () => people.buttons.get('Find account')());
+    await act(async () => people.buttons.get('Send friend request')());
+    assert.equal(people.field.error, '');
+    assert.ok(people.notices.some(notice => notice.message === 'Couldn’t send the friend request.'));
   } finally {
     await app.close();
   }
