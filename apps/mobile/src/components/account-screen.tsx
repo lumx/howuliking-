@@ -7,7 +7,9 @@ import { useSession } from '@/state';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 
 export function AccountScreen({ children, destination, title, signInMessage, exitLabel, exitFallback }: PropsWithChildren<{
-  destination: '/groups' | '/notifications' | '/settings/blocked' | '/settings/email';
+  destination: '/friends' | '/friends?view=add' | '/friends?view=requests' | `/friends?view=requests&requestId=${string}` |
+    '/groups' | '/templates' | '/notifications' | '/edit-profile' | '/settings' | '/settings/blocked' | '/settings/email' | '/settings/email?verify=1' |
+    '/settings/analytics';
   title: string;
   signInMessage: string;
   exitLabel?: string;

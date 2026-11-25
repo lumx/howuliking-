@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Text } from 'react-native';
-import { DoneButton } from '@/components/done-button';
-import { Button, Card, Header, Notice, ScrollScreen } from '@/components/ui';
+import { useRouter } from 'expo-router';
+import { ActivityIndicator, Text } from 'react-native';
+import { exitScreen } from '@/components/done-button';
+import { GalleryBack } from '@/components/gallery-art';
+import { Button, Card, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
 import { crashReportingAvailable, crashReportSmokeTest, crashSmokeAvailable,
   restoreCrashReporting, setCrashReporting } from '@/crash-reporting';
 import { useDiagnosticSettings } from '@/diagnostics-settings';
@@ -9,11 +11,12 @@ import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { useSession } from '@/state';
 
 export default function DiagnosticSharing() {
-  const { demoMode, sessionId } = useSession();
+  const router = useRouter();
+  const { demoMode, loading, reloadProfile, sessionError, sessionId, user } = useSession();
   const styles = useSettingsStyles();
   const diagnostics = useDiagnosticSettings();
   const { busy, error, perform } = useSettingsAction();
-  const appDiagnosticsAvailable = !demoMode && Boolean(sessionId);
+  const appDiagnosticsAvailable = !demoMode && !loading && !sessionError && Boolean(sessionId && user);
   const [crashEnabled, setCrashEnabled] = useState<boolean>();
   const [crashLoadError, setCrashLoadError] = useState(false);
   const [crashRevision, setCrashRevision] = useState(0);
@@ -34,35 +37,33 @@ export default function DiagnosticSharing() {
 
   return (
     <ScrollScreen>
-      <Header title="Diagnostic sharing" right={<DoneButton label="Back" fallback={sessionId || demoMode ? '/settings' : '/(auth)/sign-in'} />} />
+      <GalleryBack onPress={() => exitScreen(router, sessionId || demoMode ? '/settings' : '/(auth)/sign-in')} />
+      <Header title="Diagnostic sharing" />
       {appDiagnosticsAvailable ? <Card>
-        <Text style={styles.name}>App diagnostics</Text>
-        <Text style={styles.detail}>Share technical details about session, API, and photo transfer failures.
-          Reports include timing, status codes, and identifiers that help us find the failure. We keep reports for up to 14 days.</Text>
-        <Button label={diagnostics.enabled ? 'Turn off app diagnostics' : 'Share app diagnostics'}
-          disabled={busy || !diagnostics.ready} variant={diagnostics.enabled ? 'secondary' : 'primary'}
-          onPress={() => { void perform(() => diagnostics.setEnabled(!diagnostics.enabled)); }} />
+        <ToggleRow label="App diagnostics" value={diagnostics.enabled} disabled={busy || !diagnostics.ready}
+          detail="Share technical details about session, API, and photo transfer failures. Reports include timing, status codes, and identifiers that help us find the failure. We keep reports for up to 14 days."
+          onChange={value => { void perform(() => diagnostics.setEnabled(value)); }} />
+        {diagnostics.loadError ? <Notice message="Couldn’t check your app diagnostics preference."
+          action={{ label: 'Retry', onPress: diagnostics.refresh }} />
+          : !diagnostics.ready ? <ActivityIndicator accessibilityLabel="Checking app diagnostics preference" /> : null}
       </Card> : null}
       {crashReportingAvailable ? (
         <Card>
-          <Text style={styles.name}>Crash reports</Text>
-          <Text style={styles.detail}>Automatically share the app stack, build, and operating system if the app crashes.
-            A report can be sent when you reopen the app. We keep reports for up to 14 days.</Text>
+          <ToggleRow label="Crash reports" value={crashEnabled ?? false} disabled={busy || crashEnabled === undefined}
+            detail="Automatically share the app stack, build, and operating system if the app crashes. A report can be sent when you reopen the app. We keep reports for up to 14 days."
+            onChange={value => { void perform(async () => { await setCrashReporting(value); setCrashEnabled(value); }); }} />
           {crashLoadError ? <Notice message="Couldn’t load crash report settings."
             action={{ label: 'Retry', onPress: () => setCrashRevision((value) => value + 1) }} /> : null}
-          <Button label={crashEnabled ? 'Turn off crash reports' : 'Share crash reports'}
-            disabled={busy || crashEnabled === undefined} variant={crashEnabled ? 'secondary' : 'primary'}
-            onPress={() => { void perform(async () => {
-              await setCrashReporting(!crashEnabled);
-              setCrashEnabled(!crashEnabled);
-            }); }} />
           {crashSmokeAvailable && crashEnabled ? <>
             <Button label="Trigger test JavaScript crash" variant="danger" onPress={() => crashReportSmokeTest(false)} />
             <Button label="Trigger test native crash" variant="danger" onPress={() => crashReportSmokeTest(true)} />
           </> : null}
         </Card>
       ) : null}
-      {!appDiagnosticsAvailable && !crashReportingAvailable ? <Text style={styles.detail}>Diagnostic sharing is unavailable.</Text> : null}
+      {loading ? <ActivityIndicator accessibilityLabel="Loading your account" />
+        : sessionError ? <Notice message="Couldn’t load your account settings."
+          action={{ label: 'Retry', onPress: () => { void reloadProfile(); } }} />
+          : !appDiagnosticsAvailable && !crashReportingAvailable ? <Text style={styles.detail}>Diagnostic sharing is unavailable.</Text> : null}
       <Notice message={error ?? ''} />
     </ScrollScreen>
   );

@@ -75,6 +75,7 @@ class MediaUploads {
         if (fingerprintInput.get("round") instanceof tools.jackson.databind.node.ObjectNode roundNode) {
             if (input.getRound().getSourceEditionId() == null) roundNode.remove("sourceEditionId");
             if (input.getRound().getMeasurementRevision() == null) roundNode.remove("measurementRevision");
+            roundNode.remove("audienceConfirmed");
         }
         String fingerprint = replay.fingerprint(fingerprintInput);
         var existing = find(owner, key, true);
@@ -128,7 +129,7 @@ class MediaUploads {
                 var roundInput = input.getRound();
                 var audience = roundInput == null ? Set.<UUID>of()
                         : Set.copyOf(rounds.queuedAudience(owner, roundInput.getTitle(), roundInput.getQuestions(),
-                                roundInput.getRecipients()));
+                                roundInput.getRecipients(), roundInput.getAudienceConfirmed()));
                 jdbc.sql("update media_uploads set payload = cast(:payload as jsonb) where id = :id")
                         .param("id", id).param("payload", json.writeValueAsString(new Payload(input, audience))).update();
             }

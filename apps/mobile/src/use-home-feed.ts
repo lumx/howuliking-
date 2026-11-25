@@ -10,7 +10,7 @@ import {
 import { createApiConfiguration } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { defaultRoundFilters, type HomeView, type RoundFilters } from '@/components/feed-filters';
-import { FeedPageError, feedItems, updateFeedPages, type FeedPage } from '@/feed-pages';
+import { FeedPageError, feedItems, hasCurrentFeedAccess, updateFeedPages, type FeedPage } from '@/feed-pages';
 import { useSession } from '@/state';
 import { useRoundUpload } from '@/round-upload';
 
@@ -262,7 +262,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
     const times = new Map<string, number>();
     for (const page of current?.pages ?? []) {
       for (const item of page.items) {
-        if (!times.has(item.id)) times.set(item.id, page.verifiedAt ?? 0);
+        if (!times.has(item.id) && page.verifiedAt !== undefined) times.set(item.id, page.verifiedAt);
       }
     }
     return times;
@@ -270,7 +270,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
   const viewChanged = (ids: string[]) => {
     const previous = visible.current;
     visible.current = new Set(ids);
-    if (ids.some(id => !previous.has(id) && performance.now() - (verified.get(id) ?? 0) >= privateViewTiming.maxAgeMs)) {
+    if (ids.some(id => !previous.has(id) && !hasCurrentFeedAccess(verified.get(id)))) {
       redrawVisibleRows(value => value + 1);
       if (loading.current) recheckVisible.current = true;
       else void load('poll', focus.current?.signal);

@@ -1,18 +1,28 @@
-import { useCallback, useState } from 'react';
-import { Redirect, useRouter, useLocalSearchParams, type Href } from 'expo-router';
-import { Button, ErrorState, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
+import { useCallback, useRef, useState } from 'react';
+import { Redirect, useFocusEffect, useRouter, useLocalSearchParams, type Href } from 'expo-router';
+import { AccountLoadingScreen } from '@/components/account-loading-screen';
+import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
 import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
 import { TermsLink } from '@/components/terms-consent';
-import { profileReturnPath, type ProfilePickerDraft } from '@/picker-recovery';
-import { usernameHint, usernamePattern } from '@/api';
+import { profileReturnPath } from '@/picker-recovery';
+import { ProfileIdentityFields, useProfileIdentity } from '@/components/profile-identity-fields';
 import { useSession } from '@/state';
 
 export default function ProfileSetup() {
+  const router = useRouter();
   const { redirect } = useLocalSearchParams<{ redirect?: string }>();
   const { user, loading, sessionError, reloadProfile } = useSession();
   const returnPath = profileReturnPath(redirect);
 
-  if (loading) return <Screen />;
+  const complete = !loading && !sessionError && Boolean(user?.username);
+  useFocusEffect(useCallback(() => {
+    if (!complete) return;
+    // The short friend URL resolves to the native invitation route.
+    const destination = returnPath?.startsWith('/f/') ? `/friend/${returnPath.slice(3)}` : returnPath;
+    router.dismissTo((destination ?? '/(tabs)') as Href);
+  }, [complete, returnPath, router]));
+
+  if (loading || complete) return <AccountLoadingScreen />;
   if (sessionError) return (
     <ScrollScreen>
       <Header title="Your profile" />
@@ -21,31 +31,24 @@ export default function ProfileSetup() {
     </ScrollScreen>
   );
   if (!user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect } }} />;
-  if (user.username) return <Redirect href={(returnPath ?? '/(tabs)') as Href} />;
   return <ProfileSetupForm key={user.id} redirect={returnPath} />;
 }
 
 function ProfileSetupForm({ redirect }: { redirect?: string }) {
   const router = useRouter();
   const { sessionId, sessionAccountId, acceptTerms, completeProfile } = useSession();
-  const [name, setName] = useState('');
-  const [username, setUsername] = useState('');
-  const restoreDraft = useCallback((draft: ProfilePickerDraft) => {
-    setName(draft.name);
-    setUsername(draft.username);
-  }, []);
+  const identity = useProfileIdentity();
+  const { name, username, handle, restore } = identity;
   const photo = useProfilePhoto(undefined, sessionId, sessionAccountId, '/(auth)/profile-setup',
-    { name, username, redirect }, restoreDraft);
+    { name, username, redirect }, restore);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const savingNow = useRef(false);
 
   async function finish() {
-    if (saving || photo.choosing) return;
-    const handle = username.trim().replace(/^@/, '');
-    if (!name.trim() || !usernamePattern.test(handle)) {
-      setError('Enter your name and a username with 3 to 24 letters, numbers, or underscores.');
-      return;
-    }
+    if (savingNow.current || photo.choosing) return;
+    if (!identity.validate()) return;
+    savingNow.current = true;
     setError('');
     setSaving(true);
     let fallback = 'Couldn’t save your agreement to the Terms of Use. Try again.';
@@ -59,23 +62,25 @@ function ProfileSetupForm({ redirect }: { redirect?: string }) {
       await completeProfile(name.trim(), handle, avatarId);
     } catch (cause) {
       if (uploading) return;
-      setError(await photo.describeSaveError(cause, fallback));
+      const problem = await photo.describeSaveError(cause, fallback);
+      if (problem.code === 'USERNAME_TAKEN') identity.showUsernameError(problem.message);
+      else setError(problem.message);
     } finally {
+      savingNow.current = false;
       setSaving(false);
     }
   }
 
+  const next = redirect?.startsWith('/r/') || redirect?.startsWith('/f/') ? 'your invitation'
+    : redirect?.startsWith('/t/') ? 'the shared template' : undefined;
   return (
     <ScrollScreen keyboard>
-      <Header title="Set up your profile" subtitle="Friends can find you by your username." />
-      <TextField label="Display name" value={name} onChangeText={(value) => { setName(value); setError(''); }} placeholder="Jules"
-        autoCapitalize="words" autoComplete="name" maxLength={80} editable={!saving && !photo.choosing} />
-      <TextField label="Username" hint={usernameHint} value={username} onChangeText={(value) => { setUsername(value); setError(''); }} placeholder="jules"
-        autoCapitalize="none" autoCorrect={false} autoComplete="username" maxLength={25} editable={!saving && !photo.choosing} />
+      <Header title="Set up your profile" subtitle={next ? `After setup, you’ll return to ${next}.` : 'Friends can find you by your username.'} />
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
+      <ProfileIdentityFields identity={identity} editable={!saving && !photo.choosing} clearNotice={() => setError('')} />
       <TermsLink />
       <Notice message={error} />
-      <Button label={saving ? 'Saving…' : 'Agree to terms and save profile'} onPress={finish} disabled={saving || photo.choosing} />
+      <Button label={saving ? 'Saving…' : next ? `Agree and continue to ${next}` : 'Agree to terms and save profile'} onPress={finish} disabled={saving || photo.choosing} />
       <Button label="Delete account" variant="ghost" disabled={saving}
         onPress={() => router.push('/settings/delete')} />
     </ScrollScreen>

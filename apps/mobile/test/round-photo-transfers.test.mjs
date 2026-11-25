@@ -64,7 +64,7 @@ test('an uncertain PUT checks staging before resending only the missing variant,
   assert.equal(transfers.needsReservation(first), true);
   transfers.sendMissing(job([]), key);
   assert.equal(transfers.needsReservation(first), false);
-  assert.equal(transfers.failed, false);
+  assert.deepEqual(transfers.failedVariants, []);
   assert.equal(puts.length, 3);
 });
 
@@ -85,7 +85,7 @@ test('HTTP retries back off and stop after three retries, at expiry, or on a per
     await setImmediate();
   }
   assert.equal(responses.length, 0);
-  assert.equal(transfers.failed, true);
+  assert.deepEqual(transfers.failedVariants, ['DETAIL']);
   t.mock.timers.tick(15_000);
   assert.equal(transfers.needsReservation(first), false);
 
@@ -96,7 +96,7 @@ test('HTTP retries back off and stop after three retries, at expiry, or on a per
     resumed.sendMissing(latest, key);
     await setImmediate();
     t.mock.timers.tick(10_000);
-    assert.equal(resumed.failed, true);
+    assert.deepEqual(resumed.failedVariants, ['DETAIL']);
     assert.equal(resumed.needsReservation(latest), false);
   }
 });
@@ -117,7 +117,7 @@ test('restarting reconciliation observes the active PUT and cancellation stops i
   await stopPhotoTransfer(first.id);
   await setImmediate();
   t.mock.timers.tick(10_000);
-  assert.equal(resumed.failed, true);
+  assert.deepEqual(resumed.failedVariants, ['DETAIL']);
   assert.equal(resumed.needsReservation(first), false);
 });
 

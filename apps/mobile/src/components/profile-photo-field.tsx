@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Modal, Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams } from 'expo-router';
@@ -7,14 +7,24 @@ import { clearPicker, pickForEditor, recoveredPhoto, type ProfilePickerDraft, ty
 import { isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ProfileAvatar } from '@/components/profile-avatar';
+import { CropPreview, PhotoFramingEditor, usePhotoSize } from '@/components/photo-framing-editor';
 import { Button, Notice } from '@/components/ui';
 import { spacing, themedStyles, typography } from '@/theme';
 import { PhotoPreparationError } from '@/prepare-photo';
+import { centeredPhotoFrame, frameRectangles, type PhotoFrame } from '@/photo-framing';
 import { discardUploadFiles, PhotoProcessingError, prepareUpload, processAvatar, type PreparedUpload } from '@/photo-uploads';
+
+type AvatarSelection = { uri: string; key: string; frame?: PhotoFrame };
+type PendingAvatar = { uri: string; frame: PhotoFrame };
+
+function startFraming(uri: string): PendingAvatar {
+  return { uri, frame: centeredPhotoFrame(randomUUID()) };
+}
 
 export function useProfilePhoto(existingId: string | null | undefined, sessionId: string | undefined, owner: string | undefined,
     screen: ProfilePickerScreen, draft: ProfilePickerDraft, restoreDraft: (restored: ProfilePickerDraft) => void) {
-  const [selection, setSelection] = useState<{ uri: string; key: string } | null>();
+  const [selection, setSelection] = useState<AvatarSelection | null>();
+  const [framing, setFraming] = useState<PendingAvatar>();
   const [error, setError] = useState('');
   const [choosing, setChoosing] = useState(false);
   const choosingNow = useRef(false);
@@ -40,9 +50,10 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     void recoveredPhoto(resumePicker, owner, screen).then(intent => {
       if (!current || !intent || !isApiSessionCurrent(sessionId)) return;
       if (intent.profile) restoreDraft(intent.profile);
-      const uri = intent.uri ?? intent.profile?.previousPhoto;
-      if (uri) setSelection({ uri, key: randomUUID() });
-      else if (uri === null) setSelection(null);
+      const previousPhoto = intent.profile?.previousPhoto;
+      if (previousPhoto) setSelection({ uri: previousPhoto, key: randomUUID(), frame: intent.profile?.previousFrame });
+      else if (previousPhoto === null) setSelection(null);
+      if (intent.uri) setFraming(startFraming(intent.uri));
       if (!intent.uri && !intent.canceled) setError('Photo selection was interrupted. Choose your picture again.');
       void clearPicker(intent.id).catch(() => {});
     }).catch(() => { if (current) setError('Couldn’t restore your picture. Choose it again.'); }).finally(() => {
@@ -57,19 +68,18 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   }
 
   async function choose() {
-    if (!sessionId || !owner || restoring || choosingNow.current) return;
+    if (!sessionId || !owner || restoring || framing || choosingNow.current) return;
     choosingNow.current = true;
     setChoosing(true);
     setError('');
     try {
       const result = await pickForEditor(owner, {
-        screen, profile: { ...draft, previousPhoto: selection === null ? null : selection?.uri },
+        screen, profile: { ...draft, previousPhoto: selection === null ? null : selection?.uri, previousFrame: selection?.frame },
       }, () => ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 1,
+        mediaTypes: ['images'], allowsEditing: false, quality: 1,
       }));
       if (!result.canceled && isApiSessionCurrent(sessionId)) {
-        discardPrepared();
-        setSelection({ uri: result.assets[0].uri, key: randomUUID() });
+        setFraming(startFraming(result.assets[0].uri));
       }
     } catch {
       setError('Couldn’t open your photo library. Try again.');
@@ -77,6 +87,17 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
       choosingNow.current = false;
       setChoosing(false);
     }
+  }
+
+  function cancelFraming() {
+    setFraming(undefined);
+  }
+
+  function applyFraming(frame: PhotoFrame) {
+    if (!framing || !sessionId || !isApiSessionCurrent(sessionId)) return;
+    discardPrepared();
+    setSelection({ uri: framing.uri, key: randomUUID(), frame });
+    setFraming(undefined);
   }
 
   function remove() {
@@ -91,7 +112,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     if (uploaded.current?.key === selection.key) return uploaded.current.id;
     try {
       if (prepared.current?.key !== selection.key) {
-        const next = await prepareUpload(selection.uri, selection.key);
+        const next = await prepareUpload(selection.uri, selection.key, undefined, selection.frame);
         if (activeKey.current !== next.key || !isApiSessionCurrent(sessionId)) {
           discardUploadFiles(next.key, 'AVATAR');
           throw new Error('The profile photo selection changed.');
@@ -109,7 +130,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
       if (activeKey.current !== selection.key || !isApiSessionCurrent(sessionId)) throw cause;
       if (cause instanceof PhotoProcessingError) {
         discardPrepared();
-        setSelection({ uri: selection.uri, key: randomUUID() });
+        setSelection({ ...selection, key: randomUUID() });
         setError(cause.message);
       } else if (cause instanceof PhotoPreparationError) {
         discardPrepared();
@@ -118,7 +139,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
         const problem = await describeApiError(cause, 'Couldn’t upload the profile picture. Try again.');
         if (problem.code === 'IDEMPOTENCY_MISMATCH') {
           discardPrepared();
-          setSelection({ uri: selection.uri, key: randomUUID() });
+          setSelection({ ...selection, key: randomUUID() });
           setError('Save again to retry uploading your selected photo.');
         } else {
           setError(problem.message);
@@ -132,14 +153,15 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     const problem = await describeApiError(cause, fallback);
     if (problem.code === 'PHOTO_NOT_FOUND' && selection && uploaded.current?.key === selection.key) {
       uploaded.current = undefined;
-      setSelection({ uri: selection.uri, key: randomUUID() });
-      return 'The upload expired. Save again to upload your selected photo.';
+      setSelection({ ...selection, key: randomUUID() });
+      return { ...problem, message: 'The upload expired. Save again to upload your selected photo.' };
     }
-    return problem.message;
+    return problem;
   }
 
-  return { avatarId: selection === null ? null : existingId, uri: selection?.uri, sessionId,
-    error, choosing: choosing || restoring, choose, remove, upload, describeSaveError };
+  return { avatarId: selection === null ? null : existingId, selection, sessionId, framing,
+    error, choosing: choosing || restoring || Boolean(framing), choose, remove, upload, describeSaveError,
+    cancelFraming, applyFraming };
 }
 
 export function ProfilePhotoField({ label, photo, disabled }: {
@@ -148,19 +170,29 @@ export function ProfilePhotoField({ label, photo, disabled }: {
   disabled: boolean;
 }) {
   const styles = useStyles();
-  const hasPhoto = Boolean(photo.uri || photo.avatarId);
+  const hasPhoto = Boolean(photo.selection || photo.avatarId);
+  const { selection, framing } = photo;
+  const { dimensions } = usePhotoSize(selection?.frame ? selection.uri : undefined);
+  const crop = dimensions && selection?.frame && frameRectangles(dimensions.width, dimensions.height, selection.frame).thumb;
   return (
     <>
       <Text accessibilityRole="header" style={styles.label}>Profile photo</Text>
       <Text style={styles.hint}>Optional. Visible to your friends.</Text>
       <View style={styles.photo}>
-        <ProfileAvatar label={label} assetId={photo.avatarId} sessionId={photo.sessionId} uri={photo.uri} size={64} />
+        {selection && dimensions && crop
+          ? <CropPreview uri={selection.uri} dimensions={dimensions} crop={crop} width={64} circle label="Selected profile photo" />
+          : <ProfileAvatar label={label} assetId={photo.avatarId} sessionId={photo.sessionId}
+            uri={selection?.frame ? undefined : selection?.uri} size={64} />}
         <Button label={hasPhoto ? 'Change photo' : 'Choose photo'} variant="secondary"
           onPress={photo.choose} disabled={disabled || photo.choosing || !photo.sessionId} />
         {hasPhoto ? <Button label="Remove photo" variant="ghost" onPress={photo.remove}
           disabled={disabled || photo.choosing} /> : null}
       </View>
       <Notice message={photo.error} />
+      {framing ? <Modal onRequestClose={photo.cancelFraming}>
+        <PhotoFramingEditor key={framing.frame.sourceRevision} mode="avatar" uri={framing.uri} initialFrame={framing.frame}
+          busy={false} onCancel={photo.cancelFraming} onApply={photo.applyFraming} />
+      </Modal> : null}
     </>
   );
 }

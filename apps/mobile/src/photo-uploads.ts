@@ -6,6 +6,7 @@ import type { MediaUploadInput, MediaUploadKind, MediaUploadStatus, MediaUploadT
 import { api, isApiSessionCurrent } from '@/api';
 import { beginDiagnostic, diagnosticEpoch } from '@/diagnostic-events';
 import { deletePhotoFile, PhotoPreparationError, preparePhoto } from '@/prepare-photo';
+import type { PhotoFrame } from '@/photo-framing';
 
 export type PreparedUpload = {
   key: string;
@@ -37,9 +38,9 @@ async function describe(file: File) {
   return { byteLength: bytes.byteLength, sha256: btoa(String.fromCharCode(...new Uint8Array(checksum))) };
 }
 
-export async function prepareUpload(uri: string, key: string, round?: QueuedRoundInput): Promise<PreparedUpload> {
+export async function prepareUpload(uri: string, key: string, round?: QueuedRoundInput, frame?: PhotoFrame): Promise<PreparedUpload> {
   const kind = round ? 'ROUND' : 'AVATAR';
-  const { file, thumbnail } = await preparePhoto(uri, kind);
+  const { file, thumbnail } = await preparePhoto(uri, kind, frame);
   try {
     const detail = await describe(file);
     const preview = thumbnail && await describe(thumbnail);
@@ -52,6 +53,22 @@ export async function prepareUpload(uri: string, key: string, round?: QueuedRoun
   } finally {
     deletePhotoFile(file);
     deletePhotoFile(thumbnail);
+  }
+}
+
+export async function prepareUploadFromFiles(detailUri: string, thumbnailUri: string, key: string, round: QueuedRoundInput): Promise<PreparedUpload> {
+  const detail = new File(detailUri);
+  const thumbnail = new File(thumbnailUri);
+  if (!detail.exists || !thumbnail.exists) throw new PhotoPreparationError();
+  try {
+    const detailInfo = await describe(detail);
+    const thumbnailInfo = await describe(thumbnail);
+    await detail.copy(uploadFile(key, 'DETAIL', 'ROUND'));
+    await thumbnail.copy(uploadFile(key, 'THUMBNAIL', 'ROUND'));
+    return { key, input: { kind: 'ROUND', detail: detailInfo, thumbnail: thumbnailInfo, round } };
+  } catch (failure) {
+    discardUploadFiles(key);
+    throw failure;
   }
 }
 
@@ -121,8 +138,8 @@ export class RoundPhotoTransfers {
       && (!this.started || [...this.attempts.values()].some(({ retryAt }) => retryAt !== undefined && now >= retryAt));
   }
 
-  get failed() {
-    return [...this.attempts.values()].some((attempt) => attempt.failed);
+  get failedVariants() {
+    return [...this.attempts.keys()].filter((variant) => this.attempts.get(variant)?.failed);
   }
 
   sendMissing(job: MediaUploadStatus, key: string) {
@@ -151,8 +168,8 @@ export class RoundPhotoTransfers {
   }
 }
 
-export async function photoTransferFailed(job: MediaUploadStatus, hasThumbnail: boolean) {
-  if (Platform.OS !== 'android') return false;
+export async function failedPhotoTransfers(job: MediaUploadStatus, hasThumbnail: boolean) {
+  if (Platform.OS !== 'android') return [];
   const transfers = androidTransfers();
   const epoch = diagnosticEpoch();
   const states = await Promise.all((hasThumbnail ? variants : [variants[0]]).map(async (variant) => {
@@ -166,9 +183,9 @@ export async function photoTransferFailed(job: MediaUploadStatus, hasThumbnail: 
         diagnostic.finish({ outcome, status, durationMs, traceId: job.reservationTraceId });
       }
     }
-    return job.status === 'UPLOADING' && transfers.failed(name);
+    return job.status === 'UPLOADING' && await transfers.failed(name) ? variant : undefined;
   }));
-  return states.some(Boolean);
+  return states.filter((variant) => variant !== undefined);
 }
 
 export async function stopPhotoTransfer(id: string) {
@@ -210,7 +227,7 @@ export async function processAvatar(upload: PreparedUpload, sessionId: string) {
   while (uploadPending(job) && isApiSessionCurrent(sessionId) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     job = await api.mediaUpload(job.id, sessionId);
-    if (await photoTransferFailed(job, false)) break;
+    if ((await failedPhotoTransfers(job, false)).length) break;
   }
   if (job.status === 'SUCCEEDED' && job.assetId) return job.assetId;
   if (uploadPending(job)) throw new Error('The profile photo is still uploading. Save again to check its progress.');

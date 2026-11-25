@@ -24,8 +24,8 @@ export function ProfileAvatar({ label, assetId, sessionId, uri, size = 40 }: {
   );
 }
 
-const useStyles = themedStyles((colors) => ({
-  frame: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.actionSoft, overflow: 'hidden' },
+const useStyles = themedStyles(() => ({
+  frame: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#D7BDF7', borderColor: '#262333', borderWidth: 1, overflow: 'hidden' },
   image: { width: '100%', height: '100%' },
-  initial: { color: colors.action, fontWeight: '600' },
+  initial: { color: '#211D31', fontWeight: '800' },
 }));

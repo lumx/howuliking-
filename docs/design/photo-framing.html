@@ -2,28 +2,37 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Frame a round photo · how u liking?</title>
+<title>Frame a photo · how u liking?</title>
 <link rel="stylesheet" href="photo-framing.css">
 </head>
 <body>
 <main>
 <header><a href="screen-gallery.html#draft">← New round study</a><button id="appearance" type="button" aria-pressed="false">Dark appearance</button></header>
-<h1>Frame your photo<span>.</span></h1>
+<h1><span id="heading">Frame your photo</span><span class="title-mark">.</span></h1>
+<div class="modes" aria-label="Photo type">
+<button data-mode="round" aria-pressed="true">Round photo</button>
+<button data-mode="avatar" aria-pressed="false">Profile photo</button>
+</div>
 <div class="layout">
 <section class="editor" aria-label="Photo editor">
-<div class="controls"><div class="segments" aria-label="Frame to adjust"><button data-target="detail" aria-pressed="true">Round photo</button><button data-target="thumb" aria-pressed="false">Feed thumbnail</button></div>
+<div id="round-controls" class="controls"><div class="segments" aria-label="Frame to adjust"><button data-target="detail" aria-pressed="true">Round photo</button><button data-target="thumb" aria-pressed="false">Feed thumbnail</button></div>
 <label id="shape-control">Shape <select id="shape"><option value="original">Original</option><option value="wide">Wide</option><option value="square">Square</option><option value="portrait">Portrait · 4:5</option></select></label></div>
-<div class="mat"><canvas id="editor" aria-label="Photo to frame. Drag to position, or use the controls below."></canvas></div>
-<div class="adjust"><label id="zoom-control">Zoom <input type="range" id="zoom" min="1" max="3" step=".05" value="1"><output for="zoom">1×</output></label>
-<label>Horizontal <input type="range" id="x" min="0" max="100" value="50"><output for="x">50%</output></label>
-<label>Vertical <input type="range" id="y" min="0" max="100" value="50"><output for="y">50%</output></label></div>
+<div class="mat"><canvas tabindex="0" aria-describedby="drag-hint" id="editor" aria-label="Photo to frame"></canvas></div>
+<p id="drag-hint"></p>
 <div class="actions"><button id="reset">Reset framing</button><button id="cancel">Cancel</button><button id="apply">Use this frame</button></div>
 <p id="feedback" role="status"></p>
 </section>
 <aside><h2>What friends see</h2>
-<article><canvas id="detail" aria-label="Preview of the full round photo"></canvas><div class="copy"><small>Jules invited you</small><h3>Friday night set</h3></div></article>
-<div class="feed"><div><strong>Friday night set</strong><small>To vote · Jules</small></div><canvas id="thumb" aria-label="Preview of the square feed thumbnail"></canvas></div>
-<p>Move the microphone toward the edge. Check both previews before saving. The square thumbnail stays inside the round photo.</p>
+<div class="preview-set" id="round-previews">
+<h3>Home poster</h3>
+<article><canvas id="home" role="img" aria-label="Preview of the Home poster crop"></canvas></article>
+<div class="feed"><div><strong>Friday night set</strong><small>Square feed thumbnail</small></div><canvas id="thumb" role="img" aria-label="Preview of the square feed thumbnail"></canvas></div>
+<h3>Full photo friends can open</h3>
+<article><canvas id="detail" role="img" aria-label="Preview of the full round photo"></canvas></article>
+</div>
+<div class="preview-set avatar-preview" id="avatar-preview" hidden>
+<canvas id="avatar" role="img" aria-label="Circular profile photo preview"></canvas>
+</div>
 </aside>
 </div>
 <footer>Interactive design study · Sample photo · Saved in this page until reload</footer>

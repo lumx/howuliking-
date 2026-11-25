@@ -57,7 +57,7 @@ class ModerationController implements ModerationApi {
 
     @Override
     @Transactional
-    public ResponseEntity<Void> submitReport(ReportInput input) {
+    public ResponseEntity<Void> submitReport(ReportInput input, UUID idempotencyKey) {
         UUID reporter = CurrentAccount.id();
         jdbc.sql("""
                 select id from accounts
@@ -90,14 +90,24 @@ class ModerationController implements ModerationApi {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "REPORT_REASON_REQUIRED", "Tell us why you’re reporting this.");
         }
         int inserted = jdbc.sql("""
-                insert into reports (reporter_id, target_type, target_id, reason)
-                select a.id, :type, t.id, :reason
+                insert into reports (reporter_id, target_type, target_id, reason, submission_key)
+                select a.id, :type, t.id, :reason, :key
                 from accounts a cross join (%s) t
                 where a.id = :reporter and a.deleted_at is null
+                on conflict (reporter_id, submission_key) do nothing
                 """.formatted(targetQuery)).param("reporter", reporter).param("target", target)
-                .param("type", input.getTargetType().name()).param("reason", reason).update();
+                .param("type", input.getTargetType().name()).param("reason", reason).param("key", idempotencyKey).update();
         if (inserted == 0) {
-            throw new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_TARGET_UNAVAILABLE", "This item is unavailable.");
+            // Resolve the target again under current access. Template links resolve to an internal edition ID.
+            boolean matches = jdbc.sql("""
+                    select r.target_type = :type and r.target_id = t.id and r.reason = :reason
+                    from reports r cross join (%s) t where r.reporter_id = :reporter and r.submission_key = :key
+                    """.formatted(targetQuery)).param("reporter", reporter).param("target", target)
+                    .param("type", input.getTargetType().name()).param("reason", reason).param("key", idempotencyKey)
+                    .query(Boolean.class).optional().orElseThrow(() ->
+                            new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_TARGET_UNAVAILABLE", "This item is unavailable."));
+            if (!matches) throw new ApiFailure(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH",
+                    "This request was already used with different details.");
         }
         actionBudget.consume(reporter, AccountActionBudget.Action.REPORTS, inserted);
         return ResponseEntity.noContent().build();

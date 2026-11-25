@@ -8,17 +8,23 @@ import { api, isApiSessionCurrent } from '@/api';
 import { beginDiagnostic } from '@/diagnostic-events';
 import { describeApiError } from '@/api-errors';
 import { PhotoPreparationError } from '@/prepare-photo';
-import { discardUploadFiles, PhotoProcessingError, photoTransferFailed, prepareUpload, RoundPhotoTransfers,
+import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepareUpload, prepareUploadFromFiles, RoundPhotoTransfers,
   stopPhotoTransfer, uploadPending } from '@/photo-uploads';
 import { clearRoundDraft, draftPhoto, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
+import { audienceChanged, deliveryUnconfirmed, requiresAudienceReview } from '@/round-delivery';
+import type { PhotoFrame } from '@/photo-framing';
 import { useSession } from '@/state';
 
 type Pending = {
   key: string;
   photoName: string;
+  photoDetailName?: string;
+  photoThumbnailName?: string;
+  photoFrame?: PhotoFrame;
   round: QueuedRoundInput;
   prepared?: MediaUploadInput;
   id?: string;
+  audienceReviewRequired?: boolean;
   cancelRequested?: boolean;
 };
 
@@ -29,6 +35,7 @@ type Progress = {
   terminal?: boolean;
   cancelling?: boolean;
   retryScheduled?: boolean;
+  recovery?: 'check-delivery' | 'resume-upload' | 'prepare';
 };
 
 type RoundUpload = {
@@ -36,6 +43,7 @@ type RoundUpload = {
   pending: boolean;
   progress?: Progress;
   roundId?: string;
+  roundTitle?: string;
   start(draft: RoundDraft, friendIds: string[]): Promise<void>;
   cancel(): Promise<void>;
   retry(): void;
@@ -47,7 +55,6 @@ const preparing = { message: 'Preparing photo…' };
 const transferring = { message: 'Uploading photo…' };
 const processing = { message: 'Processing photo and sending round…' };
 const cancellingSend = { message: 'Cancelling send…', cancelling: true };
-const syncMessage = 'Couldn’t check the upload. Your draft is saved.';
 
 export function RoundUploadProvider({ children }: PropsWithChildren) {
   const { user, sessionId } = useSession();
@@ -61,7 +68,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   const [job, setJob] = useState<Pending>();
   const current = useRef<Pending>(undefined);
   const [progress, setProgress] = useState<Progress>();
-  const [roundId, setRoundId] = useState<string>();
+  const [receipt, setReceipt] = useState<{ id: string; title: string }>();
   const starting = useRef(false);
   const cancelling = useRef(false);
   const pendingWrite = useRef<Promise<void>>(undefined);
@@ -89,6 +96,8 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     let stopped = false;
     let running = false;
     const transfers = new RoundPhotoTransfers();
+    let transferStarted = false;
+    let transferInterrupted = false;
     let delay = 1_500;
     let timer: ReturnType<typeof setTimeout>;
     const active = () => !stopped && !cancelling.current
@@ -117,8 +126,14 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       const diagnostic = beginDiagnostic('ROUND_RECONCILIATION');
       let reservationTraceId: string | undefined;
       let reserving = false;
+      let checkingRemote = false;
       let pending = current.current!;
       try {
+        if (pending.audienceReviewRequired) {
+          stopped = true;
+          setProgress({ message: '', error: audienceChanged, code: 'AUDIENCE_CHANGED', terminal: true });
+          return;
+        }
         if (pending.cancelRequested) {
           setProgress(cancellingSend);
           if (pending.id) await stopPhotoTransfer(pending.id).catch(() => {});
@@ -127,9 +142,13 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         if (!pending.prepared) {
           setProgress(preparing);
           const photo = draftPhoto(accountId!, pending.photoName);
-          if (!photo) throw new PhotoPreparationError();
           discardUploadFiles(pending.key);
-          const prepared = await prepareUpload(photo.uri, pending.key, pending.round);
+          const detail = pending.photoDetailName && draftPhoto(accountId!, pending.photoDetailName);
+          const thumbnail = pending.photoThumbnailName && draftPhoto(accountId!, pending.photoThumbnailName);
+          if (!photo && !(detail && thumbnail)) throw new PhotoPreparationError();
+          const prepared = detail && thumbnail
+            ? await prepareUploadFromFiles(detail.uri, thumbnail.uri, pending.key, pending.round)
+            : await prepareUpload(photo!.uri, pending.key, pending.round, pending.photoFrame);
           if (!active()) {
             if (current.current?.key !== pending.key || cancelling.current) discardUploadFiles(pending.key);
             return;
@@ -139,10 +158,15 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         }
         if (!active()) return;
         const prepared = pending.prepared!;
+        checkingRemote = true;
         let status = pending.id ? await api.mediaUpload(pending.id, sessionId!) : undefined;
         if (!active()) return;
         reservationTraceId = status?.reservationTraceId;
-        if (!status || (!pending.cancelRequested && transfers.needsReservation(status))) {
+        const nativeFailures = status && !pending.cancelRequested ? await failedPhotoTransfers(status, true) : [];
+        if (!active()) return;
+        const failedVariants = new Set(transferStarted ? [...transfers.failedVariants, ...nativeFailures] : []);
+        if (!status || (!pending.cancelRequested && !transferInterrupted && status.status === 'UPLOADING'
+          && (failedVariants.size || transfers.needsReservation(status)))) {
           reserving = true;
           status = await api.reserveMediaUpload(pending.key, prepared, sessionId!);
           reserving = false;
@@ -152,14 +176,15 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
             await save(pending);
           }
           if (!pending.cancelRequested && status.status === 'UPLOADING' && active()) {
-            setProgress(transferring);
-            transfers.sendMissing(status, pending.key);
+            transferInterrupted = Boolean(status.transfers?.some(({ variant }) => failedVariants.has(variant)));
+            if (!transferInterrupted) {
+              transfers.sendMissing(status, pending.key);
+              transferStarted = true;
+            }
           }
         }
         if (!active()) return;
         reservationTraceId = status.reservationTraceId;
-        const transferFailed = !pending.cancelRequested && await photoTransferFailed(status, true);
-        if (!active()) return;
         if ((status.status === 'SUCCEEDED' && status.roundId) || pending.cancelRequested) {
           if (pending.cancelRequested && uploadPending(status)) {
             await api.cancelMediaUpload(status.id, sessionId!);
@@ -174,7 +199,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
             setJob(undefined);
             if (status.roundId && failedUpload.current?.key === pending.key) failedUpload.current.record('RETRY_SUCCEEDED');
             failedUpload.current = undefined;
-            setRoundId(status.roundId);
+            setReceipt(status.roundId ? { id: status.roundId, title: pending.round.title } : undefined);
             setProgress(undefined);
           }
           return;
@@ -185,6 +210,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           setProgress({
             message: '',
             error: status.status === 'CANCELLED' ? 'The send was cancelled. Your draft is saved.'
+              : requiresAudienceReview(status.errorCode) ? audienceChanged
               : new PhotoProcessingError(status.errorCode).message,
             code: status.errorCode,
             terminal: true,
@@ -194,12 +220,12 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
 
         if (status.status === 'PROCESSING') {
           setProgress(processing);
-        } else if (transfers.failed || transferFailed) {
+        } else if (transferInterrupted) {
           if (failedUpload.current?.key !== pending.key) {
             failedUpload.current = { key: pending.key, record: begin() };
             failedUpload.current.record('UPLOAD_FAILED');
           }
-          setProgress({ ...transferring, error: 'Couldn’t upload the photo. Your draft is saved.' });
+          setProgress({ message: '', error: 'Photo upload interrupted.', recovery: 'resume-upload' });
         } else {
           setProgress(transferring);
         }
@@ -207,7 +233,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       } catch (cause) {
         if (!active()) return;
         const problem = await describeApiError(cause, pending.cancelRequested
-          ? 'Couldn’t confirm cancellation. Your draft is saved.' : syncMessage);
+          ? 'Couldn’t confirm cancellation. Your draft is saved.' : 'Couldn’t prepare the saved photo. Try again.');
         if (!active()) return;
         if (problem.retryAfterSeconds) retryAfter.current = Date.now() + problem.retryAfterSeconds * 1_000;
         diagnostic?.finish({ outcome: problem.status ? 'HTTP_ERROR' : 'UNEXPECTED',
@@ -216,15 +242,24 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           || (!pending.id && reserving && problem.status !== undefined
             && ([400, 409, 413, 415, 422].includes(problem.status)
               || (problem.status === 403 && problem.code === 'TERMS_REQUIRED')));
+        const audienceReviewRequired = permanent && requiresAudienceReview(problem.code);
+        if (audienceReviewRequired) {
+          await save({ ...pending, audienceReviewRequired }).catch(() => {});
+          if (!active()) return;
+        }
         if (permanent) stopped = true;
         setProgress({
           message: problem.retryAfterSeconds ? 'The app will retry automatically.' : '',
           error: cause instanceof PhotoPreparationError ? cause.message
-            : problem.code === 'TERMS_REQUIRED' ? new PhotoProcessingError(problem.code).message : problem.message,
+            : audienceReviewRequired ? audienceChanged
+            : problem.code === 'TERMS_REQUIRED' ? new PhotoProcessingError(problem.code).message
+            : !permanent && !pending.cancelRequested && checkingRemote && !problem.retryAfterSeconds ? deliveryUnconfirmed
+            : problem.message,
           code: cause instanceof PhotoPreparationError ? 'INVALID_PHOTO' : problem.code,
           terminal: permanent,
           cancelling: pending.cancelRequested && !permanent,
           retryScheduled: Boolean(problem.retryAfterSeconds),
+          recovery: checkingRemote ? 'check-delivery' : 'prepare',
         });
         delay = Math.min(delay * 2, 12_000);
       } finally {
@@ -246,9 +281,11 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     starting.current = true;
     try {
       const next: Pending = {
-        key: randomUUID(), photoName: draft.photoName,
+        key: randomUUID(), photoName: draft.photoName, photoDetailName: draft.photoDetailName,
+        photoThumbnailName: draft.photoThumbnailName, photoFrame: draft.photoFrame,
         round: {
           publishKey: draft.idempotencyKey, title: draft.title.trim(),
+          audienceConfirmed: true,
           sourceEditionId: draft.measurementRevision ? draft.sourceEditionId : undefined, measurementRevision: draft.measurementRevision,
           questions: draft.questions.map(({ prompt }) => prompt.trim()),
           recipients: { friendIds: [...new Set(friendIds)], groupIds: [] },
@@ -257,7 +294,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       await saveRoundDraft(accountId, draft);
       await AsyncStorage.setItem(storageKey, JSON.stringify(next));
       current.current = next;
-      setRoundId(undefined);
+      setReceipt(undefined);
       setProgress(preparing);
       setJob(next);
     } finally {
@@ -273,7 +310,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     current.current = next;
     try {
       await pendingWrite.current?.catch(() => {});
-      if (!progress?.terminal && pending.prepared) {
+      if (!progress?.terminal && !pending.audienceReviewRequired && pending.prepared) {
         // A lost reservation or cancellation response must never resume the send on relaunch.
         if (next.id) void stopPhotoTransfer(next.id).catch(() => {});
         setProgress(cancellingSend);
@@ -297,7 +334,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   }
 
   return <Context.Provider value={{
-    loading, pending: Boolean(job), progress, roundId, start, cancel,
+    loading, pending: Boolean(job), progress, roundId: receipt?.id, roundTitle: receipt?.title, start, cancel,
     retry: () => {
       if (Date.now() < retryAfter.current) return;
       if (progress?.cancelling && !job?.cancelRequested) {
@@ -305,10 +342,10 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         return;
       }
       if (loading) setReadAttempt((value) => value + 1);
-      if (job) setProgress(job.cancelRequested ? cancellingSend : { message: 'Checking upload…' });
+      if (job) setProgress(job.cancelRequested ? cancellingSend : { message: 'Checking delivery…' });
       setRevision((value) => value + 1);
     },
-    clearResult: () => setRoundId(undefined),
+    clearResult: () => setReceipt(undefined),
   }}>{children}</Context.Provider>;
 }
 

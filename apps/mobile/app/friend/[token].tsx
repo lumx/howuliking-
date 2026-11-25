@@ -1,106 +1,140 @@
 import { useCallback, useRef, useState } from 'react';
-import { AppState, Text, View } from 'react-native';
-import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
+import { ActivityIndicator, AppState, Text, View } from 'react-native';
+import { Redirect, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { DoneButton } from '@/components/done-button';
-import { api, type Person } from '@/api';
+import { Bulletin, GalleryBack, IdentityPoster } from '@/components/gallery-art';
+import { exitScreen } from '@/components/done-button';
+import { api, isApiSessionCurrent, type Person } from '@/api';
 import { describeApiError } from '@/api-errors';
-import { themedStyles, spacing, typography } from '@/theme';
+import { themedStyles, spacing, typography, useColors } from '@/theme';
 import { useSession } from '@/state';
 
 export default function FriendLink() {
   const router = useRouter();
   const styles = useStyles();
+  const colors = useColors();
   const { token } = useLocalSearchParams<{ token: string }>();
-  const { sessionId, demoMode, user } = useSession();
+  const { sessionId, demoMode, user, loading, sessionError, reloadProfile } = useSession();
+  const home = () => router.dismissTo('/(tabs)');
+  const signedOut = !loading && !sessionError && !demoMode && (!sessionId || !user);
+  if (token && !loading && !sessionError && !demoMode && sessionId && user && !user.username) {
+    return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: `/f/${token}` } }} />;
+  }
+
+  return <ScrollScreen>
+    <GalleryBack onPress={() => exitScreen(router)} />
+    {token && signedOut && <IdentityPoster />}
+    {!token || loading || sessionError || signedOut ? <Header title="Friend invitation" /> : null}
+    {!token ? <ErrorState message="This friend link is no longer available."
+      action={{ label: 'Back to Home', onPress: home }} />
+      : loading ? <ActivityIndicator accessibilityLabel="Loading your account" color={colors.action} />
+      : sessionError ? <ErrorState message="Couldn’t load your account. Check your connection and try again."
+        action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} />
+      : signedOut ? <>
+        <Text style={styles.copy}>Sign in to open this friend invitation.</Text>
+        <Button label="Continue with email" onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { redirect: `/f/${token}` } })} />
+      </> : <Invitation key={JSON.stringify([sessionId, user?.id, token, demoMode])}
+        token={token} sessionId={sessionId} viewer={user?.id} demoMode={demoMode} onHome={home} />}
+  </ScrollScreen>;
+}
+
+function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
+  token: string; sessionId?: string; viewer?: string; demoMode: boolean; onHome: () => void;
+}) {
+  const router = useRouter();
+  const styles = useStyles();
+  const colors = useColors();
   const [sender, setSender] = useState<Person>();
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);
   const [loadError, setLoadError] = useState<'missing' | 'retry'>();
   const [retry, setRetry] = useState(0);
-  const version = useRef(0);
+  const activeRead = useRef<AbortController>(undefined);
+  const accepting = useRef(false);
   useFocusEffect(useCallback(() => {
-    let request: AbortController | undefined;
-    setAccepted(false);
     function refresh(foreground: boolean) {
-      version.current++;
-      request?.abort();
+      activeRead.current?.abort();
+      activeRead.current = undefined;
       setSender(undefined);
       setError(undefined);
       setLoadError(undefined);
       setWorking(false);
-      if (!foreground || !token || !sessionId || demoMode) return;
+      accepting.current = false;
+      if (!foreground || !sessionId || demoMode) return;
       const controller = new AbortController();
-      request = controller;
+      activeRead.current = controller;
+      const current = () => !controller.signal.aborted && isApiSessionCurrent(sessionId);
       void api.getFriendLink(token, sessionId, controller.signal).then(next => {
-        if (!controller.signal.aborted) setSender(next);
+        if (current()) setSender(next);
       }).catch(async cause => {
-        const { status } = await describeApiError(cause, '');
-        if (!controller.signal.aborted) {
-          setAccepted(false);
-          setLoadError(status && [403, 404, 410].includes(status) ? 'missing' : 'retry');
+        const failure = await describeApiError(cause, '');
+        if (!current()) return;
+        setAccepted(false);
+        if (failure.code === 'PROFILE_REQUIRED') {
+          router.replace({ pathname: '/(auth)/profile-setup', params: { redirect: `/f/${token}` } });
+        } else {
+          setLoadError(failure.status && [403, 404, 410].includes(failure.status) ? 'missing' : 'retry');
         }
       });
     }
-    refresh(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
+    refresh(AppState.currentState === 'active' || AppState.currentState === null);
     const listener = AppState.addEventListener('change', state => refresh(state === 'active'));
     return () => {
-      version.current++;
-      request?.abort();
+      activeRead.current?.abort();
       listener.remove();
       setSender(undefined);
     };
-  }, [token, sessionId, demoMode, retry]));
+  }, [token, sessionId, demoMode, retry, router]));
+
   async function accept() {
-    if (!token || working) return;
     if (demoMode) {
       setAccepted(true);
       return;
     }
-    if (!sessionId || !user) {
-      router.push({ pathname: '/(auth)/sign-in', params: { redirect: '/f/' + token } });
-      return;
-    }
-    const started = version.current;
+    const read = activeRead.current;
+    if (!sessionId || !read || !sender || sender.id === viewer || accepting.current) return;
+    const current = () => !read.signal.aborted && isApiSessionCurrent(sessionId);
+    if (!current()) return;
+    accepting.current = true;
     setWorking(true);
     setError(undefined);
     try {
       await api.acceptFriendLink(token, sessionId);
-      if (started === version.current) setAccepted(true);
+      if (current()) setAccepted(true);
     } catch (cause) {
       const failure = await describeApiError(cause, 'Could not accept the request. Try again.');
-      if (started !== version.current) return;
-      if (failure.status && [401, 403, 404, 410].includes(failure.status)) {
+      if (!current()) return;
+      if (failure.code === 'PROFILE_REQUIRED') {
+        router.replace({ pathname: '/(auth)/profile-setup', params: { redirect: `/f/${token}` } });
+      } else if (failure.status && [401, 403, 404, 410].includes(failure.status)) {
         setSender(undefined);
         setLoadError(failure.status === 401 ? 'retry' : 'missing');
       } else {
         setError(failure.message);
       }
     } finally {
-      if (started === version.current) setWorking(false);
+      if (current()) {
+        accepting.current = false;
+        setWorking(false);
+      }
     }
   }
 
-  function home() {
-    router.dismissTo('/(tabs)');
-  }
-
-  const unavailable = !token || loadError === 'missing';
-  const loading = Boolean(sessionId && !demoMode && !sender && !loadError);
-  return (
-    <ScrollScreen>
-      <Header title="Friend invitation" right={<DoneButton />} />
+  const loading = !demoMode && !sender && !loadError;
+  const ownLink = Boolean(sender && sender.id === viewer);
+  return <>
+      {!accepted && <Header title="Friend invitation" />}
       {accepted ? <>
-        <Text accessibilityRole="header" style={styles.title}>You’re friends now.</Text>
-        <Text style={styles.copy}>New invites appear under To vote on Home.</Text>
-        <Button label="Back to Home" onPress={home} />
-      </> : unavailable ? <ErrorState message="This friend link is no longer available."
-        action={{ label: 'Back to Home', onPress: home }} />
+        <Bulletin title="You’re friends now" tone="rose" art="star" />
+        <Text style={styles.copy}>New invitations appear under To vote on Home.</Text>
+        <Button label="Back to Home" onPress={onHome} />
+      </> : loadError === 'missing' ? <ErrorState message="This friend link is no longer available."
+        action={{ label: 'Back to Home', onPress: onHome }} />
         : loadError === 'retry' ? <ErrorState message="Couldn’t load this friend link."
           action={{ label: 'Try again', onPress: () => setRetry((value) => value + 1) }} />
-        : loading ? <Text style={styles.copy}>Loading invitation…</Text> : (
+        : loading ? <ActivityIndicator accessibilityLabel="Loading invitation" color={colors.action} /> : (
         <>
           {sender ? <View style={styles.sender}>
             <ProfileAvatar label={sender.displayName} assetId={sender.avatarId} sessionId={sessionId} size={56} />
@@ -109,14 +143,18 @@ export default function FriendLink() {
               <Text style={styles.handle}>@{sender.username}</Text>
             </View>
           </View> : <Text style={styles.title}>Someone sent you a friend link.</Text>}
-          <Text style={styles.copy}>You can invite each other to rate things once you’re friends.</Text>
-          <Notice message={error ?? ''} />
-          <Button label={working ? 'Accepting…' : 'Accept friend request'} onPress={accept} disabled={working || !token} />
-          <Button label="Not now" variant="ghost" onPress={home} disabled={working} />
+          {ownLink ? <>
+            <Text style={styles.copy}>Share this link with another person.</Text>
+            <Button label="Back to Home" onPress={onHome} />
+          </> : <>
+            <Text style={styles.copy}>You can invite each other to rate things once you’re friends.</Text>
+            <Notice message={error ?? ''} />
+            <Button label="Accept friend request" onPress={accept} busy={working} />
+            <Button label="Not now" variant="secondary" onPress={onHome} disabled={working} />
+          </>}
         </>
       )}
-    </ScrollScreen>
-  );
+  </>;
 }
 
 const useStyles = themedStyles((colors) => ({

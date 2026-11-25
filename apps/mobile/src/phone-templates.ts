@@ -27,16 +27,52 @@ function file(owner: string, id: string) {
   return new File(directory(owner), id + '.json');
 }
 
-export function phoneTemplates(owner: string): PhoneTemplate[] {
-  const dir = directory(owner);
-  if (!dir.exists) return [];
-  return dir.list().filter((item): item is File => item instanceof File && item.name.endsWith('.json'))
-    .map(item => JSON.parse(item.textSync()) as PhoneTemplate);
+function readEntry(entry: File, id: string): PhoneTemplate | undefined {
+  try {
+    const item = JSON.parse(entry.textSync()) as Partial<PhoneTemplate> | null;
+    if (!item || item.id !== id || item.phone !== true || item.builtIn !== false || typeof item.title !== 'string'
+        || !Array.isArray(item.questions) || !item.questions.every(q =>
+          q && typeof q.id === 'string' && typeof q.prompt === 'string' && Number.isInteger(q.position))
+        || (item.tagIds != null && !(Array.isArray(item.tagIds) && item.tagIds.every(t => typeof t === 'string')))
+        || ![item.description, item.sourceId, item.sourceShareId].every(v => v == null || typeof v === 'string')) return;
+    return item as PhoneTemplate;
+  } catch { return undefined; }
 }
 
 export function phoneTemplate(owner: string, id: string): PhoneTemplate | undefined {
+  if (!safeId.test(id)) return;
+  const dir = directory(owner);
   const entry = file(owner, id);
-  return entry.exists ? JSON.parse(entry.textSync()) as PhoneTemplate : undefined;
+  const pending = new File(dir, id + '.pending');
+  if (pending.exists) {
+    const recovered = readEntry(pending, id);
+    if (recovered) {
+      if (entry.exists) entry.delete();
+      pending.rename(id + '.json');
+      return recovered;
+    }
+  }
+  return entry.exists ? readEntry(entry, id) : undefined;
+}
+
+export function readPhoneLibrary(owner: string) {
+  const items: PhoneTemplate[] = [];
+  const unreadable: string[] = [];
+  const dir = directory(owner);
+  if (dir.exists) {
+    const ids = new Set<string>();
+    for (const item of dir.list()) {
+      if (item instanceof File && /\.(json|pending)$/.test(item.name)) ids.add(item.name.slice(0, item.name.lastIndexOf('.')));
+    }
+    for (const id of ids) {
+      try {
+        const entry = phoneTemplate(owner, id);
+        if (entry) { items.push(entry); continue; }
+      } catch { /* A single file can also fail during journal recovery. */ }
+      unreadable.push(id);
+    }
+  }
+  return { items, unreadable };
 }
 
 export function writePhoneTemplate(owner: string, item: PhoneTemplate) {
@@ -50,24 +86,10 @@ export function writePhoneTemplate(owner: string, item: PhoneTemplate) {
   pending.rename(entry.name);
 }
 
-export function recoverPhoneTemplates(owner: string) {
-  const dir = directory(owner);
-  if (!dir.exists) return;
-  for (const item of dir.list()) {
-    if (!(item instanceof File) || !item.name.endsWith('.pending')) continue;
-    const id = item.name.slice(0, -8);
-    const entry = file(owner, id);
-    let previous: PhoneTemplate;
-    try { previous = JSON.parse(item.textSync()) as PhoneTemplate; }
-    catch { item.delete(); continue; }
-    if (!previous || previous.id !== id || !Array.isArray(previous.questions)) { item.delete(); continue; }
-    if (entry.exists) entry.delete();
-    item.rename(id + '.json');
-  }
-}
-
 export function deletePhoneTemplate(owner: string, id: string) {
   const entry = file(owner, id);
+  const pending = new File(directory(owner), id + '.pending');
+  if (pending.exists) pending.delete();
   if (entry.exists) entry.delete();
 }
 
@@ -90,8 +112,7 @@ export async function syncReceipt(owner: string, sessionId: string, item: PhoneT
 export async function savePhoneCopy(owner: string, sessionId: string, source: PublicTemplate) {
   const listing = source.listing;
   if (!listing) throw new Error('Open this template again.');
-  recoverPhoneTemplates(owner);
-  let item = phoneTemplates(owner).find(t => t.borrowed && t.sourceId === listing.id && matchesPublicSnapshot(t, source));
+  let item = readPhoneLibrary(owner).items.find(t => t.borrowed && t.sourceId === listing.id && matchesPublicSnapshot(t, source));
   if (!item) {
     const id = 'phone-' + randomUUID();
     item = { id, phone: true, builtIn: false, borrowed: true, sourceId: listing.id, sourceShareId: source.shareId,

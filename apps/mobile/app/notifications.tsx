@@ -1,10 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Text, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
 import { AccountScreen } from '@/components/account-screen';
-import { DoneButton } from '@/components/done-button';
+import { exitScreen } from '@/components/done-button';
+import { GalleryBack } from '@/components/gallery-art';
 import { Button, ErrorState, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
-import { describeApiError } from '@/api-errors';
+import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { api } from '@/api';
 import { openPushSettings } from '@/push-platform';
 import { usePushSettings } from '@/push-settings';
@@ -21,15 +22,16 @@ type Preference = (typeof choices)[number]['key'];
 type Preferences = Record<Preference, boolean>;
 
 export default function Notifications() {
-  const { sessionAccountId } = useSession();
+  const { sessionId } = useSession();
   return (
     <AccountScreen destination="/notifications" title="Notification settings" signInMessage="Sign in to manage your notification settings.">
-      <NotificationPreferences key={sessionAccountId} />
+      <NotificationPreferences key={sessionId} />
     </AccountScreen>
   );
 }
 
 function NotificationPreferences() {
+  const router = useRouter();
   const styles = useStyles();
   const { sessionId, demoMode } = useSession();
   const [preferences, setPreferences] = useState<Preferences>();
@@ -37,54 +39,79 @@ function NotificationPreferences() {
   const [working, setWorking] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [actionError, setActionError] = useState<{ key: Preference | 'push'; message: string }>();
-  const [revision, setRevision] = useState(0);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const read = useRef<AbortController | null>(null);
+  const writing = useRef(false);
+  const phoneWorking = useRef(false);
+  const focused = useRef(false);
+
+  const load = useCallback(async () => {
+    if (!sessionId || demoMode) return;
+    read.current?.abort();
+    const request = new AbortController();
+    read.current = request;
+    setLoadError(false);
+    try {
+      const saved = await api.notificationPreferences(sessionId, request.signal);
+      if (!request.signal.aborted) { setPreferences(saved); setUnconfirmed(false); }
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      if (accessDenialStatus(cause)) { setPreferences(undefined); setUnconfirmed(false); }
+      setLoadError(true);
+    }
+  }, [demoMode, sessionId]);
 
   useFocusEffect(useCallback(() => {
-    const controller = new AbortController();
-    if (demoMode) setPreferences({ friendActivity: true, roundInvites: true, roundUpdates: true });
-    else if (sessionId) {
-      void api.notificationPreferences(sessionId).then((saved) => {
-        if (controller.signal.aborted) return;
-        setPreferences(saved);
-        setLoadError(false);
-      }).catch(async (cause) => {
-        const { status } = await describeApiError(cause, '');
-        if (controller.signal.aborted) return;
-        if (status && [401, 403, 404].includes(status)) setPreferences(undefined);
-        setLoadError(true);
-      });
-    }
-    return () => controller.abort();
-  }, [demoMode, revision, sessionId]));
+    focused.current = true;
+    if (demoMode) setPreferences(saved => saved ?? { friendActivity: true, roundInvites: true, roundUpdates: true });
+    else if (!writing.current) void load();
+    return () => { focused.current = false; read.current?.abort(); };
+  }, [demoMode, load]));
 
   async function toggle(key: Preference, value: boolean) {
-    if (!preferences || working) return;
-    const next = { ...preferences, [key]: value };
-    setPreferences(next);
-    if (demoMode || !sessionId) return;
+    if (!preferences || writing.current || phoneWorking.current) return;
+    if (demoMode) { setPreferences({ ...preferences, [key]: value }); return; }
+    if (!sessionId) return;
 
+    read.current?.abort();
+    writing.current = true;
     setWorking(true);
+    setLoadError(false);
     setActionError(undefined);
     try {
-      setPreferences(await api.updateNotificationPreference(key, value, sessionId));
+      const saved = await api.updateNotificationPreference(key, value, sessionId);
+      setPreferences(saved);
     } catch (cause) {
       const { status, message } = await describeApiError(cause, 'Couldn’t save that preference. Try again.');
-      if (status && [401, 403, 404].includes(status)) {
+      if (writeOutcomeUncertain(status)) {
+        setPreferences(undefined);
+        setUnconfirmed(true);
+        if (focused.current) void load();
+      } else if (status && [401, 403, 404].includes(status)) {
         setPreferences(undefined);
         setLoadError(true);
       } else {
-        setPreferences(preferences);
         setActionError({ key, message });
       }
     } finally {
+      writing.current = false;
       setWorking(false);
     }
   }
 
-  async function changePhone(value: boolean) {
+  async function changePhone(value?: boolean) {
+    if (writing.current || phoneWorking.current) return;
+    phoneWorking.current = true;
     setWorking(true);
     setActionError(undefined);
-    try { await phone.sync(value); } finally { setWorking(false); }
+    try {
+      await phone.sync(value);
+    } catch {
+      setActionError({ key: 'push', message: 'Couldn’t check push on this phone. Try again.' });
+    } finally {
+      phoneWorking.current = false;
+      setWorking(false);
+    }
   }
 
   const detail = {
@@ -95,39 +122,45 @@ function NotificationPreferences() {
     unknown: 'Couldn’t confirm this phone’s status. Reconnect or retry.',
     unavailable: 'Push is unavailable in this configuration.',
   }[phone.state];
-  const retry = { label: 'Retry', onPress: () => setRevision((value) => value + 1) };
+  const retry = { label: 'Check saved settings', onPress: () => { void load(); } };
   return (
     <ScrollScreen>
-      <Header title="Notification settings" right={<DoneButton />} />
-      {loadError ? (preferences
-        ? <Notice message="Your preferences may be out of date." action={retry} />
-        : <ErrorState message="Couldn’t load notification settings." action={retry} />) : null}
+      <GalleryBack onPress={() => exitScreen(router, '/(tabs)/profile')} />
+      <Header title="Notification settings" />
+      <Text accessibilityRole="header" style={styles.section}>This phone</Text>
       <ToggleRow label="Push on this phone" detail={detail}
         value={phone.state === 'on' || phone.state === 'enabling'}
-        disabled={working || ['loading', 'unavailable', 'unknown', 'removing'].includes(phone.state)}
+        disabled={working || ['loading', 'unavailable', 'unknown', 'removing', 'blocked'].includes(phone.state)}
         onChange={value => { void changePhone(value); }} style={styles.row} />
       {['enabling', 'removing', 'unknown'].includes(phone.state)
-        ? <Button label="Retry" variant="secondary" disabled={working} onPress={() => { void phone.sync(); }} /> : null}
+        ? <Button label="Retry" variant="secondary" disabled={working} onPress={() => { void changePhone(); }} /> : null}
       {phone.state === 'unknown' ? <Button label="Turn off on this phone" disabled={working}
         onPress={() => { void changePhone(false); }} /> : null}
-      {phone.state === 'blocked' ? <Button label="Open phone settings" variant="secondary" onPress={() => {
+      {phone.state === 'blocked' ? <Button label="Open phone settings" variant="secondary" disabled={working} onPress={() => {
+        setActionError(undefined);
         void openPushSettings().catch(() => setActionError({ key: 'push', message: 'Open Settings on your phone to allow notifications.' }));
       }} /> : null}
-      <Text style={styles.note}>Categories apply to all your subscribed devices.</Text>
       {actionError?.key === 'push' ? <Notice message={actionError.message} /> : null}
+      <Text accessibilityRole="header" style={styles.section}>Account categories</Text>
+      <Text style={styles.note}>These choices apply to all your subscribed devices.</Text>
+      {loadError ? (preferences
+        ? <Notice message="Your preferences may be out of date." action={retry} />
+        : <ErrorState message={unconfirmed ? 'We couldn’t confirm your notification setting.' : 'Couldn’t load notification settings.'} action={retry} />) : null}
       {preferences ? choices.map(({ key, label, detail }) => (
         <View key={key}>
           <ToggleRow label={label} detail={detail} value={preferences[key]} disabled={working}
             onChange={(value) => { void toggle(key, value); }} style={styles.row} />
           {actionError?.key === key ? <Notice message={actionError.message} /> : null}
         </View>
-      )) : !loadError && (sessionId || demoMode) ? <Text style={styles.note}>Loading preferences…</Text> : null}
+      )) : !loadError && (sessionId || demoMode) ? <Text accessibilityLiveRegion="polite" style={styles.note}>
+        {unconfirmed ? 'Checking your saved setting…' : 'Loading preferences…'}</Text> : null}
       <Text style={styles.note}>Find invites and updates under the bell on Home.</Text>
     </ScrollScreen>
   );
 }
 
 const useStyles = themedStyles((colors) => ({
+  section: { ...typography.caption, fontWeight: '700', color: colors.ink, marginTop: spacing.md, marginBottom: spacing.xs },
   row: { minHeight: 56, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
   note: { ...typography.caption, color: colors.muted, marginTop: spacing.lg, marginBottom: spacing.sm },
 }));

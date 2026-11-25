@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 632" width="560" height="632" role="img" aria-labelledby="title">
+  <title id="title">how u liking? · beta UI icon artboard</title>
+  <rect width="560" height="632" fill="#faf9f3"/>
+  <g id="back" transform="translate(16 12)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></g>
+  <text x="16" y="53" font-family="sans-serif" font-size="10">back</text>
+  <g id="chev" transform="translate(96 12)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></g>
+  <text x="96" y="53" font-family="sans-serif" font-size="10">chev</text>
+  <g id="home" transform="translate(176 12)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7 M5 9v12h5v-7h4v7h5V9"/></g>
+  <text x="176" y="53" font-family="sans-serif" font-size="10">home</text>
+  <g id="plus" transform="translate(256 12)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16 M4 12h16"/></g>
+  <text x="256" y="53" font-family="sans-serif" font-size="10">plus</text>
+  <g id="person" transform="translate(336 12)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2"/></g>
+  <text x="336" y="53" font-family="sans-serif" font-size="10">person</text>
+  <g id="time" transform="translate(416 12)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 6v6l4 2"/></g>
+  <text x="416" y="53" font-family="sans-serif" font-size="10">time</text>
+  <g id="sheets" transform="translate(496 12)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h12v14H5z M9 3h12v14 M8 11h6 M8 15h6"/></g>
+  <text x="496" y="53" font-family="sans-serif" font-size="10">sheets</text>
+  <g id="friends" transform="translate(16 90)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M3 20v-2a6.5 5 0 0 1 13 0v2 M16 5a3.5 3.5 0 0 1 0 7 M18 14q4 1 4 6"/></g>
+  <text x="16" y="131" font-family="sans-serif" font-size="10">friends</text>
+  <g id="groups" transform="translate(96 90)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7h8l2 2h10v11H2z M5 4h7l2 2h6"/></g>
+  <text x="96" y="131" font-family="sans-serif" font-size="10">groups</text>
+  <g id="bell" transform="translate(176 90)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17q2-2 2-7a6 6 0 0 1 12 0q0 5 2 7z M9 20q3 3 6 0"/></g>
+  <text x="176" y="131" font-family="sans-serif" font-size="10">bell</text>
+  <g id="settings" transform="translate(256 90)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10 M18 6h2 M4 12h2 M10 12h10 M4 18h10 M18 18h2 M14 3v6 M7 9v6 M15 15v6"/></g>
+  <text x="256" y="131" font-family="sans-serif" font-size="10">settings</text>
+  <g id="check" transform="translate(336 90)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></g>
+  <text x="336" y="131" font-family="sans-serif" font-size="10">check</text>
+  <g id="lock" transform="translate(416 90)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3"/></g>
+  <text x="416" y="131" font-family="sans-serif" font-size="10">lock</text>
+  <g id="tag" transform="translate(496 90)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h9l9 9-8 8-10-10z M7 8h.01"/></g>
+  <text x="496" y="131" font-family="sans-serif" font-size="10">tag</text>
+  <g id="star" transform="translate(16 168)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2.5 2.9 5.9 6.5.95-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.05 1.1-6.5-4.7-4.6 6.5-.95z"/></g>
+  <text x="16" y="209" font-family="sans-serif" font-size="10">star</text>
+  <g id="karaoke" transform="translate(96 168)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5a5 5 0 1 1 8 6 5 5 0 0 1-8-6z M11 9l-8 10 2 2 10-9 M13 4l7 6"/></g>
+  <text x="96" y="209" font-family="sans-serif" font-size="10">karaoke</text>
+  <g id="games" transform="translate(176 168)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3z M7.5 7.5h.1 M12 12h.1 M16.5 16.5h.1"/></g>
+  <text x="176" y="209" font-family="sans-serif" font-size="10">games</text>
+  <g id="gym" transform="translate(256 168)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8v8 M6 5v14 M6 12h12 M18 5v14 M21 8v8"/></g>
+  <text x="256" y="209" font-family="sans-serif" font-size="10">gym</text>
+  <g id="cooking" transform="translate(336 168)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11h14v5a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z M17 12h4 M4 8h12 M7 5l1-2 M12 5l1-2"/></g>
+  <text x="336" y="209" font-family="sans-serif" font-size="10">cooking</text>
+  <g id="food" transform="translate(416 168)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v5a3 3 0 0 0 6 0V3 M8 3v18 M18 3q-4 4-4 10h4 M18 3v18"/></g>
+  <text x="416" y="209" font-family="sans-serif" font-size="10">food</text>
+  <g id="brunch" transform="translate(496 168)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h13v6a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6z M16 9h2a3 3 0 0 1 0 6h-2 M6 5l1-2 M11 5l1-2 M3 21h15"/></g>
+  <text x="496" y="209" font-family="sans-serif" font-size="10">brunch</text>
+  <g id="family" transform="translate(16 246)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M2.5 20v-4a5.5 5.5 0 0 1 11 0v4 M20 11a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0 M14 20v-2a3.5 3.5 0 0 1 7 0v2"/></g>
+  <text x="16" y="287" font-family="sans-serif" font-size="10">family</text>
+  <g id="couples" transform="translate(96 246)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20S2 14 2.5 8a5 5 0 0 1 9.5-2 5 5 0 0 1 9.5 2C22 14 12 20 12 20z"/></g>
+  <text x="96" y="287" font-family="sans-serif" font-size="10">couples</text>
+  <g id="teammates" transform="translate(176 246)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 3-6 4 3 5 2-1v10h10V11l2 1 3-5-6-4a4 4 0 0 1-8 0z M10 13h4"/></g>
+  <text x="176" y="287" font-family="sans-serif" font-size="10">teammates</text>
+  <g id="daytime" transform="translate(256 246)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5 19 19 M5 19l1.5-1.5 M17.5 6.5 19 5"/></g>
+  <text x="256" y="287" font-family="sans-serif" font-size="10">daytime</text>
+  <g id="night" transform="translate(336 246)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15a8.5 8.5 0 0 1-11-11 9 9 0 1 0 11 11z"/></g>
+  <text x="336" y="287" font-family="sans-serif" font-size="10">night</text>
+  <g id="outdoors" transform="translate(416 246)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 20 7-14 5 9 3-6 5 11z M6.5 11l2.5 2 2.4-2"/></g>
+  <text x="416" y="287" font-family="sans-serif" font-size="10">outdoors</text>
+  <g id="celebration" transform="translate(496 246)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 21 4-13 9 9z M7 13l4 5 M13 7l2-4 M17 11l4-2 M17 6l2-3 M19 15h2"/></g>
+  <text x="496" y="287" font-family="sans-serif" font-size="10">celebration</text>
+  <g id="up" transform="translate(16 324)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></g>
+  <text x="16" y="365" font-family="sans-serif" font-size="10">up</text>
+  <g id="down" transform="translate(96 324)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>
+  <text x="96" y="365" font-family="sans-serif" font-size="10">down</text>
+  <g id="close" transform="translate(176 324)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12 M6 18 18 6"/></g>
+  <text x="176" y="365" font-family="sans-serif" font-size="10">close</text>
+  <g id="search" transform="translate(256 324)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0z M14.5 14.5 21 21"/></g>
+  <text x="256" y="365" font-family="sans-serif" font-size="10">search</text>
+  <g id="more" transform="translate(336 324)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h.2 M12 12h.2 M19.5 12h.2"/></g>
+  <text x="336" y="365" font-family="sans-serif" font-size="10">more</text>
+  <g id="mail" transform="translate(416 324)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3z M3 6l9 7 9-7"/></g>
+  <text x="416" y="365" font-family="sans-serif" font-size="10">mail</text>
+  <g id="mail-open" transform="translate(496 324)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-6 9 6v11H3z M3 9l9 6 9-6"/></g>
+  <text x="496" y="365" font-family="sans-serif" font-size="10">mail-open</text>
+  <g id="add-friend" transform="translate(16 402)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M2 20v-2a6.5 5 0 0 1 13 0v2 M18 6v6 M15 9h6"/></g>
+  <text x="16" y="443" font-family="sans-serif" font-size="10">add-friend</text>
+  <g id="complete" transform="translate(96 402)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M7.5 12l3 3 6-6"/></g>
+  <text x="96" y="443" font-family="sans-serif" font-size="10">complete</text>
+  <g id="visible" transform="translate(176 402)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12q10-14 20 0-10 14-20 0z M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z"/></g>
+  <text x="176" y="443" font-family="sans-serif" font-size="10">visible</text>
+  <g id="hidden" transform="translate(256 402)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18 M7 7.5a14 14 0 0 0-5 4.5q7 9 15 6 M11 5.5q6-.5 11 6.5a20 20 0 0 1-3 3"/></g>
+  <text x="256" y="443" font-family="sans-serif" font-size="10">hidden</text>
+  <g id="photo" transform="translate(336 402)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3z M3 16l6-6 4 4 3-3 5 5 M15.5 8h.2"/></g>
+  <text x="336" y="443" font-family="sans-serif" font-size="10">photo</text>
+  <g id="photos" transform="translate(416 402)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8v13h15 M7 3h14v14H7z M7 14l4-5 4 4 2-2 4 4"/></g>
+  <text x="416" y="443" font-family="sans-serif" font-size="10">photos</text>
+  <g id="camera" transform="translate(496 402)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0z"/></g>
+  <text x="496" y="443" font-family="sans-serif" font-size="10">camera</text>
+  <g id="crop" transform="translate(16 480)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v16h16 M2 6h16v16"/></g>
+  <text x="16" y="521" font-family="sans-serif" font-size="10">crop</text>
+  <g id="edit" transform="translate(96 480)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16 12-12 4 4L8 20l-5 1z M14 6l4 4"/></g>
+  <text x="96" y="521" font-family="sans-serif" font-size="10">edit</text>
+  <g id="share" transform="translate(176 480)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V2 M7.5 6.5 12 2l4.5 4.5 M6 10H4v11h16V10h-2"/></g>
+  <text x="176" y="521" font-family="sans-serif" font-size="10">share</text>
+  <g id="delete" transform="translate(256 480)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7"/></g>
+  <text x="256" y="521" font-family="sans-serif" font-size="10">delete</text>
+  <g id="blocked" transform="translate(336 480)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M5.5 5.5l13 13"/></g>
+  <text x="336" y="521" font-family="sans-serif" font-size="10">blocked</text>
+  <g id="analytics" transform="translate(416 480)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18 M6 17v-5 M12 17V4 M18 17V8"/></g>
+  <text x="416" y="521" font-family="sans-serif" font-size="10">analytics</text>
+  <g id="diagnostics" transform="translate(496 480)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-8 4 16 3-8h5"/></g>
+  <text x="496" y="521" font-family="sans-serif" font-size="10">diagnostics</text>
+  <g id="list" transform="translate(16 558)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6h14 M7 12h14 M7 18h14 M3 6h.1 M3 12h.1 M3 18h.1"/></g>
+  <text x="16" y="599" font-family="sans-serif" font-size="10">list</text>
+  <g id="move-up" transform="translate(96 558)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V3 M5 10l7-7 7 7"/></g>
+  <text x="96" y="599" font-family="sans-serif" font-size="10">move-up</text>
+  <g id="move-down" transform="translate(176 558)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18 M5 14l7 7 7-7"/></g>
+  <text x="176" y="599" font-family="sans-serif" font-size="10">move-down</text>
+  <g id="square" transform="translate(256 558)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2z"/></g>
+  <text x="256" y="599" font-family="sans-serif" font-size="10">square</text>
+  <g id="checked" transform="translate(336 558)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2z M7 12l3 3 7-7"/></g>
+  <text x="336" y="599" font-family="sans-serif" font-size="10">checked</text>
+  <g id="radio" transform="translate(416 558)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/></g>
+  <text x="416" y="599" font-family="sans-serif" font-size="10">radio</text>
+  <g id="radio-on" transform="translate(496 558)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z"/></g>
+  <text x="496" y="599" font-family="sans-serif" font-size="10">radio-on</text>
+</svg>

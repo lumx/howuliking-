@@ -1,6 +1,6 @@
+import { GalleryIcon } from '@/components/gallery-icon';
 import { useRouter } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
@@ -35,7 +35,7 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
         style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
       >
         <View style={[styles.iconTile, selected && styles.selectedTile]}>
-          <Ionicons accessible={false} name={icon} size={21} color={selected ? colors.onGold : colors.muted} />
+          <GalleryIcon name={icon} size={20} color={selected ? colors.onGold : colors.muted} />
         </View>
         <Text maxFontSizeMultiplier={labelScaleLimit} style={[styles.label, selected && styles.activeLabel]}>{label}</Text>
       </Pressable>
@@ -52,7 +52,7 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
         onPress={() => router.push('/new-round')}
         style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
       >
-        <View style={[styles.iconTile, styles.createTile]}><Ionicons accessible={false} name="add" size={21} color={colors.action} /></View>
+        <View style={styles.iconTile}><GalleryIcon name="add" size={20} color={colors.muted} /></View>
         <Text maxFontSizeMultiplier={labelScaleLimit} style={styles.label}>New round</Text>
       </Pressable>
       {tab('profile', 'Profile')}
@@ -62,14 +62,13 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
 
 const useStyles = themedStyles((colors) => ({
   bar: {
-    flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xs, paddingBottom: spacing.xs,
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: spacing.xs,
     backgroundColor: colors.paper, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line,
   },
-  iconTile: { minWidth: 38, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  iconTile: { minWidth: 38, height: 24, borderRadius: 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   selectedTile: { backgroundColor: colors.goldSurface },
-  createTile: { backgroundColor: colors.actionSoft },
   tab: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 3 },
-  label: { ...typography.caption, fontSize: 12, lineHeight: 16, color: colors.muted, textAlign: 'center' },
+  label: { ...typography.caption, fontSize: 11, lineHeight: 15, color: colors.muted, textAlign: 'center' },
   activeLabel: { color: colors.ink, fontWeight: '700' },
   pressed: { opacity: 0.65 },
 }));

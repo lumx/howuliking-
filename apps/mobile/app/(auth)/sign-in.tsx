@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import Constants from 'expo-constants';
-import { Redirect, useIsFocused, useRouter, useLocalSearchParams } from 'expo-router';
-import { Text } from 'react-native';
-import { Button, Notice, ScrollScreen, TextField } from '@/components/ui';
+import { Redirect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { Text, TextInput } from 'react-native';
+import { Button, ErrorState, Header, Notice, ScrollScreen, TextField } from '@/components/ui';
+import { AccountLoadingScreen } from '@/components/account-loading-screen';
+import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
+import { exitScreen } from '@/components/done-button';
 import { crashReportingAvailable } from '@/crash-reporting';
 import { isAuthRateLimit, type AuthMode, useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
@@ -10,48 +13,67 @@ import { testIds } from '@/test-ids';
 
 export default function SignIn() {
   const router = useRouter();
+  const navigation = useNavigation();
   const styles = useStyles();
   const { redirect } = useLocalSearchParams<{ redirect?: string }>();
-  const { codeRequestCoolingDown, requestCode, user } = useSession();
+  const { codeRequestCoolingDown, loading, reloadProfile, requestCode, sessionError, signOut, user } = useSession();
   const focused = useIsFocused();
   const [email, setEmail] = useState('');
   const registrationOpen = Constants.expoConfig?.extra?.registrationOpen === true;
   const [mode, setMode] = useState<AuthMode>('sign-in');
   const [error, setError] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const emailRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [sending, setSending] = useState(false);
+  const sendingNow = useRef(false);
 
   async function continueWithEmail() {
-    if (sending || codeRequestCoolingDown) return;
+    if (sendingNow.current || codeRequestCoolingDown || !navigation.isFocused()) return;
     const address = email.trim();
-    if (!address.includes('@')) {
-      setError('Enter a valid email address.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+      setEmailError('Enter a valid email address.');
+      requestAnimationFrame(() => emailRef.current?.focus());
       return;
     }
     setError('');
+    sendingNow.current = true;
     setSending(true);
     try {
       await requestCode(address, mode);
-      router.push({ pathname: '/(auth)/verify', params: { email: address, mode, redirect } });
+      if (navigation.isFocused()) router.push({ pathname: '/(auth)/verify', params: { email: address, mode, redirect } });
     } catch (cause) {
       setError(isAuthRateLimit(cause)
-        ? 'Too many code requests. Try requesting a code again.'
+        ? 'Too many code requests. Wait before requesting another.'
         : 'Couldn’t send a code. Check your connection and try again.');
     } finally {
+      sendingNow.current = false;
       setSending(false);
     }
   }
 
-  if (focused && user?.username) {
+  if (loading) return <AccountLoadingScreen />;
+  if (sessionError) return (
+    <ScrollScreen>
+      {redirect && <GalleryBack onPress={() => exitScreen(router)} />}
+      <Header title="Sign in" />
+      <ErrorState message={sessionError}
+        action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} />
+      <Button label="Sign out" variant="ghost" onPress={() => {
+        void signOut().catch(() => setError('Couldn’t clear your saved session. Try signing out again.'));
+      }} />
+      <Notice message={error} />
+    </ScrollScreen>
+  );
+  if (focused && user) {
     return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
   }
 
   return (
-    <ScrollScreen keyboard contentStyle={styles.content}>
-      <Text accessibilityRole="header" style={styles.title}>
-        how u liking<Text style={styles.questionMark}>?</Text>
-      </Text>
-      <Text style={styles.intro}>Rate things and experiences with friends.</Text>
-      <TextField testID={testIds.auth.email} label="Email address" value={email} onChangeText={(value) => { setEmail(value); setError(''); }} autoCapitalize="none"
+    <ScrollScreen keyboard>
+      {redirect && <GalleryBack onPress={() => exitScreen(router)} />}
+      <IdentityPoster />
+      <Header title={mode === 'sign-in' ? 'Sign in' : 'Create an account'} />
+      <TextField ref={emailRef} error={emailError} testID={testIds.auth.email} label="Email address" value={email} onChangeText={(value) => { setEmail(value); setError(''); setEmailError(''); }} autoCapitalize="none"
         autoCorrect={false} autoComplete="email" keyboardType="email-address" placeholder="you@example.com"
         returnKeyType="done" onSubmitEditing={continueWithEmail} editable={!sending} />
       <Notice message={codeRequestCoolingDown ? 'Wait before requesting another code.' : error} />
@@ -66,8 +88,5 @@ export default function SignIn() {
 }
 
 const useStyles = themedStyles((colors) => ({
-  content: { flexGrow: 1, justifyContent: 'center', paddingBottom: spacing.xl },
-  title: { ...typography.title, color: colors.ink, fontWeight: '800', marginBottom: spacing.xs },
-  questionMark: { color: colors.brandGold },
   intro: { ...typography.body, color: colors.muted, marginBottom: spacing.lg, maxWidth: 330 },
 }));

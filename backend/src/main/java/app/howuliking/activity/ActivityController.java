@@ -82,18 +82,26 @@ class ActivityController implements ActivityApi {
                         and (:allStates or pending = :pending)
                         and (not :votingOnly or kind = 'ROUND_INVITE')
                         and (not :submittedOnly or (kind = 'ROUND_INVITE' and submitted_at is not null))
+                ), page as (
+                    select * from feed
+                    where cast(:time as timestamptz) is null or (sort_at, id) < (:time, :id)
+                    order by sort_at desc, id desc
+                    limit :limit
                 )
-                select * from feed
-                where cast(:time as timestamptz) is null or (sort_at, id) < (:time, :id)
-                order by sort_at desc, id desc
-                limit :limit
+                select page.*, r.closes_at as round_closes_at, case when r.id is not null then
+                    (select count(*)::integer from round_questions q where q.round_id = r.id)
+                    end as round_question_count
+                from page left join rounds r on :votingOnly and r.id = page.entity_id
+                order by page.sort_at desc, page.id desc
                 """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", !"HISTORY".equals(view))
                 .param("allStates", submittedOnly || "NOTIFICATIONS".equals(view))
                 .param("submittedOnly", submittedOnly)
                 .param("votingOnly", "ACTIVE_VOTING".equals(view))
                 .param("time", anchor == null ? null : anchor.time())
                 .param("id", anchor == null ? null : anchor.id()).param("limit", PageSizes.ACTIVITY + 1)
-                .query((result, row) -> activityItem(result)).list();
+                .query((result, row) -> activityItem(result)
+                        .roundQuestionCount(result.getObject("round_question_count", Integer.class))
+                        .roundClosesAt(result.getObject("round_closes_at", OffsetDateTime.class))).list();
         if (items.size() <= PageSizes.ACTIVITY) {
             return conditional.of(new ActivityPage(items));
         }

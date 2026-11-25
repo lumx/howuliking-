@@ -69,7 +69,7 @@ public class RoundService {
 
     @Transactional
     public Round publish(UUID owner, String key, PublishRoundRequest request) {
-        return publish(owner, key, request, null);
+        return publish(owner, key, request, confirmedAudience(request.getRecipients(), request.getAudienceConfirmed()));
     }
 
     @Transactional
@@ -77,12 +77,13 @@ public class RoundService {
         return publish(owner, key, request, selectedAtSend);
     }
 
-    public List<UUID> queuedAudience(UUID owner, String title, List<String> questions, RecipientSelection selection) {
+    public List<UUID> queuedAudience(UUID owner, String title, List<String> questions, RecipientSelection selection,
+            Boolean audienceConfirmed) {
         requireProfile(owner);
         screening.checkText(title, String.join(" ", questions));
+        var confirmed = confirmedAudience(selection, audienceConfirmed);
         var recipients = eligible(owner, selection, null, null);
-        if (recipients.isEmpty()) throw recipientsRequired();
-        checkCapacity(recipients.size(), AUDIENCE_LIMIT);
+        requirePublicationAudience(recipients, confirmed);
         return recipients;
     }
 
@@ -104,10 +105,10 @@ public class RoundService {
         }
         screening.checkText(title, String.join(" ", questions));
         var audience = selectedAtSend == null ? selection : new RecipientSelection(List.copyOf(selectedAtSend), List.of());
-        var selected = eligible(owner, audience, null, null);
+        var selected = selectedAtSend == null ? eligible(owner, audience, null, null) : List.copyOf(selectedAtSend);
         checkCapacity(selected.size(), AUDIENCE_LIMIT);
         List<UUID> candidates = locks.lockActiveAccounts(selected);
-        if (candidates.isEmpty()) {
+        if (candidates.isEmpty() && selectedAtSend == null) {
             throw recipientsRequired();
         }
         media.requireOwnedPhoto(owner, request.getAssetId());
@@ -118,12 +119,15 @@ public class RoundService {
         if (measure && request.getSourceEditionId() != null && request.getMeasurementRevision() != null)
             sourceAuthor = jdbc.sql("select owner_id from templates where id=:edition and listed")
                     .param("edition", request.getSourceEditionId()).query(UUID.class).optional().orElse(null);
-        locks.lockAll(owner, candidates, sourceAuthor);
+        locks.lockAll(owner, selectedAtSend == null ? candidates : selectedAtSend, sourceAuthor);
+        // A replay can arrive while the original transaction still holds these locks.
+        if (selectedAtSend != null) {
+            existing = published(owner, key);
+            if (existing.isPresent()) return replayRound(owner, existing.get(), fingerprint);
+        }
         Set<UUID> lockedCandidates = Set.copyOf(candidates);
         List<UUID> recipients = eligible(owner, audience, null, lockedCandidates);
-        if (recipients.isEmpty()) {
-            throw recipientsRequired();
-        }
+        requirePublicationAudience(recipients, selectedAtSend);
         var created = jdbc.sql("""
                 insert into rounds (owner_id, title, asset_id, closes_at, publish_key, publish_fingerprint, collection_enabled)
                 values (:owner, :title, :asset, now() + interval '24 hours', :key, :fingerprint, :measure)
@@ -166,6 +170,22 @@ public class RoundService {
 
     private static ApiFailure recipientsRequired() {
         return new ApiFailure(HttpStatus.BAD_REQUEST, "RECIPIENT_REQUIRED", "Choose at least one accepted friend.");
+    }
+
+    private static Set<UUID> confirmedAudience(RecipientSelection selection, Boolean confirmed) {
+        if (!Boolean.TRUE.equals(confirmed)) return null;
+        if (!selection.getGroupIds().isEmpty()) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ROUND", "Use individual friends for a confirmed audience.");
+        }
+        return Set.copyOf(sortedIds(selection.getFriendIds()));
+    }
+
+    private static void requirePublicationAudience(List<UUID> recipients, Set<UUID> confirmed) {
+        if (confirmed != null && (recipients.size() != confirmed.size() || !confirmed.containsAll(recipients))) {
+            throw new ApiFailure(HttpStatus.CONFLICT, "AUDIENCE_CHANGED", "The confirmed audience changed. Review who can receive invites.");
+        }
+        if (recipients.isEmpty()) throw recipientsRequired();
+        checkCapacity(recipients.size(), AUDIENCE_LIMIT);
     }
 
     @Transactional

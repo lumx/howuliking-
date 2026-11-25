@@ -193,6 +193,7 @@ paths:
         - {name: q, in: query, schema: {type: string, maxLength: 120}}
         - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
         - {name: groupId, in: query, schema: {type: string, format: uuid}}
+        - {name: membersOnly, in: query, description: Return only members of the specified group., schema: {type: boolean}}
       responses:
         '200':
           description: Success
@@ -207,6 +208,7 @@ paths:
       parameters:
         - {name: q, in: query, schema: {type: string, maxLength: 120}}
         - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+        - {name: requestId, in: query, description: Match one visible pending request by ID., schema: {type: string, format: uuid}}
       responses:
         '200':
           description: Success
@@ -960,6 +962,11 @@ paths:
             schema:
               "$ref": "#/components/schemas/PublishRoundRequest"
       responses:
+        "409":
+          description: The confirmed audience changed (AUDIENCE_CHANGED), or this key was used with a different payload (IDEMPOTENCY_MISMATCH).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         "422":
           description: Expanded audience exceeds the 100 active recipient limit (AUDIENCE_LIMIT).
           content:
@@ -1311,6 +1318,11 @@ paths:
             schema:
               "$ref": "#/components/schemas/MediaUploadInput"
       responses:
+        "409":
+          description: The confirmed audience changed (AUDIENCE_CHANGED), or this key was used with a different payload (IDEMPOTENCY_MISMATCH).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         "422":
           description: Expanded audience exceeds the 100 active recipient limit (AUDIENCE_LIMIT).
           content:
@@ -1598,6 +1610,11 @@ paths:
       tags:
         - "Moderation"
       operationId: "submitReport"
+      parameters:
+        - name: "Idempotency-Key"
+          in: "header"
+          description: "Reuse this key when retrying the same report after a lost response."
+          schema: { type: string, format: uuid }
       requestBody:
         required: true
         content:
@@ -1606,7 +1623,9 @@ paths:
               "$ref": "#/components/schemas/ReportInput"
       responses:
         "204":
-          description: "Success"
+          description: "Report received, including a replay of the same submission."
+        "409":
+          description: "The submission key was already used for a different report."
         "429":
           "$ref": "#/components/responses/AccountRateLimit"
         default:
@@ -2115,6 +2134,9 @@ components:
       type: "object"
       description: "Publishing requires an owned round photo, a nonblank title and 1–10 nonblank questions."
       properties:
+        audienceConfirmed:
+          type: boolean
+          description: "When true, friendIds is the entire confirmed audience and groupIds must be empty. Every confirmed friend must remain eligible before publication."
         sourceEditionId: {type: string, format: uuid}
         measurementRevision: {type: string, format: uuid}
         title:
@@ -2439,6 +2461,9 @@ components:
       type: "object"
       description: "A round submitted with a photo upload has the same title, question and audience requirements as direct publication."
       properties:
+        audienceConfirmed:
+          type: boolean
+          description: "When true, friendIds is the entire confirmed audience and groupIds must be empty. Every confirmed friend must remain eligible at reservation and publication."
         sourceEditionId: {type: string, format: uuid}
         measurementRevision: {type: string, format: uuid}
         publishKey:
@@ -2501,6 +2526,7 @@ components:
           format: "uuid"
         errorCode:
           type: "string"
+          description: "Stable failure code. AUDIENCE_CHANGED means at least one friend in the reserved audience became ineligible and no round was published by this upload."
       required: ["id", "status", "uploadUntil"]
     ActivityPage:
       type: "object"
@@ -2542,6 +2568,13 @@ components:
           format: "uuid"
         roundHostName:
           type: "string"
+        roundQuestionCount:
+          type: integer
+          description: Number of questions in an invitation on the active voting feed.
+        roundClosesAt:
+          type: string
+          format: date-time
+          description: Scheduled close of an invitation on the active voting feed.
         submittedAt:
           type: "string"
           format: "date-time"

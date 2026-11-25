@@ -48,14 +48,14 @@ public class PeopleController implements PeopleApi, GroupsApi {
     }
 
     @Override
-    public ResponseEntity<PersonPage> pageFriends(String q, String cursor, UUID groupId) {
-        var page = people.friendsPage(accounts.requireTerms(user()), q, cursor, groupId);
+    public ResponseEntity<PersonPage> pageFriends(String q, String cursor, UUID groupId, Boolean membersOnly) {
+        var page = people.friendsPage(accounts.requireTerms(user()), q, cursor, groupId, Boolean.TRUE.equals(membersOnly));
         return ResponseEntity.ok(new PersonPage(page.items()).nextCursor(page.nextCursor()));
     }
 
     @Override
-    public ResponseEntity<RequestPage> pageRequests(String q, String cursor) {
-        var page = people.requestsPage(accounts.requireTerms(user()), q, cursor);
+    public ResponseEntity<RequestPage> pageRequests(String q, String cursor, UUID requestId) {
+        var page = people.requestsPage(accounts.requireTerms(user()), q, cursor, requestId);
         return ResponseEntity.ok(new RequestPage(page.items()).nextCursor(page.nextCursor()));
     }
 

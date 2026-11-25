@@ -1,9 +1,14 @@
-import { Ionicons } from '@expo/vector-icons';
+import { GalleryIcon } from '@/components/gallery-icon';
 import type { ActivityItem } from '@howuliking/api-client';
 import { useRouter } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { Sticker } from '@/components/gallery-art';
+import { Button } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
-import { radius, roundPhotoAspectRatio, spacing, themedStyles, typography, useColors } from '@/theme';
+import { HOME_POSTER_HEIGHT } from '@/photo-framing';
+import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
+
+const closingTime = new Intl.DateTimeFormat(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' });
 
 export function FeaturedInvitation({ item, sessionId, showPhoto }: {
   item: ActivityItem;
@@ -16,53 +21,43 @@ export function FeaturedInvitation({ item, sessionId, showPhoto }: {
   const title = item.label || 'Round invitation';
   const byline = item.roundHostName ? `${item.roundHostName} invited you` : 'Invited to vote';
 
+  const details = [
+    item.roundQuestionCount !== undefined ? `${item.roundQuestionCount} ${item.roundQuestionCount === 1 ? 'question' : 'questions'}` : undefined,
+    item.roundClosesAt ? `Closes ${closingTime.format(item.roundClosesAt)}` : undefined,
+  ].filter(Boolean).join(' · ');
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${byline}. ${title}. Vote now.`}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
-      onPress={() => router.push({ pathname: '/round/[id]', params: { id: item.entityId } })}
-    >
-      {item.roundAssetId ? (
-        <View style={styles.frame} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {showPhoto && sessionId ? (
-            <AuthenticatedImage assetId={item.roundAssetId} sessionId={sessionId} accessible={false}
-              resizeMode="contain" style={styles.photo} fallback={status => status === 'unavailable'
-                ? <Text style={styles.caption}>Photo unavailable</Text>
-                : null} />
-          ) : null}
-        </View>
-      ) : null}
-      <View style={styles.body}>
-        <View style={styles.byline}>
-          <Ionicons accessible={false} name="mail-open-outline" size={17} color={colors.muted} />
-          <Text style={styles.caption}>{byline}</Text>
-        </View>
-        <Text style={styles.title}>{title}</Text>
-        <View style={styles.vote}>
-          <Text style={styles.voteLabel}>Vote now</Text>
-          <Ionicons accessible={false} name="arrow-forward" size={19} color={colors.onAction} />
-        </View>
+    <View style={styles.card}>
+      <View style={styles.frame} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {item.roundAssetId && showPhoto && sessionId ? (
+          <AuthenticatedImage assetId={item.roundAssetId} sessionId={sessionId} accessible={false}
+            resizeMode="cover" style={styles.photo} fallback={status => status === 'unavailable'
+              ? <Text style={styles.caption}>Photo unavailable</Text>
+              : null} />
+        ) : !item.roundAssetId ? <GalleryIcon name="image-outline" size={24} color={colors.muted} /> : null}
       </View>
-    </Pressable>
+      <View style={styles.body}>
+        <Sticker kind="tape" size={64} style={styles.tape} />
+        <Text style={styles.caption}>{byline}</Text>
+        <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+        {details ? <Text style={styles.detail}>{details}</Text> : null}
+        <Button label="Vote now" accessibilityLabel={`Vote now. ${title}. ${byline}.`}
+          onPress={() => router.push({ pathname: '/round/[id]', params: { id: item.entityId } })} />
+      </View>
+    </View>
   );
 }
 
 const useStyles = themedStyles(colors => ({
   card: {
-    marginVertical: spacing.sm, borderRadius: radius.surface, overflow: 'hidden',
+    marginBottom: 15, borderRadius: radius.surface, overflow: 'hidden',
     borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper,
   },
-  pressed: { backgroundColor: colors.actionSoft },
-  frame: { width: '100%', aspectRatio: roundPhotoAspectRatio, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.inset },
+  frame: { width: '100%', height: HOME_POSTER_HEIGHT, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.inset },
   photo: { width: '100%', height: '100%' },
-  body: { padding: spacing.md, alignItems: 'stretch', gap: spacing.sm },
-  byline: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  caption: { ...typography.caption, color: colors.muted, flexShrink: 1 },
-  title: { ...typography.title, color: colors.ink },
-  vote: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, minHeight: 48,
-    marginTop: spacing.xs, padding: spacing.sm, borderRadius: radius.control, backgroundColor: colors.action,
-  },
-  voteLabel: { ...typography.button, color: colors.onAction, flexShrink: 1 },
+  body: { padding: 13, gap: spacing.xs },
+  caption: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.ink, paddingEnd: 67 },
+  title: { ...typography.title, fontSize: 28, lineHeight: 31, letterSpacing: -1.7, fontWeight: '800', color: colors.ink },
+  detail: { fontSize: 14, lineHeight: 20, color: colors.muted, marginBottom: spacing.xs },
+  tape: { position: 'absolute', right: 9, top: -47, transform: [{ rotate: '8deg' }] },
 }));

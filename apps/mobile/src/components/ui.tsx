@@ -1,6 +1,7 @@
+import { GalleryIcon } from '@/components/gallery-icon';
 import type { ComponentProps, ComponentRef, PropsWithChildren, ReactNode, Ref } from 'react';
 import { Children, useEffect } from 'react';
-import { Ionicons } from '@expo/vector-icons';
+import type { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from 'expo-router';
 import {
   AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
@@ -93,7 +94,7 @@ export function Button({ label, onPress, variant = 'primary', disabled = false, 
       style={({ pressed }) => [styles.button, variants[variant], pressed && styles.pressed, (disabled || busy) && styles.disabled]}
     >
       {busy ? <ActivityIndicator accessible={false} importantForAccessibility="no" color={labelStyle.color} size="small" />
-        : icon ? <Ionicons accessible={false} name={icon} size={20} color={labelStyle.color} /> : null}
+        : icon ? <GalleryIcon name={icon} size={20} color={labelStyle.color} /> : null}
       <Text style={[styles.buttonLabel, labelStyle]}>{label}</Text>
     </Pressable>
   );
@@ -111,30 +112,33 @@ export function ActionFooter({ children }: PropsWithChildren) {
   return <View style={styles.actionFooter}>{children}</View>;
 }
 
-export function Input({ style, multiline, ...props }: TextInputProps) {
+type NativeInputProps = ComponentProps<typeof TextInput>;
+
+export function Input({ style, multiline, invalid, ...props }: NativeInputProps & { invalid?: boolean }) {
   const styles = useStyles();
   const colors = useColors();
   const keyboardAppearance = useColorScheme() === 'dark' ? 'dark' : 'light';
   return <TextInput keyboardAppearance={keyboardAppearance} placeholderTextColor={colors.muted} multiline={multiline}
-    style={[styles.input, multiline && styles.multiline, style]} {...props} />;
+    style={[styles.input, multiline && styles.multiline, style, invalid && styles.invalidInput]} {...props} />;
 }
 
-type FieldProps = { label: string; hint?: string; required?: boolean };
+type FieldProps = { label: string; hint?: string; required?: boolean; error?: string };
 
-export function FormField({ label, required, hint, children }: PropsWithChildren<FieldProps>) {
+export function FormField({ label, required, hint, error, children }: PropsWithChildren<FieldProps>) {
   const styles = useStyles();
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}{required ? ' (required)' : ''}</Text>
       {children}
-      {hint ? <Text style={styles.fieldHint}>{hint}</Text> : null}
+      {error ? <FieldError message={error} /> : hint ? <Text style={styles.fieldHint}>{hint}</Text> : null}
     </View>
   );
 }
 
-export function TextField({ label, hint, required, ...props }: TextInputProps & FieldProps) {
-  return <FormField label={label} hint={hint} required={required}>
-    <Input accessibilityLabel={required ? `${label} (required)` : label} accessibilityHint={hint} {...props} />
+export function TextField({ label, hint, required, error, style, ...props }: NativeInputProps & FieldProps) {
+  const styles = useStyles();
+  return <FormField label={label} hint={hint} required={required} error={error}>
+    <Input style={[styles.fieldInput, style]} accessibilityLabel={required ? `${label} (required)` : label} accessibilityHint={error || hint} invalid={Boolean(error)} {...props} />
   </FormField>;
 }
 
@@ -151,16 +155,16 @@ export function IconButton({ label, icon, onPress, disabled, accent, testID }: {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
     disabled={disabled} testID={testID} onPress={onPress}
     style={({ pressed }) => [styles.iconButton, accent && styles.iconAccent, pressed && styles.pressed, disabled && styles.disabled]}>
-    <Ionicons accessible={false} name={icon} size={22} color={accent ? colors.action : colors.ink} />
+    <GalleryIcon name={icon} size={22} color={accent ? colors.action : colors.ink} />
   </Pressable>;
 }
 
-export function SearchField({ label, action, ...props }: TextInputProps & { label: string; action?: ReactNode }) {
+export function SearchField({ label, action, outlined, ...props }: TextInputProps & { label: string; action?: ReactNode; outlined?: boolean }) {
   const styles = useStyles();
   const colors = useColors();
   return <View style={styles.searchRow}>
-    <View style={styles.search}>
-      <Ionicons accessible={false} name="search-outline" size={20} color={colors.muted} />
+    <View style={[styles.search, outlined && styles.outlinedSearch]}>
+      {!outlined && <GalleryIcon name="search-outline" size={20} color={colors.muted} />}
       <Input accessibilityLabel={label} placeholder={label} returnKeyType="search" autoCapitalize="none"
         autoCorrect={false} maxLength={120} clearButtonMode="while-editing" style={styles.searchInput} {...props} />
     </View>
@@ -190,8 +194,8 @@ export function Divider() {
   return <View style={styles.divider} />;
 }
 
-export function VerificationCodeField({ onChangeText, ...props }: TextInputProps) {
-  return <TextField label="Verification code" autoComplete="one-time-code" keyboardType="number-pad"
+export function VerificationCodeField({ onChangeText, label = 'Verification code', ...props }: NativeInputProps & { label?: string; error?: string }) {
+  return <TextField label={label} autoComplete="one-time-code" keyboardType="number-pad"
     onChangeText={(value) => onChangeText?.(value.replace(/\D/g, '').slice(0, 6))} {...props} />;
 }
 
@@ -228,6 +232,11 @@ function useNoticeAnnouncement(message: string, urgent: boolean) {
       AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: !urgent });
     }
   }, [focused, message, urgent]);
+}
+
+export function FieldError({ message }: { message: string }) {
+  const styles = useStyles();
+  return <Text style={styles.fieldError}>{message}</Text>;
 }
 
 export function Notice({ message, tone = 'error', action }: {
@@ -269,7 +278,7 @@ export function Card({ children, style }: PropsWithChildren<{ style?: StyleProp<
 
 const useVariantStyles = themedStyles((colors) => ({
   primary: { backgroundColor: colors.action },
-  secondary: { borderWidth: 1, borderColor: colors.action },
+  secondary: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper },
   ghost: { backgroundColor: 'transparent' },
   danger: { backgroundColor: colors.dangerSoft },
   primaryLabel: { color: colors.onAction },
@@ -279,7 +288,7 @@ const useVariantStyles = themedStyles((colors) => ({
 }));
 
 const useStyles = themedStyles((colors) => ({
-  screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
+  screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: spacing.md },
   fill: { flex: 1 },
   scrollContent: { paddingBottom: spacing.lg },
   header: { minHeight: 48, flexDirection: 'row', gap: spacing.sm, justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
@@ -298,8 +307,11 @@ const useStyles = themedStyles((colors) => ({
   pressed: { opacity: 0.72 },
   disabled: { opacity: 0.4 },
   field: { marginBottom: spacing.md },
+  invalidInput: { borderColor: colors.fieldError, borderWidth: 2 },
+  fieldError: { fontSize: 15, lineHeight: 21, fontWeight: '600', color: colors.fieldError, marginTop: spacing.xs },
   fieldHint: { ...typography.caption, color: colors.muted, marginTop: spacing.xs },
-  fieldLabel: { ...typography.body, fontWeight: '600', color: colors.ink, marginBottom: spacing.sm },
+  fieldLabel: { fontSize: 13, lineHeight: 17, fontWeight: '700', color: colors.ink, marginBottom: 5 },
+  fieldInput: { fontSize: 13, lineHeight: 18, fontWeight: '700', borderRadius: 8, paddingHorizontal: 10 },
   input: { minHeight: 48, borderRadius: radius.control, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, paddingHorizontal: spacing.sm, color: colors.ink, ...typography.body },
   multiline: { minHeight: 100, paddingVertical: spacing.sm, textAlignVertical: 'top' },
   iconButton: { width: 48, height: 48, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
@@ -308,11 +320,12 @@ const useStyles = themedStyles((colors) => ({
   search: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md,
     borderRadius: radius.control, backgroundColor: colors.inset },
   searchInput: { flex: 1, borderWidth: 0, paddingHorizontal: 0, backgroundColor: 'transparent' },
-  segments: { flexDirection: 'row', flex: 1, backgroundColor: colors.inset, padding: spacing.xs, borderRadius: radius.control },
+  outlinedSearch: { backgroundColor: colors.paper, borderColor: colors.line, borderWidth: 1, paddingHorizontal: spacing.sm },
+  segments: { flexDirection: 'row', flex: 1, backgroundColor: colors.inset, gap: 3, padding: 3, borderRadius: 11 },
   verticalSegments: { flexDirection: 'column' },
   segment: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control - spacing.xs },
   selectedSegment: { backgroundColor: colors.paper, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
-  segmentLabel: { ...typography.button, color: colors.muted, textAlign: 'center' },
+  segmentLabel: { ...typography.button, fontSize: 13, color: colors.muted, textAlign: 'center' },
   selectedLabel: { color: colors.ink, fontWeight: '700' },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line },
   toggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

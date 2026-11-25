@@ -2,29 +2,37 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
 import type { QuestionDraft } from '@/question-draft';
 import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
+import { isPhotoFrame, type PhotoFrame } from '@/photo-framing';
 
 export const roundUploadStorageKey = (accountId: string) => `hul-pending-round-upload-${accountId}`;
 
 // Avatar preparations have no durable job. Older versions put them beside resumable round files.
 export async function cleanInterruptedPhotoUploads() {
   const uploadName = /^photo-upload-([a-f0-9-]{36})-(DETAIL|THUMBNAIL)\.jpg$/i;
+  // Source and derivative names are generated locally. A killed editor may leave either behind.
+  const draftName = /^round-.+-(?:prepared-[a-f0-9-]{36}-(?:detail|thumbnail)\.jpg|[a-f0-9-]{36}(?:\.[a-z0-9]+)?)$/i;
   for (const file of Paths.cache.list()) {
     if (file instanceof File && uploadName.test(file.name)) deleteDraftPhoto(file);
   }
   // Snapshot the files before reading the job index so a newly prepared round cannot be swept.
-  const files = Paths.document.list().filter((entry): entry is File => entry instanceof File && uploadName.test(entry.name));
+  const files = Paths.document.list().filter((entry): entry is File => entry instanceof File && (uploadName.test(entry.name) || draftName.test(entry.name)));
   if (!files.length) return;
-  const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(roundUploadStorageKey('')));
+  const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(roundUploadStorageKey('')) || key.startsWith('hul-round-draft-'));
   const pending = new Set<string>();
-  for (const [, value] of keys.length ? await AsyncStorage.multiGet(keys) : []) {
+  const referenced = new Set<string>();
+  for (const [storageKey, value] of keys.length ? await AsyncStorage.multiGet(keys) : []) {
     if (value === null) continue;
     const record = JSON.parse(value);
-    if (typeof record?.key !== 'string' || !/^[a-f0-9-]{36}$/i.test(record.key)) return;
-    pending.add(record.key.toLowerCase());
+    if (storageKey.startsWith(roundUploadStorageKey(''))
+      && (typeof record?.key !== 'string' || !/^[a-f0-9-]{36}$/i.test(record.key))) return;
+    if (typeof record?.key === 'string' && /^[a-f0-9-]{36}$/i.test(record.key)) pending.add(record.key.toLowerCase());
+    for (const name of [record?.photoName, record?.photoDetailName, record?.photoThumbnailName]) {
+      if (typeof name === 'string') referenced.add(name);
+    }
   }
   for (const file of files) {
-    const key = uploadName.exec(file.name)![1].toLowerCase();
-    if (!pending.has(key)) deleteDraftPhoto(file);
+    const upload = uploadName.exec(file.name);
+    if (upload ? !pending.has(upload[1].toLowerCase()) : !referenced.has(file.name)) deleteDraftPhoto(file);
   }
 }
 
@@ -41,6 +49,9 @@ export async function clearPendingRoundUpload(accountId: string) {
 export type RoundDraft = QuestionDraft & {
   title: string;
   photoName?: string;
+  photoDetailName?: string;
+  photoThumbnailName?: string;
+  photoFrame?: PhotoFrame;
   photoRejected?: boolean;
   textRejected?: boolean;
   assetId?: string;
@@ -49,6 +60,8 @@ export type RoundDraft = QuestionDraft & {
   step: 'moment' | 'questions' | 'send';
   idempotencyKey: string;
   publishPending?: boolean;
+  publishRecipientIds?: string[];
+  audienceReviewRequired?: boolean;
   sourceEditionId?: string;
   templateOriginId?: string;
   selectedTemplateId?: string;
@@ -92,6 +105,18 @@ export async function copyDraftPhoto(accountId: string, uri: string, id: string)
   }
 }
 
+export async function copyDraftPhotoVariant(accountId: string, uri: string, id: string, variant: 'detail' | 'thumbnail') {
+  const source = new File(uri);
+  const photo = new File(Paths.document, `${draftPhotoPrefix(accountId)}prepared-${id}-${variant}.jpg`);
+  try {
+    await source.copy(photo);
+    return photo;
+  } catch (error) {
+    deleteDraftPhoto(photo);
+    throw error;
+  }
+}
+
 export function deleteDraftPhoto(photo?: File) {
   try {
     if (photo?.exists) photo.delete();
@@ -115,6 +140,11 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
       || !Array.isArray(draft.groupIds) || !draft.groupIds.every((id) => typeof id === 'string')
       || !['moment', 'questions', 'send'].includes(draft.step)) return undefined;
     if (draft.photoName !== undefined && typeof draft.photoName !== 'string') return undefined;
+    if (draft.photoDetailName !== undefined && typeof draft.photoDetailName !== 'string') return undefined;
+    if (draft.photoThumbnailName !== undefined && typeof draft.photoThumbnailName !== 'string') return undefined;
+    if (draft.photoFrame !== undefined && !isPhotoFrame(draft.photoFrame)) return undefined;
+    if (draft.publishRecipientIds !== undefined && (!Array.isArray(draft.publishRecipientIds)
+      || !draft.publishRecipientIds.every((id) => typeof id === 'string'))) return undefined;
     if (draft.pendingPrompt !== undefined && typeof draft.pendingPrompt !== 'string') return undefined;
     // An older composer could save its prefilled questions just by opening the editor.
     if (!draft.title && !draft.photoName && !draft.assetId && !draft.pendingPrompt?.trim() &&

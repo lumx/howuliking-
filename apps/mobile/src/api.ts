@@ -57,6 +57,7 @@ export type Template = { id: string; title: string; questions: Question[]; isPub
   listed?: boolean; everListed?: boolean; editRevision?: number; phone?: boolean };
 type CreateRoundInput = {
   sourceEditionId?: string; measurementRevision?: string;
+  audienceConfirmed?: boolean;
   title: string;
   assetId: string;
   questions: Question[];
@@ -135,6 +136,7 @@ export const api = {
       idempotencyKey: body.idempotencyKey,
       publishRoundRequest: {
         title: body.title,
+        audienceConfirmed: body.audienceConfirmed,
         assetId: body.assetId, sourceEditionId: body.measurementRevision ? body.sourceEditionId : undefined, measurementRevision: body.measurementRevision,
         questions: body.questions.map((item) => item.prompt),
         recipients: { friendIds: body.friendIds, groupIds: body.groupIds },
@@ -162,7 +164,7 @@ export const api = {
 
   publishTemplate: (id: string, sessionId: string) => clients(sessionId).templates.publishTemplate({ id }),
   copyPublicTemplate: (shareId: string, sessionId: string) => clients(sessionId).templates.copyPublicTemplate({ shareId }),
-  notificationPreferences: (sessionId: string) => clients(sessionId).activity.getNotificationPreferences(),
+  notificationPreferences: (sessionId: string, signal?: AbortSignal) => clients(sessionId).activity.getNotificationPreferences({ signal }),
   updateNotificationPreference: (category: 'friendActivity' | 'roundInvites' | 'roundUpdates', enabled: boolean, sessionId: string) =>
     clients(sessionId).activity.updateNotificationPreference({ notificationPreferenceChange: { category, enabled } }),
   deviceStatus: (id: string, sessionId: string) => clients(sessionId).activity.getDeviceStatus({ id }),
@@ -172,7 +174,8 @@ export const api = {
   registerDevice: (id: string, fcmToken: string, sessionId: string) =>
     new ActivityApi(createApiConfiguration({ sessionId, deadlineMs: requestDeadlines.pushRegistrationMs }))
       .registerDevice({ id, deviceInput: { fcmToken } }),
-  report: (targetType: 'ROUND' | 'TEMPLATE' | 'ACCOUNT', targetId: string, reason: string, sessionId: string) => clients(sessionId).moderation.submitReport({ reportInput: { targetType, targetId, reason } }),
+  report: (targetType: 'ROUND' | 'TEMPLATE' | 'ACCOUNT', targetId: string, reason: string, sessionId: string, idempotencyKey: string) =>
+    clients(sessionId).moderation.submitReport({ reportInput: { targetType, targetId, reason }, idempotencyKey }),
 };
 
 export const apiBaseUrl = baseUrl;

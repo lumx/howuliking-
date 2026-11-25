@@ -8,7 +8,7 @@ export function useSettingsAction() {
   const [error, setError] = useState<string>();
   const running = useRef(false);
 
-  async function perform(action: () => Promise<void>, onError: (message: string) => void = setError) {
+  async function perform(action: () => Promise<void>, onError: (message: string, cause: unknown) => void = setError) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -18,7 +18,7 @@ export function useSettingsAction() {
     } catch (cause) {
       const message = cause instanceof AuthError || cause instanceof CodeVerificationError || (cause instanceof Error && cause.constructor === Error)
         ? cause.message : (await describeApiError(cause, 'Couldn’t complete that action. Try again.')).message;
-      onError(message);
+      onError(message, cause);
     } finally {
       running.current = false;
       setBusy(false);
@@ -29,6 +29,7 @@ export function useSettingsAction() {
 }
 
 export const useSettingsStyles = themedStyles((colors) => ({
+  section: { ...typography.caption, fontWeight: '700', color: colors.ink, marginTop: spacing.md, marginBottom: spacing.xs },
   name: { ...typography.item, color: colors.ink },
   detail: { ...typography.body, color: colors.muted, marginBottom: spacing.md },
 }));

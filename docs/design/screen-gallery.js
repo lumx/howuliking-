@@ -34,12 +34,12 @@ const journeys = [
     ['settings','Settings and privacy','Identity, notifications and safety each have a named destination.'],
     ['preferences','Notification settings','The device’s push status and the account’s category switches have separate sections.'],
     ['blocked','Blocked accounts','Review an unblock action. The account will need a new friend request.'],
-    ['changeEmail','Change email','Review the two-address verification step without sending mail.'],
+    ['changeEmail','Change email','Verify the current address, then the new one. Use the sample code 246810 for each step.'],
     ['diagnostics','Diagnostic sharing','Technical diagnostics and crash reports are independent choices.'],
     ['deleteAccount','Delete account','Review the consequence and leave through Keep account.']]},
   {name:'Profile & templates',start:['profile','templates','activity'],screens:[
     ['profile','Profile','Find a vote you cast or reopen a set of prompts.'],
-    ['templates','Templates','Use an illustrated starter or search the library by title.'],
+    ['templates','Templates','Use an illustrated starter, preview a directory listing or create a question set.'],
     ['activity','Your activity','Open your private saved ballot, then return to the history list.'],
     ['newTemplate','New template','Name your question set, edit its prompts and choose where to save it.'],
     ['edit','Edit profile','Update a display name or @username and return to the personal card.']]}
@@ -66,27 +66,30 @@ const summaryCards = (v, host, state) => {
      (visible?'<p class="section">Group averages</p>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join(''):''));
 };
 function banner(label,art,color=''){return '<div class="bulletin '+color+'">'+sticker(art)+title(label)+'</div>';}
-function eventRow(person,label,detail,action){return '<button class="eventrow" data-act="'+action+'">'+avatar(person)+'<span><strong>'+esc(label)+'</strong><small>'+esc(detail)+'</small></span>'+icon('chev')+'</button>';}
+function eventRow(person,label,detail,action,when){
+  return '<button class="eventrow" data-act="'+action+'">'+avatar(person)+'<span><strong>'+esc(label)+'</strong><small>'+esc(detail)+'</small>'+
+    (when?'<small class="event-time">'+esc(when)+'</small>':'')+'</span>'+icon('chev')+'</button>';
+}
 function invite(v){return '<article class="photo-poster"><img src="'+photo+'" alt="A microphone on the karaoke stage">'+sticker('tape')+'<div class="poster-copy"><p class="meta">Jules invited you</p><h3>Friday night set</h3><p class="sub">3 questions · Closes Friday at 10 pm</p>'+button('Vote now','ballot')+'</div></article>';}
 function home(v){
   const hosted=v.committed?row(v.committed.title,'No ratings yet · 0 of '+v.committed.to.length+' voted','hostresult','time'):row('Karaoke encore','3 of 5 invited friends voted','hostresult','time');
   return switcher(['To vote','My rounds'],v.homeTab,'hm-')+(v.homeTab?hosted:v.submitted?notice('You’re all caught up. Find your saved ratings in Profile → Your activity.'):invite(v));
 }
 function notifications(v){
-  return banner('Notifications','star')+'<p class="section">Today</p>'+eventRow('Jules','Friday night set',v.submitted?'Jules · Ratings saved':'Jules invited you to vote',v.submitted?'result':'ballot')+
-   (v.request==='pending'?eventRow('River','Friend request','River wants to be friends','requests'):'')+
+  return banner('Notifications','star')+'<p class="section">Today</p>'+eventRow('Jules','Friday night set',v.submitted?'Jules · Ratings saved':'Jules invited you to vote',v.submitted?'result':'ballot','10:42 AM')+
+   (v.request==='pending'?eventRow('River','Friend request','River wants to be friends','requestDetail','9:15 AM'):'')+
    '<div data-earlier>'+earlierNotifications(v)+'</div>';
 }
 function earlierNotifications(v){
  const messageId=v.key+'-earlier-error';
- if(v.earlierPage==='loaded')return '<p class="section">Earlier</p>'+eventRow('Sam','Karaoke encore','Your round · A friend voted','hostresult');
+ if(v.earlierPage==='loaded')return '<p class="section">Earlier</p>'+eventRow('Sam','Karaoke encore','Your round · A friend voted','hostresult','Nov 18');
  if(v.earlierPage==='failed')return '<p class="error-copy" id="'+messageId+'">Couldn’t load earlier notifications.</p>'+
    button('Try again','loadEarlier','secondary','aria-describedby="'+messageId+'"');
  return button('Load earlier notifications','loadEarlier','secondary');
 }
 function formField(v,label,value,key){
  const error=v.fieldErrors[key],id=v.key+'-'+key+'-error';
- const attributes=key==='sampleCode'?'inputmode="numeric" autocomplete="one-time-code" maxlength="6"':'maxlength="120"';
+ const attributes=(key==='sampleCode'||key==='addressCode')?'inputmode="numeric" autocomplete="one-time-code" maxlength="6"':'maxlength="120"';
  return '<label class="field">'+esc(label)+'<input data-field="'+key+'" value="'+esc(value)+'" '+attributes+
    (error?' aria-invalid="true" aria-describedby="'+id+'"':'')+'></label>'+
    (error?'<p class="field-error error-copy" id="'+id+'">'+esc(error)+'</p>':'');
@@ -103,7 +106,7 @@ function voting(v,review){
     prompts.map((q,i)=>{
       const val=v.votes[i];
       if(review)return read(q,val===null?'Unanswered':val+' / 5');
-      return '<section class="ballot-row"><div class="spaced"><h3>'+q+'</h3><span class="meta">'+(val===null?'Unanswered':val+' / 5')+'</span></div><div class="scale" role="group" aria-label="'+q+'">'+[0,1,2,3,4,5].map(n=>button(n===0?'0':'★'+n,'vote-'+i+'-'+n,'','aria-label="'+n+' out of 5 for '+q+'" aria-pressed="'+(val===n)+'"')).join('')+'</div></section>';
+      return '<section class="ballot-row"><div class="spaced"><h3>'+q+'</h3><span class="meta">'+(val===null?'Unanswered':'')+'</span></div><div class="scale" role="group" aria-label="'+q+'">'+[0,1,2,3,4,5].map(n=>button(n===0?'0':icon('star'),'vote-'+i+'-'+n,n===0?'zero':n<=val?'filled':'','aria-label="'+n+' out of 5 for '+q+'" aria-pressed="'+(val===n)+'"')).join('')+'</div></section>';
     }).join('')+(review?notice('Jules can see your name and scores.')+button('Submit ratings','submitSample','primary',complete?'':'disabled')+button('Edit ratings','editVotes','secondary'):button('Review ratings','ballotreview','primary',complete?'':'disabled'));
 }
 const identityCard=() => '<div class="joinposter"><span class="word">how u liking<b>?</b></span>'+sticker('star')+'<p>Rate things and experiences with friends.</p></div>';
@@ -116,7 +119,7 @@ function lookupResult(v){
  if(!v.lookupDone)return '';
  const handle=v.lookup.trim().toLowerCase().replace(/^@/,'');
  if(handle==='casey'){
-   return items(['Casey'])+'<p class="sub">@casey</p>'+(v.sentRequest?notice('Request sent.')+button('Cancel request','cancelRequest','secondary'):button('Send friend request','sendRequest'));
+   return items(['Casey'])+'<p class="sub">@casey</p>'+(v.sentRequest?notice('Request sent.')+button('View sent request','requests','secondary'):button('Send friend request','sendRequest'));
  }
  if(handle==='river'&&v.request==='pending')return eventRow('River','River','@river · Respond to request','requestDetail');
  if(handle==='river'&&v.request==='accepted')return items(['River'])+notice('Already friends.');
@@ -127,19 +130,19 @@ function requests(v){
  const sent=v.sentRequest?'<p class="section">Sent</p>'+items(['Casey'])+button('Cancel request','cancelRequest','secondary'):'';
  return '<p class="section">Received</p>'+received+sent;
 }
-const storageOptions=['On this phone','Private online','Anyone signed in with the link','Public directory'];
+const storageOptions=[['On this phone','On this phone'],['Private online','Private online'],['Anyone signed in with the link','Link access'],['Public directory','Listed publicly']];
 function templateEditor(v){
  const questions=v.templateQuestions.map((q,i)=>formField(v,'Question '+(i+1),q,'templateQ-'+i)).join('');
  return title('New template')+formField(v,'Name',v.templateName,'templateName')+questions+button('Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+
-  '<p class="section">Save template</p>'+storageOptions.map((label,i)=>'<label class="pick">'+label+'<input type="radio" name="destination-'+v.key+'" data-dest="'+i+'" '+(v.templateDest===i?'checked':'')+'></label>').join('')+
+  '<p class="section">Save template</p>'+storageOptions.map(([label],i)=>'<label class="pick">'+label+'<input type="radio" name="destination-'+v.key+'" data-dest="'+i+'" '+(v.templateDest===i?'checked':'')+'></label>').join('')+
   button('Save template','saveTemplate');
 }
 function savedTemplate(v){
  const t=v.personalTemplate;
- return title(t.name)+'<p class="sub">'+storageOptions[t.destination]+'</p>'+t.questions.map((q,i)=>read(q,String(i+1))).join('')+button('Use these questions','useSaved');
+ return (v.justSavedTemplate?notice('Template saved.'):'')+cover(t)+'<p class="sub">'+t.storage+'</p>'+templateQuestions(t)+button('Use '+questionCount(t),'useSaved');
 }
 function linkLanding(isFriend){
- return identityCard()+title(isFriend?'Friend invitation':'Shared template')+notice(isFriend?'Sign in to open this friend invitation.':'Sign in to view this template.')+button('Continue with email','signIn');
+ return identityCard()+title(isFriend?'Friend invitation':'Shared template')+notice(isFriend?'Sign in to open this friend invitation.':'Sign in to see the questions and use them in a round.')+button('Continue with email','signIn');
 }
 function galleryScreen(v,s){
  switch(s){
@@ -154,7 +157,8 @@ function galleryScreen(v,s){
  case 'individual':return title(v.selectedPerson)+'<p class="sub">Karaoke encore · Submitted ballot</p>'+prompts.map((p,i)=>read(p,v.personScores[i]+' / 5')).join('');
  case 'friends':return banner('Friends','star','rose')+button('Add friends','addFriend','secondary')+switcher(['Your friends','Requests'],v.friendsTab,'fr-')+(v.friendsTab?requests(v):items(eligiblePeople(v)));
  case 'requestDetail':return title('Friend request')+avatar('River')+'<h3>River</h3><p class="sub">@river</p>'+button('Accept request','resolve-accept')+button('Decline request','resolve-decline','secondary');
- case 'addFriend':return title('Add friends')+field('Exact username',v.lookup,'lookup')+button('Find account','lookupUser')+'<div data-lookup-result aria-live="polite">'+lookupResult(v)+'</div>';
+ case 'addFriend':return title('Add friends')+field('Exact username',v.lookup,'lookup')+button('Find account','lookupUser')+'<div data-lookup-result aria-live="polite">'+lookupResult(v)+'</div>'+
+    button('Share invite link','shareFriendLink','share-link')+'<div data-share-feedback role="status"></div>';
  case 'groups':return banner('Groups','dice')+button('New group','newGroup','secondary')+v.savedGroups.map((g,i)=>'<button class="groupTile" data-act="group-'+i+'"><span><strong>'+esc(g.name)+'</strong><small>'+g.members.length+' members</small></span>'+icon('chev')+'</button>').join('');
  case 'members':return groupDetail(v,false);
  case 'editGroup':return groupDetail(v,true);
@@ -163,20 +167,28 @@ function galleryScreen(v,s){
  case 'linkSender':return title('Friend invitation')+items(['River'])+'<p class="sub">@river</p><p class="hint">You can invite each other to rate things once you’re friends.</p>'+button('Accept friend request','acceptLink')+button('Not now','tab-home','secondary');
  case 'linkAccepted':return banner('You’re friends now','star','rose')+notice('New invitations appear under To vote on Home.')+button('Back to Home','tab-home');
  case 'newTemplate':return templateEditor(v);
- case 'templates':return templates(v)+(v.tab===0?button('New template','newTemplate','secondary'):'');
  case 'savedTemplate':return savedTemplate(v);
- case 'sharedQuestions':return cover(packs[2],2,false)+'<p class="sub">Shared by Jules · @jules</p><p class="section">Questions</p>'+packs[2].prompts.map((q,i)=>read(q,String(i+1))).join('')+button('Use these questions','useShared');
+ case 'sharedQuestions':return title('Shared template')+cover(directoryPack)+'<p class="sub">@'+directoryPack.author+'</p>'+templateQuestions(directoryPack)+button('Use template','useShared');
  case 'pendingSend':return title('Delivery unconfirmed')+'<img class="photo" src="'+photo+'" alt="Photo from the pending round"><h3>Friday night set</h3>'+notice('We couldn’t confirm whether your round was sent.')+button('Check delivery','checkSend');
  case 'landing':return identityCard()+title('Round invitation')+'<p class="sub">Sign in to open this invitation.</p>'+button('Continue with email','signIn');
  case 'signIn':return identityCard()+title('Sign in')+field('Email address',v.email,'sampleEmail')+button('Email me a code','requestSampleCode');
  case 'verifyCode':return title('Check your email')+'<p class="sub">Enter the six-digit code for '+esc(v.email)+'.</p>'+formField(v,'Verification code',v.code,'sampleCode')+button('Verify email','verifySample')+button('Use a different email','signIn','secondary');
  case 'setup':return title('Set up your profile')+avatar(v.name)+'<p class="hint">A profile photo is optional.</p>'+formField(v,'Display name',v.name,'setupName')+formField(v,'Username',v.username,'setupHandle')+button('Continue to invitation','finishSetup');
  case 'unavailable':return title('Round unavailable')+notice('You can’t open this invitation with this account.')+button('Go to Home','tab-home','secondary');
- case 'settings':return title('Settings and privacy')+'<p class="section">Account</p>'+row('Edit profile','','edit','person')+row('Change email','','changeEmail')+row('Notification settings','','preferences','bell')+'<p class="section">Privacy</p>'+row('Blocked accounts','','blocked')+row('Diagnostic sharing','','diagnostics')+row('Product analytics','','analytics')+button('Delete account','deleteAccount','warnBtn','data-danger');
+ case 'settings':return title('Settings and privacy')+(v.emailChanged?notice('Email changed.'):'')+'<p class="section">Account</p>'+row('Edit profile','','edit','person')+row('Change email','','changeEmail')+row('Notification settings','','preferences','bell')+'<p class="section">Privacy</p>'+row('Blocked accounts','','blocked')+row('Diagnostic sharing','','diagnostics')+row('Product analytics','','analytics')+button('Delete account','deleteAccount','warnBtn','data-danger');
  case 'blocked':return title('Blocked accounts')+(v.unblocked?notice('No blocked accounts.'):eventRow('Kai','Kai','@kai · Blocked','unblockConfirm'));
  case 'unblockConfirm':return title('Unblock Kai?')+notice('Either of you can send a new friend request after unblocking.')+button('Unblock','unblockSample')+button('Keep blocked','back','secondary');
- case 'changeEmail':return title('Change email')+field('New email address',v.nextEmail,'nextEmail')+button('Send verification codes','changeCodes');
- case 'changeCodes':return title('Verify both addresses')+notice('Verify the current and new addresses to finish changing your sign-in email.')+field('Current email code','','ignore')+field('New email code','','ignore')+button('Back to settings','settings','secondary');
+ case 'changeEmail':return title('Change email')+formField(v,'New email address',v.nextEmail,'nextEmail')+button('Send verification codes','changeCodes');
+ case 'currentEmailCode':
+ case 'newEmailCode':{
+   const current=s==='currentEmailCode';
+   return title(current?'1 of 2 · Current email':'2 of 2 · New email')+
+     (current?'':'<p class="sub">Verified · '+esc(v.email)+'</p>')+
+     '<p class="sub">Enter the code sent to '+esc(current?v.email:v.nextEmail)+'.</p>'+
+     formField(v,current?'Code for current email':'Code for new email',v.addressCode,'addressCode')+
+     (v.resentEmailCode?notice('A new code is on its way.'):'')+
+     button('Verify email','verifyAddress')+button('Send another code','resendAddressCode','secondary');
+ }
  case 'diagnostics':return title('Diagnostic sharing')+['App diagnostics','Crash reports'].map((x,i)=>'<label class="pick"><span>'+x+'</span><input type="checkbox" data-localtoggle="'+i+'" '+(v.diag[i]?'checked':'')+'></label>').join('');
  case 'analytics':return title('Product analytics')+notice('Allow measurement of product use for this account. Turn it off to erase linked measurements.')+button(v.analytics?'Turn off and erase analytics':'Allow analytics','toggleAnalytics','secondary');
  case 'deleteAccount':return title('Delete account')+notice('Deleting your account removes your profile, rounds and ratings. The app asks you to verify your identity first.')+button('Keep account','settings','secondary')+'<p class="hint">Identity verification and deletion are outside this sample.</p>';
@@ -185,6 +197,10 @@ function galleryScreen(v,s){
  }
 }
 function galleryAction(v,action){
+ if(action==='shareFriendLink'){
+   v.el.querySelector('[data-share-feedback]').textContent='On your phone, this opens the share sheet.';
+   return true;
+ }
  if(action==='loadEarlier'){
    v.earlierPage=v.earlierPage==='failed'?'loaded':'failed';
    const footer=v.el.querySelector('[data-earlier]');
@@ -213,6 +229,9 @@ function galleryAction(v,action){
  }
  if(action==='acceptLink'){v.request='accepted';v.stack=['linkAccepted'];render(v,true);return true;}
  if(action==='newGroup'){v.groupName='';v.groupEdits=new Set();go(v,'newGroup');return true;}
+ if(action==='newTemplate'){
+   v.templateName='';v.templateQuestions=[''];v.templateDest=0;v.fieldErrors={};go(v,'newTemplate');return true;
+ }
  if(action==='addTemplateQ'){
    if(v.templateQuestions.length<10)v.templateQuestions.push('');
    render(v);v.el.querySelector('[data-field="templateQ-'+(v.templateQuestions.length-1)+'"]').focus();return true;
@@ -223,11 +242,11 @@ function galleryAction(v,action){
    if(!name)errors.templateName='Give your template a name.';
    questions.forEach((q,i)=>{if(!q)errors['templateQ-'+i]='Enter a question.';});
    if(Object.keys(errors).length)return showFieldErrors(v,errors);
-   v.personalTemplate={name,questions,destination:v.templateDest};v.tab=0;v.query='';v.stack=['profile','templates','savedTemplate'];render(v,true);return true;
+   v.personalTemplate={id:'personal-template',title:name,prompts:questions,storage:storageOptions[v.templateDest][1]};
+   v.justSavedTemplate=true;v.tab=0;v.query='';v.stack.pop();go(v,'savedTemplate');return true;
  }
- if(action==='useShared'||action==='useSaved'){
-   v.draftPrompts=[...(action==='useShared'?packs[2].prompts:v.personalTemplate.questions)];go(v,'draft');return true;
- }
+ if(action==='openSavedTemplate'){v.justSavedTemplate=false;go(v,'savedTemplate');return true;}
+ if(action==='useShared'||action==='useSaved'){importPrompts(v,action==='useShared'?directoryPack:v.personalTemplate);return true;}
  if(action==='editGroup'){
    const g=v.savedGroups[v.pendingGroup];v.groupName=g.name;v.groupEdits=new Set(g.members);go(v,'editGroup');return true;
  }
@@ -241,11 +260,31 @@ function galleryAction(v,action){
  if(action==='lookupUser'){v.lookupDone=true;render(v,true);return true;}
  if(action==='resolve-accept'||action==='resolve-decline'){v.request=action==='resolve-accept'?'accepted':'declined';v.friendsTab=action==='resolve-accept'?0:1;v.stack=['profile','friends'];render(v,true);return true;}
  if(action==='checkSend'){v.committed={title:'Friday night set',to:['Jules','Sam']};v.stack=['sent'];render(v,true);return true;}
- if(action==='requestSampleCode'||action==='changeCodes'){
+ if(action==='requestSampleCode'){
    const field=v.el.querySelector('input');field.type='email';field.required=true;
    if(!field.reportValidity())return true;
-   if(action==='requestSampleCode'){v.code='';delete v.fieldErrors.sampleCode;}
-   go(v,action==='requestSampleCode'?'verifyCode':'changeCodes');return true;
+   v.code='';delete v.fieldErrors.sampleCode;go(v,'verifyCode');return true;
+ }
+ if(action==='changeEmail'){
+   v.emailChanged=false;v.fieldErrors={};go(v,'changeEmail');return true;
+ }
+ if(action==='changeCodes'){
+   const email=v.nextEmail.trim();
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.toLowerCase()===v.email.toLowerCase()){
+     return showFieldErrors(v,{nextEmail:'Enter a different, valid email address.'});
+   }
+   v.nextEmail=email;v.addressCode='';v.resentEmailCode=false;v.fieldErrors={};go(v,'currentEmailCode');return true;
+ }
+ if(action==='resendAddressCode'){
+   v.addressCode='';v.fieldErrors={};v.resentEmailCode=true;render(v);
+   v.el.querySelector('[data-field="addressCode"]').focus();return true;
+ }
+ if(action==='verifyAddress'){
+   if(v.addressCode!=='246810')return showFieldErrors(v,{addressCode:'That code didn’t verify this address. Check it or request another code.'});
+   v.addressCode='';v.resentEmailCode=false;v.fieldErrors={};
+   if(v.stack.at(-1)==='currentEmailCode'){v.stack[v.stack.length-1]='newEmailCode';render(v,true);}
+   else{v.email=v.nextEmail;v.emailChanged=true;v.stack=v.stack.slice(0,v.stack.lastIndexOf('settings')+1);go(v,'settings');}
+   return true;
  }
  if(action==='verifySample'){
    if(v.code!=='246810')return showFieldErrors(v,{sampleCode:'That code didn’t work. Enter the six-digit code from your latest email.'});
@@ -275,7 +314,7 @@ function galleryInput(v,target){
  if(target.dataset.dest!==undefined){v.templateDest=Number(target.dataset.dest);return true;}
  if(field?.startsWith('templateQ-')){v.templateQuestions[Number(field.split('-')[1])]=target.value;return true;}
  if(localtoggle!==undefined){v.diag[Number(localtoggle)]=target.checked;return true;}
- const fieldKeys={lookup:'lookup',groupName:'groupName',sampleEmail:'email',sampleCode:'code',setupName:'name',setupHandle:'username',nextEmail:'nextEmail',templateName:'templateName'};
+ const fieldKeys={lookup:'lookup',groupName:'groupName',sampleEmail:'email',sampleCode:'code',setupName:'name',setupHandle:'username',nextEmail:'nextEmail',addressCode:'addressCode',templateName:'templateName'};
  if(fieldKeys[field]){
    v[fieldKeys[field]]=target.value;
    if(field==='lookup'){v.lookupDone=false;v.el.querySelector('[data-lookup-result]').replaceChildren();}
@@ -289,8 +328,8 @@ function setScreen(index,key){
  Object.assign(v,make(v.el.id,key),{
    gallery:true,votes:key==='ballotreview'?[0,5,4]:[null,null,null],submitted:null,
    lookup:'@casey',lookupDone:false,sentRequest:false,fieldErrors:{},earlierPage:'idle',unblocked:false,analytics:false,email:'milo@example.test',code:'',name:'Milo Park',username:'milopark',
-   nextEmail:'milo.new@example.test',diag:[false,false],savedGroups:groups.map(g=>({name:g.name,members:[...g.members]})),
-   returnTo:key==='friendLink'||key==='templateLink'?key:'landing',personalTemplate:null,
+   nextEmail:'milo.new@example.test',addressCode:'',emailChanged:false,resentEmailCode:false,diag:[false,false],savedGroups:groups.map(g=>({name:g.name,members:[...g.members]})),
+   returnTo:key==='friendLink'||key==='templateLink'?key:'landing',personalTemplate:null,justSavedTemplate:false,
    templateName:'Coffee run',templateQuestions:['Flavor','Would order again'],templateDest:0,
    groupName:key==='newGroup'?'':groups[0].name,groupEdits:new Set(key==='newGroup'?[]:groups[0].members),draftPrompts:[...prompts],
    committed:key==='sent'?{title:'Friday night set',to:['Jules','Sam']}:null

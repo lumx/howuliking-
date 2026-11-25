@@ -1,6 +1,29 @@
-import { Redirect, useLocalSearchParams } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { AccountLoadingScreen } from '@/components/account-loading-screen';
+import { exitScreen } from '@/components/done-button';
+import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
+import { RoundUnavailable } from '@/components/round-unavailable';
+import { Button, Header, ScrollScreen } from '@/components/ui';
+import { roundRouteId } from '@/round-access';
+import { useSession } from '@/state';
 
 export default function RoundUniversalLink() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  return <Redirect href={{ pathname: '/round/[id]', params: { id } }} />;
+  const { id: routeId } = useLocalSearchParams<{ id: string }>();
+  const id = roundRouteId(routeId);
+  const { loading, sessionId, sessionError, demoMode } = useSession();
+  const router = useRouter();
+  if (!id) return <RoundUnavailable />;
+  if (loading) return <AccountLoadingScreen message="Loading invitation…" />;
+  if (sessionId || sessionError || demoMode) {
+    return <Redirect href={{ pathname: '/round/[id]', params: { id } }} />;
+  }
+  return (
+    <ScrollScreen>
+      <GalleryBack onPress={() => exitScreen(router)} />
+      <IdentityPoster />
+      <Header title="Round invitation" subtitle="Sign in to open this invitation." />
+      <Button label="Continue with email" onPress={() =>
+        router.push({ pathname: '/(auth)/sign-in', params: { redirect: '/r/' + id } })} />
+    </ScrollScreen>
+  );
 }

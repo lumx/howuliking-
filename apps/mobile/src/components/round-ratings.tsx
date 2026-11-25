@@ -1,12 +1,9 @@
-import { useState } from 'react';
-import { Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { Text, View, useWindowDimensions } from 'react-native';
 import type { Round, RoundResults } from '@howuliking/api-client';
-import { maxScore, ScoreIcon, StarScore, starChoices } from '@/components/star-score';
-import { Card, Divider } from '@/components/ui';
+import { maxScore, StarPicker } from '@/components/star-score';
 import { testIds } from '@/test-ids';
-import { radius, themedStyles, spacing, typography, useColors } from '@/theme';
+import { themedStyles, spacing, typography, useColors } from '@/theme';
 
-const ratings = [0, ...starChoices] as const;
 const averageFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 type Questions = Round['questions'];
 type Summary = NonNullable<RoundResults['summary']>;
@@ -23,53 +20,20 @@ export function RoundBallot({ questions, scores, reviewing, disabled, onScore }:
     {questions.map(({ id, label }, index) => {
       const score = scores[id];
       return <View key={id}>
-        {index > 0 && <Divider />}
         {reviewing ? <RatingRow question={label} score={score} /> : (
           <View style={styles.question}>
             <View style={styles.questionHeading}>
               <Text accessibilityRole="header" style={[styles.label, styles.flex]}>{label}</Text>
               {score === undefined ? <Text style={styles.selection}>Unanswered</Text>
-                : <RatingValue score={score} label={`Your rating for ${label}`} />}
+                : null}
             </View>
-            <RatingPicker question={label} position={index + 1} value={score} disabled={disabled}
+            <StarPicker label={label} allowZero testID={(value) => testIds.ballot.score(index + 1, value)} value={score} disabled={disabled}
               onChange={(value) => onScore(id, value)} />
           </View>
         )}
       </View>;
     })}
   </View>;
-}
-
-function RatingPicker({ question, position, value, disabled, onChange }: {
-  question: string;
-  position: number;
-  value?: number;
-  disabled: boolean;
-  onChange: (score: number) => void;
-}) {
-  const styles = useStyles();
-  const { fontScale, width: screenWidth } = useWindowDimensions();
-  const [width, setWidth] = useState(0);
-  const availableWidth = width || screenWidth - 2 * spacing.md;
-  const twoRows = availableWidth - 2 * spacing.xs < ratings.length * Math.max(48, Math.ceil(30 * fontScale)) + 3 * (ratings.length - 1);
-
-  return (
-    <View accessible={false} accessibilityRole="radiogroup" accessibilityLabel={question} style={styles.ratingRow}
-      onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
-      {ratings.map((score) => {
-        const checked = value === score;
-        return (
-          <Pressable key={score} testID={testIds.ballot.score(position, score)} accessibilityRole="radio"
-            accessibilityLabel={`${score} out of ${maxScore} for ${question}`} accessibilityState={{ checked, disabled }}
-            style={({ pressed }) => [styles.ratingButton, twoRows && styles.twoRows, checked && styles.ratingSelected, pressed && styles.pressed]}
-            disabled={disabled} onPress={() => onChange(score)}>
-            {score > 0 && <ScoreIcon filled={false} size={13} />}
-            <Text accessible={false} style={[styles.ratingNumber, checked && styles.selectedNumber]}>{score}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
 }
 
 function RatingValue({ score, label, average, prominent, testID }: {
@@ -98,28 +62,35 @@ export function RatingScoreboard({ summary, isHost }: { summary: Summary; isHost
   const stacked = (width - 4 * spacing.md) / fontScale < 288;
   const participation = summary.invitedCount === 1 ? 'invited friend voted' : 'invited friends voted';
   return (
-    <View style={[styles.scoreboard, stacked && styles.stackedScoreboard]}>
-      <View style={!stacked && styles.metric}>
-        {summary.average != null ? <>
-          <Text style={styles.note}>Overall average</Text>
-          <RatingValue score={summary.average} label="Overall average" average prominent testID={testIds.results.overall} />
-        </> : isHost ? <Text style={styles.summaryTitle}>No ratings yet</Text> : <>
-          <Text style={styles.note}>Your ballot</Text>
-          <Text style={styles.summaryTitle}>Saved</Text>
-        </>}
+    <View>
+      <View style={styles.rule} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <View style={styles.dashedRule} />
       </View>
-      <View style={!stacked && styles.metric}>
-        <Text style={styles.note}>Participation</Text>
-        <Text accessible accessibilityLabel={`${summary.votedCount} of ${summary.invitedCount} ${participation}`} style={styles.participation}>
-          <Text style={styles.count}>{summary.votedCount} of {summary.invitedCount}</Text>{'\n'}{participation}
-        </Text>
+      <View style={[styles.scoreboard, stacked && styles.stackedScoreboard]}>
+        <View style={!stacked && styles.metric}>
+          {summary.average != null ? <>
+            <Text style={styles.metricLabel}>Overall average</Text>
+            <RatingValue score={summary.average} label="Overall average" average prominent testID={testIds.results.overall} />
+          </> : isHost ? <Text style={styles.summaryTitle}>No ratings yet</Text> : <>
+            <Text style={styles.metricLabel}>Your ballot</Text>
+            <Text style={styles.summaryTitle}>Saved</Text>
+          </>}
+        </View>
+        <View style={!stacked && styles.metric}>
+          <Text style={styles.metricLabel}>Participation</Text>
+          <View accessible accessibilityLabel={`${summary.votedCount} of ${summary.invitedCount} ${participation}`} style={styles.participation}>
+            <Text style={styles.count}>{summary.votedCount} of {summary.invitedCount}</Text>
+            <Text style={styles.note}>{participation}</Text>
+          </View>
+        </View>
       </View>
     </View>
   );
 }
 
-function RatingRow({ question, score, average, testID }: {
+function RatingRow({ question, score, average, testID, author }: {
   question: string;
+  author?: string;
   score?: number | null;
   average?: boolean;
   testID?: string;
@@ -129,7 +100,7 @@ function RatingRow({ question, score, average, testID }: {
   return <View style={[styles.ratingReadRow, fontScale > 1.5 && styles.stackedRow]}>
     <Text accessibilityRole="header" style={[styles.label, fontScale <= 1.5 && styles.flex]}>{question}</Text>
     {score == null ? <Text style={styles.selection}>{average ? 'No average yet' : 'Unanswered'}</Text>
-      : <RatingValue score={score} label={average ? `Average for ${question}` : `Your rating for ${question}`}
+      : <RatingValue score={score} label={average ? `Average for ${question}` : author ? `${author}’s rating for ${question}` : `Your rating for ${question}`}
           average={average} testID={testID} />}
   </View>;
 }
@@ -153,20 +124,16 @@ export function RatingSummary({ questions, summary, ownBallot, hostName, isHost,
       : 'Group averages appear after three friends vote.'}</Text> : null}
     {!isHost && ownBallot ? <View style={styles.results}>
       <Text accessibilityRole="header" style={styles.heading}>Your ratings</Text>
-      {questions.map(({ id, label }, index) => <View key={id}>
-        {index > 0 && <Divider />}
-        <RatingRow question={label} score={ownScores.get(id)} testID={testIds.results.ownScore(index + 1)} />
-      </View>)}
-      <Text style={styles.note}>{hostName} can see your name and scores.</Text>
+      {questions.map(({ id, label }, index) => <RatingRow key={id}
+        question={label} score={ownScores.get(id)} testID={testIds.results.ownScore(index + 1)} />)}
+      <Text style={[styles.note, styles.privacy]}>{hostName} can see your name and scores.</Text>
     </View> : null}
     {showAverages ? <View style={styles.results}>
       <Text accessibilityRole="header" style={styles.heading}>
         {isHost ? closed ? 'Final results' : 'Live results' : 'Group averages'}
       </Text>
-      {questions.map(({ id, label }, index) => <View key={id}>
-        {index > 0 && <Divider />}
-        <RatingRow question={label} score={averages.get(id)} average testID={testIds.results.question(index + 1)} />
-      </View>)}
+      {questions.map(({ id, label }, index) => <RatingRow key={id}
+        question={label} score={averages.get(id)} average testID={testIds.results.question(index + 1)} />)}
     </View> : null}
   </>;
 }
@@ -175,51 +142,37 @@ export function IndividualRating({ questions, ballot }: {
   questions: Questions;
   ballot: NonNullable<RoundResults['ballots']>[number];
 }) {
-  const styles = useStyles();
-  const { voter, scores } = ballot;
-  const byQuestion = new Map(scores.map(({ questionId, score }) => [questionId, score]));
-  return (
-    <Card>
-      <Text style={styles.label}>{voter.displayName}</Text>
-      {questions.map((question) => <View key={question.id} style={styles.row}>
-        <Text style={[styles.note, styles.flex]}>{question.label}</Text>
-        {byQuestion.has(question.id)
-          ? <StarScore score={byQuestion.get(question.id)!} label={`Rating for ${question.label}`} />
-          : <Text style={styles.note}>Unanswered</Text>}
-      </View>)}
-    </Card>
-  );
+  const byQuestion = new Map(ballot.scores.map(({ questionId, score }) => [questionId, score]));
+  return <View>{questions.map(({ id, label }) =>
+    <RatingRow key={id} question={label} score={byQuestion.get(id)} author={ballot.voter.displayName} />)}</View>;
 }
 
 const useStyles = themedStyles((colors) => ({
   ballotQuestions: { marginBottom: spacing.sm },
-  question: { paddingVertical: spacing.sm, gap: spacing.sm },
+  question: { paddingVertical: 7, gap: 6 },
   questionHeading: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
-  label: { ...typography.item, color: colors.ink },
-  ratingRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 3, padding: spacing.xs, borderRadius: radius.control, backgroundColor: colors.inset },
-  ratingButton: { flexDirection: 'row', gap: 2, flexGrow: 1, flexBasis: 48, minWidth: 48, minHeight: 48,
-    alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent', borderRadius: radius.control - 2 },
-  twoRows: { flexBasis: '30%' },
-  ratingSelected: { borderColor: colors.action, backgroundColor: colors.actionSoft },
-  pressed: { opacity: 0.68 },
-  ratingNumber: { ...typography.body, color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  selectedNumber: { color: colors.action },
-  selection: { ...typography.caption, color: colors.muted, maxWidth: '45%', textAlign: 'right' },
-  ratingValue: { ...typography.item, color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  scoreboard: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.sm, flexDirection: 'row', gap: spacing.md },
+  label: { ...typography.item, fontSize: 16, lineHeight: 20, fontWeight: '700', color: colors.ink },
+  selection: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.muted, maxWidth: '45%', textAlign: 'right' },
+  ratingValue: { ...typography.caption, color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  rule: { height: 1, overflow: 'hidden' },
+  dashedRule: { height: 6, borderStyle: 'dashed', borderWidth: 1, borderColor: colors.line },
+  scoreboard: { paddingTop: 12, flexDirection: 'row', gap: 12 },
   stackedScoreboard: { flexDirection: 'column' },
   metric: { flex: 1, minWidth: 0 },
   overallScale: { ...typography.caption, lineHeight: undefined, color: colors.muted },
-  overallValue: { fontSize: 42, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  participation: { ...typography.caption, lineHeight: undefined, color: colors.ink },
-  count: { ...typography.title, lineHeight: undefined, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  summaryTitle: { ...typography.heading, color: colors.ink, fontWeight: '800' },
-  threshold: { ...typography.body, color: colors.muted, marginBottom: spacing.md },
+  overallValue: { fontSize: 42, fontWeight: '800', letterSpacing: -3.5, fontVariant: ['tabular-nums'] },
+  participation: { gap: spacing.xs },
+  count: { ...typography.title, color: colors.ink, fontSize: 27, lineHeight: 30, letterSpacing: -1, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  summaryTitle: { ...typography.item, color: colors.ink, fontWeight: '800' },
+  threshold: { ...typography.caption, color: colors.muted, marginBottom: spacing.md, padding: 12,
+    backgroundColor: colors.paper, borderRadius: 9, borderWidth: 1, borderColor: colors.line },
   results: { marginBottom: spacing.md },
   flex: { flex: 1 },
   note: { ...typography.caption, color: colors.muted },
-  heading: { ...typography.section, color: colors.ink },
-  ratingReadRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, paddingVertical: spacing.sm },
+  heading: { ...typography.section, color: colors.ink, fontSize: 18, fontWeight: '700', letterSpacing: -0.65 },
+  metricLabel: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.ink, marginBottom: spacing.xs },
+  privacy: { marginTop: spacing.sm },
+  ratingReadRow: { flexDirection: 'row', alignItems: 'baseline', minHeight: 42, gap: spacing.sm,
+    paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
   stackedRow: { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.xs },
-  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.sm },
 }));

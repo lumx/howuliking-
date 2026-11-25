@@ -4,9 +4,13 @@ import * as SecureStore from 'expo-secure-store';
 import { unwrapDevLaunchURL } from 'expo-linking';
 import { randomUUID } from 'expo-crypto';
 import { Platform } from 'react-native';
+import { isNotificationId } from './push-open.ts';
+import { isPhotoFrame, type PhotoFrame } from './photo-framing.ts';
 
 export type ProfilePickerScreen = '/edit-profile' | '/(auth)/profile-setup';
-export type ProfilePickerDraft = { name: string; username: string; redirect?: string; previousPhoto?: string | null };
+export type ProfilePickerDraft = {
+  name: string; username: string; redirect?: string; previousPhoto?: string | null; previousFrame?: PhotoFrame;
+};
 type PickerTarget = { screen: '/new-round'; draft: string; templateId?: string } | { screen: ProfilePickerScreen; profile: ProfilePickerDraft };
 type Intent = {
   id: string;
@@ -24,9 +28,12 @@ let active = false;
 let writes = Promise.resolve();
 
 export function profileReturnPath(path: unknown) {
+  const requestPrefix = '/friends?view=requests&requestId=';
+  if (typeof path === 'string' && path.startsWith(requestPrefix) && isNotificationId(path.slice(requestPrefix.length))) return path;
   if (path === '/activity' || path === '/your-activity' || path === '/templates' || path === '/new-round' || path === '/friends' ||
-    path === '/friends?view=requests' || path === '/groups' || path === '/notifications' ||
-    path === '/settings/blocked' || path === '/settings/email') return path;
+    path === '/friends?view=add' || path === '/friends?view=requests' || path === '/groups' || path === '/notifications' ||
+    path === '/profile' || path === '/edit-profile' || path === '/settings' || path === '/settings/blocked' || path === '/settings/analytics' ||
+    path === '/settings/email' || path === '/settings/email?verify=1') return path;
   if (typeof path === 'string' && /^\/(r|f|t)\/[\w-]{1,100}$/.test(path)) return path;
 }
 
@@ -76,7 +83,8 @@ async function withProfile(intent: Intent): Promise<Intent & { profile?: Profile
       typeof saved.name !== 'string' || typeof saved.username !== 'string') return intent;
   return { ...intent, profile: { name: saved.name, username: saved.username,
     redirect: intent.screen === '/(auth)/profile-setup' ? profileReturnPath(saved.redirect) : undefined,
-    previousPhoto: saved.previousPhoto === null || typeof saved.previousPhoto === 'string' ? saved.previousPhoto : undefined } };
+    previousPhoto: saved.previousPhoto === null || typeof saved.previousPhoto === 'string' ? saved.previousPhoto : undefined,
+    ...(typeof saved.previousPhoto === 'string' && isPhotoFrame(saved.previousFrame) ? { previousFrame: saved.previousFrame } : {}) } };
 }
 
 export async function pickForEditor(owner: string, target: PickerTarget, pick: () => Promise<ImagePicker.ImagePickerResult>) {
@@ -94,8 +102,8 @@ export async function pickForEditor(owner: string, target: PickerTarget, pick: (
       if (previous) await AsyncStorage.removeItem(key);
       if (previous && previous.screen !== '/new-round') await SecureStore.deleteItemAsync(profileKey);
       if (screen !== '/new-round') {
-        const { name, username, redirect, previousPhoto } = target.profile;
-        await SecureStore.setItemAsync(profileKey, JSON.stringify({ id, owner, screen, name, username, previousPhoto,
+        const { name, username, redirect, previousPhoto, previousFrame } = target.profile;
+        await SecureStore.setItemAsync(profileKey, JSON.stringify({ id, owner, screen, name, username, previousPhoto, previousFrame,
           redirect: screen === '/(auth)/profile-setup' ? profileReturnPath(redirect) : undefined }), {
           keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
         });

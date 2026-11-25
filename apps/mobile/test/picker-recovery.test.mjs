@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { registerProvider } from './provider-fixture.mjs';
+import { centeredPhotoFrame } from '../src/photo-framing.ts';
 
 const storage = new Map();
 const secureStorage = new Map();
@@ -92,19 +93,51 @@ test('profile recovery checks the secure snapshot identity', async () => {
   await clearPicker('second');
 });
 
+test('a previous profile crop survives picker recovery in the private profile snapshot', async () => {
+  const screen = '/edit-profile';
+  const previousPhoto = 'file:///previous.jpg';
+  const previousFrame = { ...centeredPhotoFrame('previous-revision'), thumbY: 0.8 };
+  let snapshot;
+  await pickForEditor('A', { screen, profile: { name: 'Name', username: 'name', previousPhoto, previousFrame } }, async () => {
+    snapshot = [storage.get(key), secureStorage.get(profileKey)];
+    assert.doesNotMatch(snapshot[0], /previous/);
+    return asset;
+  });
+  storage.set(key, snapshot[0]);
+  secureStorage.set(profileKey, snapshot[1]);
+  const { id } = await interruptedPicker();
+  const recovered = await recoveredPhoto(id, 'A', screen);
+  assert.equal(recovered.uri, asset.assets[0].uri);
+  assert.equal(recovered.profile.previousPhoto, previousPhoto);
+  assert.deepEqual(recovered.profile.previousFrame, previousFrame);
+  secureStorage.set(profileKey, JSON.stringify({ ...JSON.parse(snapshot[1]), previousFrame: { ...previousFrame, thumbY: 3 } }));
+  assert.equal((await recoveredPhoto(id, 'A', screen)).profile.previousFrame, undefined);
+  await clearPicker(id);
+});
+
 test('only allowed in-app destinations are restored and a cold link takes precedence', () => {
   assert.equal(profileReturnPath('/r/example'), '/r/example');
+  assert.equal(profileReturnPath('/f/example'), '/f/example');
   assert.equal(profileReturnPath('/t/example'), '/t/example');
   assert.equal(profileReturnPath('/new-round'), '/new-round');
   assert.equal(profileReturnPath('/friends'), '/friends');
   assert.equal(profileReturnPath('/friends?view=requests'), '/friends?view=requests');
+  assert.equal(profileReturnPath('/friends?view=add'), '/friends?view=add');
+  const exactRequest = '/friends?view=requests&requestId=00000000-0000-4000-8000-000000000011';
+  assert.equal(profileReturnPath(exactRequest), exactRequest);
+  assert.equal(profileReturnPath(exactRequest + '&redirect=/settings'), undefined);
   assert.equal(profileReturnPath('/groups'), '/groups');
   assert.equal(profileReturnPath('/activity'), '/activity');
   assert.equal(profileReturnPath('/your-activity'), '/your-activity');
   assert.equal(profileReturnPath('/notifications'), '/notifications');
+  assert.equal(profileReturnPath('/edit-profile'), '/edit-profile');
+  assert.equal(profileReturnPath('/profile'), '/profile');
+  assert.equal(profileReturnPath('/settings'), '/settings');
   assert.equal(profileReturnPath('/settings/blocked'), '/settings/blocked');
   assert.equal(profileReturnPath('/settings/email'), '/settings/email');
-  for (const destination of ['/friends?view=requests&redirect=/settings', 'https://example.test/f/id', '//example.test', '/f/id?redirect=/settings', '/settings', ['/r/example']]) {
+  assert.equal(profileReturnPath('/settings/email?verify=1'), '/settings/email?verify=1');
+  assert.equal(profileReturnPath('/templates'), '/templates');
+  for (const destination of ['/friends?view=requests&redirect=/settings', 'https://example.test/f/id', '//example.test', '/f/id?redirect=/settings', '/settings/email?verify=2', ['/r/example']]) {
     assert.equal(profileReturnPath(destination), undefined);
   }
   assert.equal(hasExplicitLaunchPath(null), false);

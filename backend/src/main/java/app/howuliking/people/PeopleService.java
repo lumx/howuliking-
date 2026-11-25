@@ -120,7 +120,7 @@ public class PeopleService {
                 rs.getString("status"), rs.getObject("created_at", OffsetDateTime.class)), user, user);
     }
 
-    public DirectoryPage<Person> friendsPage(UUID owner, String q, String cursor, UUID groupId) {
+    public DirectoryPage<Person> friendsPage(UUID owner, String q, String cursor, UUID groupId, boolean membersOnly) {
         String query = """
                 select a.id, a.username, a.display_name, media.id as avatar_id, lower(coalesce(a.display_name, a.username)) page_key,
                     exists (select 1 from friend_group_members m where m.group_id = :group and m.user_id = a.id) member
@@ -128,27 +128,32 @@ public class PeopleService {
                 left join media_assets media on media.id = a.avatar_id and media.owner_id = a.id and media.kind = 'AVATAR' and media.ready
                 where f.user_id = :owner
                     and (cast(:group as uuid) is null or exists (select 1 from friend_groups g where g.id = :group and g.owner_id = :owner))
+                    and (not :membersOnly or exists (
+                        select 1 from friend_group_members m where m.group_id = :group and m.user_id = a.id))
                     and not exists (select 1 from blocks b where (b.blocker_id, b.blocked_id) in ((:owner, a.id), (a.id, :owner)))
                     and strpos(lower(concat_ws(' ', a.display_name, a.username)), lower(:q)) > 0
                 """;
-        var params = new HashMap<String, Object>(Map.of("owner", owner, "q", DirectoryPage.search(q)));
+        var params = new HashMap<String, Object>(Map.of("owner", owner, "q", DirectoryPage.search(q), "membersOnly", membersOnly));
         params.put("group", groupId);
         return DirectoryPage.read(jdbc, query, params, cursor, false, (row, index) ->
                 new Person(row.getObject("id", UUID.class), row.getString("display_name"), row.getString("username"))
                     .avatarId(row.getObject("avatar_id", UUID.class)).groupMember(row.getBoolean("member")));
     }
 
-    public DirectoryPage<FriendRequest> requestsPage(UUID owner, String q, String cursor) {
+    public DirectoryPage<FriendRequest> requestsPage(UUID owner, String q, String cursor, UUID requestId) {
         String query = """
                 select r.id, r.created_at page_key, s.id sender, s.display_name sender_name, s.username sender_username,
                     t.id recipient, t.display_name recipient_name, t.username recipient_username
                 from friend_requests r join active_profiles s on s.id = r.sender_id join active_profiles t on t.id = r.recipient_id
                 where :owner in (s.id,t.id) and r.status = 'PENDING'
+                    and (cast(:requestId as uuid) is null or r.id = :requestId)
                     and not exists (select 1 from blocks b where (b.blocker_id, b.blocked_id) in ((s.id,t.id),(t.id,s.id)))
                     and strpos(lower(case when s.id = :owner then concat_ws(' ',t.display_name,t.username)
                         else concat_ws(' ',s.display_name,s.username) end), lower(:q)) > 0
                 """;
-        return DirectoryPage.read(jdbc, query, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, true,
+        var params = new HashMap<String, Object>(Map.of("owner", owner, "q", DirectoryPage.search(q)));
+        params.put("requestId", requestId);
+        return DirectoryPage.read(jdbc, query, params, cursor, true,
                 (rs, n) -> new FriendRequest(rs.getObject("id", UUID.class),
                         new Person(rs.getObject("sender", UUID.class), rs.getString("sender_name"), rs.getString("sender_username")),
                         new Person(rs.getObject("recipient", UUID.class), rs.getString("recipient_name"), rs.getString("recipient_username")),

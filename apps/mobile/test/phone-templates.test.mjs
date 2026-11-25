@@ -32,7 +32,7 @@ registerProvider('phone-templates.ts', {
       rename(name) { fs.renameSync(this.path,path.join(path.dirname(this.path),name)); }
     }`,
 });
-const { phoneTemplate, savePhoneCopy, syncReceipt, recoverPhoneTemplates, phoneTemplates, clearPhoneTemplates } =
+const { phoneTemplate, savePhoneCopy, syncReceipt, readPhoneLibrary, clearPhoneTemplates } =
   await import('../src/phone-templates.ts');
 
 test('two offline saves retain one ordered account-scoped snapshot and recover a pending receipt', async t => {
@@ -42,8 +42,8 @@ test('two offline saves retain one ordered account-scoped snapshot and recover a
     listing: { id: 'edition', tagIds: ['night'], description: 'An evening' } };
   const id = await savePhoneCopy('A', 'session-A', source);
   assert.equal(await savePhoneCopy('A', 'session-A', source), id);
-  assert.equal(phoneTemplates('A').length, 1);
-  assert.equal(phoneTemplates('B').length, 0);
+  assert.equal(readPhoneLibrary('A').items.length, 1);
+  assert.equal(readPhoneLibrary('B').items.length, 0);
   const template = phoneTemplate('A', id);
   assert.equal(template.pendingReceipt, true);
   assert.deepEqual(template.questions.map(q => q.prompt), source.questions);
@@ -62,13 +62,32 @@ test('two offline saves retain one ordered account-scoped snapshot and recover a
   assert.equal(phoneTemplate('A', updatedId).sourceShareId, 'new-token');
   const journal = join(root, 'templates', 'A', id + '.pending');
   writeFileSync(journal, '{');
-  recoverPhoneTemplates('A');
   assert.equal(phoneTemplate('A', id).title, 'Night');
   writeFileSync(journal, JSON.stringify({ ...template, title: 'Recovered' }));
-  recoverPhoneTemplates('A');
   assert.equal(phoneTemplate('A', id).title, 'Recovered');
   await savePhoneCopy('B', 'session-B', source);
   clearPhoneTemplates('A');
-  assert.equal(phoneTemplates('A').length, 0);
-  assert.equal(phoneTemplates('B').length, 1);
+  assert.equal(readPhoneLibrary('A').items.length, 0);
+  assert.equal(readPhoneLibrary('B').items.length, 1);
+});
+
+test('damaged files do not hide healthy templates or prevent save receipts', async t => {
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  globalThis.recordReceipt = async () => { throw new TypeError('Offline'); };
+  const id = await savePhoneCopy('A', 'session-A', { shareId: 'share', name: 'Night', questions: ['Music?'],
+    listing: { id: 'edition', tagIds: [] } });
+  const dir = join(root, 'templates', 'A');
+  writeFileSync(join(dir, 'damaged.json'), '{');
+  writeFileSync(join(dir, 'wrong.json'), JSON.stringify({ ...phoneTemplate('A', id), id: 'wrong', questions: [null] }));
+  writeFileSync(join(dir, 'unfinished.pending'), 'null');
+  const library = readPhoneLibrary('A');
+  assert.deepEqual(library.unreadable.sort(), ['damaged', 'unfinished', 'wrong']);
+  assert.deepEqual(library.items.map(row => row.id), [id]);
+  assert.equal(phoneTemplate('A', 'wrong'), undefined);
+  const receipts = [];
+  globalThis.recordReceipt = async ({shareId}) => receipts.push(shareId);
+  for (const item of library.items) await syncReceipt('A', 'session-A', item);
+  assert.deepEqual(receipts, ['share']);
+  assert.equal(phoneTemplate('A', id).pendingReceipt, false);
+  assert.equal(readPhoneLibrary('A').unreadable.length, 3);
 });

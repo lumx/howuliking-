@@ -6,7 +6,18 @@ The [public beta security review](docs/public-beta-security-review.md) tracks ve
 
 The [editable architecture](docs/diagrams/architecture.drawio) and [shared Helm profiles](docs/runbooks/application-chart.md) are ready for rehearsal. Outstanding evidence includes Android Firebase tray delivery with the iPhone Simulator as the second account, sustained CPU/optional GPU throughput on the 5950X, observed capacity at one and two instances, hosted storage checks and live recovery. [Device and capacity procedure](docs/runbooks/workstation-benchmarks.md#physical-android-and-iphone-simulator)
 
-Reviewed November 19, 2026 against the [product brief](PRODUCT_BRIEF.md). Check off each item after its acceptance check passes. Use the item IDs and scope below for handoffs.
+## Mobile presentation follow-up
+
+Reviewed November 26, 2026 against the Expo screens and the editable gallery. These items supplement the redesign acceptance checks. [Findings and examples](UI_RESEARCH.md#notifications-feedback-friends-and-the-launcher)
+
+- [ ] **D04 · Unconfirmed round delivery.** Carry uncertainty as a distinct display state through the send footer and the background upload screen. Drop the publish response and reopen the draft. Both paths should show “We couldn’t confirm whether your round was sent” with a neutral treatment and **Check delivery**. A confirmed rejection should still explain the correction. Checking a committed round should lead to its single receipt.
+- [ ] **D06 · Add friends feedback.** Put a username correction beside the field, a relationship failure beside the matched account, and a sharing failure beside **Share invite link**. Force a lookup failure followed by a link-creation failure. Both should remain recoverable, and the latter should be visible with the keyboard open. Keep one labeled button on Friends as the entry point.
+- [ ] **D02/D09 · Inbox recency and announcements.** Show the local time for today’s rows and the date for older rows. Open two similar invitations at large text, retry a failed earlier page, then allow access to expire. The time should follow its row’s visibility. Check with Android TalkBack that a background refresh failure with usable rows stays polite and repeated polls do not interrupt the reader. [Try the inbox proposal](docs/design/screen-gallery.html#bell)
+- [ ] **D08 · Explain unavailable phone alerts.** In the push-disabled beta, put “Phone alerts are off in this version. You can still find invites and updates under the bell on Home” beside the disabled switch. Keep device permission denial distinct, with its existing **Open phone settings** action. Confirm that the two explanations match their actual states.
+- [ ] **D01 · Ship the vector-derived launcher.** Compare warm gold and app yellow, select the release background, regenerate the Expo and Play assets, and configure the Android monochrome layer. Inspect the installed launcher with themed icons on and off. Use the same SVG for every export. [Artwork and export command](docs/design/icon-taxonomy.md#launcher-mark)
+- [ ] **D01 · Enforce the editable icon family.** Restrict shared icon props to the names backed by the artboard and remove the unused font fallback. Type-check real callers and confirm a newly added unmapped name is rejected. Keep the general tag glyph for unknown server topic IDs.
+
+The checks below record the November 19, 2026 [product brief](PRODUCT_BRIEF.md) baseline and subsequent release work.
 
 ## Stable beta implementation scope
 
@@ -20,7 +31,7 @@ The returning host takes or chooses a photo, gives it a title, adds at least one
 | B4 · Results and safety | Small-group results, permission revocation, moderation and retention, application responses and logs | Check host and voter visibility separately, report/remove behavior, denied requests, correlated errors and redaction. A reviewer and support contact are required for hosted beta. |
 | B5 · Integrated pilot | iOS Simulator, disposable database, and distribution checks at release | Run the repository checks and simulate host, voter and outsider accounts where available. Verify local email, private links, Activity and recovery on this Mac. Verify production mail, Apple Universal Links, push and persistent volumes at release. |
 
-Use native Expo and Spring Boot configuration, PostgreSQL constraints and Flyway, and the existing API generator. Keep the hosted primary sufficient for beta and add a replica when there is a verified use for it. Limit review to changed flows, relevant query plans, and concrete correctness or maintenance issues. Public template discovery, growth tooling, Android, and App Store launch work are follow-ups.
+Use native Expo and Spring Boot configuration, PostgreSQL constraints and Flyway, and the existing API generator. Keep the hosted primary sufficient for beta and add a replica when there is a verified use for it. The November 19 baseline deferred public template discovery, growth tooling, Android and App Store launch work. The redesign ADR records subsequent Android and discovery work.
 
 ### Local verification on November 19, 2026
 

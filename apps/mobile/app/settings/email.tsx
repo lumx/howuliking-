@@ -1,84 +1,137 @@
-import { useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { Text } from 'react-native';
+import { Text, TextInput } from 'react-native';
 import { AccountScreen } from '@/components/account-screen';
-import { DoneButton } from '@/components/done-button';
+import { exitScreen } from '@/components/done-button';
+import { GalleryBack } from '@/components/gallery-art';
 import { Button, Header, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
-import { useSession } from '@/state';
+import { CodeVerificationError, useSession } from '@/state';
 
 type EmailStep = 'address' | 'currentCode' | 'newCode';
 
 export default function EmailSettings() {
-  const { verify } = useLocalSearchParams<{ verify?: string }>();
+  const { verify, sent } = useLocalSearchParams<{ verify?: string; sent?: string }>();
   const verifyCurrent = verify === '1';
   const title = verifyCurrent ? 'Verify current email' : 'Change email';
   return (
-    <AccountScreen destination="/settings/email" title={title} signInMessage="Sign in to manage your email address."
+    <AccountScreen destination={verifyCurrent ? '/settings/email?verify=1' : '/settings/email'} title={title} signInMessage="Sign in to manage your email address."
       exitLabel="Back" exitFallback="/settings">
-      <EmailForm verifyCurrent={verifyCurrent} title={title} />
+      <EmailForm key={title} verifyCurrent={verifyCurrent} codeSent={sent === '1'} />
     </AccountScreen>
   );
 }
 
-function EmailForm({ verifyCurrent, title }: { verifyCurrent: boolean; title: string }) {
+function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSent: boolean }) {
   const router = useRouter();
   const navigation = useNavigation();
   const session = useSession();
   const styles = useSettingsStyles();
   const { busy, error, setError, perform } = useSettingsAction();
   const [nextEmail, setNextEmail] = useState('');
+  const [previousEmail, setPreviousEmail] = useState<string>();
   const [step, setStep] = useState<EmailStep>(verifyCurrent ? 'newCode' : 'address');
+  const fieldRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const [fieldError, setFieldError] = useState('');
   const [code, setCode] = useState('');
-  const verificationAddress = verifyCurrent || step === 'currentCode' ? session.email : nextEmail;
+  const [accepted, setAccepted] = useState(false);
+  const [needsCode, setNeedsCode] = useState(verifyCurrent && !codeSent);
+  const [resent, setResent] = useState(false);
+  const verificationAddress = verifyCurrent ? session.email : step === 'currentCode' ? previousEmail : nextEmail;
+  const screenTitle = verifyCurrent ? 'Verify current email' : step === 'address' ? 'Change email' : step === 'currentCode' ? '1 of 2 · Current email' : '2 of 2 · New email';
+
+  function showFieldError(message: string) {
+    setFieldError(message);
+    requestAnimationFrame(() => fieldRef.current?.focus());
+  }
 
   function submit() {
     void perform(async () => {
       if (step === 'address') {
         const address = nextEmail.trim();
-        if (!address.includes('@') || address.toLowerCase() === session.email?.toLowerCase()) {
-          throw new Error('Enter a different email address.');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) || address.toLowerCase() === session.email?.toLowerCase()) {
+          showFieldError('Enter a different, valid email address.');
+          return;
         }
         await session.requestEmailChange(address);
+        setPreviousEmail(session.email);
         setNextEmail(address);
+        setFieldError('');
         setStep('currentCode');
         return;
       }
-      if (!verificationAddress) throw new Error('Reopen Settings to check your current email address.');
-      if (!(await session.verifyEmailChange(verificationAddress, code))) {
-        throw new Error('Couldn’t confirm this address. Check the code and try again.');
+      if (needsCode || !verificationAddress || code.length !== 6) return;
+      const result = await session.verifyEmailChange(verificationAddress, code, step === 'currentCode' ? 'current' : 'verification');
+      if (result === 'invalid') {
+        setAccepted(false);
+        showFieldError('That code didn’t verify this address. Check it or request another code.');
+        return;
       }
       if (step === 'currentCode') {
         setCode('');
+        setAccepted(false);
+        setNeedsCode(result === 'request-new-code');
+        setResent(false);
+        setFieldError('');
         setStep('newCode');
+      } else if (result === 'request-new-code') {
+        setAccepted(false);
+        setNeedsCode(true);
       } else if (navigation.isFocused()) {
         router.dismissTo({ pathname: '/settings', params: { emailStatus: verifyCurrent ? 'verified' : 'changed' } });
       }
+    }, (message, cause) => {
+      setAccepted(cause instanceof CodeVerificationError && cause.codeVerified);
+      if (cause instanceof CodeVerificationError && cause.invalidCode) showFieldError(message);
+      else setError(message);
     });
   }
 
+  function resend() {
+    if (accepted || !verificationAddress) return;
+    void perform(async () => {
+      if (step === 'currentCode') await session.requestEmailChange(nextEmail);
+      else await session.resendEmailVerification(verificationAddress);
+      setCode('');
+      setFieldError('');
+      setNeedsCode(false);
+      setResent(true);
+    });
+  }
+
+  const alreadyVerified = verifyCurrent && session.email && !session.needsEmailVerification;
   return (
     <ScrollScreen keyboard>
-      <Header title={title} right={<DoneButton label="Back" fallback="/settings" />} />
-      {step === 'address' ? (
-        <TextField label="New email address" value={nextEmail} onChangeText={(value) => { setNextEmail(value); setError(undefined); }}
-          autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" editable={!busy} />
-      ) : (
-        <>
-          <Text style={styles.detail}>{verificationAddress ? `Enter the code from ${verificationAddress}.`
-            : 'Reopen Settings to check your current email address.'}</Text>
-          <VerificationCodeField value={code} onChangeText={(value) => { setCode(value); setError(undefined); }} editable={!busy} />
-        </>
-      )}
-      <Notice message={error ?? ''} />
-      <Button label={busy ? 'Working…' : step === 'address' ? 'Send verification codes' : 'Verify email'}
-        onPress={submit} disabled={busy || (step !== 'address' && (!verificationAddress || code.length !== 6))} />
-      {step === 'newCode' && verificationAddress ? (
-        <Button label="Send another code" variant="secondary" disabled={busy} onPress={() => { void perform(async () => {
-          await session.resendEmailVerification(verificationAddress);
-          setCode('');
-        }); }} />
-      ) : null}
+      <GalleryBack disabled={busy} onPress={() => exitScreen(router, '/settings')} />
+      <Header title={screenTitle} />
+      {alreadyVerified ? <Notice message="Your email is verified." tone="success" />
+        : !session.email ? <Notice message="There’s no email address available for this account." />
+        : <>
+          {step === 'address' ? (
+            <TextField ref={fieldRef} error={fieldError} label="New email address" value={nextEmail}
+              onChangeText={value => { setNextEmail(value); setError(undefined); setFieldError(''); }}
+              autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" editable={!busy} />
+          ) : (
+            <>
+              {!verifyCurrent && step === 'newCode' && previousEmail && <Text style={styles.detail}>Verified · {previousEmail}</Text>}
+              <Text style={styles.detail}>{needsCode ? `Request a verification code for ${verificationAddress}.`
+                : `Enter the code sent to ${verificationAddress}.`}</Text>
+              {!needsCode ? <VerificationCodeField key={step} ref={fieldRef} autoFocus error={fieldError}
+                label={verifyCurrent || step === 'currentCode' ? 'Code for current email' : 'Code for new email'}
+                value={code} onChangeText={value => { setCode(value); setError(undefined); setFieldError(''); }}
+                editable={!busy && !accepted} /> : null}
+            </>
+          )}
+          {error ? <Notice message={error} /> : <Notice message={resent ? 'A new code is on its way.' : ''} tone="success" />}
+          {!needsCode ? (
+            <Button label={busy ? 'Working…' : step === 'address' ? 'Send verification codes' : accepted ? 'Continue verification' : 'Verify email'}
+              onPress={submit} disabled={busy || (step !== 'address' && (!verificationAddress || code.length !== 6))} />
+          ) : null}
+          {step !== 'address' && verificationAddress && !accepted ? (
+            <Button label={needsCode ? 'Send a code' : 'Send another code'} variant={needsCode ? 'primary' : 'secondary'}
+              disabled={busy} onPress={resend} />
+          ) : null}
+        </>}
     </ScrollScreen>
   );
 }

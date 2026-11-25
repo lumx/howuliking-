@@ -28,6 +28,14 @@ test('a saved publication retries its original recipient payload, including lega
   assert.deepEqual(recipientsForRoundSend(saved, undefined), replay);
 });
 
+test('a saved publication retains editable group choices beside the original confirmed recipient set', () => {
+  const saved = { ...original, groupIds: ['group'], publishPending: true, publishRecipientIds: ['friend', 'previous-member'] };
+  assert.deepEqual(recipientsForRoundSend(saved, [{ id: 'new-member' }]), {
+    friendIds: ['friend', 'previous-member'], groupIds: [],
+  });
+  assert.deepEqual(saved.groupIds, ['group']);
+});
+
 test('a failed publication keeps the uploaded photo and checks delivery before replay', async () => {
   const draft = { ...original, assetId: 'asset' };
   const stages = [];

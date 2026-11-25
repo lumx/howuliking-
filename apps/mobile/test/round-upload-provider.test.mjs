@@ -7,32 +7,36 @@ import { act } from 'react';
 const bridges = {
   '@react-native-async-storage/async-storage': 'export default globalThis.roundFixture.storage',
   'expo-crypto': 'export { randomUUID } from "node:crypto"',
-  'react-native': 'export const AppState = {currentState:"background", addEventListener:() => ({remove(){}})}',
+  'react-native': 'export const AppState = {currentState:"background", addEventListener:(_, listener) => { globalThis.roundFixture.reconcile = listener; return {remove(){}} }}',
   '@/api': 'export const {api} = globalThis.roundFixture; export const isApiSessionCurrent = () => true',
   '@/state': 'export const useSession = () => ({user:{id:"account"}, sessionId:"session"})',
   '@/product-analytics': 'const begin = () => () => {}; export const useProductAnalytics = () => ({begin})',
   '@/diagnostic-events': 'export const beginDiagnostic = () => ({finish: event => globalThis.roundFixture.events.push(event)})',
   '@/api-errors': 'export const describeApiError = async (error, fallback) => ({...error, message:fallback})',
   '@/prepare-photo': 'export class PhotoPreparationError extends Error {}',
+  '@/round-delivery': `export * from ${JSON.stringify(import.meta.resolve('../src/round-delivery.ts'))}`,
   '@/round-draft': `
     export const roundUploadStorageKey = () => 'job', draftPhoto = () => ({uri:'file:///source.jpg'});
     export const saveRoundDraft = (id, draft) => globalThis.roundFixture.storage.setItem('draft', JSON.stringify(draft));
     export const clearRoundDraft = () => globalThis.roundFixture.storage.removeItem('draft');`,
   '@/photo-uploads': `
-    export const discardUploadFiles = () => {}, photoTransferFailed = async () => false, stopPhotoTransfer = async () => {};
+    export const discardUploadFiles = () => {}, failedPhotoTransfers = async () => globalThis.roundFixture.failedVariants, stopPhotoTransfer = async () => {};
     export const prepareUpload = async (uri, key, round) => ({input:{kind:'ROUND', round}});
+    export const prepareUploadFromFiles = async (detail, thumbnail, key, round) => ({input:{kind:'ROUND', round}});
     export const uploadPending = ({status}) => ['UPLOADING','PROCESSING'].includes(status);
     export class PhotoProcessingError extends Error {}
     export class RoundPhotoTransfers {
-      needsReservation() { return true; }
-      sendMissing() { globalThis.roundFixture.puts++; }
+      failedVariants = [];
+      started = false;
+      needsReservation() { return !this.started; }
+      sendMissing() { this.started = true; globalThis.roundFixture.puts++; }
     }`,
 };
 registerProvider('/round-upload.tsx', bridges);
 
 const saved = new Map();
 const fixture = globalThis.roundFixture = {
-  api: {}, puts: 0, events: [],
+  api: {}, puts: 0, events: [], failedVariants: [],
   storage: {
     getItem: async (key) => saved.get(key),
     setItem: async (key, value) => { saved.set(key, value); },
@@ -49,6 +53,7 @@ test('first reservation freezes reviewed friends, and returning after TERMS_REQU
   let reservations = 0;
   fixture.api.reserveMediaUpload = async (key, input) => {
     reservations++;
+    assert.equal(input.round.audienceConfirmed, true);
     assert.deepEqual(input.round.recipients, { friendIds: ['alice', 'bob'], groupIds: [] });
     throw { status: 403, code: 'TERMS_REQUIRED' };
   };
@@ -63,6 +68,81 @@ test('first reservation freezes reviewed friends, and returning after TERMS_REQU
     assert.deepEqual(JSON.parse(saved.get('draft')), draft);
     assert.equal(reservations, 1);
   } finally { await app.close(); }
+});
+
+test('a lost status reply checks the original send and shows the receipt without another transfer', async () => {
+  saved.clear();
+  fixture.puts = 0;
+  fixture.api.reserveMediaUpload = async () => ({ id: 'job-id', status: 'UPLOADING' });
+  let outcome = 'PROCESSING';
+  fixture.api.mediaUpload = async (id) => {
+    assert.equal(id, 'job-id');
+    if (outcome === 'lost') throw new TypeError('Status response lost');
+    return { id, status: outcome, roundId: outcome === 'SUCCEEDED' ? 'sent-round' : undefined };
+  };
+  const app = await mount();
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    await act(async () => fixture.reconcile('active'));
+    assert.match(app.state.progress.message, /Processing photo/);
+    outcome = 'lost';
+    await act(async () => fixture.reconcile('active'));
+    assert.equal(app.state.progress.recovery, 'check-delivery');
+    assert.equal(app.state.progress.error, 'We couldn’t confirm whether your round was sent.');
+    outcome = 'SUCCEEDED';
+    await act(async () => app.state.retry());
+    assert.equal(app.state.roundId, 'sent-round');
+    assert.equal(fixture.puts, 1);
+    assert.equal(saved.has('job'), false);
+  } finally { await app.close(); }
+});
+
+test('a confirmed audience change at reservation survives relaunch until the host reviews it', async () => {
+  saved.clear();
+  let reservations = 0;
+  fixture.api.reserveMediaUpload = async () => {
+    reservations++;
+    throw { status: 409, code: 'AUDIENCE_CHANGED' };
+  };
+  const before = await mount();
+  try {
+    await act(async () => before.state.start(draft, ['alice', 'bob']));
+    assert.equal(before.state.progress.code, 'AUDIENCE_CHANGED');
+    assert.equal(before.state.progress.terminal, true);
+  } finally { await before.close(); }
+
+  const after = await mount();
+  try {
+    assert.equal(after.state.progress.code, 'AUDIENCE_CHANGED');
+    assert.equal(reservations, 1);
+    await act(async () => after.state.cancel());
+    assert.equal(after.state.pending, false);
+    assert.deepEqual(JSON.parse(saved.get('draft')), draft);
+  } finally { await after.close(); }
+});
+
+test('resuming a confirmed missing transfer checks the same reservation and does not start a new send', async () => {
+  saved.clear();
+  fixture.puts = 0;
+  const keys = [];
+  const remaining = { id: 'job-id', status: 'UPLOADING', transfers: [{ variant: 'THUMBNAIL' }] };
+  fixture.api.reserveMediaUpload = async (key) => { keys.push(key); return remaining; };
+  fixture.api.mediaUpload = async () => remaining;
+  const app = await mount();
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    fixture.failedVariants = ['THUMBNAIL'];
+    await act(async () => fixture.reconcile('active'));
+    assert.equal(app.state.progress.recovery, 'resume-upload');
+    assert.equal(app.state.progress.error, 'Photo upload interrupted.');
+    assert.equal(fixture.puts, 1);
+    fixture.failedVariants = [];
+    // A new reconciliation checks the status first, then requests the missing upload URLs.
+    await act(async () => app.state.retry());
+    assert.equal(new Set(keys).size, 1);
+    assert.equal(fixture.puts, 2);
+    assert.equal(JSON.parse(saved.get('job')).round.publishKey, draft.idempotencyKey);
+  } finally { fixture.failedVariants = []; await app.close(); }
 });
 
 test('a pending send respects the server retry interval when the user taps Retry', async (t) => {

@@ -1,3 +1,9 @@
+import { privateViewTiming } from './client-policy.ts';
+
+export function hasCurrentFeedAccess(verifiedAt: number | undefined, now = performance.now()) {
+  return verifiedAt !== undefined && now - verifiedAt < privateViewTiming.maxAgeMs;
+}
+
 export type FeedPage<T> = { items: T[]; next?: string; tag?: string; verifiedAt?: number };
 type LoadPage<T> = (cursor?: string, tag?: string) => Promise<FeedPage<T> | undefined>;
 

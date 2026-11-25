@@ -1,54 +1,79 @@
-import { useState } from 'react';
-import { Redirect, useRouter } from 'expo-router';
-import { ActivityIndicator, Alert, Text } from 'react-native';
-import { DoneButton } from '@/components/done-button';
+import { type ComponentRef, useRef, useState } from 'react';
+import { Redirect, useNavigation, useRouter } from 'expo-router';
+import { ActivityIndicator, Alert, Text, type TextInput } from 'react-native';
+import { exitScreen } from '@/components/done-button';
+import { GalleryBack } from '@/components/gallery-art';
 import { Button, ErrorState, Header, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
-import { useSession } from '@/state';
+import { CodeVerificationError, useSession } from '@/state';
 import { useColors } from '@/theme';
 
 export default function DeleteAccount() {
   const router = useRouter();
+  const navigation = useNavigation();
   const session = useSession();
   const styles = useSettingsStyles();
   const colors = useColors();
   const { busy, error, setError, perform } = useSettingsAction();
   const [code, setCode] = useState('');
   const [deletionStarted, setDeletionStarted] = useState(false);
+  const [codeAccepted, setCodeAccepted] = useState(false);
+  const [codeError, setCodeError] = useState('');
+  const codeRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const back = () => exitScreen(router, session.user?.username ? '/settings' : '/(auth)/profile-setup');
 
   if (!session.user && !session.loading && !session.sessionError && !busy) return <Redirect href="/(auth)/sign-in" />;
 
+  function deleteAccount() {
+    void perform(async () => {
+      setCodeError('');
+      await session.verifyAndDelete(code);
+      if (navigation.isFocused()) router.replace('/(auth)/sign-in');
+    }, (message, cause) => {
+      setCodeAccepted(cause instanceof CodeVerificationError && cause.codeVerified);
+      if (cause instanceof CodeVerificationError && cause.invalidCode) {
+        setCodeError(message);
+        requestAnimationFrame(() => codeRef.current?.focus());
+      } else setError(message);
+    });
+  }
+
   function confirmDeletion() {
+    if (codeAccepted) {
+      deleteAccount();
+      return;
+    }
     Alert.alert('Delete your account?', 'Your profile, rounds, and ballots will be removed.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete account', style: 'destructive', onPress: () => { void perform(async () => {
-        await session.verifyAndDelete(code);
-        router.replace('/(auth)/sign-in');
-      }); } },
+      { text: 'Delete account', style: 'destructive', onPress: deleteAccount },
     ]);
   }
 
   return (
     <ScrollScreen keyboard>
-      <Header title="Delete account" right={<DoneButton label="Back"
-        fallback={session.user?.username ? '/settings' : '/(auth)/profile-setup'} />} />
+      <GalleryBack onPress={back} disabled={busy} />
+      <Header title="Delete account" />
       {session.loading ? <ActivityIndicator color={colors.action} accessibilityLabel="Loading your account" />
         : session.sessionError ? <ErrorState message="Couldn’t load your account. Check your connection and try again."
           action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />
         : <>
           <Text style={styles.detail}>Deleting your account removes your profile, rounds, and ballots.</Text>
+          <Button label="Keep account" variant="secondary" disabled={busy} onPress={back} />
           {deletionStarted ? (
             <>
               <Text style={styles.detail}>Enter the verification code sent to {session.email}.</Text>
-              <VerificationCodeField value={code} onChangeText={(value) => { setCode(value); setError(undefined); }} editable={!busy} />
+              <VerificationCodeField ref={codeRef} autoFocus error={codeError} value={code}
+                onChangeText={(value) => { setCode(value); setCodeError(''); setError(undefined); }} editable={!busy && !codeAccepted} />
               <Notice message={error ?? ''} />
-              <Button label="Delete account" variant="danger" onPress={confirmDeletion} disabled={busy || code.length !== 6} />
+              <Button label={busy ? 'Working…' : codeAccepted ? 'Retry deletion' : 'Delete account'} variant="danger"
+                onPress={confirmDeletion} disabled={busy || code.length !== 6} />
             </>
           ) : <Notice message={error ?? ''} />}
           <Button label={deletionStarted ? 'Resend code' : 'Email me a code'} variant={deletionStarted ? 'ghost' : 'primary'}
-            disabled={busy} onPress={() => { void perform(async () => {
+            disabled={busy || codeAccepted} onPress={() => { void perform(async () => {
               await session.requestDeletionCode();
               setCode('');
+              setCodeError('');
               setDeletionStarted(true);
             }); }} />
         </>}

@@ -11,11 +11,12 @@ type Page<T> = { items: T[]; nextCursor?: string | null };
 type Window<T> = Page<T> & { key: string; loading?: boolean; error?: string };
 type Rows = { friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
 
-export function useDirectory<K extends keyof Rows>(kind: K, search: string, enabled = true, groupId?: string) {
+export function useDirectory<K extends keyof Rows>(kind: K, search: string, enabled = true, groupId?: string,
+  { membersOnly, requestId }: { membersOnly?: boolean; requestId?: string } = {}) {
   const { sessionId, demoMode } = useSession();
   const demo = useData();
   const q = kind === 'templates' || kind === 'groups' ? search.trim() : search.trim().replace(/^@(?=.)/, '');
-  const key = JSON.stringify([sessionId, kind, q, groupId, enabled]);
+  const key = JSON.stringify([sessionId, kind, q, groupId, membersOnly, requestId, enabled]);
   type Row = Rows[K];
   const [window, setWindow] = useState<Window<Row>>();
   const active = useRef<AbortController | undefined>(undefined);
@@ -34,12 +35,14 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     const save = (next: Window<Row>) => { latest.current = next; setWindow(next); };
     save({ ...cached, items: cached?.items ?? [], key, loading: true, error: undefined });
     try {
-      const params = { q, cursor, groupId };
+      const params = { q, cursor, groupId, membersOnly, requestId };
       const options = { signal: request.signal };
       let page: Page<Rows[keyof Rows]>;
       if (demoMode) {
         const { people, groups, templates } = demoRef.current;
-        const items = kind === 'friends' ? people.map(p => ({ ...p, avatarId: p.avatarId ?? undefined, groupMember: groups.find(g => g.id === groupId)?.memberIds.includes(p.id) }))
+        const memberIds = groups.find(g => g.id === groupId)?.memberIds;
+        const items = kind === 'friends' ? people.map(p => ({ ...p, avatarId: p.avatarId ?? undefined, groupMember: Boolean(memberIds?.includes(p.id)) }))
+          .filter(person => !membersOnly || person.groupMember)
           : kind === 'groups' ? groups.map(g => ({ ...g, memberCount: g.members.length }))
           : kind === 'templates' ? templates.map(t => ({ ...t, editRevision: t.editRevision ?? 1, tagIds: new Set(t.tagIds), shareId: t.shareId ?? undefined, name: t.title, questions: t.questions.map(v => v.prompt), builtIn: t.id.startsWith('t-') }))
           : [];
@@ -69,7 +72,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     } finally {
       if (pending.current === request) pending.current = undefined;
     }
-  }, [enabled, sessionId, demoMode, kind, key, q, groupId]);
+  }, [enabled, sessionId, demoMode, kind, key, q, groupId, membersOnly, requestId]);
 
   useFocusEffect(useCallback(() => {
     active.current = new AbortController();

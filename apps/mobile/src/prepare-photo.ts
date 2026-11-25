@@ -1,6 +1,7 @@
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat, type ImageRef } from 'expo-image-manipulator';
 import type { MediaUploadKind } from '@howuliking/api-client';
+import { centeredPhotoFrame, integerCrop, integerFrameRectangles, isPhotoFrame, type PhotoFrame, type PhotoRect } from '@/photo-framing';
 
 const minEdge = 80;
 const detail = { edge: 1440, bytes: 600 * 1024, quality: 0.88, square: false };
@@ -83,12 +84,17 @@ async function encode(image: ImageRef, cap: number, qualities: number[]) {
   }
 }
 
-async function prepareVariant(source: ImageRef, limits: typeof detail) {
-  const shortest = Math.min(source.width, source.height);
+async function prepareVariant(source: ImageRef, limits: typeof detail, crop?: PhotoRect, parent?: PhotoRect) {
+  const sourceRect = crop && parent ? integerCrop(crop, parent) : undefined;
+  const width = sourceRect?.width ?? source.width;
+  const height = sourceRect?.height ?? source.height;
+  const shortest = Math.min(width, height);
   if (shortest < minEdge) throw new PhotoPreparationError();
   const context = ImageManipulator.manipulate(source);
   try {
-    if (limits.square && source.width !== source.height) {
+    if (sourceRect) {
+      context.crop({ originX: sourceRect.x, originY: sourceRect.y, width: sourceRect.width, height: sourceRect.height });
+    } else if (limits.square && source.width !== source.height) {
       context.crop({
         originX: Math.floor((source.width - shortest) / 2),
         originY: Math.floor((source.height - shortest) / 2),
@@ -96,8 +102,6 @@ async function prepareVariant(source: ImageRef, limits: typeof detail) {
         height: shortest,
       });
     }
-    const width = limits.square ? shortest : source.width;
-    const height = limits.square ? shortest : source.height;
     if (Math.max(width, height) > limits.edge) {
       context.resize(width >= height ? { width: limits.edge } : { height: limits.edge });
     }
@@ -131,16 +135,27 @@ async function prepareVariant(source: ImageRef, limits: typeof detail) {
   }
 }
 
-export async function preparePhoto(uri: string, kind: MediaUploadKind) {
-  const bounds = kind === 'ROUND' ? detail.edge : 1024;
+export async function preparePhoto(uri: string, kind: MediaUploadKind, requestedFrame?: PhotoFrame) {
+  const frame = requestedFrame && isPhotoFrame(requestedFrame) ? requestedFrame : centeredPhotoFrame('legacy');
+  // Decode enough of a large source to keep a 3x crop useful, while bounding peak memory.
+  const bounds = kind === 'ROUND' ? Math.min(4_320, Math.ceil(detail.edge * frame.zoom)) : 1_024;
   let file: File | undefined;
+  let preview: File | undefined;
   try {
     const context = ImageManipulator.manipulate(uri, { maxWidth: bounds, maxHeight: bounds });
     try {
       const source = await context.renderAsync();
       try {
-        file = await prepareVariant(source, kind === 'ROUND' ? detail : avatar);
-        const preview = kind === 'ROUND' ? await prepareVariant(source, thumbnail) : undefined;
+        const original = { x: 0, y: 0, width: source.width, height: source.height };
+        if (kind === 'ROUND') {
+          const { detail: detailCrop, thumb: thumbCrop } = integerFrameRectangles(source.width, source.height, frame);
+          file = await prepareVariant(source, detail, detailCrop, original);
+          preview = await prepareVariant(source, thumbnail, thumbCrop, original);
+        } else {
+          const avatarFrame = { ...centeredPhotoFrame(frame.sourceRevision), thumbX: frame.thumbX, thumbY: frame.thumbY };
+          const avatarCrop = integerFrameRectangles(source.width, source.height, avatarFrame).thumb;
+          file = await prepareVariant(source, avatar, avatarCrop, original);
+        }
         return { file, thumbnail: preview };
       } finally {
         source.release();
@@ -150,6 +165,7 @@ export async function preparePhoto(uri: string, kind: MediaUploadKind) {
     }
   } catch {
     deletePhotoFile(file);
+    deletePhotoFile(preview);
     throw new PhotoPreparationError();
   }
 }

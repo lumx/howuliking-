@@ -1,7 +1,7 @@
+import { GalleryIcon } from '@/components/gallery-icon';
 import { type ReactNode, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { Button, ToggleRow } from '@/components/ui';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
@@ -49,7 +49,7 @@ export function FeedFilters({ filters, onApply, onClose }: {
           <View style={styles.header}>
             <Text accessibilityRole="header" style={styles.title}>Round filters</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Close filters" onPress={onClose} style={styles.close}>
-              <Ionicons accessible={false} name="close" size={24} color={colors.ink} />
+              <GalleryIcon name="close" size={24} color={colors.ink} />
             </Pressable>
           </View>
           <ScrollView style={styles.scroll} contentContainerStyle={styles.content} bounces={false}>

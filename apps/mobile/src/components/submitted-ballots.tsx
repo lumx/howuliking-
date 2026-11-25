@@ -1,0 +1,47 @@
+import { useState } from 'react';
+import { ActivityIndicator, FlatList, Modal, StyleSheet, View } from 'react-native';
+import type { Round, RoundResults } from '@howuliking/api-client';
+import { GalleryBack } from './gallery-art';
+import { Header, Notice, Screen, ScrollScreen } from './ui';
+import { ActionRow } from './action-row';
+import { IndividualRating } from './round-ratings';
+import { themedStyles, useColors } from '@/theme';
+
+export function SubmittedBallots({ round, ballots, error, onRetry, onClose }: {
+  round: Round; ballots?: RoundResults['ballots']; error: string; onRetry: () => void; onClose: () => void;
+}) {
+  const [voterId, setVoterId] = useState<string>();
+  const selected = ballots?.find(ballot => ballot.voter.id === voterId);
+  const back = selected ? () => setVoterId(undefined) : onClose;
+  const styles = useStyles();
+  const colors = useColors();
+  return <Modal visible onRequestClose={back} presentationStyle="fullScreen">
+    <View style={styles.fill}>
+      <View collapsable={false} style={[styles.fill, selected && styles.hidden]} pointerEvents={selected ? 'none' : 'auto'}
+        importantForAccessibility={selected ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={Boolean(selected)}>
+        <Screen>
+          <GalleryBack label="Back to results" onPress={onClose} />
+          <Header title="Submitted ballots" subtitle={round.title} />
+          {Boolean(error) && <Notice message={error} action={{ label: 'Try again', onPress: onRetry }} />}
+          <FlatList data={ballots ?? []} keyExtractor={item => item.voter.id}
+            ListEmptyComponent={!ballots && !error ? <ActivityIndicator color={colors.action} accessibilityLabel="Loading ballots" />
+              : ballots?.length === 0 ? <Notice tone="info" message="No submitted ballots." /> : undefined}
+            renderItem={({ item }) => <ActionRow icon="person-outline" label={item.voter.displayName} detail="Submitted"
+              onPress={() => setVoterId(item.voter.id)} />} />
+        </Screen>
+      </View>
+      {selected && <View style={styles.overlay} accessibilityViewIsModal>
+        <ScrollScreen><GalleryBack label="Back to submitted ballots" onPress={back} />
+          <Header title={selected.voter.displayName} subtitle={round.title + ' · Submitted ballot'} />
+          <IndividualRating questions={round.questions} ballot={selected} />
+        </ScrollScreen>
+      </View>}
+    </View>
+  </Modal>;
+}
+const useStyles = themedStyles(colors => ({
+  fill: { flex: 1 },
+  hidden: { opacity: 0 },
+  overlay: { ...StyleSheet.absoluteFill, backgroundColor: colors.canvas },
+}));

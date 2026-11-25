@@ -1,35 +1,46 @@
+import { GalleryIcon } from '@/components/gallery-icon';
 import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useProductAnalytics } from '@/product-analytics';
-import { Alert, Image, Keyboard, Linking, Pressable, ScrollView, Share, Text, View, useWindowDimensions } from 'react-native';
-import { ResponseError, type Round } from '@howuliking/api-client';
-import { Ionicons } from '@expo/vector-icons';
+import { AccessibilityInfo, BackHandler, Image, Keyboard, Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import Animated, { Easing, Keyframe, ReduceMotion } from 'react-native-reanimated';
+import { ResponseError, VotingApi, type Round } from '@howuliking/api-client';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { clearPicker, pickForEditor, recoveredPhoto } from '@/picker-recovery';
-import { phoneTemplate, recoverPhoneTemplates } from '@/phone-templates';
+import { phoneTemplate } from '@/phone-templates';
 import { useFocusEffect, Redirect, useRouter, useLocalSearchParams } from 'expo-router';
-import { Button, ButtonRow, FormField, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
-import { DoneButton } from '@/components/done-button';
+import { Button, ButtonRow, Header, KeyboardLayout, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
+import { AccountLoadingScreen } from '@/components/account-loading-screen';
+import { GalleryBack, Sticker } from '@/components/gallery-art';
+import { DoneButton, exitScreen } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
-import { api, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
+import { api, createApiConfiguration, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { QuestionEditor } from '@/components/question-editor';
 import { appendPendingQuestion, pendingQuestionError, questionDraftError } from '@/question-draft';
 import { templateRow } from '@/use-directory';
-import { RecipientPicker, useAudience } from '@/components/recipient-picker';
+import { AudienceCount, RecipientPicker, useAudience } from '@/components/recipient-picker';
 import { RoundSendFooter } from '@/components/round-send-footer';
 import { themedStyles, radius, roundPhotoAspectRatio, spacing, typography, useColors } from '@/theme';
 import { useData, useSession } from '@/state';
-import { clearRoundDraft, copyDraftPhoto, deleteDraftPhoto, draftPhoto, readRoundDraft, saveRoundDraft, type RoundDraft } from '@/round-draft';
-import { recipientsForRoundSend, sendRoundDraft, type RoundDeliveryStage } from '@/round-delivery';
+import { clearRoundDraft, copyDraftPhoto, copyDraftPhotoVariant, deleteDraftPhoto, draftPhoto, readRoundDraft, saveRoundDraft, type RoundDraft } from '@/round-draft';
+import { audienceChanged, deliveryUnconfirmed, recipientsForRoundSend, requiresAudienceReview, sendRoundDraft, type RoundDeliveryStage } from '@/round-delivery';
 import { testIds } from '@/test-ids';
 import { useRoundUpload } from '@/round-upload';
+import { centeredPhotoFrame, type PhotoFrame } from '@/photo-framing';
+import { PhotoFramingEditor } from '@/components/photo-framing-editor';
+import { deletePhotoFile, PhotoPreparationError, preparePhoto } from '@/prepare-photo';
 
 const noRecipients: string[] = [];
 type SendError = { message: string; next: 'upload' | 'replace' | 'send' };
 type PhotoError = { message: string; next?: 'retry' | 'settings' };
+type FramingPhoto = { uri: string; name: string; temporary: boolean; frame: PhotoFrame };
 type TemplateRequest = { id: string; revision: number; status: 'resolved' | 'error' };
 const rejectedTextMessage = 'Edit the title or questions to focus on things and experiences.';
+const sentStar = new Keyframe({
+  0: { transform: [{ scale: 0.9 }, { rotate: '-6deg' }] },
+  100: { transform: [{ scale: 1 }, { rotate: '0deg' }], easing: Easing.out(Easing.ease) },
+}).duration(220).reduceMotion(ReduceMotion.System);
 
 function samePrompts(left: Question[], right: Question[]) {
   return left.length === right.length && left.every(({ prompt }, index) => prompt === right[index].prompt);
@@ -43,8 +54,9 @@ function blankDraft(): RoundDraft {
 }
 
 export default function NewRound() {
-  const { user, loading } = useSession();
-  if (loading) return <Screen />;
+  const { user, loading, sessionError } = useSession();
+  if (loading) return <AccountLoadingScreen />;
+  if (sessionError) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/new-round' } }} />;
   if (!user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect: '/new-round' } }} />;
   if (!user.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/new-round' } }} />;
   return <RoundDraft key={user.id} accountId={user.id} />;
@@ -62,7 +74,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
   useFocusEffect(useCallback(() => { record('COMPOSER_OPEN'); }, [record]));
   const [draft, setDraft] = useState<RoundDraft>();
   const [choosingAudience, setChoosingAudience] = useState(false);
-  const { audience, remaining, issue: audienceIssue, retry: checkAudience } = useAudience(
+  const { audience, state: audienceState, issue: audienceIssue, remaining, retry: checkAudience } = useAudience(
     { friendIds: draft?.friendIds ?? noRecipients, groupIds: draft?.groupIds ?? noRecipients }, undefined, choosingAudience);
   const { fontScale } = useWindowDimensions();
   const composerScroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -71,8 +83,10 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const [saveFailed, setSaveFailed] = useState(false);
   const [stage, setStage] = useState<RoundDeliveryStage>();
   const [sendError, setSendError] = useState<SendError>();
+  const [directReceipt, setDirectReceipt] = useState<Round>();
   const [photoError, setPhotoError] = useState<PhotoError>();
   const [unsavedPhoto, setUnsavedPhoto] = useState<string>();
+  const [framingPhoto, setFramingPhoto] = useState<FramingPhoto>();
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [choosingPhoto, setChoosingPhoto] = useState(false);
   const [handledPicker, setHandledPicker] = useState<string>();
@@ -84,10 +98,12 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const finished = useRef(false);
   const publishingNow = useRef(false);
   const pickingPhoto = useRef(false);
+  const applyingFrame = useRef(false);
   const editorVisit = useRef<object>(undefined);
   const returnFromQuestions = useRef<'moment' | 'send'>('moment');
+  const framingPhotoRef = useRef<FramingPhoto | undefined>(undefined);
   const restoringPhoto = Boolean(resumePicker && sessionId && resumePicker !== handledPicker);
-  const photoBusy = choosingPhoto || restoringPhoto;
+  const photoBusy = choosingPhoto || restoringPhoto || Boolean(framingPhoto);
   const templateSettled = templateRequest?.id === selectedKey && templateRequest?.revision === templateRevision;
   const templateUnresolved = Boolean(templateId && (!templateSettled || templateRequest?.status === 'error'));
   const draftLoaded = Boolean(draft);
@@ -101,6 +117,33 @@ function RoundDraft({ accountId }: { accountId: string }) {
     editorVisit.current = {};
     return () => { editorVisit.current = undefined; };
   }, []));
+
+  useEffect(() => {
+    framingPhotoRef.current = framingPhoto;
+  }, [framingPhoto]);
+
+  useEffect(() => () => {
+    const pending = framingPhotoRef.current;
+    if (pending?.temporary && pending.name !== currentDraft.current?.photoName) deleteDraftPhoto(draftPhoto(accountId, pending.name));
+  }, [accountId]);
+
+  useFocusEffect(useCallback(() => {
+    if (!choosingAudience) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setChoosingAudience(false); return true; });
+    return () => sub.remove();
+  }, [choosingAudience]));
+
+  useFocusEffect(useCallback(() => {
+    if (!framingPhoto) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (preparingPhoto) return true;
+      if (framingPhoto.temporary) deleteDraftPhoto(draftPhoto(accountId, framingPhoto.name));
+      setFramingPhoto(undefined);
+      setPhotoError(undefined);
+      return true;
+    });
+    return () => sub.remove();
+  }, [accountId, framingPhoto, preparingPhoto]));
 
   useEffect(() => {
     let active = true;
@@ -161,7 +204,6 @@ function RoundDraft({ accountId }: { accountId: string }) {
     const request = new AbortController();
     async function resolveTemplate() {
       try {
-        if (id.startsWith('phone-')) recoverPhoneTemplates(accountId);
         const template = id.startsWith('phone-') ? phoneTemplate(accountId, id) : demoMode ? demoTemplates.find(item => item.id === id)
           : templateRow(await api.clients(sessionId!).templates.getTemplate({ id }, { signal: request.signal }));
         if (request.signal.aborted || pickingPhoto.current || (sessionId && !isApiSessionCurrent(sessionId))) return;
@@ -176,6 +218,68 @@ function RoundDraft({ accountId }: { accountId: string }) {
     return () => request.abort();
   }, [backgroundBusy, chooseTemplate, draftLoaded, photoBusy, publishPending, stage, templateId, templateRevision,
     templateSettled, selectedKey, sessionId, demoMode, demoTemplates, accountId]);
+
+  const cancelFraming = useCallback(() => {
+    const pending = framingPhotoRef.current;
+    if (pending?.temporary && pending.name !== currentDraft.current?.photoName) deleteDraftPhoto(draftPhoto(accountId, pending.name));
+    framingPhotoRef.current = undefined;
+    setFramingPhoto(undefined);
+    setPhotoError(undefined);
+  }, [accountId]);
+
+  const applyFraming = useCallback(async (frame: PhotoFrame) => {
+    const current = currentDraft.current;
+    const pending = framingPhotoRef.current;
+    const visit = editorVisit.current;
+    if (!current || !pending || !visit || current.publishPending || publishingNow.current || finished.current
+      || applyingFrame.current || (sessionId && !isApiSessionCurrent(sessionId))) return;
+    applyingFrame.current = true;
+    setPreparingPhoto(true);
+    let prepared: Awaited<ReturnType<typeof preparePhoto>> | undefined;
+    let detailPhoto: ReturnType<typeof draftPhoto>;
+    let thumbnailPhoto: ReturnType<typeof draftPhoto>;
+    try {
+      prepared = await preparePhoto(pending.uri, 'ROUND', frame);
+      detailPhoto = await copyDraftPhotoVariant(accountId, prepared.file.uri, randomUUID(), 'detail');
+      thumbnailPhoto = await copyDraftPhotoVariant(accountId, prepared.thumbnail!.uri, randomUUID(), 'thumbnail');
+      if (editorVisit.current !== visit || framingPhotoRef.current !== pending || (sessionId && !isApiSessionCurrent(sessionId))) {
+        deleteDraftPhoto(detailPhoto);
+        deleteDraftPhoto(thumbnailPhoto);
+        return;
+      }
+      await commitDraft({ ...current, photoName: pending.name, photoDetailName: detailPhoto.name,
+        photoThumbnailName: thumbnailPhoto.name, photoFrame: frame, assetId: undefined, photoRejected: false });
+      if (pending.temporary && pending.name !== current.photoName) deleteDraftPhoto(draftPhoto(accountId, current.photoName));
+      deleteDraftPhoto(draftPhoto(accountId, current.photoDetailName));
+      deleteDraftPhoto(draftPhoto(accountId, current.photoThumbnailName));
+      framingPhotoRef.current = undefined;
+      setFramingPhoto(undefined);
+      setUnsavedPhoto(undefined);
+      setSendError(undefined);
+      setPhotoError(undefined);
+    } catch (cause) {
+      deleteDraftPhoto(detailPhoto);
+      deleteDraftPhoto(thumbnailPhoto);
+      if (editorVisit.current === visit) setPhotoError({ message: cause instanceof PhotoPreparationError
+        ? 'Couldn’t prepare this crop. Choose Original or use a larger photo.'
+        : 'Couldn’t save this frame on your device. Free some space and try again.' });
+    } finally {
+      deletePhotoFile(prepared?.file);
+      deletePhotoFile(prepared?.thumbnail);
+      applyingFrame.current = false;
+      setPreparingPhoto(false);
+    }
+  }, [accountId, commitDraft, sessionId]);
+
+  const editCurrentPhoto = useCallback(() => {
+    const current = currentDraft.current;
+    const photo = current && draftPhoto(accountId, current.photoName);
+    if (!current || !photo || current.publishPending || pickingPhoto.current || publishingNow.current || finished.current) return;
+    const frame = current.photoFrame ?? centeredPhotoFrame('legacy');
+    framingPhotoRef.current = { uri: photo.uri, name: photo.name, temporary: false, frame };
+    setPhotoError(undefined);
+    setFramingPhoto(framingPhotoRef.current);
+  }, [accountId]);
 
   const pickPhoto = useCallback(async (camera: boolean, retryUri?: string, restoreId?: string) => {
     const current = currentDraft.current;
@@ -225,13 +329,13 @@ function RoundDraft({ accountId }: { accountId: string }) {
           deleteDraftPhoto(photo);
           return;
         }
-        await commitDraft({ ...current, photoName: photo.name, assetId: undefined, photoRejected: false });
+        const pending = { uri: photo.uri, name: photo.name, temporary: true, frame: centeredPhotoFrame(randomUUID(), 'wide') };
+        framingPhotoRef.current = pending;
+        setFramingPhoto(pending);
       } catch (cause) {
         deleteDraftPhoto(photo);
         throw cause;
       }
-      deleteDraftPhoto(draftPhoto(accountId, current.photoName));
-      setUnsavedPhoto(undefined);
       setSendError(undefined);
       setPhotoError(undefined);
     } catch {
@@ -248,7 +352,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
       setChoosingPhoto(false);
       setPreparingPhoto(false);
     }
-  }, [accountId, backgroundBusy, commitDraft, restoringPhoto, sessionId, templateId, templateUnresolved]);
+  }, [accountId, backgroundBusy, restoringPhoto, sessionId, templateId, templateUnresolved]);
 
   useFocusEffect(useCallback(() => {
     if (!restoringPhoto || !resumePicker || !draftLoaded || backgroundBusy) return;
@@ -272,8 +376,9 @@ function RoundDraft({ accountId }: { accountId: string }) {
     );
   }
 
-  const { title, photoName, questions, friendIds, groupIds, step } = draft;
-  const image = draftPhoto(accountId, photoName)?.uri;
+  const { title, photoName, photoDetailName, questions, friendIds, groupIds, step } = draft;
+  const sourceImage = draftPhoto(accountId, photoName)?.uri;
+  const image = draftPhoto(accountId, photoDetailName)?.uri ?? sourceImage;
   const questionIssue = questionDraftError(draft);
   const hasQuestions = !questionIssue;
   const pendingQuestionBlocked = Boolean(pendingQuestionError(draft));
@@ -305,22 +410,24 @@ function RoundDraft({ accountId }: { accountId: string }) {
     } catch { setSaveFailed(true); }
   }
 
-  async function showPublished(round: Round, share: boolean) {
+  async function showPublished(round: Round) {
     finished.current = true;
     await clearRoundDraft(accountId).catch(() => {});
-    if (sessionId && isApiSessionCurrent(sessionId)) {
-      router.replace({ pathname: '/round/[id]', params: { id: round.id } });
-      if (share && round.shareUrl) {
-        void Share.share({ message: round.shareUrl }).catch(() => {
-          Alert.alert('Couldn’t open sharing', 'Use Share invite link from the round to try again.');
-        });
-      }
-    }
+    if (sessionId && isApiSessionCurrent(sessionId)) setDirectReceipt(round);
   }
 
-  async function publish() {
+  function openAudience() {
+    checkAudience();
+    setChoosingAudience(true);
+  }
+
+  async function publish(reviewedAudience = false) {
     const attempt = currentDraft.current && { ...currentDraft.current };
     if (!sessionId || !attempt || attempt.textRejected || photoBusy || pickingPhoto.current || publishingNow.current || finished.current) return;
+    if (attempt.audienceReviewRequired && !attempt.publishPending && !reviewedAudience) {
+      openAudience();
+      return;
+    }
     const recipients = recipientsForRoundSend(attempt, audience);
     if (!recipients || (!attempt.publishPending && (replacePhoto || !canPreview || !hasQuestions || templateUnresolved))) return;
     if (!attempt.publishPending) attempt.measurementRevision = attempt.sourceEditionId ? currentGrant() : undefined;
@@ -344,10 +451,12 @@ function RoundDraft({ accountId }: { accountId: string }) {
             throw cause;
           }
         },
-        save: (fields) => commitDraft({ ...attempt, ...recipients, ...fields }),
+        save: (fields) => commitDraft({ ...attempt, ...fields, audienceReviewRequired: false,
+          publishRecipientIds: attempt.publishPending ? attempt.publishRecipientIds : recipients.friendIds }),
         publish: (assetId) => api.createRound({
           title: attempt.title.trim(), assetId, questions: attempt.questions,
           sourceEditionId: attempt.sourceEditionId, measurementRevision: attempt.measurementRevision,
+          audienceConfirmed: recipients.groupIds.length === 0 ? true : undefined,
           ...recipients, idempotencyKey: attempt.idempotencyKey,
         }, sessionId),
         setStage: (value) => {
@@ -355,7 +464,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
           setStage(value);
         },
       });
-      await showPublished(result.round, !result.recovered);
+      await showPublished(result.round);
     } catch (cause) {
       await showSendError(cause, phase);
     } finally {
@@ -372,15 +481,21 @@ function RoundDraft({ accountId }: { accountId: string }) {
     const problem = await describeApiError(cause, 'Couldn’t send the round. Try again.');
     const current = currentDraft.current;
     if (!current) return;
+    if (phase === 'sending' && requiresAudienceReview(problem.code)) {
+      const next = { ...current, publishPending: false, publishRecipientIds: undefined, audienceReviewRequired: true };
+      showDraft(next);
+      await saveEdits(next);
+      return;
+    }
     if (phase === 'sending' && problem.code === 'TEXT_FLAGGED') {
-      const next = { ...current, publishPending: false, textRejected: true };
+      const next = { ...current, publishPending: false, publishRecipientIds: undefined, textRejected: true };
       showDraft(next);
       await saveEdits(next);
       return;
     }
 
     if (phase === 'sending' && problem.code === 'PHOTO_NOT_FOUND') {
-      const next = { ...current, assetId: undefined, publishPending: false };
+      const next = { ...current, assetId: undefined, publishPending: false, publishRecipientIds: undefined };
       showDraft(next);
       await saveEdits(next);
       const stillAvailable = Boolean(draftPhoto(accountId, next.photoName));
@@ -394,21 +509,27 @@ function RoundDraft({ accountId }: { accountId: string }) {
     if (phase === 'sending' && problem.code !== 'IDEMPOTENCY_MISMATCH'
       && problem.status !== undefined && problem.status >= 400 && problem.status < 500
       && ![401, 403, 408, 429].includes(problem.status)) {
-      const next = { ...current, publishPending: false };
+      const next = { ...current, publishPending: false, publishRecipientIds: undefined };
       if (problem.code === 'ROUND_UNAVAILABLE') next.idempotencyKey = newIdempotencyKey();
       showDraft(next);
       await saveEdits(next);
     }
     setSendError({ message: problem.code === 'IDEMPOTENCY_MISMATCH'
       ? 'An earlier version was already sent. Check delivery to open that round.'
-      : currentDraft.current?.publishPending && problem.status === undefined
-        ? 'Couldn’t confirm delivery. Your photo is uploaded. Check delivery to see whether the round was sent.'
+      : currentDraft.current?.publishPending && !problem.retryAfterSeconds
+        ? deliveryUnconfirmed
       : problem.message, next: 'send' });
   }
 
   async function finishBackgroundDraft() {
     try {
       const code = background.progress?.code;
+      if (requiresAudienceReview(code)) {
+        await commitDraft({ ...draft!, audienceReviewRequired: true });
+        await background.cancel();
+        openAudience();
+        return;
+      }
       if (code === 'TEXT_FLAGGED') await commitDraft({ ...draft!, textRejected: true });
       if (code === 'PHOTO_FLAGGED' || code === 'INVALID_PHOTO' || code === 'IMAGE_TOO_LARGE') {
         await commitDraft({ ...draft!, photoRejected: true });
@@ -416,7 +537,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
       if (code === 'IDEMPOTENCY_MISMATCH' && sessionId) {
         const sent = await api.publishedRound(draft!.idempotencyKey, sessionId);
         await background.cancel();
-        await showPublished(sent, false);
+        await showPublished(sent);
         return;
       }
       await background.cancel();
@@ -426,40 +547,37 @@ function RoundDraft({ accountId }: { accountId: string }) {
     }
   }
 
-  if (background.pending || background.roundId) {
+  const sentId = directReceipt?.id ?? background.roundId;
+  if (sentId) return <SentRound key={sentId} id={sentId} title={directReceipt?.title ?? background.roundTitle} sessionId={sessionId}
+    onExit={() => { setDirectReceipt(undefined); background.clearResult(); }} />;
+  if (background.pending) {
     const progress = background.progress;
+    const reviewRequired = requiresAudienceReview(progress?.code);
+    const replayRequired = progress?.code === 'IDEMPOTENCY_MISMATCH';
     return (
       <ScrollScreen>
-        <Header title={background.roundId ? 'New round' : title || 'New round'} right={<DoneButton label="Close" />} />
-        {background.roundId ? <>
-          <Notice tone="success" message="Round sent." />
-          <Button label="View round" onPress={() => {
-            const id = background.roundId!;
-            background.clearResult();
-            router.replace({ pathname: '/round/[id]', params: { id } });
-          }} />
-          <Button label="Start another round" variant="secondary" onPress={() => {
-            background.clearResult();
-            currentDraft.current = blankDraft();
-            setDraft(currentDraft.current);
-          }} />
-        </> : <>
-          <MomentPreview title={title} image={image} questions={questions} uploaded={false} />
-          {progress?.error ? <Notice tone="error" message={progress.error} /> : null}
-          {progress?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{progress.message}</Text> : null}
-          {sendError?.message ? <Notice tone="error" message={sendError.message} /> : null}
-          {progress?.error && !progress.terminal && !progress.retryScheduled
-            ? <Button label={progress.cancelling ? 'Check cancellation' : 'Retry upload'}
-                testID={testIds.draft.send} onPress={background.retry} /> : null}
-          {!progress?.cancelling && <Button label={progress?.terminal ? 'Return to draft' : 'Cancel send'}
-            variant="secondary" onPress={finishBackgroundDraft} />}
-          {!progress?.terminal && !progress?.cancelling ? <Text style={styles.note}>You can leave this screen while your round sends.</Text> : null}
-        </>}
+        <GalleryBack onPress={() => exitScreen(router)} />
+        <Header title={title || 'Sending round'} />
+        <MomentPreview title={title} image={image} questions={questions} uploaded={false} />
+        {progress?.error ? <Notice tone="error" message={progress.error} /> : null}
+        {progress?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{progress.message}</Text> : null}
+        {sendError?.message ? <Notice tone="error" message={sendError.message} /> : null}
+        {progress?.error && !progress.terminal && !progress.retryScheduled
+          ? <Button label={progress.cancelling ? 'Check cancellation' : progress.recovery === 'resume-upload' ? 'Resume upload'
+              : progress.recovery === 'prepare' ? 'Try again' : 'Check delivery'}
+              testID={testIds.draft.send} onPress={background.retry} /> : null}
+        {!progress?.cancelling && <Button label={reviewRequired ? 'Review audience' : replayRequired ? 'Check delivery'
+          : progress?.terminal ? 'Return to draft' : 'Cancel send'}
+          variant="secondary" onPress={finishBackgroundDraft} />}
+        {!progress?.terminal && !progress?.cancelling ? <Text style={styles.note}>You can leave this screen while your round sends.</Text> : null}
       </ScrollScreen>
     );
   }
 
-  const header = <Header title={step === 'send' ? title : 'New round'} right={<DoneButton label="Close" disabled={busy} />} />;
+  const header = <>
+    <GalleryBack disabled={busy} onPress={() => exitScreen(router)} />
+    <Header title={draft.publishPending ? 'Delivery unconfirmed' : step === 'send' ? title : 'New round'} />
+  </>;
   const retryPhotoSave = photoError?.next === 'retry' ? unsavedPhoto : undefined;
   const photoNoticeAction = retryPhotoSave ? { label: 'Retry saving photo', onPress: () => pickPhoto(false, retryPhotoSave) }
     : photoError?.next === 'settings' ? { label: 'Open Settings', onPress: () => {
@@ -494,6 +612,9 @@ function RoundDraft({ accountId }: { accountId: string }) {
       onPress={() => setTemplateRequest({ id: selectedKey ?? templateId, revision: templateRevision, status: 'resolved' })} />
   </> : <Text accessibilityLiveRegion="polite" style={styles.note}>Loading template…</Text> : null;
 
+  if (framingPhoto) return <PhotoFramingEditor uri={framingPhoto.uri} initialFrame={framingPhoto.frame}
+    title={title || 'Round preview'} busy={preparingPhoto} error={photoError?.message} onCancel={cancelFraming} onApply={applyFraming} />;
+
   if (step === 'questions') {
     return <Screen>
       <QuestionEditor draft={draft} disabled={busy} contentStyle={styles.content} onChange={update}
@@ -518,8 +639,12 @@ function RoundDraft({ accountId }: { accountId: string }) {
     </Screen>;
   }
 
-  const sendLabel = draft.publishPending ? 'Check delivery'
-    : retryUpload ? 'Retry upload' : sendError ? 'Retry send' : 'Send to friends';
+  const sendLabel = draft.publishPending ? 'Check delivery' : draft.audienceReviewRequired ? 'Review audience'
+    : hasRecipients ? 'Review and send' : 'Choose friends';
+  const sendFromPreview = () => {
+    if (draft.publishPending) void publish();
+    else openAudience();
+  };
   const audienceDetail = !audience ? 'Audience unverified' : hasRecipients || draft.publishPending
     ? `${audience.length} ${audience.length === 1 ? 'friend' : 'friends'}` : 'Choose friends';
   const audienceHint = draft.publishPending ? 'View your audience.' : 'Choose who can see this round.';
@@ -529,15 +654,16 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const footer = step === 'send' ? <RoundSendFooter
     audience={<ComposerRow icon="lock-closed-outline" label={`Private · ${audienceDetail}`}
       action={hasRecipients && !draft.publishPending ? 'Change' : undefined} hint={audienceHint}
-      onPress={() => setChoosingAudience(true)} disabled={busy} />}
-    action={draft.textRejected ? { label: 'Edit title', testID: testIds.draft.editMoment, onPress: () => update({ step: 'moment' }) }
-      : replacePhoto || retryPhotoSave ? photoAction : { label: sendLabel, testID: testIds.draft.send, onPress: publish }}
+      onPress={openAudience} disabled={busy} />}
+    action={draft.textRejected ? { label: 'Edit title or questions', testID: testIds.draft.editMoment, onPress: () => update({ step: 'moment' }) }
+      : replacePhoto || retryPhotoSave ? photoAction : { label: sendLabel, testID: testIds.draft.send, onPress: sendFromPreview }}
     disabled={busy || (!draft.textRejected && !replacePhoto && !retryPhotoSave && !draft.publishPending &&
-      (!canPreview || !hasQuestions || !hasRecipients || templateUnresolved))}
+      !draft.audienceReviewRequired && (!canPreview || !hasQuestions || templateUnresolved))}
     stage={stage} savingPhoto={preparingPhoto} photoUploaded={Boolean(draft.assetId)}
     onRecoveryLayout={fontScale >= 1.6 ? () => composerScroll.current?.scrollToEnd({ animated: false }) : undefined}
     error={draft.textRejected ? rejectedTextMessage
-      : photoError?.message || sendError?.message || (draft.photoRejected ? 'This photo couldn’t be used. Choose a different photo.' : undefined)}
+      : photoError?.message || sendError?.message || (draft.photoRejected ? 'This photo couldn’t be used. Choose a different photo.'
+        : draft.audienceReviewRequired ? audienceChanged : undefined)}
     hint={draft.publishPending ? 'Your photo is uploaded. Check whether your round was sent.'
       : replacePhoto ? 'Your questions and recipients are saved.'
       : !audience ? 'Open your audience to check the recipient lists.'
@@ -545,87 +671,129 @@ function RoundDraft({ accountId }: { accountId: string }) {
       : retryUpload ? 'Your photo and draft are saved. You can retry here.' : undefined}
   /> : undefined;
 
+  if (step === 'moment') return <Screen>
+    <QuestionEditor draft={draft} disabled={busy} contentStyle={styles.content} onChange={update}
+      header={<>
+        {header}
+        {saveWarning}
+        {templateStatus}
+        <MomentFields title={title} image={image} uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback}
+          titleFeedback={draft.textRejected ? rejectedTextMessage : undefined} busy={busy}
+          setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} onAdjust={editCurrentPhoto} />
+        <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
+        {!questions.length && !draft.pendingPrompt && <Text style={styles.note}>Choose a set of prompts or write your own.</Text>}
+      </>}
+      beforeAdd={<Button label="Use a template" variant="secondary" disabled={busy || draft.publishPending}
+        onPress={() => router.push({ pathname: '/templates', params: { picker: '1' } })} />}
+      footer={<>
+        <Button label="Choose friends" testID={testIds.draft.continue} disabled={busy || !canPreview || !hasQuestions || templateUnresolved}
+          onPress={() => { finishEditingQuestions('send'); openAudience(); }} />
+      </>}
+    />
+    {templateDialog}
+  </Screen>;
+
+  if (choosingAudience) return <Screen>
+    <KeyboardLayout>
+      <GalleryBack onPress={() => setChoosingAudience(false)} />
+      <Header title={draft.audienceReviewRequired ? 'Review audience' : 'Send to'} />
+      {audienceIssue && <Notice message={audienceIssue}
+        action={audienceState === 'failed' ? { label: 'Check audience', onPress: checkAudience } : undefined} />}
+      <RecipientPicker expanded friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
+        header={draft.audienceReviewRequired && audience ? <>
+          {audience.length ? <Text accessibilityRole="header" style={styles.audienceHeading}>Friends who can receive invites</Text>
+            : <Text style={styles.note}>Choose at least one friend who can still receive invites.</Text>}
+          {audience.map((friend) => <Text key={friend.id} style={styles.note}>{friend.displayName} · @{friend.username}</Text>)}
+        </> : undefined}
+        setFriendIds={value => update({ friendIds: value })} setGroupIds={value => update({ groupIds: value })} />
+      {audience ? <AudienceCount count={audience.length} remaining={remaining} /> : audienceState === 'checking'
+        ? <Text accessibilityLiveRegion="polite" style={styles.note}>Checking audience…</Text> : null}
+      <Button label={draft.publishPending ? 'Back to delivery' : 'Send round'} testID={testIds.draft.send}
+        disabled={busy || (!draft.publishPending && (!hasRecipients || Boolean(audienceIssue) || !canPreview || !hasQuestions || templateUnresolved || draft.textRejected))}
+        onPress={() => { setChoosingAudience(false); if (!draft.publishPending) void publish(true); }} />
+    </KeyboardLayout>
+  </Screen>;
+
   return (
-    <ScrollScreen key={step} scrollRef={composerScroll} keyboard footer={fontScale < 1.6 ? footer : undefined}>
+    <ScrollScreen scrollRef={composerScroll} keyboard footer={fontScale < 1.6 ? footer : undefined}>
       {header}
       {saveWarning}
-      {step === 'moment' ? (
-        <>
-          {templateStatus}
-          <MomentForm title={title} image={image} uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback}
-            titleFeedback={draft.textRejected ? rejectedTextMessage : undefined}
-            busy={busy} canContinue={canPreview && hasQuestions && !templateUnresolved} setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto}
-            onContinue={() => finishEditingQuestions('send')}
-            questionIssue={questions.length || draft.pendingPrompt?.trim() ? questionIssue : undefined}
-            questionCount={questions.filter(({ prompt }) => prompt.trim()).length + (draft.pendingPrompt?.trim() ? 1 : 0)}
-            onEditQuestions={() => editQuestions('moment')} />
-        </>
-      ) : (
-        <>
-          {templateStatus}
-          <MomentPreview title={title} image={image} questions={questions} uploaded={Boolean(draft.assetId)} />
-          <ButtonRow>
-            {!draft.textRejected ? <Button testID={testIds.draft.editMoment} label="Edit moment" icon="pencil-outline" variant="ghost" onPress={() => update({ step: 'moment' })} disabled={busy || draft.publishPending} /> : null}
-            <Button label="Edit questions" icon="list-outline" variant="ghost" disabled={busy || draft.publishPending} onPress={() => editQuestions('send')} />
-          </ButtonRow>
-          {(retryPhotoSave || (retryUpload && !replacePhoto)) && !draft.publishPending && !busy
+      {templateStatus}
+      <MomentPreview title={title} image={image} questions={questions} uploaded={Boolean(draft.assetId)} />
+      <ButtonRow>
+        {!draft.textRejected ? <Button testID={testIds.draft.editMoment} label="Edit moment" icon="pencil-outline" variant="ghost" onPress={() => update({ step: 'moment' })} disabled={busy || draft.publishPending} /> : null}
+        <Button label="Edit questions" icon="list-outline" variant="ghost" disabled={busy || draft.publishPending} onPress={() => editQuestions('send')} />
+      </ButtonRow>
+      {(retryPhotoSave || (retryUpload && !replacePhoto)) && !draft.publishPending && !busy
             ? <Button label="Replace photo" variant="secondary" onPress={() => pickPhoto(false)} /> : null}
-          {choosingAudience && <Dialog scroll={false} title="Private audience" closeLabel="Done" onClose={() => setChoosingAudience(false)}>
-            {audienceIssue && <Notice message={audienceIssue} action={{ label: 'Check audience', onPress: checkAudience }} />}
-            {audience && remaining !== undefined && <Text style={styles.note}>{audience.length} selected · {remaining} invitations available</Text>}
-            <RecipientPicker friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
-              header={audience?.length ? <>
-                <Text accessibilityRole="header" style={styles.audienceHeading}>Selected friends</Text>
-                <Text style={styles.note}>{audience.map((friend) => `${friend.displayName} (@${friend.username})`).join(', ')}</Text>
-              </> : undefined}
-              onOpenFriends={() => setChoosingAudience(false)}
-              setFriendIds={(value) => update({ friendIds: value })}
-              setGroupIds={(value) => update({ groupIds: value })} />
-          </Dialog>}
-          {fontScale >= 1.6 ? footer : null}
-        </>
-      )}
+      {fontScale >= 1.6 ? footer : null}
       {templateDialog}
     </ScrollScreen>
   );
 }
 
-function MomentForm({ title, image, uploaded, photoFeedback, titleFeedback, busy, canContinue, setTitle, pickPhoto, onContinue, questionCount, questionIssue, onEditQuestions }: {
+function SentRound({ id, title, sessionId, onExit }: { id: string; title?: string; sessionId?: string | null; onExit: () => void }) {
+  const router = useRouter();
+  const styles = useStyles();
+  const [invited, setInvited] = useState<number>();
+  useEffect(() => { AccessibilityInfo.announceForAccessibility('Round sent'); }, []);
+  useFocusEffect(useCallback(() => {
+    const request = new AbortController();
+    setInvited(undefined);
+    if (sessionId) void new VotingApi(createApiConfiguration({ sessionId })).getRoundResults({ id, includeBallots: false }, { signal: request.signal })
+      .then(result => { if (!request.signal.aborted && result.role === 'HOST') setInvited(result.summary.invitedCount); })
+      .catch(() => { /* Publication is confirmed even if the latest headcount is unavailable. */ });
+    return () => request.abort();
+  }, [id, sessionId]));
+  const myRounds = () => { onExit(); router.dismissTo({ pathname: '/(tabs)', params: { view: 'rounds' } }); };
+  return <ScrollScreen>
+    <GalleryBack onPress={myRounds} />
+    <Animated.View entering={sentStar} style={styles.sentArt} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+      <Sticker kind="star" size={94} />
+    </Animated.View>
+    <Header title="Round sent" />
+    {title ? <Text style={styles.heading}>{title}</Text> : null}
+    {invited !== undefined ? <Text style={styles.note}>{invited} {invited === 1 ? 'friend invited' : 'friends invited'}.</Text> : null}
+    <Button label="Go to My rounds" onPress={myRounds} />
+    <Button label="View round" variant="secondary" onPress={() => {
+      onExit(); router.replace({ pathname: '/round/[id]', params: { id } });
+    }} />
+  </ScrollScreen>;
+}
+
+function MomentFields({ title, image, uploaded, photoFeedback, titleFeedback, busy, setTitle, pickPhoto, onAdjust }: {
   title: string;
   image?: string;
   uploaded: boolean;
   photoFeedback: ReactNode;
   titleFeedback?: string;
   busy: boolean;
-  canContinue: boolean;
   setTitle: (value: string) => void;
   pickPhoto: (camera: boolean) => void;
-  onContinue: () => void;
-  questionCount: number;
-  questionIssue?: string;
-  onEditQuestions: () => void;
+  onAdjust: () => void;
 }) {
   const styles = useStyles();
   return (
     <>
-      <FormField label="Photo" required hint="Ask everyone pictured before sharing with your invited friends.">
-        {image ? <Image source={{ uri: image }} accessibilityLabel="Selected round photo" style={styles.selectedPhoto} /> : null}
+      <View style={styles.photoField}>
+        {image ? <View style={styles.photoChoice}>
+          <Image source={{ uri: image }} accessibilityLabel="Selected round photo" style={styles.selectedPhoto} resizeMode="contain" />
+          <View style={styles.photoChoiceLabel}><Text style={styles.photoLabel}>Round photo</Text>
+            <Button label="Adjust framing" icon="crop-outline" variant="ghost" disabled={busy} onPress={onAdjust} />
+          </View>
+        </View> : <Text style={styles.photoLabel}>Round photo (required)</Text>}
         {uploaded && !image ? <Text style={styles.note}>Photo is ready to send.</Text> : null}
         <ButtonRow>
           <Button testID={testIds.draft.choosePhoto} label={image || uploaded ? 'Change photo' : 'Choose photo'}
             icon="images-outline" variant="secondary" disabled={busy} onPress={() => pickPhoto(false)} />
           <Button label="Take photo" icon="camera-outline" variant="secondary" disabled={busy} onPress={() => pickPhoto(true)} />
         </ButtonRow>
+        <Text style={styles.note}>Ask everyone pictured before sharing with your invited friends.</Text>
         {photoFeedback}
-      </FormField>
-      <TextField testID={testIds.draft.title} label="Title" required value={title} onChangeText={setTitle}
-        placeholder="Friday pizza night" maxLength={80} editable={!busy} />
-      {titleFeedback ? <Notice message={titleFeedback} /> : null}
-      <FormField label="Questions (at least one required)" hint={questionIssue}>
-        <ComposerRow label={questionCount ? `${questionCount} ${questionCount === 1 ? 'question' : 'questions'}` : 'Add a question'}
-          onPress={onEditQuestions} disabled={busy} />
-      </FormField>
-      <Button testID={testIds.draft.continue} label="Continue" disabled={busy || !canContinue} onPress={onContinue} />
+      </View>
+      <TextField testID={testIds.draft.title} label="Round title" required value={title} onChangeText={setTitle}
+        placeholder="Friday pizza night" maxLength={80} editable={!busy} error={titleFeedback} />
+
     </>
   );
 }
@@ -639,7 +807,7 @@ function MomentPreview({ title, image, questions, uploaded }: {
   const styles = useStyles();
   return (
     <View>
-      {image ? <Image source={{ uri: image }} accessible accessibilityLabel={`Photo for ${title}`} style={[styles.photo, styles.previewPhoto]} />
+      {image ? <Image source={{ uri: image }} resizeMode="contain" accessible accessibilityLabel={`Photo for ${title}`} style={[styles.photo, styles.previewPhoto]} />
         : <Text style={styles.note}>{uploaded ? 'Photo is ready to send.' : 'Choose your photo again to send this round.'}</Text>}
       <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
       {questions.map((question) => <Text style={styles.question} key={question.id}>{question.prompt}</Text>)}
@@ -660,10 +828,10 @@ function ComposerRow({ label, icon, action, hint, onPress, disabled }: {
   return <Pressable accessibilityRole="button" accessibilityLabel={action ? `${label}, ${action}` : label} accessibilityHint={hint}
     accessibilityState={{ disabled }} onPress={onPress} disabled={disabled}
     style={({ pressed }) => [styles.disclosure, pressed && styles.pressed, disabled && styles.disabled]}>
-    {icon ? <Ionicons accessible={false} name={icon} color={colors.action} size={18} /> : null}
+    {icon ? <GalleryIcon name={icon} color={colors.action} size={18} /> : null}
     <Text style={styles.disclosureLabel}>{label}</Text>
     {action ? <Text style={styles.disclosureAction}>{action}</Text>
-      : <Ionicons accessible={false} name="chevron-forward" color={colors.action} size={16} />}
+      : <GalleryIcon name="chevron-forward" color={colors.action} size={16} />}
   </Pressable>;
 }
 
@@ -671,7 +839,12 @@ const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
   photo: { width: '100%', borderRadius: radius.surface },
   previewPhoto: { aspectRatio: roundPhotoAspectRatio, marginBottom: spacing.lg },
-  selectedPhoto: { width: '100%', aspectRatio: roundPhotoAspectRatio, borderRadius: radius.surface, marginBottom: spacing.sm },
+  sentArt: { alignSelf: 'center', marginVertical: spacing.md },
+  photoField: { gap: spacing.xs, marginVertical: spacing.sm },
+  photoChoice: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  photoChoiceLabel: { flex: 1, alignItems: 'flex-start' },
+  photoLabel: { ...typography.item, color: colors.ink },
+  selectedPhoto: { width: 76, height: 76, borderRadius: radius.control, backgroundColor: colors.inset },
   disclosure: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.xs },
   disclosureLabel: { ...typography.button, color: colors.action, flex: 1 },
   disclosureAction: { ...typography.button, color: colors.action },

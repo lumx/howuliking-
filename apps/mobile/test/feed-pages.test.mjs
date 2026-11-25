@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FeedPageError, feedItems, updateFeedPages } from '../src/feed-pages.ts';
+import { FeedPageError, feedItems, hasCurrentFeedAccess, updateFeedPages } from '../src/feed-pages.ts';
 
 const page = (ids, next, tag) => ({ items: ids.map((id) => ({ id })), next, tag });
 
@@ -77,4 +77,11 @@ test('after ten pages only the first and the visible page are polled', async () 
   assert.equal(updated.length, 10);
   assert.equal(updated[7], previous[7]);
   assert.ok(updated[8].verifiedAt);
+});
+
+test('feed rows and their grouping labels expire together, including at process startup', () => {
+  assert.equal(hasCurrentFeedAccess(undefined, 20), false);
+  assert.equal(hasCurrentFeedAccess(0, 20), true);
+  assert.equal(hasCurrentFeedAccess(500, 30_499), true);
+  assert.equal(hasCurrentFeedAccess(500, 30_500), false);
 });

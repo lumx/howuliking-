@@ -7,7 +7,8 @@ const auth = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_AUTH_PORT |
 const admin = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_ADMIN_PORT || 4434)}`;
 const mail = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_MAIL_PORT || 18025)}`;
 const api = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_API_PORT || 8080)}`;
-const seedReview = process.argv.includes('--seed-review');
+const seedSocial = process.argv.includes('--seed-social-review');
+const seedReview = seedSocial || process.argv.includes('--seed-review');
 const suffix = randomUUID().slice(0, 8);
 const email = seedReview ? `review-host-${suffix}@howuliking.test` : `local-check-${randomUUID()}@howuliking.test`;
 const lastMessageByAddress = new Map();
@@ -114,6 +115,32 @@ async function register(address) {
 
 function revoke(sessionToken) {
   return provider('/self-service/logout/api', { method: 'DELETE', body: { session_token: sessionToken } });
+}
+
+// Populate the voter's directories through the same operations as the Android app.
+async function seedSocialReview(voterToken, voterId, hostId) {
+  const friends = [hostId];
+  for (const name of ['Noor', 'Alex', 'River', 'Casey']) {
+    const slug = name.toLowerCase();
+    const account = await register(`review-${slug}-${suffix}@howuliking.test`);
+    const id = account.session.identity.id;
+    const token = await bearer(account.session_token);
+    profileTokens.set(id, token);
+    await jsonRequest('/v1/me/terms', token, 204, 'PUT', { version: 1 });
+    const username = `${slug}_${suffix}`;
+    await jsonRequest('/v1/me', token, 200, 'PATCH', { username, displayName: name });
+    if (name === 'Casey') {
+      console.log(`Lookup @${username}`);
+    } else {
+      const request = await jsonRequest('/v1/friend-requests', token, 200, 'POST', { recipientId: voterId });
+      await jsonRequest(`/v1/friend-requests/${request.id}/decision`, voterToken, 200, 'POST', { decision: 'ACCEPT' });
+      friends.push(id);
+    }
+    assert.equal((await revoke(account.session_token)).status, 204);
+  }
+  for (const [name, memberIds] of [['Karaoke crew', friends.slice(0, 2)], ['Friday regulars', friends.slice(1)]]) {
+    await jsonRequest('/v1/groups', voterToken, 200, 'POST', { name, memberIds }, { 'Idempotency-Key': randomUUID() });
+  }
 }
 
 try {
@@ -273,6 +300,7 @@ try {
       title: 'Last song of the night',
       publishKey: randomUUID(),
     });
+    if (seedSocial) await seedSocialReview(voterToken, voterIdentity, identity);
     for (const session of [registered, voter, outsider]) {
       assert.equal((await revoke(session.session_token)).status, 204);
     }
@@ -430,7 +458,7 @@ try {
     verifyIssuanceCacheHeaders();
   }
 } finally {
-  for (const id of (seeded ? [] : [identity, voterIdentity, outsiderIdentity].filter(Boolean))) {
+  for (const id of (seeded ? [] : new Set([identity, voterIdentity, outsiderIdentity, ...profileTokens.keys()].filter(Boolean)))) {
     const token = profileTokens.get(id);
     if (token) await profile(token, { method: 'DELETE' }).catch(() => {});
     const cleanup = await fetch(`${admin}/admin/identities/${id}`, { method: 'DELETE' });

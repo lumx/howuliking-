@@ -1,4 +1,10 @@
 export type RoundDeliveryStage = 'checking' | 'saving' | 'sending';
+export const deliveryUnconfirmed = 'We couldn’t confirm whether your round was sent.';
+export const audienceChanged = 'Your audience changed. Review who can still receive invites.';
+
+export function requiresAudienceReview(code?: string) {
+  return code === 'AUDIENCE_CHANGED' || code === 'RECIPIENT_REQUIRED';
+}
 
 type DeliveryDraft = {
   assetId?: string;
@@ -6,10 +12,13 @@ type DeliveryDraft = {
 };
 
 export function recipientsForRoundSend(
-  draft: { friendIds: string[]; groupIds: string[]; publishPending?: boolean },
+  draft: { friendIds: string[]; groupIds: string[]; publishPending?: boolean; publishRecipientIds?: string[] },
   audience: readonly { id: string }[] | undefined,
 ) {
-  if (draft.publishPending) return { friendIds: draft.friendIds, groupIds: draft.groupIds };
+  if (draft.publishPending) {
+    return draft.publishRecipientIds ? { friendIds: draft.publishRecipientIds, groupIds: [] }
+      : { friendIds: draft.friendIds, groupIds: draft.groupIds };
+  }
   if (!audience?.length) return undefined;
   return { friendIds: [...new Set(audience.map((friend) => friend.id))], groupIds: [] };
 }

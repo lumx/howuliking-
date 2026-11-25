@@ -7,7 +7,13 @@ import { diagnosticsApi, isApiSessionCurrent } from '@/api';
 import { nextDiagnosticBatch, startDiagnosticSharing, stopDiagnosticSharing, type DiagnosticScope } from '@/diagnostic-events';
 import { useSession } from '@/state';
 
-type Settings = { enabled: boolean; ready: boolean; setEnabled(value: boolean): Promise<void> };
+type Settings = {
+  enabled: boolean;
+  ready: boolean;
+  loadError: boolean;
+  refresh(): void;
+  setEnabled(value: boolean): Promise<void>;
+};
 
 const Context = createContext<Settings | undefined>(undefined);
 const noticeVersion = 1;
@@ -17,12 +23,15 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
   const { user, sessionId, demoMode } = useSession();
   const key = user && !demoMode ? `diagnostics.withdrawal.${user.id}` : undefined;
   const [enabled, setEnabled] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [readyFor, setReadyFor] = useState<string>();
+  const [loadError, setLoadError] = useState(false);
   const change = useRef<Settings['setEnabled']>(undefined);
+  const refresh = useRef<Settings['refresh']>(undefined);
 
   useEffect(() => {
-    setReady(false);
+    setReadyFor(undefined);
     setEnabled(false);
+    setLoadError(false);
     if (!key || !sessionId) return;
     const client = diagnosticsApi(sessionId);
     const lifecycle = new AbortController();
@@ -61,7 +70,7 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
         if (!active() || currentRevision !== revision) return;
         if (storedWithdrawal) pendingWithdrawal = true;
         if (!(await getNetworkStateAsync()).isConnected || !active() || AppState.currentState !== 'active') {
-          if (active() && currentRevision === revision && pendingWithdrawal) setReady(true);
+          if (active() && currentRevision === revision && needsRead) setLoadError(true);
           return;
         }
         if (currentRevision !== revision) return;
@@ -74,7 +83,8 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
           if (!active() || currentRevision !== revision) return;
           apply(!pendingWithdrawal && value.noticeVersion === noticeVersion && value.enabled);
           needsRead = false;
-          setReady(true);
+          setReadyFor(sessionId);
+          setLoadError(false);
         }
         const current = scope;
         if (!current || !active()) return;
@@ -102,7 +112,7 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
           current.upload = undefined;
         }
       } catch {
-        // Foreground and connectivity changes retry without retaining a request body on disk.
+        if (active() && currentRevision === revision && needsRead) setLoadError(true);
       } finally {
         running = false;
       }
@@ -128,6 +138,7 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
       }
     };
 
+    refresh.current = () => { void sync(); };
     void sync();
     const interval = setInterval(() => { void sync(); }, 15_000);
     const foreground = AppState.addEventListener('change', (state) => {
@@ -142,10 +153,13 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
       lifecycle.abort();
       if (scope) stopDiagnosticSharing(scope);
       change.current = undefined;
+      refresh.current = undefined;
     };
   }, [key, sessionId]);
 
-  return <Context.Provider value={{ enabled, ready, setEnabled: async (value) => { await change.current?.(value); } }}>
+  const ready = Boolean(sessionId && readyFor === sessionId);
+  return <Context.Provider value={{ enabled: ready && enabled, ready, loadError, refresh: () => refresh.current?.(),
+    setEnabled: async (value) => { await change.current?.(value); } }}>
     {children}
   </Context.Provider>;
 }

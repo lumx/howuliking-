@@ -17,7 +17,7 @@ import { DiagnosticsProvider } from '@/diagnostics-settings';
 import { clearPicker, hasExplicitLaunchPath, interruptedPicker, recoveredPhoto } from '@/picker-recovery';
 import { RoundUploadProvider } from '@/round-upload';
 import { addNetworkStateListener } from 'expo-network';
-import { phoneTemplates, recoverPhoneTemplates, syncReceipt } from '@/phone-templates';
+import { readPhoneLibrary, syncReceipt } from '@/phone-templates';
 import { useColors } from '@/theme';
 
 function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
@@ -70,10 +70,9 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
       if (running || !active) return;
       running = true;
       try {
-        recoverPhoneTemplates(owner);
-        for (const item of phoneTemplates(owner)) {
+        for (const item of readPhoneLibrary(owner).items) {
           if (!active || !isApiSessionCurrent(session)) break;
-          await syncReceipt(owner, session, item);
+          if (item.pendingReceipt) await syncReceipt(owner, session, item).catch(() => {});
         }
       } catch { /* Pending receipts are retried on reconnect and foreground. */ }
       finally { running = false; }

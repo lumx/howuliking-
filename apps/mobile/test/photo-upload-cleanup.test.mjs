@@ -6,6 +6,7 @@ const bridges = {
   'expo-file-system': 'export const {File, Paths} = globalThis.photoFixture',
   '@react-native-async-storage/async-storage': 'export default globalThis.photoFixture.storage',
   '@/photo-uploads': 'export const discardUploadFiles = () => {}, stopPhotoTransfer = () => {}',
+  '@/photo-framing': 'export const isPhotoFrame = value => Boolean(value && typeof value.sourceRevision === "string" && typeof value.shape === "string")',
 };
 register('data:text/javascript,' + encodeURIComponent(`
   const bridges = ${JSON.stringify(bridges)};
@@ -79,4 +80,22 @@ test('an unreadable pending job leaves durable photos for recovery', async () =>
   storage.multiGet = async () => [[key, '{']];
   await assert.rejects(cleanInterruptedPhotoUploads(), SyntaxError);
   assert.ok(detail.exists);
+});
+
+test('startup keeps the applied framing and removes sources and variants abandoned before Apply committed', async () => {
+  const account = 'one';
+  const first = '00000000-0000-4000-a000-000000000001';
+  const second = '00000000-0000-4000-a000-000000000002';
+  const files = (id) => [new File(`round-${account}-${id}.jpg`),
+    ...['detail', 'thumbnail'].map(variant => new File(`round-${account}-prepared-${id}-${variant}.jpg`))];
+  const saved = files(first);
+  const abandoned = files(second);
+  const metadata = { photoName: saved[0].name, photoDetailName: saved[1].name, photoThumbnailName: saved[2].name };
+  Paths.document.list = () => [...saved, ...abandoned];
+  Paths.cache.list = () => [];
+  storage.getAllKeys = async () => ['hul-round-draft-one'];
+  storage.multiGet = async ([key]) => [[key, JSON.stringify(metadata)]];
+  await cleanInterruptedPhotoUploads();
+  assert.ok(saved.every(file => file.exists));
+  assert.ok(abandoned.every(file => !file.exists));
 });

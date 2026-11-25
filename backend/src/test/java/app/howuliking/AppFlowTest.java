@@ -428,6 +428,84 @@ class AppFlowTest {
     }
 
     @Test
+    void confirmedAudienceChangeRejectsReservationAndDirectPublicationWithoutInvites() throws Exception {
+        UUID host = profile("reviewhost");
+        UUID eligible = profile("revieweligible");
+        UUID removed = profile("reviewremoved");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :eligible), (:host, :removed)")
+                .param("host", host).param("eligible", eligible).param("removed", removed).update();
+        var selection = Map.of("friendIds", List.of(eligible, removed, eligible), "groupIds", List.of());
+        http.perform(post("/v1/rounds/audience").with(as(host)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(selection)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.newCount").value(2));
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        UUID asset = transferAndAwait(host, UUID.randomUUID(), "ROUND", detail, thumbnail).getAssetId();
+        var direct = new HashMap<String, Object>(Map.of("title", "Karaoke", "questions", List.of("Performance"),
+                "assetId", asset, "audienceConfirmed", true, "recipients", selection));
+        var queued = new HashMap<>(queuedRound("review-queued", List.of(eligible, removed, eligible), List.of()));
+        queued.put("audienceConfirmed", true);
+        jdbc.sql("delete from friendships where user_id=:host and friend_id=:friend")
+                .param("host", host).param("friend", removed).update();
+
+        http.perform(reserveUpload(host, UUID.randomUUID(), "ROUND", detail, thumbnail, queued))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUDIENCE_CHANGED"));
+        http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "review-direct")
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(direct)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AUDIENCE_CHANGED"));
+        http.perform(get("/v1/activity").with(as(eligible))).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "review-direct"))
+                .andExpect(status().isNotFound());
+
+        direct.put("recipients", Map.of("friendIds", List.of(eligible), "groupIds", List.of()));
+        var confirmed = json.writeValueAsString(direct);
+        var sent = http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "review-direct")
+                .contentType(MediaType.APPLICATION_JSON).content(confirmed)).andExpect(status().isOk()).andReturn();
+        String id = field(sent, "id");
+        http.perform(get("/v1/rounds/{id}", id).with(as(removed))).andExpect(status().isNotFound());
+        jdbc.sql("delete from friendships where user_id=:host and friend_id=:friend")
+                .param("host", host).param("friend", eligible).update();
+        http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "review-direct")
+                .contentType(MediaType.APPLICATION_JSON).content(confirmed))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id));
+        assertThat(jdbc.sql("select user_id from activity_items where kind='ROUND_INVITE' and entity_id=:round")
+                .param("round", UUID.fromString(id)).query(UUID.class).list()).containsExactly(eligible);
+    }
+
+    @Test
+    void losingOneConfirmedFriendAfterReservationStopsPublicationAndKeepsTheOriginalAttempt() throws Exception {
+        UUID host = profile("partialreviewhost");
+        UUID eligible = profile("partialrevieweligible");
+        UUID removed = profile("partialreviewremoved");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :eligible), (:host, :removed)")
+                .param("host", host).param("eligible", eligible).param("removed", removed).update();
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        UUID key = UUID.randomUUID();
+        var round = new HashMap<>(queuedRound("partial-review", List.of(eligible, removed), List.of()));
+        round.put("audienceConfirmed", true);
+        var job = parseUpload(http.perform(reserveUpload(host, key, "ROUND", detail, thumbnail, round))
+                .andExpect(status().isAccepted()).andReturn());
+        transfer(job, detail, null);
+        jdbc.sql("delete from friendships where user_id=:host and friend_id=:friend")
+                .param("host", host).param("friend", removed).update();
+        http.perform(reserveUpload(host, key, "ROUND", detail, thumbnail, round))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.id").value(job.getId().toString()));
+        transfer(job, null, thumbnail);
+
+        var failure = awaitUpload(host, job.getId());
+        assertThat(failure.getStatus()).isEqualTo(MediaUploadStatus.StatusEnum.FAILED);
+        assertThat(failure.getErrorCode()).isEqualTo("AUDIENCE_CHANGED");
+        assertThat(failure.getAssetId()).isNull();
+        http.perform(get("/v1/media/uploads/{id}", job.getId()).with(as(eligible))).andExpect(status().isNotFound());
+        http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "partial-review"))
+                .andExpect(status().isNotFound());
+        http.perform(get("/v1/activity").with(as(eligible))).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        http.perform(reserveUpload(host, key, "ROUND", detail, thumbnail, round)).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.errorCode").value("AUDIENCE_CHANGED"));
+    }
+
+    @Test
     void losingAllEligibleRecipientsRollsBackPublicationAfterTheObjectWrites() throws Exception {
         UUID host = profile("queuedrollbackhost");
         UUID voter = profile("queuedrollbackvoter");
@@ -444,7 +522,7 @@ class AppFlowTest {
 
         var failure = awaitUpload(host, job.getId());
         assertThat(failure.getStatus()).isEqualTo(MediaUploadStatus.StatusEnum.FAILED);
-        assertThat(failure.getErrorCode()).isEqualTo("RECIPIENT_REQUIRED");
+        assertThat(failure.getErrorCode()).isEqualTo("AUDIENCE_CHANGED");
         assertThat(failure.getAssetId()).isNull();
         http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "queued-rollback"))
                 .andExpect(status().isNotFound());
@@ -860,6 +938,7 @@ class AppFlowTest {
         var match = http.perform(get("/v1/friends/page").with(as(owner)).param("q", "FIXTURE10000"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1)).andReturn();
         var member = UUID.fromString(json.readTree(match.getResponse().getContentAsString()).at("/items/0/id").asString());
+        jdbc.sql("update accounts set display_name='Zulu group member' where id=:id").param("id", member).update();
         http.perform(get("/v1/friends/page").with(as(other)).param("q", "fixture10000"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(get("/v1/friends/page").with(as(owner)).param("cursor", "bad"))
@@ -878,6 +957,23 @@ class AppFlowTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].memberCount").value(2));
         http.perform(get("/v1/friends/page").with(as(owner)).param("groupId", group.toString()).param("q", "fixture10000"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].groupMember").value(true));
+        var roster = get("/v1/friends/page").param("groupId", group.toString()).param("membersOnly", "true");
+        http.perform(roster.with(as(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[1].id").value(member.toString())).andExpect(jsonPath("$.nextCursor").doesNotExist());
+        jdbc.sql("insert into friendships(user_id,friend_id) values (:owner,:member)")
+                .param("owner", other).param("member", member).update();
+        http.perform(get("/v1/friends/page").with(as(other)).param("groupId", group.toString()).param("membersOnly", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        var moreMembers = friends.stream().filter(id -> !id.equals(member) && !id.equals(addition)).limit(20).toList();
+        http.perform(patch("/v1/groups/{id}/members", group).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("name", "Work", "add", moreMembers, "remove", List.of()))))
+                .andExpect(status().isNoContent());
+        var firstMembers = http.perform(get("/v1/friends/page").with(as(owner)).param("groupId", group.toString())
+                .param("membersOnly", "true")).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20)).andReturn();
+        http.perform(get("/v1/friends/page").with(as(owner)).param("groupId", group.toString())
+                .param("membersOnly", "true").param("cursor", field(firstMembers, "nextCursor")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[1].id").value(member.toString())).andExpect(jsonPath("$.nextCursor").doesNotExist());
         for (String path : List.of("/v1/blocks/page", "/v1/friend-requests/page"))
             http.perform(get(path).with(as(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
 
@@ -943,6 +1039,20 @@ class AppFlowTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
             http.perform(get(path).with(as(owner.equals(viewer) ? other : viewer)).param("q", "fixture21"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+            if (owner.equals(viewer)) {
+                http.perform(get(path).with(as(viewer)).param("requestId", lastId))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                        .andExpect(jsonPath("$.items[0].id").value(lastId));
+                http.perform(get(path).with(as(other)).param("requestId", lastId))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+                var row = json.readTree(last.getResponse().getContentAsString()).at("/items/0");
+                String decision = row.at("/recipient/id").asString().equals(viewer.toString()) ? "DECLINE" : "CANCEL";
+                http.perform(post("/v1/friend-requests/{id}/decision", lastId).with(as(viewer))
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("decision", decision))))
+                        .andExpect(status().isOk());
+                http.perform(get(path).with(as(viewer)).param("requestId", lastId))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+            }
         }
         http.perform(get("/v1/friends/page").with(as(other)).param("q", "fixture21"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
@@ -1160,6 +1270,8 @@ class AppFlowTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].entityId").value(round))
                 .andExpect(jsonPath("$.items[0].roundAssetId").value(photo))
                 .andExpect(jsonPath("$.items[0].roundHostName").isNotEmpty())
+                .andExpect(jsonPath("$.items[0].roundQuestionCount").value(2))
+                .andExpect(jsonPath("$.items[0].roundClosesAt").value(field(published, "closesAt")))
                 .andExpect(jsonPath("$.items[0].submittedAt").doesNotExist()).andReturn();
         http.perform(get("/v1/activity/feed").param("view", "SUBMITTED_VOTES").with(as(voter)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
@@ -1715,10 +1827,17 @@ class AppFlowTest {
         http.perform(get("/v1/friends").with(as(sender))).andExpect(status().isOk())
                 .andExpect(jsonPath("$").isEmpty());
 
-        http.perform(post("/v1/reports").with(as(sender)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("targetType", "ACCOUNT", "targetId", reportTarget,
-                        "reason", "synthetic local report"))))
-                .andExpect(status().isNoContent());
+        UUID reportKey = UUID.randomUUID();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            http.perform(post("/v1/reports").with(as(sender)).header("Idempotency-Key", reportKey)
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of(
+                            "targetType", "ACCOUNT", "targetId", reportTarget, "reason", "synthetic local report"))))
+                    .andExpect(status().isNoContent());
+        }
+        http.perform(post("/v1/reports").with(as(sender)).header("Idempotency-Key", reportKey)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of(
+                        "targetType", "ACCOUNT", "targetId", reportTarget, "reason", "a different report"))))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
         assertThat(jdbc.sql("select count(*) from reports where reporter_id = :reporter and target_id = :target")
                 .param("reporter", sender).param("target", reportTarget).query(Long.class).single()).isEqualTo(1L);
     }

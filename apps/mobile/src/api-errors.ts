@@ -22,6 +22,7 @@ const messages: Record<string, string> = {
   PHOTO_NOT_FOUND: 'The saved photo expired. Choose your photo again or upload it again.',
   RECIPIENT_REQUIRED: 'Choose at least one friend who can still receive invites.',
   PROFILE_REQUIRED: 'Finish setting up your profile to continue.',
+  REPORT_TARGET_UNAVAILABLE: 'This item is no longer available to report.',
   RATING_INELIGIBLE: 'Save another author’s listed template to rate it.',
   NEW_EDITION_REQUIRED: 'Save your changes as a new template.',
   TEMPLATE_MODERATION_REMOVED: 'This template was removed from sharing.',
@@ -76,4 +77,8 @@ export async function describeApiError(cause: unknown, fallback: string) {
     : fallback
   );
   return { code, status, retryAfterSeconds: wait, message: reference ? `${message} Support reference ${reference}.` : message };
+}
+
+export function writeOutcomeUncertain(status?: number) {
+  return !status || status === 408 || status >= 500;
 }

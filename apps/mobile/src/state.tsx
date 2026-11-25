@@ -13,6 +13,9 @@ import { api, Group, Person, Question, Template, newIdempotencyKey, setApiAuthAd
 import { clearAuthenticatedImageCache } from '@/media';
 import { clearDeletedPushDevices, prepareNewProfilePushOffer, unregisterPushDevice } from '@/push';
 import { inviteStoragePrefix } from '@/pending-invites';
+import { clearPendingBallots } from '@/pending-ballot';
+import { pendingGroupAttempts } from '@/group-attempt';
+import { reportStoragePrefix } from '@/report-submission';
 import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft } from '@/round-draft';
 import { requestDeadlines } from '@/client-policy';
 import { createSessionStorage } from '@/session-storage';
@@ -53,7 +56,7 @@ export function isAuthRateLimit(cause: unknown): cause is AuthError {
 }
 
 export class CodeVerificationError extends Error {
-  constructor(message: string, readonly codeVerified = false) {
+  constructor(message: string, readonly codeVerified = false, readonly invalidCode = false) {
     super(message);
     this.name = 'CodeVerificationError';
   }
@@ -264,7 +267,7 @@ type SessionContextValue = {
   needsEmailVerification: boolean;
   resendEmailVerification: (address: string) => Promise<void>;
   requestEmailChange: (email: string) => Promise<void>;
-  verifyEmailChange: (email: string, code: string) => Promise<boolean>;
+  verifyEmailChange: (email: string, code: string, phase: 'current' | 'verification') => Promise<'invalid' | 'verified' | 'request-new-code'>;
   requestDeletionCode: () => Promise<void>;
   verifyAndDelete: (code: string) => Promise<void>;
   reloadProfile: () => Promise<void>;
@@ -285,6 +288,24 @@ async function profileForSession(sessionId: string, accountId: string): Promise<
 
 type SessionScope = { id: string; accountId: string; providerId: string };
 type FlowRef = { id: string; email: string; mode?: AuthMode; verifiedToken?: string };
+type EmailChangeFlow = FlowRef & { nextEmail: string; settingsAttempted?: boolean };
+type EmailVerificationFlow = FlowRef & { checkBeforeRetry?: boolean; codeAccepted?: boolean };
+type DeletionFlow = FlowRef & { freshSession?: KratosSession };
+
+async function verifyRefreshCode(flow: FlowRef, code: string, opaqueToken: string) {
+  if (flow.verifiedToken) return flow.verifiedToken;
+  const { response, body } = await postFlow(`/self-service/login?flow=${encodeURIComponent(flow.id)}`, {
+    method: 'code', identifier: flow.email, code,
+  }, opaqueToken);
+  if (!response.ok || typeof body.session_token !== 'string') {
+    if ([400, 404, 410, 422].includes(response.status)) {
+      throw new CodeVerificationError('That code is invalid or expired. Check it or request a new code.', false, true);
+    }
+    throw providerError(response, body);
+  }
+  flow.verifiedToken = body.session_token;
+  return flow.verifiedToken;
+}
 
 async function submitCodeChallenge(path: string, payload: AuthJson, sessionToken?: string, genericLogin = false) {
   const { response, body } = await postFlow(path, payload, sessionToken);
@@ -314,10 +335,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const clearLocalSession = useRef<((expected: SessionScope | null) => Promise<void>) | undefined>(undefined);
   const authFlow = useRef<FlowRef>(undefined);
   const authAttempt = useRef(0);
-  const deletionFlow = useRef<FlowRef>(undefined);
-  const emailCurrentFlow = useRef<FlowRef>(undefined);
-  const emailVerificationFlow = useRef<FlowRef>(undefined);
-  const pendingEmail = useRef<string>(undefined);
+  const deletionFlow = useRef<DeletionFlow>(undefined);
+  const emailCurrentFlow = useRef<EmailChangeFlow>(undefined);
+  const emailVerificationFlow = useRef<EmailVerificationFlow>(undefined);
   const cancelCode = useCallback(() => {
     authAttempt.current += 1;
     authFlow.current = undefined;
@@ -445,7 +465,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (previous && previous.accountId !== next.accountId) {
         emailCurrentFlow.current = undefined;
         emailVerificationFlow.current = undefined;
-        pendingEmail.current = undefined;
+        deletionFlow.current = undefined;
         setUser(null);
         setAccountBoundary((value) => value + 1);
       }
@@ -494,7 +514,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
       deletionFlow.current = undefined;
       emailCurrentFlow.current = undefined;
       emailVerificationFlow.current = undefined;
-      pendingEmail.current = undefined;
       if (storageError) throw storageError;
     }
     clearLocalSession.current = clearSession;
@@ -658,7 +677,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           const { response, body } = await postFlow(`/self-service/${mode === 'sign-up' ? 'registration' : 'login'}?flow=${encodeURIComponent(flow.id)}`, payload);
           if (!response.ok || typeof body.session_token !== 'string') {
             if ([400, 404, 410, 422].includes(response.status)) {
-              throw new CodeVerificationError('That code is invalid or expired. Check it or request a new code.');
+              throw new CodeVerificationError('That code is invalid or expired. Check it or request a new code.', false, true);
             }
             throw providerError(response, body);
           }
@@ -709,7 +728,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
         if (!user?.username && scope.current === current) {
           await prepareNewProfilePushOffer(saved.id).catch(() => {});
         }
-        if (scope.current === current) setUser(saved);
+        requireCurrent(current);
+        setUser(saved);
       },
       async requestEmailChange(nextEmail) {
         const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
@@ -719,8 +739,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         const flow = await getFlow('/self-service/login/api?refresh=true', current.opaqueToken);
         await submitCodeChallenge(`/self-service/login?flow=${encodeURIComponent(flow.id)}`, { method: 'code', identifier: email.toLowerCase() }, current.opaqueToken);
         requireCurrent(expected);
-        emailCurrentFlow.current = { id: flow.id, email: email.toLowerCase() };
-        pendingEmail.current = address;
+        emailCurrentFlow.current = { id: flow.id, email: email.toLowerCase(), nextEmail: address };
       },
       async resendEmailVerification(address) {
         const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
@@ -736,58 +755,107 @@ export function SessionProvider({ children }: PropsWithChildren) {
         requireCurrent(expected);
         emailVerificationFlow.current = { id: flow.id, email: normalized };
       },
-      async verifyEmailChange(address, code) {
+      async verifyEmailChange(address, code, phase) {
         if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
         const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
         const normalized = address.trim().toLowerCase();
         const current = latestSession.current;
         if (!current) throw new Error('Your session expired. Sign in again.');
-        if (emailCurrentFlow.current?.email === normalized) {
-          const flow = emailCurrentFlow.current;
-          const { response, body } = await postFlow(`/self-service/login?flow=${encodeURIComponent(flow.id)}`, {
-            method: 'code', identifier: normalized, code,
-          }, current.opaqueToken);
-          if (!response.ok || typeof body.session_token !== 'string') throw providerError(response, body);
-          const refreshed = await exchangeSessionToken(body.session_token);
-          if (refreshed.accountId !== current.accountId) throw new Error('Use the code for the account you are signed in to.');
-          const activeScope = await changeAuthSession(async () => {
+        if (phase === 'current') {
+          const change = emailCurrentFlow.current;
+          if (change?.email !== normalized) throw new CodeVerificationError('Request a new code for your current email.');
+          const token = await verifyRefreshCode(change, code, current.opaqueToken);
+          try {
             requireCurrent(expected);
-            return await applySessionRef.current?.(refreshed) ?? null;
-          });
-          requireCurrent(activeScope);
-          const nextEmail = pendingEmail.current;
-          if (!nextEmail) throw new Error('Your email change request expired. Try again.');
-          const settings = await getFlow('/self-service/settings/api', refreshed.opaqueToken);
-          requireCurrent(activeScope);
-          const settingsResult = await postFlow(`/self-service/settings?flow=${encodeURIComponent(settings.id)}`, {
-            method: 'profile', traits: { email: nextEmail },
-          }, refreshed.opaqueToken);
-          if (!settingsResult.response.ok) throw providerError(settingsResult.response, settingsResult.body);
-          requireCurrent(activeScope);
-          const verification = settingsResult.body.continue_with?.find((item: AuthJson) =>
-            item.action === 'show_verification_ui' && item.flow?.verifiable_address === nextEmail)?.flow;
-          if (typeof verification?.id !== 'string') throw new Error('Couldn’t continue the email change. Start it again.');
-          emailVerificationFlow.current = { id: verification.id, email: nextEmail };
-          setEmail(nextEmail);
-          setNeedsEmailVerification(true);
-          emailCurrentFlow.current = undefined;
-          return true;
+            if (emailCurrentFlow.current !== change) throw new CodeVerificationError('Your email change request changed. Request a new code.');
+            const refreshed = await exchangeSessionToken(token);
+            if (refreshed.accountId !== current.accountId) {
+              emailCurrentFlow.current = undefined;
+              throw new CodeVerificationError('Use the code for the account you are signed in to.', false, true);
+            }
+            const activeScope = await changeAuthSession(async () => {
+              requireCurrent(expected);
+              return await applySessionRef.current?.(refreshed) ?? null;
+            });
+            requireCurrent(activeScope);
+            if (change.settingsAttempted && refreshed.email === change.nextEmail) {
+              emailCurrentFlow.current = undefined;
+              return 'request-new-code';
+            }
+            const settings = await getFlow('/self-service/settings/api', refreshed.opaqueToken);
+            requireCurrent(activeScope);
+            change.settingsAttempted = true;
+            const result = await postFlow(`/self-service/settings?flow=${encodeURIComponent(settings.id)}`, {
+              method: 'profile', traits: { email: change.nextEmail },
+            }, refreshed.opaqueToken);
+            if (!result.response.ok) throw providerError(result.response, result.body);
+            requireCurrent(activeScope);
+            latestSession.current = { ...refreshed, email: change.nextEmail, needsEmailVerification: true };
+            setEmail(change.nextEmail);
+            setNeedsEmailVerification(true);
+            emailCurrentFlow.current = undefined;
+            const verification = result.body.continue_with?.find((item: AuthJson) =>
+              item.action === 'show_verification_ui' && item.flow?.verifiable_address === change.nextEmail)?.flow;
+            emailVerificationFlow.current = typeof verification?.id === 'string'
+              ? { id: verification.id, email: change.nextEmail } : undefined;
+            return emailVerificationFlow.current ? 'verified' : 'request-new-code';
+          } catch (cause) {
+            if (cause instanceof CodeVerificationError) throw cause;
+            if (cause instanceof AuthError && [401, 403].includes(cause.status)) {
+              if (emailCurrentFlow.current === change) emailCurrentFlow.current = undefined;
+              throw new CodeVerificationError('This verification session expired. Request a new code.');
+            }
+            if (emailCurrentFlow.current !== change) throw new Error('Your account changed. Reopen Settings and try again.');
+            throw new CodeVerificationError('Your code was accepted. Continue when your connection is ready.', true);
+          }
         }
         const flow = emailVerificationFlow.current;
-        if (!flow || flow.email !== normalized) throw new Error('Your email change request expired. Try again.');
-        const { response, body } = await postFlow(`/self-service/verification?flow=${encodeURIComponent(flow.id)}`, {
-          method: 'code', code,
-        }, current.opaqueToken);
-        if (!response.ok) throw providerError(response, body);
-        if (body.state !== 'passed_challenge') throw new Error('Check the verification code or request another.');
-        const updated = await exchangeSessionToken(current.opaqueToken);
-        await changeAuthSession(async () => {
-          requireCurrent(expected);
-          await applySessionRef.current?.(updated);
-          emailVerificationFlow.current = undefined;
-          pendingEmail.current = undefined;
-        });
-        return true;
+        if (!flow || flow.email !== normalized) return 'request-new-code';
+        const resumeVerification = () => new CodeVerificationError('Your code was accepted. Continue when your connection is ready.', true);
+        let updated: KratosSession | undefined;
+        if (flow.checkBeforeRetry) {
+          try {
+            updated = await exchangeSessionToken(current.opaqueToken);
+          } catch (cause) {
+            if (flow.codeAccepted && !(cause instanceof AuthError && [401, 403].includes(cause.status))) throw resumeVerification();
+            throw cause;
+          }
+        }
+        requireCurrent(expected);
+        if (!flow.codeAccepted && (updated?.email !== normalized || updated.needsEmailVerification)) {
+          flow.checkBeforeRetry = true;
+          const { response, body } = await postFlow(`/self-service/verification?flow=${encodeURIComponent(flow.id)}`, {
+            method: 'code', code,
+          }, current.opaqueToken);
+          if (response.status < 500) flow.checkBeforeRetry = false;
+          if (!response.ok) {
+            if ([400, 404, 410, 422].includes(response.status)) return 'invalid';
+            throw providerError(response, body);
+          }
+          if (body.state !== 'passed_challenge') return 'invalid';
+          flow.checkBeforeRetry = true;
+          flow.codeAccepted = true;
+          try {
+            updated = await exchangeSessionToken(current.opaqueToken);
+          } catch {
+            throw resumeVerification();
+          }
+        }
+        if (!updated || updated.accountId !== current.accountId || updated.email !== normalized || updated.needsEmailVerification) {
+          if (flow.codeAccepted) throw resumeVerification();
+          return 'invalid';
+        }
+        try {
+          await changeAuthSession(async () => {
+            requireCurrent(expected);
+            if (emailVerificationFlow.current !== flow) throw new Error('Verification changed.');
+            requireCurrent(await applySessionRef.current?.(updated) ?? null);
+            emailVerificationFlow.current = undefined;
+          });
+        } catch {
+          throw resumeVerification();
+        }
+        return 'verified';
       },
       async requestDeletionCode() {
         if (demoMode) return;
@@ -806,20 +874,35 @@ export function SessionProvider({ children }: PropsWithChildren) {
           const currentSession = latestSession.current;
           const currentScope = scope.current;
           const flow = deletionFlow.current;
-          if (!email || !sessionId || !currentSession || !currentScope || currentScope.id !== sessionId || !flow) {
+          if (!email || !sessionId || !currentSession || !currentScope || currentScope.id !== sessionId) {
             throw new Error('Your session expired. Sign in again.');
           }
+          if (!flow || flow.email !== email.toLowerCase()) throw new CodeVerificationError('Request a new deletion code.');
           if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
-          const { response, body } = await postFlow(`/self-service/login?flow=${encodeURIComponent(flow.id)}`, {
-            method: 'code', identifier: email.toLowerCase(), code,
-          }, currentSession.opaqueToken);
-          if (!response.ok || typeof body.session_token !== 'string') throw providerError(response, body);
-          const fresh = await exchangeSessionToken(body.session_token);
-          requireCurrent(currentScope);
-          if (fresh.accountId !== user.id || currentScope.accountId !== user.id) {
-            throw new Error('Use the code for the account you want to delete.');
+          const token = await verifyRefreshCode(flow, code, currentSession.opaqueToken);
+          try {
+            requireCurrent(currentScope);
+            if (deletionFlow.current !== flow) throw new CodeVerificationError('Your deletion request changed. Request a new code.');
+            const fresh = flow.freshSession && flow.freshSession.expiresAt > Date.now() / 1000
+              ? flow.freshSession : await exchangeSessionToken(token);
+            if (fresh.accountId !== user.id || currentScope.accountId !== user.id) {
+              deletionFlow.current = undefined;
+              throw new CodeVerificationError('Use the code for the account you want to delete.', false, true);
+            }
+            flow.freshSession = fresh;
+            await clearPendingBallots(currentScope.accountId);
+            requireCurrent(currentScope);
+            await api.deleteAccount(currentScope.id, fresh.accessToken);
+          } catch (cause) {
+            if (cause instanceof CodeVerificationError) throw cause;
+            if (deletionFlow.current !== flow) throw new Error('Your account changed. Reopen Settings and try again.');
+            if ((cause instanceof AuthError || cause instanceof ResponseError) &&
+                [401, 403].includes(cause instanceof AuthError ? cause.status : cause.response.status)) {
+              deletionFlow.current = undefined;
+              throw new CodeVerificationError('This verification session expired. Request a new code.');
+            }
+            throw new CodeVerificationError('Couldn’t confirm account deletion. Try again when you’re connected.', true);
           }
-          await api.deleteAccount(currentScope.id, fresh.accessToken);
           deletedScope = currentScope;
           deletionFlow.current = undefined;
         }
@@ -828,9 +911,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
             clearDeletedPushDevices(user.id),
             clearPendingRoundUpload(user.id),
             clearRoundDraft(user.id),
+            pendingGroupAttempts.clear(user.id),
             clearPhoneTemplates(user.id),
             AsyncStorage.getAllKeys().then((keys) =>
-              AsyncStorage.multiRemove(keys.filter((key) => key.startsWith(inviteStoragePrefix(user.id))))),
+              AsyncStorage.multiRemove(keys.filter((key) => key.startsWith(inviteStoragePrefix(user.id))
+                || key.startsWith(reportStoragePrefix(user.id))))),
           ]);
         } finally {
           await signOut(deletedScope);
@@ -878,12 +963,10 @@ type DataContextValue = {
 const DataContext = createContext<DataContextValue | null>(null);
 
 export function DataProvider({ children }: PropsWithChildren) {
-  const { sessionId } = useSession();
+  const { sessionId, sessionAccountId } = useSession();
   const [people] = useState<Person[]>(demoMode ? demoPeople : []);
   const [storedGroups, setGroups] = useState<Omit<Group, 'members'>[]>(demoMode ? demoGroups : []);
   const [templates, setDemoTemplates] = useState<Template[]>(demoMode ? demoTemplates : []);
-  const groupAttempts = useRef(new Map<string, string>());
-  useEffect(() => { groupAttempts.current.clear(); }, [sessionId]);
   const groups = useMemo(() => {
     const friends = new Map(people.map((person) => [person.id, person]));
     return storedGroups.map((item) => ({
@@ -898,12 +981,10 @@ export function DataProvider({ children }: PropsWithChildren) {
       setGroups((current) => [...current, { id, name, memberIds }]);
       return id;
     }
-    if (!sessionId) throw new Error('Your session expired. Please sign in again.');
-    const attempt = JSON.stringify([name.trim(), [...new Set(memberIds)].sort()]);
-    const idempotencyKey = groupAttempts.current.get(attempt) ?? newIdempotencyKey();
-    groupAttempts.current.set(attempt, idempotencyKey);
-    const created = await api.createGroup(name, memberIds, sessionId, idempotencyKey);
-    groupAttempts.current.delete(attempt);
+    if (!sessionId || !sessionAccountId) throw new Error('Your session expired. Please sign in again.');
+    const attempt = await pendingGroupAttempts.begin(sessionAccountId, name, memberIds, newIdempotencyKey);
+    const created = await api.createGroup(name, memberIds, sessionId, attempt.key);
+    await pendingGroupAttempts.finish(sessionAccountId, attempt.key);
     return created.id;
   };
 

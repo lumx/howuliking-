@@ -1,13 +1,15 @@
-import { privateViewTiming } from '@/client-policy';
+import { GalleryIcon } from '@/components/gallery-icon';
+import { hasCurrentFeedAccess } from '@/feed-pages';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Pressable, SectionList, Text, View, useWindowDimensions } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import type { Ionicons } from '@expo/vector-icons';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import type { ActivityItem, RoundCard } from '@howuliking/api-client';
-import { DoneButton } from '@/components/done-button';
+import { exitScreen } from '@/components/done-button';
 import { FeaturedInvitation } from '@/components/featured-invitation';
-import { Button, ErrorState, Divider, Header, Notice, Screen, SearchField, SectionHeading } from '@/components/ui';
+import { Bulletin, GalleryBack } from '@/components/gallery-art';
+import { Button, ErrorState, Divider, IconButton, Notice, Screen, SearchField, SectionHeading } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
 import { useSession } from '@/state';
 import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
@@ -30,14 +32,20 @@ export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitte
   const { user, sessionId, loading, sessionError, reloadProfile } = useSession();
   const notifications = view === 'notifications';
   const title = notifications ? 'Notifications' : 'Your activity';
+  const art = notifications ? 'star' : 'tape';
+  const fallback = notifications ? '/(tabs)' : '/(tabs)/profile';
   const redirect = notifications ? '/activity' : '/your-activity';
   if (!loading && !sessionError && user && !user.username) {
     return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
   }
 
+  if (user && !loading && !sessionError) {
+    return <Screen><ActivityFeed key={sessionId ?? user.id} view={view} /></Screen>;
+  }
   return (
     <Screen>
-      <Header title={title} right={<DoneButton fallback={notifications ? '/(tabs)' : '/(tabs)/profile'} />} />
+      <View style={styles.activityBar}><GalleryBack onPress={() => exitScreen(router, fallback)} /></View>
+      <Bulletin title={title} art={art} />
       {loading ? (
         <View style={styles.sessionLoading}>
           <ActivityIndicator accessible={false} color={colors.action} />
@@ -46,33 +54,65 @@ export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitte
       ) : sessionError ? (
         <ErrorState message="Couldn’t open your account."
           action={{ label: 'Try again', onPress: () => void reloadProfile() }} />
-      ) : !user ? (
+      ) : (
         <ErrorState message="Sign in again to continue."
           action={{ label: 'Sign in', onPress: () => router.replace({ pathname: '/(auth)/sign-in', params: { redirect } }) }} />
-      ) : <ActivityFeed key={sessionId ?? user.id} view={view} />}
+      )}
     </Screen>
   );
 }
 
 function ActivityFeed({ view }: { view: 'notifications' | 'submitted' }) {
+  const router = useRouter();
+  const styles = useStyles();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const feed = useHomeFeed(view);
   const notifications = view === 'notifications';
+  const showSearch = searchOpen || feed.hasMore || feed.sections.reduce((count, section) => count + section.data.length, 0) > 8;
   return (
-    <FeedList
-      feed={useHomeFeed(view)}
-      view={view}
-      emptyTitle={notifications ? 'No notifications yet' : 'No submitted votes yet'}
-      emptyDetail={notifications ? 'Friend requests, round invites, and updates will appear here.' : undefined}
-    />
+    <>
+      <View style={styles.activityBar}>
+        <GalleryBack onPress={() => exitScreen(router, notifications ? '/(tabs)' : '/(tabs)/profile')} />
+        {showSearch && <IconButton label={searchOpen ? 'Close search' : notifications ? 'Search notifications' : 'Search submitted votes'}
+          icon={searchOpen ? 'close' : 'search-outline'} onPress={() => {
+            if (searchOpen) feed.setSearch('');
+            setSearchOpen(!searchOpen);
+          }} />}
+      </View>
+      <FeedList feed={feed} view={view}
+        header={<Bulletin title={notifications ? 'Notifications' : 'Your activity'} art={notifications ? 'star' : 'tape'} />}
+        searchVisible={searchOpen} focusSearch={searchOpen}
+        emptyTitle={notifications ? 'No notifications yet' : 'No submitted votes yet'}
+        emptyDetail={notifications ? 'Friend requests, round invites, and updates will appear here.' : undefined}
+      />
+    </>
   );
 }
 
-export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAction, searchAction, filterSummary }: {
+function notificationSections(feed: ReturnType<typeof useHomeFeed>) {
+  const today = new Date().setHours(0, 0, 0, 0);
+  const now = performance.now();
+  const sections: typeof feed.sections = [];
+  for (const item of feed.sections.flatMap(section => section.data)) {
+    const title = 'kind' in item && hasCurrentFeedAccess(feed.verified.get(item.id), now)
+      ? item.createdAt.getTime() >= today ? 'Today' : 'Earlier'
+      : '';
+    const current = sections.at(-1);
+    if (current?.title === title) current.data.push(item);
+    else sections.push({ title, data: [item] });
+  }
+  return sections;
+}
+
+export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAction, searchVisible, focusSearch, searchAction, filterSummary }: {
   feed: ReturnType<typeof useHomeFeed>;
   view: ActivityView | 'rounds';
   header?: ReactNode;
   emptyTitle: string;
   emptyDetail?: string;
   emptyAction?: { label: string; onPress: () => void };
+  searchVisible: boolean;
+  focusSearch?: boolean;
   searchAction?: ReactNode;
   filterSummary?: string;
 }) {
@@ -109,9 +149,9 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
         onEndReached={isActivity ? undefined : () => { if (feed.hasMore && !feed.pending && !feed.error) feed.loadMore(); }}
         onViewableItemsChanged={onVisible}
         key={view}
-        sections={feed.sections}
+        sections={view === 'notifications' ? notificationSections(feed) : feed.sections}
         keyExtractor={(item) => `${'kind' in item ? 'activity' : 'round'}:${item.id}`}
-        ItemSeparatorComponent={Divider}
+        ItemSeparatorComponent={isActivity || view === 'active' ? undefined : Divider}
         stickySectionHeadersEnabled={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}
@@ -122,8 +162,8 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
         }}
         ListHeaderComponent={<>
           {header}
-          <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
-            value={feed.search} onChangeText={feed.setSearch} action={searchAction} />
+          {searchVisible && <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
+            value={feed.search} onChangeText={feed.setSearch} autoFocus={focusSearch} action={searchAction} />}
           {filterSummary ? <Text style={styles.summary}>{filterSummary}</Text> : null}
           {showHeaderError && feed.error ? <Notice message={feed.error} tone="error" action={retry} /> : null}
         </>}
@@ -131,10 +171,15 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
           <ActivityIndicator accessibilityLabel={loadingLabel} style={styles.spinner} color={colors.action} />
         ) : feed.error && !pageError && !showHeaderError ? (
           <ErrorState message={feed.error} action={retry} />
+        ) : view === 'active' && !feed.search.trim() ? (
+          <View style={styles.caughtUp}>
+            <Text style={styles.caption}>{emptyTitle}. {emptyDetail}</Text>
+            {emptyAction && <Button {...emptyAction} variant="secondary" />}
+          </View>
         ) : (
           <View style={styles.empty}>
             <View style={styles.emptyIcon}>
-              <Ionicons accessible={false} name={feed.search.trim() ? 'search-outline' : view === 'active' ? 'mail-open-outline'
+              <GalleryIcon name={feed.search.trim() ? 'search-outline' : view === 'active' ? 'mail-open-outline'
                 : view === 'notifications' ? 'notifications-outline' : 'star-outline'} size={28} color={colors.onGold} />
             </View>
             <Text style={styles.emptyTitle}>{feed.search.trim() ? 'No matching results.' : emptyTitle}</Text>
@@ -143,14 +188,20 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
           </View>
         )}
         ListFooterComponent={pageError && feed.error ? (
-          <Notice message={feed.error} tone="error" action={retry} />
+          <View style={styles.pageFooter}>
+            <Text accessibilityLiveRegion="polite" style={styles.pageError}>{feed.error}</Text>
+            {retry && <Button {...retry} variant="secondary" disabled={feed.pending} />}
+          </View>
         ) : feed.hasMore ? (
-          <Button label={moreLabel} variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
+          <View style={isActivity ? styles.pageFooter : undefined}>
+            <Button label={moreLabel} variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
+          </View>
         ) : undefined}
-        renderSectionHeader={({ section }) => section.title
-          ? <SectionHeading title={section.title} /> : null}
+        renderSectionHeader={({ section }) => section.title && section.data.some(item => hasCurrentFeedAccess(feed.verified.get(item.id)))
+          ? view === 'notifications' ? <Text accessibilityRole="header" style={styles.dayHeading}>{section.title}</Text>
+            : <SectionHeading title={section.title} /> : null}
         renderItem={({ item }) => {
-          if (performance.now() - (feed.verified.get(item.id) ?? 0) >= privateViewTiming.maxAgeMs) {
+          if (!hasCurrentFeedAccess(feed.verified.get(item.id))) {
             return <View style={styles.pendingRow}><Text style={styles.caption}>Checking access…</Text></View>;
           }
           if (!('kind' in item)) return <RoundRow round={item} sessionId={feed.sessionId} onChangeVisibility={() => feed.changeVisibility(item)} />;
@@ -167,38 +218,47 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
 function ActivityRow({ item, view, sessionId }: { item: ActivityItem; view: ActivityView; sessionId?: string }) {
   const router = useRouter();
   const styles = useStyles();
+  const colors = useColors();
   const { fontScale } = useWindowDimensions();
   const lines = fontScale <= 1 ? 1 : undefined;
   const { label, icon } = activityLabels[item.kind];
   const friend = item.kind === 'FRIEND_REQUEST' || item.kind === 'FRIEND_ACCEPTED';
-  const title = item.label || label;
+  const title = friend && view === 'notifications' ? label : item.label || label;
   const host = item.roundHostName ? `Hosted by ${item.roundHostName}` : undefined;
   const timestamp = view === 'submitted' && item.submittedAt ? item.submittedAt : item.createdAt;
-  const detail = view === 'notifications'
-    ? [item.label ? label : undefined, dateTime.format(timestamp)]
-    : [host, view === 'submitted' ? `Voted ${dateTime.format(timestamp)}` : 'Vote now'];
-  const [description, suffix] = detail;
+  const person = friend ? item.label : item.roundHostName;
+  const initials = person?.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toLocaleUpperCase();
+  const active = view === 'active';
+  let detail: string;
+  if (active) detail = host ? `${host} · Vote now` : 'Vote now';
+  else if (item.submittedAt || view === 'submitted') detail = person ? `${person} · Your ratings saved` : 'Your ratings saved';
+  else if (item.kind === 'ROUND_INVITE' && !item.pending) detail = 'Voting ended';
+  else if (item.kind === 'ROUND_INVITE' && person) detail = `${person} invited you to vote`;
+  else if (item.kind === 'FRIEND_REQUEST' && person && item.pending) detail = `${person} wants to be friends`;
+  else if (item.kind === 'FRIEND_ACCEPTED' && person) detail = `${person} accepted your friend request`;
+  else detail = (friend ? person : label) || dateTime.format(timestamp);
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[title, ...detail].filter(Boolean).join(', ')}
-      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      accessibilityLabel={`${title}, ${detail}, ${dateTime.format(timestamp)}`}
+      style={({ pressed }) => [styles.eventRow, pressed && styles.pressed]}
       onPress={() => {
-        if (friend) router.push({ pathname: '/friends', params: { view: item.kind === 'FRIEND_REQUEST' ? 'requests' : 'friends' } });
+        if (item.kind === 'FRIEND_REQUEST') router.push({ pathname: '/friends', params: { view: 'requests', requestId: item.entityId } });
+        else if (friend) router.push('/friends');
         else router.push({ pathname: '/round/[id]', params: { id: item.entityId } });
       }}
     >
+      {!active && <View style={styles.eventAvatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {initials ? <Text maxFontSizeMultiplier={1.2} style={styles.eventInitials}>{initials}</Text>
+          : <GalleryIcon name={icon} size={17} color={colors.onGold} />}
+      </View>}
       <View style={styles.copy}>
-        <Text numberOfLines={lines === 1 ? 2 : undefined} style={view === 'active' ? styles.invitationTitle : styles.title}>{title}</Text>
-        {view !== 'notifications' && host ? <Text numberOfLines={lines} style={styles.caption}>
-          Hosted by <Text style={styles.emphasis}>{item.roundHostName}</Text>
-        </Text> : null}
-        <Text numberOfLines={lines} style={view === 'active' ? styles.action : styles.caption}>
-          {view === 'notifications' && description ? `${description} · ` : ''}{suffix}
-        </Text>
+        <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventTitle}>{title}</Text>
+        <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>
       </View>
-      <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />
+      {active && <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />}
+      <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />
     </Pressable>
   );
 }
@@ -212,7 +272,7 @@ function RoundRow({ round, sessionId, onChangeVisibility }: {
   const { fontScale } = useWindowDimensions();
   const lines = fontScale <= 1 ? 1 : undefined;
   const label = round.hidden ? 'Unhide' : 'Hide';
-  const average = round.average == null ? 'No ratings yet' : `★ ${round.average.toFixed(1)}`;
+  const average = round.average == null ? 'No ratings yet' : `Average ${round.average.toFixed(1)} / 5`;
   const status = round.hidden ? 'Hidden' : round.status === 'OPEN' ? 'Open' : 'Closed';
 
   return (
@@ -226,7 +286,7 @@ function RoundRow({ round, sessionId, onChangeVisibility }: {
           onPress={() => { methods.close(); void onChangeVisibility(); }}
           style={styles.swipe}
         >
-          <Ionicons accessible={false} name={round.hidden ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.action} />
+          <GalleryIcon name={round.hidden ? 'eye-outline' : 'eye-off-outline'} size={19} color={colors.action} />
           <Text style={styles.action}>{label}</Text>
         </Pressable>
       )}
@@ -261,7 +321,7 @@ function RoundRow({ round, sessionId, onChangeVisibility }: {
             { text: 'Cancel', style: 'cancel' }, { text: label, onPress: () => { void onChangeVisibility(); } },
           ])}
         >
-          <Ionicons accessible={false} name="ellipsis-horizontal" size={20} color={colors.muted} />
+          <GalleryIcon name="ellipsis-horizontal" size={20} color={colors.muted} />
         </Pressable>
       </View>
     </Swipeable>
@@ -276,7 +336,7 @@ function Thumbnail({ assetId, sessionId, icon }: {
   return (
     <View style={styles.thumbnailSlot} accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
       <View style={styles.thumbnail}>
-        <Ionicons accessible={false} name={icon} size={18} color={colors.muted} />
+        <GalleryIcon name={icon} size={18} color={colors.muted} />
         {assetId && sessionId ? (
           <AuthenticatedImage
             accessible={false}
@@ -297,13 +357,25 @@ const useStyles = themedStyles((colors) => ({
   list: { flexGrow: 1, paddingBottom: spacing.md },
   summary: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
   spinner: { marginTop: spacing.xl },
+  activityBar: { minHeight: 48, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  dayHeading: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.xs },
+  pageFooter: { marginTop: 14 },
+  pageError: { ...typography.caption, color: colors.danger, fontWeight: '600' },
   sessionLoading: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg },
   sessionLoadingText: { ...typography.body, color: colors.muted },
+  caughtUp: { borderRadius: radius.control, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, padding: 12 },
   empty: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg, backgroundColor: colors.paper, borderRadius: radius.surface },
   emptyIcon: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.goldSurface, borderRadius: 28, marginBottom: spacing.xs },
   emptyDetail: { ...typography.body, color: colors.muted, textAlign: 'center' },
   emptyTitle: { ...typography.item, color: colors.ink, fontWeight: '600' },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingVertical: spacing.sm, gap: spacing.md },
+  eventRow: { flexDirection: 'row', alignItems: 'center', minHeight: 68, paddingVertical: spacing.sm, gap: 10,
+    borderBottomWidth: 1, borderBottomColor: colors.line },
+  eventAvatar: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: '#262333',
+    backgroundColor: '#D7BDF7', alignItems: 'center', justifyContent: 'center' },
+  eventInitials: { fontSize: 15, color: '#211D31', fontWeight: '800' },
+  eventTitle: { fontSize: 16, lineHeight: 21, fontWeight: '700', letterSpacing: -0.45, color: colors.ink },
+  eventDetail: { fontSize: 13, lineHeight: 18, color: colors.muted },
   roundForeground: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.canvas },
   roundLink: { flex: 1 },
   badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginTop: spacing.xs },
@@ -311,11 +383,9 @@ const useStyles = themedStyles((colors) => ({
     overflow: 'hidden', borderRadius: radius.control, paddingHorizontal: spacing.sm, paddingVertical: 2 },
   open: { color: colors.action, backgroundColor: colors.actionSoft },
   average: { ...typography.caption, color: colors.brandGold, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  emphasis: { color: colors.ink, fontWeight: '700' },
   pressed: { backgroundColor: colors.actionSoft },
   copy: { flex: 1, gap: 2 },
   title: { ...typography.item, color: colors.ink },
-  invitationTitle: { ...typography.heading, color: colors.ink },
   caption: { ...typography.caption, color: colors.muted },
   count: { color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
   action: { ...typography.caption, color: colors.action, fontWeight: '600' },

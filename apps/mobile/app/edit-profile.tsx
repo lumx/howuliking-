@@ -1,40 +1,39 @@
-import { useCallback, useState } from 'react';
-import { Redirect, useRouter } from 'expo-router';
-import { DoneButton, exitScreen } from '@/components/done-button';
+import { useRef, useState } from 'react';
+import { useNavigation, useRouter } from 'expo-router';
+import { AccountScreen } from '@/components/account-screen';
+import { exitScreen } from '@/components/done-button';
+import { GalleryBack } from '@/components/gallery-art';
 import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
-import { Button, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
-import type { ProfilePickerDraft } from '@/picker-recovery';
-import { usernameHint, usernamePattern } from '@/api';
+import { Button, Header, Notice, ScrollScreen } from '@/components/ui';
+import { ProfileIdentityFields, useProfileIdentity } from '@/components/profile-identity-fields';
 import { useSession } from '@/state';
 
 export default function EditProfile() {
-  const { user, loading } = useSession();
-  if (loading) return <Screen />;
-  if (!user) return <Redirect href="/" />;
-  return <ProfileForm key={user.id} />;
+  const { user } = useSession();
+  return (
+    <AccountScreen destination="/edit-profile" title="Edit profile" signInMessage="Sign in to edit your profile."
+      exitLabel="Back" exitFallback="/(tabs)/profile">
+      <ProfileForm key={user?.id} />
+    </AccountScreen>
+  );
 }
 
 function ProfileForm() {
   const router = useRouter();
+  const navigation = useNavigation();
   const { sessionId, sessionAccountId, user, completeProfile } = useSession();
-  const [name, setName] = useState(user?.displayName ?? '');
-  const [username, setUsername] = useState(user?.username ?? '');
-  const restoreDraft = useCallback((draft: ProfilePickerDraft) => {
-    setName(draft.name);
-    setUsername(draft.username);
-  }, []);
+  const identity = useProfileIdentity(user?.displayName, user?.username);
+  const { name, username, handle, restore } = identity;
   const photo = useProfilePhoto(user?.avatarId, sessionId, sessionAccountId, '/edit-profile',
-    { name, username }, restoreDraft);
+    { name, username }, restore);
   const [saving, setSaving] = useState(false);
+  const savingNow = useRef(false);
   const [error, setError] = useState<string>();
 
   async function save() {
-    if (saving || photo.choosing) return;
-    const handle = username.trim().replace(/^@/, '').toLowerCase();
-    if (!name.trim() || !usernamePattern.test(handle)) {
-      setError('Add your name and a username of 3–24 letters, numbers, or underscores.');
-      return;
-    }
+    if (savingNow.current || photo.choosing) return;
+    if (!identity.validate()) return;
+    savingNow.current = true;
     setSaving(true);
     setError(undefined);
     let uploading = true;
@@ -42,22 +41,24 @@ function ProfileForm() {
       const nextAvatar = await photo.upload();
       uploading = false;
       await completeProfile(name.trim(), handle, nextAvatar);
-      exitScreen(router, '/(tabs)/profile');
+      if (navigation.isFocused()) exitScreen(router, '/(tabs)/profile');
     } catch (cause) {
-      if (!uploading) setError(await photo.describeSaveError(cause, 'Couldn’t save your profile. Try again.'));
+      if (uploading) return;
+      const problem = await photo.describeSaveError(cause, 'Couldn’t save your profile. Try again.');
+      if (problem.code === 'USERNAME_TAKEN') identity.showUsernameError(problem.message);
+      else setError(problem.message);
     } finally {
+      savingNow.current = false;
       setSaving(false);
     }
   }
 
   return (
     <ScrollScreen keyboard>
-      <Header title="Edit profile" right={<DoneButton label="Cancel" fallback="/(tabs)/profile" disabled={saving} />} />
+      <GalleryBack label="Cancel editing" disabled={saving} onPress={() => exitScreen(router, '/(tabs)/profile')} />
+      <Header title="Edit profile" />
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
-      <TextField label="Display name" value={name} onChangeText={(value) => { setName(value); setError(undefined); }}
-        autoCapitalize="words" maxLength={80} editable={!saving && !photo.choosing} />
-      <TextField label="Username" hint={usernameHint} value={username} onChangeText={(value) => { setUsername(value); setError(undefined); }}
-        autoCapitalize="none" autoCorrect={false} maxLength={25} editable={!saving && !photo.choosing} />
+      <ProfileIdentityFields identity={identity} editable={!saving && !photo.choosing} clearNotice={() => setError('')} />
       <Notice message={error ?? ''} />
       <Button label={saving ? 'Saving…' : 'Save changes'} onPress={save} disabled={saving || photo.choosing} />
     </ScrollScreen>
