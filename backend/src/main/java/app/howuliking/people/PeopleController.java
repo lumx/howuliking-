@@ -19,6 +19,7 @@ import app.howuliking.generated.model.RequestPage;
 import app.howuliking.generated.model.GroupPage;
 import app.howuliking.generated.model.GroupChanges;
 import app.howuliking.generated.model.Person;
+import app.howuliking.generated.model.PersonLookup;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -77,11 +78,8 @@ public class PeopleController implements PeopleApi, GroupsApi {
     }
 
     @Override
-    public ResponseEntity<Person> lookupPerson(String username) {
-        return people.lookup(user(), username).stream().findFirst()
-            .map(PeopleController::person)
-            .map(ResponseEntity::ok)
-            .orElseGet(() -> ResponseEntity.notFound().build());
+    public ResponseEntity<PersonLookup> lookupPerson(String username) {
+        return ResponseEntity.of(people.lookup(user(), username));
     }
 
     @Override

@@ -4,6 +4,7 @@ import { Button, ErrorState, Header, Notice, Screen, ScrollScreen, TextField } f
 import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
 import { TermsLink } from '@/components/terms-consent';
 import { profileReturnPath, type ProfilePickerDraft } from '@/picker-recovery';
+import { usernameHint, usernamePattern } from '@/api';
 import { useSession } from '@/state';
 
 export default function ProfileSetup() {
@@ -41,7 +42,7 @@ function ProfileSetupForm({ redirect }: { redirect?: string }) {
   async function finish() {
     if (saving || photo.choosing) return;
     const handle = username.trim().replace(/^@/, '');
-    if (!name.trim() || !/^[A-Za-z0-9_]{3,24}$/.test(handle)) {
+    if (!name.trim() || !usernamePattern.test(handle)) {
       setError('Enter your name and a username with 3 to 24 letters, numbers, or underscores.');
       return;
     }
@@ -69,14 +70,14 @@ function ProfileSetupForm({ redirect }: { redirect?: string }) {
       <Header title="Set up your profile" subtitle="Friends can find you by your username." />
       <TextField label="Display name" value={name} onChangeText={(value) => { setName(value); setError(''); }} placeholder="Jules"
         autoCapitalize="words" autoComplete="name" maxLength={80} editable={!saving && !photo.choosing} />
-      <TextField label="Username" value={username} onChangeText={(value) => { setUsername(value); setError(''); }} placeholder="jules"
+      <TextField label="Username" hint={usernameHint} value={username} onChangeText={(value) => { setUsername(value); setError(''); }} placeholder="jules"
         autoCapitalize="none" autoCorrect={false} autoComplete="username" maxLength={25} editable={!saving && !photo.choosing} />
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
       <TermsLink />
       <Notice message={error} />
       <Button label={saving ? 'Saving…' : 'Agree to terms and save profile'} onPress={finish} disabled={saving || photo.choosing} />
       <Button label="Delete account" variant="ghost" disabled={saving}
-        onPress={() => router.push({ pathname: '/settings', params: { delete: '1' } })} />
+        onPress={() => router.push('/settings/delete')} />
     </ScrollScreen>
   );
 }

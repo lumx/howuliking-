@@ -9,6 +9,7 @@ import app.howuliking.ApiFailure;
 import app.howuliking.WriteReplay;
 import app.howuliking.DirectoryPage;
 import app.howuliking.media.ContentScreeningService;
+import app.howuliking.rounds.RoundText;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -168,7 +169,7 @@ public class TemplateService {
     }
 
     private void validate(TemplateRequest request) {
-        if (request == null || request.name() == null || request.name().isBlank()) {
+        if (request == null || RoundText.isBlank(request.name())) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "TEMPLATE_NAME_REQUIRED", "Enter a template name.");
         }
         if (request.questions() == null || request.questions().isEmpty() || request.questions().size() > 10) {
@@ -177,7 +178,7 @@ public class TemplateService {
         if (request.name().trim().length() > 80) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "TEMPLATE_NAME_TOO_LONG", "Use 80 characters or fewer.");
         }
-        if (request.questions().stream().anyMatch(q -> q == null || q.isBlank() || q.trim().length() > 120)) {
+        if (request.questions().stream().anyMatch(q -> RoundText.isBlank(q) || q.trim().length() > 120)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TEMPLATE_QUESTION", "Use 1 to 120 characters per question.");
         }
         screening.checkText(request.name(), String.join(" ", request.questions()));

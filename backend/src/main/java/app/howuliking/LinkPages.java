@@ -137,34 +137,51 @@ class LinkPages {
 
     @GetMapping("/privacy")
     ModelAndView privacy() {
-        return page("Privacy", """
-                How u liking? uses your email for sign-in and stores the profile, friends, rounds, photos and ratings
-                you submit. We also process reports, terms acceptance, notification preferences and a device
-                push token if you enable notifications. You can turn off push on one phone and choose categories
-                across all your phones in Notification settings. Eligible activity stays under the Home bell.
-                Deleting your account removes all its push registrations and queued notifications. Round access is limited to the host and invited accounts.
-                Hosts see who submitted each
-                ballot. Voters see their own scores and can see averages after three ballots count. Public template
-                links show the shared questions. Blocking removes votes between the two accounts. You can delete your
-                account from Settings or request deletion on this website. We use service providers for hosting,
-                email delivery, photo screening and push notifications. Moderation reports are retained for
-                90 days after submission. Operational backups have a 30-day retention period.
-                Where offered, optional beta product analytics helps us improve round creation, voting speed
-                and feature choices. After sign-in you can allow or decline it for your account. We use
-                self-hosted Umami to measure selected actions, platform, app version and completed rounds and
-                votes under a pseudonym shared across your phones. For notifications we measure provider acceptance,
-                which types you open, and whether a round invite leads to a usable ballot and a vote. Linked events are retained for up to 90 days. Turn off Product
-                analytics in Settings and privacy to stop sharing and erase linked measurements across
-                your phones. An offline withdrawal takes effect on the server when your phone reconnects.
-                Account deletion also erases these measurements.
-                The app offers separate, optional settings for crash reports and diagnostics. Crash reports
-                include a stack trace, app build, operating system and a technical correlation ID when available.
-                Diagnostics include the type, timing and outcome of app operations and technical correlation IDs.
-                Both settings are off until you opt in. Turn them off in Settings and privacy at any time.
-                Unsent reports are cleared from the app. We retain submitted reports for 14 days. When
-                diagnostics sharing is turned off, the account's stored diagnostics are removed once the app
-                reconnects.
-                """, email.isBlank() ? null : "mailto:" + email, "Contact support");
+        return page("Privacy", null, email.isBlank() ? null : "mailto:" + email, "Contact support")
+                .addObject("sections", List.of(
+                        new Section("Information we collect", """
+                                How u liking? uses your email for sign-in and stores the profile, friends, rounds, photos and ratings
+                                you submit. We also process reports, terms acceptance, notification preferences and a device
+                                push token if you enable notifications.
+                                """),
+                        new Section("Notifications", """
+                                You can turn off push on one phone and choose categories across all your phones in
+                                Notification settings. Eligible activity stays under the Home bell.
+                                Deleting your account removes all its push registrations and queued notifications.
+                                """),
+                        new Section("Rounds and sharing", """
+                                Round access is limited to the host and invited accounts. Hosts see who submitted each
+                                ballot. Voters see their own scores and can see averages after three ballots count.
+                                Public template links show the shared questions. Blocking removes votes between the two accounts.
+                                """),
+                        new Section("Account deletion and retention", """
+                                You can delete your account from Settings or request deletion on this website. We use service
+                                providers for hosting, email delivery, photo screening and push notifications. Moderation reports
+                                are retained for 90 days after submission. Operational backups have a 30-day retention period.
+                                """),
+                        new Section("Product analytics", """
+                                Where offered, optional beta product analytics helps us improve round creation, voting speed
+                                and feature choices. After sign-in you can allow or decline it for your account. We use
+                                self-hosted Umami to measure selected actions, platform, app version and completed rounds and
+                                votes under a pseudonym shared across your phones.
+                                """, """
+                                For notifications we measure provider acceptance, which types you open, and whether a round invite
+                                leads to a usable ballot and a vote. Linked events are retained for up to 90 days.
+                                """, """
+                                Turn off Product analytics in Settings and privacy to stop sharing and erase linked measurements
+                                across your phones. An offline withdrawal takes effect on the server when your phone reconnects.
+                                Account deletion also erases these measurements.
+                                """),
+                        new Section("Crash reports and diagnostics", """
+                                The app offers separate, optional settings for crash reports and diagnostics. Crash reports
+                                include a stack trace, app build, operating system and a technical correlation ID when available.
+                                Diagnostics include the type, timing and outcome of app operations and technical correlation IDs.
+                                """, """
+                                Both settings are off until you opt in. Turn them off in Settings and privacy at any time.
+                                Unsent reports are cleared from the app. We retain submitted reports for 14 days. When
+                                diagnostics sharing is turned off, the account's stored diagnostics are removed once the app
+                                reconnects.
+                                """)));
     }
 
     private ModelAndView page(String heading, String description, String action, String actionLabel) {
@@ -186,4 +203,5 @@ class LinkPages {
     }
 
     private record Prompt(String title, String question) {}
+    private record Section(String heading, String... paragraphs) {}
 }

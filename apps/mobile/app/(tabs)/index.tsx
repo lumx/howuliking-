@@ -1,23 +1,21 @@
 import { useProductAnalytics } from '@/product-analytics';
 import { useCallback, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import { FeedList } from '@/components/feed-cards';
 import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type HomeView } from '@/components/feed-filters';
-import { Notice, Screen } from '@/components/ui';
+import { IconButton, Notice, Screen, Segments } from '@/components/ui';
 import { useRoundUpload } from '@/round-upload';
 import { useHomeFeed } from '@/use-home-feed';
-import { spacing, themedStyles, typography, useColors } from '@/theme';
+import { spacing, themedStyles, typography } from '@/theme';
 import { testIds } from '@/test-ids';
 
-const homeViews = ['active', 'rounds'] as const;
+const homeViews = [{ key: 'active', label: feedViews.active }, { key: 'rounds', label: feedViews.rounds }] as const;
 
 export default function Home() {
   const { record } = useProductAnalytics();
   const router = useRouter();
   const styles = useStyles();
-  const colors = useColors();
   const { view: viewParam } = useLocalSearchParams<{ view?: string }>();
   const [view, setView] = useState<HomeView>(viewParam === 'rounds' ? 'rounds' : 'active');
   const [roundFilters, setRoundFilters] = useState(defaultRoundFilters);
@@ -36,18 +34,16 @@ export default function Home() {
     }
   }, [router, view, viewParam]));
 
-  return (
-    <Screen tab>
+  useFocusEffect(useCallback(() => () => setFiltersOpen(false), []));
+
+  const header = (
+    <>
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.brand}>
+        <Text accessibilityRole="header" maxFontSizeMultiplier={1.35} style={styles.brand}>
           how u liking<Text style={styles.questionMark}>?</Text>
         </Text>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel="Notifications" testID={testIds.home.activity}
-          onPress={() => { record('BELL_OPEN'); router.push('/activity'); }} style={({ pressed }) => [styles.iconAction, pressed && styles.pressed]}
-        >
-          <Ionicons accessible={false} name="notifications-outline" size={22} color={colors.ink} />
-        </Pressable>
+        <IconButton label="Notifications" icon="notifications-outline" testID={testIds.home.activity}
+          onPress={() => { record('BELL_OPEN'); router.push('/activity'); }} />
       </View>
 
       {upload.roundId ? (
@@ -63,35 +59,24 @@ export default function Home() {
       ) : null}
 
       <View style={styles.feedHeader}>
-        <View accessibilityRole="tablist" style={styles.views}>
-          {homeViews.map((tab) => (
-            <Pressable
-              key={tab}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: view === tab }}
-              onPress={() => router.setParams({ view: tab })}
-              style={[styles.viewTab, view === tab && styles.selected]}
-            >
-              <Text style={[styles.tabLabel, view === tab && styles.selectedLabel]}>{feedViews[tab]}</Text>
-            </Pressable>
-          ))}
-        </View>
-        {showingRounds ? (
-          <Pressable
-            accessibilityRole="button" accessibilityLabel="Filters" testID={testIds.home.filters}
-            accessibilityState={{ expanded: filtersOpen }} onPress={() => setFiltersOpen(true)}
-            style={({ pressed }) => [styles.iconAction, pressed && styles.pressed]}
-          >
-            <Ionicons accessible={false} name="options-outline" size={22} color={summary ? colors.action : colors.ink} />
-          </Pressable>
-        ) : null}
+        <Segments options={homeViews} value={view} onChange={(next) => router.setParams({ view: next })} />
       </View>
-      {summary ? <Text style={styles.summary}>{summary}</Text> : null}
+    </>
+  );
+  return (
+    <Screen tab>
       <FeedList
+        header={header}
         feed={feed}
         view={view}
+        searchAction={showingRounds && <IconButton label={summary ? 'Filters applied' : 'Filters'} icon="options-outline"
+          accent={Boolean(summary)} testID={testIds.home.filters} onPress={() => setFiltersOpen(true)} />}
+        filterSummary={summary}
+        emptyAction={showingRounds ? (summary
+          ? { label: 'Clear filters', onPress: () => setRoundFilters(defaultRoundFilters) }
+          : { label: 'Start a round', onPress: () => router.push('/new-round') }) : undefined}
         emptyTitle={showingRounds ? (summary ? 'No matching rounds' : 'No rounds yet') : 'No rounds to vote on'}
-        emptyDetail={showingRounds ? undefined : 'Invitations will appear here.'}
+        emptyDetail={showingRounds ? (summary ? 'Try changing your filters.' : 'Start a round to ask friends what they think.') : 'When a friend invites you to rate something, it appears here.'}
       />
 
       {filtersOpen && showingRounds ? (
@@ -105,19 +90,8 @@ export default function Home() {
 }
 
 const useStyles = themedStyles((colors) => ({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  header: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   brand: { ...typography.title, color: colors.ink, fontWeight: '800', flexShrink: 1 },
   questionMark: { color: colors.brandGold },
-  feedHeader: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    borderBottomWidth: 1, borderBottomColor: colors.line,
-  },
-  views: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.md, flexShrink: 1 },
-  viewTab: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 2, borderBottomWidth: 2, borderBottomColor: 'transparent', flexShrink: 1 },
-  selected: { borderBottomColor: colors.action },
-  tabLabel: { ...typography.button, color: colors.muted, textAlign: 'center' },
-  selectedLabel: { color: colors.action },
-  iconAction: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
-  summary: { ...typography.caption, color: colors.muted, paddingVertical: spacing.xs },
-  pressed: { opacity: 0.65 },
+  feedHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, marginBottom: spacing.sm },
 }));

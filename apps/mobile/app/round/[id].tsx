@@ -17,11 +17,12 @@ import { AuthenticatedImage } from '@/media';
 import { clearPendingBallot, readPendingBallot, savePendingBallot } from '@/pending-ballot';
 import { DoneButton, exitScreen } from '@/components/done-button';
 import { IndividualRating, RatingSummary, RoundBallot } from '@/components/round-ratings';
-import { Button, ErrorState, Header, KeyboardLayout, Notice, Screen, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, ErrorState, Header, IconButton, KeyboardLayout, Notice, Screen, ScrollScreen } from '@/components/ui';
 import { Dialog, DialogPrompt } from '@/components/dialog';
 import { RecipientPicker, useAudience } from '@/components/recipient-picker';
 import { useSession } from '@/state';
-import { themedStyles, spacing, typography, useColors } from '@/theme';
+import { testIds } from '@/test-ids';
+import { radius, roundPhotoAspectRatio, themedStyles, spacing, typography, useColors } from '@/theme';
 
 const invitations = pendingInvites(AsyncStorage);
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -355,7 +356,8 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   const closed = round.status === 'CLOSED' || results?.status === 'CLOSED';
   const canVote = !canSeeResults && !closed && !round.declined;
   const missedVoting = !canSeeResults && closed;
-  const answered = round.questions.every((question) => scores[question.id] !== undefined);
+  const unanswered = round.questions.filter(question => scores[question.id] === undefined).length;
+  const answered = round.questions.length > 0 && unanswered === 0;
   const summary = results?.summary;
   const ballots = isHost && summary ? results?.ballots : undefined;
   const photo = <RoundPhoto assetId={round.assetId} sessionId={sessionId} onOpen={() => setDialog('photo')} />;
@@ -519,13 +521,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
     });
   }
 
-  const hostSharing = isHost && (!closed || inviteAttempt) ? <>
-    {!closed && round.shareUrl ? <>
-      <Notice message={shareError} />
-      <Button label="Share invite link" icon="share-outline" onPress={shareInviteLink}
-        variant={inviting ? 'secondary' : 'primary'} />
-    </> : null}
-    {inviting ? <Dialog title="Invite more friends" scroll={false} closeLabel="Done" onClose={cancelInvites}>
+  const canShareLink = isHost && !closed && Boolean(round.shareUrl);
+  const inviteDialog = isHost && (!closed || inviteAttempt) && inviting ? (
+    <Dialog title="Invite more friends" scroll={false} closeLabel="Done" onClose={cancelInvites}>
       {inviteAttempt ? <Text style={styles.note}>Check delivery for the original {inviteAttempt.friendIds.length === 1
         ? 'friend' : `${inviteAttempt.friendIds.length} friends`}.</Text> : <>
         <RecipientPicker friendIds={friendIds} groupIds={groupIds} setFriendIds={setFriendIds} setGroupIds={setGroupIds}
@@ -536,8 +534,8 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
       <Notice message={actionError} />
       <Button label={busy ? 'Sending…' : inviteAttempt ? 'Check delivery' : 'Send invites'}
         disabled={busy || (!inviteAttempt && !audience?.length)} onPress={sendInvites} />
-    </Dialog> : null}
-  </> : null;
+    </Dialog>
+  ) : null;
 
   return (
     <Screen>
@@ -552,12 +550,18 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
             <>
               <View style={styles.actions}>
                 <DoneButton />
-                <Button label="More" variant="ghost" onPress={() => setDialog('menu')} disabled={busy} />
+                <View style={styles.roundActions}>
+                  {canShareLink && <IconButton label="Share invite link" icon="share-outline" onPress={shareInviteLink} />}
+                  <IconButton label="Round options" icon="ellipsis-horizontal" onPress={() => setDialog('menu')} disabled={busy} />
+                </View>
               </View>
+              {canShareLink && <Notice message={shareError} />}
               <Text accessibilityRole="header" style={styles.title}>{round.title}</Text>
-              <Text style={styles.note}>{isHost ? 'Private round' : `From ${round.host.displayName}`}{' · '}
-                {closed ? 'Voting ended' : `Closes ${dateTime.format(round.closesAt)}`}</Text>
-              {!canSeeResults ? photo : null}
+              {photo}
+              <View style={styles.metadata}>
+                <Text style={styles.byline}>{isHost ? 'Private round' : <>Hosted by <Text style={styles.host}>{round.host.displayName}</Text></>}</Text>
+                <Text style={styles.deadline}>{closed ? 'Voting ended' : `Closes ${dateTime.format(round.closesAt)}`}</Text>
+              </View>
               {error && !(canVote && reviewing && ballotAttempt.current && actionError) ? (canSeeResults && !summary
                 ? <ErrorState message="Couldn’t load results." action={{ label: 'Retry', onPress: retry }} />
                 : <Notice message="This round may be out of date." action={{ label: 'Retry', onPress: retry }} />) : null}
@@ -569,15 +573,13 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
                 ? <Button label="Back" variant="secondary" onPress={() => exitScreen(router)} /> : null}
               {canSeeResults && summary ? (
                 <RatingSummary questions={round.questions} summary={summary} ownBallot={results?.ownBallot}
-                  isHost={isHost} closed={closed} afterParticipation={hostSharing} />
+                  isHost={isHost} closed={closed} />
               ) : null}
-              {!summary ? hostSharing : null}
               {canSeeResults && !summary && !error ? <Text style={styles.note}>Loading results…</Text> : null}
-              {canSeeResults ? photo : null}
               {canVote ? <View onLayout={({ nativeEvent }) => { ballotOffset.current = nativeEvent.layout.y; if (!busy && !reviewing) ballotOutcome(false); }}>
                 <RoundBallot questions={round.questions} scores={scores} reviewing={reviewing} busy={busy}
-                  submissionPending={Boolean(ballotAttempt.current)} error={actionError}
-                  onScore={selectScore} onReview={reviewBallot} onSubmit={submit} />
+                  submissionPending={Boolean(ballotAttempt.current)}
+                  onScore={selectScore} onReview={reviewBallot} />
               </View> : null}
               {isHost && summary && summary.votedCount > 0 ? <Button label={showBallots ? 'Hide ballots' : 'View ballots'} variant="secondary"
                 onPress={() => setShowBallots((shown) => !shown)} /> : null}
@@ -588,7 +590,17 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
             <Button label="Start your own round" variant="secondary" onPress={() => router.push('/new-round')} />
           ) : undefined}
         />
+        {canVote && <ActionFooter>
+          {!reviewing && <Text accessibilityLiveRegion="polite" style={styles.progress}>
+            {unanswered ? `${unanswered} ${unanswered === 1 ? 'question' : 'questions'} left` : 'All questions answered'}
+          </Text>}
+          {reviewing && actionError ? <Notice message={actionError} /> : null}
+          <Button label={reviewing ? (busy ? 'Submitting…' : ballotAttempt.current ? 'Check submission' : 'Submit ratings') : 'Review ratings'}
+            testID={reviewing ? testIds.ballot.submit : testIds.ballot.review}
+            onPress={reviewing ? submit : () => reviewBallot(true)} disabled={!answered || busy} busy={busy && reviewing} />
+        </ActionFooter>}
       </KeyboardLayout>
+      {inviteDialog}
       {dialog && <Dialog title={dialog === 'menu' ? 'Round options' : dialog === 'report' ? 'Report this round' : dialog === 'photo' ? round.title : dialog.label}
         closeLabel={dialog === 'photo' ? 'Close photo' : undefined} onClose={() => {
           if (dialog === 'report') {
@@ -622,7 +634,7 @@ function RoundPhoto({ assetId, sessionId, onOpen }: { assetId: string; sessionId
   const image = <AuthenticatedImage assetId={assetId} sessionId={sessionId}
     accessible={!onOpen}
     accessibilityLabel={onOpen ? undefined : 'Round photo'} accessibilityRole="image"
-    resizeMode={onOpen ? 'cover' : 'contain'} style={[styles.photo, { height: onOpen ? 124 : viewerHeight }]}
+    resizeMode={onOpen ? 'cover' : 'contain'} style={[styles.photo, onOpen ? styles.preview : { height: viewerHeight }]}
     onLoad={onOpen ? undefined : ({ nativeEvent: { source } }) => {
       if (source.width > 0 && source.height > 0) setAspectRatio(source.width / source.height);
     }}
@@ -645,13 +657,20 @@ function RoundPhoto({ assetId, sessionId, onOpen }: { assetId: string; sessionId
 }
 
 const useStyles = themedStyles((colors) => ({
-  content: { paddingBottom: spacing.sm },
+  content: { paddingBottom: spacing.lg },
+  metadata: { gap: spacing.xs, marginTop: spacing.sm, marginBottom: spacing.lg },
+  byline: { ...typography.body, color: colors.muted },
+  deadline: { ...typography.caption, color: colors.muted },
+  host: { fontWeight: '700', color: colors.ink },
+  progress: { ...typography.caption, color: colors.muted, textAlign: 'center' },
+  preview: { aspectRatio: roundPhotoAspectRatio },
   photo: { width: '100%' },
-  photoFrame: { marginTop: spacing.xs, marginBottom: spacing.sm, borderRadius: 8, overflow: 'hidden', backgroundColor: colors.paper },
+  photoFrame: { marginTop: spacing.md, borderRadius: radius.surface, overflow: 'hidden', backgroundColor: colors.paper },
   photoPlaceholder: { justifyContent: 'center', alignItems: 'center', padding: spacing.sm },
-  previewPlaceholder: { minHeight: 124 },
+  previewPlaceholder: { aspectRatio: roundPhotoAspectRatio, width: '100%' },
   fullPlaceholder: { minHeight: 160 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  roundActions: { flexDirection: 'row', alignItems: 'center' },
   title: { ...typography.title, color: colors.ink },
   heading: { ...typography.heading, color: colors.ink },
   note: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },

@@ -8,7 +8,7 @@ Reviewed November 19, 2026 against the [product brief](PRODUCT_BRIEF.md). Check 
 
 ## Stable beta implementation scope
 
-The returning host takes or chooses a photo, gives it a title, picks friends, and sends with default questions. Custom questions and template reuse remain available through the editor. The friend opens the invitation, checks their 0–5 selections, and submits from the ballot. Round links remain private to invited accounts. Test onboarding separately from the returning-user flow.
+The returning host takes or chooses a photo, gives it a title, adds at least one question or selects a template, and sends it to the chosen friends. A fresh round and a new template both start with an empty question list. The friend opens the invitation, checks their 0–5 selections, and submits from the ballot. Round links remain private to invited accounts. Test onboarding separately from the returning-user flow.
 
 | Work item | Scope | Acceptance |
 | --- | --- | --- |

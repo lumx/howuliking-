@@ -8,7 +8,7 @@ import { ProductAnalyticsApi, ResponseError, type ProductChoice, type ProductEve
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import type { NotificationContext, NotificationTap } from '@/push-open';
 import { Button, Notice } from '@/components/ui';
-import { Dialog } from '@/components/dialog';
+import { AppDialog } from '@/components/dialog';
 import { useSession } from '@/state';
 import { themedStyles, typography } from '@/theme';
 
@@ -162,12 +162,12 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
   }, [tap, choice, pending, demoMode, record, consumed]);
   return <Context.Provider value={{ choice, pending, busy, error, record, begin, currentGrant, decide: controls.current.decide, refresh: controls.current.refresh }}>
     {children}
-    {choice?.available && !choice.decided && !pending && <Dialog title="Share beta product analytics?"
+    {choice?.available && !choice.decided && !pending && <AppDialog title="Share beta product analytics?"
       onClose={() => controls.current.decide(false)} closeLabel="Continue without">
       <Text style={styles.body}>{productNotice}</Text>
       <Notice message={error} />
       <Button variant="ghost" label="Allow analytics" disabled={busy} onPress={() => controls.current.decide(true)} />
-    </Dialog>}
+    </AppDialog>}
   </Context.Provider>;
 }
 const useStyles = themedStyles(colors => ({ body: { ...typography.body, color: colors.ink } }));

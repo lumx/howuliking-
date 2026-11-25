@@ -79,7 +79,7 @@ public class RoundService {
 
     public List<UUID> queuedAudience(UUID owner, String title, List<String> questions, RecipientSelection selection) {
         requireProfile(owner);
-        validatePublishText(title, questions);
+        screening.checkText(title, String.join(" ", questions));
         var recipients = eligible(owner, selection, null, null);
         if (recipients.isEmpty()) throw recipientsRequired();
         checkCapacity(recipients.size(), AUDIENCE_LIMIT);
@@ -89,11 +89,9 @@ public class RoundService {
     private Round publish(UUID owner, String key, PublishRoundRequest request, Set<UUID> selectedAtSend) {
         requireProfile(owner);
         requireKey(key);
-        String title = request.getTitle().strip();
-        if (request.getQuestions().stream().anyMatch(Objects::isNull)) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_PROMPT", "Add a prompt for each question.");
-        }
-        List<String> questions = request.getQuestions().stream().map(String::strip).toList();
+        var text = new RoundText(request.getTitle(), request.getQuestions());
+        String title = text.title();
+        List<String> questions = text.questions();
         var selection = request.getRecipients();
         String fingerprint = replay.fingerprint(title, request.getAssetId(), questions,
                 sortedIds(selection.getFriendIds()),
@@ -102,7 +100,7 @@ public class RoundService {
         if (existing.isPresent()) {
             return replayRound(owner, existing.get(), fingerprint);
         }
-        validatePublishText(title, questions);
+        screening.checkText(title, String.join(" ", questions));
         var audience = selectedAtSend == null ? selection : new RecipientSelection(List.copyOf(selectedAtSend), List.of());
         var selected = eligible(owner, audience, null, null);
         checkCapacity(selected.size(), AUDIENCE_LIMIT);
@@ -137,13 +135,6 @@ public class RoundService {
         invite(owner, id, recipients);
         summaries.refresh(id);
         return readRound(owner, id);
-    }
-
-    private void validatePublishText(String title, List<String> questions) {
-        if (title.isEmpty() || questions.stream().anyMatch(String::isEmpty)) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_PROMPT", "Add a title and a prompt for each question.");
-        }
-        screening.checkText(title, String.join(" ", questions));
     }
 
     private static ApiFailure recipientsRequired() {
@@ -459,11 +450,14 @@ public class RoundService {
         beginPrimarySnapshot();
         if (round != null && !view(owner, round).host()) throw missing();
         int available = round == null ? AUDIENCE_LIMIT : remaining(round);
-        int count = audienceQuery("count(*)", "", owner, selection, round).query(Integer.class).single();
-        var recipients = count > available ? List.<Person>of() : audienceQuery("a.id, a.display_name, a.username",
-                " order by a.id", owner, selection, round).query((row, n) ->
+        if (selection.getFriendIds().stream().anyMatch(Objects::isNull)
+                || selection.getGroupIds().stream().anyMatch(Objects::isNull)) throw recipientsRequired();
+        var recipients = audienceQuery("a.id, a.display_name, a.username",
+                " order by a.id limit " + (available + 1), owner, selection, round).query((row, n) ->
                     new Person(row.getObject(1, UUID.class), row.getString(2), row.getString(3))).list();
-        return new AudiencePreview(recipients, count, available);
+        if (recipients.size() <= available) return new AudiencePreview(recipients, recipients.size(), available);
+        int count = audienceQuery("count(*)", "", owner, selection, round).query(Integer.class).single();
+        return new AudiencePreview(List.of(), count, available);
     }
 
     private int remaining(UUID round) {

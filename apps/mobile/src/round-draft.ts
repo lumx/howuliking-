@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
-import type { Question } from '@/api';
+import type { QuestionDraft } from '@/question-draft';
 import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
 
 export const roundUploadStorageKey = (accountId: string) => `hul-pending-round-upload-${accountId}`;
@@ -38,13 +38,12 @@ export async function clearPendingRoundUpload(accountId: string) {
   if (typeof pending?.key === 'string') discardUploadFiles(pending.key);
 }
 
-export type RoundDraft = {
+export type RoundDraft = QuestionDraft & {
   title: string;
   photoName?: string;
   photoRejected?: boolean;
   textRejected?: boolean;
   assetId?: string;
-  questions: Question[];
   friendIds: string[];
   groupIds: string[];
   step: 'moment' | 'questions' | 'send';
@@ -53,6 +52,7 @@ export type RoundDraft = {
 };
 
 const pending = new Map<string, Promise<void>>();
+const legacyDefaults = ['Overall', 'Creativity', 'Would try again'];
 
 function draftPhotoPrefix(accountId: string) {
   return 'round-' + accountId + '-';
@@ -111,6 +111,14 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
       || !Array.isArray(draft.groupIds) || !draft.groupIds.every((id) => typeof id === 'string')
       || !['moment', 'questions', 'send'].includes(draft.step)) return undefined;
     if (draft.photoName !== undefined && typeof draft.photoName !== 'string') return undefined;
+    if (draft.pendingPrompt !== undefined && typeof draft.pendingPrompt !== 'string') return undefined;
+    // An older composer could save its prefilled questions just by opening the editor.
+    if (!draft.title && !draft.photoName && !draft.assetId && !draft.pendingPrompt?.trim() &&
+        !draft.friendIds.length && !draft.groupIds.length && !draft.publishPending && draft.step !== 'send' &&
+        draft.questions.length === legacyDefaults.length && draft.questions.every(({ id, prompt }, index) =>
+          id === `default-${index}` && prompt === legacyDefaults[index])) {
+      draft.questions = [];
+    }
     const photo = draftPhoto(accountId, draft.photoName);
     if (photo && draft.photoName) {
       const saved = new File(Paths.document, draft.photoName);

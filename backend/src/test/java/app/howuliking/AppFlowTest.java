@@ -355,6 +355,40 @@ class AppFlowTest {
     }
 
     @Test
+    void directAndQueuedRoundsRequireATitlePhotoAndAtLeastOneQuestion() throws Exception {
+        UUID host = profile("requiredfields");
+        UUID key = UUID.randomUUID();
+        UUID friend = profile("requiredguest");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :friend)")
+                .param("host", host).param("friend", friend).update();
+        var recipients = Map.of("friendIds", List.of(friend), "groupIds", List.of());
+        byte[] photo = jpeg(96, 96);
+        var asset = transferAndAwait(host, UUID.randomUUID(), "ROUND", photo, photo).getAssetId();
+        var direct = new HashMap<String, Object>(Map.of("title", "Dinner", "assetId", asset,
+                "questions", List.of("Taste"), "recipients", recipients));
+        for (var invalid : List.<Map<String, Object>>of(Map.of("title", ""), Map.of("title", "  "),
+                Map.of("title", "\u00a0"), Map.of("questions", List.of()), Map.of("questions", List.of("Taste", " ")),
+                Map.of("questions", Arrays.asList("Taste", null)))) {
+            var body = new HashMap<>(direct);
+            body.putAll(invalid);
+            http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", key)
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
+                    .andExpect(status().isBadRequest());
+            body.remove("assetId");
+            body.put("publishKey", key.toString());
+            http.perform(reserveUpload(host, key, "ROUND", photo, photo, body)).andExpect(status().isBadRequest());
+        }
+        direct.remove("assetId");
+        http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(direct)))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.sql("select count(*) from media_uploads where owner_id=:host and upload_key=:key")
+                .param("host", host).param("key", key).query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("select count(*) from rounds where owner_id=:host")
+                .param("host", host).query(Integer.class).single()).isZero();
+    }
+
+    @Test
     void aPartiallyTransferredRoundPublishesOnceWithTheAudienceSelectedAtSend() throws Exception {
         UUID host = profile("queuedhost");
         UUID original = profile("queuedoriginal");
@@ -937,6 +971,8 @@ class AppFlowTest {
                 .andExpect(status().is(422)).andExpect(jsonPath("$.code").value("AUDIENCE_LIMIT"));
         assertThat(jdbc.sql("select count(*) from round_invite_sends where round_id=:r")
                 .param("r",round).query(Integer.class).single()).isZero();
+        http.perform(post("/v1/rounds/audience").with(as(host)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"friendIds\":[null],\"groupIds\":[]}")).andExpect(status().isBadRequest());
         var first = json.writeValueAsString(Map.of("friendIds",friends.subList(0,99), "groupIds",List.of()));
         http.perform(post("/v1/rounds/{id}/invites", round).with(as(host)).header("Idempotency-Key","first")
                 .contentType(MediaType.APPLICATION_JSON).content(first)).andExpect(jsonPath("$.addedCount").value(99));
@@ -1149,9 +1185,21 @@ class AppFlowTest {
                         """))
                 .andExpect(status().isBadRequest());
         var questions = json.readTree(published.getResponse().getContentAsString()).get("questions");
-        var ballot = json.writeValueAsString(Map.of("scores", List.of(
-                Map.of("questionId", questions.get(0).get("id").asString(), "score", 0),
-                Map.of("questionId", questions.get(1).get("id").asString(), "score", 5))));
+        var first = Map.of("questionId", questions.get(0).get("id").asString(), "score", 0);
+        var second = Map.of("questionId", questions.get(1).get("id").asString(), "score", 5);
+        var unknown = Map.of("questionId", UUID.randomUUID().toString(), "score", 2);
+        for (var invalid : List.of(List.of(first), List.of(first, first), List.of(first, unknown))) {
+            http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter))
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("scores", invalid))))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INCOMPLETE_BALLOT"));
+        }
+        for (Number invalid : List.of(-1, 6, 2.5)) {
+            var invalidScore = Map.of("questionId", questions.get(0).get("id").asString(), "score", invalid);
+            http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter)).contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(Map.of("scores", List.of(invalidScore, second)))))
+                    .andExpect(status().isBadRequest());
+        }
+        var ballot = json.writeValueAsString(Map.of("scores", List.of(second, first)));
         for (int attempt = 0; attempt < 2; attempt++) {
             http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter))
                     .contentType(MediaType.APPLICATION_JSON).content(ballot)).andExpect(status().isOk())
@@ -1393,6 +1441,24 @@ class AppFlowTest {
     }
 
     @Test
+    void templateCreationAndEditingRejectVisuallyBlankText() throws Exception {
+        UUID owner = profile("templateblank");
+        var valid = Map.of("name", "My template", "questions", List.of("First question"));
+        String id = field(http.perform(post("/v1/templates").with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(valid))).andExpect(status().isOk()).andReturn(), "id");
+
+        String blank = "\u00A0\uFEFF";
+        http.perform(post("/v1/templates").with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("name", blank, "questions", List.of("First question")))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TEMPLATE_NAME_REQUIRED"));
+        http.perform(put("/v1/templates/{id}", id).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("name", "My template", "questions", List.of(blank)))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TEMPLATE_QUESTION"));
+        http.perform(get("/v1/templates/{id}", id).with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.questions").value(contains("First question")));
+    }
+
+    @Test
     void templateCreationReplaysTheSameOwnerAndKey() throws Exception {
         UUID owner = UUID.randomUUID();
         acceptTerms(owner);
@@ -1543,13 +1609,25 @@ class AppFlowTest {
         http.perform(get("/v1/friend-requests").with(as(cancelRecipient))).andExpect(status().isOk())
                 .andExpect(jsonPath("$").isEmpty());
 
+        http.perform(get("/v1/people/lookup").param("username", "friendactionreport").with(as(sender)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.relationship").value("NONE"))
+                .andExpect(jsonPath("$.pendingRequestId").doesNotExist());
         String accepted = field(http.perform(post("/v1/friend-requests").with(as(sender))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("recipientId", reportTarget))))
                 .andExpect(status().isOk()).andReturn(), "id");
+        http.perform(get("/v1/people/lookup").param("username", "friendactionreport").with(as(sender)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.relationship").value("OUTGOING"))
+                .andExpect(jsonPath("$.pendingRequestId").value(accepted));
+        http.perform(get("/v1/people/lookup").param("username", "friendactionsender").with(as(reportTarget)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.relationship").value("INCOMING"))
+                .andExpect(jsonPath("$.pendingRequestId").value(accepted));
         http.perform(post("/v1/friend-requests/{id}/decision", accepted).with(as(reportTarget))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"ACCEPT\"}"))
                 .andExpect(status().isOk());
+        http.perform(get("/v1/people/lookup").param("username", "friendactionreport").with(as(sender)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.relationship").value("FRIENDS"))
+                .andExpect(jsonPath("$.pendingRequestId").doesNotExist());
         http.perform(get("/v1/friends").with(as(sender))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(reportTarget.toString()));
         http.perform(delete("/v1/friends/{id}", reportTarget).with(as(sender)))

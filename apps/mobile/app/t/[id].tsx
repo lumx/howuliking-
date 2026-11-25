@@ -3,11 +3,11 @@ import { ActivityIndicator, Alert, Share, Text, View } from 'react-native';
 import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { ModerationApi, ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { DoneButton, exitScreen } from '@/components/done-button';
-import { Button, Card, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
+import { Button, Card, ErrorState, Header, IconButton, Notice, ScrollScreen } from '@/components/ui';
 import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { copyOrRetryTemplate } from '@/save-template';
 import { describeApiError } from '@/api-errors';
-import { useSession } from '@/state';
+import { useData, useSession } from '@/state';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
 
 type PublicTemplate = { shareId: string; name: string; questions: string[] };
@@ -27,6 +27,7 @@ export default function PublicTemplateLink() {
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
   const shareId = Array.isArray(rawId) ? rawId[0] : rawId;
   const { sessionId, user, loading: sessionLoading, demoMode } = useSession();
+  const { setDemoTemplates } = useData();
   const [template, setTemplate] = useState<PublicTemplate>();
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
@@ -79,7 +80,10 @@ export default function PublicTemplateLink() {
   async function copyTemplate() {
     if (working || !template || !shareId || !requireSession()) return;
     if (demoMode) {
-      router.replace('/(tabs)/profile');
+      const id = `local-${Date.now()}`;
+      setDemoTemplates(current => [...current, { id, title: template.name,
+        questions: template.questions.map((prompt, position) => ({ id: `${id}-${position}`, prompt, position })) }]);
+      router.replace({ pathname: '/new-round', params: { templateId: id } });
       return;
     }
     const version = routeVersion.current;
@@ -148,23 +152,28 @@ export default function PublicTemplateLink() {
         </View>
       ) : template && template.shareId === shareId ? (
         <>
-          <Text accessibilityRole="header" style={styles.title}>{template.name}</Text>
-          <Text style={styles.copy}>Use these questions to start your own round.</Text>
-          <Card>
+          <View style={styles.titleRow}>
+            <Text accessibilityRole="header" style={[styles.title, styles.flex]}>{template.name}</Text>
+            {user && <IconButton label="Use this template to start a round" icon="add-circle-outline" accent
+              onPress={copyTemplate} disabled={working || sessionLoading} />}
+          </View>
+          <Text style={styles.copy}>{template.questions.length} {template.questions.length === 1 ? 'question' : 'questions'}</Text>
+          <View>
             {template.questions.map((question, index) => (
               <View key={index} style={styles.question}>
                 <Text style={styles.number}>{index + 1}</Text>
                 <Text style={styles.questionText}>{question}</Text>
               </View>
             ))}
-          </Card>
+          </View>
           <Notice message={error ?? ''} />
           <Notice message={notice} tone="success" />
-          <Button label={working ? 'Working…' : user ? 'Use this template' : 'Sign in to use this template'}
-            onPress={user ? copyTemplate : signIn} disabled={working || sessionLoading} />
-          <Button label="Share link" onPress={shareTemplate} variant="secondary" disabled={working} />
-          <Button label={user ? 'Report template' : 'Sign in to report'} onPress={user ? reportTemplate : signIn}
-            variant="ghost" disabled={working || sessionLoading} />
+          {!user && <Button label="Sign in to use this template" onPress={signIn} disabled={sessionLoading} />}
+          <View style={styles.tools}>
+            <Button label="Share link" icon="share-outline" onPress={shareTemplate} variant="ghost" disabled={working} />
+            <IconButton label={user ? 'Report template' : 'Sign in to report'} icon="flag-outline"
+              onPress={user ? reportTemplate : signIn} disabled={working || sessionLoading} />
+          </View>
         </>
       ) : loadError ? (
         <ErrorState message="Couldn’t load this template."
@@ -181,10 +190,13 @@ export default function PublicTemplateLink() {
 }
 
 const useStyles = themedStyles((colors) => ({
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  flex: { flex: 1 },
+  tools: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.md },
   center: { alignItems: 'center', paddingVertical: spacing.xl },
-  title: { color: colors.ink, ...typography.heading, fontSize: 25, marginBottom: spacing.xs },
+  title: { color: colors.ink, ...typography.heading, marginBottom: spacing.xs },
   copy: { ...typography.body, color: colors.muted, marginBottom: spacing.sm },
-  question: { flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
+  question: { flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.sm },
   number: { ...typography.caption, color: colors.action, minWidth: 20 },
   questionText: { color: colors.ink, ...typography.body, flex: 1 },
 }));

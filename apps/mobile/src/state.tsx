@@ -868,6 +868,7 @@ type DataContextValue = {
   people: Person[];
   groups: Group[];
   templates: Template[];
+  setDemoTemplates: React.Dispatch<React.SetStateAction<Template[]>>;
   addGroup: (name: string, memberIds?: string[]) => Promise<string>;
   editGroup: (id: string, name: string, add: string[], remove: string[]) => Promise<void>;
   deleteGroup: (id: string) => Promise<void>;
@@ -878,7 +879,7 @@ export function DataProvider({ children }: PropsWithChildren) {
   const { sessionId } = useSession();
   const [people] = useState<Person[]>(demoMode ? demoPeople : []);
   const [storedGroups, setGroups] = useState<Omit<Group, 'members'>[]>(demoMode ? demoGroups : []);
-  const [templates] = useState<Template[]>(demoMode ? demoTemplates : []);
+  const [templates, setDemoTemplates] = useState<Template[]>(demoMode ? demoTemplates : []);
   const groupAttempts = useRef(new Map<string, string>());
   useEffect(() => { groupAttempts.current.clear(); }, [sessionId]);
   const groups = useMemo(() => {
@@ -926,6 +927,6 @@ export function DataProvider({ children }: PropsWithChildren) {
     setGroups((current) => current.filter((group) => group.id !== id));
   };
 
-  return <DataContext.Provider value={{ people, groups, templates, addGroup, editGroup, deleteGroup }}>{children}</DataContext.Provider>;
+  return <DataContext.Provider value={{ people, groups, templates, setDemoTemplates, addGroup, editGroup, deleteGroup }}>{children}</DataContext.Provider>;
 }
 export function useData() { const context = useContext(DataContext); if (!context) throw new Error('DataProvider is missing'); return context; }

@@ -4,12 +4,18 @@
 - **Locket** keeps photo sharing centered on a small circle of friends and lets a tap on its widget open the camera. The round composer stays one tap away from the bottom bar on Home and Profile. [Locket on the App Store](https://apps.apple.com/us/app/locket-widget/id1600525061)
 - **Snapchat** lets authors choose viewers for a Private Story and makes its limited audience visible with a lock. For rating rounds, the recipient preview and private link permissions keep the audience explicit. [Snapchat Private Stories](https://help.snapchat.com/hc/en-us/articles/7012308988820-How-do-Private-Stories-on-Snapchat-work)
 - **Apple and Android** describe bottom navigation as a way to move between primary destinations. Material Design gives the main action its own prominent button. Home and Profile are the two destinations, and the centered **New round** button opens the existing composer. [Apple tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars?changes=_5), [Android navigation patterns](https://developer.android.com/design/ui/mobile/guides/layout-and-content/layout-and-nav-patterns), [Material floating action buttons](https://m2.material.io/design/components/buttons-floating-action-button.html/)
-- **Baymard’s mobile list research** found that an applied filter summary helped people understand their results without reopening the controls. Home shows the current view as its heading and puts applied round criteria below it. A labeled slider icon opens one sheet for the feed view, date, sort, and hidden rounds. People can apply their changes together or dismiss the sheet to keep their current view. [Baymard applied filters research](https://baymard.com/research-articles/how-to-design-applied-filters)
+- **Baymard’s mobile list research** found that an applied filter summary helped people understand their results without reopening the controls. Home exposes **To vote** and **My rounds** directly. In **My rounds**, the filter sheet controls date, sort, and hidden rounds. Applied criteria appear beside the list. [Baymard applied filters research](https://baymard.com/research-articles/how-to-design-applied-filters)
 - **Apple and Android accessibility guidance** recommends comfortably sized tap targets. The filter trigger, sheet choices, and bottom navigation controls have a minimum height of 48 logical units and expose their labels and selection states to assistive technology. VoiceOver and larger text still need a dedicated pass in both appearances. [Apple interface design tips](https://developer.apple.com/design/tips/), [Android minimum touch targets](https://developer.android.com/develop/ui/compose/accessibility/api-defaults#minimum-touch-target-sizes)
 
-Home combines voting and activity. It opens on **Active voting**, with pending round invites first and open rounds you host below. **My rounds** includes closed rounds and retains sorting and visibility controls. **To do** includes friend requests and pending invites, and **History** includes completed activity and updates. Hosted cards keep the title, average, and participation beneath the photo. The feed and filters use the shared light and dark palette in [theme.ts](apps/mobile/src/theme.ts).
+## Current layout and local review · November 25, 2026
 
-## Second review of ratings, discovery and accessible feedback
+Home opens on **To vote**. **My rounds** lists the host’s rounds. The bell opens **Notifications**, and **Profile → Your activity** reopens submitted votes. Feed rows align their text to the shared 16-point screen inset. A trailing thumbnail fits the text column’s height, up to 48 points. The detail view places the photo immediately below the title. [Shared layout and palette](apps/mobile/src/theme.ts)
+
+On the iPhone simulator, a fresh round showed **Add a question**. Typing one prompt brought the count to one. Selecting a saved two-question template brought it to two. On Android, selecting **Game night** restored its three prompts in order. In a signed cross-platform round, iOS submitted a zero and the Android host saw one vote and an average of **0.0**. The mobile upload produced a 160 × 160 thumbnail alongside a 1200 × 800 detail photo.
+
+An iPhone 17 Pro simulator audit checked the visible Home, new-round, ballot, and friend-request screens for clipped text, small hit regions, and insufficient contrast. XCTest reported zero findings across all four screens in light appearance at the standard text size and in dark appearance at the largest accessibility text size. The full VoiceOver and TalkBack walkthrough remains a release check. [Accessibility verification](apps/mobile/store/README.md#accessibility-verification)
+
+## Earlier review of ratings, discovery and accessible feedback
 
 The comparisons draw on first-party product documentation. The last column applies those patterns to how u liking?.
 
@@ -61,7 +67,7 @@ The [test ID catalog](apps/mobile/src/test-ids.ts) covers the primary sign-in, n
 | Templates and public template links | Prioritize Use on each card and keep edit, share, publish and delete in a secondary menu as screen width narrows. Check that the public link explains which details will be visible. |
 | Profile, profile editing, settings and notifications | Group account, privacy and notification actions by purpose. Test the path from denied notification permission to phone settings and back. Exercise blocked accounts and account deletion with the release checklist. |
 
-## Beta UI audit and current design direction
+## Earlier beta UI audit and design direction
 
 This pass was completed on 2026-11-20 using the Expo source and a local Release build on an iPhone 17 Pro simulator running iOS 26.5. The target is a photo-led interface with short labels, one primary action per state, and recovery information beside the affected control.
 

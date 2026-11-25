@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { ActionRow } from '@/components/action-row';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { Header, ScrollScreen } from '@/components/ui';
@@ -18,14 +18,16 @@ const profileMenu = [
 export default function Profile() {
   const router = useRouter();
   const styles = useStyles();
+  const { width, fontScale } = useWindowDimensions();
+  const stack = (width - 2 * spacing.md) / fontScale < 270;
   const { user, sessionId } = useSession();
 
   return (
     <ScrollScreen tab>
       <Header title="Profile" />
-      <View style={styles.profile}>
+      <View style={[styles.profile, stack && styles.stackedProfile]}>
         <ProfileAvatar label={user?.displayName || 'H'} assetId={user?.avatarId} sessionId={sessionId} size={64} />
-        <View style={styles.profileCopy}>
+        <View style={!stack && styles.profileCopy}>
           <Text style={styles.name}>{user?.displayName || 'Your name'}</Text>
           <Text style={styles.username}>@{user?.username || 'username'}</Text>
         </View>
@@ -43,6 +45,7 @@ export default function Profile() {
 
 const useStyles = themedStyles((colors) => ({
   profile: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingBottom: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.line },
+  stackedProfile: { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.sm },
   profileCopy: { flex: 1 },
   name: { ...typography.item, color: colors.ink },
   username: { ...typography.caption, color: colors.muted, marginTop: 2 },

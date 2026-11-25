@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { AccountScreen } from '@/components/account-screen';
 import { DoneButton } from '@/components/done-button';
 import { Button, ErrorState, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
 import { describeApiError } from '@/api-errors';
@@ -20,6 +21,15 @@ type Preference = (typeof choices)[number]['key'];
 type Preferences = Record<Preference, boolean>;
 
 export default function Notifications() {
+  const { sessionAccountId } = useSession();
+  return (
+    <AccountScreen destination="/notifications" title="Notification settings" signInMessage="Sign in to manage your notification settings.">
+      <NotificationPreferences key={sessionAccountId} />
+    </AccountScreen>
+  );
+}
+
+function NotificationPreferences() {
   const styles = useStyles();
   const { sessionId, demoMode } = useSession();
   const [preferences, setPreferences] = useState<Preferences>();

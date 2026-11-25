@@ -81,10 +81,12 @@ Use the smallest local check that establishes the outcome. Record the command, o
 ## Mobile UI
 
 - Keep **To vote** and **My rounds** separate on Home. Put **Notifications** behind the top-right bell and private submitted votes under **Profile → Your activity**. Keep **Home**, **New round**, and **Profile** in the tab bar, with the center action easy to find. Apply the bottom safe area once.
-- Reuse `apps/mobile/src/theme.ts` and the shared UI components. Use flat light and dark surfaces, compact rows with right-aligned thumbnails, blue for primary actions, and gold for the selected tab icon and wordmark question mark. Use system type, 16-point side padding, and at least 48-unit touch targets.
+- Reuse `apps/mobile/src/theme.ts` and the shared UI components. Use flat light and dark surfaces, compact rows with right-aligned thumbnails, blue for primary actions, and gold for the selected tab icon and wordmark question mark. Use system type, 16-point side padding, and at least 48-unit touch targets. Define recurring margins, gaps, and paired button widths in shared component styles. Reserve inline styles for values calculated at runtime.
 - Place ratings directly under each question and distinguish zero from unanswered. Lead results with the overall average and participation count. Apply score-dependent color only to the overall numeral.
 - Keep the draft or ratings in place on recoverable failures. Put the recovery action by the affected control. When delivery or submission is uncertain, check the original attempt before replaying it. Clear private content when access is lost. Prepare round thumbnails and profile pictures on the device. Fetch the authenticated thumbnail variant for feed rows and the detail variant for the photo viewer.
-- Iterate with signed local fixtures on iPhone and Android. Verify sending, invite return after sign-in, voting, and the host result across the two platforms. Force upload and submission failures before the release-mode smoke check. Run the dedicated accessibility pass after the functional UI review.
+- Review visual changes first at standard text size on a modern iPhone. Use populated screens to judge margins, alignment, typography, photo placement, dividers, and primary actions. Share representative screenshots early so the user can give design feedback during iteration.
+- Iterate with signed local fixtures on iPhone and Android. Verify sending, invite return after sign-in, voting, and the host result across the two platforms. Force upload and submission failures before the release-mode smoke check.
+- Keep accessibility support in shared components throughout implementation. Run the dedicated accessibility tests, including large text, VoiceOver, and TalkBack, once the visual layout is settled.
 
 ## Agent roles and dispatch
 

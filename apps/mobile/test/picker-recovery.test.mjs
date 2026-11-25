@@ -96,7 +96,13 @@ test('only allowed in-app destinations are restored and a cold link takes preced
   assert.equal(profileReturnPath('/r/example'), '/r/example');
   assert.equal(profileReturnPath('/t/example'), '/t/example');
   assert.equal(profileReturnPath('/new-round'), '/new-round');
-  for (const destination of ['https://example.test/f/id', '//example.test', '/f/id?redirect=/settings', '/settings', ['/r/example']]) {
+  assert.equal(profileReturnPath('/friends'), '/friends');
+  assert.equal(profileReturnPath('/friends?view=requests'), '/friends?view=requests');
+  assert.equal(profileReturnPath('/groups'), '/groups');
+  assert.equal(profileReturnPath('/notifications'), '/notifications');
+  assert.equal(profileReturnPath('/settings/blocked'), '/settings/blocked');
+  assert.equal(profileReturnPath('/settings/email'), '/settings/email');
+  for (const destination of ['/friends?view=requests&redirect=/settings', 'https://example.test/f/id', '//example.test', '/f/id?redirect=/settings', '/settings', ['/r/example']]) {
     assert.equal(profileReturnPath(destination), undefined);
   }
   assert.equal(hasExplicitLaunchPath(null), false);

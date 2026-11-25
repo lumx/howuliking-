@@ -182,7 +182,7 @@ paths:
           content:
             "application/json":
               schema:
-                "$ref": "#/components/schemas/Person"
+                "$ref": "#/components/schemas/PersonLookup"
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/friends/page":
@@ -1608,6 +1608,18 @@ components:
         - "status"
         - "title"
         - "code"
+    PersonLookup:
+      type: object
+      required: [id, displayName, username, relationship]
+      properties:
+        id: {type: string, format: uuid}
+        displayName: {type: string, minLength: 1, maxLength: 80}
+        username: {type: string, pattern: "^[a-zA-Z0-9_]{3,24}$"}
+        relationship: {type: string, enum: [NONE, FRIENDS, INCOMING, OUTGOING]}
+        pendingRequestId:
+          type: string
+          format: uuid
+          description: The pending request between the signed-in account and this person.
     Person:
       type: "object"
       properties:
@@ -1804,6 +1816,7 @@ components:
         - "questions"
         - "builtIn"
     TemplateInput:
+      description: "A template requires a nonblank name and 1–10 nonblank questions in display order."
       type: "object"
       properties:
         name:
@@ -1921,6 +1934,7 @@ components:
         - "groupIds"
     PublishRoundRequest:
       type: "object"
+      description: "Publishing requires an owned round photo, a nonblank title and 1–10 nonblank questions."
       properties:
         title:
           type: "string"
@@ -2107,6 +2121,7 @@ components:
         revision: { type: string, format: uuid }
         dispatchId: { type: string, format: uuid }
     BallotInput:
+      description: "Supply exactly one score for every question on the published round, in any order. Zero is a valid rating."
       type: "object"
       properties:
         notificationAttribution: { $ref: "#/components/schemas/NotificationAttribution" }
@@ -2241,6 +2256,7 @@ components:
       required: ["byteLength", "sha256"]
     QueuedRoundInput:
       type: "object"
+      description: "A round submitted with a photo upload has the same title, question and audience requirements as direct publication."
       properties:
         publishKey:
           type: "string"

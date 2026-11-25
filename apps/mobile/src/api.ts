@@ -45,6 +45,8 @@ export function isApiSessionCurrent(sessionId: string) {
 
 export type Question = { id: string; prompt: string; position: number };
 export const termsVersion = 1;
+export const usernamePattern = /^[a-zA-Z0-9_]{3,24}$/;
+export const usernameHint = '3–24 letters, numbers, or underscores.';
 export type Person = {
   id: string; username: string; displayName: string; initials?: string;
   avatarId?: string | null; acceptedTermsVersion?: number;
@@ -136,7 +138,7 @@ export const api = {
       },
     }),
 
-  lookupPerson: async (username: string, sessionId: string) => person(await clients(sessionId).people.lookupPerson({ username: username.replace(/^@/, '') })),
+  lookupPerson: async (username: string, sessionId: string) => clients(sessionId).people.lookupPerson({ username: username.replace(/^@/, '') }),
   removeFriend: (id: string, sessionId: string) => clients(sessionId).people.removeFriend({ id }),
   blockPerson: (id: string, sessionId: string) => clients(sessionId).people.blockPerson({ id }),
   sendFriendRequest: (recipientId: string, sessionId: string) => clients(sessionId).people.sendFriendRequest({ friendRequestInput: { recipientId } }),

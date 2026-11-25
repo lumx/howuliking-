@@ -4,6 +4,7 @@ import { DoneButton, exitScreen } from '@/components/done-button';
 import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
 import { Button, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
 import type { ProfilePickerDraft } from '@/picker-recovery';
+import { usernameHint, usernamePattern } from '@/api';
 import { useSession } from '@/state';
 
 export default function EditProfile() {
@@ -30,7 +31,7 @@ function ProfileForm() {
   async function save() {
     if (saving || photo.choosing) return;
     const handle = username.trim().replace(/^@/, '').toLowerCase();
-    if (!name.trim() || !/^[a-z0-9_]{3,24}$/.test(handle)) {
+    if (!name.trim() || !usernamePattern.test(handle)) {
       setError('Add your name and a username of 3–24 letters, numbers, or underscores.');
       return;
     }
@@ -55,7 +56,7 @@ function ProfileForm() {
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
       <TextField label="Display name" value={name} onChangeText={(value) => { setName(value); setError(undefined); }}
         autoCapitalize="words" maxLength={80} editable={!saving && !photo.choosing} />
-      <TextField label="Username" value={username} onChangeText={(value) => { setUsername(value); setError(undefined); }}
+      <TextField label="Username" hint={usernameHint} value={username} onChangeText={(value) => { setUsername(value); setError(undefined); }}
         autoCapitalize="none" autoCorrect={false} maxLength={25} editable={!saving && !photo.choosing} />
       <Notice message={error ?? ''} />
       <Button label={saving ? 'Saving…' : 'Save changes'} onPress={save} disabled={saving || photo.choosing} />

@@ -1,13 +1,13 @@
 import type { ComponentProps, ComponentRef, PropsWithChildren, ReactNode, Ref } from 'react';
-import { useEffect } from 'react';
+import { Children, useEffect } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from 'expo-router';
 import {
-  AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
+  AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
   type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { themedStyles, useColors, spacing, typography } from '@/theme';
+import { themedStyles, useColors, radius, spacing, typography } from '@/theme';
 
 const screenEdges = ['top', 'left', 'right', 'bottom'] as const;
 const tabEdges = ['top', 'left', 'right'] as const;
@@ -52,10 +52,20 @@ export function Header({ title, subtitle, right }: { title: string; subtitle?: s
   const stack = Boolean(right) && (width - 2 * spacing.md) / fontScale < 270;
   return <View style={[styles.header, stack && styles.stackedHeader]}>
     <View style={!stack && styles.headerText}>
-      <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+      <Text accessibilityRole="header" dynamicTypeRamp="title1" style={styles.title}>{title}</Text>
       {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
     </View>
     {right}
+  </View>;
+}
+
+export function SectionHeading({ title, action }: { title: string; action?: ReactNode }) {
+  const styles = useStyles();
+  const { width, fontScale } = useWindowDimensions();
+  const stack = Boolean(action) && (width - 2 * spacing.md) / fontScale < 270;
+  return <View style={[styles.sectionHeading, stack && styles.sectionStack]}>
+    <Text accessibilityRole="header" dynamicTypeRamp="title3" style={[styles.sectionTitle, !stack && styles.fill]}>{title}</Text>
+    {action}
   </View>;
 }
 
@@ -70,9 +80,8 @@ export function Button({ label, onPress, variant = 'primary', disabled = false, 
   testID?: string;
 }) {
   const styles = useStyles();
-  const colors = useColors();
   const variants = useVariantStyles();
-  const textColor = { primary: colors.onAction, secondary: colors.action, ghost: colors.ink, danger: colors.danger };
+  const labelStyle = variants[`${variant}Label`];
   return (
     <Pressable
       testID={testID}
@@ -83,11 +92,23 @@ export function Button({ label, onPress, variant = 'primary', disabled = false, 
       onPress={busy ? undefined : onPress}
       style={({ pressed }) => [styles.button, variants[variant], pressed && styles.pressed, (disabled || busy) && styles.disabled]}
     >
-      {busy ? <ActivityIndicator accessible={false} importantForAccessibility="no" color={textColor[variant]} size="small" />
-        : icon ? <Ionicons accessible={false} name={icon} size={20} color={textColor[variant]} /> : null}
-      <Text style={[typography.button, { color: textColor[variant], flexShrink: 1 }]}>{label}</Text>
+      {busy ? <ActivityIndicator accessible={false} importantForAccessibility="no" color={labelStyle.color} size="small" />
+        : icon ? <Ionicons accessible={false} name={icon} size={20} color={labelStyle.color} /> : null}
+      <Text style={[styles.buttonLabel, labelStyle]}>{label}</Text>
     </Pressable>
   );
+}
+
+export function ButtonRow({ children }: PropsWithChildren) {
+  const styles = useStyles();
+  return <View style={styles.buttonRow}>
+    {Children.map(children, child => child ? <View style={styles.buttonCell}>{child}</View> : null)}
+  </View>;
+}
+
+export function ActionFooter({ children }: PropsWithChildren) {
+  const styles = useStyles();
+  return <View style={styles.actionFooter}>{children}</View>;
 }
 
 export function Input({ style, multiline, ...props }: TextInputProps) {
@@ -98,14 +119,75 @@ export function Input({ style, multiline, ...props }: TextInputProps) {
     style={[styles.input, multiline && styles.multiline, style]} {...props} />;
 }
 
-export function TextField({ label, ...props }: TextInputProps & { label: string }) {
+type FieldProps = { label: string; hint?: string; required?: boolean };
+
+export function FormField({ label, required, hint, children }: PropsWithChildren<FieldProps>) {
   const styles = useStyles();
   return (
     <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <Input accessibilityLabel={label} {...props} />
+      <Text style={styles.fieldLabel}>{label}{required ? ' (required)' : ''}</Text>
+      {children}
+      {hint ? <Text style={styles.fieldHint}>{hint}</Text> : null}
     </View>
   );
+}
+
+export function TextField({ label, hint, required, ...props }: TextInputProps & FieldProps) {
+  return <FormField label={label} hint={hint} required={required}>
+    <Input accessibilityLabel={required ? `${label} (required)` : label} accessibilityHint={hint} {...props} />
+  </FormField>;
+}
+
+export function IconButton({ label, icon, onPress, disabled, accent, testID }: {
+  label: string;
+  icon: ComponentProps<typeof Ionicons>['name'];
+  onPress: () => void;
+  disabled?: boolean;
+  accent?: boolean;
+  testID?: string;
+}) {
+  const styles = useStyles();
+  const colors = useColors();
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
+    disabled={disabled} testID={testID} onPress={onPress}
+    style={({ pressed }) => [styles.iconButton, accent && styles.iconAccent, pressed && styles.pressed, disabled && styles.disabled]}>
+    <Ionicons accessible={false} name={icon} size={22} color={accent ? colors.action : colors.ink} />
+  </Pressable>;
+}
+
+export function SearchField({ label, action, ...props }: TextInputProps & { label: string; action?: ReactNode }) {
+  const styles = useStyles();
+  const colors = useColors();
+  return <View style={styles.searchRow}>
+    <View style={styles.search}>
+      <Ionicons accessible={false} name="search-outline" size={20} color={colors.muted} />
+      <Input accessibilityLabel={label} placeholder={label} returnKeyType="search" autoCapitalize="none"
+        autoCorrect={false} maxLength={120} clearButtonMode="while-editing" style={styles.searchInput} {...props} />
+    </View>
+    {action}
+  </View>;
+}
+
+export function Segments<K extends string>({ options, value, onChange }: {
+  options: ReadonlyArray<{ key: K; label: string }>;
+  value: K;
+  onChange: (value: K) => void;
+}) {
+  const styles = useStyles();
+  const { width, fontScale } = useWindowDimensions();
+  const stack = (width - 2 * spacing.md) / fontScale < options.length * 112;
+  return <View accessibilityRole="tablist" style={[styles.segments, stack && styles.verticalSegments]}>
+    {options.map(option => <Pressable key={option.key} accessibilityRole="tab"
+      accessibilityState={{ selected: value === option.key }} onPress={() => onChange(option.key)}
+      style={({ pressed }) => [styles.segment, !stack && styles.fill, value === option.key && styles.selectedSegment, pressed && styles.pressed]}>
+      <Text style={[styles.segmentLabel, value === option.key && styles.selectedLabel]}>{option.label}</Text>
+    </Pressable>)}
+  </View>;
+}
+
+export function Divider() {
+  const styles = useStyles();
+  return <View style={styles.divider} />;
 }
 
 export function VerificationCodeField({ onChangeText, ...props }: TextInputProps) {
@@ -189,25 +271,50 @@ const useVariantStyles = themedStyles((colors) => ({
   primary: { backgroundColor: colors.action },
   secondary: { borderWidth: 1, borderColor: colors.action },
   ghost: { backgroundColor: 'transparent' },
-  danger: { backgroundColor: colors.dangerSoft }
+  danger: { backgroundColor: colors.dangerSoft },
+  primaryLabel: { color: colors.onAction },
+  secondaryLabel: { color: colors.action },
+  ghostLabel: { color: colors.ink },
+  dangerLabel: { color: colors.danger },
 }));
 
 const useStyles = themedStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   fill: { flex: 1 },
-  scrollContent: { paddingBottom: spacing.sm },
-  header: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
+  scrollContent: { paddingBottom: spacing.lg },
+  header: { minHeight: 48, flexDirection: 'row', gap: spacing.sm, justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
   stackedHeader: { flexDirection: 'column', alignItems: 'stretch' },
   headerText: { flex: 1 },
+  sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, marginBottom: spacing.xs },
+  sectionStack: { flexDirection: 'column', alignItems: 'flex-start' },
+  sectionTitle: { ...typography.section, color: colors.ink },
   title: { ...typography.title, color: colors.ink },
   subtitle: { ...typography.body, color: colors.muted, marginTop: 4 },
-  button: { minHeight: 48, borderRadius: 8, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', gap: spacing.xs, alignItems: 'center', justifyContent: 'center', marginVertical: 3 },
+  button: { minHeight: 48, borderRadius: radius.control, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', gap: spacing.xs, alignItems: 'center', justifyContent: 'center', marginVertical: spacing.xs },
+  buttonLabel: { ...typography.button, flexShrink: 1 },
+  buttonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  buttonCell: { flexGrow: 1, flexBasis: 136 },
+  actionFooter: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: spacing.sm, gap: spacing.xs },
   pressed: { opacity: 0.72 },
   disabled: { opacity: 0.4 },
   field: { marginBottom: spacing.md },
-  fieldLabel: { ...typography.caption, color: colors.ink, marginBottom: 7 },
-  input: { minHeight: 48, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, paddingHorizontal: spacing.sm, color: colors.ink, fontSize: 16 },
+  fieldHint: { ...typography.caption, color: colors.muted, marginTop: spacing.xs },
+  fieldLabel: { ...typography.body, fontWeight: '600', color: colors.ink, marginBottom: spacing.sm },
+  input: { minHeight: 48, borderRadius: radius.control, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, paddingHorizontal: spacing.sm, color: colors.ink, ...typography.body },
   multiline: { minHeight: 100, paddingVertical: spacing.sm, textAlignVertical: 'top' },
+  iconButton: { width: 48, height: 48, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  iconAccent: { backgroundColor: colors.actionSoft },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
+  search: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md,
+    borderRadius: radius.control, backgroundColor: colors.inset },
+  searchInput: { flex: 1, borderWidth: 0, paddingHorizontal: 0, backgroundColor: 'transparent' },
+  segments: { flexDirection: 'row', flex: 1, backgroundColor: colors.inset, padding: spacing.xs, borderRadius: radius.control },
+  verticalSegments: { flexDirection: 'column' },
+  segment: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control - spacing.xs },
+  selectedSegment: { backgroundColor: colors.paper, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+  segmentLabel: { ...typography.button, color: colors.muted, textAlign: 'center' },
+  selectedLabel: { color: colors.ink, fontWeight: '700' },
+  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line },
   toggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   toggleLabel: { ...typography.body, color: colors.ink, fontWeight: '700' },
   toggleDetail: { ...typography.caption, color: colors.muted },
@@ -217,5 +324,5 @@ const useStyles = themedStyles((colors) => ({
   noticeText: { ...typography.body, color: colors.ink },
   noticeErrorText: { color: colors.danger },
   errorState: { gap: spacing.sm, alignItems: 'flex-start', paddingVertical: spacing.md },
-  card: { paddingVertical: spacing.sm, marginBottom: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line },
+  card: { paddingVertical: spacing.sm, marginBottom: spacing.sm },
 }));

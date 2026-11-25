@@ -1,46 +1,46 @@
 import { type ComponentRef, type ReactElement, useRef, useState } from 'react';
 import { AccessibilityInfo, type FlatList, Pressable, type StyleProp, Text, View, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { randomUUID } from 'expo-crypto';
 import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
-import { Button, Input, KeyboardLayout } from '@/components/ui';
+import { Button, Input, KeyboardLayout, Notice } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import type { Question } from '@/api';
+import { appendPendingQuestion, maxQuestionLength, maxQuestions, pendingQuestionError, type QuestionDraft } from '@/question-draft';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
 
 type Props = {
-  value: Question[];
+  draft: QuestionDraft;
   disabled?: boolean;
-  onChange: (questions: Question[]) => void;
+  onChange: (change: Partial<QuestionDraft>) => void;
   header: ReactElement;
   footer: ReactElement;
   contentStyle: StyleProp<ViewStyle>;
 };
-const maxQuestions = 10;
-const maxLength = 120;
 
-export function QuestionEditor({ value, onChange, header, footer, contentStyle, disabled = false }: Props) {
+export function QuestionEditor({ draft, onChange, header, footer, contentStyle, disabled = false }: Props) {
   const styles = useStyles();
-  const [newQuestion, setNewQuestion] = useState('');
+  const { questions, pendingPrompt = '' } = draft;
+  const pendingError = pendingQuestionError(draft);
   const list = useRef<FlatList<Question>>(null);
 
   function reorder(from: number, to: number) {
-    if (!disabled && from !== to && to >= 0 && to < value.length) {
-      onChange(reorderItems(value, from, to).map((question, position) => ({ ...question, position })));
+    if (!disabled && from !== to && to >= 0 && to < questions.length) {
+      onChange({ questions: reorderItems(questions, from, to).map((question, position) => ({ ...question, position })) });
     }
   }
 
   function add() {
-    const prompt = newQuestion.trim();
-    if (disabled || !prompt || value.length >= maxQuestions) return;
-    onChange([...value, { id: `q-${Date.now()}`, prompt, position: value.length }]);
-    setNewQuestion('');
+    if (disabled || !pendingPrompt.trim()) return;
+    const next = appendPendingQuestion(draft, randomUUID);
+    if (next) onChange(next);
   }
 
   return (
     <KeyboardLayout>
       <ReorderableList
         ref={list}
-        data={value}
+        data={questions}
         keyExtractor={(question) => question.id}
         contentContainerStyle={contentStyle}
         keyboardShouldPersistTaps="handled"
@@ -49,22 +49,24 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle, 
         }}
         ListHeaderComponent={header}
         ListFooterComponent={<>
-          {value.length < maxQuestions ? (
+          {questions.length < maxQuestions || pendingPrompt ? (
             <View style={styles.addRow}>
               <Input
                 accessibilityLabel="New question"
                 editable={!disabled}
-                value={newQuestion}
-                onChangeText={setNewQuestion}
+                value={pendingPrompt}
+                onChangeText={(pendingPrompt) => onChange({ pendingPrompt })}
                 onSubmitEditing={add}
                 style={styles.addInput}
                 placeholder="Add a question"
-                maxLength={maxLength}
+                maxLength={maxQuestionLength}
                 returnKeyType="done"
               />
-              <Button label="Add question" icon="add-outline" variant="secondary" onPress={add} disabled={disabled || !newQuestion.trim()} />
+              <Button label="Add question" icon="add-outline" variant="secondary" onPress={add}
+                disabled={disabled || !pendingPrompt.trim() || Boolean(pendingError)} />
             </View>
           ) : null}
+          {pendingError ? <Notice message={pendingError} /> : null}
           {footer}
         </>}
         onReorder={({ from, to }) => reorder(from, to)}
@@ -73,12 +75,12 @@ export function QuestionEditor({ value, onChange, header, footer, contentStyle, 
             disabled={disabled}
             question={item}
             index={index}
-            count={value.length}
+            count={questions.length}
             move={(step) => reorder(index, index + step)}
             reveal={() => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false })}
-            update={(prompt) => onChange(value.map((question) => question.id === item.id ? { ...question, prompt } : question))}
-            remove={() => onChange(value.filter((question) => question.id !== item.id)
-              .map((question, position) => ({ ...question, position })))}
+            update={(prompt) => onChange({ questions: questions.map((question) => question.id === item.id ? { ...question, prompt } : question) })}
+            remove={() => onChange({ questions: questions.filter((question) => question.id !== item.id)
+              .map((question, position) => ({ ...question, position })) })}
           />
         )}
       />
@@ -124,7 +126,7 @@ function QuestionRow({ question, index, count, move, reveal, update, remove, dis
         scrollEnabled={false}
         style={styles.input}
         placeholder="Question"
-        maxLength={maxLength}
+        maxLength={maxQuestionLength}
       />
       {count > 1 && <Pressable
         ref={optionsButton}

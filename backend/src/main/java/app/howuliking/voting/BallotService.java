@@ -1,12 +1,11 @@
 package app.howuliking.voting;
 
 import java.time.OffsetDateTime;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import app.howuliking.ApiFailure;
 import app.howuliking.activity.ActivityWriter;
@@ -63,19 +62,21 @@ class BallotService {
             return recorded;
         }
         RoundService.ensureOpen(round);
+        var byQuestion = new HashMap<UUID, Integer>();
+        for (Score score : input.getScores()) {
+            if (score == null || byQuestion.put(score.getQuestionId(), score.getScore()) != null) {
+                throw incompleteBallot();
+            }
+        }
         var questions = jdbc.sql("select id from round_questions where round_id = :round order by position")
                 .param("round", roundId).query(UUID.class).list();
-        List<Score> scores = input.getScores();
-        var submittedIds = scores.stream().filter(Objects::nonNull).map(Score::getQuestionId).collect(Collectors.toSet());
-        if (scores.size() != questions.size() || submittedIds.size() != questions.size()
-                || !submittedIds.containsAll(questions)) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INCOMPLETE_BALLOT", "Choose one score for each question.");
+        if (byQuestion.size() != questions.size() || !byQuestion.keySet().containsAll(questions)) {
+            throw incompleteBallot();
         }
         var ballot = jdbc.sql("insert into ballots(round_id, voter_id, collection_enabled) values (:round, :voter, :measure) returning id, submitted_at")
                 .param("round", roundId).param("voter", voter).param("measure", measure)
                 .query((row, index) -> new StoredBallot(row.getObject(1, UUID.class),
                         row.getObject(2, OffsetDateTime.class))).single();
-        var byQuestion = scores.stream().collect(Collectors.toMap(Score::getQuestionId, Score::getScore));
         // Summaries use question order, even when the caller sends scores out of order.
         Integer[] orderedScores = questions.stream().map(byQuestion::get).toArray(Integer[]::new);
         jdbc.sql("""
@@ -103,7 +104,7 @@ class BallotService {
                         as s(old,added,pos) order by pos)
                 where round_id=:round and cardinality(question_totals)=:count
                 """).param("round", roundId).param("count", orderedScores.length)
-                .param("total", scores.stream().mapToInt(Score::getScore).sum())
+                .param("total", byQuestion.values().stream().mapToInt(Integer::intValue).sum())
                 .param("scores", new SqlArrayValue("integer", (Object[]) orderedScores)).update();
         if (updated == 0) summaries.refresh(roundId);
         var summary = summary(roundId, false);
@@ -154,6 +155,10 @@ class BallotService {
                     }
                     return List.copyOf(ballots.values());
                 });
+    }
+
+    private static ApiFailure incompleteBallot() {
+        return new ApiFailure(HttpStatus.BAD_REQUEST, "INCOMPLETE_BALLOT", "Choose one score for each question.");
     }
 
     private BallotReceipt receipt(UUID roundId, StoredBallot ballot, RoundSummary summary) {

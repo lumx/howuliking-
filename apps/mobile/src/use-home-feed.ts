@@ -35,7 +35,9 @@ const activityViews: Record<ActivityView, ListActivityFeedViewEnum> = {
 };
 
 export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) {
-  const [search, setSearch] = useState('');
+  const [searches, setSearches] = useState<Partial<Record<FeedView, string>>>({});
+  const search = searches[view] ?? '';
+  const setSearch = (value: string) => setSearches(current => ({ ...current, [view]: value }));
   const q = search.trim();
   const visible = useRef(new Set<string>());
   const recheckVisible = useRef(false);
@@ -226,14 +228,13 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
   return {
     search, setSearch, viewChanged, verified,
     sections,
-    listKey: key,
     error: current?.error?.message,
     hasData: Boolean(current?.pages),
     ready: demoMode || Boolean(current),
     pending: pendingKey === key,
     hasMore: Boolean(current?.pages?.at(-1)?.next),
     sessionId,
-    refresh: () => { void load('refresh', focus.current?.signal); },
+    refresh: () => load('refresh', focus.current?.signal),
     retry: () => { void load(current?.error?.mode ?? 'refresh', focus.current?.signal); },
     loadMore: () => { void load('more', focus.current?.signal); },
     changeVisibility,

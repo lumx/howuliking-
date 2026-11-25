@@ -21,7 +21,24 @@ class File {
 const Paths = { document: { list: () => [] }, cache: { list: () => [] } };
 const storage = {};
 globalThis.photoFixture = { File, Paths, storage };
-const { cleanInterruptedPhotoUploads, roundUploadStorageKey } = await import('../src/round-draft.ts');
+const { cleanInterruptedPhotoUploads, readRoundDraft, roundUploadStorageKey } = await import('../src/round-draft.ts');
+
+test('reopening an untouched legacy draft clears only the automatic questions', async () => {
+  const defaults = ['Overall', 'Creativity', 'Would try again'].map((prompt, position) => ({ id: `default-${position}`, prompt, position }));
+  const original = { title: '', step: 'moment', idempotencyKey: 'draft', friendIds: [], groupIds: [], questions: defaults };
+  async function reopen(change) {
+    storage.getItem = async () => JSON.stringify({ ...original, ...change });
+    return (await readRoundDraft('account')).questions;
+  }
+  assert.deepEqual(await reopen({}), []);
+  for (const change of [{ title: 'Work in progress' }, { pendingPrompt: 'Flavor?' }, { step: 'send' }, { publishPending: true }]) {
+    assert.deepEqual(await reopen(change), defaults);
+  }
+  for (const questions of [defaults.slice(1), [...defaults].reverse(), [{ ...defaults[0], prompt: 'Flavor?' }, ...defaults.slice(1)],
+    defaults.map(question => ({ ...question, id: 'template-' + question.position }))]) {
+    assert.deepEqual(await reopen({ questions }), questions);
+  }
+});
 
 test('startup removes abandoned avatars and preserves both legacy variants for every pending round', async () => {
   const [first, second, orphan, fresh] = [1, 2, 3, 4].map((n) => `00000000-0000-4000-a000-00000000000${n}`);

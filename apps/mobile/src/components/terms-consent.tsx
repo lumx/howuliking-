@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert, Linking, Text } from 'react-native';
 import { ResponseError } from '@howuliking/api-client';
 import { apiBaseUrl } from '@/api';
-import { Dialog } from '@/components/dialog';
+import { AppDialog, Dialog } from '@/components/dialog';
 import { Button } from '@/components/ui';
 import { useSession } from '@/state';
 import { spacing, themedStyles, typography } from '@/theme';
@@ -13,7 +13,7 @@ export function TermsLink() {
   }} />;
 }
 
-export function TermsConsent({ onClose }: { onClose: () => void }) {
+export function TermsConsent({ onClose, global }: { onClose: () => void; global?: boolean }) {
   const { acceptTerms } = useSession();
   const styles = useStyles();
   const [busy, setBusy] = useState(false);
@@ -36,12 +36,13 @@ export function TermsConsent({ onClose }: { onClose: () => void }) {
     }
   }
 
-  return <Dialog title="Terms of Use" onClose={onClose}>
+  const ConsentDialog = global ? AppDialog : Dialog;
+  return <ConsentDialog title="Terms of Use" onClose={onClose}>
     <Text style={styles.copy}>Agree to the Terms of Use before you post, upload photos, or edit your profile.</Text>
     <TermsLink />
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     <Button label={busy ? 'Saving…' : 'Agree to the Terms of Use'} disabled={busy} onPress={agree} />
-  </Dialog>;
+  </ConsentDialog>;
 }
 
 const useStyles = themedStyles((colors) => ({

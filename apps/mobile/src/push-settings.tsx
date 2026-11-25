@@ -2,7 +2,7 @@ import { addNetworkStateListener } from 'expo-network';
 import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
 import { Button } from '@/components/ui';
-import { Dialog } from '@/components/dialog';
+import { AppDialog } from '@/components/dialog';
 import { useSession } from '@/state';
 import { cleanSignedOutPhone, phoneSubscription, type PhoneState } from '@/push';
 import { firebasePush, pushEnabled } from '@/push-platform';
@@ -56,13 +56,13 @@ export function PushSettingsProvider({ children }: PropsWithChildren) {
   return <Context.Provider value={{ state, sync: (enabled) => subscription.current?.sync(enabled) ?? Promise.resolve() }}>
     {children}
     {owner && sessionId && offeredSession === sessionId &&
-      <Dialog title="Turn on notifications for this account on this phone?" closeLabel="Keep off"
+      <AppDialog title="Turn on notifications for this account on this phone?" closeLabel="Keep off"
         onClose={() => setOfferedSession(undefined)}>
         <Button label="Turn on notifications" onPress={() => {
           setOfferedSession(undefined);
           void subscription.current?.sync(true);
         }} />
-      </Dialog>}
+      </AppDialog>}
   </Context.Provider>;
 }
 

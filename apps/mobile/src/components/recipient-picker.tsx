@@ -3,7 +3,7 @@ import { SectionList, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { ChoiceRow } from '@/components/action-row';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { Button, TextField } from '@/components/ui';
+import { Button, SearchField } from '@/components/ui';
 import { api } from '@/api';
 import type { AudiencePreview, GroupSummary, Person } from '@howuliking/api-client';
 import { useDirectory, PageControls } from '@/use-directory';
@@ -59,7 +59,7 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
   const people = useDirectory('friends', search);
   const groups = useDirectory('groups', search);
   return <View style={styles.picker}>
-    <TextField label="Search friends and groups" value={search} onChangeText={setSearch} maxLength={120} autoCapitalize="none" editable={!disabled} />
+    <SearchField label="Search friends and groups" value={search} onChangeText={setSearch} maxLength={120} autoCapitalize="none" editable={!disabled} />
     <SectionList<Choice>
       style={styles.list}
       sections={[{ title: 'Friends', data: people.items }, { title: 'Groups', data: groups.items }]}
@@ -68,7 +68,8 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
       keyboardShouldPersistTaps="handled"
       onEndReached={() => { people.more(); groups.more(); }}
       ListHeaderComponent={header}
-      renderSectionHeader={({ section }) => <Text accessibilityRole="header" style={styles.label}>{section.title}</Text>}
+      renderSectionHeader={({ section }) => section.title === 'Groups' && !section.data.length ? null
+        : <Text accessibilityRole="header" style={styles.label}>{section.title}</Text>}
       renderSectionFooter={({ section }) => section.title === 'Groups' ? <PageControls page={groups} label="Show more groups" /> : <>
         <PageControls page={people} label="Show more friends" />
         {!people.items.length && !people.loading && !people.error && <Text style={styles.detail}>{search ? 'No matching friends.' : 'No friends yet.'}</Text>}

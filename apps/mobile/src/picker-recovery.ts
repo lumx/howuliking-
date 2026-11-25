@@ -24,7 +24,9 @@ let active = false;
 let writes = Promise.resolve();
 
 export function profileReturnPath(path: unknown) {
-  if (path === '/activity' || path === '/templates' || path === '/new-round') return path;
+  if (path === '/activity' || path === '/templates' || path === '/new-round' || path === '/friends' ||
+    path === '/friends?view=requests' || path === '/groups' || path === '/notifications' ||
+    path === '/settings/blocked' || path === '/settings/email') return path;
   if (typeof path === 'string' && /^\/(r|f|t)\/[\w-]{1,100}$/.test(path)) return path;
 }
 

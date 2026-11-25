@@ -60,7 +60,7 @@ export default function SignIn() {
       {registrationOpen ? <Button label={mode === 'sign-in' ? 'Create an account' : 'Sign in instead'} variant="secondary"
         onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} /> : <Text style={styles.intro}>Sign in with your invited email address.</Text>}
       {crashReportingAvailable ? <Button label="Crash report settings" variant="ghost"
-        onPress={() => router.push({ pathname: '/settings', params: { diagnostics: '1' } })} /> : null}
+        onPress={() => router.push('/settings/diagnostics')} /> : null}
     </ScrollScreen>
   );
 }

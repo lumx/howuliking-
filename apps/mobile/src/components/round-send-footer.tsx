@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect } from 'react';
 import { AccessibilityInfo, Platform, Text, View } from 'react-native';
-import { Button, Notice } from '@/components/ui';
+import { ActionFooter, Button, Notice } from '@/components/ui';
 import type { RoundDeliveryStage } from '@/round-delivery';
 import { spacing, themedStyles, typography } from '@/theme';
 
@@ -34,7 +34,7 @@ export function RoundSendFooter({
   }, [announcement]);
 
   return (
-    <View style={styles.footer}>
+    <ActionFooter>
       {audience}
       {stage ? (
         <View style={styles.track} accessible={false} importantForAccessibility="no-hide-descendants">
@@ -48,12 +48,11 @@ export function RoundSendFooter({
           <Notice message={error} />
         </View>
       ) : hint && !progress ? <Text style={styles.hint}>{hint}</Text> : null}
-    </View>
+    </ActionFooter>
   );
 }
 
 const useStyles = themedStyles((colors) => ({
-  footer: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.xs, gap: spacing.xs },
   track: { flexDirection: 'row', gap: spacing.xs },
   segment: { flex: 1, height: 4, borderRadius: 2, backgroundColor: colors.line },
   active: { backgroundColor: colors.actionSoft, borderWidth: 1, borderColor: colors.action },

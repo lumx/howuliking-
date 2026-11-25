@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
@@ -50,9 +50,9 @@ function RowLabel({ label, detail }: Pick<RowProps, 'label' | 'detail'>) {
 
 const useStyles = themedStyles((colors) => ({
   action: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingVertical: spacing.sm, gap: spacing.sm,
-    borderBottomWidth: 1, borderBottomColor: colors.line },
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   choice: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingVertical: spacing.sm, gap: spacing.sm,
-    borderBottomWidth: 1, borderBottomColor: colors.line },
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   selected: { backgroundColor: colors.actionSoft },
   disabled: { opacity: 0.5 },
   copy: { flex: 1 },

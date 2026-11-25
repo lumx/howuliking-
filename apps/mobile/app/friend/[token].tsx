@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
-import { AppState, Text } from 'react-native';
+import { AppState, Text, View } from 'react-native';
 import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import { DoneButton } from '@/components/done-button';
 import { api, type Person } from '@/api';
 import { describeApiError } from '@/api-errors';
@@ -86,7 +87,6 @@ export default function FriendLink() {
     router.dismissTo('/(tabs)');
   }
 
-  const title = sender ? sender.displayName + ' wants to be friends.' : 'Someone sent you a friend link.';
   const unavailable = !token || loadError === 'missing';
   const loading = Boolean(sessionId && !demoMode && !sender && !loadError);
   return (
@@ -102,11 +102,17 @@ export default function FriendLink() {
           action={{ label: 'Try again', onPress: () => setRetry((value) => value + 1) }} />
         : loading ? <Text style={styles.copy}>Loading invitation…</Text> : (
         <>
-          <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+          {sender ? <View style={styles.sender}>
+            <ProfileAvatar label={sender.displayName} assetId={sender.avatarId} sessionId={sessionId} size={56} />
+            <View style={styles.identity}>
+              <Text accessibilityRole="header" style={styles.title}>{sender.displayName}</Text>
+              <Text style={styles.handle}>@{sender.username}</Text>
+            </View>
+          </View> : <Text style={styles.title}>Someone sent you a friend link.</Text>}
           <Text style={styles.copy}>You can invite each other to rate things once you’re friends.</Text>
           <Notice message={error ?? ''} />
           <Button label={working ? 'Accepting…' : 'Accept friend request'} onPress={accept} disabled={working || !token} />
-          <Button label="Decline" variant="ghost" onPress={home} disabled={working} />
+          <Button label="Not now" variant="ghost" onPress={home} disabled={working} />
         </>
       )}
     </ScrollScreen>
@@ -114,6 +120,9 @@ export default function FriendLink() {
 }
 
 const useStyles = themedStyles((colors) => ({
+  sender: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginVertical: spacing.md },
+  identity: { flex: 1 },
+  handle: { ...typography.caption, color: colors.muted },
   title: { ...typography.heading, color: colors.ink, marginBottom: spacing.xs },
   copy: { ...typography.body, color: colors.muted, marginBottom: spacing.sm },
 }));

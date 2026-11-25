@@ -1,17 +1,25 @@
 import { type ComponentRef, type PropsWithChildren, useRef, useState } from 'react';
+import { useIsFocused } from 'expo-router';
 import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, TextField } from '@/components/ui';
-import { spacing, themedStyles, typography } from '@/theme';
+import { radius, spacing, themedStyles, typography } from '@/theme';
 
-export function Dialog({ title, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, children }: PropsWithChildren<{
+type DialogProps = PropsWithChildren<{
   title: string;
   onClose: () => void;
   onDismiss?: () => void;
   visible?: boolean;
   scroll?: boolean;
   closeLabel?: string;
-}>) {
+}>;
+
+export function Dialog(props: DialogProps) {
+  const focused = useIsFocused();
+  return <AppDialog {...props} visible={focused && (props.visible ?? true)} onDismiss={focused ? props.onDismiss : undefined} />;
+}
+
+export function AppDialog({ title, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, children }: DialogProps) {
   const styles = useStyles();
   const heading = useRef<ComponentRef<typeof Text>>(null);
   const Content = scroll ? ScrollView : View;
@@ -57,7 +65,7 @@ export function DialogPrompt({ label, submitLabel, maxLength, multiline, onSubmi
 const useStyles = themedStyles((colors) => ({
   overlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.55)' },
   layout: { flex: 1, justifyContent: 'center', padding: spacing.md },
-  panel: { backgroundColor: colors.canvas, borderRadius: 12, padding: spacing.md, maxHeight: '95%' },
+  panel: { backgroundColor: colors.canvas, borderRadius: radius.surface, padding: spacing.md, maxHeight: '95%' },
   title: { ...typography.heading, color: colors.ink, marginBottom: spacing.md },
   scroll: { flexGrow: 0, flexShrink: 1 },
 }));

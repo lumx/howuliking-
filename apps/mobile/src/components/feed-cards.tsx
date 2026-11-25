@@ -1,19 +1,18 @@
 import { privateViewTiming } from '@/client-policy';
-import { useRef, type ComponentProps } from 'react';
-import { ActivityIndicator, Alert, Pressable, SectionList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { ActivityIndicator, Alert, Pressable, SectionList, Text, View, useWindowDimensions } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import type { ActivityItem, RoundCard } from '@howuliking/api-client';
 import { DoneButton } from '@/components/done-button';
-import { Button, ErrorState, Header, Notice, Screen, TextField } from '@/components/ui';
+import { Button, ErrorState, Divider, Header, Notice, Screen, SearchField, SectionHeading } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
 import { useSession } from '@/state';
-import { spacing, themedStyles, typography, useColors } from '@/theme';
+import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
 import { useHomeFeed, type ActivityView } from '@/use-home-feed';
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const thumbnailWidth = 40;
 
 const activityLabels = {
   FRIEND_REQUEST: { label: 'Friend request', icon: 'person-add-outline' },
@@ -54,14 +53,19 @@ function ActivityFeed({ view }: { view: 'notifications' | 'submitted' }) {
   );
 }
 
-export function FeedList({ feed, view, emptyTitle, emptyDetail }: {
+export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAction, searchAction, filterSummary }: {
   feed: ReturnType<typeof useHomeFeed>;
   view: ActivityView | 'rounds';
+  header?: ReactNode;
   emptyTitle: string;
   emptyDetail?: string;
+  emptyAction?: { label: string; onPress: () => void };
+  searchAction?: ReactNode;
+  filterSummary?: string;
 }) {
   const styles = useStyles();
   const colors = useColors();
+  const [refreshing, setRefreshing] = useState(false);
   const retry = { label: 'Try again', onPress: feed.retry };
   const latest = useRef(feed);
   latest.current = feed;
@@ -69,34 +73,48 @@ export function FeedList({ feed, view, emptyTitle, emptyDetail }: {
     latest.current.viewChanged(viewableItems.flatMap(({ item }) => item?.id ? [item.id] : []))).current;
   return (
     <View style={styles.feed}>
-      <TextField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
-        value={feed.search} onChangeText={feed.setSearch} maxLength={120} />
       <SectionList
         onEndReached={() => { if (feed.hasMore && !feed.pending && !feed.error) feed.loadMore(); }}
         onViewableItemsChanged={onVisible}
-        key={feed.listKey}
+        key={view}
         sections={feed.sections}
         keyExtractor={(item) => `${'kind' in item ? 'activity' : 'round'}:${item.id}`}
+        ItemSeparatorComponent={Divider}
         stickySectionHeadersEnabled={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}
-        refreshing={feed.pending && feed.hasData}
-        onRefresh={feed.refresh}
-        ListHeaderComponent={feed.error && feed.hasData ? <Notice message={feed.error} tone="error" action={retry} /> : undefined}
+        refreshing={refreshing}
+        onRefresh={() => {
+          setRefreshing(true);
+          void feed.refresh().finally(() => setRefreshing(false));
+        }}
+        ListHeaderComponent={<>
+          {header}
+          <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
+            value={feed.search} onChangeText={feed.setSearch} action={searchAction} />
+          {filterSummary ? <Text style={styles.summary}>{filterSummary}</Text> : null}
+          {feed.error && feed.hasData ? <Notice message={feed.error} tone="error" action={retry} /> : null}
+        </>}
         ListEmptyComponent={!feed.ready ? (
           <ActivityIndicator accessibilityLabel="Loading feed" style={styles.spinner} color={colors.action} />
         ) : feed.error && !feed.hasData ? (
           <ErrorState message={feed.error} action={retry} />
         ) : (
           <View style={styles.empty}>
+            <View style={styles.emptyIcon}>
+              <Ionicons accessible={false} name={feed.search.trim() ? 'search-outline' : view === 'active' ? 'mail-open-outline'
+                : view === 'notifications' ? 'notifications-outline' : 'star-outline'} size={28} color={colors.brandGold} />
+            </View>
             <Text style={styles.emptyTitle}>{feed.search.trim() ? 'No matching results.' : emptyTitle}</Text>
-            {emptyDetail && !feed.search.trim() ? <Text style={styles.caption}>{emptyDetail}</Text> : null}
+            {emptyDetail && !feed.search.trim() ? <Text style={styles.emptyDetail}>{emptyDetail}</Text> : null}
+            {emptyAction && !feed.search.trim() ? <Button {...emptyAction} variant="secondary" /> : null}
           </View>
         )}
         ListFooterComponent={feed.hasMore ? (
           <Button label="Load more" variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
         ) : undefined}
         renderSectionHeader={({ section }) => section.title
-          ? <Text accessibilityRole="header" style={styles.section}>{section.title}</Text> : null}
+          ? <SectionHeading title={section.title} /> : null}
         renderItem={({ item }) => {
           if (performance.now() - (feed.verified.get(item.id) ?? 0) >= privateViewTiming.maxAgeMs) {
             return <View style={styles.pendingRow}><Text style={styles.caption}>Checking access…</Text></View>;
@@ -128,18 +146,19 @@ function ActivityRow({ item, view, sessionId }: { item: ActivityItem; view: Acti
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[title, ...detail].filter(Boolean).join(', ')}
-      style={({ pressed }) => [styles.row, styles.separator, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
       onPress={() => {
-        if (friend) router.push('/friends');
+        if (friend) router.push({ pathname: '/friends', params: { view: item.kind === 'FRIEND_REQUEST' ? 'requests' : 'friends' } });
         else router.push({ pathname: '/round/[id]', params: { id: item.entityId } });
       }}
     >
       <View style={styles.copy}>
-        <Text numberOfLines={lines} style={styles.title}>{title}</Text>
-        <Text numberOfLines={lines} style={styles.caption}>
-          {view !== 'active' && description ? `${description} · ` : null}
-          <Text style={view === 'active' ? styles.action : undefined}>{suffix}</Text>
-          {view === 'active' && description ? ` · ${description}` : null}
+        <Text numberOfLines={lines === 1 ? 2 : undefined} style={view === 'active' ? styles.invitationTitle : styles.title}>{title}</Text>
+        {view !== 'notifications' && host ? <Text numberOfLines={lines} style={styles.caption}>
+          Hosted by <Text style={styles.emphasis}>{item.roundHostName}</Text>
+        </Text> : null}
+        <Text numberOfLines={lines} style={view === 'active' ? styles.action : styles.caption}>
+          {view === 'notifications' && description ? `${description} · ` : ''}{suffix}
         </Text>
       </View>
       <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />
@@ -175,21 +194,25 @@ function RoundRow({ round, sessionId, onChangeVisibility }: {
         </Pressable>
       )}
     >
-      <View style={[styles.separator, styles.roundForeground]}>
+      <View style={styles.roundForeground}>
         <Pressable
-          style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.row, styles.roundLink, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel={`${round.title}, ${status}, ${average}, ${round.votedCount} of ${round.invitedCount} voted`}
           onPress={() => router.push({ pathname: '/round/[id]', params: { id: round.id } })}
         >
-          <View style={[styles.copy, styles.roundCopy]}>
-            <Text numberOfLines={lines} style={styles.title}>{round.title}</Text>
+          <View style={styles.copy}>
+            <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.title}>{round.title}</Text>
             <Text numberOfLines={lines} style={styles.caption}>
               <Text style={styles.count}>{round.votedCount}</Text>
               {' of '}
               <Text style={styles.count}>{round.invitedCount}</Text>
-              {' voted · '}{status}{' · '}{average}
+              {' voted'}
             </Text>
+            <View style={styles.badges}>
+              <Text style={[styles.badge, !round.hidden && round.status === 'OPEN' && styles.open]}>{status}</Text>
+              {round.average != null && <Text style={styles.average}>{average}</Text>}
+            </View>
           </View>
           <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" />
         </Pressable>
@@ -214,17 +237,19 @@ function Thumbnail({ assetId, sessionId, icon }: {
   const styles = useStyles();
   const colors = useColors();
   return (
-    <View style={styles.thumbnail} accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-      <Ionicons accessible={false} name={icon} size={18} color={colors.muted} />
-      {assetId && sessionId ? (
-        <AuthenticatedImage
-          accessible={false}
-          style={styles.photo}
-          assetId={assetId}
-          sessionId={sessionId}
-          variant="THUMBNAIL"
-        />
-      ) : null}
+    <View style={styles.thumbnailSlot} accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+      <View style={styles.thumbnail}>
+        <Ionicons accessible={false} name={icon} size={18} color={colors.muted} />
+        {assetId && sessionId ? (
+          <AuthenticatedImage
+            accessible={false}
+            style={styles.photo}
+            assetId={assetId}
+            sessionId={sessionId}
+            variant="THUMBNAIL"
+          />
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -233,27 +258,35 @@ const useStyles = themedStyles((colors) => ({
   feed: { flex: 1 },
   pendingRow: { minHeight: 64, justifyContent: 'center' },
   list: { flexGrow: 1, paddingBottom: spacing.md },
-  section: { ...typography.caption, color: colors.muted, marginTop: spacing.md, marginBottom: spacing.xs },
+  summary: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
   spinner: { marginTop: spacing.xl },
-  empty: { alignItems: 'flex-start', gap: spacing.xs, paddingVertical: spacing.lg },
-  emptyTitle: { ...typography.body, color: colors.ink, fontWeight: '600' },
-  row: { flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingVertical: 8, gap: spacing.sm },
-  separator: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
-  roundForeground: { backgroundColor: colors.canvas },
+  empty: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg, backgroundColor: colors.paper, borderRadius: radius.surface },
+  emptyIcon: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.goldSurface, borderRadius: 28, marginBottom: spacing.xs },
+  emptyDetail: { ...typography.body, color: colors.muted, textAlign: 'center' },
+  emptyTitle: { ...typography.item, color: colors.ink, fontWeight: '600' },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingVertical: spacing.sm, gap: spacing.md },
+  roundForeground: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.canvas },
+  roundLink: { flex: 1 },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginTop: spacing.xs },
+  badge: { ...typography.caption, fontWeight: '600', color: colors.muted, backgroundColor: colors.inset,
+    overflow: 'hidden', borderRadius: radius.control, paddingHorizontal: spacing.sm, paddingVertical: 2 },
+  open: { color: colors.action, backgroundColor: colors.actionSoft },
+  average: { ...typography.caption, color: colors.brandGold, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  emphasis: { color: colors.ink, fontWeight: '700' },
   pressed: { backgroundColor: colors.actionSoft },
   copy: { flex: 1, gap: 2 },
-  roundCopy: { paddingRight: 44 },
   title: { ...typography.item, color: colors.ink },
+  invitationTitle: { ...typography.heading, color: colors.ink },
   caption: { ...typography.caption, color: colors.muted },
   count: { color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
   action: { ...typography.caption, color: colors.action, fontWeight: '600' },
+  thumbnailSlot: { width: 48, alignSelf: 'stretch', justifyContent: 'center', alignItems: 'flex-end' },
   thumbnail: {
-    width: thumbnailWidth, height: thumbnailWidth, borderRadius: 6, backgroundColor: colors.line, overflow: 'hidden',
+    height: '100%', maxHeight: 48, aspectRatio: 1, borderRadius: radius.control, backgroundColor: colors.inset, overflow: 'hidden',
     justifyContent: 'center', alignItems: 'center',
   },
   photo: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   menu: {
-    position: 'absolute', right: thumbnailWidth, top: '50%', transform: [{ translateY: -24 }],
     width: 48, height: 48, alignItems: 'center', justifyContent: 'center',
   },
   swipe: { width: 84, gap: 4, alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs, backgroundColor: colors.actionSoft },

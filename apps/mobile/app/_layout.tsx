@@ -103,7 +103,7 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
           <RoundUploadProvider>
             <StatusBar style={dark ? 'light' : 'dark'} />
             <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
-            {showTerms ? <TermsConsent onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
+            {showTerms ? <TermsConsent global onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
           </RoundUploadProvider>
         </ProductAnalyticsProvider>
       </DataProvider>

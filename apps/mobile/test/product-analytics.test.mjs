@@ -14,7 +14,7 @@ registerProvider('/product-analytics.tsx', {
   '@/api': 'export const createApiConfiguration=()=>({}), isApiSessionCurrent=()=>true',
   '@/state': 'export const useSession=()=>({sessionId:"session",sessionAccountId:"voter"})',
   '@/components/ui': 'export const Button=()=>null, Notice=()=>null',
-  '@/components/dialog': 'export const Dialog=()=>null',
+  '@/components/dialog': 'export const AppDialog=()=>null',
   '@/theme': 'export const themedStyles=()=>()=>({}), typography={}',
 });
 const fixture = globalThis.analyticsFixture = { api: {}, storage: {} };

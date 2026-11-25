@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
@@ -50,7 +50,7 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
         onPress={() => router.push('/new-round')}
         style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
       >
-        <Ionicons accessible={false} name="add" size={24} color={colors.ink} />
+        <View style={styles.newRoundIcon}><Ionicons accessible={false} name="add" size={21} color={colors.brandGold} /></View>
         <Text maxFontSizeMultiplier={labelScaleLimit} style={styles.label}>New round</Text>
       </Pressable>
       {tab('profile', 'Profile')}
@@ -61,8 +61,9 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
 const useStyles = themedStyles((colors) => ({
   bar: {
     flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xs, paddingBottom: spacing.xs,
-    backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.line,
+    backgroundColor: colors.paper, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line,
   },
+  newRoundIcon: { minWidth: 38, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.goldSurface },
   tab: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 3 },
   label: { ...typography.caption, fontSize: 12, lineHeight: 16, color: colors.muted, textAlign: 'center' },
   activeLabel: { color: colors.ink, fontWeight: '700' },

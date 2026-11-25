@@ -19,6 +19,7 @@ import app.howuliking.generated.model.QueuedRoundInput;
 import app.howuliking.generated.model.RecipientSelection;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import app.howuliking.rounds.RoundService;
+import app.howuliking.rounds.RoundText;
 import io.opentelemetry.api.trace.Span;
 import org.postgresql.util.PSQLException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -132,13 +133,13 @@ class MediaUploads {
     private static void normalizeRound(QueuedRoundInput round) {
         if (round == null) return;
         var selection = round.getRecipients();
-        if (round.getQuestions().stream().anyMatch(question -> question == null)
-                || selection.getFriendIds().stream().anyMatch(id -> id == null)
+        if (selection.getFriendIds().stream().anyMatch(id -> id == null)
                 || selection.getGroupIds().stream().anyMatch(id -> id == null)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ROUND", "Check your questions and audience.");
         }
-        round.setTitle(round.getTitle().strip());
-        round.setQuestions(round.getQuestions().stream().map(String::strip).toList());
+        var text = new RoundText(round.getTitle(), round.getQuestions());
+        round.setTitle(text.title());
+        round.setQuestions(text.questions());
         round.setRecipients(new RecipientSelection(selection.getFriendIds().stream().distinct().sorted().toList(),
                 selection.getGroupIds().stream().distinct().sorted().toList()));
     }

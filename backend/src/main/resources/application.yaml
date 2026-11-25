@@ -1,4 +1,7 @@
 spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
   data:
     redis:
       url: ${RATING_REDIS_URL:redis://127.0.0.1:${RATING_REDIS_PORT:6379}}
