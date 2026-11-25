@@ -1499,6 +1499,13 @@ class AppFlowTest {
         String copy = field(http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
                 .header("Idempotency-Key", "copy-link"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.tagIds").value(contains("legacy-song"))).andReturn(), "id");
+        var secondPhone = post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
+                .header("Idempotency-Key", "second-phone");
+        http.perform(secondPhone).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(copy));
+        http.perform(post("/v1/templates").with(as(friend)).header("Idempotency-Key", "second-phone")
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Different write","questions":["Sound"]}
+                        """)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
         http.perform(put("/v1/templates/{id}", template).with(as(author))
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"name":"Updated","questions":["New question"]}
@@ -1508,6 +1515,7 @@ class AppFlowTest {
                 .andExpect(jsonPath("$.id").value(copy))
                 .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
         http.perform(delete("/v1/templates/{id}/publish", template).with(as(author))).andExpect(status().isOk());
+        http.perform(secondPhone).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(copy));
         http.perform(get("/v1/public/templates/{shareId}", share).with(as(friend))).andExpect(status().isNotFound());
         http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
                 .header("Idempotency-Key", "copy-link")).andExpect(status().isOk())
@@ -1521,6 +1529,74 @@ class AppFlowTest {
         http.perform(get("/t/{shareId}", share)).andExpect(status().isOk());
         http.perform(get("/v1/templates/{id}", copy).with(as(friend))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
+    }
+
+    @Test
+    void anotherSaverCanCommitWhileTheEditionHasASharedLock() throws Exception {
+        UUID author = profile("saveauthor");
+        UUID reader = profile("savereader");
+        var edition = http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Shared","questions":["Sound"],"visibility":"LINK"}
+                        """)).andExpect(status().isOk()).andReturn();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor();
+                var holder = context.getBean(javax.sql.DataSource.class).getConnection()) {
+            holder.setAutoCommit(false);
+            try (var lock = holder.prepareStatement("select id from templates where id=? for share")) {
+                lock.setObject(1, UUID.fromString(field(edition, "id")));
+                lock.executeQuery().close();
+                var save = executor.submit(() -> http.perform(put("/v1/public/templates/{id}/save", field(edition, "shareId")).with(as(reader)))
+                        .andExpect(status().isNoContent()));
+                save.get(5, TimeUnit.SECONDS);
+            } finally {
+                holder.rollback();
+            }
+        }
+    }
+
+    @Test
+    void copyingDuringAnEditReadsOneCommittedEdition() throws Exception {
+        UUID author = profile("templateeditor");
+        UUID reader = profile("templatereader");
+        String id = field(http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Old title","questions":["Old question"],"visibility":"LINK"}
+                        """)).andExpect(status().isOk()).andReturn(), "id");
+        String token = field(http.perform(get("/v1/templates/{id}", id).with(as(author)))
+                .andExpect(status().isOk()).andReturn(), "shareId");
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor();
+                var editor = context.getBean(javax.sql.DataSource.class).getConnection()) {
+            editor.setAutoCommit(false);
+            try (var edit = editor.prepareStatement("update templates set name='New title' where id=?");
+                    var prompt = editor.prepareStatement("update template_questions set prompt='New question' where template_id=?")) {
+                edit.setObject(1, UUID.fromString(id));
+                edit.executeUpdate();
+                prompt.setObject(1, UUID.fromString(id));
+                prompt.executeUpdate();
+            }
+            var copy = executor.submit(() -> http.perform(post("/v1/public/templates/{shareId}/copy", token).with(as(reader)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("New title"))
+                    .andExpect(jsonPath("$.questions").value(contains("New question"))));
+            try {
+                try (var waiting = editor.createStatement()) {
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    boolean blocked = false;
+                    while (!blocked && System.nanoTime() < deadline) {
+                        try (var rs = waiting.executeQuery("""
+                                select exists(select from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid)))
+                                """)) {
+                            rs.next();
+                            blocked = rs.getBoolean(1);
+                        }
+                        if (!blocked) Thread.sleep(20);
+                    }
+                    assertThat(blocked).isTrue();
+                }
+            } finally {
+                editor.commit();
+            }
+            copy.get(5, TimeUnit.SECONDS);
+        }
     }
 
     @Test

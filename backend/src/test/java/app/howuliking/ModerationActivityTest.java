@@ -609,7 +609,9 @@ class ModerationActivityTest {
         String id = json.readTree(http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
                 .content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("id").asString();
         var directory = "/v1/template-directory";
+        String stats = directory + "/authors/EDITION_AUTHOR/stats";
         http.perform(get(directory)).andExpect(status().isUnauthorized());
+        http.perform(get(stats)).andExpect(status().isUnauthorized());
         var link = http.perform(put("/v1/templates/{id}/visibility", id).with(as(author)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"visibility\":\"LINK\"}")).andExpect(status().isOk()).andReturn();
         String share = json.readTree(link.getResponse().getContentAsString()).get("shareId").asString();
@@ -629,6 +631,9 @@ class ModerationActivityTest {
         for (int stars : new int[]{5,5,4}) http.perform(rating.content("{\"stars\":" + stars + "}")).andExpect(status().isNoContent());
         for (int i=0; i<2; i++) http.perform(put(detail + "/favourite").with(as(reader))).andExpect(status().isNoContent());
         jdbc.sql("refresh materialized view template_rankings").update();
+        http.perform(get(stats).with(as(reader))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.authorTemplateCount").value(1)).andExpect(jsonPath("$.authorRatingCount").value(1))
+                .andExpect(jsonPath("$.authorStarSum").value(4));
         http.perform(get(directory).with(as(reader)).param("q","@edition_author").param("sort","rated").param("favourites","true"))
                 .andExpect(jsonPath("$.authorRatingCount").value(1)).andExpect(jsonPath("$.authorStarSum").value(4))
                 .andExpect(jsonPath("$.items[0].myRating").value(4)).andExpect(jsonPath("$.items[0].favouriteCount").value(1));
@@ -648,6 +653,9 @@ class ModerationActivityTest {
         http.perform(put("/v1/blocks/{id}",author).with(as(reader))).andExpect(status().isNoContent());
         http.perform(get(detail).with(as(reader))).andExpect(status().isNotFound());
         http.perform(get(directory).with(as(reader)).param("q","@edition_author")).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(get(stats).with(as(reader))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.authorTemplateCount").value(0)).andExpect(jsonPath("$.authorRatingCount").value(0))
+                .andExpect(jsonPath("$.authorStarSum").value(0));
         http.perform(get("/v1/public/templates/{id}",forkToken).with(as(reader))).andExpect(jsonPath("$.sourceShareId").doesNotExist());
         http.perform(get("/v1/templates/{id}",copyId).with(as(reader))).andExpect(jsonPath("$.questions[1]").value("Sound"));
         http.perform(delete("/v1/templates/{id}",id).with(as(author))).andExpect(status().isNoContent());
@@ -699,6 +707,58 @@ class ModerationActivityTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
         http.perform(get(path).with(as(viewer)).param("tags","games,family"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void titleSearchAndAuthorTotalsStayConsistentAcrossPages() throws Exception {
+        UUID author = profile(UUID.randomUUID(), "search_author");
+        UUID viewer = profile(UUID.randomUUID(), "search_viewer");
+        http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Draft","questions":["Sound"],"tagIds":["friends",null]}
+                        """)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TAG"));
+        jdbc.sql("""
+                insert into templates(owner_id,name,visibility,public_token,listed,first_listed_at)
+                select :owner,title,'PUBLIC',gen_random_uuid()::text,true,now() from (
+                    select 'Brunch '||n as title from generate_series(1,24) n
+                    union all values ('Brunch'),('Brunch 2.0'),('AC/DC karaoke'),('Café/朋友')
+                ) titles
+                """).param("owner", author).update();
+        String path = "/v1/template-directory";
+        for (String title : java.util.List.of("Brunch 2.0", "AC/DC karaoke", "Café/朋友")) {
+            http.perform(get(path).with(as(viewer)).param("q", title)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[0].name").value(title));
+        }
+        var page = http.perform(get(path).with(as(viewer)).param("q","brunch"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].name").value("Brunch"))
+                .andExpect(jsonPath("$.items.length()").value(20)).andReturn();
+        String next = json.readTree(page.getResponse().getContentAsString()).get("nextCursor").asString();
+        var tail = http.perform(get(path).with(as(viewer)).param("q","brunch").param("cursor",next))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(6))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist()).andReturn();
+        var ids = new java.util.HashSet<String>();
+        for (var result : java.util.List.of(page, tail))
+            for (var item : json.readTree(result.getResponse().getContentAsString()).get("items"))
+                assertThat(ids.add(item.get("id").asString())).isTrue();
+        // Also page through a full tier of exact titles before returning prefix matches.
+        jdbc.sql("""
+                insert into templates(owner_id,name,visibility,public_token,listed,first_listed_at)
+                select :owner,case when n<=21 then 'Quiz' else 'Quiz night' end,'PUBLIC',gen_random_uuid()::text,true,now()
+                from generate_series(1,23) n
+                """).param("owner", author).update();
+        var exact = http.perform(get(path).with(as(viewer)).param("q","quiz")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(20)).andExpect(jsonPath("$.items[19].name").value("Quiz")).andReturn();
+        String afterExact = json.readTree(exact.getResponse().getContentAsString()).get("nextCursor").asString();
+        http.perform(get(path).with(as(viewer)).param("q","quiz").param("cursor",afterExact)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(3)).andExpect(jsonPath("$.items[0].name").value("Quiz"))
+                .andExpect(jsonPath("$.items[1].name").value("Quiz night")).andExpect(jsonPath("$.nextCursor").doesNotExist());
+        var portfolio = http.perform(get(path).with(as(viewer)).param("q","@search_author"))
+                .andExpect(jsonPath("$.authorTemplateCount").value(51)).andReturn();
+        String cursor = json.readTree(portfolio.getResponse().getContentAsString()).get("nextCursor").asString();
+        http.perform(get(path).with(as(viewer)).param("q","@search_author").param("cursor",cursor))
+                .andExpect(jsonPath("$.items.length()").value(20)).andExpect(jsonPath("$.authorTemplateCount").doesNotExist());
+        http.perform(get(path).with(as(viewer)).param("q","@search_author").param("tags","family"))
+                .andExpect(jsonPath("$.items").isEmpty()).andExpect(jsonPath("$.authorTemplateCount").value(51));
     }
 
     @Test

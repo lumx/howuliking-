@@ -30,6 +30,11 @@ class DiscoveryController implements DiscoveryApi {
         return ResponseEntity.ok(directory.search(viewer(),q,tags,sort,author,Boolean.TRUE.equals(favourites),cursor));
     }
 
+    @Override
+    public ResponseEntity<TemplateAuthorStats> getTemplateAuthorStats(String username) {
+        return ResponseEntity.ok(directory.authorStats(viewer(), username));
+    }
+
     public ResponseEntity<List<TemplateTag>> templateTags() {
         viewer();
         return ResponseEntity.ok(directory.tags());

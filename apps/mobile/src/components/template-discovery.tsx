@@ -51,8 +51,8 @@ function stars(sum: number, count: number) {
   return count ? '★ ' + (sum / count).toFixed(1) + ' (' + count + (count === 1 ? ' rating)' : ' ratings)') : 'No ratings yet';
 }
 
-export function ListingCard({ summary, initial, sessionId, owner, onUse, onAuthor, onChange, onUnavailable }: CardProps & {
-  summary: Listing; initial?: PublicTemplate; onChange?: (row: Listing) => void; onUnavailable: () => void;
+export function ListingCard({ summary, initial, sessionId, owner, onUse, onAuthor, onChange, onUnavailable, onPortfolioChanged }: CardProps & {
+  summary: Listing; initial?: PublicTemplate; onChange?: (row: Listing) => void; onUnavailable: () => void; onPortfolioChanged?: () => void;
 }) {
   const router = useRouter();
   const styles = useStyles();
@@ -70,11 +70,15 @@ export function ListingCard({ summary, initial, sessionId, owner, onUse, onAutho
   const { shareId } = row;
   const config = createApiConfiguration({ sessionId });
   const directory = new DiscoveryApi(config);
-  async function read() {
+  async function read(afterRating = false) {
     const fresh = await new TemplatesApi(config).getPublicTemplate({ shareId });
     if (current()) {
       setDetail(fresh);
-      if (fresh.listing) onChange?.(fresh.listing);
+      if (fresh.listing) {
+        onChange?.(fresh.listing);
+        if (!afterRating && (fresh.listing.ratingCount !== row.ratingCount || fresh.listing.starSum !== row.starSum
+            || fresh.listing.listed !== row.listed)) onPortfolioChanged?.();
+      }
     }
     return fresh;
   }
@@ -115,7 +119,8 @@ export function ListingCard({ summary, initial, sessionId, owner, onUse, onAutho
     void act(async () => {
       if (value) await directory.rateTemplate({ shareId, templateStars: { stars: value } });
       else await directory.removeTemplateRating({ shareId });
-      await read();
+      if (current()) onPortfolioChanged?.();
+      await read(true);
     });
   }
   return <View style={styles.card}>
@@ -197,13 +202,20 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   const [retry, setRetry] = useState(0);
   const active = useRef<AbortController | null>(null);
   const loadingPage = useRef(false);
+  const portfolioRead = useRef<AbortController | null>(null);
+  const [portfolioError, setPortfolioError] = useState('');
   const read = useCallback(async (signal: AbortSignal, cursor?: string) => {
     if (signal.aborted || loadingPage.current) return;
     loadingPage.current = true;
     setLoading(true); setError('');
     try {
       const fresh = await new DiscoveryApi(createApiConfiguration({ sessionId })).searchListings({ q: q.trim(), tags: tags.join(','), sort, favourites, cursor }, { signal });
-      if (!signal.aborted) setPage(previous => cursor && previous ? { ...fresh, items: [...new Map([...previous.items, ...fresh.items].map(item => [item.id, item])).values()] } : fresh);
+      if (!signal.aborted) setPage(previous => {
+        if (!cursor) return fresh;
+        if (!previous || previous.nextCursor !== cursor) return previous;
+        const rows = new Map([...previous.items, ...fresh.items].map(item => [item.id, item]));
+        return { ...previous, nextCursor: fresh.nextCursor, items: [...rows.values()] };
+      });
     } catch (cause) {
       const failure = await describeApiError(cause, 'Couldn’t load templates.');
       if (!signal.aborted) {
@@ -216,10 +228,33 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   }, [sessionId, q, tags, sort, favourites]);
   useFocusEffect(useCallback(() => {
     const request = new AbortController();
-    active.current = request; loadingPage.current = false; setLoading(true); setPage(undefined); setError('');
+    active.current = request; loadingPage.current = false; setLoading(true); setPage(undefined); setError(''); setPortfolioError('');
     const timer = setTimeout(() => void read(request.signal), searchDebounceMs);
-    return () => { request.abort(); clearTimeout(timer); active.current = null; setPage(undefined); };
+    return () => { request.abort(); portfolioRead.current?.abort(); clearTimeout(timer); active.current = null; setPage(undefined); };
   }, [read, retry]));
+  async function refreshPortfolio() {
+    if (!active.current || !q.trim().startsWith('@')) return;
+    portfolioRead.current?.abort();
+    const request = new AbortController();
+    portfolioRead.current = request;
+    setPortfolioError('');
+    try {
+      const stats = await new DiscoveryApi(createApiConfiguration({ sessionId })).getTemplateAuthorStats(
+        { username: q.trim().slice(1) }, { signal: request.signal });
+      if (!request.signal.aborted) setPage(p => p && ({
+        ...p, ...stats,
+        ...(stats.authorTemplateCount === 0 && { items: [], nextCursor: undefined }),
+      }));
+    } catch (cause) {
+      const failure = await describeApiError(cause, 'Couldn’t refresh author ratings.');
+      if (!request.signal.aborted) {
+        setPage(p => accessDenialStatus(cause) ? undefined : p && ({
+          ...p, authorTemplateCount: undefined, authorRatingCount: undefined, authorStarSum: undefined,
+        }));
+        setPortfolioError(failure.message);
+      }
+    }
+  }
   const next = () => { if (active.current && page?.nextCursor) void read(active.current.signal, page.nextCursor); };
   const sorts = [{ key: 'match', label: 'Best match' }, { key: 'newest', label: 'Newest' }, { key: 'rated', label: 'Top rated' }, { key: 'used', label: 'Most used' }];
   return <FlatList data={page?.items ?? []} keyExtractor={item => item.id} ItemSeparatorComponent={Divider}
@@ -233,18 +268,19 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
         <TagPicker inline sessionId={sessionId} value={tags} onChange={setTags} />
       </Dialog>}
       {page?.authorTemplateCount !== undefined && <Text style={styles.body}>@{q.trim().slice(1)} · {page.authorTemplateCount} {page.authorTemplateCount === 1 ? 'template' : 'templates'} · Portfolio {stars(page.authorStarSum ?? 0, page.authorRatingCount ?? 0)}</Text>}
+      {portfolioError && <Notice message={portfolioError} action={{ label: 'Retry', onPress: () => {
+        if (page) void refreshPortfolio(); else setRetry(n => n + 1);
+      } }} />}
     </>}
     renderItem={({ item }) => <ListingCard summary={item} owner={owner} sessionId={sessionId} onUse={onUse} onAuthor={name => setQ('@' + name)}
-      onUnavailable={() => setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }))}
-      onChange={row => setPage(p => {
-        const previous = p?.items.find(t => t.id === row.id);
-        if (!p || !previous) return p;
-        return { ...p,
-          authorTemplateCount: p.authorTemplateCount === undefined ? undefined : p.authorTemplateCount - Number(!row.listed),
-          authorRatingCount: p.authorRatingCount === undefined ? undefined : p.authorRatingCount - previous.ratingCount + (row.listed ? row.ratingCount : 0),
-          authorStarSum: p.authorStarSum === undefined ? undefined : p.authorStarSum - previous.starSum + (row.listed ? row.starSum : 0),
-          items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t) };
-      })} />}
+      onPortfolioChanged={() => void refreshPortfolio()}
+      onUnavailable={() => {
+        setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
+        void refreshPortfolio();
+      }}
+      onChange={row => setPage(p => p && ({ ...p,
+        items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t),
+      }))} />}
     ListEmptyComponent={!error && !loading ? <Text style={styles.body}>{favourites ? 'No matching favourites.' : 'No matching templates.'}</Text> : undefined}
     ListFooterComponent={error ? <Notice message={error} action={{ label: 'Retry', onPress: () => page?.nextCursor ? next() : setRetry(n => n + 1) }} />
       : loading ? <ActivityIndicator accessibilityLabel="Loading templates" /> : page?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />;

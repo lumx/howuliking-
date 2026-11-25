@@ -17,13 +17,27 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class TemplateDirectory {
-    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]+");
+    private static final Pattern SIMPLE_WORD = Pattern.compile("[a-z0-9]+");
+    private static final String TITLE_VECTOR = "to_tsvector('simple',template_title_text(t.name))";
+    private static final String WORDS = "nullif(template_title_text(:term),'')";
+    private static final String TITLE_MATCH = TITLE_VECTOR + " @@ to_tsquery('simple',replace(" + WORDS + ",' ',' & ')||':*')";
+    private static final String TITLE_PHRASE = TITLE_VECTOR + " @@ to_tsquery('simple',replace(" + WORDS + ",' ',' <-> ')||':*')";
     private static final String AUTHORS = """
             join accounts a on a.id=t.owner_id and a.deleted_at is null and a.suspended_at is null
             """;
     private static final String VISIBLE = """
             not exists(select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=t.owner_id)
                 or (b.blocked_id=:viewer and b.blocker_id=t.owner_id))
+            """;
+    private static final String AUTHOR_CTE = """
+            author as materialized (select a.id from accounts a where lower(a.username)=:handle
+                and a.deleted_at is null and a.suspended_at is null and not exists(
+                    select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=a.id)
+                        or (b.blocked_id=:viewer and b.blocker_id=a.id)))
+            """;
+    private static final String PORTFOLIO = """
+            select count(*) as editions,coalesce(sum(rating_count),0) as ratings,coalesce(sum(star_sum),0) as stars
+            from templates where listed and owner_id=(select id from author)
             """;
     private static final String SUMMARY = """
             t.id,t.name,t.description,t.public_token,t.listed,coalesce(a.username,'') as username,t.question_count,t.rating_count,t.star_sum,t.use_count,t.favourite_count,
@@ -47,111 +61,148 @@ class TemplateDirectory {
                 .query((r,i)->new TemplateTag(r.getString(1),r.getString(2),r.getString(3))).list();
     }
 
-    ListingPage search(UUID viewer,String q,String tags,String sort,String author,boolean favourites,String cursor) {
-        String term = q==null ? "" : q.strip().toLowerCase(Locale.ROOT);
-        String handle = author==null ? "" : author.strip().toLowerCase(Locale.ROOT);
+    TemplateAuthorStats authorStats(UUID viewer, String username) {
+        return jdbc.sql("with " + AUTHOR_CTE + PORTFOLIO)
+                .param("viewer", viewer).param("handle", username.strip().toLowerCase(Locale.ROOT))
+                .query((rs, n) -> new TemplateAuthorStats(rs.getInt("editions"), rs.getLong("ratings"), rs.getLong("stars"))).single();
+    }
+
+    ListingPage search(UUID viewer, String q, String tags, String sort, String author, boolean favourites, String cursor) {
+        String term = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
+        String handle = author == null ? "" : author.strip().toLowerCase(Locale.ROOT);
         if (term.startsWith("@")) {
-            handle=term.substring(1);
-            term="";
+            handle = term.substring(1);
+            term = "";
             if (handle.isBlank()) return new ListingPage(List.of());
         }
-        List<String> words=WORD.matcher(term).results().map(m->m.group()).toList();
-        List<String> filters=tags==null || tags.isBlank() ? List.of() : Arrays.stream(tags.split(",")).distinct().sorted().toList();
-        if (filters.size()>3) throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_TAG","Choose up to three tags.");
-        String order=sort==null ? (words.isEmpty() ? "newest" : "match") : sort;
-        if (order.equals("match") && words.isEmpty()) order="newest";
-        var args=new HashMap<String,Object>();
-        args.put("viewer",viewer);
-        var from=new StringBuilder(" from templates t ").append(AUTHORS);
-        if (order.equals("rated")) from.append(" join template_rankings rank on rank.id=t.id ");
-        from.append(" where t.listed and ").append(VISIBLE);
-        if (!handle.isEmpty()) {
-            args.put("handle",handle);
-            from.append(" and lower(a.username)=:handle ");
-        }
-        if (favourites) from.append(" and exists(select 1 from template_favourites f where f.account_id=:viewer and f.template_id=t.id) ");
-        var tagFilter = new StringBuilder();
-        for (int i=0;i<filters.size();i++) {
-            String param="tag"+i;
-            args.put(param,filters.get(i));
-            tagFilter.append(" and exists(select 1 from template_tag_memberships m where m.template_id=t.id and m.tag_id=:").append(param).append(") ");
-        }
-        if (!term.isEmpty()) {
-            if (words.isEmpty()) return new ListingPage(List.of());
-            args.put("query",String.join(" & ",words)+":*");
-            args.put("exact",term);
-            args.put("phrase",String.join(" <-> ",words)+":*");
-            from.append(" and to_tsvector('simple',t.name) @@ to_tsquery('simple',:query) ");
-        }
-        String key=switch(order) {
+        List<String> filters = tags == null || tags.isBlank() ? List.of()
+                : Arrays.stream(tags.split(",")).distinct().sorted().toList();
+        if (filters.size() > 3) throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TAG", "Choose up to three tags.");
+        String order = sort == null ? "match" : sort;
+        if (order.equals("match") && term.isEmpty()) order = "newest";
+        String key = switch (order) {
             case "rated" -> "rank.score";
             case "used" -> "t.use_count";
             case "newest" -> "t.first_listed_at";
-            case "match" -> "case when lower(t.name)=:exact then 2 when to_tsvector('simple',t.name) @@ to_tsquery('simple',:phrase) then 1 else 0 end";
-            default -> throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_SORT","Choose a directory sort.");
+            case "match" -> "case when lower(t.name)=:term then 2 when " + TITLE_PHRASE + " then 1 else 0 end";
+            default -> throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_SORT", "Choose a directory sort.");
         };
+
+        var args = new HashMap<String,Object>();
+        args.put("viewer", viewer);
+        args.put("term", term);
+        args.put("handle", handle);
+        String scope = replay.fingerprint(viewer, term, filters, order, handle, favourites);
+        var boundary = Boundary.decode(cursor, scope, order);
+        if (boundary != null) {
+            args.put("boundary", boundary.value());
+            args.put("lastId", boundary.id());
+        }
+
+        var from = new StringBuilder(" from templates t ");
+        if (handle.isEmpty()) from.append(AUTHORS);
+        if (order.equals("rated")) from.append(" join template_rankings rank on rank.id=t.id ");
+        from.append(" where t.listed and ").append(handle.isEmpty() ? VISIBLE : "t.owner_id=(select id from author)");
         if (order.equals("rated")) from.append(" and t.rating_count>0 ");
-        String scope=replay.fingerprint(viewer,term,filters,order,handle,favourites);
-        if (cursor!=null) {
-            try {
-                String[] parts=new String(Base64.getUrlDecoder().decode(cursor),StandardCharsets.UTF_8).split("\\|",3);
-                if (parts.length!=3 || !scope.equals(parts[0])) throw new IllegalArgumentException();
-                String cast;
-                if (order.equals("newest")) {
-                    java.time.OffsetDateTime.parse(parts[1]);
-                    cast="timestamptz";
-                } else {
-                    var boundary = new java.math.BigDecimal(parts[1]);
-                    if (order.equals("used")) boundary.longValueExact();
-                    if (order.equals("match")) boundary.intValueExact();
-                    cast = switch (order) {
-                        case "used" -> "bigint";
-                        case "match" -> "integer";
-                        default -> "numeric";
-                    };
+        if (favourites) from.append(" and exists(select 1 from template_favourites f where f.account_id=:viewer and f.template_id=t.id)");
+
+        var filter = new StringBuilder();
+        for (int i = 0; i < filters.size(); i++) {
+            args.put("tag" + i, filters.get(i));
+            filter.append(" and exists(select 1 from template_tag_memberships m where m.template_id=t.id and m.tag_id=:tag").append(i).append(")");
+        }
+        String tagFilter = filter.toString();
+        if (!term.isEmpty()) filter.append(" and ").append(TITLE_MATCH);
+        boolean unscoped = handle.isEmpty() && !favourites;
+        String page;
+        if (order.equals("match") && SIMPLE_WORD.matcher(term).matches()) {
+            // For one word every non-exact match has rank 1. Give both tiers their own index order.
+            String exact = "select t.id,2 as k" + from + " and lower(t.name)=:term" + tagFilter
+                    + tierBoundary(boundary, 2) + " order by t.id desc limit 21";
+            String remaining = selectPage("1", from + tierBoundary(boundary, 1),
+                    filter + " and lower(t.name)<>:term", unscoped);
+            page = "with exact_hits as materialized (" + exact + ") select * from exact_hits union all "
+                    + "select * from (" + remaining + ") prefixes where (select count(*) from exact_hits)<21"
+                    + " order by k desc,id desc limit 21";
+        } else {
+            String after = boundary == null ? "" : boundary.predicate(key);
+            boolean probe = unscoped && !order.equals("match") && (!term.isEmpty() || filters.size() > 1);
+            page = selectPage(key, from + after, filter.toString(), probe);
+        }
+
+        String cards = "select " + SUMMARY + ",page.k from page join templates t using(id) " + AUTHORS;
+        String sql = "with " + (handle.isEmpty() ? "" : AUTHOR_CTE + ",") + "page as materialized (" + page + ") ";
+        boolean totals = !handle.isEmpty() && cursor == null;
+        if (totals) {
+            // Preserve the author header even when the current filters produce no cards.
+            sql += ", portfolio as (" + PORTFOLIO + ")"
+                    + " select cards.*,portfolio.* from portfolio left join (" + cards + ") cards on true order by k desc,id desc";
+        } else {
+            sql += cards + " order by page.k desc,t.id desc";
+        }
+        boolean byDate = order.equals("newest");
+        return jdbc.sql(sql).params(args).query(rs -> {
+            var result = new ListingPage(new ArrayList<>());
+            while (rs.next()) {
+                if (totals && result.getAuthorTemplateCount() == null) {
+                    result.authorTemplateCount(rs.getInt("editions")).authorRatingCount(rs.getLong("ratings")).authorStarSum(rs.getLong("stars"));
                 }
-                args.put("boundary",parts[1]);
-                args.put("lastId",UUID.fromString(parts[2]));
-                from.append(" and (").append(key).append(",t.id)<(cast(:boundary as ").append(cast).append("),:lastId) ");
-            } catch (RuntimeException invalid) {
-                throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_CURSOR","Refresh the template list.");
+                if (rs.getObject("id") == null) continue;
+                if (result.getItems().size() == 20) break;
+                var item = listing(rs);
+                result.addItemsItem(item);
+                if (result.getItems().size() == 20 && !rs.isLast()) {
+                    String value = byDate ? rs.getObject("k", java.time.OffsetDateTime.class).toString() : rs.getString("k");
+                    result.nextCursor(Base64.getUrlEncoder().withoutPadding().encodeToString(
+                            (scope + "|" + value + "|" + item.getId()).getBytes(StandardCharsets.UTF_8)));
+                }
+            }
+            return result;
+        });
+    }
+
+    private static String selectPage(String key, String from, String filter, boolean probe) {
+        String candidates = "select t.id," + key + " as k" + from;
+        String ordered = " order by k desc,t.id desc";
+        if (!probe) return candidates + filter + ordered + " limit 21";
+        // Bound ordered index probes for broad terms. If the sample is insufficient,
+        // materialize the complete filtered set so selective terms can use their GIN/tag indexes.
+        return "with sample as materialized (" + candidates + ordered + " limit 128),"
+                + " quick as materialized (select s.id,s.k from sample s join templates t on t.id=s.id where true"
+                + filter + " order by s.k desc,s.id desc limit 21),"
+                + " matches as materialized (" + candidates + filter + " and (select count(*) from quick)<21)"
+                + " select * from quick where (select count(*) from quick)=21 union all "
+                + "(select * from matches order by k desc,id desc limit 21)";
+    }
+
+    private static String tierBoundary(Boundary boundary, int tier) {
+        if (boundary == null) return "";
+        int lastTier = Integer.parseInt(boundary.value());
+        if (tier == lastTier) return " and t.id<:lastId";
+        return tier < lastTier ? "" : " and false";
+    }
+
+    private record Boundary(String value, UUID id, String cast) {
+        String predicate(String key) {
+            return " and (" + key + ",t.id)<(cast(:boundary as " + cast + "),:lastId)";
+        }
+
+        static Boundary decode(String cursor, String scope, String order) {
+            if (cursor == null) return null;
+            try {
+                String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\\|", 3);
+                if (parts.length != 3 || !scope.equals(parts[0])) throw new IllegalArgumentException();
+                String cast = switch (order) {
+                    case "newest" -> { java.time.OffsetDateTime.parse(parts[1]); yield "timestamptz"; }
+                    case "used" -> { Long.parseLong(parts[1]); yield "bigint"; }
+                    case "match" -> { Integer.parseInt(parts[1]); yield "integer"; }
+                    default -> { new java.math.BigDecimal(parts[1]); yield "numeric"; }
+                };
+                return new Boundary(parts[1], UUID.fromString(parts[2]), cast);
+            } catch (IllegalArgumentException | java.time.DateTimeException invalid) {
+                throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the template list.");
             }
         }
-        String orderedCandidates = "select t.id," + key + " as k " + from;
-        String candidates = orderedCandidates + tagFilter;
-        String page;
-        if (filters.size() > 1 && words.isEmpty() && handle.isEmpty() && !favourites) {
-            // Common tag pairs fill a page quickly. Mutually exclusive tags can otherwise
-            // probe memberships for every listed template before returning an empty page.
-            page = "with sample as materialized (" + orderedCandidates + " order by k desc,t.id desc limit 128)," +
-                    " quick as materialized (select t.* from sample t where true " + tagFilter +
-                    " order by k desc,id desc limit 21)," +
-                    " candidates as materialized (" + candidates + " and (select count(*) from quick)<21)," +
-                    " page as materialized (select * from quick where (select count(*) from quick)=21 union all " +
-                    "(select * from candidates order by k desc,id desc limit 21))";
-        } else if (!words.isEmpty() && !order.equals("match")) {
-            page = "with candidates as materialized (" + candidates + "), page as materialized " +
-                    "(select id,k from candidates order by k desc,id desc limit 21)";
-        } else {
-            page = "with page as materialized (" + candidates + " order by k desc,t.id desc limit 21)";
-        }
-        String sql = page + " select " + SUMMARY + ",page.k from page join templates t using(id) " +
-                AUTHORS + " order by page.k desc,t.id desc";
-        boolean byDate=order.equals("newest");
-        record Row(Listing listing,String key) {}
-        var rows=jdbc.sql(sql).params(args).query((r,i)->new Row(listing(r),byDate
-                ? r.getObject("k",java.time.OffsetDateTime.class).toString() : r.getString("k"))).list();
-        var result=new ListingPage(rows.stream().limit(20).map(Row::listing).toList());
-        if (rows.size()>20) {
-            var last=rows.get(19);
-            result.nextCursor(Base64.getUrlEncoder().withoutPadding().encodeToString(
-                    (scope+"|"+last.key()+"|"+last.listing().getId()).getBytes(StandardCharsets.UTF_8)));
-        }
-        if (!handle.isEmpty()) jdbc.sql("select count(*),coalesce(sum(t.rating_count),0),coalesce(sum(t.star_sum),0) from templates t "
-                +AUTHORS+" where t.listed and lower(a.username)=:handle and "+VISIBLE)
-                .param("viewer",viewer).param("handle",handle).query((r,i)->result.authorTemplateCount(r.getInt(1))
-                        .authorRatingCount(r.getLong(2)).authorStarSum(r.getLong(3))).single();
-        return result;
     }
 
     private Listing listing(ResultSet r) throws SQLException {
@@ -191,8 +242,9 @@ class TemplateDirectory {
 
     @Transactional
     public void interact(UUID viewer,UUID token,Action action,Integer stars) {
+        String lock = action == Action.SAVE ? " for share of t" : " for update of t";
         var t=jdbc.sql("select t.id,t.owner_id,t.listed from templates t "+AUTHORS+
-                " where t.public_token=:token and t.visibility='PUBLIC' and "+VISIBLE+" for update of t")
+                " where t.public_token=:token and t.visibility='PUBLIC' and "+VISIBLE+lock)
                 .param("viewer",viewer).param("token",token.toString()).query((r,i)->new Target(r.getObject(1,UUID.class),
                         r.getObject(2,UUID.class),r.getBoolean(3))).optional().orElseThrow(TemplateService::unavailable);
         if (action!=Action.SAVE && !t.listed) throw TemplateService.unavailable();
@@ -206,7 +258,7 @@ class TemplateDirectory {
                         .param("viewer",viewer).param("id",t.id).query(Boolean.class).single())
                     throw new ApiFailure(HttpStatus.FORBIDDEN,"RATING_INELIGIBLE","Save another author’s listed template to rate it.");
                 if (stars==null || stars<1 || stars>5) throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_STARS","Choose 1–5 stars.");
-                yield "insert into template_ratings(account_id,template_id,stars) values(:viewer,:id,:stars) on conflict(account_id,template_id) do update set stars=excluded.stars";
+                yield "insert into template_ratings(account_id,template_id,stars) values(:viewer,:id,:stars) on conflict(account_id,template_id) do update set stars=excluded.stars where template_ratings.stars<>excluded.stars";
             }
         };
         var write=jdbc.sql(sql).param("viewer",viewer).param("id",t.id);
@@ -216,10 +268,15 @@ class TemplateDirectory {
 
     private record Target(UUID id,UUID owner,boolean listed) {}
 
-    @Scheduled(fixedDelay=900_000,initialDelay=30_000)
+    @Scheduled(fixedDelay=60_000,initialDelay=30_000)
     @Transactional
     public void refreshRanking() {
-        if (jdbc.sql("select pg_try_advisory_xact_lock(hashtextextended('template_rankings',0))").query(Boolean.class).single())
+        boolean due = jdbc.sql("""
+                select singleton from template_ranking_refresh where due_at<=now() for update skip locked
+                """).query(Boolean.class).optional().orElse(false);
+        if (due) {
             jdbc.sql("refresh materialized view concurrently template_rankings").update();
+            jdbc.sql("update template_ranking_refresh set due_at=clock_timestamp()+interval '15 minutes'").update();
+        }
     }
 }

@@ -193,12 +193,19 @@ public class TemplateService {
         return new ApiFailure(HttpStatus.BAD_REQUEST,"DESCRIPTION_REQUIRED","Add a description of up to 160 characters to list this template.");
     }
 
-    private TemplateView sourceForCopy(UUID viewer,String shareId) {
-        return jdbc.query(SELECT_TEMPLATE + """
-                and t.public_token=? and t.visibility='PUBLIC' and not t.moderation_removed
+    private TemplateView sourceForCopy(UUID viewer, String shareId) {
+        String eligible = """
+                t.public_token=? and t.visibility='PUBLIC' and not t.moderation_removed
                 and not exists(select 1 from blocks b where (b.blocker_id=? and b.blocked_id=t.owner_id)
-                    or (b.blocked_id=? and b.blocker_id=t.owner_id)) for share of t
-                """, this::template, shareId,viewer,viewer).stream().findFirst().orElseThrow(TemplateService::unavailable);
+                    or (b.blocked_id=? and b.blocker_id=t.owner_id))
+                """;
+        // A locking SELECT can wait for an edit while its child subqueries retain the
+        // pre-edit snapshot. Start the question and tag read after acquiring the lock.
+        var locked = jdbc.query("select t.id from templates t where " + eligible + " for share of t",
+                (row, index) -> row.getObject(1, UUID.class), shareId, viewer, viewer);
+        if (locked.isEmpty()) throw unavailable();
+        return jdbc.query(SELECT_TEMPLATE + " and t.id=? and " + eligible, this::template,
+                locked.getFirst(), shareId, viewer, viewer).stream().findFirst().orElseThrow(TemplateService::unavailable);
     }
 
     @Transactional
@@ -214,19 +221,34 @@ public class TemplateService {
         jdbc.update("insert into template_saves(account_id,template_id) values(?,?) on conflict do nothing",owner,source.id());
         // The receipt serializes concurrent copy requests from different phones.
         jdbc.queryForObject("select template_id from template_saves where account_id=? and template_id=? for update",UUID.class,owner,source.id());
-        var existing = jdbc.query(SELECT_TEMPLATE+" and t.owner_id=? and t.source_id=? and t.borrowed",this::template,owner,source.id());
-        if (!existing.isEmpty()) return existing.getFirst();
+        var existing = jdbc.query(SELECT_TEMPLATE + " and t.owner_id=? and t.source_id=? and t.borrowed for share of t",
+                this::template, owner, source.id());
+        if (!existing.isEmpty()) {
+            var copy = existing.getFirst();
+            if (key != null) jdbc.update("""
+                    insert into template_copy_replays(owner_id,request_key,fingerprint,copy_id) values (?,?,?,?)
+                    """, owner, key, fingerprint, copy.id());
+            return copy;
+        }
         var request = new TemplateRequest(source.name(), source.description(), source.questions(),source.tagIds(),source.id(),null);
         validate(request);
         return insert(owner, request, key, fingerprint,true);
     }
 
     private Optional<TemplateView> previousWrite(UUID owner, String key, String fingerprint) {
-        return jdbc.query(SELECT_TEMPLATE + "and t.owner_id=? and t.create_key=? for share of t",
-                (row, index) -> {
-                    WriteReplay.requireMatch(row.getString("create_fingerprint"), fingerprint);
-                    return template(row, index);
-                }, owner, key).stream().findFirst();
+        // Creates and copies share a request-key namespace, including aliases that
+        // point at an existing copy. Serialize only requests using this exact key.
+        jdbc.queryForObject("select pg_advisory_xact_lock(hashtextextended(?,0))",
+                (r, i) -> true, "template-write:" + owner + ":" + key);
+        var prior = jdbc.query("""
+                select id,create_fingerprint from templates where owner_id=? and create_key=?
+                union all
+                select copy_id,fingerprint from template_copy_replays where owner_id=? and request_key=?
+                """, (row, index) -> {
+                    WriteReplay.requireMatch(row.getString(2), fingerprint);
+                    return row.getObject(1, UUID.class);
+                }, owner, key, owner, key);
+        return prior.stream().findFirst().map(id -> get(owner, id));
     }
 
     private TemplateView template(ResultSet rs, int row) throws SQLException {
@@ -271,6 +293,10 @@ public class TemplateService {
         }
         if (request.questions().stream().anyMatch(q -> RoundText.isBlank(q) || q.trim().length() > 120)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TEMPLATE_QUESTION", "Use 1 to 120 characters per question.");
+        }
+        if (request.tagIds() != null && (request.tagIds().size() > 3
+                || request.tagIds().stream().anyMatch(tag -> tag == null || tag.isBlank()))) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TAG", "Choose up to three available tags.");
         }
         screening.checkText(request.name(),request.description(), String.join(" ", request.questions()));
     }

@@ -738,6 +738,7 @@ paths:
     get:
       tags: [Discovery]
       operationId: searchListings
+      description: Title keywords match across punctuation. An author search includes current portfolio totals on its first page, including when filters match no editions.
       parameters:
         - {name: q, in: query, schema: {type: string, maxLength: 120}}
         - {name: tags, in: query, schema: {type: string, maxLength: 120}}
@@ -750,6 +751,19 @@ paths:
           description: Success
           content:
             application/json: {schema: {$ref: '#/components/schemas/ListingPage'}}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/template-directory/authors/{username}/stats":
+    get:
+      tags: [Discovery]
+      operationId: getTemplateAuthorStats
+      description: Current totals across the author's visible listed editions. An unavailable author has zero totals.
+      parameters:
+        - {name: username, in: path, required: true, schema: {type: string, maxLength: 120}}
+      responses:
+        '200':
+          description: Portfolio statistics
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/TemplateAuthorStats'}}
         default: {$ref: '#/components/responses/Problem'}
   "/v1/template-directory/tags":
     get:
@@ -1913,8 +1927,16 @@ components:
         listed: {type: boolean}
         myRating: {type: integer}
         tagIds: {type: array, items: {type: string}}
+    TemplateAuthorStats:
+      type: object
+      required: [authorTemplateCount, authorRatingCount, authorStarSum]
+      properties:
+        authorTemplateCount: {type: integer}
+        authorRatingCount: {type: integer, format: int64}
+        authorStarSum: {type: integer, format: int64}
     ListingPage:
       type: object
+      description: Author totals describe all visible editions by that author and share the first page's database snapshot. Continuations omit these totals.
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Listing'}}
