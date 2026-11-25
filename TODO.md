@@ -1,5 +1,7 @@
 # how u liking? MVP checklist
 
+The [mobile redesign ADR and implementation checklist](docs/adr/0009-mobile-redesign-and-photo-framing.md#implementation-checklist) owns the pre-beta UI replacement. Update D00–D10 and their evidence there. The [interactive design folder](docs/design/README.md) is the shared layout reference.
+
 The [public beta security review](docs/public-beta-security-review.md) tracks verified fixes, service image advisories, and release checks. The 30-second round visibility deadline and 100-recipient limit are implemented. Measure one native MacBook API with Linux infrastructure, then two, before repeating the same load with one and two Linux pods. The workstation and target-host capacity runs remain release gates under [ADR 0004](docs/adr/0004-closed-round-privacy-and-beta-capacity.md).
 
 The [editable architecture](docs/diagrams/architecture.drawio) and [shared Helm profiles](docs/runbooks/application-chart.md) are ready for rehearsal. Outstanding evidence includes Android Firebase tray delivery with the iPhone Simulator as the second account, sustained CPU/optional GPU throughput on the 5950X, observed capacity at one and two instances, hosted storage checks and live recovery. [Device and capacity procedure](docs/runbooks/workstation-benchmarks.md#physical-android-and-iphone-simulator)

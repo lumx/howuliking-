@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frame a round photo · how u liking?</title>
+<link rel="stylesheet" href="photo-framing.css">
+</head>
+<body>
+<main>
+<header><a href="screen-gallery.html#draft">← New round study</a><button id="appearance" type="button" aria-pressed="false">Dark appearance</button></header>
+<h1>Frame your photo<span>.</span></h1>
+<div class="layout">
+<section class="editor" aria-label="Photo editor">
+<div class="controls"><div class="segments" aria-label="Frame to adjust"><button data-target="detail" aria-pressed="true">Round photo</button><button data-target="thumb" aria-pressed="false">Feed thumbnail</button></div>
+<label id="shape-control">Shape <select id="shape"><option value="original">Original</option><option value="wide">Wide</option><option value="square">Square</option><option value="portrait">Portrait · 4:5</option></select></label></div>
+<div class="mat"><canvas id="editor" aria-label="Photo to frame. Drag to position, or use the controls below."></canvas></div>
+<div class="adjust"><label id="zoom-control">Zoom <input type="range" id="zoom" min="1" max="3" step=".05" value="1"><output for="zoom">1×</output></label>
+<label>Horizontal <input type="range" id="x" min="0" max="100" value="50"><output for="x">50%</output></label>
+<label>Vertical <input type="range" id="y" min="0" max="100" value="50"><output for="y">50%</output></label></div>
+<div class="actions"><button id="reset">Reset framing</button><button id="cancel">Cancel</button><button id="apply">Use this frame</button></div>
+<p id="feedback" role="status"></p>
+</section>
+<aside><h2>What friends see</h2>
+<article><canvas id="detail" aria-label="Preview of the full round photo"></canvas><div class="copy"><small>Jules invited you</small><h3>Friday night set</h3></div></article>
+<div class="feed"><div><strong>Friday night set</strong><small>To vote · Jules</small></div><canvas id="thumb" aria-label="Preview of the square feed thumbnail"></canvas></div>
+<p>Move the microphone toward the edge. Check both previews before saving. The square thumbnail stays inside the round photo.</p>
+</aside>
+</div>
+<footer>Interactive design study · Sample photo · Saved in this page until reload</footer>
+</main>
+<script src="photo-framing.js"></script>
+</body></html>

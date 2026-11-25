@@ -12,3 +12,4 @@ The [configuration and decision reference](../configuration.md) connects these d
 | [0006 — Beta product measurements and continuity into production](0006-beta-product-analytics.md) | Umami isolation and account continuity decided · collection and rollout proposed |
 | [0007 — PostgreSQL relationships, deletion and timestamps](0007-relational-integrity-and-deletion.md) | Accepted and implemented in V37 |
 | [0008 — Beta user testing and remaining release checks](0008-beta-user-testing-and-release-evidence.md) | Proposed · supervised user testing and release evidence |
+| [0009 — Mobile redesign, photo framing and beta delivery](0009-mobile-redesign-and-photo-framing.md) | Design direction accepted · implementation checklist and candidate gates open |

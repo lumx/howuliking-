@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>how u liking? · Beta design study</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #eae8e2; color: #252520; font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif }
+button, input { font: inherit }
+button { cursor: pointer; color: inherit }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid #3774de; outline-offset: 2px }
+[hidden] { display: none !important }
+main { max-width: 1300px; margin: auto; padding: 32px clamp(12px, 3vw, 44px) }
+header, .between, .inline, .chip, .author, .icon-action, .blue, .tab { display: flex; align-items: center }
+header, .between { justify-content: space-between; gap: 12px }
+header { flex-wrap: wrap; padding: 0 0 18px; border-bottom: 1px solid #bcb9ae }
+header h1 { margin: 0; font-size: clamp(22px,3vw,34px); letter-spacing: -.04em }
+header p, figcaption, footer { color: #55554d; font-size: 14px }
+header p { margin: 3px 0 0 }
+.control { min-height: 44px; padding: 6px 16px; background: #fffcf6; border-radius: 24px; border: 1px solid #b7b5ab }
+#comparison { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(12px,2.5vw,34px); padding: 14px 2px 8px; align-items: start }
+figure { min-width: 0; margin: 0 }
+figure h2 { margin: 0 0 9px; font-size: 17px; font-weight: 640; letter-spacing: -.03em }
+figcaption { line-height: 1.4; margin: 12px 3px 0; max-width: 380px }
+.stage { border-radius: 26px; width: 100%; aspect-ratio: 390/848; position: relative; overflow: hidden; box-shadow: 0 0 0 1px #28271e22, 0 4px 16px #2622100d }
+.capture { width: 100%; height: 100%; display: block }
+.phone { --bg: #f8f7f2; --paper: #fffefa; --ink: #19212a; --sub: #535d67; --line: #d8d9d2; --blue: #285bc7; --onblue: #fff; --tint: #e7efff; --gold: #876500; --lemon: #fff0bb; --soft: #efeee8; --pass: #087367; width: 390px; height: 848px; position: absolute; top: 0; left: 0; transform-origin: top left; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; text-align: left; letter-spacing: -.014em }
+.dark .phone { --bg: #17191d; --paper: #23262c; --ink: #f3f5f9; --sub: #b5bfce; --line: #3e444c; --blue: #a7c1ff; --onblue: #15233e; --tint: #253958; --gold: #ffd451; --lemon: #403722; --soft: #2c2e31; --pass: #7ed7c5 }
+.phone button { border: 0; background: none; padding: 0 }
+.phone button:active { opacity: .8 }
+.phone h3,.phone h4,.phone p { margin: 0 }
+.status { display: flex; justify-content: space-between; padding: 16px 24px 8px 30px; min-height: 52px; font-size: 15px; font-weight: 650; color: var(--ink) }
+.inline { gap: 4px }
+.i { display: inline-block; width: 1em; height: 1em; font-size: 22px; flex-shrink: 0; vertical-align: -.125em; fill: currentColor }
+.status .i { font-size: 17px }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 0 16px 14px }
+.brand-row { min-height: 55px }
+.wordmark { font-size: 28px; letter-spacing: -.065em; font-weight: 800 }
+.wordmark span { color: var(--gold) }
+.icon-action { width: 48px; height: 48px; justify-content: center }
+.feed-tabs { display: flex; align-items: center; gap: 19px; margin: 1px 0 15px; border-bottom: 1px solid var(--line); color: var(--sub) }
+.feed-tabs .active, .feed-tabs .passive { min-height: 48px; display: grid; align-items: center; position: relative }
+.feed-tabs .active { font-size: 20px; font-weight: 720; color: var(--ink) }
+.feed-tabs .active::after { content: ""; position: absolute; bottom: -1px; width: 100%; height: 3px; background: var(--ink); border-radius: 2px }
+.search { margin-left: auto; display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 48px }
+.search .i { font-size: 16px }
+.invite { display: block; position: relative; background: var(--paper); border: 1px solid var(--line); border-radius: 20px; overflow: hidden }
+.invite .blue::after { content: ""; position: absolute; inset: 0; border-radius: 20px }
+.invite:focus-within { outline: 2px solid var(--blue) }
+.hero { width: 100%; display: block; height: 218px; object-fit: cover; object-position: 50% 58% }
+.invite-copy { padding: 16px 17px 17px }
+.author { color: var(--sub); gap: 7px; font-size: 14px }
+.avatar { display: inline-grid; place-items: center; border-radius: 50%; background: var(--lemon); color: var(--gold); width: 26px; height: 26px; font-weight: 700; font-size: 14px }
+.author b { color: var(--ink); font-weight: 650 }
+.phone .round-title { margin: 6px 0 13px; font-size: 32px; font-weight: 740; letter-spacing: -.048em; line-height: 1.1 }
+.phone .blue { border-radius: 14px; background: var(--blue); color: var(--onblue); padding: 0 18px; min-height: 48px; justify-content: center; gap: 10px; font-weight: 630; font-size: 16px }
+.blue .i { font-size: 17px }
+.phone button:disabled { cursor: default; opacity: 1; background: var(--soft); color: var(--sub) }
+.phone .next-invite { margin-top: 16px; min-height: 78px; border-top: 1px solid var(--line); width: 100%; text-align: left; gap: 8px; padding: 12px 0 }
+.next-invite b { font-size: 18px; font-weight: 640; letter-spacing: -.026em }
+.meta { color: var(--sub); font-size: 14px; line-height: 1.4 }
+.next-invite img { width: 52px; height: 52px; border-radius: 11px; object-fit: cover }
+.next-invite .i { font-size: 16px; color: var(--sub) }
+.bottom-nav { display: flex; justify-content: space-around; padding: 6px 12px 18px; background: var(--paper); border-top: 1px solid var(--line) }
+.tab { flex: 1; min-height: 48px; flex-direction: column; justify-content: center; gap: 2px; font-size: 12px; color: var(--sub) }
+.tab .i { font-size: 21px }
+.tab:first-child { color: var(--ink); font-weight: 650 }
+.tab:first-child .i { color: var(--gold) }
+.chip { width: 38px; height: 23px; background: var(--lemon); color: var(--gold); justify-content: center; border-radius: 15px }
+.topline { height: 46px; color: var(--sub); font-size: 15px }
+.topline .i { font-size: 20px }
+.phone .detail-title { font-size: 30px; line-height: 1.1; letter-spacing: -.045em; margin: 4px 0 6px }
+.detail-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--sub); font-size: 14px }
+.detail-photo { width: 100%; height: 125px; object-fit: cover; object-position: 50% 62%; border-radius: 14px; display: block; margin: 13px 0 17px }
+.phone .group-title { font-size: 22px; letter-spacing: -.034em; margin-bottom: 8px }
+.questions { padding: 0 14px; border: 1px solid var(--line); background: var(--paper); border-radius: 17px }
+.question { padding: 11px 0 6px }
+.question + .question, .answer + .answer, .template + .template { border-top: 1px solid var(--line) }
+.question strong, .answer b { font-weight: 620; font-size: 17px }
+.value { font-size: 14px; color: var(--sub); font-variant-numeric: tabular-nums }
+.choices { display: grid; grid-template-columns: repeat(6,1fr); margin: 4px 0 0 }
+.phone .choice { min-height: 48px; min-width: 48px; position: relative; color: var(--sub); font-size: 21px; transition: color .12s ease-out }
+.choice .i { font-size: 27px; vertical-align: middle }
+.choice .mark { height: 36px; min-width: 34px; display: inline-grid; place-items: center; border-radius: 9px }
+.choice:first-child::after { content: ""; width: 1px; height: 19px; background: var(--line); position: absolute; right: 0; top: 15px }
+.choice[aria-pressed="true"] .mark { background: var(--tint); box-shadow: inset 0 0 0 2px var(--blue); color: var(--blue); font-weight: 700 }
+.choice.filled { color: var(--blue) }
+.choice.picked .mark { animation: select-score .14s ease-out }
+@keyframes select-score { from { transform: scale(.9) } to { transform: scale(1) } }
+.foot-action { padding: 12px 16px 21px; background: var(--paper); border-top: 1px solid var(--line) }
+.track { display: flex; gap: 4px; width: 64px }
+.track i { height: 4px; background: var(--line); border-radius: 3px; flex: 1 }
+.track i.done { background: var(--blue) }
+.foot-action .between { margin-bottom: 9px }
+.foot-action .blue { width: 100% }
+.sheet { padding: 16px; margin-top: 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 17px }
+.sheet p { margin: 5px 0 12px }
+.privacy { color: var(--sub); margin: 12px 0; display: flex; gap: 8px; align-items: flex-start; font-size: 15px }
+.privacy .i { font-size: 18px; margin-top: 2px }
+.linkbtn { color: var(--blue); min-height: 48px; font-weight: 600 }
+.answer { padding: 12px 0; font-size: 15px }
+.saved { color: var(--pass); display: flex; align-items: center; gap: 8px }
+.template { padding: 13px 0 }
+.template button, .draft-link { width: 100%; min-height: 48px; text-align: left }
+.template strong { font-size: 19px }
+.prompts { padding: 0 0 0 26px; margin: 10px 0 12px }
+.prompts li { padding: 4px 0 4px 4px }
+.prompts li::marker { color: var(--sub); font-variant-numeric: tabular-nums }
+.phone .draft-title { margin-top: 20px }
+.label { color: var(--sub); font-size: 14px }
+footer { margin: 16px 0 }
+@media (max-width: 780px) {
+  main { padding: 20px 14px }
+  #comparison { grid-template-columns: minmax(0,390px); justify-content: center; gap: 24px }
+  header { gap: 7px }
+  .phone { width: 100%; height: 100%; transform: none !important }
+}
+@media (max-width: 385px) {
+  .choices { grid-template-columns: repeat(3,minmax(48px,1fr)) }
+  .feed-tabs { gap: 12px }
+}
+@media (prefers-reduced-motion: reduce) { *, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important } }
+</style>
+</head>
+<body>
+<!-- Ionicons, MIT, Ionic (https://github.com/ionic-team/ionicons). Glyphs from @expo/vector-icons.
+The MIT License (MIT)
+
+Copyright (c) 2015 Joel Arvidsson
+Copyright (c) 2020 650 Industries
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-cellular" viewBox="0 0 512 512"><path d="M417 87Q419 86 449.0 86.5Q479 87 483 88Q490 93 494 101Q496 105 496 262V419L494 424Q490 432 481 436Q477 438 448.0 438.0Q419 438 415 436Q406 432 402 424L400 419V262Q400 105 402 101Q407 90 417 87ZM288 168Q291 167 321.0 167.0Q351 167 355 169Q362 172 366 180Q367 183 368 301Q368 400 367.5 412.0Q367 424 361 430Q358 434 353.5 436.0Q349 438 320.0 438.0Q291 438 287 436Q278 432 274 424L272 419V302Q272 185 273 183Q277 172 288 168ZM160 232Q163 231 193.0 231.0Q223 231 227 233Q234 236 238 244Q239 247 240 333Q240 405 239.5 414.5Q239 424 233 430Q230 434 225.5 436.0Q221 438 192.0 438.0Q163 438 158 436Q150 432 146 423Q144 419 144.0 334.0Q144 249 145 247Q149 236 160 232ZM32 296Q32 296 32 296Q35 295 65 295Q90 295 95.0 295.5Q100 296 105 301Q108 304 109.5 307.5Q111 311 112 365Q112 410 111.0 417.5Q110 425 105 430Q102 434 97.5 436.0Q93 438 64.0 438.0Q35 438 30 436Q22 432 18 423Q16 419 16.0 366.0Q16 313 17 311Q21 300 32 296Z"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 512 512"><path d="M219 80Q230 79 253.5 79.0Q277 79 288 79Q393 88 469 148Q502 174 510 191Q514 198 510 205Q509 207 489.5 226.5Q470 246 466 248Q460 251 453 248Q451 247 441 238Q386 184 310 169Q285 164 256.0 164.0Q227 164 202 169Q126 184 71 238Q61 247 59 248Q52 251 46 248Q42 246 22.5 226.5Q3 207 2 205Q-2 198 2 191Q10 174 43 148Q117 89 219 80ZM234 205Q345 197 405 257Q427 278 422 290Q421 293 401.5 312.0Q382 331 378 332Q372 335 366 332Q363 331 356 325Q331 302 295 293Q256 283 217 293Q181 302 156 325Q149 331 146 332Q140 335 134 332Q130 331 110.5 312.0Q91 293 90 290Q86 280 99 265Q132 226 191 212Q213 206 234 205ZM242 327Q242 327 242 327Q282 322 312 342Q328 353 333 363Q336 370 333 376Q331 379 298.5 410.5Q266 442 263 444Q256 448 249 444Q246 442 213.5 410.5Q181 379 179 376Q176 370 179 363Q180 360 187.5 353.0Q195 346 200 342Q219 330 242 327Z"/></symbol>
+<symbol id="i-battery-full" viewBox="0 0 512 512"><path d="M70 135Q71 134 235 134H398L405 137Q419 141 430.0 152.0Q441 163 445 177L448 184V262V340L445 347Q440 361 430 372Q419 383 405 387L398 390H235Q97 390 79.0 389.5Q61 389 50 383Q42 380 34 371Q22 359 18 344Q16 337 16.0 262.0Q16 187 18 180Q22 165 34 153Q42 144 50.0 140.5Q58 137 63 136Q67 135 70 135ZM399 169 395 167H233Q71 167 67 168Q56 172 51 184L48 189V262V335L51 340Q58 355 74 358Q80 358 236 358H392L397 356Q408 352 413 341L415 337V262V187L413 183Q408 174 399 169ZM86 189Q90 189 235 189H379L383 191Q391 195 393 203Q394 206 394.0 262.0Q394 318 393 321Q392 325 387.5 329.5Q383 334 379 334Q374 335 232.0 335.0Q90 335 85 334Q78 333 73 326L70 322V262V202L73 198Q78 191 86 189ZM473 210Q473 210 473 210Q480 207 487 210Q493 213 495 219Q496 221 496.0 262.0Q496 303 495 305Q491 315 480.0 315.0Q469 315 465 305Q464 303 464.0 262.0Q464 221 465 219Q467 213 473 210Z"/></symbol>
+<symbol id="i-home" viewBox="0 0 512 512"><path d="M257 39Q267 39 273.5 43.5Q280 48 306 73L336 102V83Q337 64 338 63Q341 57 347 55Q349 54 376.5 54.0Q404 54 408 56Q414 59 415 66Q416 70 416 124V179L453 214Q490 249 493 253Q496 258 495.5 264.5Q495 271 490 275Q479 282 469 273Q436 244 267 81Q260 73 256.0 73.0Q252 73 245.0 80.5Q238 88 139.5 181.5Q41 275 38 277Q30 280 22 275Q17 271 16.5 264.5Q16 258 19 253Q21 250 128.0 147.5Q235 45 237 44Q239 42 244.0 40.0Q249 38 257 39ZM249 109Q249 109 249 109Q256 103 262 108Q266 111 352.5 194.0Q439 277 444 281Q444 281 448 286V374V462L445 467Q438 483 421 486Q415 487 366 486Q366 486 316 486L312 483Q308 481 306.0 477.5Q304 474 304 402Q304 402 303 330L301 328L299 326H256H213L211 328L209 330L208 402Q208 474 206.0 477.5Q204 481 200 483Q200 483 196 486H146Q90 487 82 483Q72 478 67 468Q67 468 64 462V374V286L68 281Q72 277 158.5 195.0Q245 113 249 109Z"/></symbol>
+<symbol id="i-add" viewBox="0 0 512 512"><path d="M248 105Q248 105 248 105Q253 101 259.5 102.5Q266 104 270 110Q270 110 272 113V179V246H338H404L408 248Q416 253 416.0 262.0Q416 271 408 276Q408 276 405 278H339H272V345V411L270 414Q265 422 256.0 422.0Q247 422 242 414Q242 414 240 411V345V278H173H107L104 276Q96 271 96.0 262.0Q96 253 103 249Q103 249 107 246H173H240V179V113L242 110Q244 107 248 105Z"/></symbol>
+<symbol id="i-person-outline" viewBox="0 0 512 512"><path d="M237 40Q255 37 274 40Q307 45 330 68Q362 100 360 147Q359 174 346 200Q337 219 321 234Q301 253 276 260Q256 265 236 260Q210 253 189 231Q163 205 154 168Q152 159 152.0 144.0Q152 129 154 120Q160 91 179 70Q203 46 237 40ZM275 73Q259 68 244 71Q222 74 207 88Q181 112 184 150Q186 169 195 186Q208 214 232 224Q270 241 302 208Q328 181 328 143Q328 124 321 110Q307 81 275 73ZM228 296Q237 295 255.5 295.0Q274 295 283 296Q328 301 365 320Q448 361 463 444Q464 452 464 458Q459 482 437 486Q431 486 256.0 486.0Q81 486 75 486Q53 482 48 458Q48 452 49 444Q64 361 147 320Q184 301 228 296ZM272 327Q272 327 272 327Q208 322 155.5 351.0Q103 380 86 430Q80 446 80 452Q80 454 256.0 454.0Q432 454 432 452Q432 440 421 417Q403 379 363.5 355.0Q324 331 272 327Z"/></symbol>
+<symbol id="i-notifications-outline" viewBox="0 0 512 512"><path d="M242 40Q247 39 255.5 39.0Q264 39 270 40Q290 44 304 64Q309 71 315 85Q316 87 327 92Q366 112 384 148Q399 178 400 231Q401 266 405 284Q410 312 432 338Q444 352 446 360Q451 373 444.0 386.0Q437 399 423 404Q419 406 377 406H336V412Q332 447 306 468Q273 494 233 483Q210 476 194.5 457.0Q179 438 176 412V406H137Q99 406 95 405Q78 402 69.5 388.5Q61 375 66 359Q68 352 82 335Q101 312 106 290Q112 265 112 234Q112 207 114 191Q119 167 128 148Q146 111 187 91Q196 87 197 85Q203 71 208 64Q222 45 242 40ZM267 73Q258 69 250 71Q243 73 237 79Q233 84 225 101Q221 111 204 119Q170 135 157 162Q149 176 146 198Q145 204 144 229Q143 279 135 304Q127 330 107 355Q95 370 97 373Q99 374 256.0 374.0Q413 374 415 373Q417 370 405 355Q385 330 377 304Q369 279 368 228Q367 193 361 176Q348 138 308 119Q291 111 287 101Q279 84 275.0 79.5Q271 75 267 73ZM303 412Q303 412 303 412L304 406H256H208V412Q210 426 220.0 437.5Q230 449 244 452Q276 461 295 434Q302 424 303 412Z"/></symbol>
+<symbol id="i-search-outline" viewBox="0 0 512 512"><path d="M207 55Q290 49 347 108Q401 166 393 244Q388 295 359 332L354 338L408 392Q462 446 463 450Q466 459 459.5 465.5Q453 472 444 469Q440 468 386 414L332 360L326 365Q289 394 238 399Q171 406 117 365Q100 353 87 336Q44 283 48.5 215.5Q53 148 102 101Q147 59 207 55ZM237 87Q237 87 237 87Q212 84 189 90Q150 99 122 128Q88 161 82 208Q73 276 119 325Q161 368 221 368Q261 368 295 347Q331 325 349 287Q363 257 362 223Q361 194 349 169Q324 113 266 94Q252 89 237 87Z"/></symbol>
+<symbol id="i-arrow-forward" viewBox="0 0 512 512"><path d="M262 95Q262 95 262 95Q270 93 279 97Q283 99 357.5 174.0Q432 249 434.0 254.0Q436 259 436 263Q435 271 426.0 281.0Q417 291 356 351Q281 426 276.0 428.0Q271 430 268 430Q260 430 253 424Q240 414 245 398Q247 394 300.0 340.5Q353 287 353.0 286.5Q353 286 223 286Q223 286 93 285L90 283Q82 280 79 273Q74 264 77.0 254.5Q80 245 89 241Q89 241 93 239L224 238H354L301 184Q247 131 246 127Q242 117 246.5 107.5Q251 98 262 95Z"/></symbol>
+<symbol id="i-chevron-forward" viewBox="0 0 512 512"><path d="M179 95Q179 95 179 95Q187 93 195 97Q198 98 273 173Q335 234 343.5 244.0Q352 254 352.0 262.0Q352 270 343.5 280.0Q335 290 273 351Q213 411 203.0 420.0Q193 429 186 430Q177 431 169.5 425.0Q162 419 161 410Q159 402 163 395Q164 392 229 327Q229 327 294 262L229 197Q164 132 163 129Q159 122 161 114Q163 98 179 95Z"/></symbol>
+<symbol id="i-star" viewBox="0 0 512 512"><path d="M248 40Q248 40 248 40Q253 38 259.5 39.0Q266 40 269 44Q271 47 300 138Q300 138 320 198H402Q484 198 488 200Q495 204 496 212Q496 220 491 225Q489 228 424.5 272.0Q360 316 359.5 316.5Q359 317 384.5 391.5Q410 466 410 470Q410 478 404.0 482.5Q398 487 390 485Q387 485 321.5 437.5Q256 390 256.0 390.0Q256 390 190.5 437.5Q125 485 121 486Q115 487 108.5 482.5Q102 478 102 471Q102 467 128 392Q128 392 153 317L151 315Q149 314 85.5 270.0Q22 226 19 223Q15 218 16.5 211.0Q18 204 23 201Q23 201 27 198H110H192L212 139Q237 62 240.5 52.5Q244 43 248 40Z"/></symbol>
+<symbol id="i-star-outline" viewBox="0 0 512 512"><path d="M269 44Q270 47 295 122L320 198H402Q484 198 488 200Q495 204 496 212Q496 220 491 225Q489 228 424.5 272.0Q360 316 359.5 316.5Q359 317 384.5 391.5Q410 466 410 470Q410 476 405 481Q399 488 390 485Q387 485 321.5 437.5Q256 390 256.0 390.0Q256 390 190 437Q142 472 131.0 479.5Q120 487 117 486Q116 486 113 485Q107 484 104 477Q101 473 104.5 461.5Q108 450 128 391Q153 317 152.5 316.5Q152 316 87.5 272.0Q23 228 21 226Q15 220 16.5 211.5Q18 203 25 200Q29 198 111 198H192L212 139Q237 62 240.0 52.5Q243 43 248.0 40.5Q253 38 259.5 39.0Q266 40 269 44ZM275 164Q275 164 275 164L256 107Q256 107 237.5 163.5Q219 220 216.5 223.5Q214 227 211.0 228.5Q208 230 146 230Q146 230 85 231L132 263Q180 296 182 298Q188 303 188 310Q188 314 168.5 370.5Q149 427 149.5 427.0Q150 427 198.5 392.0Q247 357 250 355Q256 353 262 355Q265 357 313.5 392.0Q362 427 362.5 427.0Q363 427 343.5 370.5Q324 314 324 310Q324 303 330 298Q332 296 380 263Q380 263 427 231L366 230Q304 230 301.0 228.5Q298 227 295.5 223.5Q293 220 275 164Z"/></symbol>
+<symbol id="i-lock-closed-outline" viewBox="0 0 512 512"><path d="M240 24Q296 16 331 60Q349 81 352 111Q352 121 352 159V198H366Q380 199 386 201Q418 211 429 242L431 249V350V451L429 458Q424 472 413.0 483.0Q402 494 388 499L381 501H256H131L124 499Q110 494 99.0 483.0Q88 472 83 458L81 451V350V249L83 242Q85 235 88 231Q101 208 126 201Q132 199 146 198H160V159Q160 102 167 84Q176 61 196.0 44.5Q216 28 240 24ZM271 57Q265 56 255.5 56.0Q246 56 241 57Q225 60 212 73Q204 81 198 91Q194 100 193.0 107.5Q192 115 192 153V198H256H320V153Q320 115 319.0 107.5Q318 100 314 91Q300 63 271 57ZM381 233Q381 233 381 233L377 231H257L137 230L132 232Q115 239 113 257Q112 263 112 354Q112 354 112 445L115 451Q122 466 138 469Q143 470 256.0 470.0Q369 470 374 469Q390 466 397 451Q397 451 400 445V354Q400 263 399.0 257.5Q398 252 396 248Q391 238 381 233Z"/></symbol>
+<symbol id="i-checkmark-circle" viewBox="0 0 512 512"><path d="M242 55Q312 50 370 88Q387 100 403 116Q453 165 463 238Q464 245 464.0 262.0Q464 279 463 286Q453 359 403.0 409.0Q353 459 280 469Q273 470 256.0 470.0Q239 470 232 469Q159 459 109 409Q59 359 50 287Q40 212 82 148Q110 107 151.5 82.5Q193 58 242 55ZM359 168Q359 168 359 168Q352 165 345 168Q342 170 274 250Q220 314 218.5 316.0Q217 318 194.5 293.0Q172 268 168.5 265.0Q165 262 160.5 262.0Q156 262 154 263Q148 265 145 271Q144 273 144.0 278.0Q144 283 146 285Q148 290 178.0 322.5Q208 355 210 356Q214 358 217 358Q223 358 232.0 348.5Q241 339 296 273Q365 192 366 189Q369 183 367.0 177.0Q365 171 359 168Z"/></symbol>
+<symbol id="i-ellipsis-horizontal" viewBox="0 0 512 512"><path d="M84 216Q97 212 111 216Q127 221 137 237Q153 262 137 287Q122 310 96 310Q70 310 55.5 287.5Q41 265 53 241Q63 221 84 216ZM246 215Q259 212 272 217Q297 226 302.5 251.5Q308 277 290 296Q275 310 256.0 310.0Q237 310 222.5 296.0Q208 282 208 262Q208 245 219.0 232.0Q230 219 246 215ZM404 216Q404 216 404 216Q417 212 431 216Q447 221 457 237Q473 262 457 287Q442 310 416 310Q390 310 375.5 287.5Q361 265 373 241Q383 221 404 216Z"/></symbol>
+<symbol id="i-chevron-up" viewBox="0 0 512 512"><path d="M246 169Q246 169 246 169Q250 166 256 166Q264 166 274.0 174.5Q284 183 345 245Q405 305 414.0 315.0Q423 325 424 332Q425 341 419.0 348.5Q413 356 404 357Q396 359 389 355Q386 354 321 289Q321 289 256 224L191 289Q126 354 123 355Q116 359 108 357Q99 356 93.0 348.5Q87 341 88 332Q89 325 98.0 315.0Q107 305 167 245Q241 171 246 169Z"/></symbol>
+<symbol id="i-chevron-down" viewBox="0 0 512 512"><path d="M102 168Q102 168 102 168Q113 163 123 169Q127 171 191 235Q191 235 256 300L321 235Q385 171 389 169Q398 163 409 168Q426 175 424 192Q423 199 414.0 209.0Q405 219 345 279Q284 341 274.0 349.5Q264 358 256.0 358.0Q248 358 238.0 349.5Q228 341 167 279Q107 219 98.0 209.0Q89 199 88 192Q86 176 102 168Z"/></symbol>
+</defs></svg>
+<main>
+<header>
+  <div><h1>how u liking? <span style="font-weight:400">/ Beta design study</span></h1>
+  <p>Try a score, review a ballot, or open New round to explore templates. The examples use local sample data. <a href="social-flow-study.html">Explore Profile and the social screens ↗</a></p></div>
+  <button class="control" id="appearance" aria-pressed="false">Dark appearance</button>
+</header>
+<section id="comparison" aria-label="Current and proposed layouts">
+  <figure><h2>Current Home</h2>
+    <div class="stage"><img class="capture" src="home-simulator.png" alt="Current iPhone Home with two invitations from Jules, search and two small trailing photos."></div>
+    <figcaption>Light appearance from the local iPhone simulator. Both open invitations use the same compact row.</figcaption>
+  </figure>
+  <figure><h2 id="middle-title">Proposed Home</h2>
+    <div class="stage"><div class="phone" id="middle"></div></div>
+    <figcaption>One invitation gets the larger photo. Tap <b>Vote now</b> for a fresh ballot or <b>New round</b> to try a template with a prepared draft.</figcaption>
+  </figure>
+  <figure><h2>Proposed ballot</h2>
+    <div class="stage"><div class="phone" id="right"></div></div>
+    <figcaption>The example starts with four stars, a deliberate zero and one unanswered question. Any score can be changed before submission.</figcaption>
+  </figure>
+</section>
+<footer>Only the invitation, voting and template paths respond in this study. Reload to reset. The simulator capture stays in light appearance.</footer>
+</main>
+<script>
+const photo = 'assets/karaoke.webp';
+const titles = ['Friday night set', 'Last song of the night'];
+const questions = ['Song choice', 'Sound quality', 'Playlist variety'];
+const templates = {
+  'Karaoke night': questions,
+  'Pizza night': ['Flavor', 'Crust', 'Would order again'],
+};
+const middle = document.querySelector('#middle');
+const right = document.querySelector('#right');
+let draftQuestions = [];
+let selectedTemplate = '';
+let roundTitle = titles[0];
+let scores = [4, 0, null];
+let stage = 'vote';
+
+function icon(name) {
+  return '<svg aria-hidden="true" class="i"><use href="#i-' + name + '"></use></svg>';
+}
+function status() {
+  return '<div class="status" aria-hidden="true"><span>12:15</span><span class="inline">' +
+    icon('cellular') + icon('wifi') + icon('battery-full') + '</span></div>';
+}
+function navigation() {
+  return '<div class="bottom-nav"><span class="tab">' + icon('home') + 'Home</span>' +
+    '<button class="tab" data-action="draft"><span class="chip">' + icon('add') + '</span>New round</button>' +
+    '<span class="tab">' + icon('person-outline') + 'Profile</span></div>';
+}
+function showHome() {
+  document.querySelector('#middle-title').textContent = 'Proposed Home';
+  middle.innerHTML = status() + '<div class="scroll"><div class="between brand-row"><div class="wordmark">how u liking<span>?</span></div>' +
+    '<button type="button" class="icon-action" data-action="notifications" aria-label="Notifications">' + icon('notifications-outline') + '</button></div>' +
+    '<div class="feed-tabs"><span class="active">To vote</span><span class="passive">My rounds</span><span class="search">' + icon('search-outline') + ' Search</span></div>' +
+    '<article class="invite"><img class="hero" src="' + photo + '" alt="A microphone on a stool at karaoke night">' +
+    '<div class="invite-copy"><div class="author"><span class="avatar" aria-hidden="true">J</span><span><b>Jules</b> invited you</span></div>' +
+    '<h3 class="round-title">' + titles[0] + '</h3><button class="blue" data-round="0">Vote now ' + icon('arrow-forward') + '</button></div></article>' +
+    '<button class="between next-invite" data-round="1"><span><b>' + titles[1] + '</b><br><span class="meta">Jules invited you</span></span>' +
+    '<span class="inline"><img src="' + photo + '" alt="">' + icon('chevron-forward') + '</span></button></div>' + navigation();
+}
+function showNotifications() {
+  document.querySelector('#middle-title').textContent = 'Notifications';
+  middle.innerHTML = status() + '<div class="scroll"><button class="linkbtn" data-action="home">Back to Home</button><h3 class="detail-title">Notifications</h3>' +
+    titles.map((name,i) => '<button class="between next-invite" data-round="' + i + '"><span><b>' + name + '</b><br><span class="meta">Jules invited you to vote</span></span>' + icon('chevron-forward') + '</button>').join('') + '</div>';
+}
+function questionRow(prompt, index) {
+  const current = scores[index];
+  const buttons = Array.from({length: 6}, (_, value) => {
+    const filled = value > 0 && current !== null && value <= current;
+    const mark = value === 0 ? '0' : icon(filled ? 'star' : 'star-outline');
+    return '<button class="choice ' + (filled ? 'filled' : '') + '" data-question="' + index + '" data-score="' + value +
+      '" aria-pressed="' + (value === current) + '" aria-label="' + prompt + ', ' + value + ' out of 5"><span class="mark">' + mark + '</span></button>';
+  }).join('');
+  return '<div class="question"><div class="between"><strong>' + prompt + '</strong><span class="value">' +
+    (current === null ? 'Unanswered' : current + ' / 5') + '</span></div><div class="choices" role="group" aria-label="' + prompt + '">' + buttons + '</div></div>';
+}
+function answerRows() {
+  return questions.map((prompt, index) => '<div class="answer between"><b>' + prompt + '</b><span>' + scores[index] + ' / 5</span></div>').join('');
+}
+function ballot(focusSelector) {
+  const answered = scores.filter(value => value !== null).length;
+  const heading = stage === 'vote' ? 'Your ratings' : stage === 'review' ? 'Review your ratings' : 'Your scores';
+  let content, action;
+  if (stage === 'vote') {
+    content = '<div class="questions">' + questions.map(questionRow).join('') + '</div>';
+    const track = scores.map(value => '<i class="' + (value === null ? '' : 'done') + '"></i>').join('');
+    const left = 3 - answered;
+    action = '<div class="between"><span class="meta" aria-live="polite">' + (left === 0 ? 'All questions answered' : left + (left === 1 ? ' question left' : ' questions left')) +
+      '</span><span class="track" aria-hidden="true">' + track + '</span></div><button class="blue" data-action="review" ' + (left ? 'disabled' : '') + '>Review ratings</button>';
+  } else if (stage === 'review') {
+    content = '<div class="questions">' + answerRows() + '</div><div class="privacy">' + icon('lock-closed-outline') +
+      'The host can see your name and scores.</div><button class="linkbtn" data-action="edit">Edit ratings</button>';
+    action = '<button class="blue" data-action="submit">Submit ratings</button>';
+  } else {
+    content = '<div class="sheet"><strong class="saved">' + icon('checkmark-circle') + 'Your ratings are saved.</strong><p class="meta">1 of 4 invited friends voted. Group averages appear after three friends vote.</p>' + answerRows() + '</div>';
+    action = '<button class="blue" data-action="replay">Try another ballot</button>';
+  }
+  right.innerHTML = status() + '<div class="scroll"><div class="between topline"><span>Done</span>' + icon('ellipsis-horizontal') + '</div>' +
+    '<h3 class="detail-title">' + roundTitle + '</h3><div class="detail-meta"><strong>Hosted by Jules</strong><span>·</span>Closes Nov 26 at noon</div>' +
+    '<img class="detail-photo" src="' + photo + '" alt="Microphone from the invited round">' +
+    '<h4 class="group-title" tabindex="-1">' + heading + '</h4>' + content + '</div><div class="foot-action">' + action + '</div>';
+  if (focusSelector) right.querySelector(focusSelector)?.focus({preventScroll: true});
+}
+function draft() {
+  document.querySelector('#middle-title').textContent = 'Proposed composer';
+  const prompts = draftQuestions.map((prompt, index) => '<label class="answer between"><span class="label">' + (index + 1) + '</span>' +
+    '<input aria-label="Question ' + (index + 1) + '" data-prompt="' + index + '" maxlength="120" style="min-width:0;width:90%;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--paper);color:var(--ink)"></label>').join('');
+  middle.innerHTML = status() + '<div class="scroll"><button class="linkbtn" data-action="home">Back to Home</button><h3 class="detail-title">New round</h3>' +
+    '<img class="detail-photo" src="' + photo + '" alt="Chosen draft photo"><div class="label">Title</div><h4 class="group-title">Friday night set</h4>' +
+    '<div class="sheet"><div class="label">Questions</div>' + prompts +
+    (draftQuestions.length < 10 ? '<button class="linkbtn draft-link" data-action="question">Add a question</button>' : '') +
+    '<button class="linkbtn draft-link" data-action="templates">' +
+    (draftQuestions.length ? 'Choose another template' : 'Use a template') + ' ' + icon('chevron-forward') + '</button></div></div>';
+  middle.querySelectorAll('[data-prompt]').forEach((input, index) => {input.value = draftQuestions[index]});
+}
+function picker() {
+  document.querySelector('#middle-title').textContent = 'Proposed template picker';
+  const rows = Object.entries(templates).map(([name, prompts]) => {
+    const open = name === selectedTemplate;
+    return '<div class="template"><button class="between" data-template="' + name + '" aria-expanded="' + open + '"><span><strong>' + name +
+      '</strong><br><span class="meta">' + prompts.length + ' questions</span></span>' + icon(open ? 'chevron-up' : 'chevron-down') + '</button>' +
+      (open ? '<ol class="prompts">' + prompts.map(q => '<li>' + q + '</li>').join('') + '</ol><button class="blue" data-action="apply">' +
+        (draftQuestions.length ? 'Replace draft questions' : 'Use 3 questions') + '</button>' : '') + '</div>';
+  }).join('');
+  middle.innerHTML = status() + '<div class="scroll"><button class="linkbtn" data-action="draft">Back to draft</button><h3 class="detail-title">Use a template</h3><div class="sheet">' + rows + '</div></div>';
+}
+function openRound(index, focus = true) {
+  roundTitle = titles[index];
+  scores = [null, null, null];
+  stage = 'vote';
+  ballot(focus ? '.group-title' : undefined);
+  if (focus && window.innerWidth <= 780) right.closest('figure').scrollIntoView({block:'start'});
+}
+middle.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.round !== undefined) {openRound(Number(button.dataset.round)); return}
+  if (button.dataset.template) {
+    selectedTemplate = selectedTemplate === button.dataset.template ? '' : button.dataset.template;
+    picker();
+    middle.querySelector('[data-template="' + button.dataset.template + '"]').focus({preventScroll:true});
+    return;
+  }
+  switch (button.dataset.action) {
+    case 'home': showHome(); break;
+    case 'notifications': showNotifications(); break;
+    case 'draft': draft(); break;
+    case 'question':
+      draftQuestions.push('');
+      draft();
+      middle.querySelector('[data-prompt="' + (draftQuestions.length - 1) + '"]').focus();
+      break;
+    case 'templates': selectedTemplate = ''; picker(); break;
+    case 'apply':
+      if (draftQuestions.length && !window.confirm('Replace your current questions with this template?')) return;
+      draftQuestions = templates[selectedTemplate].slice();
+      draft();
+      break;
+  }
+});
+middle.addEventListener('input', event => {
+  const index = event.target.dataset.prompt;
+  if (index !== undefined) draftQuestions[Number(index)] = event.target.value;
+});
+right.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.score !== undefined) {
+    scores[Number(button.dataset.question)] = Number(button.dataset.score);
+    const selector = '[data-question="' + button.dataset.question + '"][data-score="' + button.dataset.score + '"]';
+    ballot(selector);
+    right.querySelector(selector).classList.add('picked');
+    return;
+  }
+  if (button.dataset.action === 'replay') {openRound(titles.indexOf(roundTitle)); return}
+  stage = { edit: 'vote', review: 'review', submit: 'saved' }[button.dataset.action] || stage;
+  ballot('.group-title');
+});
+document.querySelector('#appearance').addEventListener('click', event => {
+  event.currentTarget.setAttribute('aria-pressed', String(document.body.classList.toggle('dark')));
+});
+for (const phone of [middle, right]) {
+  new ResizeObserver(([entry]) => {
+    phone.style.transform = 'scale(' + entry.contentRect.width / 390 + ')';
+  }).observe(phone.parentElement);
+}
+showHome();
+ballot();
+</script>
+</body>
+</html>
