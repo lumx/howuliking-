@@ -25,6 +25,19 @@ Open the HTML files directly in a browser. The entire interactive reference trav
 
 Use the appearance controls to repeat a case in dark mode. The [ADR message catalogue](../adr/0009-mobile-redesign-and-photo-framing.md#beta-message-copy) also covers connectivity, permissions, storage, photo checks, voting, settings and account recovery.
 
+## Android implementation review
+
+The November 25 voter build runs on the Pixel 10 Pro XL emulator with Android 16. The screenshots use synthetic accounts authenticated through local Kratos and Mailpit. The release-mode APK has SHA-256 prefix `5e92fe66711dbe28`. Captures use the default text size. Both host metrics were also reachable at 1.6× font scale.
+
+| Try this on the installed app | Observed on Android |
+| --- | --- |
+| Open **Home → To vote**. Find the host, photo and **Vote now**. Tap the top-right bell to open the same invitation through Notifications. | The photo keeps its frame in light and dark, and the invite identifies the host. The featured photo in the small review fixture transferred 217,094 bytes. The ballot preview used the 7,452-byte thumbnail. Long-feed measurements are still due. [Home and ballot](android-voter-slice.webp) |
+| Choose **0** for Song choice, leave the next rating empty, then finish with **5** and **4**. Review, edit, submit, and reopen the ballot under **Profile → Your activity**. | An unanswered question keeps Review disabled. The zero survives editing and appears in the saved ballot. With one ballot, the host sees **3.0 / 5** and **1 of 1**. The voter sees their scores and the three-vote threshold. [Voter and host results](android-round-results.webp) |
+| Interrupt an inbox read or a ballot submission. Follow a private round link as an unrelated signed-in account. | A failed older page leaves the current invitation usable and offers retry at the bottom. **Check submission** reads the server. A ballot that never arrived can be explicitly resubmitted after relaunch. A committed ballot whose reply was lost opens the saved result. The outsider sees **Round unavailable** and a way Home. [Recovery screens](android-voter-recovery.webp) |
+| Open a private history link while signed out, sign in and choose **Done**. | The app returns to **Your activity** after email verification and **Done** takes the voter to Profile. |
+
+To repeat the signed-in walkthrough, start `./scripts/dev up`, seed the synthetic accounts with `node scripts/test-local-auth.mjs --seed-review`, then build and install with `./scripts/dev android:apk` and `./scripts/dev android:install` on a running emulator. The failure rehearsal used a temporary loopback proxy to split authorized inbox rows into two pages, fail requests before receipt and replace a successful ballot response with a gateway timeout. The real local API handled authorization and the vote. The mobile typecheck and all 66 mobile tests passed, including the 11 focused feed, return-path and round-access tests. [Previous Android build](android-voter-baseline.webp) · [Remaining D01 and D02 checks](../adr/0009-mobile-redesign-and-photo-framing.md#implementation-checklist)
+
 ## Source and evidence
 
 - **Main design.** Edit the six journeys, sample states and interactions in [screen-gallery.js](screen-gallery.js). The gallery uses [shared components](social-study.js), [shared styles](social-study.css) and [gallery styles](screen-gallery.css). Directory and result previews are [Friends and groups](friends-and-groups.png) and [Rounds](screen-gallery.png).

@@ -47,6 +47,26 @@ test('a failed deep poll preserves the verified prefix and the failure for acces
   assert.deepEqual(requests, [[undefined, 'first'], ['b', 'second'], ['d', 'third']]);
 });
 
+test('retrying a failed next page reuses its cursor and appends each row once', async () => {
+  const first = page(['today-1', 'today-2'], 'earlier', 'first');
+  const previous = [first];
+  const requests = [];
+  const failure = new Error('Temporary read failure');
+  const load = async (cursor, tag) => {
+    requests.push([cursor, tag]);
+    if (requests.length === 1) throw failure;
+    return page(['today-2', 'earlier-1'], undefined, 'second');
+  };
+
+  await assert.rejects(updateFeedPages(previous, 'more', load, new Set(['today-1'])), failure);
+  assert.deepEqual(feedItems(previous).map(({ id }) => id), ['today-1', 'today-2']);
+
+  const updated = await updateFeedPages(previous, 'more', load, new Set(['today-1']));
+  assert.deepEqual(requests, [['earlier', undefined], ['earlier', undefined]]);
+  assert.equal(updated[0], first);
+  assert.deepEqual(feedItems(updated).map(({ id }) => id), ['today-1', 'today-2', 'earlier-1']);
+});
+
 test('after ten pages only the first and the visible page are polled', async () => {
   const previous = Array.from({ length: 10 }, (_, n) => page([String(n)], String(n + 1), 'tag' + n));
   const requests = [];

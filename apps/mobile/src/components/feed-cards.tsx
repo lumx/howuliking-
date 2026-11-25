@@ -1,11 +1,12 @@
 import { privateViewTiming } from '@/client-policy';
-import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Pressable, SectionList, Text, View, useWindowDimensions } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import type { ActivityItem, RoundCard } from '@howuliking/api-client';
 import { DoneButton } from '@/components/done-button';
+import { FeaturedInvitation } from '@/components/featured-invitation';
 import { Button, ErrorState, Divider, Header, Notice, Screen, SearchField, SectionHeading } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
 import { useSession } from '@/state';
@@ -23,20 +24,32 @@ const activityLabels = {
 } as const satisfies Record<ActivityItem['kind'], { label: string; icon: ComponentProps<typeof Ionicons>['name'] }>;
 
 export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitted' }) {
-  const { user, loading } = useSession();
+  const router = useRouter();
+  const styles = useStyles();
+  const colors = useColors();
+  const { user, sessionId, loading, sessionError, reloadProfile } = useSession();
   const notifications = view === 'notifications';
   const title = notifications ? 'Notifications' : 'Your activity';
-  if (loading) return <Screen />;
-  if (notifications && !user?.username) {
-    return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/activity' } }} />;
+  const redirect = notifications ? '/activity' : '/your-activity';
+  if (!loading && !sessionError && user && !user.username) {
+    return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
   }
-  if (!user) return <Redirect href="/" />;
-  if (!user.username) return <Redirect href="/(auth)/profile-setup" />;
 
   return (
     <Screen>
       <Header title={title} right={<DoneButton fallback={notifications ? '/(tabs)' : '/(tabs)/profile'} />} />
-      <ActivityFeed view={view} />
+      {loading ? (
+        <View style={styles.sessionLoading}>
+          <ActivityIndicator accessible={false} color={colors.action} />
+          <Text accessibilityLiveRegion="polite" style={styles.sessionLoadingText}>Loading your account…</Text>
+        </View>
+      ) : sessionError ? (
+        <ErrorState message="Couldn’t open your account."
+          action={{ label: 'Try again', onPress: () => void reloadProfile() }} />
+      ) : !user ? (
+        <ErrorState message="Sign in again to continue."
+          action={{ label: 'Sign in', onPress: () => router.replace({ pathname: '/(auth)/sign-in', params: { redirect } }) }} />
+      ) : <ActivityFeed key={sessionId ?? user.id} view={view} />}
     </Screen>
   );
 }
@@ -66,15 +79,34 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
   const styles = useStyles();
   const colors = useColors();
   const [refreshing, setRefreshing] = useState(false);
-  const retry = { label: 'Try again', onPress: feed.retry };
-  const latest = useRef(feed);
-  latest.current = feed;
-  const onVisible = useRef(({ viewableItems }: { viewableItems: { item: { id?: string } }[] }) =>
-    latest.current.viewChanged(viewableItems.flatMap(({ item }) => item?.id ? [item.id] : []))).current;
+  const isActivity = view === 'notifications' || view === 'submitted';
+  const pageError = isActivity && feed.errorKind === 'more';
+  const showHeaderError = feed.error && feed.hasData && !pageError && (!isActivity || feed.sections.length > 0);
+  const retry = feed.canRetry && (!isActivity || feed.errorKind !== 'denied')
+    ? { label: 'Try again', onPress: feed.retry } : undefined;
+  const loadingLabel = view === 'notifications' ? 'Loading notifications' : view === 'submitted' ? 'Loading submitted votes' : 'Loading feed';
+  const moreLabel = view === 'notifications' ? 'Load earlier notifications' : view === 'submitted' ? 'Load earlier votes' : 'Load more';
+  const featuredId = view === 'active' && !feed.search.trim()
+    ? feed.sections.flatMap(section => section.data).find(item => 'kind' in item && item.kind === 'ROUND_INVITE')?.id
+    : undefined;
+  const [visibleFeaturedId, setVisibleFeaturedId] = useState<string>();
+  const visibleIds = useRef(new Set<string>());
+  const latest = useRef({ feed, featuredId });
+  latest.current = { feed, featuredId };
+  useEffect(() => {
+    setVisibleFeaturedId(featuredId && visibleIds.current.has(featuredId) ? featuredId : undefined);
+  }, [featuredId]);
+  const onVisible = useRef(({ viewableItems }: { viewableItems: { item: { id?: string } }[] }) => {
+    const ids = viewableItems.flatMap(({ item }) => item?.id ? [item.id] : []);
+    const currentFeaturedId = latest.current.featuredId;
+    visibleIds.current = new Set(ids);
+    setVisibleFeaturedId(currentFeaturedId && visibleIds.current.has(currentFeaturedId) ? currentFeaturedId : undefined);
+    latest.current.feed.viewChanged(ids);
+  }).current;
   return (
     <View style={styles.feed}>
       <SectionList
-        onEndReached={() => { if (feed.hasMore && !feed.pending && !feed.error) feed.loadMore(); }}
+        onEndReached={isActivity ? undefined : () => { if (feed.hasMore && !feed.pending && !feed.error) feed.loadMore(); }}
         onViewableItemsChanged={onVisible}
         key={view}
         sections={feed.sections}
@@ -93,25 +125,27 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
           <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
             value={feed.search} onChangeText={feed.setSearch} action={searchAction} />
           {filterSummary ? <Text style={styles.summary}>{filterSummary}</Text> : null}
-          {feed.error && feed.hasData ? <Notice message={feed.error} tone="error" action={retry} /> : null}
+          {showHeaderError && feed.error ? <Notice message={feed.error} tone="error" action={retry} /> : null}
         </>}
         ListEmptyComponent={!feed.ready ? (
-          <ActivityIndicator accessibilityLabel="Loading feed" style={styles.spinner} color={colors.action} />
-        ) : feed.error && !feed.hasData ? (
+          <ActivityIndicator accessibilityLabel={loadingLabel} style={styles.spinner} color={colors.action} />
+        ) : feed.error && !pageError && !showHeaderError ? (
           <ErrorState message={feed.error} action={retry} />
         ) : (
           <View style={styles.empty}>
             <View style={styles.emptyIcon}>
               <Ionicons accessible={false} name={feed.search.trim() ? 'search-outline' : view === 'active' ? 'mail-open-outline'
-                : view === 'notifications' ? 'notifications-outline' : 'star-outline'} size={28} color={colors.brandGold} />
+                : view === 'notifications' ? 'notifications-outline' : 'star-outline'} size={28} color={colors.onGold} />
             </View>
             <Text style={styles.emptyTitle}>{feed.search.trim() ? 'No matching results.' : emptyTitle}</Text>
             {emptyDetail && !feed.search.trim() ? <Text style={styles.emptyDetail}>{emptyDetail}</Text> : null}
             {emptyAction && !feed.search.trim() ? <Button {...emptyAction} variant="secondary" /> : null}
           </View>
         )}
-        ListFooterComponent={feed.hasMore ? (
-          <Button label="Load more" variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
+        ListFooterComponent={pageError && feed.error ? (
+          <Notice message={feed.error} tone="error" action={retry} />
+        ) : feed.hasMore ? (
+          <Button label={moreLabel} variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
         ) : undefined}
         renderSectionHeader={({ section }) => section.title
           ? <SectionHeading title={section.title} /> : null}
@@ -120,6 +154,9 @@ export function FeedList({ feed, view, header, emptyTitle, emptyDetail, emptyAct
             return <View style={styles.pendingRow}><Text style={styles.caption}>Checking access…</Text></View>;
           }
           if (!('kind' in item)) return <RoundRow round={item} sessionId={feed.sessionId} onChangeVisibility={() => feed.changeVisibility(item)} />;
+          if (item.id === featuredId) {
+            return <FeaturedInvitation item={item} sessionId={feed.sessionId} showPhoto={item.id === visibleFeaturedId} />;
+          }
           return view === 'rounds' ? null : <ActivityRow item={item} view={view} sessionId={feed.sessionId} />;
         }}
       />
@@ -260,6 +297,8 @@ const useStyles = themedStyles((colors) => ({
   list: { flexGrow: 1, paddingBottom: spacing.md },
   summary: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
   spinner: { marginTop: spacing.xl },
+  sessionLoading: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg },
+  sessionLoadingText: { ...typography.body, color: colors.muted },
   empty: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg, backgroundColor: colors.paper, borderRadius: radius.surface },
   emptyIcon: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.goldSurface, borderRadius: 28, marginBottom: spacing.xs },
   emptyDetail: { ...typography.body, color: colors.muted, textAlign: 'center' },

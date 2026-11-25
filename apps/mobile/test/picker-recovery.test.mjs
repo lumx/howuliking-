@@ -99,6 +99,8 @@ test('only allowed in-app destinations are restored and a cold link takes preced
   assert.equal(profileReturnPath('/friends'), '/friends');
   assert.equal(profileReturnPath('/friends?view=requests'), '/friends?view=requests');
   assert.equal(profileReturnPath('/groups'), '/groups');
+  assert.equal(profileReturnPath('/activity'), '/activity');
+  assert.equal(profileReturnPath('/your-activity'), '/your-activity');
   assert.equal(profileReturnPath('/notifications'), '/notifications');
   assert.equal(profileReturnPath('/settings/blocked'), '/settings/blocked');
   assert.equal(profileReturnPath('/settings/email'), '/settings/email');

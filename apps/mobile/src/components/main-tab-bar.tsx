@@ -34,7 +34,9 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
         onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}
         style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
       >
-        <Ionicons accessible={false} name={icon} size={21} color={selected ? colors.brandGold : colors.muted} />
+        <View style={[styles.iconTile, selected && styles.selectedTile]}>
+          <Ionicons accessible={false} name={icon} size={21} color={selected ? colors.onGold : colors.muted} />
+        </View>
         <Text maxFontSizeMultiplier={labelScaleLimit} style={[styles.label, selected && styles.activeLabel]}>{label}</Text>
       </Pressable>
     );
@@ -50,7 +52,7 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
         onPress={() => router.push('/new-round')}
         style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
       >
-        <View style={styles.newRoundIcon}><Ionicons accessible={false} name="add" size={21} color={colors.brandGold} /></View>
+        <View style={[styles.iconTile, styles.createTile]}><Ionicons accessible={false} name="add" size={21} color={colors.action} /></View>
         <Text maxFontSizeMultiplier={labelScaleLimit} style={styles.label}>New round</Text>
       </Pressable>
       {tab('profile', 'Profile')}
@@ -63,7 +65,9 @@ const useStyles = themedStyles((colors) => ({
     flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xs, paddingBottom: spacing.xs,
     backgroundColor: colors.paper, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line,
   },
-  newRoundIcon: { minWidth: 38, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.goldSurface },
+  iconTile: { minWidth: 38, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  selectedTile: { backgroundColor: colors.goldSurface },
+  createTile: { backgroundColor: colors.actionSoft },
   tab: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 3 },
   label: { ...typography.caption, fontSize: 12, lineHeight: 16, color: colors.muted, textAlign: 'center' },
   activeLabel: { color: colors.ink, fontWeight: '700' },

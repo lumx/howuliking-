@@ -39,11 +39,13 @@ export default function Home() {
   const header = (
     <>
       <View style={styles.header}>
-        <Text accessibilityRole="header" maxFontSizeMultiplier={1.35} style={styles.brand}>
+        <Text accessibilityRole="header" accessibilityLabel="Home" maxFontSizeMultiplier={1.35} style={styles.brand}>
           how u liking<Text style={styles.questionMark}>?</Text>
         </Text>
-        <IconButton label="Notifications" icon="notifications-outline" testID={testIds.home.activity}
-          onPress={() => { record('BELL_OPEN'); router.push('/activity'); }} />
+        <View style={styles.bell}>
+          <IconButton label="Notifications" icon="notifications-outline" testID={testIds.home.activity}
+            onPress={() => { record('BELL_OPEN'); router.push('/activity'); }} />
+        </View>
       </View>
 
       {upload.roundId ? (
@@ -92,6 +94,7 @@ export default function Home() {
 const useStyles = themedStyles((colors) => ({
   header: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   brand: { ...typography.title, color: colors.ink, fontWeight: '800', flexShrink: 1 },
-  questionMark: { color: colors.brandGold },
+  bell: { backgroundColor: colors.paper, borderColor: colors.line, borderWidth: 1, borderRadius: 25 },
+  questionMark: { color: colors.onGold, backgroundColor: colors.goldSurface },
   feedHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, marginBottom: spacing.sm },
 }));

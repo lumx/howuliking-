@@ -2,8 +2,9 @@ import { privateViewTiming, searchDebounceMs } from '@/client-policy';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { getNetworkStateAsync } from 'expo-network';
 import {
-  ActivityApi, ResponseError, RoundsApi, type ActivityItem, type ListActivityFeedViewEnum, type ListRoundsRequest,
+  ActivityApi, FetchError, ResponseError, RoundsApi, type ActivityItem, type ListActivityFeedViewEnum, type ListRoundsRequest,
   type RoundCard,
 } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
@@ -20,10 +21,15 @@ export type ActivityView = 'active' | 'notifications' | 'submitted';
 type FeedView = HomeView | ActivityView;
 type FeedItem = RoundCard | ActivityItem;
 type FeedPageMode = 'refresh' | 'poll' | 'more';
+type FeedError = {
+  kind: 'initial' | 'refresh' | 'more' | 'denied';
+  message: string;
+  retryAt?: number;
+};
 type FeedWindow = {
   key: string;
   pages?: FeedPage<FeedItem>[];
-  error?: { message: string; mode: FeedPageMode };
+  error?: FeedError;
 };
 type FeedWindows = Partial<Record<FeedView, FeedWindow>>;
 type FeedSection = { title: string; data: FeedItem[] };
@@ -47,9 +53,10 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
   const [pendingKey, setPendingKey] = useState<string>();
   const [windows, setWindows] = useState<FeedWindows>({});
   const lastWindows = useRef<FeedWindows>({});
-  const loading = useRef<AbortController>(undefined);
+  const loading = useRef<{ request: AbortController; mode: FeedPageMode }>(undefined);
   const focus = useRef<AbortController>(undefined);
   const showingRounds = view === 'rounds';
+  const showingActivity = view === 'notifications' || view === 'submitted';
 
   const effectiveFilters = showingRounds ? roundFilters : defaultRoundFilters;
   const { sort, includeHidden, year, month } = effectiveFilters;
@@ -74,24 +81,33 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
   }, [view]);
 
   const load = useCallback(async function load(mode: FeedPageMode, focusSignal?: AbortSignal): Promise<void> {
-    if (AppState.currentState !== 'active' || !sessionId || demoMode || !focusSignal || focusSignal.aborted || (mode !== 'refresh' && loading.current)) return;
-    loading.current?.abort();
+    if (AppState.currentState !== 'active' || !sessionId || demoMode || !focusSignal || focusSignal.aborted) return;
+    const cached = lastWindows.current[view];
+    const current = cached?.key === key ? cached : undefined;
+    if ((current?.error?.retryAt ?? 0) > Date.now()) return;
+    const running = loading.current;
+    if (running && !running.request.signal.aborted
+        && (mode === 'poll' || (mode === 'more' && (!showingActivity || running.mode !== 'poll')))) return;
+    running?.request.abort();
     const request = new AbortController();
     const { signal } = request;
     const abort = () => request.abort();
     focusSignal.addEventListener('abort', abort);
-    loading.current = request;
-    const isCurrent = () => loading.current === request && !signal.aborted;
+    loading.current = { request, mode };
+    const isCurrent = () => loading.current?.request === request && !signal.aborted;
     if (mode !== 'poll') setPendingKey(key);
 
-    const cached = lastWindows.current[view];
-    const previous = cached?.key === key ? cached.pages : undefined;
+    const previous = current?.pages;
     const label = showingRounds ? 'rounds' : view === 'active' ? 'voting invites' : view === 'submitted' ? 'submitted votes' : 'notifications';
     try {
       const pages = await updateFeedPages<FeedItem>(previous ?? [], mode, (cursor, ifNoneMatch) => showingRounds
         ? fetchPage(() => clients.rounds.listRoundsRaw({ ...filters, q, cursor, ifNoneMatch }, { signal }))
         : fetchPage(() => clients.activity.listActivityFeedRaw({ view: activityViews[view], q, cursor, ifNoneMatch }, { signal })), visible.current);
-      if (isCurrent()) saveWindow({ key, pages });
+      if (isCurrent()) {
+        const error = showingActivity && mode !== 'more' && current?.error?.kind === 'more'
+          && previous?.at(-1)?.next === pages.at(-1)?.next ? current.error : undefined;
+        saveWindow({ key, pages, error });
+      }
     } catch (cause) {
       const partial = cause instanceof FeedPageError ? cause : undefined;
       const failure = partial ? partial.failure : cause;
@@ -99,20 +115,40 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
       if (!isCurrent()) return;
       const denied = accessDenialStatus(failure) !== undefined;
       if (denied) saveWindow({ key }, true);
-      const error = await describeApiError(failure, `Couldn’t load ${more ? 'more ' : ''}${label}.`);
+      if (showingActivity && !denied && mode === 'poll' && !partial && current?.error?.kind === 'more') return;
+      const kind = denied ? 'denied' : more ? 'more' : previous === undefined ? 'initial' : 'refresh';
+      const operation = showingActivity && kind === 'refresh' ? 'refresh' : 'load';
+      const page = more ? (showingActivity ? 'earlier ' : 'more ') : '';
+      const fallback = showingActivity && denied ? `You can’t open ${label} with this account.`
+        : `Couldn’t ${operation} ${page}${label}.`;
+      const error = await describeApiError(failure, fallback);
+      const offline = showingActivity && !denied && failure instanceof FetchError
+        && (await getNetworkStateAsync().catch(() => undefined))?.isConnected === false;
       if (!isCurrent()) return;
-      const stale = !denied && !more && previous !== undefined;
+      let message = error.message;
+      if (showingActivity) {
+        if (offline) message = `You’re offline. Reconnect to load ${label}.`;
+        else if (error.status === 429) message = error.retryAfterSeconds ? error.message : 'Try again in a little while.';
+        else message = fallback;
+      }
+      if (kind === 'refresh') message = showingActivity ? `${message} This list may be out of date.`
+        : `This list may be out of date. ${message}`;
+      if (showingActivity && failure instanceof ResponseError && failure.response.status >= 500) {
+        const reference = failure.response.headers.get('X-Request-Id');
+        if (reference) message = `${message}\nSupport reference ${reference}.`;
+      }
       saveWindow({
         key,
         pages: denied ? undefined : partial?.pages ?? previous,
         error: {
-          message: stale ? `This list may be out of date. ${error.message}` : error.message,
-          mode: !denied && more ? 'more' : 'refresh',
+          message,
+          kind,
+          retryAt: showingActivity && error.retryAfterSeconds ? Date.now() + 1_000 * error.retryAfterSeconds : undefined,
         },
       }, denied);
     } finally {
       focusSignal.removeEventListener('abort', abort);
-      if (loading.current === request) {
+      if (loading.current?.request === request) {
         loading.current = undefined;
         setPendingKey(undefined);
         if (recheckVisible.current) {
@@ -121,7 +157,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
         }
       }
     }
-  }, [clients, demoMode, filters, q, key, saveWindow, sessionId, showingRounds, view]);
+  }, [clients, demoMode, filters, q, key, saveWindow, sessionId, showingActivity, showingRounds, view]);
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
@@ -140,7 +176,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
       if (state === 'active') void load('refresh', controller.signal).finally(schedule);
       else {
         recheckVisible.current = false;
-        loading.current?.abort();
+        loading.current?.request.abort();
       }
     });
     return () => {
@@ -167,10 +203,10 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
       const error = await describeApiError(cause, 'Try again in a moment.');
       if (signal.aborted) return;
       if (accessDenialStatus(cause)) {
-        loading.current?.abort();
+        loading.current?.request.abort();
         loading.current = undefined;
         setPendingKey(undefined);
-        saveWindow({ key, error: { message: error.message, mode: 'refresh' } }, true);
+        saveWindow({ key, error: { message: error.message, kind: 'denied' } }, true);
       } else {
         Alert.alert('Couldn’t update this round', error.message);
       }
@@ -178,6 +214,19 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
   };
 
   const current = windows[view]?.key === key && !demoMode ? windows[view] : undefined;
+  const retryAt = current?.error?.retryAt;
+  useEffect(() => {
+    if (retryAt === undefined) return;
+    const deadline = retryAt;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function releaseRetry() {
+      const remaining = deadline - Date.now();
+      if (remaining > 0) timer = setTimeout(releaseRetry, Math.min(remaining, 2_147_483_647));
+      else redrawVisibleRows(value => value + 1);
+    }
+    releaseRetry();
+    return () => clearTimeout(timer);
+  }, [retryAt]);
   useFocusEffect(useCallback(() => {
     if (!current?.pages) return;
     const deadlines = [...new Set(current.pages.map(page => (page.verifiedAt ?? 0) + privateViewTiming.maxAgeMs))].sort((a, b) => a - b);
@@ -212,7 +261,9 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
   const verified = useMemo(() => {
     const times = new Map<string, number>();
     for (const page of current?.pages ?? []) {
-      for (const item of page.items) times.set(item.id, page.verifiedAt ?? 0);
+      for (const item of page.items) {
+        if (!times.has(item.id)) times.set(item.id, page.verifiedAt ?? 0);
+      }
     }
     return times;
   }, [current?.pages]);
@@ -229,13 +280,17 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters) 
     search, setSearch, viewChanged, verified,
     sections,
     error: current?.error?.message,
+    errorKind: current?.error?.kind,
+    canRetry: (retryAt ?? 0) <= Date.now(),
     hasData: Boolean(current?.pages),
-    ready: demoMode || Boolean(current),
+    ready: demoMode || Boolean(current?.pages || current?.error),
     pending: pendingKey === key,
     hasMore: Boolean(current?.pages?.at(-1)?.next),
     sessionId,
     refresh: () => load('refresh', focus.current?.signal),
-    retry: () => { void load(current?.error?.mode ?? 'refresh', focus.current?.signal); },
+    retry: () => {
+      if (loading.current?.mode !== 'refresh') void load(current?.error?.kind === 'more' ? 'more' : 'refresh', focus.current?.signal);
+    },
     loadMore: () => { void load('more', focus.current?.signal); },
     changeVisibility,
   };
