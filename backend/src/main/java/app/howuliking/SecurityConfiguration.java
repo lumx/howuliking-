@@ -76,8 +76,7 @@ class SecurityConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**",
-                                "/.well-known/*", "/f/*", "/r/*", "/t/*", "/support", "/privacy", "/terms", "/delete-account",
-                                "/v1/public/templates/*").permitAll()
+                                "/.well-known/*", "/f/*", "/r/*", "/t/*", "/support", "/privacy", "/terms", "/delete-account").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.DELETE, "/v1/me/session").authenticated()
                         .requestMatchers("/v1/**").access((authentication, context) -> {

@@ -77,7 +77,7 @@ class PushQueue {
                 join push_deliveries d on d.activity_id=j.activity and d.device_id=j.device and d.delivery_claim=:claim
                 join activity_items a on a.id=d.activity_id
                 join measured_accounts m on m.account_id=a.user_id and a.created_at>=m.changed_at
-                join product_consent c on c.audience_id=m.audience_id and c.enabled and c.notice_version=2
+                join product_consent c on c.audience_id=m.audience_id and c.enabled and c.notice_version=m.notice_version
                 order by c.account_id for share of c
                 on conflict(dispatch_id) do nothing
                 """).param("claim", claim)

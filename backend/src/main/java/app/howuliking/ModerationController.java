@@ -80,6 +80,8 @@ class ModerationController implements ModerationApi {
                     select t.id from templates t join accounts owner on owner.id = t.owner_id
                     where t.public_token = cast(:target as text) and t.visibility = 'PUBLIC' and t.owner_id <> :reporter
                         and owner.deleted_at is null and owner.suspended_at is null
+                        and not exists(select 1 from blocks b where (b.blocker_id=:reporter and b.blocked_id=t.owner_id)
+                            or (b.blocked_id=:reporter and b.blocker_id=t.owner_id))
                     """;
             case ACCOUNT -> "select id from accounts where id = :target and deleted_at is null and id <> :reporter";
         };

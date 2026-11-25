@@ -249,6 +249,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         key: randomUUID(), photoName: draft.photoName,
         round: {
           publishKey: draft.idempotencyKey, title: draft.title.trim(),
+          sourceEditionId: draft.measurementRevision ? draft.sourceEditionId : undefined, measurementRevision: draft.measurementRevision,
           questions: draft.questions.map(({ prompt }) => prompt.trim()),
           recipients: { friendIds: [...new Set(friendIds)], groupIds: [] },
         },

@@ -158,10 +158,10 @@ class ModerationActivityTest {
                 values (:id, :owner, 'Local public template', 'PUBLIC', :share)
                 """).param("id", template).param("owner", owner).param("share", share).update();
 
-        http.perform(get("/v1/public/templates/{shareId}", share)).andExpect(status().isOk());
+        http.perform(get("/v1/public/templates/{shareId}", share).with(as(reporter))).andExpect(status().isOk());
         reportAndRemove(reporter, "TEMPLATE", share);
-        http.perform(get("/v1/public/templates/{shareId}", share)).andExpect(status().isNotFound());
-        http.perform(get("/t/{shareId}", share)).andExpect(status().isNotFound());
+        http.perform(get("/v1/public/templates/{shareId}", share).with(as(reporter))).andExpect(status().isNotFound());
+        http.perform(get("/t/{shareId}", share)).andExpect(status().isOk());
 
         reportAndRemove(reporter, "ACCOUNT", owner.toString());
         http.perform(get("/v1/me").with(as(owner))).andExpect(status().isForbidden());
@@ -181,7 +181,7 @@ class ModerationActivityTest {
         var published = http.perform(post("/v1/templates/{id}/publish", template).with(as(owner)))
                 .andExpect(status().isOk()).andReturn();
         String share = json.readTree(published.getResponse().getContentAsString()).get("shareId").asString();
-        http.perform(get("/v1/templates/{id}", template).with(as(reader))).andExpect(status().isOk());
+        http.perform(get("/v1/templates/{id}", template).with(as(reader))).andExpect(status().isNotFound());
 
         reportAndRemove(reader, "ACCOUNT", owner.toString());
         assertTemplateUnavailable(reader, template, share);
@@ -195,8 +195,8 @@ class ModerationActivityTest {
     }
 
     private void assertTemplateUnavailable(UUID reader, String template, String share) throws Exception {
-        http.perform(get("/t/{share}", share)).andExpect(status().isNotFound());
-        http.perform(get("/v1/public/templates/{share}", share)).andExpect(status().isNotFound());
+        http.perform(get("/t/{share}", share)).andExpect(status().isOk());
+        http.perform(get("/v1/public/templates/{share}", share).with(as(reader))).andExpect(status().isNotFound());
         http.perform(get("/v1/templates/{id}", template).with(as(reader))).andExpect(status().isNotFound());
         http.perform(post("/v1/public/templates/{share}/copy", share).with(as(reader))).andExpect(status().isNotFound());
     }
@@ -346,7 +346,7 @@ class ModerationActivityTest {
         String path = "/v1/me/product-analytics";
         http.perform(get(path).with(as(owner))).andExpect(jsonPath("$.decided").value(false));
         var consent = http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"enabled\":true,\"noticeVersion\":2}")).andExpect(status().isOk()).andReturn();
+                .content("{\"enabled\":true,\"noticeVersion\":3}")).andExpect(status().isOk()).andReturn();
         String revision = json.readTree(consent.getResponse().getContentAsString()).get("revision").asString();
         var occurred = jdbc.sql("select changed_at from product_consent where account_id=:id")
                 .param("id", owner).query(java.time.OffsetDateTime.class).single().minusSeconds(1);
@@ -372,7 +372,7 @@ class ModerationActivityTest {
                 .claim("session_end",Instant.now().plusSeconds(3600).toString()));
         http.perform(get(path).with(secondPhone)).andExpect(jsonPath("$.revision").value(revision));
         var off = http.perform(put(path).with(secondPhone).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("revision",revision,"enabled",false,"noticeVersion",2))))
+                .content(json.writeValueAsString(Map.of("revision",revision,"enabled",false,"noticeVersion",3))))
                 .andExpect(status().isOk()).andReturn();
         assertThat(jdbc.sql("select count(*) from product_events").query(Long.class).single()).isZero();
         assertThat(jdbc.sql("delete from product_export_pending where audience_id=:id and revision=:old")
@@ -381,10 +381,10 @@ class ModerationActivityTest {
                 .param("id", audience).query(Long.class).single()).isOne();
         var offRevision = json.readTree(off.getResponse().getContentAsString()).get("revision").asString();
         http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("enabled",true,"revision",revision,"noticeVersion",2))))
+                .content(json.writeValueAsString(Map.of("enabled",true,"revision",revision,"noticeVersion",3))))
                 .andExpect(status().isConflict());
         http.perform(put(path).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("enabled",true,"revision",offRevision,"noticeVersion",2))))
+                .content(json.writeValueAsString(Map.of("enabled",true,"revision",offRevision,"noticeVersion",3))))
                 .andExpect(status().isOk());
         http.perform(post(events).with(as(owner)).contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isForbidden());
@@ -413,7 +413,7 @@ class ModerationActivityTest {
         UUID dispatch = UUID.randomUUID();
         String path="/v1/me/product-analytics";
         var choice = http.perform(put(path).with(as(voter)).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"enabled\":true,\"noticeVersion\":2}")).andExpect(status().isOk()).andReturn();
+                .content("{\"enabled\":true,\"noticeVersion\":3}")).andExpect(status().isOk()).andReturn();
         var body = json.readTree(choice.getResponse().getContentAsString());
         UUID audience = UUID.fromString(body.get("analyticsId").asString());
         UUID revision = UUID.fromString(body.get("revision").asString());
@@ -445,7 +445,7 @@ class ModerationActivityTest {
         assertThat(jdbc.sql("select opened_at from product_push_receipts").query(java.time.OffsetDateTime.class)
                 .single().toInstant().toEpochMilli()).isEqualTo(tap.toEpochMilli());
         http.perform(put(path).with(as(voter)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("enabled",false,"noticeVersion",2,"revision",revision))))
+                .content(json.writeValueAsString(Map.of("enabled",false,"noticeVersion",3,"revision",revision))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.analyticsId").doesNotExist());
         assertThat(jdbc.sql("select count(*) from product_push_receipts").query(Integer.class).single()).isZero();
         assertThat(jdbc.sql("select count(*) from product_export").query(Integer.class).single()).isZero();
@@ -596,6 +596,148 @@ class ModerationActivityTest {
         assertThat(jdbc.sql("select count(*) from measured_friend_links").query(Long.class).single()).isOne();
         jdbc.sql("update product_consent set enabled=false where account_id=:voter").param("voter",voter).update();
         assertThat(jdbc.sql("select count(*) from measured_friend_links").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void directoryKeepsSearchRatingsAndAnEditionSpecificSourceConsistent() throws Exception {
+        UUID author = profile(UUID.randomUUID(), "edition_author");
+        UUID reader = profile(UUID.randomUUID(), "edition_reader");
+        String body = """
+                {"name":"Karaoke night","description":"Rate the evening","questions":["Song choice","Sound"],
+                 "tagIds":["karaoke","friends","night"]}
+                """;
+        String id = json.readTree(http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("id").asString();
+        var directory = "/v1/template-directory";
+        http.perform(get(directory)).andExpect(status().isUnauthorized());
+        var link = http.perform(put("/v1/templates/{id}/visibility", id).with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"visibility\":\"LINK\"}")).andExpect(status().isOk()).andReturn();
+        String share = json.readTree(link.getResponse().getContentAsString()).get("shareId").asString();
+        String detail = "/v1/public/templates/" + share;
+        http.perform(get(directory).with(as(reader)).param("q","kara")).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(put(detail + "/rating").with(as(reader)).contentType(MediaType.APPLICATION_JSON).content("{\"stars\":5}"))
+                .andExpect(status().isNotFound());
+        http.perform(put("/v1/templates/{id}/visibility", id).with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"visibility\":\"LISTED\"}")).andExpect(status().isOk());
+        http.perform(get(directory).with(as(reader)).param("q","karaoke ni").param("tags","friends,night"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].questionCount").value(2))
+                .andExpect(jsonPath("$.items[0].questions").doesNotExist());
+        http.perform(get(directory).with(as(reader)).param("q","Song choice")).andExpect(jsonPath("$.items").isEmpty());
+        var rating = put(detail + "/rating").with(as(reader)).contentType(MediaType.APPLICATION_JSON);
+        http.perform(rating.content("{\"stars\":5}")).andExpect(status().isForbidden());
+        http.perform(put(detail + "/save").with(as(reader))).andExpect(status().isNoContent());
+        for (int stars : new int[]{5,5,4}) http.perform(rating.content("{\"stars\":" + stars + "}")).andExpect(status().isNoContent());
+        for (int i=0; i<2; i++) http.perform(put(detail + "/favourite").with(as(reader))).andExpect(status().isNoContent());
+        jdbc.sql("refresh materialized view template_rankings").update();
+        http.perform(get(directory).with(as(reader)).param("q","@edition_author").param("sort","rated").param("favourites","true"))
+                .andExpect(jsonPath("$.authorRatingCount").value(1)).andExpect(jsonPath("$.authorStarSum").value(4))
+                .andExpect(jsonPath("$.items[0].myRating").value(4)).andExpect(jsonPath("$.items[0].favouriteCount").value(1));
+        http.perform(put("/v1/templates/{id}",id).with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content(body.replace("Sound","Timing"))).andExpect(status().isConflict());
+        var copy = http.perform(post(detail + "/copy").with(as(reader))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.borrowed").value(true)).andReturn();
+        String copyId=json.readTree(copy.getResponse().getContentAsString()).get("id").asString();
+        http.perform(post(detail + "/copy").with(as(reader))).andExpect(jsonPath("$.id").value(copyId));
+        String derived = body.replace("Sound","Timing").replace("{","{\"sourceId\":\"" + id + "\",");
+        String fork=json.readTree(http.perform(post("/v1/templates").with(as(reader)).contentType(MediaType.APPLICATION_JSON)
+                .content(derived)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("id").asString();
+        var forkLink=http.perform(put("/v1/templates/{id}/visibility",fork).with(as(reader)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"visibility\":\"LISTED\"}")).andExpect(status().isOk()).andReturn();
+        String forkToken=json.readTree(forkLink.getResponse().getContentAsString()).get("shareId").asString();
+        http.perform(get("/v1/public/templates/{id}",forkToken).with(as(reader))).andExpect(jsonPath("$.sourceShareId").value(share));
+        http.perform(put("/v1/blocks/{id}",author).with(as(reader))).andExpect(status().isNoContent());
+        http.perform(get(detail).with(as(reader))).andExpect(status().isNotFound());
+        http.perform(get(directory).with(as(reader)).param("q","@edition_author")).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(get("/v1/public/templates/{id}",forkToken).with(as(reader))).andExpect(jsonPath("$.sourceShareId").doesNotExist());
+        http.perform(get("/v1/templates/{id}",copyId).with(as(reader))).andExpect(jsonPath("$.questions[1]").value("Sound"));
+        http.perform(delete("/v1/templates/{id}",id).with(as(author))).andExpect(status().isNoContent());
+        http.perform(get("/v1/templates/{id}",fork).with(as(reader))).andExpect(jsonPath("$.questions[1]").value("Timing"));
+    }
+
+    @Test
+    void listingIsAtomicAndDirectoryCursorsBelongToOneViewerAndFilter() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "atomic_author");
+        UUID viewer = profile(UUID.randomUUID(), "cursor_viewer");
+        String body = """
+                {"visibility":"LISTED","name":"Catalog edition","description":"A shared edition","questions":["Sound"]}
+                """;
+        var create = post("/v1/templates").with(as(owner)).header("Idempotency-Key", "atomic-publish")
+                .contentType(MediaType.APPLICATION_JSON);
+        http.perform(create.content(body.replace("A shared edition", ""))).andExpect(status().isBadRequest());
+        var published = http.perform(create.content(body)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.listed").value(true)).andReturn();
+        String id = json.readTree(published.getResponse().getContentAsString()).get("id").asString();
+        http.perform(create.content(body)).andExpect(jsonPath("$.id").value(id));
+        var edits = body.replace("Catalog edition", "Wrong title").replace("A shared edition", "");
+        http.perform(put("/v1/templates/{id}", id).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(edits)).andExpect(status().isBadRequest());
+        http.perform(get("/v1/templates/{id}", id).with(as(owner))).andExpect(jsonPath("$.name").value("Catalog edition"));
+        jdbc.sql("""
+                insert into templates(owner_id,name,description,visibility,public_token,listed,first_listed_at)
+                select :owner,'Catalog edition ' || n,'Shared','PUBLIC',gen_random_uuid()::text,true,now()
+                from generate_series(1,20) n
+                """).param("owner", owner).update();
+        String path = "/v1/template-directory";
+        var first = http.perform(get(path).with(as(viewer)).param("q", "catalog").param("sort", "used"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20)).andReturn();
+        String cursor = json.readTree(first.getResponse().getContentAsString()).get("nextCursor").asString();
+        http.perform(get(path).with(as(viewer)).param("q", "catalog").param("sort", "used").param("cursor", cursor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+        http.perform(get(path).with(as(owner)).param("q", "catalog").param("sort", "used").param("cursor", cursor))
+                .andExpect(status().isBadRequest());
+        http.perform(get(path).with(as(viewer)).param("q", "music").param("sort", "used").param("cursor", cursor))
+                .andExpect(status().isBadRequest());
+        jdbc.sql("""
+                insert into template_tag_memberships(template_id,tag_id,slot)
+                select t.id,tag.id,tag.slot from templates t cross join (values ('games',1),('friends',2)) tag(id,slot)
+                where t.owner_id=:owner
+                """).param("owner", owner).update();
+        var tagged = http.perform(get(path).with(as(viewer)).param("tags","games,friends"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20)).andReturn();
+        String next = json.readTree(tagged.getResponse().getContentAsString()).get("nextCursor").asString();
+        http.perform(get(path).with(as(viewer)).param("tags","friends,games").param("cursor", next))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+        http.perform(get(path).with(as(viewer)).param("tags","games,family"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void onlyCommittedMatchingRoundsUnderTheCurrentGrantCountAsUses() throws Exception {
+        UUID author = profile(UUID.randomUUID(),"use_author");
+        UUID host = profile(UUID.randomUUID(),"use_host");
+        UUID source = UUID.randomUUID();
+        UUID photo = UUID.randomUUID();
+        jdbc.sql("""
+                insert into templates(id, owner_id, name, description, visibility, public_token, listed, first_listed_at)
+                values (:id,:author,'Music','Rate the music','PUBLIC',gen_random_uuid()::text,true,now())
+                """).param("id",source).param("author",author).update();
+        jdbc.sql("insert into template_questions(template_id,position,prompt) values(:id,0,'Sound')").param("id",source).update();
+        jdbc.sql("insert into template_saves(account_id,template_id) values(:host,:id)").param("host",host).param("id",source).update();
+        jdbc.sql("insert into friendships(user_id,friend_id) values(:host,:author)").param("host",host).param("author",author).update();
+        jdbc.sql("insert into media_assets(id,owner_id) values(:photo,:host)").param("photo",photo).param("host",host).update();
+        String consentPath="/v1/me/product-analytics";
+        var grant=http.perform(put(consentPath).with(as(host)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":true,\"noticeVersion\":3}")).andExpect(status().isOk()).andReturn();
+        String revision=json.readTree(grant.getResponse().getContentAsString()).get("revision").asString();
+        var body=new java.util.HashMap<String,Object>(Map.of("sourceEditionId",source,"measurementRevision",revision,
+                "assetId",photo,"title","Music","questions",java.util.List.of("Sound"),
+                "recipients",Map.of("friendIds",java.util.List.of(author),"groupIds",java.util.List.of())));
+        var count=jdbc.sql("select use_count from templates where id=:source").param("source",source);
+        for (int i=0; i<2; i++) http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key","edition-exact")
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isOk());
+        assertThat(count.query(Long.class).single()).isOne();
+        body.put("questions",java.util.List.of("Song"));
+        http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key","edition-edited")
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isOk());
+        assertThat(count.query(Long.class).single()).isOne();
+        http.perform(put(consentPath).with(as(host)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("enabled",false,"noticeVersion",3,"revision",revision))))
+                .andExpect(status().isOk());
+        assertThat(count.query(Long.class).single()).isZero();
+        body.put("questions",java.util.List.of("Sound"));
+        http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key","edition-withdrawn")
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isOk());
+        assertThat(count.query(Long.class).single()).isZero();
     }
 
     private UUID profile(UUID id, String username) throws Exception {

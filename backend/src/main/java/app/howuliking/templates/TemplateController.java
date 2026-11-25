@@ -22,8 +22,10 @@ public class TemplateController implements TemplatesApi {
     private final TemplateService templates;
     private final AccountService accounts;
     private final LegacyDirectory legacy;
+    private final TemplateDirectory directory;
 
-    public TemplateController(TemplateService templates, AccountService accounts, LegacyDirectory legacy) {
+    public TemplateController(TemplateService templates, AccountService accounts, LegacyDirectory legacy, TemplateDirectory directory) {
+        this.directory=directory;
         this.legacy = legacy;
         this.templates = templates;
         this.accounts = accounts;
@@ -79,7 +81,7 @@ public class TemplateController implements TemplatesApi {
 
     @Override
     public ResponseEntity<PublicTemplate> getPublicTemplate(UUID shareId) {
-        return ResponseEntity.ok(publicTemplate(templates.publicTemplate(shareId.toString())));
+        return ResponseEntity.ok(directory.detail(user(),shareId));
     }
 
     @Override
@@ -88,17 +90,16 @@ public class TemplateController implements TemplatesApi {
     }
 
     private static TemplateRequest request(TemplateInput input) {
-        return new TemplateRequest(input.getName(), null, input.getQuestions());
+        return new TemplateRequest(input.getName(), input.getDescription(), input.getQuestions(),input.getTagIds(),input.getSourceId(),
+                input.getVisibility() == null ? null : input.getVisibility().getValue());
     }
 
-    private static Template template(TemplateView value) {
+    static Template template(TemplateView value) {
         UUID shareId = value.shareId() == null ? null : UUID.fromString(value.shareId());
         Template result = new Template(value.id(), value.name(), value.questions(), value.builtIn());
         result.setShareId(shareId);
-        return result;
+        return result.description(value.description()).tagIds(value.tagIds()).sourceId(value.sourceId()).listed(value.listed())
+                .everListed(value.everListed()).borrowed(value.borrowed());
     }
 
-    private static PublicTemplate publicTemplate(TemplateView value) {
-        return new PublicTemplate(UUID.fromString(value.shareId()), value.name(), value.questions());
-    }
 }

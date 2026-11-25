@@ -96,6 +96,8 @@ public class RoundService {
         String fingerprint = replay.fingerprint(title, request.getAssetId(), questions,
                 sortedIds(selection.getFriendIds()),
                 sortedIds(selection.getGroupIds()));
+        if (request.getSourceEditionId()!=null || request.getMeasurementRevision()!=null)
+            fingerprint=replay.fingerprint(fingerprint,request.getSourceEditionId(),request.getMeasurementRevision());
         var existing = published(owner, key);
         if (existing.isPresent()) {
             return replayRound(owner, existing.get(), fingerprint);
@@ -132,9 +134,31 @@ public class RoundService {
                 insert into round_questions(round_id, position, prompt)
                 select :id, position-1, prompt from unnest(:questions::text[]) with ordinality as q(prompt,position)
                 """).param("id", id).param("questions", new SqlArrayValue("text", questions.toArray())).update();
+        creditTemplate(owner,request,questions);
         invite(owner, id, recipients);
         summaries.refresh(id);
         return readRound(owner, id);
+    }
+
+    private void creditTemplate(UUID owner, PublishRoundRequest request, List<String> questions) {
+        if (!measure || request.getSourceEditionId()==null || request.getMeasurementRevision()==null) return;
+        // Lock the uninterrupted grant and edition before inserting its contribution. A replay
+        // returns before this method and withdrawal deletes the total in its own transaction.
+        jdbc.sql("""
+                with eligible as materialized (
+                    select c.audience_id,t.id from product_consent c join templates t on t.id=:edition
+                    join accounts author on author.id=t.owner_id and author.deleted_at is null and author.suspended_at is null
+                    where c.account_id=:host and c.enabled and c.notice_version=3 and c.revision=:revision and t.listed
+                    and (t.owner_id=:host or exists(select 1 from template_saves s where s.account_id=:host and s.template_id=t.id))
+                    and not exists(select 1 from blocks b where (b.blocker_id=:host and b.blocked_id=t.owner_id)
+                        or (b.blocked_id=:host and b.blocker_id=t.owner_id))
+                    and array(select q.prompt::text from template_questions q where q.template_id=t.id order by position)=:prompts
+                    for share of c for update of t
+                )
+                insert into template_use_contributions(audience_id,template_id,uses) select audience_id,id,1 from eligible
+                on conflict(audience_id,template_id) do update set uses=template_use_contributions.uses+1
+                """).param("host",owner).param("revision",request.getMeasurementRevision()).param("edition",request.getSourceEditionId())
+                .param("prompts",new SqlArrayValue("text",questions.toArray())).update();
     }
 
     private static ApiFailure recipientsRequired() {

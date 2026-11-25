@@ -41,7 +41,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
         const { people, groups, templates } = demoRef.current;
         const items = kind === 'friends' ? people.map(p => ({ ...p, avatarId: p.avatarId ?? undefined, groupMember: groups.find(g => g.id === groupId)?.memberIds.includes(p.id) }))
           : kind === 'groups' ? groups.map(g => ({ ...g, memberCount: g.members.length }))
-          : kind === 'templates' ? templates.map(t => ({ ...t, shareId: t.shareId ?? undefined, name: t.title, questions: t.questions.map(v => v.prompt), builtIn: t.id.startsWith('t-') }))
+          : kind === 'templates' ? templates.map(t => ({ ...t, tagIds: new Set(t.tagIds), shareId: t.shareId ?? undefined, name: t.title, questions: t.questions.map(v => v.prompt), builtIn: t.id.startsWith('t-') }))
           : [];
         page = { items: items.filter(item => JSON.stringify(item).toLowerCase().includes(q.toLowerCase())) };
       } else {
@@ -108,6 +108,7 @@ export function PageControls({ page, label = 'Load more' }: { page: Paging; labe
 }
 
 export function templateRow(value: ApiTemplate): Template & { builtIn: boolean } {
-  return { id: value.id, title: value.name, builtIn: value.builtIn, isPublic: Boolean(value.shareId), shareId: value.shareId,
+  return { id: value.id, title: value.name, description: value.description, tagIds: [...(value.tagIds ?? [])], sourceId: value.sourceId,
+    borrowed: value.borrowed, listed: value.listed, everListed: value.everListed, builtIn: value.builtIn, isPublic: Boolean(value.shareId), shareId: value.shareId,
     questions: value.questions.map((prompt, position) => ({ id: `${value.id}-${position}`, prompt, position })) };
 }

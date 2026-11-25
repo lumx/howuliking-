@@ -10,7 +10,6 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,7 +17,6 @@ import org.springframework.web.servlet.ModelAndView;
 
 @Controller
 class LinkPages {
-    private final JdbcClient jdbc;
     private final String installUrl;
     private final String email;
     private final String appId;
@@ -26,12 +24,11 @@ class LinkPages {
     private final String androidPackage;
     private final String androidCertificate;
 
-    LinkPages(JdbcClient jdbc, @Value("${rating.install-url}") String installUrl,
+    LinkPages(@Value("${rating.install-url}") String installUrl,
             @Value("${rating.support-email}") String email, @Value("${rating.ios-app-id}") String appId,
             @Value("${rating.app-scheme}") String appScheme,
             @Value("${rating.android-package-id}") String androidPackage,
             @Value("${rating.android-cert-sha256}") String androidCertificate) {
-        this.jdbc = jdbc;
         this.installUrl = installUrl;
         this.email = email;
         this.appId = appId;
@@ -79,21 +76,8 @@ class LinkPages {
     @GetMapping("/t/{shareId:[a-zA-Z0-9_-]{8,128}}")
     ModelAndView template(@PathVariable String shareId, jakarta.servlet.http.HttpServletResponse response) {
         privatePage(response);
-        var prompts = jdbc.sql("""
-                select t.name, q.prompt from templates t
-                join accounts a on a.id = t.owner_id and a.deleted_at is null and a.suspended_at is null
-                join template_questions q on q.template_id = t.id
-                where t.public_token = :token and t.visibility = 'PUBLIC'
-                order by q.position
-                """).param("token", shareId).query((row, index) -> new Prompt(row.getString(1), row.getString(2))).list();
-        if (prompts.isEmpty()) {
-            var page = page("Template unavailable", "This template is no longer shared.", null, null);
-            page.setStatus(HttpStatus.NOT_FOUND);
-            return page;
-        }
-        return page(prompts.getFirst().title(), "Make a copy to use these questions in your own round.",
-                appLink("/t/" + shareId), "Use template")
-                .addObject("questions", prompts.stream().map(Prompt::question).toList());
+        return page("Shared template", "Sign in or create an account to open this template.",
+                appLink("/t/" + shareId), "Open how u liking?");
     }
 
     @GetMapping("/support")
@@ -114,7 +98,7 @@ class LinkPages {
                 illegal content are prohibited.
                 Share only photos you have permission to use and share. Get permission from the people
                 shown before uploading. Private rounds are available to the host and invited accounts.
-                If you publish a template, anyone with its link can see its title and questions.
+                Signed-in people can open a shared template link. Listed templates can also be found by title, tags or author.
                 Use Report to flag a round, account, or public template, or email support. You can block
                 another account. We may remove content and suspend accounts that violate these terms.
                 You can stop using the service and request deletion of your account at any time.
@@ -129,7 +113,7 @@ class LinkPages {
                 Send the request from the email address on your account, or include that address if you
                 need help recovering access. Support will verify account ownership before processing your
                 request. Never send a verification code.
-                Deletion removes your account, profile, hosted rounds, votes, templates and uploaded photos.
+                Saved copies can keep the questions after you unpublish or delete a template. Deletion removes your account, profile, hosted rounds, votes, templates and uploaded photos.
                 Moderation reports expire 90 days after submission, and operational backups expire after 30 days.
                 """, email.isBlank() ? null : "mailto:" + email + "?subject=Delete%20my%20how%20u%20liking%20account",
                 "Request account deletion by email");
@@ -152,7 +136,9 @@ class LinkPages {
                         new Section("Rounds and sharing", """
                                 Round access is limited to the host and invited accounts. Hosts see who submitted each
                                 ballot. Voters see their own scores and can see averages after three ballots count.
-                                Public template links show the shared questions. Blocking removes votes between the two accounts.
+                                Shared template links require sign-in to view questions. Listed templates show the author, stars,
+                                rating count, favourites and measured uses. Saving another author’s template records that you saved
+                                that edition so you can rate it. Blocking removes votes between the two accounts.
                                 """),
                         new Section("Account deletion and retention", """
                                 You can delete your account from Settings or request deletion on this website. We use service
@@ -167,6 +153,8 @@ class LinkPages {
                                 """, """
                                 For notifications we measure provider acceptance, which types you open, and whether a round invite
                                 leads to a usable ballot and a vote. Linked events are retained for up to 90 days.
+                                If you opt in to measuring template use, completed rounds can contribute to an edition’s use count.
+                                Your contribution is removed when you withdraw consent or delete your account.
                                 """, """
                                 Turn off Product analytics in Settings and privacy to stop sharing and erase linked measurements
                                 across your phones. An offline withdrawal takes effect on the server when your phone reconnects.
@@ -202,6 +190,5 @@ class LinkPages {
         response.setHeader("X-Robots-Tag", "noindex, nofollow");
     }
 
-    private record Prompt(String title, String question) {}
     private record Section(String heading, String... paragraphs) {}
 }

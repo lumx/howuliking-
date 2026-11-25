@@ -1477,25 +1477,28 @@ class AppFlowTest {
     void publicTemplateKeepsOrderedCopiesAfterUnpublishing() throws Exception {
         UUID author = profile("templateauthor");
         UUID friend = profile("templatecopy");
+        jdbc.sql("insert into template_tags(id,label,group_name) values('legacy-song','Song','Activity')").update();
         String template = field(http.perform(post("/v1/templates").with(as(author))
                 .contentType(MediaType.APPLICATION_JSON).content("""
-                        {"name":"Karaoke & friends","questions":["Second song","First song"]}
+                        {"name":"Karaoke & friends","tagIds":["legacy-song"],"questions":["Second song","First song"]}
                         """)).andExpect(status().isOk()).andReturn(), "id");
         String share = field(http.perform(post("/v1/templates/{id}/publish", template).with(as(author)))
                 .andExpect(status().isOk()).andReturn(), "shareId");
         http.perform(get("/t/{shareId}", share)).andExpect(status().isOk())
-                .andExpect(content().string(containsString("Karaoke &amp; friends")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("Karaoke &amp; friends"))))
                 .andExpect(content().string(containsString("howuliking-local:///t/" + share)));
-        http.perform(get("/v1/public/templates/{shareId}", share)).andExpect(status().isOk())
+        http.perform(get("/v1/public/templates/{shareId}", share)).andExpect(status().isUnauthorized());
+        http.perform(get("/v1/public/templates/{shareId}", share).with(as(friend))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
         var report = json.writeValueAsString(Map.of("targetType", "TEMPLATE", "targetId", share, "reason", "Report test"));
         http.perform(post("/v1/reports").with(as(friend)).contentType(MediaType.APPLICATION_JSON).content(report))
                 .andExpect(status().isNoContent());
         assertThat(jdbc.sql("select target_id from reports where reporter_id = :reporter")
                 .param("reporter", friend).query(UUID.class).single()).isEqualTo(UUID.fromString(template));
+        jdbc.sql("update template_tags set active=false where id='legacy-song'").update();
         String copy = field(http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
                 .header("Idempotency-Key", "copy-link"))
-                .andExpect(status().isOk()).andReturn(), "id");
+                .andExpect(status().isOk()).andExpect(jsonPath("$.tagIds").value(contains("legacy-song"))).andReturn(), "id");
         http.perform(put("/v1/templates/{id}", template).with(as(author))
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"name":"Updated","questions":["New question"]}
@@ -1505,7 +1508,7 @@ class AppFlowTest {
                 .andExpect(jsonPath("$.id").value(copy))
                 .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
         http.perform(delete("/v1/templates/{id}/publish", template).with(as(author))).andExpect(status().isOk());
-        http.perform(get("/v1/public/templates/{shareId}", share)).andExpect(status().isNotFound());
+        http.perform(get("/v1/public/templates/{shareId}", share).with(as(friend))).andExpect(status().isNotFound());
         http.perform(post("/v1/public/templates/{shareId}/copy", share).with(as(friend))
                 .header("Idempotency-Key", "copy-link")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(copy))
@@ -1515,7 +1518,7 @@ class AppFlowTest {
         http.perform(post("/v1/reports").with(as(friend)).contentType(MediaType.APPLICATION_JSON).content(report))
                 .andExpect(status().isNotFound());
 
-        http.perform(get("/t/{shareId}", share)).andExpect(status().isNotFound());
+        http.perform(get("/t/{shareId}", share)).andExpect(status().isOk());
         http.perform(get("/v1/templates/{id}", copy).with(as(friend))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.questions").value(contains("Second song", "First song")));
     }

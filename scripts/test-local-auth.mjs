@@ -360,7 +360,7 @@ try {
     assert.equal(initial.enabled, false);
     let lateEvent;
     if (initial.available) {
-      const grant = await jsonRequest(choicePath, accessToken, 200, 'PUT', { enabled: true, noticeVersion: 2 });
+      const grant = await jsonRequest(choicePath, accessToken, 200, 'PUT', { enabled: true, noticeVersion: 3 });
       const secondChoice = await jsonRequest(choicePath, freshAccessToken, 200);
       assert.equal(secondChoice.revision, grant.revision);
       assert.ok(grant.analyticsId && grant.analyticsId !== identity);
@@ -370,10 +370,10 @@ try {
       await jsonRequest(eventPath, accessToken, 204, 'POST', lateEvent);
       await jsonRequest(eventPath, voterToken, 403, 'POST', lateEvent);
       const off = await jsonRequest(choicePath, freshAccessToken, 200, 'PUT',
-        { enabled: false, noticeVersion: 2, revision: grant.revision });
+        { enabled: false, noticeVersion: 3, revision: grant.revision });
       assert.equal((await jsonRequest(choicePath, accessToken, 200)).enabled, false);
       const next = await jsonRequest(choicePath, freshAccessToken, 200, 'PUT',
-        { enabled: true, noticeVersion: 2, revision: off.revision });
+        { enabled: true, noticeVersion: 3, revision: off.revision });
       assert.notEqual(next.analyticsId, grant.analyticsId);
       await jsonRequest(eventPath, accessToken, 403, 'POST', lateEvent);
       lateEvent = { ...lateEvent, id: randomUUID(), revision: next.revision, occurredAt: new Date().toISOString() };

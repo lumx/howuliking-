@@ -15,6 +15,8 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -176,8 +178,9 @@ class PushQueueTest {
                 .param("id", device).query(Integer.class).single()).isZero();
     }
 
-    @Test
-    void notificationOutcomesShareOneConsentedAudienceAcrossTwoPhones() {
+    @ParameterizedTest
+    @ValueSource(ints = {2, 3})
+    void notificationOutcomesShareOneConsentedAudienceAcrossTwoPhones(int version) {
         UUID device = queueRequest(3);
         UUID owner = jdbc.sql("select user_id from push_devices where id=:id").param("id",device).query(UUID.class).single();
         UUID claim = UUID.randomUUID();
@@ -192,8 +195,8 @@ class PushQueueTest {
         assertThat(jdbc.sql("select count(*) from product_push_receipts").query(Integer.class).single()).isZero();
         UUID audience = jdbc.sql("""
                 insert into product_consent(account_id,enabled,notice_version,changed_at)
-                values(:owner,true,2,now()-interval '1 minute') returning audience_id
-                """).param("owner",owner).query(UUID.class).single();
+                values(:owner,true,:version,now()-interval '1 minute') returning audience_id
+                """).param("owner",owner).param("version",version).query(UUID.class).single();
         queue.prepareMeasurements(claim,jobs);
         queue.prepareMeasurements(claim,jobs);
         var accepted = jobs.subList(0,2);

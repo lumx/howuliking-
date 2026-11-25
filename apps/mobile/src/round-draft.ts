@@ -49,6 +49,10 @@ export type RoundDraft = QuestionDraft & {
   step: 'moment' | 'questions' | 'send';
   idempotencyKey: string;
   publishPending?: boolean;
+  sourceEditionId?: string;
+  templateOriginId?: string;
+  selectedTemplateId?: string;
+  measurementRevision?: string;
 };
 
 const pending = new Map<string, Promise<void>>();

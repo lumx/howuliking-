@@ -1,22 +1,21 @@
 import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useProductAnalytics } from '@/product-analytics';
-import { Alert, FlatList, Image, Keyboard, Linking, Pressable, ScrollView, Share, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Image, Keyboard, Linking, Pressable, ScrollView, Share, Text, View, useWindowDimensions } from 'react-native';
 import { ResponseError, type Round } from '@howuliking/api-client';
 import { Ionicons } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { clearPicker, pickForEditor, recoveredPhoto } from '@/picker-recovery';
+import { phoneTemplate, recoverPhoneTemplates } from '@/phone-templates';
 import { useFocusEffect, Redirect, useRouter, useLocalSearchParams } from 'expo-router';
-import { Button, ButtonRow, FormField, Header, Notice, Screen, ScrollScreen, SearchField, TextField } from '@/components/ui';
+import { Button, ButtonRow, FormField, Header, Notice, Screen, ScrollScreen, TextField } from '@/components/ui';
 import { DoneButton } from '@/components/done-button';
-import { Dialog, DialogPrompt } from '@/components/dialog';
-import { TemplatesApi } from '@howuliking/api-client';
-import { createOrRetryTemplate, type TemplateAttempt } from '@/save-template';
-import { api, createApiConfiguration, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
+import { Dialog } from '@/components/dialog';
+import { api, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { QuestionEditor } from '@/components/question-editor';
 import { appendPendingQuestion, pendingQuestionError, questionDraftError } from '@/question-draft';
-import { PageControls, templateRow, useDirectory } from '@/use-directory';
+import { templateRow } from '@/use-directory';
 import { RecipientPicker, useAudience } from '@/components/recipient-picker';
 import { RoundSendFooter } from '@/components/round-send-footer';
 import { themedStyles, radius, roundPhotoAspectRatio, spacing, typography, useColors } from '@/theme';
@@ -29,7 +28,6 @@ import { useRoundUpload } from '@/round-upload';
 const noRecipients: string[] = [];
 type SendError = { message: string; next: 'upload' | 'replace' | 'send' };
 type PhotoError = { message: string; next?: 'retry' | 'settings' };
-type TemplateSave = { status: 'saving' | 'saved' } | { status: 'error'; message: string };
 type TemplateRequest = { id: string; revision: number; status: 'resolved' | 'error' };
 const rejectedTextMessage = 'Edit the title or questions to focus on things and experiences.';
 
@@ -55,11 +53,12 @@ export default function NewRound() {
 function RoundDraft({ accountId }: { accountId: string }) {
   const router = useRouter();
   const styles = useStyles();
-  const { templateId, resumePicker } = useLocalSearchParams<{ templateId?: string; resumePicker?: string }>();
+  const { templateId, selection, resumePicker } = useLocalSearchParams<{ templateId?: string; selection?: string; resumePicker?: string }>();
+  const selectedKey = selection ?? templateId;
   const { templates: demoTemplates } = useData();
   const { sessionId, demoMode } = useSession();
   const background = useRoundUpload();
-  const { record } = useProductAnalytics();
+  const { record, currentGrant } = useProductAnalytics();
   useFocusEffect(useCallback(() => { record('COMPOSER_OPEN'); }, [record]));
   const [draft, setDraft] = useState<RoundDraft>();
   const [choosingAudience, setChoosingAudience] = useState(false);
@@ -77,13 +76,10 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [choosingPhoto, setChoosingPhoto] = useState(false);
   const [handledPicker, setHandledPicker] = useState<string>();
-  const [dialog, setDialog] = useState<'choose' | 'save' | Template>();
-  const [templateSearch, setTemplateSearch] = useState('');
-  const templatePage = useDirectory('templates', templateSearch, dialog === 'choose');
+  const [dialog, setDialog] = useState<Template>();
   const [templateRequest, setTemplateRequest] = useState<TemplateRequest>();
   const [templateRevision, setTemplateRevision] = useState(0);
-  const templateAttempt = useRef<TemplateAttempt | null>(null);
-  const [templateSave, setTemplateSave] = useState<TemplateSave>();
+
   const currentDraft = useRef<RoundDraft>(undefined);
   const finished = useRef(false);
   const publishingNow = useRef(false);
@@ -92,7 +88,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const returnFromQuestions = useRef<'moment' | 'send'>('moment');
   const restoringPhoto = Boolean(resumePicker && sessionId && resumePicker !== handledPicker);
   const photoBusy = choosingPhoto || restoringPhoto;
-  const templateSettled = templateRequest?.id === templateId && templateRequest?.revision === templateRevision;
+  const templateSettled = templateRequest?.id === selectedKey && templateRequest?.revision === templateRevision;
   const templateUnresolved = Boolean(templateId && (!templateSettled || templateRequest?.status === 'error'));
   const draftLoaded = Boolean(draft);
   const publishPending = Boolean(draft?.publishPending);
@@ -134,6 +130,10 @@ function RoundDraft({ accountId }: { accountId: string }) {
     setSendError(undefined);
     const next = { ...current, ...change };
     if (next.title !== current.title || !samePrompts(next.questions, current.questions)) next.textRejected = false;
+    if (change.questions && !samePrompts(next.questions, current.questions) && !('sourceEditionId' in change)) {
+      next.sourceEditionId = undefined;
+      next.measurementRevision = undefined;
+    }
     showDraft(next);
     void saveEdits(next);
   }, [restoringPhoto, saveEdits, showDraft]);
@@ -141,13 +141,15 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const chooseTemplate = useCallback((template: Template) => {
     const current = currentDraft.current;
     if (!current || current.publishPending || publishingNow.current || pickingPhoto.current || finished.current) return;
+    const sourceEditionId = template.borrowed ? template.sourceId : template.listed ? template.id : undefined;
     if (!current.pendingPrompt?.trim() && samePrompts(current.questions, template.questions)) {
+      update({ sourceEditionId, templateOriginId: sourceEditionId, selectedTemplateId: template.id });
       setDialog(undefined);
     } else if (current.questions.length || current.pendingPrompt?.trim()) {
       setDialog(template);
     } else {
       record('TEMPLATE_APPLIED');
-      update({ questions: template.questions });
+      update({ questions: template.questions, sourceEditionId, templateOriginId: sourceEditionId, selectedTemplateId: template.id });
       setDialog(undefined);
     }
   }, [record, update]);
@@ -159,20 +161,21 @@ function RoundDraft({ accountId }: { accountId: string }) {
     const request = new AbortController();
     async function resolveTemplate() {
       try {
-        const template = demoMode ? demoTemplates.find(item => item.id === id)
+        if (id.startsWith('phone-')) recoverPhoneTemplates(accountId);
+        const template = id.startsWith('phone-') ? phoneTemplate(accountId, id) : demoMode ? demoTemplates.find(item => item.id === id)
           : templateRow(await api.clients(sessionId!).templates.getTemplate({ id }, { signal: request.signal }));
         if (request.signal.aborted || pickingPhoto.current || (sessionId && !isApiSessionCurrent(sessionId))) return;
         if (!template || template.id !== id) throw new Error('Template unavailable');
         chooseTemplate(template);
-        setTemplateRequest({ id, revision: templateRevision, status: 'resolved' });
+        setTemplateRequest({ id: selectedKey ?? id, revision: templateRevision, status: 'resolved' });
       } catch {
-        if (!request.signal.aborted) setTemplateRequest({ id, revision: templateRevision, status: 'error' });
+        if (!request.signal.aborted) setTemplateRequest({ id: selectedKey ?? id, revision: templateRevision, status: 'error' });
       }
     }
     void resolveTemplate();
     return () => request.abort();
   }, [backgroundBusy, chooseTemplate, draftLoaded, photoBusy, publishPending, stage, templateId, templateRevision,
-    templateSettled, sessionId, demoMode, demoTemplates]);
+    templateSettled, selectedKey, sessionId, demoMode, demoTemplates, accountId]);
 
   const pickPhoto = useCallback(async (camera: boolean, retryUri?: string, restoreId?: string) => {
     const current = currentDraft.current;
@@ -291,23 +294,15 @@ function RoundDraft({ accountId }: { accountId: string }) {
     if (ready) update({ ...ready, step: step === 'send' && questionDraftError(ready) ? 'moment' : step });
   }
 
-  async function saveTemplate(name: string) {
+  async function editAsTemplate() {
     const current = currentDraft.current;
-    if (!sessionId || !current || questionDraftError(current) || templateSave?.status === 'saving') return;
+    if (!current || questionDraftError(current)) return;
     const ready = appendPendingQuestion(current, randomUUID);
     if (!ready) return;
-    if (current.pendingPrompt !== undefined) update(ready);
-    setDialog(undefined);
-    setTemplateSave({ status: 'saving' });
     try {
-      const client = new TemplatesApi(createApiConfiguration({ sessionId }));
-      await createOrRetryTemplate(client, { name, questions: ready.questions.map(q => q.prompt.trim()) }, templateAttempt);
-      setTemplateSave({ status: 'saved' });
-    } catch (cause) {
-      const problem = await describeApiError(cause, 'Couldn’t save the template. Try again.');
-      setTemplateSave({ status: 'error', message: problem.status === undefined
-        ? 'Couldn’t confirm the template was saved. Try saving again.' : problem.message });
-    }
+      await commitDraft({ ...current, ...ready });
+      router.push({ pathname: '/templates', params: { fromDraft: '1' } });
+    } catch { setSaveFailed(true); }
   }
 
   async function showPublished(round: Round, share: boolean) {
@@ -324,10 +319,11 @@ function RoundDraft({ accountId }: { accountId: string }) {
   }
 
   async function publish() {
-    const attempt = currentDraft.current;
+    const attempt = currentDraft.current && { ...currentDraft.current };
     if (!sessionId || !attempt || attempt.textRejected || photoBusy || pickingPhoto.current || publishingNow.current || finished.current) return;
     const recipients = recipientsForRoundSend(attempt, audience);
     if (!recipients || (!attempt.publishPending && (replacePhoto || !canPreview || !hasQuestions || templateUnresolved))) return;
+    if (!attempt.publishPending) attempt.measurementRevision = attempt.sourceEditionId ? currentGrant() : undefined;
     record('SEND_ATTEMPT');
     publishingNow.current = true;
     Keyboard.dismiss();
@@ -351,6 +347,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
         save: (fields) => commitDraft({ ...attempt, ...recipients, ...fields }),
         publish: (assetId) => api.createRound({
           title: attempt.title.trim(), assetId, questions: attempt.questions,
+          sourceEditionId: attempt.sourceEditionId, measurementRevision: attempt.measurementRevision,
           ...recipients, idempotencyKey: attempt.idempotencyKey,
         }, sessionId),
         setStage: (value) => {
@@ -479,34 +476,22 @@ function RoundDraft({ accountId }: { accountId: string }) {
       if (currentDraft.current) void saveEdits(currentDraft.current);
     } }} /> : null;
   const templateDialog = dialog && (
-    <Dialog scroll={dialog !== 'choose'} title={dialog === 'choose' ? 'Use a template' : dialog === 'save' ? 'Save as template' : 'Replace questions?'}
-      onClose={() => setDialog(undefined)}>
-      {dialog === 'choose' ? <>
-        <SearchField label="Search templates" value={templateSearch} onChangeText={setTemplateSearch} maxLength={120} />
-        <FlatList style={styles.templateList} data={templatePage.items}
-          keyboardShouldPersistTaps="handled" keyExtractor={item => item.id} onEndReached={templatePage.more}
-          renderItem={({ item }) => <Button label={item.name} variant="secondary" onPress={() => chooseTemplate(templateRow(item))} />}
-          ListFooterComponent={<PageControls page={templatePage} />}
-          ListEmptyComponent={!templatePage.loading && !templatePage.error ? <Text style={styles.note}>No matching templates.</Text> : undefined}
-        />
-      </> : dialog === 'save'
-        ? <DialogPrompt label="Template name" submitLabel="Save template" maxLength={80} onSubmit={saveTemplate} />
-        : <>
+    <Dialog title="Replace questions?" onClose={() => setDialog(undefined)}>
           <Text style={styles.note}>Use the questions from {dialog.title} in this draft?</Text>
           <Button label="Replace questions" onPress={() => {
             record('TEMPLATE_APPLIED');
-            update({ questions: dialog.questions, pendingPrompt: undefined });
+            const sourceEditionId = dialog.borrowed ? dialog.sourceId : dialog.listed ? dialog.id : undefined;
+            update({ questions: dialog.questions, pendingPrompt: undefined, sourceEditionId, templateOriginId: sourceEditionId, selectedTemplateId: dialog.id });
             setDialog(undefined);
           }} />
           <Button label="Keep draft questions" variant="secondary" onPress={() => setDialog(undefined)} />
-        </>}
     </Dialog>
   );
   const templateStatus = templateId && templateUnresolved && !draft.publishPending ? templateSettled ? <>
     <Notice message="Couldn’t open this template."
       action={busy ? undefined : { label: 'Retry', onPress: () => setTemplateRevision(v => v + 1) }} />
     <Button label="Keep draft questions" variant="secondary" disabled={busy}
-      onPress={() => setTemplateRequest({ id: templateId, revision: templateRevision, status: 'resolved' })} />
+      onPress={() => setTemplateRequest({ id: selectedKey ?? templateId, revision: templateRevision, status: 'resolved' })} />
   </> : <Text accessibilityLiveRegion="polite" style={styles.note}>Loading template…</Text> : null;
 
   if (step === 'questions') {
@@ -518,16 +503,13 @@ function RoundDraft({ accountId }: { accountId: string }) {
           <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
           {draft.textRejected ? <Notice message={rejectedTextMessage} /> : null}
           {templateStatus}
-          <Button label="Use a template" disabled={busy} onPress={() => setDialog('choose')} variant="secondary" />
+          <Button label="Use a template" disabled={busy} onPress={() => router.push({ pathname: '/templates', params: { picker: '1' } })} variant="secondary" />
         </>}
         footer={<>
           {canPreview
             ? <Button label="Preview and send" disabled={busy || !hasQuestions} onPress={() => finishEditingQuestions('send')} />
             : <Button label="Back to moment" disabled={busy || pendingQuestionBlocked} onPress={() => finishEditingQuestions('moment')} />}
-          {templateSave?.status === 'saved' ? <Notice tone="success" message="Template saved." /> : null}
-          {templateSave?.status === 'error' ? <Notice message={templateSave.message} /> : null}
-          <Button label={templateSave?.status === 'saving' ? 'Saving template…' : 'Save as template'} variant="secondary"
-            disabled={busy || !sessionId || !hasQuestions || templateSave?.status === 'saving'} onPress={() => setDialog('save')} />
+          <Button label="Save as template" variant="secondary" disabled={busy || !sessionId || !hasQuestions} onPress={editAsTemplate} />
           {canPreview ? <Button label="Back" icon="arrow-back" variant="ghost" disabled={busy || pendingQuestionBlocked}
             onPress={() => finishEditingQuestions(returnFromQuestions.current)} /> : null}
         </>}
@@ -686,7 +668,6 @@ function ComposerRow({ label, icon, action, hint, onPress, disabled }: {
 }
 
 const useStyles = themedStyles((colors) => ({
-  templateList: { maxHeight: 360, flexGrow: 0 },
   content: { paddingBottom: spacing.lg },
   photo: { width: '100%', borderRadius: radius.surface },
   previewPhoto: { aspectRatio: roundPhotoAspectRatio, marginBottom: spacing.lg },

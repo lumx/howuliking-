@@ -70,7 +70,13 @@ class MediaUploads {
             throw new ApiFailure(HttpStatus.CONTENT_TOO_LARGE, "IMAGE_TOO_LARGE", "Choose a smaller photo.");
         }
         normalizeRound(input.getRound());
-        String fingerprint = replay.fingerprint(input);
+        // Preserve the fingerprint of queued reservations made by older clients.
+        var fingerprintInput = json.valueToTree(input);
+        if (fingerprintInput.get("round") instanceof tools.jackson.databind.node.ObjectNode roundNode) {
+            if (input.getRound().getSourceEditionId() == null) roundNode.remove("sourceEditionId");
+            if (input.getRound().getMeasurementRevision() == null) roundNode.remove("measurementRevision");
+        }
+        String fingerprint = replay.fingerprint(fingerprintInput);
         var existing = find(owner, key, true);
         boolean resuming = existing != null;
         if (existing == null) {
@@ -250,7 +256,8 @@ class MediaUploads {
             UUID roundId = null;
             if (intention != null) {
                 var request = new PublishRoundRequest(intention.getTitle(), claim.token(),
-                        intention.getQuestions(), intention.getRecipients());
+                        intention.getQuestions(), intention.getRecipients()).sourceEditionId(intention.getSourceEditionId())
+                        .measurementRevision(intention.getMeasurementRevision());
                 var round = rounds.publishQueued(claim.owner(), intention.getPublishKey(), request, payload.audience());
                 if (!claim.token().equals(round.getAssetId())) {
                     throw new ApiFailure(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH", "This round was already sent.");

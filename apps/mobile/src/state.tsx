@@ -1,3 +1,4 @@
+import { clearPhoneTemplates } from './phone-templates';
 import 'react-native-url-polyfill/auto';
 import { PropsWithChildren, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Platform } from 'react-native';
@@ -827,6 +828,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             clearDeletedPushDevices(user.id),
             clearPendingRoundUpload(user.id),
             clearRoundDraft(user.id),
+            clearPhoneTemplates(user.id),
             AsyncStorage.getAllKeys().then((keys) =>
               AsyncStorage.multiRemove(keys.filter((key) => key.startsWith(inviteStoragePrefix(user.id))))),
           ]);

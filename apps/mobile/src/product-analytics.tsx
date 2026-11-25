@@ -21,7 +21,7 @@ type Controls = { currentGrant: () => string | undefined; choice?: ProductChoice
   decide: (enabled: boolean) => void; record: RecordStep; begin: () => RecordStep; refresh: () => void };
 const Context = createContext<Controls>({ currentGrant: noGrant, pending: false, busy: false, error: '', decide: idle, record: idle, begin: () => idle, refresh: idle });
 export const useProductAnalytics = () => useContext(Context);
-export const productNotice = 'Help improve creating rounds, voting speed and feature choices. We measure selected actions, app version, platform and completed rounds and votes using self-hosted Umami. Across your phones we also measure which notification types the push service accepts and which you open, and whether an invite leads to a usable ballot or vote. Linked events last up to 90 days. Turn this off in Profile to erase linked analytics across your phones. You can use every feature either way.';
+export const productNotice = 'Help improve creating rounds, voting speed and feature choices. We measure selected actions, app version, platform and completed rounds and votes using self-hosted Umami. Across your phones we also measure which notification types the push service accepts and which you open, and whether an invite leads to a usable ballot or vote. A published round using a listed template also adds to its visible use count. We keep your contribution total until you withdraw. Linked events last up to 90 days. Turn this off in Profile to erase linked analytics across your phones. You can use every feature either way.';
 
 export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithChildren<{ tap?: NotificationTap; consumed: (tap: NotificationTap) => void }>) {
   const { sessionId, sessionAccountId, demoMode } = useSession();
@@ -102,7 +102,7 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
         if (!active() || read !== fetching) return;
         if (marker) {
           if ((latest.revision ?? 'first') === marker) {
-            latest = await client.setProductAnalytics({ productDecision: { enabled: false, noticeVersion: 2,
+            latest = await client.setProductAnalytics({ productDecision: { enabled: false, noticeVersion: 3,
               revision: latest.revision } }, options);
           }
           if (!active() || read !== fetching) return;
@@ -125,7 +125,7 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
           setPending(true);
           await AsyncStorage.setItem(key, marker).catch(() => {});
         }
-        const next = await client.setProductAnalytics({ productDecision: { enabled, noticeVersion: 2,
+        const next = await client.setProductAnalytics({ productDecision: { enabled, noticeVersion: 3,
           revision: value.revision } }, options);
         if (!active()) return;
         await AsyncStorage.removeItem(key);

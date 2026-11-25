@@ -52,8 +52,11 @@ export type Person = {
   avatarId?: string | null; acceptedTermsVersion?: number;
 };
 export type Group = { id: string; name: string; members: Person[]; memberIds: string[] };
-export type Template = { id: string; title: string; questions: Question[]; isPublic?: boolean; shareId?: string | null };
+export type Template = { id: string; title: string; questions: Question[]; isPublic?: boolean; shareId?: string | null;
+  description?: string; tagIds?: string[]; borrowed?: boolean; sourceId?: string; sourceShareId?: string;
+  listed?: boolean; everListed?: boolean; phone?: boolean };
 type CreateRoundInput = {
+  sourceEditionId?: string; measurementRevision?: string;
   title: string;
   assetId: string;
   questions: Question[];
@@ -132,7 +135,7 @@ export const api = {
       idempotencyKey: body.idempotencyKey,
       publishRoundRequest: {
         title: body.title,
-        assetId: body.assetId,
+        assetId: body.assetId, sourceEditionId: body.measurementRevision ? body.sourceEditionId : undefined, measurementRevision: body.measurementRevision,
         questions: body.questions.map((item) => item.prompt),
         recipients: { friendIds: body.friendIds, groupIds: body.groupIds },
       },
@@ -159,11 +162,6 @@ export const api = {
 
   publishTemplate: (id: string, sessionId: string) => clients(sessionId).templates.publishTemplate({ id }),
   copyPublicTemplate: (shareId: string, sessionId: string) => clients(sessionId).templates.copyPublicTemplate({ shareId }),
-  publicTemplate: async (shareId: string) => {
-    const item = await new TemplatesApi(createApiConfiguration({ anonymous: true })).getPublicTemplate({ shareId });
-    return { id: item.shareId, title: item.name, shareId: item.shareId, isPublic: true, questions: item.questions.map((prompt, position) => ({ id: `${item.shareId}-${position}`, prompt, position })) };
-  },
-
   notificationPreferences: (sessionId: string) => clients(sessionId).activity.getNotificationPreferences(),
   updateNotificationPreference: (category: 'friendActivity' | 'roundInvites' | 'roundUpdates', enabled: boolean, sessionId: string) =>
     clients(sessionId).activity.updateNotificationPreference({ notificationPreferenceChange: { category, enabled } }),

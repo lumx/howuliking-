@@ -1,24 +1,38 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, SectionList, Share, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { PageControls, templateRow as mapTemplate, useDirectory } from '@/use-directory';
 import { ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { ChoiceRow } from '@/components/action-row';
-import { Button, Divider, Header, IconButton, Notice, Screen, ScrollScreen, SearchField, SectionHeading, TextField } from '@/components/ui';
+import { Button, Divider, Header, IconButton, Notice, Screen, ScrollScreen, Segments, SearchField, SectionHeading, TextField } from '@/components/ui';
 import { describeApiError } from '@/api-errors';
 import { DoneButton } from '@/components/done-button';
+import { DirectoryBrowser, TagPicker } from '@/components/template-discovery';
+import { deletePhoneTemplate, phoneTemplate, phoneTemplates, recoverPhoneTemplates, sameSnapshot, syncReceipt, writePhoneTemplate, type PhoneTemplate } from '@/phone-templates';
+import { readRoundDraft } from '@/round-draft';
 import { Dialog } from '@/components/dialog';
 import { QuestionEditor } from '@/components/question-editor';
 import { appendPendingQuestion, questionDraftError, type QuestionDraft } from '@/question-draft';
-import { createOrRetryTemplate, type TemplateAttempt } from '@/save-template';
-import { apiBaseUrl, createApiConfiguration, type Template } from '@/api';
+import { copyOrRetryTemplate, createOrRetryTemplate, type TemplateAttempt } from '@/save-template';
+import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent, type Template } from '@/api';
 import { useData, useSession } from '@/state';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
 
-type TemplateRow = Template & { builtIn: boolean };
-type TemplateDraft = QuestionDraft & { id?: string; title: string };
+type TemplateRow = Template & { builtIn: boolean; alsoOnline?: boolean };
+type Destination = 'PHONE' | 'PRIVATE' | 'LINK' | 'LISTED';
+type TemplateDraft = QuestionDraft & { original?: TemplateRow; title: string; description: string; tags: string[]; destination: Destination; sourceId?: string };
+const destinations = [
+  { key: 'PHONE', label: 'On this phone' }, { key: 'PRIVATE', label: 'Private online' },
+  { key: 'LINK', label: 'Anyone signed in with the link' }, { key: 'LISTED', label: 'Public directory' },
+] as const;
+const tabs = [{ key: 'mine', label: 'My templates' }, { key: 'discover', label: 'Discover' }, { key: 'favourites', label: 'Favourites' }] as const;
+const emptyDraft: TemplateDraft = { title: '', description: '', tags: [], destination: 'PHONE', questions: [] };
+function libraryStatus(item: TemplateRow) {
+  const storage = item.alsoOnline ? 'On this phone and private online' : item.phone ? 'On this phone' : item.listed ? 'Listed publicly' : item.isPublic ? 'Link access' : 'Private online';
+  return item.borrowed ? 'Saved copy · ' + storage : storage;
+}
 
 function templateClient(sessionId?: string) {
   return new TemplatesApi(createApiConfiguration({ sessionId }));
@@ -29,17 +43,73 @@ function shareUrl(shareId: string) {
 }
 
 export default function Templates() {
+  const { user, sessionId, demoMode } = useSession();
+  const { author, editPhone, fromDraft, picker } = useLocalSearchParams();
+  return <Library key={JSON.stringify([sessionId ?? user?.id ?? (demoMode ? 'demo' : 'guest'), author, editPhone, fromDraft, picker])} />;
+}
+
+function Library() {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
   const { templates: demoTemplates, setDemoTemplates } = useData();
   const { sessionId, user, loading: sessionLoading, demoMode } = useSession();
   const [search, setSearch] = useState('');
-  const page = useDirectory('templates', search);
-  const items = useMemo(() => demoMode
-    ? demoTemplates.filter(t => [t.title, ...t.questions.map(q => q.prompt)].join(' ').toLowerCase().includes(search.toLowerCase()))
-      .map(t => ({ ...t, builtIn: t.id.startsWith('t-') }))
-    : page.items.map(mapTemplate), [demoMode, demoTemplates, search, page.items]);
+  const params = useLocalSearchParams<{ picker?: string; author?: string; editPhone?: string; fromDraft?: string }>();
+  const [tab, setTab] = useState<'mine' | 'discover' | 'favourites'>(params.author ? 'discover' : 'mine');
+  const page = useDirectory('templates', search, tab === 'mine');
+  const [local, setLocal] = useState<PhoneTemplate[]>([]);
+  const owner = user?.id;
+  const reloadPhone = useCallback(() => {
+    if (!owner || demoMode) return;
+    recoverPhoneTemplates(owner);
+    setLocal(phoneTemplates(owner));
+  }, [owner, demoMode]);
+  const started = useRef(false);
+  useFocusEffect(useCallback(() => {
+    if (!owner || demoMode) return;
+    let active = true;
+    try {
+      reloadPhone();
+      if (!started.current && (params.editPhone || params.fromDraft)) {
+        if (params.editPhone) {
+          const source = phoneTemplate(owner, params.editPhone);
+          if (source) { started.current = true; startEdit(source); }
+        } else void readRoundDraft(owner).then(async value => {
+          if (!active || !value) return;
+          const selected = value.selectedTemplateId;
+          let original: TemplateRow | undefined;
+          if (selected?.startsWith('phone-')) original = phoneTemplate(owner, selected);
+          else if (selected && sessionId) {
+            try { original = mapTemplate(await templateClient(sessionId).getTemplate({ id: selected })); }
+            catch (cause) { if (!(cause instanceof ResponseError && cause.response.status === 404)) throw cause; }
+          }
+          if (!active) return;
+          started.current = true;
+          if (original?.borrowed) {
+            setDraft({ ...emptyDraft, original, questions: value.questions, title: original.title,
+              description: original.description ?? '', tags: original.tagIds ?? [] });
+          } else setDraft({ ...emptyDraft, questions: value.questions, title: value.title, sourceId: value.templateOriginId ?? value.sourceEditionId });
+        }).catch(() => { if (active) setError('Couldn’t open your draft.'); });
+      }
+    } catch { setError('Couldn’t open the templates on this phone.'); }
+    return () => { active = false; };
+  }, [owner, sessionId, demoMode, params.editPhone, params.fromDraft, reloadPhone]));
+  const items = useMemo<TemplateRow[]>(() => {
+    if (demoMode) return demoTemplates.filter(t => [t.title, ...t.questions.map(q => q.prompt)].join(' ').toLowerCase().includes(search.toLowerCase()))
+      .map(t => ({ ...t, builtIn: t.id.startsWith('t-') }));
+    const online = page.items.map(mapTemplate);
+    const borrowed = new Map(online.filter(t => t.borrowed && t.sourceId).map(t => [t.sourceId, t]));
+    const merged = new Set<string>();
+    const needle = search.trim().toLowerCase();
+    const phone = local.filter(t => [t.title, ...t.questions.map(q => q.prompt)].some(s => s.toLowerCase().includes(needle))).map(t => {
+      const copy = t.borrowed && t.sourceId ? borrowed.get(t.sourceId) : undefined;
+      if (!copy || !sameSnapshot(t, copy)) return t;
+      merged.add(copy.id);
+      return { ...t, alsoOnline: true };
+    });
+    return [...phone, ...online.filter(t => !merged.has(t.id))];
+  }, [demoMode, demoTemplates, search, page.items, local]);
   const loading = page.loading;
   const loadError = page.error;
   const [saving, setSaving] = useState(false);
@@ -62,13 +132,16 @@ export default function Templates() {
     setNotice(undefined);
     setError(undefined);
     attempt.current = null;
-    setDraft({ title: '', questions: [] });
+    setDraft({ ...emptyDraft });
   }
 
   function startEdit(item: TemplateRow) {
     setNotice(undefined);
     setError(undefined);
-    setDraft({ id: item.id, title: item.title, questions: item.questions.map((question) => ({ ...question })) });
+    attempt.current = null;
+    setDraft({ original: item, title: item.title, description: item.description ?? '', tags: item.tagIds ?? [],
+      destination: item.phone || item.borrowed ? 'PHONE' : item.listed ? 'LISTED' : item.isPublic ? 'LINK' : 'PRIVATE',
+      questions: item.questions.map(question => ({ ...question })) });
   }
 
   async function saveDraft() {
@@ -89,8 +162,8 @@ export default function Templates() {
           title,
           questions: ready.questions.map((question, position) => ({ ...question, prompt: questions[position], position })),
         };
-        if (draft.id) {
-          setDemoTemplates((current) => current.map((item) => item.id === draft.id ? { ...item, ...edits } : item));
+        if (draft.original) {
+          setDemoTemplates((current) => current.map((item) => item.id === draft.original?.id ? { ...item, ...edits } : item));
         } else {
           const local = { ...edits, id: randomUUID(), builtIn: false, isPublic: false, shareId: null };
           setDemoTemplates((current) => [...current, local]);
@@ -99,11 +172,40 @@ export default function Templates() {
         setNotice('Template saved.');
         return;
       }
-      const client = templateClient(sessionId);
-      const templateInput = { name: title, questions };
-      if (draft.id) await client.saveTemplate({ id: draft.id, templateInput });
-      else await createOrRetryTemplate(client, templateInput, attempt);
+      if (!owner || !sessionId) return;
+      const original = draft.original;
+      const changedQuestions = !original || original.questions.length !== questions.length ||
+        questions.some((prompt, index) => original.questions[index].prompt !== prompt);
+      const changedMetadata = original && (title !== original.title || draft.description.trim() !== (original.description ?? '') ||
+        [...draft.tags].sort().join() !== [...(original.tagIds ?? [])].sort().join());
+      const fork = original?.borrowed || original?.everListed && changedQuestions;
+      if (original?.borrowed && !changedQuestions && !changedMetadata) {
+        setError('Change the title, description, tags or questions to create your own edition.');
+        return;
+      }
+      if (draft.destination === 'LISTED' && !draft.description.trim()) {
+        setError('Add a short description to list your template.'); return;
+      }
+      const sourceId = original?.borrowed ? original.sourceId : fork ? original?.id : original?.sourceId ?? draft.sourceId;
+      if (draft.destination === 'PHONE') {
+        const id = original?.phone && !fork ? original.id : 'phone-' + randomUUID();
+        writePhoneTemplate(owner, { id, title, phone: true, builtIn: false, sourceId, description: draft.description.trim(),
+          sourceShareId: original?.borrowed ? original.sourceShareId : fork ? original?.shareId ?? undefined : original?.sourceShareId,
+          tagIds: draft.tags, questions: ready.questions.map((q, i) => ({ ...q, prompt: questions[i], position: i })) });
+        reloadPhone();
+      } else {
+        const client = templateClient(sessionId);
+        if (original?.phone && original.borrowed) await syncReceipt(owner, sessionId, original as PhoneTemplate);
+        const templateInput = { name: title, questions, description: draft.description.trim(), tagIds: new Set(draft.tags), sourceId, visibility: draft.destination };
+        const updating = original && !original.phone && !fork;
+        if (updating) await client.saveTemplate({ id: original.id, templateInput });
+        else await createOrRetryTemplate(client, templateInput, attempt);
+        if (!isApiSessionCurrent(sessionId)) return;
+        if (original?.phone && !fork) deletePhoneTemplate(owner, original.id);
+        reloadPhone();
+      }
       setDraft(null);
+      setTab('mine');
       setNotice('Template saved.');
       await page.refresh();
     } catch (cause) {
@@ -118,10 +220,15 @@ export default function Templates() {
   }
 
   function useTemplate(item: TemplateRow) {
-    router.push({ pathname: '/new-round', params: { templateId: item.id } });
+    openRound(item.id);
+  }
+  function openRound(templateId: string) {
+    const route = { pathname: '/new-round' as const, params: { templateId, selection: randomUUID() } };
+    if (params.picker) router.dismissTo(route);
+    else router.push(route);
   }
 
-  async function manage(item: TemplateRow, action: 'publish' | 'unpublish' | 'delete' | 'share') {
+  async function manage(item: TemplateRow, action: 'unpublish' | 'delete' | 'share' | 'online') {
     if (saving) return;
     if (!demoMode && !sessionId) { goToSignIn(); return; }
     setSaving(true);
@@ -129,22 +236,28 @@ export default function Templates() {
     setNotice(undefined);
     try {
       if (action === 'share') {
-        if (item.shareId) await Share.share({ message: `${item.title}\n${shareUrl(item.shareId)}` });
+        if (item.shareId) await Share.share({ message: shareUrl(item.shareId) });
         return;
       }
       const client = templateClient(sessionId);
-      if (action === 'delete') {
-        if (!demoMode) await client.deleteTemplate({ id: item.id });
+      if (action === 'online' && owner && item.sourceShareId) {
+        const id = await copyOrRetryTemplate(client, owner, item.sourceShareId);
+        const online = mapTemplate(await client.getTemplate({ id }));
+        if (!sessionId || !isApiSessionCurrent(sessionId)) return;
+        const matches = sameSnapshot(item, online);
+        if (matches) deletePhoneTemplate(owner, item.id);
+        reloadPhone(); setManagedId(undefined);
+        setNotice(matches ? 'Saved privately online.' : 'The online copy differs. Your original copy is still on this phone.');
+      } else if (action === 'delete') {
+        if (item.phone && owner) deletePhoneTemplate(owner, item.id);
+        else if (!demoMode) await client.deleteTemplate({ id: item.id });
         removeLocal(item.id);
         setManagedId(undefined);
         setNotice('Template deleted.');
       } else {
-        const publish = action === 'publish';
-        const updated = demoMode
-          ? { ...item, isPublic: publish, shareId: publish ? item.shareId ?? item.id : null }
-          : mapTemplate(await (publish ? client.publishTemplate({ id: item.id }) : client.unpublishTemplate({ id: item.id })));
-        if (demoMode) setDemoTemplates((current) => current.map((value) => value.id === item.id ? updated : value));
-        setNotice(publish ? 'Template published. You can share its link now.' : 'Template unpublished.');
+        if (demoMode) setDemoTemplates(current => current.map(value => value.id === item.id ? { ...value, isPublic: false, shareId: null } : value));
+        else await client.unpublishTemplate({ id: item.id });
+        setNotice('Template unpublished.');
       }
       if (!demoMode && action !== 'delete') void page.refresh();
     } catch (cause) {
@@ -156,7 +269,7 @@ export default function Templates() {
 
   function removeLocal(id: string) {
     if (demoMode) setDemoTemplates(current => current.filter(item => item.id !== id));
-    else page.remove(id);
+    else { page.remove(id); setLocal(current => current.filter(item => item.id !== id)); }
   }
 
   function endSelection() {
@@ -174,7 +287,8 @@ export default function Templates() {
     try {
       for (const id of selected) {
         try {
-          if (!demoMode) await client.deleteTemplate({ id });
+          if (id.startsWith('phone-') && owner) deletePhoneTemplate(owner, id);
+          else if (!demoMode) await client.deleteTemplate({ id });
         } catch (failure) {
           if (!(failure instanceof ResponseError && failure.response.status === 404)) throw failure;
         }
@@ -199,14 +313,11 @@ export default function Templates() {
       ]);
   }
 
-  function confirmManagement(item: TemplateRow, action: 'publish' | 'delete') {
-    const publish = action === 'publish';
-    Alert.alert(publish ? 'Publish this template?' : 'Delete template?',
-      publish ? 'Anyone with the link can read and copy these questions.' : `“${item.title}” will be removed from your templates.`, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: publish ? 'Publish' : 'Delete', style: publish ? 'default' : 'destructive',
-          onPress: () => { void manage(item, action); } },
-      ]);
+  function confirmDelete(item: TemplateRow) {
+    Alert.alert(item.alsoOnline ? 'Remove phone copy?' : 'Delete template?', item.alsoOnline
+      ? 'Your private online copy will still be in My templates.' : '“' + item.title + '” will be removed from your templates.', [
+      { text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => void manage(item, 'delete') },
+    ]);
   }
 
   if (!sessionLoading && !demoMode && !user) {
@@ -225,12 +336,23 @@ export default function Templates() {
         <QuestionEditor disabled={saving} draft={draft} contentStyle={styles.content}
           onChange={(change) => setDraft((current) => current ? { ...current, ...change } : current)}
           header={<>
-            <Header title={draft.id ? 'Edit template' : 'New template'}
+            <Header title={draft.original?.borrowed ? 'Customize a copy' : draft.original ? 'Edit template' : 'New template'}
               right={<Button label="Cancel" variant="ghost" disabled={saving} onPress={() => { setDraft(null); setError(undefined); }} />} />
             <TextField label="Name" editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
               placeholder="A night out" maxLength={80} />
+            {!demoMode && <>
+              <TextField label="Short description" value={draft.description} maxLength={160} editable={!saving}
+                onChangeText={description => setDraft({ ...draft, description })} />
+              {sessionId && <TagPicker value={draft.tags} sessionId={sessionId} onChange={tags => setDraft({ ...draft, tags })} />}
+            </>}
           </>}
           footer={<>
+            {!demoMode && <><SectionHeading title="Save template" />
+              {destinations.map(d =>
+                <ChoiceRow key={d.key} label={d.key === 'PHONE' && draft.original && !draft.original.phone ? 'Save a separate phone copy' : d.label}
+                  checked={draft.destination === d.key} disabled={saving} onPress={() => setDraft({ ...draft, destination: d.key })} />)}
+              {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
+            </>}
             <Notice message={error ?? ''} />
             <Button label={saving ? 'Saving…' : 'Save template'} onPress={saveDraft} disabled={saving} />
           </>}
@@ -238,6 +360,19 @@ export default function Templates() {
       </Screen>
     );
   }
+
+  const header = <>
+    <Header title="Templates" right={selecting
+              ? <Button label="Cancel" variant="ghost" disabled={saving} onPress={endSelection} />
+              : <View style={styles.tools}>
+                <IconButton label="New template" icon="add-outline" accent onPress={startNew} />
+                <DoneButton />
+              </View>} />
+    {!selecting && sessionId && owner && !demoMode && <Segments options={tabs} value={tab}
+      onChange={value => { setTab(value); setManagedId(undefined); setError(undefined); }} />}
+  </>;
+  if (tab !== 'mine' && sessionId && owner) return <Screen><DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
+    sessionId={sessionId} owner={owner} onUse={openRound} initialAuthor={params.author} /></Screen>;
 
   return (
     <Screen>
@@ -250,12 +385,8 @@ export default function Templates() {
         contentContainerStyle={styles.content}
         ListHeaderComponent={
           <>
-            <Header title="Templates" right={selecting
-              ? <Button label="Cancel" variant="ghost" disabled={saving} onPress={endSelection} />
-              : <View style={styles.tools}>
-                <IconButton label="New template" icon="add-outline" accent onPress={startNew} />
-                <DoneButton />
-              </View>} />
+            {header}
+            {!managed && !selecting && <Notice message={error ?? ''} />}
             <SearchField label="Search templates" value={search} onChangeText={setSearch} editable={!selecting} />
             {!managed && <Notice message={notice ?? ''} tone="success" />}
           </>
@@ -265,7 +396,7 @@ export default function Templates() {
           action={!selecting && section.title === 'Your templates' &&
             <Button label="Select" variant="ghost" onPress={() => { setSelecting(true); setNotice(undefined); }} />} />}
         renderItem={({ item }) => selecting ? <ChoiceRow label={item.title}
-          detail={item.isPublic ? 'Public' : 'Private'} checked={selected.includes(item.id)} disabled={saving}
+          detail={libraryStatus(item)} checked={selected.includes(item.id)} disabled={saving}
           onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} />
           : <TemplateCard item={item} onUse={useTemplate} onManage={() => {
             setError(undefined);
@@ -286,17 +417,32 @@ export default function Templates() {
           <Notice message={notice ?? ''} tone="success" />
           <Notice message={error ?? ''} />
           <Button label="Edit template" onPress={() => { setManagedId(undefined); startEdit(managed); }} disabled={saving} />
-          {managed.isPublic ? <>
-            <Button label="Share link" onPress={() => { void manage(managed, 'share'); }} variant="secondary" disabled={saving} />
-            <Button label="Unpublish template" onPress={() => { void manage(managed, 'unpublish'); }} variant="ghost" disabled={saving} />
-          </> : (
-            <Button label="Publish template" onPress={() => confirmManagement(managed, 'publish')} variant="secondary" disabled={saving} />
-          )}
-          <Button label="Delete template" onPress={() => confirmManagement(managed, 'delete')} variant="danger" disabled={saving} />
+          {managed.phone && managed.borrowed && managed.sourceShareId && !managed.alsoOnline && <Button label="Save privately online" variant="secondary"
+            disabled={saving} onPress={() => void manage(managed, 'online')} />}
+          {managed.sourceId && sessionId && <SourceCredit sourceId={managed.sourceId} sessionId={sessionId}
+            onOpen={id => { setManagedId(undefined); router.push({ pathname: '/t/[id]', params: { id } }); }} />}
+          {managed.isPublic && <>
+            <Button label="Share link" onPress={() => void manage(managed, 'share')} variant="secondary" disabled={saving} />
+            <Button label="Unpublish template" onPress={() => void manage(managed, 'unpublish')} variant="ghost" disabled={saving} />
+          </>}
+          <Button label={managed.alsoOnline ? 'Remove phone copy' : 'Delete template'} onPress={() => confirmDelete(managed)} variant="danger" disabled={saving} />
         </Dialog>
       ) : null}
     </Screen>
   );
+}
+
+function SourceCredit({ sourceId, sessionId, onOpen }: { sourceId: string; sessionId: string; onOpen: (shareId: string) => void }) {
+  const [credit, setCredit] = useState<{ title: string; shareId: string }>();
+  useEffect(() => {
+    const request = new AbortController();
+    setCredit(undefined);
+    templateClient(sessionId).getTemplate({ id: sourceId }, { signal: request.signal }).then(value => {
+      if (!request.signal.aborted && value.listed && value.shareId) setCredit({ title: value.name, shareId: value.shareId });
+    }).catch(() => {});
+    return () => request.abort();
+  }, [sourceId, sessionId]);
+  return credit ? <Button label={'Based on ' + credit.title} variant="ghost" onPress={() => onOpen(credit.shareId)} /> : null;
 }
 
 type TemplateAction = (item: TemplateRow) => void;
@@ -310,10 +456,10 @@ function TemplateCard({ item, onUse, onManage }: {
   const colors = useColors();
   const { width, fontScale } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
-  const { builtIn, isPublic, questions } = item;
+  const { builtIn, questions } = item;
   const stackActions = (width - 2 * spacing.md) / fontScale < 270;
   const count = `${questions.length} ${questions.length === 1 ? 'question' : 'questions'}`;
-  const detail = builtIn ? count : `${count} · ${isPublic ? 'Public' : 'Private'}`;
+  const detail = builtIn ? count : `${count} · ${libraryStatus(item)}`;
   return (
     <View style={styles.template}>
       <View style={stackActions ? styles.stackedTemplateRow : styles.templateRow}>
@@ -321,7 +467,7 @@ function TemplateCard({ item, onUse, onManage }: {
           accessibilityLabel={`${item.title}, ${detail}`} accessibilityHint={expanded ? 'Hide questions' : 'Show all questions'}
           onPress={() => setExpanded(current => !current)}>
           <Text style={styles.cardTitle}>{item.title}</Text>
-          {!expanded && <Text numberOfLines={2} style={styles.questions}>{questions.map(question => question.prompt).join(' · ')}</Text>}
+          {item.description && <Text numberOfLines={2} style={styles.questions}>{item.description}</Text>}
           <View style={styles.disclosure}><Text style={styles.count}>{detail}</Text>
             <Ionicons accessible={false} name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.muted} />
           </View>

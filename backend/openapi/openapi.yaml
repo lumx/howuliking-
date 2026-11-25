@@ -734,6 +734,96 @@ paths:
           description: "Success"
         default:
           "$ref": "#/components/responses/Problem"
+  "/v1/template-directory":
+    get:
+      tags: [Discovery]
+      operationId: searchListings
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 120}}
+        - {name: tags, in: query, schema: {type: string, maxLength: 120}}
+        - {name: sort, in: query, schema: {type: string, pattern: "^(match|newest|rated|used)$"}}
+        - {name: author, in: query, schema: {type: string, maxLength: 120}}
+        - {name: favourites, in: query, schema: {type: boolean}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 256}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ListingPage'}}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/template-directory/tags":
+    get:
+      tags: [Discovery]
+      operationId: templateTags
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json: {schema: {type: array, items: {$ref: '#/components/schemas/TemplateTag'}}}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/templates/{id}/visibility":
+    put:
+      tags: [Discovery]
+      operationId: setTemplateVisibility
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/VisibilityInput'}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Template'}}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/public/templates/{shareId}/save":
+    put:
+      tags: [Discovery]
+      operationId: recordTemplateSave
+      parameters:
+        - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204': {description: Success}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/public/templates/{shareId}/favourite":
+    put:
+      tags: [Discovery]
+      operationId: favouriteTemplate
+      parameters:
+        - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204': {description: Success}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [Discovery]
+      operationId: unfavouriteTemplate
+      parameters:
+        - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204': {description: Success}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/public/templates/{shareId}/rating":
+    put:
+      tags: [Discovery]
+      operationId: rateTemplate
+      parameters:
+        - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/TemplateStars'}}
+      responses:
+        '204': {description: Success}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [Discovery]
+      operationId: removeTemplateRating
+      parameters:
+        - {name: shareId, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204': {description: Success}
+        default: {$ref: '#/components/responses/Problem'}
   "/v1/templates/{id}/publish":
     post:
       tags:
@@ -782,7 +872,6 @@ paths:
       tags:
         - "Templates"
       operationId: "getPublicTemplate"
-      security: []
       parameters:
         -
           name: "shareId"
@@ -1786,9 +1875,62 @@ components:
       required:
         - "name"
         - "memberIds"
+    TemplateTag:
+      type: object
+      required: [id, label, groupName]
+      properties:
+        id: {type: string}
+        label: {type: string}
+        groupName: {type: string}
+    VisibilityInput:
+      type: object
+      required: [visibility]
+      properties:
+        visibility: {type: string, enum: [PRIVATE, LINK, LISTED]}
+    TemplateStars:
+      type: object
+      required: [stars]
+      properties:
+        stars: {type: integer, minimum: 1, maximum: 5}
+    Listing:
+      type: object
+      required: [id, shareId, name, author, questionCount, ratingCount, starSum, favouriteCount, useCount, favourited, saved, owned, listed, tagIds]
+      properties:
+        id: {type: string, format: uuid}
+        shareId: {type: string, format: uuid}
+        name: {type: string}
+        privateCopyId: {type: string, format: uuid}
+        description: {type: string}
+        author: {type: string}
+        questionCount: {type: integer}
+        ratingCount: {type: integer}
+        starSum: {type: integer, format: int64}
+        favouriteCount: {type: integer}
+        useCount: {type: integer, format: int64}
+        favourited: {type: boolean}
+        saved: {type: boolean}
+        owned: {type: boolean}
+        listed: {type: boolean}
+        myRating: {type: integer}
+        tagIds: {type: array, items: {type: string}}
+    ListingPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Listing'}}
+        nextCursor: {type: string}
+        authorTemplateCount: {type: integer}
+        authorRatingCount: {type: integer, format: int64}
+        authorStarSum: {type: integer, format: int64}
     Template:
       type: "object"
       properties:
+        description: {type: string, maxLength: 160}
+        tagIds: {type: array, maxItems: 3, uniqueItems: true, items: {type: string}}
+        sourceId: {type: string, format: uuid}
+        borrowed: {type: boolean}
+        listed: {type: boolean}
+        everListed: {type: boolean}
         id:
           type: "string"
           format: "uuid"
@@ -1819,6 +1961,10 @@ components:
       description: "A template requires a nonblank name and 1–10 nonblank questions in display order."
       type: "object"
       properties:
+        visibility: {type: string, enum: [PRIVATE, LINK, LISTED]}
+        description: {type: string, maxLength: 160}
+        tagIds: {type: array, maxItems: 3, nullable: true, default: null, uniqueItems: true, items: {type: string}}
+        sourceId: {type: string, format: uuid}
         name:
           type: "string"
           minLength: 1
@@ -1837,6 +1983,9 @@ components:
     PublicTemplate:
       type: "object"
       properties:
+        listing: {$ref: '#/components/schemas/Listing'}
+        sourceTitle: {type: string}
+        sourceShareId: {type: string, format: uuid}
         shareId:
           type: "string"
           format: "uuid"
@@ -1936,6 +2085,8 @@ components:
       type: "object"
       description: "Publishing requires an owned round photo, a nonblank title and 1–10 nonblank questions."
       properties:
+        sourceEditionId: {type: string, format: uuid}
+        measurementRevision: {type: string, format: uuid}
         title:
           type: "string"
           minLength: 1
@@ -2258,6 +2409,8 @@ components:
       type: "object"
       description: "A round submitted with a photo upload has the same title, question and audience requirements as direct publication."
       properties:
+        sourceEditionId: {type: string, format: uuid}
+        measurementRevision: {type: string, format: uuid}
         publishKey:
           type: "string"
           minLength: 1

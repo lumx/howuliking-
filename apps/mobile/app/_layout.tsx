@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, Stack, useRootNavigationState } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
-import { Linking, Platform, StyleSheet, useColorScheme } from 'react-native';
+import { AppState, Linking, Platform, StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { isApiSessionCurrent, termsVersion } from '@/api';
 import { TermsConsent } from '@/components/terms-consent';
@@ -16,6 +16,8 @@ import { ProductAnalyticsProvider } from '@/product-analytics';
 import { DiagnosticsProvider } from '@/diagnostics-settings';
 import { clearPicker, hasExplicitLaunchPath, interruptedPicker, recoveredPhoto } from '@/picker-recovery';
 import { RoundUploadProvider } from '@/round-upload';
+import { addNetworkStateListener } from 'expo-network';
+import { phoneTemplates, recoverPhoneTemplates, syncReceipt } from '@/phone-templates';
 import { useColors } from '@/theme';
 
 function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
@@ -58,6 +60,29 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
   const router = useRouter();
   const navigationKey = useRootNavigationState()?.key;
   const profileComplete = Boolean(user?.username);
+  useEffect(() => {
+    if (!sessionId || !sessionAccountId || user?.id !== sessionAccountId || demoMode) return;
+    const owner = sessionAccountId;
+    const session = sessionId;
+    let active = true;
+    let running = false;
+    async function sync() {
+      if (running || !active) return;
+      running = true;
+      try {
+        recoverPhoneTemplates(owner);
+        for (const item of phoneTemplates(owner)) {
+          if (!active || !isApiSessionCurrent(session)) break;
+          await syncReceipt(owner, session, item);
+        }
+      } catch { /* Pending receipts are retried on reconnect and foreground. */ }
+      finally { running = false; }
+    }
+    void sync();
+    const network = addNetworkStateListener(state => { if (state.isConnected) void sync(); });
+    const foreground = AppState.addEventListener('change', state => { if (state === 'active') void sync(); });
+    return () => { active = false; network.remove(); foreground.remove(); };
+  }, [sessionId, sessionAccountId, user?.id, demoMode]);
   useEffect(() => {
     if (Platform.OS !== 'android' || !navigationKey || !sessionAccountId || !sessionId || user?.id !== sessionAccountId) return;
     const owner = sessionAccountId;

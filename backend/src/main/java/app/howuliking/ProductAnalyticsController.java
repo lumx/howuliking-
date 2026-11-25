@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class ProductAnalyticsController implements ProductAnalyticsApi {
-    private static final int NOTICE = 2;
+    private static final int NOTICE = 3;
     private final JdbcClient jdbc;
     private final AccountService accounts;
     private final RoundService rounds;

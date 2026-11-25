@@ -14,6 +14,7 @@ registerProvider('save-template.ts', {
   '@howuliking/api-client': 'export class ResponseError extends Error {}',
 });
 const { createOrRetryTemplate, copyOrRetryTemplate } = await import('../src/save-template.ts');
+const { ResponseError } = await import('@howuliking/api-client');
 
 test('an edited retry recovers the original create and updates it once', async () => {
   const posts = [];
@@ -50,4 +51,41 @@ test('a lost copy response survives reopening and simultaneous retries reuse one
   assert.deepEqual(keys, [keys[0], keys[0]]);
   await retry();
   assert.notEqual(keys[0], keys[2]);
+});
+
+test('recovering a listed edition forks changed questions and reuses the fork key after response loss', async () => {
+  const posts = [];
+  const client = { async createTemplate(request) {
+    posts.push(request);
+    if (posts.length % 2 === 1) throw new Error('response lost');
+    return { id: posts.length === 2 ? 'original' : 'fork', everListed: true };
+  } };
+  const attempt = { current: null };
+  const original = { name: 'Karaoke', visibility: 'LISTED', questions: ['Music'] };
+  const edited = { ...original, questions: ['Music', 'Food'] };
+  await assert.rejects(createOrRetryTemplate(client, original, attempt));
+  await assert.rejects(createOrRetryTemplate(client, edited, attempt));
+  assert.equal(await createOrRetryTemplate(client, edited, attempt), 'fork');
+  assert.equal(await createOrRetryTemplate(client, edited, attempt), 'fork');
+  assert.equal(posts.length, 4);
+  assert.deepEqual(posts[0], posts[1]);
+  assert.deepEqual(posts[2], posts[3]);
+  assert.notEqual(posts[0].idempotencyKey, posts[2].idempotencyKey);
+  assert.deepEqual(posts[2].templateInput, { ...edited, sourceId: 'original' });
+});
+
+test('correcting a rejected fork keeps its original edition as the source', async () => {
+  const posts = [];
+  const client = { async createTemplate(request) {
+    posts.push(request);
+    if (posts.length === 2) throw Object.assign(new ResponseError(), { response: { status: 400 } });
+    return { id: posts.length === 1 ? 'original' : 'fork', everListed: true };
+  } };
+  const attempt = { current: null };
+  const original = { name: 'Games', visibility: 'LISTED', questions: ['Score'] };
+  assert.equal(await createOrRetryTemplate(client, original, attempt), 'original');
+  await assert.rejects(createOrRetryTemplate(client, { ...original, questions: [''] }, attempt));
+  const corrected = { ...original, questions: ['Difficulty'] };
+  assert.equal(await createOrRetryTemplate(client, corrected, attempt), 'fork');
+  assert.deepEqual(posts[2].templateInput, { ...corrected, sourceId: 'original' });
 });

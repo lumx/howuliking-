@@ -2,7 +2,6 @@ package app.howuliking.templates;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.OffsetDateTime;
 import java.util.*;
 
 import app.howuliking.ApiFailure;
@@ -20,13 +19,18 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class TemplateService {
-    private static final String SELECT_TEMPLATE = """
+    private static String selectTemplate(String sourceColumn) {
+        return """
             select t.updated_at page_key, t.id, t.name, t.description, t.visibility, t.public_token, t.created_at, t.updated_at, t.owner_id, t.create_fingerprint,
+                t.listed,t.first_listed_at,t.borrowed,%s as source_id,
+                array(select m.tag_id from template_tag_memberships m where m.template_id=t.id order by m.slot) as tags,
                 array(select q.prompt from template_questions q where q.template_id = t.id order by q.position) as questions
             from templates t
             left join accounts owner on owner.id = t.owner_id and owner.deleted_at is null and owner.suspended_at is null
             where (t.owner_id is null or owner.id is not null)
-            """;
+            """.formatted(sourceColumn);
+    }
+    private static final String SELECT_TEMPLATE = selectTemplate("t.source_id");
     private final JdbcTemplate jdbc;
     private final ContentScreeningService screening;
 
@@ -57,21 +61,53 @@ public class TemplateService {
     public TemplateView create(UUID owner, TemplateRequest request, String key) {
         lockActiveOwner(owner);
         validate(request);
-        String fingerprint = key == null ? null : replay.fingerprint(request.name().trim(), request.questions());
-        return insert(owner, request, key, fingerprint);
+        String fingerprint = request.description()==null && request.tagIds()==null && request.sourceId()==null
+                ? replay.fingerprint(request.name().trim(), request.questions())
+                : replay.fingerprint(request.name().trim(), request.questions(), request.description(), request.tagIds()==null ? null : new TreeSet<>(request.tagIds()), request.sourceId());
+        if (request.visibility() != null) fingerprint = replay.fingerprint(fingerprint, request.visibility());
+        if (key != null) {
+            var previous = previousWrite(owner, key, fingerprint);
+            if (previous.isPresent()) return previous.get();
+        }
+        if (request.sourceId() != null) {
+            // The phone's saved questions survive a removed source. Only keep a live,
+            // verified reference; guessing an ID must not reveal whether it exists.
+            UUID source = jdbc.query("""
+                    select t.id from templates t where t.id=? and (t.owner_id=? or exists
+                      (select 1 from template_saves s where s.account_id=? and s.template_id=t.id)
+                      or (t.listed and exists(select 1 from active_profiles p where p.id=t.owner_id)
+                        and not exists(select 1 from blocks b where (b.blocker_id=? and b.blocked_id=t.owner_id)
+                          or (b.blocked_id=? and b.blocker_id=t.owner_id)))) for key share
+                    """, (row, index) -> row.getObject(1, UUID.class), request.sourceId(), owner, owner, owner, owner)
+                    .stream().findFirst().orElse(null);
+            request = new TemplateRequest(request.name(), request.description(), request.questions(),
+                    request.tagIds(), source, request.visibility());
+        }
+        return insert(owner, request, key, fingerprint, false);
     }
 
-    private TemplateView insert(UUID owner, TemplateRequest request, String key, String fingerprint) {
+    private TemplateView insert(UUID owner, TemplateRequest request, String key, String fingerprint, boolean borrowed) {
         var inserted = jdbc.query("""
-                insert into templates(owner_id,name,description,create_key,create_fingerprint) values (?,?,?,?,?)
+                insert into templates(owner_id,name,description,create_key,create_fingerprint,source_id,borrowed) values (?,?,?,?,?,?,?)
                 on conflict(owner_id,create_key) do nothing returning id
-                """, (row, index) -> row.getObject(1, UUID.class), owner, request.name().trim(), request.description(), key, fingerprint);
+                """, (row, index) -> row.getObject(1, UUID.class), owner, request.name().trim(), request.description(), key, fingerprint,request.sourceId(),borrowed);
         if (inserted.isEmpty()) {
             return previousWrite(owner, key, fingerprint).orElseThrow(
                     () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is unavailable"));
         }
         UUID id = inserted.getFirst();
         replaceQuestions(id, request.questions());
+        if (borrowed) {
+            jdbc.update("""
+                    insert into template_tag_memberships(template_id,tag_id,slot)
+                    select ?,tag_id,slot from template_tag_memberships where template_id=?
+                    """, id, request.sourceId());
+        } else {
+            replaceTags(id, request.tagIds());
+        }
+        if (request.visibility() != null && !"PRIVATE".equals(request.visibility())) {
+            return visibility(owner, id, request.visibility());
+        }
         return get(owner, id);
     }
 
@@ -79,9 +115,17 @@ public class TemplateService {
     public TemplateView update(UUID owner, UUID id, TemplateRequest request) {
         own(owner, id);
         validate(request);
-        jdbc.update("update templates set name=?,description=?,updated_at=now() where id=?",
-            request.name().trim(), request.description(), id);
-        replaceQuestions(id, request.questions());
+        var previous = get(owner,id);
+        boolean changed = !previous.questions().equals(request.questions().stream().map(String::trim).toList());
+        if (previous.borrowed() || previous.everListed() && changed)
+            throw new ApiFailure(HttpStatus.CONFLICT,"NEW_EDITION_REQUIRED","Save your changes as a new template.");
+        boolean staysListed = request.visibility() == null ? previous.listed() : "LISTED".equals(request.visibility());
+        if (staysListed && request.description() != null && RoundText.isBlank(request.description())) throw descriptionRequired();
+        jdbc.update("update templates set name=?,description=coalesce(?,description),updated_at=now() where id=?",
+                request.name().trim(), request.description(), id);
+        if (changed) replaceQuestions(id, request.questions());
+        replaceTags(id, request.tagIds());
+        if (request.visibility() != null) return visibility(owner, id, request.visibility());
         return get(owner, id);
     }
 
@@ -92,9 +136,9 @@ public class TemplateService {
     }
 
     public TemplateView get(UUID owner, UUID id) {
-        return jdbc.query(SELECT_TEMPLATE + """
-            and t.id=? and (t.owner_id=? or t.owner_id is null or t.visibility='PUBLIC')
-            """, this::template, id, owner).stream().findFirst()
+        return jdbc.query(selectTemplate("case when t.owner_id=? then t.source_id end") + """
+            and t.id=? and (t.owner_id=? or t.owner_id is null or (t.listed and not exists(select 1 from blocks b where (b.blocker_id=? and b.blocked_id=t.owner_id) or (b.blocked_id=? and b.blocker_id=t.owner_id))))
+            """, this::template, owner, id, owner,owner,owner).stream().findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is unavailable"));
     }
 
@@ -107,7 +151,8 @@ public class TemplateService {
                     "This template cannot be published after moderation removal.");
         }
         var template = get(owner, id);
-        screening.checkText(template.name(), String.join(" ", template.questions()));
+        if (template.borrowed()) throw new ApiFailure(HttpStatus.CONFLICT,"BORROWED_COPY","Customize this copy before sharing it.");
+        screening.checkText(template.name(), template.description(), String.join(" ", template.questions()));
         if (template.shareId() != null) {
             return template;
         }
@@ -123,10 +168,37 @@ public class TemplateService {
         return get(owner, id);
     }
 
-    public TemplateView publicTemplate(String shareId) {
-        return jdbc.query(SELECT_TEMPLATE + "and t.owner_id is not null and t.public_token=? and t.visibility='PUBLIC'",
-                this::template, shareId).stream().findFirst()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is not public"));
+    @Transactional
+    public TemplateView visibility(UUID owner, UUID id, String visibility) {
+        if ("PRIVATE".equals(visibility)) return unpublish(owner,id);
+        var value = publish(owner,id);
+        boolean listed = "LISTED".equals(visibility);
+        if (listed && !Boolean.TRUE.equals(jdbc.queryForObject(
+                "select exists(select 1 from active_profiles where id=?)", Boolean.class, owner))) {
+            throw new ApiFailure(HttpStatus.CONFLICT, "PROFILE_REQUIRED", "Finish setting up your profile to list a template.");
+        }
+        if (listed && (RoundText.isBlank(value.description()) || value.description().length()>160)) throw descriptionRequired();
+        jdbc.update("""
+                update templates set listed=?, first_listed_at=case when ? then coalesce(first_listed_at,now())
+                else first_listed_at end where id=?
+                """,listed,listed,id);
+        return get(owner,id);
+    }
+
+    static ApiFailure unavailable() {
+        return new ApiFailure(HttpStatus.NOT_FOUND,"TEMPLATE_UNAVAILABLE","Template unavailable.");
+    }
+
+    private static ApiFailure descriptionRequired() {
+        return new ApiFailure(HttpStatus.BAD_REQUEST,"DESCRIPTION_REQUIRED","Add a description of up to 160 characters to list this template.");
+    }
+
+    private TemplateView sourceForCopy(UUID viewer,String shareId) {
+        return jdbc.query(SELECT_TEMPLATE + """
+                and t.public_token=? and t.visibility='PUBLIC' and not t.moderation_removed
+                and not exists(select 1 from blocks b where (b.blocker_id=? and b.blocked_id=t.owner_id)
+                    or (b.blocked_id=? and b.blocker_id=t.owner_id)) for share of t
+                """, this::template, shareId,viewer,viewer).stream().findFirst().orElseThrow(TemplateService::unavailable);
     }
 
     @Transactional
@@ -138,10 +210,15 @@ public class TemplateService {
             var previous = previousWrite(owner, key, fingerprint);
             if (previous.isPresent()) return previous.get();
         }
-        TemplateView source = publicTemplate(shareId);
-        var request = new TemplateRequest(source.name(), source.description(), source.questions());
+        TemplateView source = sourceForCopy(owner,shareId);
+        jdbc.update("insert into template_saves(account_id,template_id) values(?,?) on conflict do nothing",owner,source.id());
+        // The receipt serializes concurrent copy requests from different phones.
+        jdbc.queryForObject("select template_id from template_saves where account_id=? and template_id=? for update",UUID.class,owner,source.id());
+        var existing = jdbc.query(SELECT_TEMPLATE+" and t.owner_id=? and t.source_id=? and t.borrowed",this::template,owner,source.id());
+        if (!existing.isEmpty()) return existing.getFirst();
+        var request = new TemplateRequest(source.name(), source.description(), source.questions(),source.tagIds(),source.id(),null);
         validate(request);
-        return insert(owner, request, key, fingerprint);
+        return insert(owner, request, key, fingerprint,true);
     }
 
     private Optional<TemplateView> previousWrite(UUID owner, String key, String fingerprint) {
@@ -154,9 +231,23 @@ public class TemplateService {
 
     private TemplateView template(ResultSet rs, int row) throws SQLException {
         return new TemplateView(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("description"),
-                rs.getString("visibility"), rs.getString("public_token"), List.of((String[]) rs.getArray("questions").getArray()),
-                rs.getObject("created_at", OffsetDateTime.class), rs.getObject("updated_at", OffsetDateTime.class),
-                rs.getObject("owner_id") == null);
+                rs.getString("public_token"), List.of((String[]) rs.getArray("questions").getArray()),rs.getObject("owner_id")==null,
+                rs.getBoolean("listed"),rs.getObject("first_listed_at")!=null,rs.getBoolean("borrowed"),rs.getObject("source_id",UUID.class),
+                new LinkedHashSet<>(Arrays.asList((String[])rs.getArray("tags").getArray())));
+    }
+
+    private void replaceTags(UUID id, Set<String> tags) {
+        if (tags==null) return;
+        var prior = jdbc.queryForList("select tag_id from template_tag_memberships where template_id=?",String.class,id);
+        jdbc.update("delete from template_tag_memberships where template_id=?",id);
+        int slot=0;
+        for (String tag:tags) {
+            if (++slot>3 || jdbc.update("""
+                    insert into template_tag_memberships(template_id,tag_id,slot)
+                    select ?,id,? from template_tags where id=? and (active or ?)
+                    """,id,slot,tag,prior.contains(tag))!=1)
+                throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_TAG","Choose up to three available tags.");
+        }
     }
 
     private void replaceQuestions(UUID id, List<String> questions) {
@@ -181,7 +272,7 @@ public class TemplateService {
         if (request.questions().stream().anyMatch(q -> RoundText.isBlank(q) || q.trim().length() > 120)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TEMPLATE_QUESTION", "Use 1 to 120 characters per question.");
         }
-        screening.checkText(request.name(), String.join(" ", request.questions()));
+        screening.checkText(request.name(),request.description(), String.join(" ", request.questions()));
     }
 
     private void own(UUID owner, UUID id) {
