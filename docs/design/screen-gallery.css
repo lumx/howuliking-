@@ -43,4 +43,11 @@
 .warnBtn{color:var(--ink);border:1px solid var(--line);background:var(--card);min-height:48px;padding:8px 13px;border-radius:9px;width:100%;margin-top:8px}
 .gallery [data-danger]{color:#a82f40}.gallery .phone[data-appearance=dark] [data-danger]{color:#ffacb5}
 .gallery .sub a{color:var(--blue)}
+.gallery .phone{--error-ink:#963346}
+.gallery .phone[data-appearance=dark]{--error-ink:#ffb2bc}
+.gallery .error-copy{color:var(--error-ink);font-size:15px;font-weight:600;line-height:1.4}
+.gallery .field-error{margin:-6px 0 12px}
+.gallery .field input[aria-invalid=true]{border:2px solid var(--error-ink)}
+.gallery [data-earlier]{margin-top:14px}
+.gallery [data-earlier] .error-copy{margin-bottom:4px}
 @media(max-width:760px){.gallery .phone{height:650px}.gallery .board{padding:14px 12px}.gallery .lanehead{margin:0}.gallery .tools>span{display:none}.bulletin h2{font-size:30px}}

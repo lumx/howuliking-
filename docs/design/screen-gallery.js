@@ -1,7 +1,7 @@
 const journeys = [
   {name:'Rounds', start:['home','bell','result'], screens:[
     ['home','Home','The bell stays at the top right in both Home views. Open it to find Jules’s invite.'],
-    ['bell','Notifications','Round invitations open a ballot. A friend request opens the request that needs a decision.'],
+    ['bell','Notifications','Open an invite or friend request. To try a failed page, load earlier notifications, then retry.'],
     ['result','Saved round','Read the average and say how many people voted, then find the score you personally gave.'],
     ['ballot','Vote','Try a zero and leave another question unanswered. Review becomes available after every answer.'],
     ['ballotreview','Review ratings','Check what the host can see, then edit or submit the sample ballot.'],
@@ -74,7 +74,28 @@ function home(v){
 }
 function notifications(v){
   return banner('Notifications','star')+'<p class="section">Today</p>'+eventRow('Jules','Friday night set',v.submitted?'Jules · Ratings saved':'Jules invited you to vote',v.submitted?'result':'ballot')+
-   (v.request==='pending'?eventRow('River','Friend request','River wants to be friends','requests'):'')+'<p class="section">Earlier</p>'+eventRow('Sam','Karaoke encore','Your round · A friend voted','hostresult');
+   (v.request==='pending'?eventRow('River','Friend request','River wants to be friends','requests'):'')+
+   '<div data-earlier>'+earlierNotifications(v)+'</div>';
+}
+function earlierNotifications(v){
+ const messageId=v.key+'-earlier-error';
+ if(v.earlierPage==='loaded')return '<p class="section">Earlier</p>'+eventRow('Sam','Karaoke encore','Your round · A friend voted','hostresult');
+ if(v.earlierPage==='failed')return '<p class="error-copy" id="'+messageId+'">Couldn’t load earlier notifications.</p>'+
+   button('Try again','loadEarlier','secondary','aria-describedby="'+messageId+'"');
+ return button('Load earlier notifications','loadEarlier','secondary');
+}
+function formField(v,label,value,key){
+ const error=v.fieldErrors[key],id=v.key+'-'+key+'-error';
+ const attributes=key==='sampleCode'?'inputmode="numeric" autocomplete="one-time-code" maxlength="6"':'maxlength="120"';
+ return '<label class="field">'+esc(label)+'<input data-field="'+key+'" value="'+esc(value)+'" '+attributes+
+   (error?' aria-invalid="true" aria-describedby="'+id+'"':'')+'></label>'+
+   (error?'<p class="field-error error-copy" id="'+id+'">'+esc(error)+'</p>':'');
+}
+function showFieldErrors(v,errors){
+ v.fieldErrors=errors;
+ render(v);
+ v.el.querySelector('[aria-invalid="true"]').focus();
+ return true;
 }
 function voting(v,review){
   const complete=v.votes.every(x=>x!==null);
@@ -108,10 +129,10 @@ function requests(v){
 }
 const storageOptions=['On this phone','Private online','Anyone signed in with the link','Public directory'];
 function templateEditor(v){
- const questions=v.templateQuestions.map((q,i)=>field('Question '+(i+1),q,'templateQ-'+i)).join('');
- return title('New template')+field('Name',v.templateName,'templateName')+questions+button('Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+
+ const questions=v.templateQuestions.map((q,i)=>formField(v,'Question '+(i+1),q,'templateQ-'+i)).join('');
+ return title('New template')+formField(v,'Name',v.templateName,'templateName')+questions+button('Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+
   '<p class="section">Save template</p>'+storageOptions.map((label,i)=>'<label class="pick">'+label+'<input type="radio" name="destination-'+v.key+'" data-dest="'+i+'" '+(v.templateDest===i?'checked':'')+'></label>').join('')+
-  (v.templateError?notice(v.templateError):'')+button('Save template','saveTemplate');
+  button('Save template','saveTemplate');
 }
 function savedTemplate(v){
  const t=v.personalTemplate;
@@ -145,11 +166,11 @@ function galleryScreen(v,s){
  case 'templates':return templates(v)+(v.tab===0?button('New template','newTemplate','secondary'):'');
  case 'savedTemplate':return savedTemplate(v);
  case 'sharedQuestions':return cover(packs[2],2,false)+'<p class="sub">Shared by Jules · @jules</p><p class="section">Questions</p>'+packs[2].prompts.map((q,i)=>read(q,String(i+1))).join('')+button('Use these questions','useShared');
- case 'pendingSend':return title('Checking your send')+'<img class="photo" src="'+photo+'" alt="Photo from the pending round"><h3>Friday night set</h3>'+notice('Your connection dropped during send. Check whether this round reached your friends.')+button('Check original send','checkSend');
+ case 'pendingSend':return title('Delivery unconfirmed')+'<img class="photo" src="'+photo+'" alt="Photo from the pending round"><h3>Friday night set</h3>'+notice('We couldn’t confirm whether your round was sent.')+button('Check delivery','checkSend');
  case 'landing':return identityCard()+title('Round invitation')+'<p class="sub">Sign in to open this invitation.</p>'+button('Continue with email','signIn');
  case 'signIn':return identityCard()+title('Sign in')+field('Email address',v.email,'sampleEmail')+button('Email me a code','requestSampleCode');
- case 'verifyCode':return title('Check your email')+'<p class="sub">Enter the six-digit code for '+esc(v.email)+'.</p>'+field('Verification code',v.code,'sampleCode')+(v.authError?notice(v.authError):'')+button('Verify email','verifySample')+button('Use a different email','signIn','secondary');
- case 'setup':return title('Set up your profile')+avatar(v.name)+'<p class="hint">A profile photo is optional.</p>'+field('Display name',v.name,'setupName')+field('Username',v.username,'setupHandle')+(v.setupError?notice(v.setupError):'')+button('Continue to invitation','finishSetup');
+ case 'verifyCode':return title('Check your email')+'<p class="sub">Enter the six-digit code for '+esc(v.email)+'.</p>'+formField(v,'Verification code',v.code,'sampleCode')+button('Verify email','verifySample')+button('Use a different email','signIn','secondary');
+ case 'setup':return title('Set up your profile')+avatar(v.name)+'<p class="hint">A profile photo is optional.</p>'+formField(v,'Display name',v.name,'setupName')+formField(v,'Username',v.username,'setupHandle')+button('Continue to invitation','finishSetup');
  case 'unavailable':return title('Round unavailable')+notice('You can’t open this invitation with this account.')+button('Go to Home','tab-home','secondary');
  case 'settings':return title('Settings and privacy')+'<p class="section">Account</p>'+row('Edit profile','','edit','person')+row('Change email','','changeEmail')+row('Notification settings','','preferences','bell')+'<p class="section">Privacy</p>'+row('Blocked accounts','','blocked')+row('Diagnostic sharing','','diagnostics')+row('Product analytics','','analytics')+button('Delete account','deleteAccount','warnBtn','data-danger');
  case 'blocked':return title('Blocked accounts')+(v.unblocked?notice('No blocked accounts.'):eventRow('Kai','Kai','@kai · Blocked','unblockConfirm'));
@@ -164,6 +185,13 @@ function galleryScreen(v,s){
  }
 }
 function galleryAction(v,action){
+ if(action==='loadEarlier'){
+   v.earlierPage=v.earlierPage==='failed'?'loaded':'failed';
+   const footer=v.el.querySelector('[data-earlier]');
+   footer.innerHTML=earlierNotifications(v);
+   footer.querySelector('button').focus();
+   return true;
+ }
  if(action.startsWith('vote-')){
    const [,i,n]=action.split('-');v.votes[Number(i)]=Number(n);render(v);
    v.el.querySelector('[data-act="'+action+'"]').focus({preventScroll:true});return true;
@@ -191,7 +219,10 @@ function galleryAction(v,action){
  }
  if(action==='saveTemplate'){
    const name=v.templateName.trim(), questions=v.templateQuestions.map(q=>q.trim());
-   if(!name||questions.some(q=>!q)){v.templateError='Add a name and fill in each question.';render(v,true);return true;}
+   const errors={};
+   if(!name)errors.templateName='Give your template a name.';
+   questions.forEach((q,i)=>{if(!q)errors['templateQ-'+i]='Enter a question.';});
+   if(Object.keys(errors).length)return showFieldErrors(v,errors);
    v.personalTemplate={name,questions,destination:v.templateDest};v.tab=0;v.query='';v.stack=['profile','templates','savedTemplate'];render(v,true);return true;
  }
  if(action==='useShared'||action==='useSaved'){
@@ -213,15 +244,19 @@ function galleryAction(v,action){
  if(action==='requestSampleCode'||action==='changeCodes'){
    const field=v.el.querySelector('input');field.type='email';field.required=true;
    if(!field.reportValidity())return true;
-   v.authError='';go(v,action==='requestSampleCode'?'verifyCode':'changeCodes');return true;
+   if(action==='requestSampleCode'){v.code='';delete v.fieldErrors.sampleCode;}
+   go(v,action==='requestSampleCode'?'verifyCode':'changeCodes');return true;
  }
  if(action==='verifySample'){
-   if(v.code!=='246810'){v.authError='That code doesn’t match. Try the sample code 246810.';render(v,true);return true;}
-   v.authError='';go(v,'setup');return true;
+   if(v.code!=='246810')return showFieldErrors(v,{sampleCode:'That code didn’t work. Enter the six-digit code from your latest email.'});
+   go(v,'setup');return true;
  }
  if(action==='finishSetup'){
    const name=v.name.trim(),handleValue=v.username.trim().replace(/^@/,'');
-   if(!name||!/^\w{3,24}$/.test(handleValue)){v.setupError='Add a name and a username of 3–24 letters, numbers or underscores.';render(v,true);return true;}
+   const errors={};
+   if(!name)errors.setupName='Enter your display name.';
+   if(!/^\w{3,24}$/.test(handleValue))errors.setupHandle='Use 3–24 letters, numbers or underscores.';
+   if(Object.keys(errors).length)return showFieldErrors(v,errors);
    v.name=name;v.username=handleValue;v.stack=v.returnTo==='friendLink'?['linkSender']:v.returnTo==='templateLink'?['sharedQuestions']:['home','ballot'];render(v,true);return true;
  }
  if(action==='unblockSample'){v.unblocked=true;v.stack=['settings','blocked'];render(v,true);return true;}
@@ -230,6 +265,12 @@ function galleryAction(v,action){
 }
 function galleryInput(v,target){
  const {field,pick,localtoggle}=target.dataset;
+ if(field && v.fieldErrors[field]){
+   delete v.fieldErrors[field];
+   document.getElementById(target.getAttribute('aria-describedby')).remove();
+   target.removeAttribute('aria-invalid');
+   target.removeAttribute('aria-describedby');
+ }
  if(pick?.startsWith('member-')){const name=pick.slice(7);if(target.checked)v.groupEdits.add(name);else v.groupEdits.delete(name);return true;}
  if(target.dataset.dest!==undefined){v.templateDest=Number(target.dataset.dest);return true;}
  if(field?.startsWith('templateQ-')){v.templateQuestions[Number(field.split('-')[1])]=target.value;return true;}
@@ -247,10 +288,10 @@ function setScreen(index,key){
  const v=views[index], demo=journeys[journeyIndex];
  Object.assign(v,make(v.el.id,key),{
    gallery:true,votes:key==='ballotreview'?[0,5,4]:[null,null,null],submitted:null,
-   lookup:'@casey',lookupDone:false,sentRequest:false,authError:'',setupError:'',unblocked:false,analytics:false,email:'milo@example.test',code:'',name:'Milo Park',username:'milopark',
+   lookup:'@casey',lookupDone:false,sentRequest:false,fieldErrors:{},earlierPage:'idle',unblocked:false,analytics:false,email:'milo@example.test',code:'',name:'Milo Park',username:'milopark',
    nextEmail:'milo.new@example.test',diag:[false,false],savedGroups:groups.map(g=>({name:g.name,members:[...g.members]})),
    returnTo:key==='friendLink'||key==='templateLink'?key:'landing',personalTemplate:null,
-   templateName:'Coffee run',templateQuestions:['Flavor','Would order again'],templateDest:0,templateError:'',
+   templateName:'Coffee run',templateQuestions:['Flavor','Would order again'],templateDest:0,
    groupName:key==='newGroup'?'':groups[0].name,groupEdits:new Set(key==='newGroup'?[]:groups[0].members),draftPrompts:[...prompts],
    committed:key==='sent'?{title:'Friday night set',to:['Jules','Sam']}:null
  });
