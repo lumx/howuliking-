@@ -130,6 +130,9 @@ public class TemplateService {
         if (previous.borrowed() || previous.everListed() && questionsChanged)
             throw new ApiFailure(HttpStatus.CONFLICT,"NEW_EDITION_REQUIRED","Save your changes as a new template.");
         if (!contentChanged && !visibilityChanged) return previous;
+        if (expectedRevision == null)
+            throw new ApiFailure(HttpStatus.PRECONDITION_REQUIRED, "TEMPLATE_REVISION_REQUIRED",
+                    "Reopen this template in the updated app before editing it.");
         boolean staysListed = request.visibility() == null ? previous.listed() : "LISTED".equals(request.visibility());
         if (staysListed && request.description() != null && RoundText.isBlank(request.description())) throw descriptionRequired();
         if (contentChanged) {

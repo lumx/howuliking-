@@ -156,7 +156,7 @@ public class RoundService {
                     and not exists(select 1 from blocks b where (b.blocker_id=:host and b.blocked_id=t.owner_id)
                         or (b.blocked_id=:host and b.blocker_id=t.owner_id))
                     and array(select q.prompt::text from template_questions q where q.template_id=t.id order by position)=:prompts
-                    for share of c for update of t
+                    for share of c,t
                 )
                 insert into template_use_contributions(audience_id,template_id,uses) select audience_id,id,1 from eligible
                 on conflict(audience_id,template_id) do update set uses=template_use_contributions.uses+1

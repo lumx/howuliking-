@@ -35,12 +35,25 @@ class TemplateDirectory {
                     select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=a.id)
                         or (b.blocked_id=:viewer and b.blocker_id=a.id)))
             """;
+    private static final String CARD_DELTAS = """
+            left join lateral (select sum(b.ratings) as ratings,sum(b.stars)::bigint as stars,
+                                      sum(b.favourites) as favourites,sum(b.uses)::bigint as uses
+                               from template_stat_buckets b where b.template_id=t.id) d on true
+            """;
     private static final String PORTFOLIO = """
-            select count(*) as editions,coalesce(sum(rating_count),0) as ratings,coalesce(sum(star_sum),0) as stars
-            from templates where listed and owner_id=(select id from author)
+            with editions as materialized (select id,rating_count,star_sum from templates
+                    where listed and owner_id=(select id from author)),
+                balances as (select count(*) as editions,coalesce(sum(rating_count),0) as ratings,
+                    coalesce(sum(star_sum),0) as stars from editions),
+                changes as (select coalesce(sum(b.ratings),0) as ratings,coalesce(sum(b.stars),0) as stars
+                    from editions e join template_stat_buckets b on b.template_id=e.id)
+            select balances.editions,balances.ratings+changes.ratings as ratings,balances.stars+changes.stars as stars
+            from balances cross join changes
             """;
     private static final String SUMMARY = """
-            t.id,t.name,t.description,t.public_token,t.listed,coalesce(a.username,'') as username,t.question_count,t.rating_count,t.star_sum,t.use_count,t.favourite_count,
+            t.id,t.name,t.description,t.public_token,t.listed,coalesce(a.username,'') as username,t.question_count,
+            t.rating_count+coalesce(d.ratings,0) as rating_count,t.star_sum+coalesce(d.stars,0) as star_sum,
+            t.use_count+coalesce(d.uses,0) as use_count,t.favourite_count+coalesce(d.favourites,0) as favourite_count,
             t.owner_id=:viewer as owned,
             (select c.id from templates c where c.owner_id=:viewer and c.source_id=t.id and c.borrowed) private_copy,
             exists(select 1 from template_favourites f where f.template_id=t.id and f.account_id=:viewer) favourited,
@@ -65,7 +78,7 @@ class TemplateDirectory {
     }
 
     TemplateAuthorStats authorStats(UUID viewer, String username) {
-        return jdbc.sql("with " + AUTHOR_CTE + PORTFOLIO)
+        return jdbc.sql("with " + AUTHOR_CTE + " select * from (" + PORTFOLIO + ") portfolio")
                 .param("viewer", viewer).param("handle", username.strip().toLowerCase(Locale.ROOT))
                 .query((rs, n) -> new TemplateAuthorStats(rs.getInt("editions"), rs.getLong("ratings"), rs.getLong("stars"))).single();
     }
@@ -102,13 +115,14 @@ class TemplateDirectory {
             args.put("lastId", boundary.id());
         }
 
-        var from = new StringBuilder(" from templates t ");
-        if (handle.isEmpty()) from.append(AUTHORS);
-        if (order.equals("rated")) from.append(" join template_rankings rank on rank.id=t.id ");
-        from.append(" where t.listed and ").append(handle.isEmpty() ? VISIBLE : "t.owner_id=(select id from author)");
-        if (order.equals("rated")) from.append(" and t.rating_count>0 ");
-        if (favourites) from.append(" and exists(select 1 from template_favourites f where f.account_id=:viewer and f.template_id=t.id)");
+        var eligibility = new StringBuilder();
+        if (handle.isEmpty()) eligibility.append(AUTHORS);
+        if (order.equals("rated")) eligibility.append(" join template_rankings rank on rank.id=t.id ");
+        eligibility.append(" where t.listed and ").append(handle.isEmpty() ? VISIBLE : "t.owner_id=(select id from author)");
+        if (order.equals("rated")) eligibility.append(" and exists(select 1 from template_ratings r where r.template_id=t.id) ");
+        if (favourites) eligibility.append(" and exists(select 1 from template_favourites f where f.account_id=:viewer and f.template_id=t.id)");
 
+        String from = " from templates t " + eligibility;
         var filter = new StringBuilder();
         for (int i = 0; i < filters.size(); i++) {
             args.put("tag" + i, filters.get(i));
@@ -130,11 +144,13 @@ class TemplateDirectory {
         } else {
             String after = boundary == null ? "" : boundary.predicate(key);
             boolean probe = unscoped && !order.equals("match") && (!term.isEmpty() || filters.size() > 1);
-            page = selectPage(key, from + after, filter.toString(), probe);
+            page = order.equals("used") ? mostUsedPage(eligibility.toString(), filter.toString(), boundary, probe)
+                    : selectPage(key, from + after, filter.toString(), probe);
         }
 
-        String cards = "select " + SUMMARY + ",page.k from page join templates t using(id) " + AUTHORS;
-        String sql = "with " + (handle.isEmpty() ? "" : AUTHOR_CTE + ",") + "page as materialized (" + page + ") ";
+        String cards = "select " + SUMMARY + ",page.k from page join templates t using(id) " + AUTHORS + CARD_DELTAS;
+        String sql = "with " + (handle.isEmpty() ? "" : AUTHOR_CTE + ",")
+                + "page as materialized (" + page + ") ";
         boolean totals = !handle.isEmpty() && cursor == null;
         if (totals) {
             // Preserve the author header even when the current filters produce no cards.
@@ -162,6 +178,26 @@ class TemplateDirectory {
             }
             return result;
         });
+    }
+
+    private static String mostUsedPage(String eligibility, String filter, Boundary boundary, boolean probe) {
+        // Merge the indexed, unchanged editions with the editions whose sort key has moved.
+        String key = "t.use_count";
+        String after = boundary == null ? "" : boundary.predicate(key);
+        String indexedFrom = " from templates t " + eligibility + """
+                 and not exists(select from template_stat_buckets b where b.template_id=t.id and b.uses<>0)
+                """;
+        String indexed = selectPage(key, indexedFrom + after, filter, probe);
+        // Probe the edition PK once per pending ID before joining author and visibility filters.
+        String live = """
+                with changed as materialized (
+                    select t.id,t.owner_id,t.name,t.listed,t.use_count+u.uses as use_count
+                    from (select template_id,sum(uses)::bigint as uses from template_stat_buckets
+                          where uses<>0 group by template_id) u
+                    cross join lateral (select id,owner_id,name,listed,use_count from templates
+                                        where id=u.template_id and listed offset 0) t)
+                """ + selectPage(key, " from changed t " + eligibility + after, filter, false);
+        return "(" + indexed + ") union all (" + live + ") order by k desc,id desc limit 21";
     }
 
     private static String selectPage(String key, String from, String filter, boolean probe) {
@@ -222,7 +258,7 @@ class TemplateDirectory {
                 ,array(select q.prompt from template_questions q where q.template_id=t.id order by q.position) as questions,
                 source.name as source_name, source.public_token as source_token
                 from templates t
-                """ + AUTHORS + """
+                """ + AUTHORS + CARD_DELTAS + """
                 left join lateral (
                     select p.name, p.public_token from templates p
                     join accounts pa on pa.id=p.owner_id and pa.suspended_at is null and pa.deleted_at is null
@@ -247,9 +283,8 @@ class TemplateDirectory {
     public void interact(UUID viewer,UUID token,Action action,Integer stars) {
         UUID author = access.lockActorAndFindAuthor(viewer, token.toString());
         access.lockSharingPair(viewer, author);
-        String lock = action == Action.SAVE ? " for share of t" : " for update of t";
         var t=jdbc.sql("select t.id,t.owner_id,t.listed from templates t "+AUTHORS+
-                " where t.public_token=:token and t.visibility='PUBLIC' and "+VISIBLE+lock)
+                " where t.public_token=:token and t.visibility='PUBLIC' and "+VISIBLE+" for share of t")
                 .param("viewer",viewer).param("token",token.toString()).query((r,i)->new Target(r.getObject(1,UUID.class),
                         r.getObject(2,UUID.class),r.getBoolean(3))).optional().orElseThrow(TemplateService::unavailable);
         if (action!=Action.SAVE && !t.listed) throw TemplateService.unavailable();
@@ -272,6 +307,12 @@ class TemplateDirectory {
     }
 
     private record Target(UUID id,UUID owner,boolean listed) {}
+
+    @Scheduled(fixedDelay=1_000,initialDelay=5_000)
+    @Transactional
+    public void compactStats() {
+        jdbc.sql("select compact_template_stats()").query(Integer.class).single();
+    }
 
     @Scheduled(fixedDelay=60_000,initialDelay=30_000)
     @Transactional

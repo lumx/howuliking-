@@ -1482,8 +1482,9 @@ class AppFlowTest {
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"name":"Karaoke & friends","tagIds":["legacy-song"],"questions":["Second song","First song"]}
                         """)).andExpect(status().isOk()).andReturn(), "id");
-        String share = field(http.perform(post("/v1/templates/{id}/publish", template).with(as(author)))
-                .andExpect(status().isOk()).andReturn(), "shareId");
+        var published = http.perform(post("/v1/templates/{id}/publish", template).with(as(author)))
+                .andExpect(status().isOk()).andReturn();
+        String share = field(published, "shareId");
         http.perform(get("/t/{shareId}", share)).andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.not(containsString("Karaoke &amp; friends"))))
                 .andExpect(content().string(containsString("howuliking-local:///t/" + share)));
@@ -1506,7 +1507,7 @@ class AppFlowTest {
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"name":"Different write","questions":["Sound"]}
                         """)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
-        http.perform(put("/v1/templates/{id}", template).with(as(author))
+        http.perform(put("/v1/templates/{id}", template).with(as(author)).param("expectedRevision", field(published, "editRevision"))
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"name":"Updated","questions":["New question"]}
                         """)).andExpect(status().isOk());

@@ -694,7 +694,7 @@ paths:
       tags:
         - "Templates"
       operationId: "saveTemplate"
-      description: An edit with expectedRevision returns 409 TEMPLATE_CHANGED if another edit changed the edition. Replaying the already applied edit succeeds.
+      description: Changing content or visibility requires the editRevision of the template the editor opened. A missing revision returns 428 TEMPLATE_REVISION_REQUIRED. A stale revision returns 409 TEMPLATE_CHANGED. Replaying an already applied edit succeeds.
       parameters:
         - {name: expectedRevision, in: query, schema: {type: integer, format: int64, minimum: 1}}
         -
@@ -717,6 +717,10 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/Template"
+        "409":
+          "$ref": "#/components/responses/Problem"
+        "428":
+          "$ref": "#/components/responses/Problem"
         default:
           "$ref": "#/components/responses/Problem"
     delete:
@@ -1982,6 +1986,7 @@ components:
         - "name"
         - "questions"
         - "builtIn"
+        - "editRevision"
     TemplateInput:
       description: "A template requires a nonblank name and 1–10 nonblank questions in display order."
       type: "object"

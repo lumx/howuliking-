@@ -96,9 +96,9 @@ public class TemplateController implements TemplatesApi {
 
     static Template template(TemplateView value) {
         UUID shareId = value.shareId() == null ? null : UUID.fromString(value.shareId());
-        Template result = new Template(value.id(), value.name(), value.questions(), value.builtIn());
+        Template result = new Template(value.editRevision(), value.id(), value.name(), value.questions(), value.builtIn());
         result.setShareId(shareId);
-        return result.editRevision(value.editRevision()).description(value.description()).tagIds(value.tagIds()).sourceId(value.sourceId()).listed(value.listed())
+        return result.description(value.description()).tagIds(value.tagIds()).sourceId(value.sourceId()).listed(value.listed())
                 .everListed(value.everListed()).borrowed(value.borrowed());
     }
 

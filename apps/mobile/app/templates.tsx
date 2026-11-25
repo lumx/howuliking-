@@ -212,10 +212,12 @@ function Library() {
       await page.refresh();
     } catch (cause) {
       const failure = await describeApiError(cause, 'Couldn’t save the template. Try again.');
-      if (cause instanceof TemplateEditConflict || failure.code === 'TEMPLATE_CHANGED') {
+      const missingRevision = failure.code === 'TEMPLATE_REVISION_REQUIRED';
+      if (cause instanceof TemplateEditConflict || failure.code === 'TEMPLATE_CHANGED' || missingRevision) {
         const source = draft.original?.id ?? attempt.current?.id;
         setDraft(current => current && { ...current, conflictSourceId: source });
-        setError('This template changed on another device. Your edits are still here.');
+        setError(missingRevision ? 'Reopen the template to edit its latest version. Your edits are still here.'
+          : 'This template changed on another device. Your edits are still here.');
         void page.refresh();
       } else setError(failure.message);
     } finally {

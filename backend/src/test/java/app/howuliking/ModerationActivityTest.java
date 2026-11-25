@@ -39,6 +39,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -683,8 +684,9 @@ class ModerationActivityTest {
         String id = json.readTree(published.getResponse().getContentAsString()).get("id").asString();
         http.perform(create.content(body)).andExpect(jsonPath("$.id").value(id));
         var edits = body.replace("Catalog edition", "Wrong title").replace("A shared edition", "");
-        http.perform(put("/v1/templates/{id}", id).with(as(owner)).contentType(MediaType.APPLICATION_JSON)
-                .content(edits)).andExpect(status().isBadRequest());
+        http.perform(put("/v1/templates/{id}", id).with(as(owner))
+                .param("expectedRevision", json.readTree(published.getResponse().getContentAsString()).get("editRevision").asString())
+                .contentType(MediaType.APPLICATION_JSON).content(edits)).andExpect(status().isBadRequest());
         http.perform(get("/v1/templates/{id}", id).with(as(owner))).andExpect(jsonPath("$.name").value("Catalog edition"));
         jdbc.sql("""
                 insert into templates(owner_id,name,description,visibility,public_token,listed,first_listed_at)
@@ -787,6 +789,16 @@ class ModerationActivityTest {
         long committedRevision = json.readTree(winner.getResponse().getContentAsString()).get("editRevision").asLong();
         http.perform(first).andExpect(status().isOk()).andExpect(jsonPath("$.editRevision").value(committedRevision))
                 .andExpect(jsonPath("$.questions[0]").value("Melody"));
+        var legacy = put(path).with(as(author)).contentType(MediaType.APPLICATION_JSON);
+        http.perform(legacy.content("{\"name\":\"First phone\",\"questions\":[\"Melody\"]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.editRevision").value(committedRevision));
+        for (String body : List.of("{\"name\":\"Legacy edit\",\"questions\":[\"Sound\"]}",
+                "{\"name\":\"First phone\",\"questions\":[\"Melody\"],\"visibility\":\"LINK\"}")) {
+            http.perform(legacy.content(body)).andExpect(status().isPreconditionRequired())
+                    .andExpect(jsonPath("$.code").value("TEMPLATE_REVISION_REQUIRED"));
+        }
+        http.perform(get(path).with(as(author))).andExpect(jsonPath("$.editRevision").value(committedRevision))
+                .andExpect(jsonPath("$.questions[0]").value("Melody")).andExpect(jsonPath("$.shareId").doesNotExist());
     }
 
     @Test
@@ -919,6 +931,92 @@ class ModerationActivityTest {
     }
 
     @Test
+    @Transactional
+    void mostUsedPagesMergeCompactedCountsWithIncreasesAndWithdrawals() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "sort_author");
+        UUID host = profile(UUID.randomUUID(), "sort_host");
+        jdbc.sql("""
+                insert into templates(id,owner_id,name,description,visibility,public_token,listed,first_listed_at)
+                select lpad(to_hex(n),32,'0')::uuid,:owner,'Show '||n,'Set','PUBLIC',gen_random_uuid()::text,true,now()
+                from generate_series(1,21) n
+                """).param("owner", owner).update();
+        UUID audience = jdbc.sql("""
+                insert into product_consent(account_id,enabled,notice_version) values(:host,true,3) returning audience_id
+                """).param("host", host).query(UUID.class).single();
+        jdbc.sql("""
+                insert into template_use_contributions(audience_id,template_id,uses)
+                select :audience,lpad(to_hex(n),32,'0')::uuid,n from generate_series(1,21) n
+                """).param("audience", audience).update();
+        assertThat(jdbc.sql("select compact_template_stats()").query(Integer.class).single()).isEqualTo(21);
+        jdbc.sql("update template_use_contributions set uses=29 where template_id=:id").param("id",new UUID(0,1)).update();
+        jdbc.sql("delete from template_use_contributions where template_id=:id").param("id",new UUID(0,21)).update();
+
+        String path = "/v1/template-directory";
+        jdbc.sql("insert into template_favourites(account_id,template_id) values(:host,:id)")
+                .param("host",host).param("id",new UUID(0,1)).update();
+        http.perform(get(path).with(as(host)).param("sort","used").param("author","sort_author").param("favourites","true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].useCount").value(29)).andExpect(jsonPath("$.authorTemplateCount").value(21));
+        var first = http.perform(get(path).with(as(host)).param("sort","used").param("q","show"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].name").value("Show 1"))
+                .andExpect(jsonPath("$.items[0].useCount").value(29)).andExpect(jsonPath("$.items[19].name").value("Show 2")).andReturn();
+        String cursor = json.readTree(first.getResponse().getContentAsString()).get("nextCursor").asString();
+        var tail = get(path).with(as(host)).param("sort","used").param("q","show").param("cursor",cursor);
+        http.perform(tail).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].name").value("Show 21")).andExpect(jsonPath("$.items[0].useCount").value(0));
+        assertThat(jdbc.sql("select compact_template_stats()").query(Integer.class).single()).isEqualTo(2);
+        http.perform(tail).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].name").value("Show 21"));
+    }
+
+    @Test
+    void differentBucketsCommitWhileAnotherRaterHoldsTheSameEditionOpen() throws Exception {
+        UUID author = profile(UUID.randomUUID(), "bucket_author");
+        UUID first = profile(new UUID(1,1), "bucket_first");
+        UUID second = profile(new UUID(1,2), "bucket_second");
+        var created = http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Live","description":"Live set","questions":["Sound"],"visibility":"LISTED"}
+                        """)).andExpect(status().isOk()).andReturn();
+        var edition = json.readTree(created.getResponse().getContentAsString());
+        String path = "/v1/public/templates/" + edition.get("shareId").asString();
+        for (UUID viewer : List.of(first, second))
+            http.perform(put(path + "/save").with(as(viewer))).andExpect(status().isNoContent());
+
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var transaction = transactions.getTransaction(null);
+            try {
+                http.perform(put(path + "/rating").with(as(first)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stars\":2}")).andExpect(status().isNoContent());
+                var independent = workers.submit(() -> {
+                    http.perform(put(path + "/rating").with(as(second)).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"stars\":5}")).andExpect(status().isNoContent());
+                    http.perform(put(path + "/favourite").with(as(second))).andExpect(status().isNoContent());
+                    assertThat(jdbc.sql("select compact_template_stats()").query(Integer.class).single()).isZero();
+                    http.perform(get(path).with(as(author))).andExpect(jsonPath("$.listing.ratingCount").value(1))
+                            .andExpect(jsonPath("$.listing.starSum").value(5));
+                    return true;
+                });
+                independent.get(5, TimeUnit.SECONDS);
+            } finally {
+                transactions.rollback(transaction);
+            }
+        }
+        jdbc.sql("select compact_template_stats()").query(Integer.class).single();
+        http.perform(get(path).with(as(author))).andExpect(jsonPath("$.listing.ratingCount").value(1))
+                .andExpect(jsonPath("$.listing.starSum").value(5)).andExpect(jsonPath("$.listing.favouriteCount").value(1));
+        assertThat(jdbc.sql("select rating_count from templates where id=:id for share").param("id", UUID.fromString(edition.get("id").asString()))
+                .query(Integer.class).single()).isEqualTo(1);
+        jdbc.sql("refresh materialized view template_rankings").update();
+        var rated = get("/v1/template-directory").with(as(author)).param("sort","rated").param("q","@bucket_author");
+        http.perform(rated).andExpect(jsonPath("$.items.length()").value(1));
+        http.perform(delete(path + "/rating").with(as(second))).andExpect(status().isNoContent());
+        http.perform(get(path).with(as(author))).andExpect(jsonPath("$.listing.ratingCount").value(0))
+                .andExpect(jsonPath("$.listing.starSum").value(0));
+        http.perform(rated).andExpect(jsonPath("$.items").isEmpty()).andExpect(jsonPath("$.authorRatingCount").value(0));
+    }
+
+    @Test
     void onlyCommittedMatchingRoundsUnderTheCurrentGrantCountAsUses() throws Exception {
         UUID author = profile(UUID.randomUUID(),"use_author");
         UUID host = profile(UUID.randomUUID(),"use_host");
@@ -939,7 +1037,10 @@ class ModerationActivityTest {
         var body=new java.util.HashMap<String,Object>(Map.of("sourceEditionId",source,"measurementRevision",revision,
                 "assetId",photo,"title","Music","questions",java.util.List.of("Sound"),
                 "recipients",Map.of("friendIds",java.util.List.of(author),"groupIds",java.util.List.of())));
-        var count=jdbc.sql("select use_count from templates where id=:source").param("source",source);
+        var count=jdbc.sql("""
+                select t.use_count+coalesce(d.uses,0) from templates t left join template_stat_deltas d on d.template_id=t.id
+                where t.id=:source
+                """).param("source",source);
         for (int i=0; i<2; i++) http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key","edition-exact")
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isOk());
         assertThat(count.query(Long.class).single()).isOne();
