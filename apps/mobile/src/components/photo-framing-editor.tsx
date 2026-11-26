@@ -120,7 +120,7 @@ export function PhotoFramingEditor({ uri, initialFrame, title, mode = 'round', b
             </View>
             <View style={styles.feedRow}>
               <View style={styles.copy}><Text style={styles.label}>{title}</Text><Text style={styles.note}>Square feed thumbnail</Text></View>
-              <CropPreview uri={uri} dimensions={dimensions} crop={rectangles.thumb} width={48} label="Square feed thumbnail preview" />
+              <CropPreview uri={uri} dimensions={dimensions} crop={rectangles.thumb} width={48} cornerRadius={radius.control} label="Square feed thumbnail preview" />
             </View>
             <Text style={styles.previewLabel}>Full photo friends can open</Text>
             <View style={styles.previewCard}>
@@ -164,12 +164,12 @@ export function usePhotoSize(uri: string | undefined) {
   };
 }
 
-export function CropPreview({ uri, dimensions, crop, width, label, circle = false }: {
-  uri: string; dimensions: Dimensions; crop: PhotoRect; width: number; label?: string; circle?: boolean;
+export function CropPreview({ uri, dimensions, crop, width, label, circle = false, cornerRadius = radius.surface }: {
+  uri: string; dimensions: Dimensions; crop: PhotoRect; width: number; label?: string; circle?: boolean; cornerRadius?: number;
 }) {
   const scale = width / crop.width;
   return <View accessible={Boolean(label)} accessibilityRole={label ? 'image' : undefined} accessibilityLabel={label}
-    style={{ width, height: crop.height * scale, borderRadius: circle ? width / 2 : undefined, overflow: 'hidden' }}>
+    style={{ width, height: crop.height * scale, borderRadius: circle ? width / 2 : cornerRadius, overflow: 'hidden' }}>
     <Image accessible={false} source={{ uri }} resizeMode="stretch" style={{ position: 'absolute', width: dimensions.width * scale,
       height: dimensions.height * scale, left: -crop.x * scale, top: -crop.y * scale }} />
   </View>;

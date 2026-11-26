@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Pizza slice with basil sticker</title>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path id="cutline" d="M35 23Q32 8 47 7C71 5 105 20 117 40Q126 51 114 61L64 94Q60 111 52 106L51 100 23 120Q12 124 14 112Z" fill="#fffbef" stroke="#fffbef" stroke-width="10"/>
+    <path id="sauce" d="M36 24Q40 8 57 13 91 17 118 44Q125 53 113 61L63 94Q60 111 53 105L51 100 23 120Q13 122 15 112Z" fill="#e83d40" stroke="#25203b" stroke-width="2.8"/>
+    <path id="cheese" d="M35 29Q40 22 46 24L110 49Q115 53 106 57L72 78Q69 79 69 85 68 92 63 89 61 88 59 91L58 99Q55 105 53 99L52 93 29 110Q26 111 25 115 22 122 18 116 16 113 18 106Z" fill="#ffe4a1" stroke="#25203b" stroke-width="1.6"/>
+    <path id="crust" d="M34 24Q32 11 44 8C62 3 97 17 113 33Q124 42 119 50 115 55 110 58 107 52 104 50 100 49 98 44 94 36 87 36 83 37 78 31 75 28 69 29 66 30 62 25 59 22 53 24 50 25 46 22 41 18 37 25Z" fill="#f6b83f" stroke="#25203b" stroke-width="2.8"/>
+    <path id="tomato" d="M30 53q6 1 10-6l7 2m-24 36q5-8 9-8t8-6m32-7 4-3m-27 26 6-4" stroke="#e4453c" fill="none" stroke-width="4"/>
+    <g id="basil"><path d="M45 68Q51 46 77 44 73 66 50 65Z" fill="#69a747" stroke="#28243a" stroke-width="2.4"/><path d="m48 65 22-15m-14 9 1-7m3 6 7 1" fill="none" stroke="#29283a" stroke-width="1.5"/></g>
+    <path id="baked-marks" d="m41 15 2-1m8 1 4 2m5-1 2 2m15 4 3 1m17 9 3 3m7 3 2 2" fill="none" stroke="#895527" stroke-width="1.5"/>
+  </g>
+</svg>

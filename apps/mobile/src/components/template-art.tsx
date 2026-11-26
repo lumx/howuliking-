@@ -1,9 +1,8 @@
-import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { Sticker, type StickerKind } from '@/components/gallery-art';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Illustration, Sticker, type StickerKind } from '@/components/gallery-art';
 import { GalleryIcon, TopicIcon } from '@/components/gallery-icon';
 import { spacing, useColors } from '@/theme';
 
-const halftone = require('../../assets/poster-halftone.png');
 const starterArt = new Map<string, StickerKind>([
   ['3ab566dd-2267-4b81-8cc6-324241ac64ab', 'tape'],
   ['6986dde7-62c6-4560-8431-67f2d9eaecf6', 'dice'],
@@ -30,7 +29,7 @@ function TemplateGlyph({ tagId }: { tagId?: string }) {
 
 export function PosterHalftone() {
   return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.halftone}>
-    <Image accessible={false} source={halftone} style={styles.pattern} resizeMode="stretch" />
+    <Illustration kind="poster-halftone" />
   </View>;
 }
 
@@ -61,7 +60,10 @@ export function TemplateCover({ template, title, count, onPreview }: {
           <TemplateGlyph tagId={template.tagIds?.[0]} />
         </View>}
     <Text style={[styles.coverTitle, art && !compact && styles.illustratedTitle]}>{title}</Text>
-    <Text style={styles.coverDetail}>{detail}{onPreview ? ' · Preview →' : ''}</Text>
+    <View style={styles.coverMeta}>
+      <Text style={styles.coverDetail}>{detail}{onPreview ? ' · Preview' : ''}</Text>
+      {onPreview && <GalleryIcon name="chevron-forward" size={14} color={posterInk} />}
+    </View>
   </>;
   const coverStyle = [styles.cover, compact && art && { paddingTop: size + spacing.sm }, { backgroundColor }];
   return onPreview
@@ -72,7 +74,6 @@ export function TemplateCover({ template, title, count, onPreview }: {
 
 const styles = StyleSheet.create({
   halftone: { position: 'absolute', width: '52%', height: '140%', right: '-5%', top: '-12%', transform: [{ rotate: '12deg' }] },
-  pattern: { width: '100%', height: '100%' },
   thumbnail: { width: 51, height: 51, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   thumbnailSticker: { transform: [{ rotate: '-5deg' }] },
   cover: {
@@ -86,5 +87,6 @@ const styles = StyleSheet.create({
   coverTitle: { fontSize: 38, color: posterInk, letterSpacing: -2.4, fontWeight: '900' },
   illustratedTitle: { maxWidth: '58%' },
   coverDetail: { color: posterInk, fontSize: 13, fontWeight: '700' },
+  coverMeta: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   pressed: { opacity: 0.75 },
 });

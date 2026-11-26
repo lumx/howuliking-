@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Blue and lilac dice sticker</title>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path id="cutline" d="M51 27 72 9Q78 5 86 9L113 18Q120 20 120 29L119 56Q119 61 114 66L95 84 78 86 78 99Q78 105 72 108L40 119Q33 121 27 116L9 100Q5 97 6 90L8 63Q8 57 15 54L46 43Z" fill="#fffbef" stroke="#fffbef" stroke-width="10"/>
+    <g id="blue-die" stroke="#211d35" stroke-width="2.7">
+      <path d="m51 27 23-17q5-3 11-1l27 9q5 2 5 7l-1 29q0 5-4 9L93 79q-3 3-8 1L52 68q-4-2-4-6l1-30q0-3 2-5Z" fill="#294cff"/>
+      <path d="m51 29 36 13 28-20m-28 20-2 37" fill="none"/>
+      <g id="blue-pips" fill="#ffedb3" stroke="none">
+        <ellipse cx="78" cy="17" rx="4.5" ry="3"/><ellipse cx="100" cy="24" rx="4.5" ry="3"/><ellipse cx="65" cy="27" rx="4.5" ry="3"/><ellipse cx="87" cy="34" rx="4.5" ry="3"/>
+        <ellipse cx="63" cy="50" rx="3.7" ry="5" transform="rotate(-20 63 50)"/>
+        <ellipse cx="107" cy="40" rx="3.4" ry="5" transform="rotate(18 107 40)"/><ellipse cx="96" cy="58" rx="3.4" ry="5" transform="rotate(18 96 58)"/>
+      </g>
+    </g>
+    <g id="pink-die" stroke="#211d35" stroke-width="2.7">
+      <path d="m10 60 28-13q5-2 9 0l23 15q4 2 4 7l-2 28q0 6-5 8l-28 11q-5 2-9-1L11 99q-5-3-5-8l2-27q0-2 2-4Z" fill="#d99ce6"/>
+      <path d="m10 61 25 19 37-15m-37 15-3 34" fill="none"/>
+      <g id="pink-pips" fill="#26233c" stroke="none">
+        <ellipse cx="30" cy="66" rx="4.4" ry="3"/><ellipse cx="43" cy="60" rx="4.4" ry="3"/><ellipse cx="54" cy="55" rx="4.2" ry="2.7"/>
+        <ellipse cx="19" cy="87" rx="3.6" ry="4.7" transform="rotate(-18 19 87)"/>
+        <ellipse cx="46" cy="86" rx="3.8" ry="4.7" transform="rotate(22 46 86)"/><ellipse cx="60" cy="80" rx="3.8" ry="4.7" transform="rotate(22 60 80)"/><ellipse cx="45" cy="102" rx="3.8" ry="4.7" transform="rotate(22 45 102)"/><ellipse cx="59" cy="96" rx="3.8" ry="4.7" transform="rotate(22 59 96)"/>
+      </g>
+    </g>
+  </g>
+</svg>

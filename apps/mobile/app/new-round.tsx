@@ -28,7 +28,7 @@ import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, recipientsForRou
 import { testIds } from '@/test-ids';
 import { useRoundUpload } from '@/round-upload';
 import { centeredPhotoFrame, type PhotoFrame } from '@/photo-framing';
-import { PhotoFramingEditor } from '@/components/photo-framing-editor';
+import { CropPreview, PhotoFramingEditor, usePhotoSize } from '@/components/photo-framing-editor';
 import { deletePhotoFile, PhotoPreparationError, preparePhoto } from '@/prepare-photo';
 
 const noRecipients: string[] = [];
@@ -379,6 +379,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
   const { title, photoName, photoDetailName, questions, friendIds, groupIds, step } = draft;
   const sourceImage = draftPhoto(accountId, photoName)?.uri;
   const image = draftPhoto(accountId, photoDetailName)?.uri ?? sourceImage;
+  const thumbnail = draftPhoto(accountId, draft.photoThumbnailName)?.uri ?? image;
   const questionIssue = questionDraftError(draft);
   const hasQuestions = !questionIssue;
   const pendingQuestionBlocked = Boolean(pendingQuestionError(draft));
@@ -679,7 +680,7 @@ function RoundDraft({ accountId }: { accountId: string }) {
         {header}
         {saveWarning}
         {templateStatus}
-        <MomentFields title={title} image={image} uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback}
+        <MomentFields title={title} image={thumbnail} uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback}
           titleFeedback={draft.textRejected ? rejectedTextMessage : undefined} busy={busy}
           setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} onAdjust={editCurrentPhoto} />
         <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
@@ -779,7 +780,7 @@ function MomentFields({ title, image, uploaded, photoFeedback, titleFeedback, bu
     <>
       <View style={styles.photoField}>
         {image ? <View style={styles.photoChoice}>
-          <Image source={{ uri: image }} accessibilityLabel="Selected round photo" style={styles.selectedPhoto} resizeMode="contain" />
+          <DraftPhotoPreview uri={image} label="Selected round photo" compact />
           <View style={styles.photoChoiceLabel}><Text style={styles.photoLabel}>Round photo</Text>
             <Button label="Adjust framing" icon="crop-outline" variant="ghost" disabled={busy} onPress={onAdjust} />
           </View>
@@ -800,6 +801,19 @@ function MomentFields({ title, image, uploaded, photoFeedback, titleFeedback, bu
   );
 }
 
+function DraftPhotoPreview({ uri, label, compact = false }: { uri: string; label: string; compact?: boolean }) {
+  const styles = useStyles();
+  const { dimensions } = usePhotoSize(uri);
+  const [availableWidth, setAvailableWidth] = useState(0);
+  const aspect = compact ? 1 : roundPhotoAspectRatio;
+  const width = dimensions && Math.min(availableWidth, availableWidth / aspect * dimensions.width / dimensions.height);
+  return <View style={compact ? styles.selectedPhoto : styles.previewPhoto} onLayout={event => setAvailableWidth(event.nativeEvent.layout.width)}>
+    {dimensions && width ? <CropPreview uri={uri} dimensions={dimensions} crop={{ x: 0, y: 0, ...dimensions }}
+      width={width} cornerRadius={compact ? radius.control : radius.surface} label={label} />
+      : <Image source={{ uri }} accessible accessibilityLabel={label} resizeMode="contain" style={styles.loadingPhoto} />}
+  </View>;
+}
+
 function MomentPreview({ title, image, questions, uploaded }: {
   title: string;
   image?: string;
@@ -809,7 +823,7 @@ function MomentPreview({ title, image, questions, uploaded }: {
   const styles = useStyles();
   return (
     <View>
-      {image ? <Image source={{ uri: image }} resizeMode="contain" accessible accessibilityLabel={`Photo for ${title}`} style={[styles.photo, styles.previewPhoto]} />
+      {image ? <DraftPhotoPreview uri={image} label={`Photo for ${title}`} />
         : <Text style={styles.note}>{uploaded ? 'Photo is ready to send.' : 'Choose your photo again to send this round.'}</Text>}
       <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
       {questions.map((question) => <Text style={styles.question} key={question.id}>{question.prompt}</Text>)}
@@ -839,14 +853,14 @@ function ComposerRow({ label, icon, action, hint, onPress, disabled }: {
 
 const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
-  photo: { width: '100%', borderRadius: radius.surface },
-  previewPhoto: { aspectRatio: roundPhotoAspectRatio, marginBottom: spacing.lg },
+  loadingPhoto: { width: '100%', height: '100%', borderRadius: radius.surface },
+  previewPhoto: { width: '100%', aspectRatio: roundPhotoAspectRatio, marginBottom: spacing.lg, alignItems: 'center', justifyContent: 'center' },
   sentArt: { alignSelf: 'center', marginVertical: spacing.md },
   photoField: { gap: spacing.xs, marginVertical: spacing.sm },
   photoChoice: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   photoChoiceLabel: { flex: 1, alignItems: 'flex-start' },
   photoLabel: { ...typography.item, color: colors.ink },
-  selectedPhoto: { width: 76, height: 76, borderRadius: radius.control, backgroundColor: colors.inset },
+  selectedPhoto: { width: 76, height: 76, borderRadius: radius.control, overflow: 'hidden', backgroundColor: colors.inset, alignItems: 'center', justifyContent: 'center' },
   disclosure: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.xs },
   disclosureLabel: { ...typography.button, color: colors.action, flex: 1 },
   disclosureAction: { ...typography.button, color: colors.action },

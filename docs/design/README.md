@@ -30,6 +30,8 @@ Use the appearance controls to repeat a case in dark mode. The [ADR message cata
 
 ## Android review follow-up
 
+The [photo and artwork captures](android-photo-selection-vectors.webp) show the borderless Back chevron, the rounded framing viewport and selected thumbnail, and the template illustrations rendered from editable SVGs. [Artwork inventory](icon-taxonomy.md#editing-and-delivery)
+
 The November 26 [native presentation captures](android-presentation-review.webp) show interrupted sends, keyboard-open Friends errors and the restored earlier inbox page. The [Pixel Home captures](android-pinned-launcher.webp) show the same pinned app with themed icons off and on. [Build and verification details](../adr/0009-mobile-redesign-and-photo-framing.md#android-presentation-review--november-26-2026)
 
 The [whole-flow Android review](../../ARCHITECTURE_REVIEW.md#android-whole-flow-follow-up) records current implementation and verification. The captures below identify the builds used for visual comparison.
@@ -91,7 +93,7 @@ To repeat the signed-in walkthrough, start `./scripts/dev up`, seed the syntheti
 ## Source and evidence
 
 - **Main design.** Edit the six journeys, sample states and interactions in [screen-gallery.js](screen-gallery.js). The gallery uses [shared components](social-study.js), [shared styles](social-study.css) and [gallery styles](screen-gallery.css). Directory and result previews are [Friends and groups](friends-and-groups.png) and [Rounds](screen-gallery.png).
-- **Photo framing.** The [editor](photo-framing.html), [styles](photo-framing.css) and [interaction code](photo-framing.js) define the additional framing proposal. The same source rectangles paint both previews. The bundled [microphone photo](assets/karaoke.webp) is a WebP derivative of the repository’s synthetic store artwork. The [sticker sheet](social-stickers.webp) is also bundled.
+- **Photo framing.** The [editor](photo-framing.html), [styles](photo-framing.css) and [interaction code](photo-framing.js) define the additional framing proposal. The same source rectangles paint both previews. The bundled [microphone photo](assets/karaoke.webp) is a WebP derivative of the repository’s synthetic store artwork. The [editable stickers and poster texture](icon-taxonomy.md#editing-and-delivery) are bundled as SVG in the gallery stylesheet. The editor rounds the visible photo edges while preserving the rectangular crop that gets saved.
 - **Earlier decisions.** Keep the [Profile comparison](social-flow-study.html) and [original invitation and ballot study](beta-ui-study.html) for the design choices they record. The [native baseline](native-round-review.webp) shows the Expo app on iPhone and Android. Compare future native candidates with the matching gallery scenario.
 - **Evidence from November 25.** A standalone copy opened in headless Chrome via local files. All 38 gallery starting states rendered at 320 CSS pixels in both appearances. The two older studies loaded their bundled artwork. The original framing prototype exercised all four shapes, crop containment, pointer gestures, square placement, save/cancel/reset and narrow layout. This verifies the prototype. Signed-in device evidence and candidate qualification have their own checkboxes in the ADR.
 

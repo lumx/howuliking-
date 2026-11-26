@@ -21,15 +21,27 @@ This is the vocabulary for the beta. A destination, an action, and a template ta
 
 ## Editing and delivery
 
-[Open the editable SVG artboard](assets/ui-icons.svg). Each named group holds a 24-unit glyph. Keep the rounded caps and joins, the two-unit stroke and generous interior spaces. Reuse existing artwork for shared meanings such as Friends and At home. Save path edits and run `python3 scripts/export-ui-icons.py` from the repository root. The exporter updates the path data used by the native SVG component and the original gallery icons. Device and mock choose ink, muted and action colors from the surrounding surface. The rating control adds a contrasting outline around the yellow fill. Text labels and control states supply accessible names. Decorative SVGs stay out of the accessibility tree.
+Every app-owned graphic has an editable SVG master in [mobile assets](../../apps/mobile/assets/vectors). Preserve the viewBox, named layers and editable paths, shapes or text. Embedding a bitmap inside an SVG defeats resolution independence. Photography and screenshots keep their image formats. Launcher and store submissions use generated exports at the platform’s required dimensions.
+
+| Artwork | Edit here | Delivery |
+| --- | --- | --- |
+| 56 UI glyphs, including the 15 template topics | [Named glyph artboard](../../apps/mobile/assets/vectors/ui-icons.svg) | The native path registry and gallery registry use the same outlines. |
+| Poster and celebration stickers | [Star](../../apps/mobile/assets/vectors/star.svg), [cassette](../../apps/mobile/assets/vectors/tape.svg), [pizza](../../apps/mobile/assets/vectors/pizza.svg), [dice](../../apps/mobile/assets/vectors/dice.svg) | Expo draws the SVG layers at the displayed size. The gallery uses the same SVGs in its generated stylesheet. |
+| Poster texture | [Halftone dots](../../apps/mobile/assets/vectors/poster-halftone.svg) | A repeating vector dot and an opacity fade scale with the cover. |
+| App and store icon | [Question mark and star](../../apps/mobile/assets/vectors/app-mark.svg) | One master produces the four launcher and Play icon exports below. |
+| Play feature graphic | [Editable banner](../../apps/mobile/assets/vectors/google-play-feature.svg) | Run `rsvg-convert apps/mobile/assets/vectors/google-play-feature.svg -o apps/mobile/store/artwork/google-play-feature.png` for the 1024 × 500 listing. |
+
+After editing a glyph, sticker or texture, run `python3 scripts/export-ui-icons.py` from the repository root. Commit the master and its generated files together. The repository check runs `python3 scripts/export-ui-icons.py --check` to catch stale files and embedded bitmap layers. The gallery’s local stylesheet embeds the SVGs so the design folder still works when copied on its own.
+
+[Open the editable SVG artboard](../../apps/mobile/assets/vectors/ui-icons.svg). Each named group holds a 24-unit glyph. Keep the rounded caps and joins, the two-unit stroke and generous interior spaces. Reuse existing artwork for shared meanings such as Friends and At home. Device and mock choose ink, muted and action colors from the surrounding surface. The rating control adds a contrasting outline around the yellow fill. Text labels and control states supply accessible names. Decorative SVGs stay out of the accessibility tree.
 
 The [directory seed](../../db-migrations/src/main/resources/db/migration/V38__template_directory.sql) defines the initial topics. When the directory adds a tag, check the existing vocabulary before commissioning another glyph.
 
-On November 26 the artboard, native JSON and gallery data matched exactly across all 56 glyphs. The 15 template topics reuse that vocabulary. `GalleryIcon` accepts only the mapped `GalleryIconName` union; an isolated TypeScript check assigning `not-a-gallery-icon` to that type failed with `TS2322`, as intended. Add a name by editing the SVG source, regenerating both registries, and mapping the name before using it in a screen. The decorative poster stickers remain illustrations. [Native renderer](../../apps/mobile/src/components/gallery-icon.tsx)
+On November 26 the artboard, native JSON and gallery data matched exactly across all 56 glyphs. The 15 template topics reuse that vocabulary. `GalleryIcon` accepts only the mapped `GalleryIconName` union; an isolated TypeScript check assigning `not-a-gallery-icon` to that type failed with `TS2322`, as intended. Add a name by editing the SVG source, regenerating both registries, and mapping the name before using it in a screen. [Native renderer](../../apps/mobile/src/components/gallery-icon.tsx)
 
 ## Launcher mark
 
-Edit the question mark and its star as two named paths on a transparent 1024-unit artboard. The launcher has a filled silhouette that stays recognizable at a small size. Navigation and action glyphs retain the thinner outline needed beside text. [Editable launcher SVG](assets/app-mark.svg) · [Launcher comparison at 48 and 24 pixels](app-icon-review.png)
+Edit the question mark and its star as two named paths on a transparent 1024-unit artboard. The launcher has a filled silhouette that stays recognizable at a small size. Navigation and action glyphs retain the thinner outline needed beside text. [Editable launcher SVG](../../apps/mobile/assets/vectors/app-mark.svg) · [Launcher comparison at 48 and 24 pixels](app-icon-review.png)
 
 The approved background is the app’s yellow, `#FFE600`. One SVG generates the opaque app and Play icons, the inset adaptive foreground and the white-on-transparent monochrome foreground. Expo supplies the yellow adaptive background and Android supplies the themed palette. The new master was traced from the existing launcher; at 1024 pixels its dark silhouette has 99.3% overlap with the original, measured as intersection over union.
 

@@ -184,6 +184,7 @@ case "${1:-}" in
     check)
         "$0" api:generate
         "$0" backend:verify
+        python3 scripts/export-ui-icons.py --check
         pnpm typecheck
         node --experimental-strip-types --test apps/mobile/test/*.test.mjs
         ;;

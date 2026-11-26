@@ -37,7 +37,7 @@ const questionCount=p=>p.prompts.length+(p.prompts.length===1?' question':' ques
 const templateArt=p=>p.art?sticker(p.art):icon(p.topic??'sheets');
 const cover=(p,interactive=false)=>'<'+(interactive?'button data-act="pick-'+p.id+'"':'div')+' class="cover '+(p.color??'plain')+'">'+
  (p.art?templateArt(p):'<span class="coverGlyph">'+templateArt(p)+'</span>')+
- '<span class="coverTitle">'+esc(p.title)+'</span><span class="meta">'+questionCount(p)+(interactive?' · Preview →':'')+'</span></'+(interactive?'button':'div')+'>';
+ '<span class="coverTitle">'+esc(p.title)+'</span><span class="meta">'+questionCount(p)+(interactive?' · Preview '+icon('chev'):'')+'</span></'+(interactive?'button':'div')+'>';
 const smallPack=(p,action='pick-'+p.id,detail='',attrs='')=>'<button class="template" data-act="'+action+'" '+attrs+'><span class="miniart '+(p.color??'')+'">'+templateArt(p)+'</span><span><strong>'+esc(p.title)+'</strong><small>'+esc([questionCount(p),detail].filter(Boolean).join(' · '))+'</small></span>'+icon('chev')+'</button>';
 function profile(v){
  if(v.baseline)return '<div class="current"><div class="identity">'+avatar(v.name)+'<div><strong>'+esc(v.name)+'</strong><p class="sub">@'+esc(v.username)+'</p></div><span class="space"></span>'+button('Edit','edit','smallbtn')+'</div>'+menu.map(([l,a,i])=>row(l,'',a,i)).join('')+'</div>';

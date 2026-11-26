@@ -4,11 +4,12 @@ import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
 registerProvider('template-art.tsx', {
   'react-native': `
-    export const Image = () => null, Text = () => null;
+    export const Text = () => null;
     export const Pressable = ({ children }) => children, View = ({ children }) => children;
     export const StyleSheet = { create: styles => styles };
     export const useWindowDimensions = () => ({ width: 402, fontScale: 1 });`,
   '@/components/gallery-art': `
+    export const Illustration = () => null;
     export const Sticker = ({ kind }) => { globalThis.templateArtwork.push(kind); return null; };`,
   '@/components/gallery-icon': `
     export const GalleryIcon = ({ name }) => { globalThis.templateArtwork.push(name); return null; };
@@ -18,9 +19,7 @@ registerProvider('template-art.tsx', {
     export const useColors = () => ({ rose: '#FFC1D3', lavender: '#D8C5F9' });`,
 });
 
-globalThis.require = () => 0; // Metro supplies an image handle for the bundled halftone texture.
 const { TemplateCover, TemplateThumbnail } = await import('../src/components/template-art.tsx');
-delete globalThis.require;
 
 test('covers and thumbnails use template identity or an explicit topic across title collisions', async () => {
   const karaoke = '3ab566dd-2267-4b81-8cc6-324241ac64ab';

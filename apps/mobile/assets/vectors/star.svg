@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Yellow star sticker</title>
+  <defs>
+    <pattern id="star-dots" width="2.8" height="2.8" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".75" fill="#233ecd"/>
+    </pattern>
+  </defs>
+  <g id="die-cut" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#fffcf0" stroke="#fffcf0" stroke-width="12" d="M57 12Q61 5 65 13L82 42 111 38Q121 37 117 47L96 72 104 103Q107 115 97 112L66 99 38 116Q26 123 28 111L32 80 9 60Q2 53 12 50L42 43Z"/>
+    <path fill="#5267e8" stroke="#242038" stroke-width="2" d="M58 12Q62 6 66 13L82 42 112 38Q121 37 117 47L96 72 104 103Q107 115 98 112L65 99 37 116Q27 121 28 110L32 79 9 60Q4 55 13 50L42 43Z"/>
+    <path id="print-shadow" fill="url(#star-dots)" d="M11 58L58 10 66 13 83 42 115 38 118 44 96 72 105 108 100 114 65 100 35 118 28 114 33 78Z"/>
+    <path id="face" fill="#ffdc05" stroke="#221e34" stroke-width="3.6" d="M56 12Q60 4 64 13L79 40 109 36Q119 35 114 44L91 70 99 100Q101 109 93 106L63 94 34 111Q24 117 26 106L30 76 8 56Q3 50 12 47L41 41Z"/>
+  </g>
+</svg>

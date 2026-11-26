@@ -1,17 +1,21 @@
 import { GalleryIcon } from '@/components/gallery-icon';
-import { Image, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { themedStyles, useColors } from '@/theme';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { SvgXml } from 'react-native-svg';
+import illustrations from '../../assets/illustrations.json';
+import { radius, themedStyles, useColors } from '@/theme';
 
-const sheet = require('../../assets/social-stickers.webp');
-const cells = { star: [0, 0], tape: [1, 0], pizza: [0, 1], dice: [1, 1] } as const;
-export type StickerKind = keyof typeof cells;
+export type StickerKind = Exclude<keyof typeof illustrations, 'poster-halftone'>;
+
+export function Illustration({ kind }: { kind: keyof typeof illustrations }) {
+  return <SvgXml xml={illustrations[kind]} width="100%" height="100%" accessible={false}
+    accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" />;
+}
 
 export function Sticker({ kind, size, style }: { kind: StickerKind; size: number; style?: StyleProp<ViewStyle> }) {
-  const [column, row] = cells[kind];
   return <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-    style={[{ width: size, height: size, overflow: 'hidden' }, style]}>
-    <Image accessible={false} source={sheet} fadeDuration={0} resizeMode="stretch"
-      style={{ position: 'absolute', width: size * 2, height: size * 2, left: -column * size, top: -row * size }} />
+    style={[{ width: size, height: size }, style]}>
+    <Illustration kind={kind} />
   </View>;
 }
 
@@ -28,9 +32,11 @@ export function Bulletin({ title, art, tone = 'lavender' }: {
 
 export function GalleryBack({ onPress, label = 'Back', disabled = false }: { onPress: () => void; label?: string; disabled?: boolean }) {
   const colors = useColors();
+  const [focused, setFocused] = useState(false);
   return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} accessibilityState={{ disabled }} onPress={onPress}
-    style={({ pressed }) => [styles.back, (pressed || disabled) && styles.pressed]}>
-    <GalleryIcon name="chevron-back" size={22} color={colors.action} />
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    style={({ pressed }) => [styles.back, { backgroundColor: focused ? colors.action : 'transparent' }, (pressed || disabled) && styles.pressed]}>
+    <GalleryIcon name="chevron-back" size={22} color={focused ? colors.onAction : colors.action} />
   </Pressable>;
 }
 
@@ -48,7 +54,7 @@ const styles = StyleSheet.create({
     borderRadius: 11, overflow: 'hidden', borderWidth: 1, borderColor: '#292234', marginBottom: 18 },
   bulletinTitle: { fontSize: 34, lineHeight: 39, fontWeight: '800', letterSpacing: -2, color: '#211b2b' },
   bulletinArt: { position: 'absolute', right: 9, bottom: -3, transform: [{ rotate: '-12deg' }] },
-  back: { minHeight: 48, width: 48, marginLeft: -10, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' },
+  back: { minHeight: 48, width: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', borderRadius: radius.control },
   pressed: { opacity: 0.65 },
 });
 const usePosterStyles = themedStyles(colors => ({

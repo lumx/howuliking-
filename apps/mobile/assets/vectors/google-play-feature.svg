@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 500" width="1024" height="500">
+  <title>how u liking? Play feature graphic</title>
+  <rect id="background" width="1024" height="500" fill="#b35443"/>
+  <g id="copy" font-family="Arial, sans-serif">
+    <text id="wordmark" x="72" y="244" font-size="78" font-weight="bold" letter-spacing="-4" fill="#faf8f4">how u liking?</text>
+    <text id="tagline" x="76" y="319" font-size="27" font-weight="bold" fill="#ffdf85">Give the moment a score.</text>
+  </g>
+  <g id="speech-bubble">
+    <path fill="#faf8f4" d="M779 141h122q55 0 55 56v84q0 56-55 56h-60l-51 34q-11 7-11-6v-28q-54-1-54-56v-84q0-56 54-56Z"/>
+    <path id="rating-star" fill="#b35443" d="m840 159 24 49 54 8-39 38 9 53-48-25-48 25 9-53-39-38 54-8Z"/>
+  </g>
+</svg>

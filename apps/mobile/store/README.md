@@ -34,7 +34,7 @@ Entertainment on Apple and Google Play.
 
 Use the production HTTPS origin with `/support` as the support URL, `/privacy` as the privacy policy URL, and `/delete-account` as the Google Play account deletion URL. The in-app terms are served from `/terms`.
 
-- [App icon](../assets/app-icon.png) · [Play icon](artwork/google-play-icon.png) · [Play feature graphic](artwork/google-play-feature.png).
+- [App icon](../assets/app-icon.png) · [Play icon](artwork/google-play-icon.png) · [Play feature graphic](artwork/google-play-feature.png). Re-export listing graphics from the [launcher SVG](../assets/vectors/app-mark.svg) and [banner SVG](../assets/vectors/google-play-feature.svg) using the [artwork commands](../../../docs/design/icon-taxonomy.md#editing-and-delivery).
 - iPhone screenshots from the local build at 1206 × 2622 px. [Home](artwork/screenshots/iphone/iphone-01-home.png) · [Host results](artwork/screenshots/iphone/iphone-02-results.png) · [New round](artwork/screenshots/iphone/iphone-03-create.png) · [Apple screenshot sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/).
 - Android screenshots from the local build at 1344 × 2992 px. [Activity](artwork/screenshots/android/android-01-activity.png) · [Ballot](artwork/screenshots/android/android-02-vote.png) · [Saved ratings](artwork/screenshots/android/android-03-results.png) · [Google Play listing artwork](https://support.google.com/googleplay/android-developer/answer/9866151).
 

@@ -1,3 +1,4 @@
+@import url(illustrations.css);
 *{box-sizing:border-box}
 :root{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:#15151b;background:#e9e8e2;font-synthesis:none}
 body{margin:0}
@@ -24,7 +25,7 @@ h1{font-size:clamp(38px,5.1vw,68px);letter-spacing:-.075em;line-height:.92;margi
 .top{padding:5px 16px;min-height:48px;gap:8px}
 .top strong{font-size:16px;letter-spacing:-.5px}
 .top button,.tabbar button,.back,.smallbtn{background:transparent;border:0;min-height:48px;min-width:48px;color:var(--blue);font-weight:700}
-.top .back{margin-left:-10px;display:grid;place-items:center}
+.top .back{display:grid;place-items:center;border-radius:10px}.top .back:focus-visible{outline:none;background:var(--blue);color:var(--onblue)}
 .space{flex:1}
 .scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;padding:0 16px 20px;flex:1;min-height:0}
 .scroll:focus{outline:none}
@@ -34,14 +35,18 @@ h2,h3,h4,p{margin:0}
 .sub,.hint{color:var(--sub);font-size:14px;line-height:1.4}
 .hint{margin-top:10px}
 .meta{font-size:12px;font-weight:700;line-height:1.3}
+.cover .meta .chev{width:14px;height:14px;vertical-align:middle}
 .ico{width:22px;height:22px;flex:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none}
 .poster{background:var(--yellow);color:#171723;border:1px solid #252430;border-radius:14px;position:relative;isolation:isolate;overflow:hidden;padding:15px 15px 18px;min-height:158px;box-shadow:2px 3px 0 #262333;margin:0 3px 18px 0}
-.poster:before,.cover:before{content:"";position:absolute;z-index:-1;width:52%;height:140%;right:-5%;top:-12%;opacity:.34;transform:rotate(12deg);background-image:radial-gradient(#373238 1px,transparent 1.2px);background-size:5px 5px;mask-image:linear-gradient(to left,#000,transparent)}
+.poster:before,.cover:before{content:"";position:absolute;z-index:-1;width:52%;height:140%;right:-5%;top:-12%;transform:rotate(12deg);background:var(--art-poster-halftone) center/100% 100% no-repeat}
 .avatar{display:inline-grid;place-items:center;width:38px;height:38px;border:1px solid #262333;border-radius:50%;font-weight:800;font-size:15px;flex:none;background:#d7bdf7;color:#211d31}
 .poster .avatar{background:#fcb6d1;width:42px;height:42px}
 .poster .name{font-size:clamp(34px,9.8cqw,44px);line-height:.96;font-weight:850;letter-spacing:-.075em;display:block;max-width:68%;overflow-wrap:anywhere;margin:13px 0 4px}
-.sticker{display:block;width:72px;aspect-ratio:1;background-image:url(social-stickers.webp);background-size:200% 200%;pointer-events:none;flex:none}
-.star{background-position:0 0}.tape{background-position:100% 0}.pizza{background-position:0 100%}.dice{background-position:100% 100%}
+.sticker{display:block;width:72px;aspect-ratio:1;background-position:center;background-repeat:no-repeat;background-size:contain;pointer-events:none;flex:none}
+.sticker.star{background-image:var(--art-star)}
+.sticker.tape{background-image:var(--art-tape)}
+.sticker.pizza{background-image:var(--art-pizza)}
+.sticker.dice{background-image:var(--art-dice)}
 .poster>.star{position:absolute;right:8%;bottom:15px;width:29%;max-width:105px;transform:rotate(11deg);z-index:-1}
 .poster .edit{position:absolute;right:7px;top:1px;min-height:48px;padding:0 9px;border:0;background:transparent;color:#1e2457;font-weight:700;font-size:14px}
 .quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:18px}

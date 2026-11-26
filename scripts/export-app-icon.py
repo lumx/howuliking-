@@ -11,7 +11,7 @@ def main():
     parser.add_argument("--background", default="#FFE600", help="Flat and store icon background")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    source = Path(__file__).resolve().parents[1] / "docs/design/assets/app-mark.svg"
+    source = Path(__file__).resolve().parents[1] / "apps/mobile/assets/vectors/app-mark.svg"
     for name, size, adaptive, monochrome in [
         ("app-icon.png", 1024, False, False),
         ("google-play-icon.png", 512, False, False),
