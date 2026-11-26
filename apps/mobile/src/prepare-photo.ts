@@ -107,13 +107,14 @@ async function prepareVariant(source: ImageRef, limits: typeof detail, crop?: Ph
     }
     const image = await context.renderAsync();
     try {
+      if (Math.min(image.width, image.height) < minEdge) throw new PhotoPreparationError();
       const first = await encode(image, limits.bytes, [limits.quality, 0.72, 0.64]);
       if (first) return first;
       const smaller = ImageManipulator.manipulate(image);
       try {
         const factor = Math.max(0.8, minEdge / Math.min(image.width, image.height));
-        const width = Math.floor(image.width * factor);
-        const height = Math.floor(image.height * factor);
+        const width = Math.max(minEdge, Math.floor(image.width * factor));
+        const height = Math.max(minEdge, Math.floor(image.height * factor));
         if (width === image.width && height === image.height) throw new PhotoPreparationError();
         smaller.resize({ width, height });
         const resized = await smaller.renderAsync();

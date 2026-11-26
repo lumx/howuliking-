@@ -10,12 +10,35 @@ import javax.imageio.stream.MemoryCacheImageInputStream;
 import app.howuliking.ApiFailure;
 import org.springframework.http.HttpStatus;
 
-final class PreparedJpeg {
+enum PreparedJpeg {
+    ROUND_DETAIL(600 * 1024, 1440, false),
+    ROUND_THUMBNAIL(32 * 1024, 160, true),
+    AVATAR(96 * 1024, 256, true);
+
     private static final int MIN_EDGE = 80;
 
-    private PreparedJpeg() {}
+    private final int maxBytes;
+    private final int maxEdge;
+    private final boolean square;
 
-    static void validate(byte[] bytes, int maxEdge, boolean square) {
+    PreparedJpeg(int maxBytes, int maxEdge, boolean square) {
+        this.maxBytes = maxBytes;
+        this.maxEdge = maxEdge;
+        this.square = square;
+    }
+
+    static PreparedJpeg detail(boolean round) {
+        return round ? ROUND_DETAIL : AVATAR;
+    }
+
+    void validateLength(int length) {
+        if (length < 1) throw invalid();
+        if (length > maxBytes) {
+            throw new ApiFailure(HttpStatus.CONTENT_TOO_LARGE, "IMAGE_TOO_LARGE", "Choose a smaller photo.");
+        }
+    }
+
+    void validate(byte[] bytes) {
         try {
             validateMarkers(bytes);
             try (var image = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {

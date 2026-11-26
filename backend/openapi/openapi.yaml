@@ -1304,6 +1304,12 @@ paths:
     post:
       tags: ["Media"]
       operationId: "reserveMediaUpload"
+      description: |
+        Reserves signed image/jpeg uploads for prepared JPEG files. Each edge must be at least 80 pixels.
+        A round detail image is limited to 614400 bytes and 1440 pixels per edge.
+        Its required square thumbnail is limited to 32768 bytes and 160 pixels per edge.
+        An avatar has one square detail image limited to 98304 bytes and 256 pixels per edge.
+        The worker validates the actual JPEG bytes and dimensions of every required file before publication.
       parameters:
         - name: "Idempotency-Key"
           in: "header"
@@ -1334,6 +1340,12 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/MediaUploadStatus"
+        "413":
+          description: "A file exceeds the byte limit for its variant (IMAGE_TOO_LARGE)."
+          content:
+            application/problem+json:
+              schema:
+                "$ref": "#/components/schemas/Problem"
         "429":
           description: "Photo upload limit reached"
           headers:
@@ -2451,7 +2463,7 @@ components:
           type: "integer"
           format: "int32"
           minimum: 1
-          maximum: 614400
+          description: "Exact JPEG byte count. The maximum depends on the upload kind and variant."
         sha256:
           type: "string"
           pattern: "^[A-Za-z0-9+/]{43}=$"

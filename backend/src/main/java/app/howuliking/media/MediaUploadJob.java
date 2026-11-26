@@ -112,8 +112,10 @@ class MediaUploadJob {
             }
             if (!uploads.processing(claim)) return;
 
-            byte[] detail = screened(claim.id(), false, input.getDetail(), round ? 1440 : 256, !round);
-            byte[] thumbnail = round ? screened(claim.id(), true, input.getThumbnail(), 160, true) : null;
+            byte[] detail = readPrepared(claim.id(), input.getDetail(), PreparedJpeg.detail(round));
+            byte[] thumbnail = round ? readPrepared(claim.id(), input.getThumbnail(), PreparedJpeg.ROUND_THUMBNAIL) : null;
+            moderate(detail);
+            if (round) moderate(thumbnail);
             if (!uploads.reserveApprovedObject(claim, round)) return;
             storage.putApproved(claim.token(), false, detail);
             if (round) storage.putApproved(claim.token(), true, thumbnail);
@@ -146,20 +148,25 @@ class MediaUploadJob {
         return Math.min(30, 2 << Math.min(claim.retries(), 4));
     }
 
-    private byte[] screened(UUID id, boolean thumbnail, MediaUploadFile file, int edge, boolean square) {
-        byte[] bytes = storage.readStaging(id, thumbnail, file.getByteLength());
+    private byte[] readPrepared(UUID id, MediaUploadFile file, PreparedJpeg variant) {
+        int length = file.getByteLength();
+        variant.validateLength(length);
+        byte[] bytes = storage.readStaging(id, variant == PreparedJpeg.ROUND_THUMBNAIL, length);
         try {
             var hash = MessageDigest.getInstance("SHA-256").digest(bytes);
             if (!MessageDigest.isEqual(hash, Base64.getDecoder().decode(file.getSha256()))) throw PreparedJpeg.invalid();
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException(failure);
         }
-        PreparedJpeg.validate(bytes, edge, square);
+        variant.validate(bytes);
+        return bytes;
+    }
+
+    private void moderate(byte[] bytes) {
         telemetry.measure("photo.moderate", () -> {
             screening.checkPhoto(bytes);
             return null;
         });
-        return bytes;
     }
 
     private record Garbage(UUID id, boolean thumbnail) {}

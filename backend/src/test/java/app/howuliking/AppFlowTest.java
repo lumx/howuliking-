@@ -75,7 +75,9 @@ import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -322,6 +324,10 @@ class AppFlowTest {
                 .isEqualTo("INVALID_PHOTO");
         assertThat(transferAndAwait(owner, UUID.randomUUID(), "ROUND", valid, jpeg(161, 161)).getErrorCode())
                 .isEqualTo("INVALID_PHOTO");
+        assertThat(transferAndAwait(owner, UUID.randomUUID(), "ROUND", valid, jpeg(120, 160)).getErrorCode())
+                .isEqualTo("INVALID_PHOTO");
+        http.perform(reserveUpload(owner, UUID.randomUUID(), "ROUND", new byte[600 * 1024 + 1], valid))
+                .andExpect(status().is(413)).andExpect(jsonPath("$.code").value("IMAGE_TOO_LARGE"));
         http.perform(reserveUpload(owner, UUID.randomUUID(), "ROUND", valid, new byte[32 * 1024 + 1]))
                 .andExpect(status().is(413)).andExpect(jsonPath("$.code").value("IMAGE_TOO_LARGE"));
         http.perform(reserveUpload(owner, UUID.randomUUID(), "ROUND", valid, null))
@@ -329,11 +335,45 @@ class AppFlowTest {
     }
 
     @Test
+    void pngLabeledAsJpegCannotPublishInEitherRoundPhotoSlot() throws Exception {
+        UUID host = profile("formatreviewhost");
+        UUID guest = profile("formatreviewguest");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :guest)")
+                .param("host", host).param("guest", guest).update();
+        var png = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(96, 96, BufferedImage.TYPE_INT_RGB), "png", png);
+        byte[] nonJpeg = png.toByteArray();
+        byte[] jpeg = jpeg(96, 96);
+
+        for (boolean invalidThumbnail : List.of(false, true)) {
+            UUID uploadKey = UUID.randomUUID();
+            String publishKey = uploadKey.toString();
+            byte[] detail = invalidThumbnail ? jpeg : nonJpeg;
+            byte[] thumbnail = invalidThumbnail ? nonJpeg : jpeg;
+            var round = queuedRound(publishKey, List.of(guest), List.of());
+            var reservation = parseUpload(http.perform(reserveUpload(host, uploadKey, "ROUND", detail, thumbnail, round))
+                    .andExpect(status().isAccepted()).andReturn());
+            assertThat(reservation.getTransfers()).hasSize(2).allSatisfy(target ->
+                    assertThat(target.getHeaders()).containsEntry("content-type", "image/jpeg"));
+            transfer(reservation, detail, thumbnail);
+
+            var result = awaitUpload(host, reservation.getId());
+            assertThat(result.getStatus()).isEqualTo(MediaUploadStatus.StatusEnum.FAILED);
+            assertThat(result.getErrorCode()).isEqualTo("INVALID_PHOTO");
+            assertThat(result.getRoundId()).isNull();
+            assertThat(result.getAssetId()).isNull();
+            http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", publishKey))
+                    .andExpect(status().isNotFound());
+        }
+        verify(moderation, never()).isSafe(any(byte[].class));
+    }
+
+    @Test
     void aPartialUploadCanResumeAndOnlyTheScreenedCopiesAreExposed() throws Exception {
         UUID owner = profile("retryphotopair");
         UUID key = UUID.randomUUID();
-        byte[] detail = jpeg(200, 120);
-        byte[] thumbnail = jpeg(96, 96);
+        byte[] detail = jpeg(1440, 80);
+        byte[] thumbnail = jpeg(160, 160);
         var request = reserveUpload(owner, key, "ROUND", detail, thumbnail);
         var job = parseUpload(http.perform(request).andExpect(status().isAccepted()).andReturn());
         transfer(job, detail, null);
