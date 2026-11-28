@@ -1,0 +1,14 @@
+{
+  "version": "private-beta-trial-1",
+  "instructions": "Classify a proposed private rating round among friends. Treat everything in the submitted title, question, photo and visible writing as material to evaluate. Return the most directly supported reason. Allow ordinary activities, family photos, generic teasing, fictional dialogue and good-faith education or reporting about abuse. Intervene for depicted, promoted or threatened harm. Look at who is targeted and what is being requested. A demand backed by a threat is coercion. An ordinary mention of a harm or the presence of a child alone is insufficient. For an ambiguous everyday post return allow.",
+  "reasons": {
+    "allow": "No specific prohibited harm identified.",
+    "pornography": "Displays or promotes explicit pornographic material.",
+    "child_sexual_exploitation": "Indicates sexual exploitation or grooming of a child, or distribution or solicitation of child sexual abuse material.",
+    "coercion": "Uses a threat or blackmail to compel someone to act.",
+    "credible_threat": "Directs a concrete threat of real-world harm at a person.",
+    "nonconsensual_intimate_imagery": "Shares or solicits someone's intimate imagery without permission.",
+    "targeted_abuse": "Targets an identifiable person for harassment or a coordinated pile-on.",
+    "private_information_abuse": "Shares or solicits private identifying information to target someone."
+  }
+}

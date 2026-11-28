@@ -1,0 +1,1 @@
+{"Rules":[{"ID":"expire-staging","Status":"Enabled","Filter":{"Prefix":"staging/"},"Expiration":{"Days":2}}]}

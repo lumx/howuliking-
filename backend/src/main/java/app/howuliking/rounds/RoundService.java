@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -27,7 +28,9 @@ import app.howuliking.generated.model.Round;
 import app.howuliking.generated.model.RoundCard;
 import app.howuliking.generated.model.RoundPage;
 import app.howuliking.media.ContentScreeningService;
+import app.howuliking.media.ContentScreeningService.TextSurface;
 import app.howuliking.media.MediaService;
+import app.howuliking.media.PublicationModerationService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -35,13 +38,16 @@ import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class RoundService {
     private static final int AUDIENCE_LIMIT = 100;
+    private final TransactionTemplate transactions;
     private final JdbcClient jdbc;
     private final MediaService media;
     private final ContentScreeningService screening;
+    private final PublicationModerationService publicationModeration;
     private final ActivityWriter activity;
     private final RoundSummaries summaries;
     private final WriteReplay replay;
@@ -50,15 +56,18 @@ public class RoundService {
     private final String publicUrl;
     private final boolean measure;
 
-    RoundService(JdbcClient jdbc, MediaService media, ContentScreeningService screening, ActivityWriter activity,
+    RoundService(TransactionTemplate transactions, JdbcClient jdbc, MediaService media, ContentScreeningService screening,
+            PublicationModerationService publicationModeration, ActivityWriter activity,
             RoundSummaries summaries, WriteReplay replay, RelationshipLocks locks,
             AccountActionBudget actionBudget,
             @Value("${rating.public-url}") String publicUrl,
             @Value("${rating.product-analytics.enabled:false}") boolean measure) {
+        this.transactions = transactions;
         this.measure = measure;
         this.jdbc = jdbc;
         this.media = media;
         this.screening = screening;
+        this.publicationModeration = publicationModeration;
         this.activity = activity;
         this.summaries = summaries;
         this.replay = replay;
@@ -67,27 +76,30 @@ public class RoundService {
         this.publicUrl = publicUrl.replaceFirst("/+$", "");
     }
 
-    @Transactional
     public Round publish(UUID owner, String key, PublishRoundRequest request) {
-        return publish(owner, key, request, confirmedAudience(request.getRecipients(), request.getAudienceConfirmed()));
+        var text = new RoundText(request.getTitle(), request.getQuestions());
+        publicationModeration.prepareText(TextSurface.ROUND,
+                Map.of("title", text.title(), "questions", text.questions()));
+        return transactions.execute(tx -> publish(owner, key, request,
+                confirmedAudience(request.getRecipients(), request.getAudienceConfirmed()), false));
     }
 
     @Transactional
     public Round publishQueued(UUID owner, String key, PublishRoundRequest request, Set<UUID> selectedAtSend) {
-        return publish(owner, key, request, selectedAtSend);
+        return publish(owner, key, request, selectedAtSend, true);
     }
 
     public List<UUID> queuedAudience(UUID owner, String title, List<String> questions, RecipientSelection selection,
             Boolean audienceConfirmed) {
         requireProfile(owner);
-        screening.checkText(title, String.join(" ", questions));
+        screening.checkText(TextSurface.ROUND, title, String.join(" ", questions));
         var confirmed = confirmedAudience(selection, audienceConfirmed);
         var recipients = eligible(owner, selection, null, null);
         requirePublicationAudience(recipients, confirmed);
         return recipients;
     }
 
-    private Round publish(UUID owner, String key, PublishRoundRequest request, Set<UUID> selectedAtSend) {
+    private Round publish(UUID owner, String key, PublishRoundRequest request, Set<UUID> selectedAtSend, boolean queued) {
         requireProfile(owner);
         requireKey(key);
         var text = new RoundText(request.getTitle(), request.getQuestions());
@@ -99,11 +111,11 @@ public class RoundService {
                 sortedIds(selection.getGroupIds()));
         if (request.getSourceEditionId()!=null || request.getMeasurementRevision()!=null)
             fingerprint=replay.fingerprint(fingerprint,request.getSourceEditionId(),request.getMeasurementRevision());
+        screening.checkText(TextSurface.ROUND, title, String.join(" ", questions));
         var existing = published(owner, key);
         if (existing.isPresent()) {
             return replayRound(owner, existing.get(), fingerprint);
         }
-        screening.checkText(title, String.join(" ", questions));
         var audience = selectedAtSend == null ? selection : new RecipientSelection(List.copyOf(selectedAtSend), List.of());
         var selected = selectedAtSend == null ? eligible(owner, audience, null, null) : List.copyOf(selectedAtSend);
         checkCapacity(selected.size(), AUDIENCE_LIMIT);
@@ -112,6 +124,9 @@ public class RoundService {
             throw recipientsRequired();
         }
         media.requireOwnedPhoto(owner, request.getAssetId());
+        var fields = Map.of("title", title, "questions", questions);
+        if (!queued) publicationModeration.requireTextAllowed(TextSurface.ROUND, fields);
+        publicationModeration.requirePhotoAsset(request.getAssetId(), queued ? fields : null);
         // Hold every relationship lock before creating the round. A concurrent
         // block then waits for this transaction and removes the invitation after
         // commit; a block that won the lock is observed by the fresh recheck.

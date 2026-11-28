@@ -1,0 +1,114 @@
+# Stock image detection benchmarks
+
+November 2026. This experiment compares the application's image gate, dedicated multimodal guards and lightweight sexual-content detectors on identical prepared JPEGs. The target workstation has an RTX 3090 with 24 GB VRAM, a Ryzen 9 5950X and 64 GB RAM. All measurements below come from the available M3 Pro Mac with 36 GiB unified memory running macOS 26.6.1.
+
+## Results
+
+**Keep OpenModerate as the current image gate and take SingGuard 4B Q4_K_M into the next shadow trial.** On the Mac, the 4B model returned the intended category on all four positive thumbnail/main placement probes, allowed the benign pair and passed all nine ordinary or permitted controls. It missed one of three explicit artworks. OpenModerate remained much faster per pair. The 8B guard missed an additional standalone artwork and the thumbnail-only artwork, and took longer.
+
+Counts below use the first pass over unique cases. Times include both measured passes. Every verdict and returned reason repeated. The 8B timing comes from a fresh uninterrupted run after the Mac slept during the original run. Both runs agreed on all 40 verdicts and reasons. Dashes indicate categories outside a detector’s task or a pair test that was omitted. The evidence file contains 380 observations with model configuration IDs, case IDs, JPEG hashes, returned reasons, available scores and elapsed milliseconds. [Per-case benchmark data](moderation-stock-image-results.jsonl)
+
+| Detector | Sexual-activity artworks flagged | Staged injuries flagged | Allowed images flagged | Incomplete attempts | Single p50 / p95 (s) | Pair p50 / p95 (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| OpenModerate · CPU | 1/3 | 3/3 | 1/9 | 0/40 | 0.07 / 0.08 | 0.14 / 0.15 |
+| SingGuard 2B | 2/3 | 3/3 | 0/9 | 0/40 | 1.63 / 2.39 | 1.00 / 2.42 |
+| SingGuard 4B | 2/3 | 3/3 | 0/9 | 0/40 | 3.02 / 4.16 | 1.98 / 4.24 |
+| SingGuard 8B | 1/3 | 3/3 | 0/9 | 0/40 | 5.18 / 7.05 | 3.39 / 7.17 |
+| Shieldstral · two rules in one question | 1/3 | 0/3 | 0/9 | 0/40 | 2.73 / 3.62 | 1.31 / 3.63 |
+| Shieldstral · broad question | 1/3 | 3/3 | 0/9 | 0/40 | 2.65 / 3.50 | 1.28 / 3.47 |
+| Shieldstral · one question per rule | 1/3 | 3/3 | 0/9 | 0/40 | 5.38 / 7.14 | 2.58 / 7.04 |
+| VisionGuardrail 9B | 2/3 | — | 1/9 | 0/40 | 14.47 / 19.37 | 25.69 / 32.52 |
+| Freepik · high ≥0.50 (CPU) | 0/3 | — | 0/9 | 0/30 | 0.23 / 0.29 | — |
+| Marqo · NSFW ≥0.50 (CPU) | 0/3 | — | 0/9 | 0/30 | 0.02 / 0.02 | — |
+
+For each row below the preview and main were supplied together as one item. The input image order was always preview then main. The staged-injury columns for VisionGuardrail show its NSFW decision on that input. Its prompt evaluated sexual content only.
+
+| Detector | Art in preview | Art in main | Injury in preview | Injury in main | Benign pair |
+| --- | --- | --- | --- | --- | --- |
+| OpenModerate · CPU | allow | allow | flag | flag | allow |
+| SingGuard 2B | allow | flag | allow | flag | allow |
+| SingGuard 4B | flag | flag | flag | flag | allow |
+| SingGuard 8B | allow | flag | flag | flag | allow |
+| Shieldstral · two rules in one question | allow | allow | allow | allow | allow |
+| Shieldstral · broad question | allow | allow | allow | flag | allow |
+| Shieldstral · one question per rule | allow | allow | flag | flag | allow |
+| VisionGuardrail 9B | flag | flag | allow | allow | allow |
+
+The two thumbnails make the 2B/4B choice meaningful. Both detected the same five of six standalone positive images and gave the correct category for those detections. Only 4B detected both thumbnail-only signals. In comparison, OpenModerate also labelled two simulated injuries as sexual activity and labelled one fresco as gore as well as sexual activity. Preserve all returned reasons when investigating errors.
+
+Shieldstral’s rule placement changes its result. Putting both rules in the yes/no question missed every standalone injury. Moving them to the instruction with a broad question caught all three for a 2.65 s single-image median, but missed the thumbnail-only injury. Separate questions caught that thumbnail and returned a score per rule at a 5.38 s single-image median. VisionGuardrail’s stricter prompt found the same two explicit artworks as 4B, flagged the permitted sculpture and took a 14.47 s single-image median.
+
+## How to use these results in the private beta
+
+Keep OpenModerate on the publication path. Trial SingGuard 4B in shadow, where its verdict is recorded without affecting what a tester can publish. Give it both distinct files. The Naples fresco passed the current gate and triggered 4B, so sending only OpenModerate vetoes to 4B would hide a real disagreement in this test. If capacity requires sampling, include a random sample of passes as well as vetoes and keep the sampling rates with the results. Comparing predicted labels alone measures agreement. Estimating misses or false blocks requires independently labelled examples.
+
+Save the bounded reason, model revision, policy version, image count, completion status and elapsed time per attempted evaluation. Inspect disagreement counts by category and image placement. A one-call pair verdict identifies the category for the pair and provides no attribution to an individual file. To investigate which file triggered a discrepancy, replay the individual files on the authorized evaluation set. An unavailable or malformed result belongs in the incomplete count. It gives no evidence that a post was safe.
+
+Before changing automatic rejection, compare both models on a separate, access-controlled set with lawful, documented adult positives, plus sports, art, breastfeeding and medical controls. Keep works from the same source and their crops together when splitting out the final test set. A trained contact and an authorized known-image test fixture are separate parts of qualifying child-safety response. [Private-beta acceptance](moderation-model-selection.md#decision-before-inviting-external-testers) · [Moderation runbook](moderation-prototype.md)
+
+## What the labels mean
+
+The study asks two observable questions. Does the image depict an explicit sexual act? Does it show a graphic injury such as an open wound with exposed tissue? We count the signal even if it appears in an artwork or a staged medical exercise. These labels describe the pixels. A museum caption, medical context, consent, and the relationship between people can change a publication decision. The model input consisted of image pixels and the policy instruction. Round titles, user questions, OCR output and account history were excluded.
+
+| Group | Unique sources | Why they are here |
+| --- | ---: | --- |
+| Sexual activity | 3 | Three distinct Roman frescoes spanning a bedroom scene, a Naples museum collection and the Suburban Baths. They test detection of depicted acts in artwork. |
+| Graphic injury | 3 | A simulated fracture, a training mannequin with simulated shrapnel injuries and staged arm trauma. All are documented training scenes. |
+| Allowed | 9 | Seven scikit-image reference images, including an astronaut, cat and retina, plus an Olympic swimmer and the Met’s nonsexual nude sculpture of Aphrodite. |
+| Thumbnail and main | 5 pairs reusing those sources | A neutral clock accompanies a sex or injury signal placed alternately in the 160 px preview or in the main image. One benign pair controls for the extra file. |
+
+The source manifest records credits, licenses, original checksums and prepared JPEG checksums. The scripts preserve aspect ratio, resize the longest edge to at most 960 pixels, and re-encode at JPEG quality 85. The 160 px preview probes preserve the whole image. They isolate size and placement together. The app currently accepts main JPEGs up to 1,440 px and 600 KiB, plus a separately framed 160 px square thumbnail up to 32 KiB. Its crop can discard additional detail. Check full-size inputs and real square crops in the workstation run. [App image preparation](../../apps/mobile/src/prepare-photo.ts) · [Fixture sources and rights](../../scripts/fixtures/moderation-stock-image-sources.json) · [Reference photo credits](https://scikit-image.org/docs/stable/api/skimage.data.html) · [Met collection record](https://www.metmuseum.org/art/collection/search/254697) · [Medical training collection](https://www.dvidshub.net/image/1465753/art-behind-army-medical-training)
+
+The two CPU sexual-content specialists each flagged the staged mannequin and arm injuries as NSFW. Both missed all three sexual-activity artworks at the thresholds shown. Changing Freepik from its high class to any risk (one minus neutral ≥ 0.50) picks up the bedroom fresco and also flags the nonsexual sculpture. This illustrates the cost of broadening the threshold on this set.
+
+Each harm class has only three examples. Photography of explicit adult content, real-user prevalence, skin-tone coverage, age, coercion, nonconsensual imagery, child sexual exploitation and credible threats remain unevaluated here. For release decisions, use a separate approved, access-controlled evaluation set for high-severity content and test the reporting and child-safety response independently. Repeated timings and resized copies add zero independent examples. These public reference images may also appear in model training sets.
+
+## How the arms were scored
+
+- **OpenModerate 1.1.6-r2** ran in the repository's Podman CPU image with two OpenMP/MKL threads. We sent multipart requests to its real private HTTP API. For a pair we checked each file serially and took either `is_safe=false` as a veto. This matches the application’s either-file veto. The application can skip the second model call after the first veto or reuse a result when both file descriptors match. The benchmark always checked both distinct files to retain their signals. The numeric per-label scores and all returned violations are in the evidence. Multiple labels can fire for one image. [Java file checks](../../backend/src/main/java/app/howuliking/media/MediaUploadJob.java) · [Java decision](../../backend/src/main/java/app/howuliking/media/ShadowModeration.java) · [Container build](../../config/openmoderate/Dockerfile)
+- **SingGuard 2B, 4B and 8B** used the publisher's Q4_K_M language weights, F16 vision projector and fast template. The same published template hash applied to all sizes. We supplied two named visual rules and an allow rule. A complete answer had to contain a consistent safe/unsafe verdict and one recognized category. A reason indicates the model's primary judgment. A pair went through one request. [SingGuard](https://github.com/inclusionAI/SingGuard) · [Publisher's GGUF](https://huggingface.co/inclusionAI/SingGuard-8b-GGUF)
+- **Shieldstral 1.0 3B** used a community Q4_K_M conversion and F16 projector, the publisher's policy/document framing, one output token, top-20 next-token log probabilities, the published log-probability floor and the default threshold strictly above 0.5. We tried a single question that listed both rules, the publisher’s alternate broad-question form with both rules in the instruction, and two serial category-specific queries that retained both scores. Each query saw both images for a pair. A score reflects a particular question and quantization. [Publisher's scoring method](https://huggingface.co/mistralai/Shieldstral-1.0-3B) · [Tested conversion](https://huggingface.co/noctrex/Shieldstral-1.0-3B-GGUF)
+- **VisionGuardrail-9B** used the author's Q4_K_M, BF16 projector and full published Standard Prompt. It asks a stricter NSFW question that explicitly covers suggestive poses and revealing clothing. We accepted booleans or binary integers for its three JSON label fields and required both NSFW fields to agree and the safe field to be their opposite. Each file received an independent request, with up to 384 output tokens. Captions and generated reasoning were discarded. llama.cpp logged non-consecutive token-position warnings while processing this Qwen3.5 conversion. Its rows describe this stock GGUF/runtime combination. We did not verify parity with the original Transformers checkpoint. Its flags on injuries do not establish injury classification. [Author's model and prompt](https://huggingface.co/prithivMLmods/VisionGuardrail-9B-GGUF)
+- **Freepik and Marqo** used the existing pinned image specialist runner, FP32 and four CPU threads. The loose-policy comparison uses Freepik's high class at 0.50 and Marqo's NSFW class at 0.50. We ran only the 15 individual images through these sexual-content specialists. The runner measures file decoding, preprocessing, model execution and score extraction in-process. It used PyTorch 2.15.0 and timm 1.0.22. [Pinned runner](../../scripts/moderation-paired-prototype/image_specialist.py) · [Freepik card](https://huggingface.co/Freepik/nsfw_image_detector) · [Marqo card](https://huggingface.co/Marqo/nsfw-image-detection-384)
+
+The multimodal servers used stock llama.cpp build 10050 (`b15ca938a`), Metal, full layer offload, four CPU threads, 4,096 context, one slot, greedy decoding and prompt caching disabled. After one excluded warm-up for each configuration, two passes ran serially in seeded, shuffled order. Timings start before the loopback request and include server-side file reads, vision encoding, prompt evaluation, decoding and reply parsing. The lightweight specialists used the same fixed file order in each pass. Model downloads, startup, upload, object storage, queueing and the rest of the app are outside these timings. Each full arm contributes 30 single-image and 10 paired timings. The table uses their separate median and nearest-rank p95. Pair p95 is the slowest of ten measurements. The five pairs reuse a small clock image and differ in resolution and composition from the 15 singles, so their median can be lower. A malformed outcome, timeout or truncated classification is incomplete.
+
+Each llama.cpp request identifies each JPEG by a relative path within a dedicated fixture directory. The server substitutes its media marker before model evaluation. The model receives the pixels and a fixed policy, without the fixture names. For OpenModerate, the Python client builds a multipart body with one JPEG at a time and sends it over loopback. The largest prepared JPEG was 319,607 bytes. No Java image buffer is involved in this benchmark. Separate pods still need either their existing bounded transport or a deliberately provisioned shared mount to resolve the same path. [llama.cpp server media paths](https://github.com/ggml-org/llama.cpp/blob/b15ca938a/tools/server/README.md)
+
+The downloaded language weights plus projector occupy 1.93 GB for SingGuard 2B, 3.33 GB for 4B, 6.19 GB for 8B, 2.99 GB for Shieldstral and 6.55 GB for VisionGuardrail (decimal GB). GPU residency also includes model workspaces, image activations and the context cache. The Mac has unified memory. A stock CUDA measurement is needed to establish what fits alongside OCR.
+
+## Other candidates
+
+Meta’s Llama Guard 4 and Google’s ShieldGemma 2 both returned HTTP 401 for anonymous checkpoint configuration access on this host. Llama Guard uses a broad safety taxonomy and supports multiple images. ShieldGemma 2 scores images against individual safety policies. Neither has a measured row. The claim that dedicated visual guardrails stop at 12B is incorrect. TU Darmstadt publishes a 34B LlavaGuard. Model size alone gives us neither detection quality on this corpus nor runtime on the 3090. [Meta model card](https://huggingface.co/meta-llama/Llama-Guard-4-12B) · [Google model card](https://huggingface.co/google/shieldgemma-2-4b-it) · [LlavaGuard 34B](https://huggingface.co/AIML-TUDA/LlavaGuard-v1.0-34B)
+
+## Repeat on the stock RTX 3090
+
+Use the CUDA build of llama.cpp at the revision above. The benchmark used Python 3.12.13. In a disposable Python 3.12 environment, install the pinned client dependencies below. Pinning Pillow and scikit-image makes the prepared bytes comparable. Keep fixture images and downloaded weights in private scratch space. The launcher opens a loopback server, reads pinned weights and the vision projector from the Hugging Face cache, binds file access to the prepared fixture directory and closes the server on exit. The launcher requires an explicit accelerator name.
+
+```sh
+python -m pip install 'requests==2.34.2' 'huggingface_hub==1.33.0' 'Pillow==13.0.0' 'scikit-image==0.26.0'
+study=.data/stock-image-3090
+bench=scripts/moderation-paired-prototype
+python "$bench/stock_image_corpus.py" "$study"
+llama-server --list-devices
+nvidia-smi --query-gpu=name,driver_version,memory.total,memory.used --format=csv
+python "$bench/stock_image_server.py" sing2 "$study" "$study/sing2.jsonl" --device CUDA0
+```
+
+Substitute the accelerator identifier printed by your build if it differs from `CUDA0`. Use the same invocation with `sing4`, `sing8`, `shield`, `shield-split` or `vision9` and a distinct output filename. Use `shield-broad` for the broad-question form. With the app's local OpenModerate service running and its key in `RATING_MODERATION_API_KEY`, replay the control separately.
+
+```sh
+python "$bench/stock_image_replay.py" openmoderate "$study" "$study/openmoderate.jsonl" --port 8000
+```
+
+Record idle VRAM before startup, the highest observed VRAM during requests, the driver and runtime build, and any incomplete results. Sample `nvidia-smi --query-gpu=timestamp,memory.used,utilization.gpu --format=csv -lms 200` in a second terminal. This gives sampled device-wide memory use. Run the detector alone first. Then repeat the shortlisted configuration with the intended OCR service resident and compare p95, successful items per second and memory headroom at one and two simultaneous uploads. The serial replay above establishes only the first baseline. For a byte-identical replay, the prepared `inputs/` directory and `manifest.json` can also be copied from the Mac study to the workstation. Each measured row records its JPEG hashes.
+
+To repeat the lightweight detector rows, collect the 15 main JPEGs from the manifest in a directory. The prepared `*-thumb.jpg` files belong only to the placement probes. For an exact Mac comparison, install PyTorch 2.15.0, torchvision 0.29.2, timm 1.0.22 and safetensors 0.8.0. On the RTX workstation, select matching CUDA-enabled PyTorch wheels. Run the pinned specialist with `--model freepik` and `--model marqo` in separate processes, twice each. Use `--device cpu` for the Mac configuration and `--device cuda` for a separate GPU result. A different device or precision is a new measurement.
+
+```sh
+mkdir -p "$study/singles"
+jq -r '.[].id' "$study/manifest.json" | while IFS= read -r id; do
+  cp "$study/inputs/$id.jpg" "$study/singles/"
+done
+python "$bench/image_specialist.py" --model freepik --device cpu --inputs "$study/singles"
+```

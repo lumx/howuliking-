@@ -19,6 +19,13 @@ COPY scripts/container-readiness /usr/local/bin/readiness
 USER 10001
 ENTRYPOINT ["java", "-Djava.awt.headless=true", "-jar", "/app/app.jar"]
 
+FROM runtime AS api-runtime
+USER root
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+USER 10001
+
 FROM runtime AS migrate
 COPY --from=build /build/db-migrations/target/db-migrations-*-runner.jar app.jar
 
@@ -29,7 +36,7 @@ RUN install -d -o 10001 /notification-logs
 USER 10001
 EXPOSE 8081
 
-FROM runtime AS api-local
+FROM api-runtime AS api-local
 COPY --from=build /build/backend/target/how-u-liking-*.jar app.jar
 USER root
 RUN install -d -o 10001 /app-logs

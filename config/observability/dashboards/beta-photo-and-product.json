@@ -330,6 +330,176 @@
         "w": 24,
         "h": 8
       }
+    },
+    {
+      "type": "timeseries",
+      "title": "Image gate decisions per second",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (outcome) (rate(rating_photo_image_checks_total[$__rate_interval]))",
+          "legendFormat": "{{outcome}}",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "id": 10,
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "description": "One observation per distinct file checked. A veto rejects the upload. Unchecked means the local image model was disabled."
+    },
+    {
+      "type": "timeseries",
+      "title": "Shadow observation writes per second",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (surface,outcome) (rate(rating_moderation_shadow_observations_total[$__rate_interval]))",
+          "legendFormat": "{{surface}} {{outcome}}",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "id": 11,
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Counts saved decisions, lost leases and failed worker attempts. A replay can write a decision again. Use PostgreSQL for unique uploads and template revisions."
+    },
+    {
+      "type": "timeseries",
+      "title": "OCR and text model latency · p95",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le,stage) (rate(rating_moderation_shadow_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "{{stage}}",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "id": 12,
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Elapsed time for each executed stage, including model queue time and failed checks. The image model uses photo.moderate in the operations panel."
+    },
+    {
+      "type": "timeseries",
+      "title": "OCR and text check outcomes per second",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (stage,outcome) (rate(rating_moderation_shadow_checks_total[$__rate_interval]))",
+          "legendFormat": "{{stage}} {{outcome}}",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "id": 13,
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "description": "Counts each executed stage, including empty OCR, configured input limits, unavailable models, timeouts and invalid responses. Identical file reuse makes no extra call."
+    },
+    {
+      "type": "timeseries",
+      "title": "Publication rehearsal decisions per second",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (surface,decision,reason) (rate(rating_moderation_enforcement_decisions_total[$__rate_interval]))",
+          "legendFormat": "{{surface}} {{decision}} {{reason}}",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "id": 14,
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 24,
+        "h": 8
+      },
+      "description": "Recorded decisions by surface and bounded reason. A retry can record another observation."
     }
   ],
   "links": [

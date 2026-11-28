@@ -84,6 +84,20 @@ class MediaStorageConfigurationTest {
         }
     }
 
+    @Test
+    void workstationUploadUsesTheApiHostAndSignsTheBucketPath() {
+        active("prod", "deployed").withPropertyValues(
+                "rating.storage-path-style=true", "rating.storage-endpoint=https://admin.example.test:9443",
+                "rating.storage-upload-endpoint=https://api.example.test")
+                .run(result -> {
+                    var signer = result.getBean(software.amazon.awssdk.services.s3.presigner.S3Presigner.class);
+                    var signed = signer.presignPutObject(req -> req.signatureDuration(Duration.ofMinutes(5))
+                            .putObjectRequest(put -> put.bucket("fixture-photos").key("staging/file.jpg")));
+                    assertThat(signed.url().getHost()).isEqualTo("api.example.test");
+                    assertThat(signed.url().getPath()).isEqualTo("/fixture-photos/staging/file.jpg");
+                });
+    }
+
     private ApplicationContextRunner active(String... profiles) {
         return context.withInitializer(application -> application.getEnvironment().setActiveProfiles(profiles));
     }

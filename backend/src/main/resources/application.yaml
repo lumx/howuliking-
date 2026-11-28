@@ -73,6 +73,7 @@ management:
         rating.operation: true
       slo:
         http.server.requests: 25ms,100ms,250ms,500ms,1s,2s,5s,10s
+        rating.moderation.shadow.duration: 100ms,250ms,500ms,1s,2s,4s,8s,12s,15s,20s
   otlp:
     metrics:
       export:
@@ -123,6 +124,13 @@ rating:
     auth-admin-read-ms: ${RATING_AUTH_ADMIN_READ_MS:10000}
   moderation-url: ${RATING_MODERATION_URL:}
   moderation-api-key: ${RATING_MODERATION_API_KEY:}
+  moderation-shadow:
+    enabled: ${RATING_MODERATION_SHADOW_ENABLED:false}
+    text-url: ${RATING_MODERATION_SHADOW_TEXT_URL:}
+    model: ${RATING_MODERATION_SHADOW_MODEL:gemma3:4b}
+    runtime: ${RATING_MODERATION_SHADOW_RUNTIME:ollama}
+  moderation-enforcement:
+    enabled: ${RATING_MODERATION_ENFORCEMENT_ENABLED:false}
   push-enabled: ${RATING_PUSH_ENABLED:false}
   public-url: ${RATING_PUBLIC_URL}
   app-scheme: howuliking

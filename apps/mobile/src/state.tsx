@@ -98,6 +98,11 @@ async function authRequest(path: string, init: RequestInit = {}) {
   }
 }
 
+export async function registrationAvailable() {
+  const { response, body } = await authRequest('/admission');
+  return response.status === 200 && body.registrationOpen === true;
+}
+
 async function responseBody(response: Response): Promise<AuthJson> {
   try {
     const value: unknown = await response.json();

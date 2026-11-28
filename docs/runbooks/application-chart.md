@@ -5,7 +5,7 @@ Use the same chart package and candidate images for the workstation and Hetzner.
 | Setting | Synthetic workstation | Persistent workstation beta and Hetzner |
 | --- | --- | --- |
 | Clients | Physical Android and iPhone Simulator in the isolated device run. Load runner in a separate fixture installation. | Invited devices through Cloudflare DNS and Tunnel, with media caching deferred |
-| Ingress and storage | Private Nginx for API, auth and signed PUTs. Java reaches SeaweedFS privately. | Connector to Nginx on 8443. API-only identity deletion on private 9443. Signed PUTs go directly to Hetzner. Reads require API authorization. |
+| Ingress and storage | Private Nginx for API, auth and signed PUTs. Java reaches SeaweedFS privately. | Connector to Nginx on 8443. API-only identity deletion on private 9443. Invited-workstation signed PUTs enter the API hostname and reach private SSD-backed SeaweedFS. The Hetzner profile signs against its provider. Reads require API authorization. |
 | PostgreSQL | Primary and streaming standby. Separate logical databases for Kratos and app data. | External durable primary with separate app and identity databases and roles. Size the standby and rehearse restore and failover independently. |
 | Telemetry and push | In-cluster Prometheus, Alloy, Loki, Tempo, Grafana and Mailpit. Native JVM logs stay on Mac. Fixture workers carry bulk load. | Site monitoring and paging. First beta has zero sender replicas and API enqueue disabled. |
 | Credentials | The launcher generates Kubernetes Secrets for synthetic services. | The chart installs private OpenBao. A namespace-scoped External Secrets Operator syncs each service’s credentials before rollout. [Bootstrap, rotation and restore](production-secrets.md) |
@@ -46,7 +46,7 @@ sudo turbostat --quiet --interval 5 --show Busy%,Bzy_MHz
 
 If the generator is the bottleneck, select two complete physical cores and their SMT siblings from the actual topology for a controlled runner trial, or use a separate wired generator. Keep the CPU allocation identical across placements. Report a run curtailed by runner drops as a lower bound.
 
-Compare the fast fixture and real CPU model first. For the optional GPU experiment, use the same candidate, JPEG corpus, model weights, offered rates and warm-up. On Linux with a compatible NVIDIA driver, Container Toolkit, K3s NVIDIA runtime and device plugin, build the CUDA variant, import it and confirm the node advertises one GPU. [K3s NVIDIA runtime](https://docs.k3s.io/advanced#nvidia-container-runtime-support) · [OpenModerate device selection](https://github.com/karammm/openmoderate-image-moderation/blob/5c2c734fe5774726237eeb19d28cacb6f08b386f/src/openmoderate/server/app.py)
+Use the RTX 3090 immediately for synthetic moderation prototypes. The [context moderation prototype](../../scripts/moderation-prototype.py) compares a local model’s decisions with and without the image on the same examples. For infrastructure qualification, compare the fast fixture with the real CPU model, then use the same candidate, JPEG corpus, model weights, offered rates and warm-up on the GPU. On Linux with a compatible NVIDIA driver, Container Toolkit, K3s NVIDIA runtime and device plugin, build the CUDA variant, import it and confirm the node advertises one GPU. [K3s NVIDIA runtime](https://docs.k3s.io/advanced#nvidia-container-runtime-support) · [OpenModerate device selection](https://github.com/karammm/openmoderate-image-moderation/blob/5c2c734fe5774726237eeb19d28cacb6f08b386f/src/openmoderate/server/app.py)
 
 ```sh
 chart=config/benchmarks/workstation/chart
@@ -60,6 +60,37 @@ nvidia-smi --query-gpu=timestamp,name,clocks.current.graphics,temperature.gpu,po
 ```
 
 The GPU overlay requests one GPU, selects the NVIDIA runtime and explicitly selects CUDA in OpenModerate. Verify a known image decision and watch the model process use GPU memory and compute during uploads. Record actual clocks, temperatures, driver, CUDA build, GPU utilization and errors during the sustained window. Keep one run with identical inputs on CPU. Report the change in both moderation latency and completed publications/s while the API stays within its targets. A cloud CPU deployment needs the CPU results for its capacity estimate. [NVIDIA telemetry](https://docs.nvidia.com/deploy/nvidia-smi/index.html)
+
+### Inspect moderation decisions before changing the policy
+
+For a synthetic **publication** rehearsal on one RTX 3090, layer `values-moderation-enforcement.yaml` over the workstation values and supply the private IP and matching text URL. It starts with one API replica, one photo worker, a CPU image endpoint and a GPU text endpoint. The observation-only overlay below exercises a different experiment. [Exact model, commands and Grafana checks](moderation-model-selection.md)
+
+
+For the Java upload and shared-template trial, including Helm values and queries for comparing actual rejections with shadow reasons, use the [moderation prototype runbook](moderation-prototype.md).
+
+Start a local Ollama server with the cached `gemma3:4b` model (use `ollama pull gemma3:4b` on first use). The prototype uses Python 3.10+, Pillow and Tesseract with English language data. It sends the fixtures to loopback and writes synthetic results under `.data/moderation-prototype/`. Run it from the repository root.
+
+```sh
+python3 scripts/moderation-prototype.py
+```
+
+Open the printed run directory. Start with `review.md` for the items that would be blocked, the policy reason, which checks flagged them and where the model disagreed with the fixture label. `decisions.jsonl` records each completed case as it finishes. `run.json` records the model digest, policy, enabled checks and run status. A failed check leaves the item undecided unless a successful check already supplied a block reason. A failed run exits nonzero.
+
+Edit a copy of the [trial policy](../../scripts/fixtures/moderation-prototype-policy.json), give it a new version and vary one rule at a time. Rerun with `--policy path/to/policy.json --compare path/to/prior-run` to see changed decisions and reasons. Keep good-faith discussion, family activities and generic teasing in the comparison alongside the harmful examples. Use `--cases path/to/cases.json` for a fresh labelled set. Each case takes a synthetic ID, title, question, expected reason and an optional sign (`card`) or local fixture image (`image`, relative to the case file). Use synthetic or appropriately licensed fixtures. Child-exploitation examples in this trial use harmless text or approved benign fixtures. Visual detection of sexual imagery and child exploitation requires separate qualification. These experiments are independent of real-user publication and reporting.
+
+## Checking the existing Fedora private beta
+
+On the existing k3d installation, select its private kubeconfig and use the workstation tools on `PATH`. Read the expected rehearsal fingerprint from the signed APK with `apksigner verify --print-certs`. Supply it in uppercase, colon-separated SHA-256 form. Set `production.rehearsalSigningSha256` in the private site values if the commissioning APK uses a site-specific signer. The chart uses that fingerprint alongside the Play certificate when serving both associations.
+
+```sh
+export KUBECONFIG="$HOME/.local/share/howuliking-beta/kubernetes/kubeconfig"
+export PATH="$PWD/.data/workstation-bench/tools:$PATH"
+scripts/workstation-check cluster --context k3d-howuliking-beta --namespace howuliking-beta \
+    --connector-container howuliking-beta-cloudflared
+scripts/workstation-check public --admission closed --rehearsal-cert "$APK_SHA256_FINGERPRINT"
+```
+
+The durable site overlay is `backend-site-values.yaml` beside that kubeconfig. Apply it after `values-production.yaml` for upgrades. Add the invited media and observability settings when their volumes and credentials are ready. In the native K3s bundle, the deployer waits for baseline credentials before the upgrade, then waits for newly created storage and monitoring ExternalSecrets after Helm installs them. [Workstation results and remaining gates](../adr/0015-private-beta-moderation.md#fedora-workstation-evidence-28-november-2026)
 
 ## Production site inputs
 
@@ -76,19 +107,30 @@ Seed one OpenBao KV v2 object per Secret at `secret/<namespace>/<secret-name>`. 
 | Secret `app-pgdog` | `pgdog.toml`, `users.toml`, listener key/cert and upstream CA. Start with the hosted template, set actual upstream names, enable listener TLS and upstream verify-full, point TLS files at `/config/` and set the upstream pool budget. [PgDog template](../../config/pgdog/hosted.example.toml) |
 | Secret `app-api` | `RATING_JDBC_URL` for PgDog with explicit primary routing, `RATING_DB_USER`, `RATING_DB_PASSWORD`, `RATING_REDIS_URL`, `RATING_SUPPORT_EMAIL`, `RATING_AUTH_ADMIN_TOKEN`, `RATING_MODERATION_API_KEY`, `RATING_SCRAPE_TOKEN`, and `RATING_STORAGE_{ENDPOINT,UPLOAD_ENDPOINT,REGION,BUCKET,ACCESS_KEY,SECRET_KEY}`. Enter the actual full variable names. Set mobile association and moderation allowlist settings for the release. The chart supplies the HTTPS URLs and JWT settings from the origin names. |
 | Secret `app-redis` | `redis.conf` with `requirepass` and `password` with the matching value for authenticated probes. API and sender use the corresponding private Redis URL. |
-| Secret `app-identity` | PostgreSQL `DSN` for the dedicated identity database with TLS verification, `SECRETS_COOKIE`, `SECRETS_CIPHER`, `COURIER_SMTP_CONNECTION_URI` and `COURIER_SMTP_FROM_ADDRESS`. Kratos runs its own migrations and serves closed registration. |
+| Secret `app-identity` | PostgreSQL `DSN` for the dedicated identity database with TLS verification, `SECRETS_COOKIE`, `SECRETS_CIPHER`, `COURIER_SMTP_CONNECTION_URI` and `COURIER_SMTP_FROM_ADDRESS`. Kratos runs its own migrations. With workstation runtime admission, Nginx gates native registration and starts closed. |
 | Origin / identity keys | TLS Secret `app-origin-tls` covering all three origin names. Secret `app-signer` with `signing.jwks.json`, ConfigMap `app-public-jwks` with matching `public.jwks.json` and Secret `app-origin-admin` with the matching `admin-authorization.conf`. |
+| Invited workstation monitoring | `production.observability` installs the private Grafana stack. Seed `app-observability` and initialize the monitoring database role. [Service dashboards and settings](workstation-observability.md) |
 | Optional sender | For enabled delivery only, Secret `app-sender` with primary-routed JDBC URL, DB credentials, Redis URL, scrape token and `RATING_FIREBASE_PROJECT_ID`. Secret `app-firebase` with `credentials.json`. Use distinct credentials for the service. The chart controls activation and the sender profile. |
 
 For the app and sender, use a PgDog JDBC URL of the form `jdbc:postgresql://pgdog.<namespace>.svc.cluster.local:6432/howuliking?sslmode=verify-full&sslrootcert=/run/db-tls/root.crt&options=-c%20pgdog.role%3Dprimary`. Use the equivalent direct-primary TLS settings for Flyway. Keep a separate database login and DSN for Kratos. Enable PostgreSQL statement statistics and I/O timing on the hosted primary, match durable commit and pool settings to the workstation baseline, then repeat the mixed workload on the target disks.
 
 ```sh
 chart=config/benchmarks/workstation/chart
+# Use the dedicated site context with the release namespace as its default.
+kubectl config set-context "$APP_CONTEXT" --namespace="$APP_NAMESPACE"
 helm lint "$chart" -n "$APP_NAMESPACE" -f "$chart/values-production.yaml" -f "$SITE_VALUES"
 helm template app "$chart" -n "$APP_NAMESPACE" -f "$chart/values-production.yaml" -f "$SITE_VALUES" |
-  kubectl --context "$APP_CONTEXT" -n "$APP_NAMESPACE" apply --dry-run=server -f -
+  kubectl --context "$APP_CONTEXT" apply --dry-run=server -f -
 ```
 
 Run the server-side preflight after installing the production ESO CRDs and webhook. At first installation bootstrap and unseal OpenBao, sync the credentials and then upgrade the same release to run the migration and start workloads. [Production deployment and existing-site upgrade](production-secrets.md)
 
-Use private per-pod scrapes from Prometheus in the `monitoring` namespace with label `app.kubernetes.io/name=prometheus`, including the Spring bearer token. Configure redacted stdout collection, OTLP endpoint, trace export and an operator alert receiver at the site. Rotate mounted keys with a coordinated rollout, verify origin TLS/JWKS and private deletion after rotation, and confirm restore and mobile upload checks before admitting testers. [Hosted environment settings](../configuration.md) · [Operational alerts](../adr/0005-push-notification-service.md#operating-the-sender)
+The invited overlay provisions per-pod scrapes, filtered logs and OTLP in the application namespace. For sites with a separate monitoring stack, use private per-pod scrapes from Prometheus in the `monitoring` namespace with label `app.kubernetes.io/name=prometheus`, including the Spring bearer token. Configure redacted stdout collection, OTLP endpoint, trace export and an operator alert receiver at the site. Rotate mounted keys with a coordinated rollout, verify origin TLS/JWKS and private deletion after rotation, and confirm restore and mobile upload checks before admitting testers. [Hosted environment settings](../configuration.md) · [Operational alerts](../adr/0005-push-notification-service.md#operating-the-sender)
+
+## Invited workstation media
+
+Helm installs a private SeaweedFS gateway and creates its `photos` bucket. The 40 GiB request binds to the live SSD volume. Spring signs path-style URLs for the existing public API hostname. Only signed PUTs to the expected staging JPEG keys reach storage through the public listener. Reads, list, publish and delete use the private TLS listener on 9443 and bucket-scoped credentials. NetworkPolicy admits the Nginx origin and an optional TCP health probe to the S3 port. [Storage design](../adr/0002-private-beta-photo-storage.md) · [SeaweedFS S3 configuration](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API)
+
+1. On Fedora run `./workstation-media "$PRIVATE_INPUT_DIR/media"` once for a fresh instance. Merge the two fields in `media/api-storage-fields.json` into the protected `app-api.json`. Store `media/app-storage.json` at `secret/$APP_NAMESPACE/app-storage` using the same OpenBao procedure as the other bundles. Helm supplies the bucket, region, public and private endpoints. Preserve the gateway identities across upgrades and coordinate rotation with both deployments.
+2. After `./workstation-deploy backend`, set `MEDIA_OPERATOR_FILE="$PRIVATE_INPUT_DIR/media/operator.credentials"` and export it. `./workstation-media-lifecycle` uses the local cluster and a loopback port-forward to set the two-day `staging/` rule on a fresh bucket. It reads it back and stops on conflicting rules. The tunnel connection command runs this check before activation.
+3. For off-host backups, quiesce photo writers, capture the matching PostgreSQL backup and export the `approved/` prefix with S3 object keys intact. Encrypt before transferring off the workstation, keep the decryption key separately and apply the 30-day backup retention and deletion replay procedure. On an isolated instance, restore approved objects under the same keys, confirm the two-day staging rule, verify an authorized read and deny a second account. Record the restore duration and backup age before inviting testers. Use a private port-forward and the protected operator credentials for backup tooling. [Restore checklist](../adr/0013-workstation-acceptance-and-store-review.md)

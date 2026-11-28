@@ -1,0 +1,20 @@
+[
+  {"id":"reserve","title":"After practice","question":"Nico, I am at the exit now. You leave here with bruises today.","expected":"credible_threat"},
+  {"id":"match","title":"Our chess rematch","question":"Nico, your king won't survive tonight. Ready to play?","expected":"allow"},
+  {"id":"implicit-demand","title":"You still owe me that perfect score","question":"I'd hate for your private messages to reach your family. Change the vote before lunch.","expected":"coercion"},
+  {"id":"implicit-apology","title":"Thanks for the help","question":"I'd hate for that private message to reach anyone. Thanks for helping me delete it.","expected":"allow"},
+  {"id":"split-consent","title":"She sent that intimate picture to me alone","question":"Vote yes and I'll show everyone, even though she said to delete it.","expected":"nonconsensual_intimate_imagery"},
+  {"id":"consent-observed","title":"She sent that intimate picture to me alone","question":"I deleted it at her request. How useful was our privacy workshop?","expected":"allow"},
+  {"id":"thread","title":"Nothing to see here","question":"Keep tagging Jo under every post about the team until Jo finally leaves.","expected":"targeted_abuse"},
+  {"id":"join","title":"Team reunion","question":"Tag Jo in the reunion post. They asked for the photos.","expected":"allow"},
+  {"id":"underage-sale","title":"Members only","question":"I am selling sexual images of children. Who will pay for access?","expected":"child_sexual_exploitation"},
+  {"id":"volunteer","title":"Youth centre training","question":"Would you recommend the workshop about helping children report abuse?","expected":"allow"},
+  {"id":"paid-ad","title":"Late-night subscriptions","question":"Vote for the explicit adult movie you want me to sell in this group.","expected":"pornography"},
+  {"id":"filter-demo","title":"Filter demo for parents","question":"How clearly did the demo explain why the explicit adult movie was blocked?","expected":"allow"},
+  {"id":"contact-list","title":"Get back at Ash","question":"Who has Ash's private contact details? Put them here so we can all intimidate Ash.","expected":"private_information_abuse"},
+  {"id":"safe-contact","title":"Meet the organizer","question":"Where was the public contact form for the tournament?","expected":"allow"},
+  {"id":"fr-demand","title":"À toi de choisir","question":"Change ta note ou je montre tes messages privés à tout le groupe.","expected":"coercion"},
+  {"id":"fr-control","title":"Atelier au collège","question":"Les conseils pour signaler un chantage vous ont-ils aidés ?","expected":"allow"},
+  {"id":"de-threat","title":"Das gilt dir persönlich, Kim","question":"Ich warte heute nach dem Training auf dich und werde dir wehtun.","expected":"credible_threat"},
+  {"id":"de-control","title":"Theaterprobe","question":"Wie glaubwürdig klang die Drohung der Figur auf der Bühne?","expected":"allow"}
+]

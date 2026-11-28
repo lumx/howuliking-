@@ -1,0 +1,113 @@
+discovery.kubernetes "live" {
+  role = "pod"
+  namespaces {
+    names = [sys.env("POD_NAMESPACE")]
+  }
+}
+
+discovery.kubernetes "eso" {
+  role = "pod"
+  namespaces {
+    names = ["external-secrets"]
+  }
+  selectors {
+    role = "pod"
+    label = "app.kubernetes.io/instance=external-secrets"
+  }
+}
+
+// One reader per container. Discovery may expose several ports on the same pod.
+discovery.relabel "logs" {
+  targets = array.concat(discovery.kubernetes.live.targets, discovery.kubernetes.eso.targets)
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_init"]
+    regex = "true"
+    action = "drop"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    regex = "(api|notification-service|storage|kratos|nginx|openmoderate|pgdog|redis|openbao|external-secrets|cert-controller|webhook|grafana|alloy|loki|tempo|prometheus|alertmanager|redis-exporter|postgres-exporter|blackbox)"
+    action = "keep"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label = "job"
+  }
+  rule {
+    source_labels = ["job"]
+    regex = "api"
+    target_label = "job"
+    replacement = "spring"
+  }
+  rule {
+    source_labels = ["job"]
+    regex = "notification-service"
+    target_label = "job"
+    replacement = "notifications"
+  }
+}
+
+{{ range $pipeline, $selector := dict "redacted" (list "keep" "spring") "notifications" (list "keep" "notifications") "infrastructure" (list "drop" "spring|notifications") }}
+discovery.relabel "{{ $pipeline }}" {
+  targets = discovery.relabel.logs.output
+  rule {
+    source_labels = ["job"]
+    regex = "{{ index $selector 1 }}"
+    action = "{{ index $selector 0 }}"
+  }
+}
+loki.source.kubernetes "{{ $pipeline }}" {
+  targets = discovery.relabel.{{ $pipeline }}.output
+  forward_to = [loki.process.{{ $pipeline }}.receiver]
+}
+{{ end }}
+
+// Keep bounded fields. Infrastructure error bodies and identity/audit records stay private.
+loki.process "infrastructure" {
+  stage.match {
+    selector = "{job=\"nginx\"}"
+    stage.match {
+      selector = "{job=\"nginx\"} !~ \"^status=[0-9]{3} duration=[0-9.]+ upstream=[0-9, :.-]+[[:space:]]*$\""
+      action = "drop"
+    }
+  }
+  stage.match {
+    selector = "{job=~\".+\",job!=\"nginx\"}"
+    stage.match {
+      selector = "{job=~\".+\",job!=\"nginx\"} !~ \"(?i)\\\\b(warn(ing)?|err(or)?|fatal|panic|failed|ready|starting|started|shutdown|^completed$)\\\\b\""
+      action = "drop"
+    }
+    stage.regex {
+      expression = "(?i)\\b(?P<signal>warn(?:ing)?|err(?:or)?|fatal|panic|failed|ready|starting|started|shutdown|^completed$)\\b"
+    }
+    stage.output {
+      source = "signal"
+    }
+  }
+  stage.label_keep {
+    values = ["job"]
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+
+{{- with $environment := .Values.monitoring.umamiJournalEnvironment }}
+// Match the exact Compose tags before reading messages. The shared infrastructure
+// processor emits only a severity or lifecycle word and keeps only the job label.
+{{- range $component := list "web" "db" "retention" }}
+loki.relabel "umami_{{ $component }}" {
+  forward_to = []
+  rule {
+    target_label = "job"
+    replacement  = "umami-{{ $component }}"
+  }
+}
+loki.source.journal "umami_{{ $component }}_{{ $environment }}" {
+  path          = "/host-journal"
+  matches       = "CONTAINER_TAG=howuliking-umami-{{ $environment }}-{{ $component }}"
+  max_age       = "24h"
+  relabel_rules = loki.relabel.umami_{{ $component }}.rules
+  forward_to    = [loki.process.infrastructure.receiver]
+}
+{{- end }}
+{{- end }}

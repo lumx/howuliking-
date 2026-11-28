@@ -35,7 +35,7 @@ Complete the workstation sender qualification, the planned physical Android sess
 
 ## 5. Promote the live beta
 
-Rehearse with a synthetic beta account first. Preserve the account, auth identity, media, settings and any retained analytics history covered by the production purpose. Move the live application and Umami databases independently. Verify sign-in, withdrawal, deleted-account exclusion, historical counts and a new event after cutover. Reapply intervening deletions and withdrawals on restore before resuming exports or push. At R4, record the production purposes, markets, ages, providers, basis, defaults, retention, deletion, notice and store disclosures. A new purpose or audience requires its own decision. [Production release checklist](../../TODO.md)
+Rehearse with a synthetic beta account first. Preserve the account, auth identity, media, settings and any retained analytics history covered by the production purpose. For same-site store promotion, retain both live databases and verify continuity in place. If relocating the site, move the live application and Umami databases independently. Verify sign-in, withdrawal, deleted-account exclusion, historical counts and a new event after cutover. Reapply intervening deletions and withdrawals on restore before resuming exports or push. At R4, record the production purposes, markets, ages, providers, basis, defaults, retention, deletion, notice and store disclosures. A new purpose or audience requires its own decision. [Production release checklist](../../TODO.md)
 
 
 ### Template use counts

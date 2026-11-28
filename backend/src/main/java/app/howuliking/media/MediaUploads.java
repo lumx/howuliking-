@@ -65,10 +65,8 @@ class MediaUploads {
         if (round != (input.getThumbnail() != null) || (!round && input.getRound() != null)) {
             throw PreparedJpeg.invalid();
         }
-        if (input.getDetail().getByteLength() > (round ? 600 : 96) * 1024
-                || (round && input.getThumbnail().getByteLength() > 32 * 1024)) {
-            throw new ApiFailure(HttpStatus.CONTENT_TOO_LARGE, "IMAGE_TOO_LARGE", "Choose a smaller photo.");
-        }
+        PreparedJpeg.detail(round).validateLength(input.getDetail().getByteLength());
+        if (round) PreparedJpeg.ROUND_THUMBNAIL.validateLength(input.getThumbnail().getByteLength());
         normalizeRound(input.getRound());
         // Preserve the fingerprint of queued reservations made by older clients.
         var fingerprintInput = json.valueToTree(input);

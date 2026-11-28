@@ -1,0 +1,69 @@
+site-overview:
+  folder: Operations
+  title: Service overview
+  variables:
+    endpoint: {label: Endpoint, values: [cloudflare-api, cloudflare-auth, kratos, openmoderate, openbao]}
+  panels:
+    - {title: Endpoint availability, expr: 'min by (service) (probe_success{service=~"${endpoint:regex}"})', legend: '{{service}}', unit: percentunit, description: Kratos and SeaweedFS report TCP connectivity. Other endpoints use HTTP probes.}
+    - {title: Probe time, expr: 'max by (service) (probe_duration_seconds{service=~"${endpoint:regex}"})', legend: '{{service}}', unit: s}
+    - {title: Firing alerts, expr: 'sum by (alertname) (ALERTS{alertstate="firing"}) or on() label_replace(0 * max((time() - prometheus_rule_group_last_evaluation_timestamp_seconds{job="prometheus",rule_group="/etc/prometheus/site-alerts.yaml;site"}) < 120), "alertname", "None firing", "", "")', legend: '{{alertname}}', description: Zero means no alerts are firing and Prometheus evaluated the site rules in the last two minutes. A gap calls for checking Telemetry pipeline.}
+    - {title: Application credential synchronization, expr: 'sum by (status) (externalsecret_status_condition{namespace="{{ .Release.Namespace }}",name=~"app-.*",condition="Ready"})', legend: 'Ready = {{status}}'}
+    - {title: Public certificate lifetime, expr: 'min by (service) (probe_ssl_earliest_cert_expiry{service=~"${endpoint:regex}",module="https"}) - time()', legend: '{{service}}', unit: s}
+    - {title: Umami heartbeat configured, expr: workstation_umami_probe_enabled, type: stat, description: Zero means the optional private analytics heartbeat is disabled.}
+site-api:
+  folder: Application
+  title: Requests and dependencies
+  variables:
+    status: {label: HTTP status class, values: [2, 3, 4, 5]}
+  panels:
+    - {title: API traffic by status, expr: 'sum by (status) (rate(http_server_requests_seconds_count{job="spring",uri!~"/actuator/.*",status=~"(${status:regex})[0-9]{2}"}[5m]))', legend: 'HTTP {{status}}', unit: reqps}
+    - {title: API response time · P95, expr: 'histogram_quantile(0.95,sum by (le) (rate(http_server_requests_seconds_bucket{job="spring",uri!~"/actuator/.*",status=~"(${status:regex})[0-9]{2}"}[5m])))', unit: s}
+    - {title: Nginx traffic by status, source: loki, expr: 'sum by (status) (rate({job="nginx"} | logfmt | status=~"(${status:regex})[0-9]{2}" | __error__="" [5m]))', legend: 'HTTP {{status}}', unit: reqps}
+    - {title: Nginx response time · P95, source: loki, expr: 'quantile_over_time(0.95,{job="nginx"} | logfmt | status=~"(${status:regex})[0-9]{2}" | unwrap duration | __error__="" [5m]) by ()', unit: s}
+    - {title: Photo moderation time · P95, expr: 'histogram_quantile(0.95,sum by (le) (rate(rating_operation_seconds_bucket{operation="photo.moderate"}[5m])))', unit: s}
+    - {title: Image gate decisions per second, expr: 'sum by (outcome) (rate(rating_photo_image_checks_total[5m]))', legend: '{{outcome}}', unit: ops, description: Counts each distinct file checked by the image gate. Provider errors appear in the dependency failure metrics.}
+    - {title: Analytics export failures in 15 minutes, expr: 'sum(increase(rating_analytics_export_failures_total[15m]))', description: Populates when the product analytics exporter reports failures.}
+site-postgres:
+  folder: Application
+  title: Databases and connection pools
+  variables:
+    database: {label: PostgreSQL database, values: [howuliking_live, howuliking_identity_live]}
+  panels:
+    - {title: Sessions by database, expr: 'pg_stat_database_numbackends{datname=~"${database:regex}",datname!=""}', legend: '{{datname}}'}
+    - {title: Deadlocks in 15 minutes, expr: 'sum by (datname) (increase(pg_stat_database_deadlocks{datname=~"${database:regex}",datname!=""}[15m]))', legend: '{{datname}}'}
+    - {title: PgDog clients waiting, expr: 'sum(cl_waiting{job="pgdog"})'}
+    - {title: Redis evictions in 15 minutes, expr: 'sum(increase(redis_evicted_keys_total[15m]))'}
+    - {title: Redis memory, expr: 'redis_memory_used_bytes{job="redis"}', unit: bytes}
+    - {title: PostgreSQL and Redis availability, expr: 'min by (job) (pg_up or redis_up)', legend: '{{job}}', unit: percentunit}
+push-delivery:
+  folder: Application
+  title: Push delivery
+  panels:
+    - {title: Configured sender replicas, expr: workstation_sender_replicas, type: stat, description: Zero is expected when external delivery is disabled. Provider panels require sender traffic.}
+    - {title: Oldest overdue work, expr: 'max by (name) (rating_beta_kpi{job="spring",name=~"push_(intent|delivery)_overdue_seconds"})', legend: '{{name}}', unit: s}
+    - {title: Device outcomes in 15 minutes, expr: 'sum by (outcome) (increase(push_devices_total{job="notifications"}[15m]))', legend: '{{outcome}}'}
+    - {title: Worker failures in 15 minutes, expr: 'sum by (stage) (increase(push_worker_failures_total{job="notifications"}[15m]))', legend: '{{stage}}'}
+    - {title: Local batch time · P96, expr: 'histogram_quantile(0.96,sum by (le,size) (rate(push_batch_local_seconds_bucket{job="notifications"}[15m])))', legend: '{{size}}', unit: s}
+    - {title: Provider wait · P96, expr: 'histogram_quantile(0.96,sum by (le) (rate(push_provider_wait_seconds_bucket{job="notifications"}[15m])))', unit: s}
+site-telemetry:
+  folder: Diagnostics
+  title: Telemetry pipeline
+  variables:
+    component: {label: Scrape job, values: [spring, notifications, probes, postgres, pgdog, redis, external-secrets, prometheus, grafana, loki, tempo, alloy, alertmanager]}
+  panels:
+    - {title: Healthy scrape targets by job, expr: 'avg by (job) (up{job=~"${component:regex}"})', legend: '{{job}}', unit: percentunit}
+    - {title: Slowest scrape by job, expr: 'max by (job) (scrape_duration_seconds{job=~"${component:regex}"})', legend: '{{job}}', unit: s}
+    - {title: Log intake before compression, expr: 'sum(rate(loki_distributor_bytes_received_total[5m]))', unit: Bps}
+    - {title: Alert delivery failures in 15 minutes, expr: 'sum by (integration) (increase(alertmanager_notifications_failed_total[15m]))', legend: '{{integration}}'}
+    - {title: Span export failures in 15 minutes, expr: 'sum(increase(otelcol_exporter_send_failed_spans_total[15m]))'}
+    - {title: Spans refused in 15 minutes, expr: 'sum(increase(otelcol_receiver_refused_spans_total[15m]))'}
+    - {title: Free space by filesystem, hostDisk: true, expr: 'node_filesystem_avail_bytes{job="workstation-disk"} / node_filesystem_size_bytes{job="workstation-disk"}', legend: '{{mountpoint}}', unit: percentunit, wide: true}
+site-logs:
+  folder: Diagnostics
+  title: Service logs
+  variables:
+    service: {label: Log source, default: spring, values: [spring, notifications, nginx, storage, kratos, openmoderate, pgdog, redis, openbao, external-secrets, cert-controller, webhook, postgres-exporter, redis-exporter, grafana, alloy, loki, tempo, prometheus, alertmanager, blackbox]}
+    signal: {label: Contains any, all: ".*", values: [error, failed, warn, ready, started, shutdown, retry, completed, status=5]}
+  panels:
+    - {title: Matching lines per minute, source: loki, expr: 'sum by (job) (count_over_time({job=~"${service:regex}"} |~ "(?i)${signal:regex}" [1m]))', legend: '{{job}}', wide: true}
+    - {title: Matching records, type: logs, source: loki, expr: '{job=~"${service:regex}"} |~ "(?i)${signal:regex}"', wide: true, description: Select a source and a short time window. Use Explore for free-text or field queries. Expand a structured record to follow a sampled trace in Tempo.}

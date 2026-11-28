@@ -1,0 +1,12 @@
+# Copy outside source control. Set these from the actual workstation network.
+production:
+  playSigningSha256: ""  # Play Console app-signing certificate before the first store-track install
+  umamiHealthURL: ""  # Optional private Umami /api/heartbeat URL reachable from K3s
+  origin:
+    connectorIP: ""   # Private IPv4 socket peer observed by Nginx for cloudflared
+    backendCIDR: ""   # Private source range used by API pods on the admin listener
+monitoring:
+  hostTargets: []  # Private Fedora node-exporter address for log HDD monitoring
+  ssdMountpoint: /srv/howuliking-ssd
+  umamiJournalEnvironment: ""  # Set to beta or synthetic when that Compose instance runs on the node.
+  logMountpoint: /srv/howuliking-hdd

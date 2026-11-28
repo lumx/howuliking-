@@ -6,6 +6,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -27,6 +28,7 @@ import javax.imageio.ImageIO;
 
 import app.howuliking.media.MediaService;
 import app.howuliking.media.OpenModerateClient;
+import app.howuliking.media.ImageObservation;
 import app.howuliking.generated.model.MediaUploadStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,7 +77,9 @@ import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -136,7 +140,7 @@ class AppFlowTest {
 
     @BeforeEach
     void mvc() {
-        when(moderation.isSafe(any(byte[].class))).thenReturn(true);
+        when(moderation.observe(any(Path.class))).thenAnswer(invocation -> checkedObservation(true));
         http = MockMvcBuilders.webAppContextSetup(context).addFilters(diagnostics, context.getBean(ConditionalResponse.class)).apply(springSecurity()).build();
     }
 
@@ -322,6 +326,10 @@ class AppFlowTest {
                 .isEqualTo("INVALID_PHOTO");
         assertThat(transferAndAwait(owner, UUID.randomUUID(), "ROUND", valid, jpeg(161, 161)).getErrorCode())
                 .isEqualTo("INVALID_PHOTO");
+        assertThat(transferAndAwait(owner, UUID.randomUUID(), "ROUND", valid, jpeg(120, 160)).getErrorCode())
+                .isEqualTo("INVALID_PHOTO");
+        http.perform(reserveUpload(owner, UUID.randomUUID(), "ROUND", new byte[600 * 1024 + 1], valid))
+                .andExpect(status().is(413)).andExpect(jsonPath("$.code").value("IMAGE_TOO_LARGE"));
         http.perform(reserveUpload(owner, UUID.randomUUID(), "ROUND", valid, new byte[32 * 1024 + 1]))
                 .andExpect(status().is(413)).andExpect(jsonPath("$.code").value("IMAGE_TOO_LARGE"));
         http.perform(reserveUpload(owner, UUID.randomUUID(), "ROUND", valid, null))
@@ -329,11 +337,45 @@ class AppFlowTest {
     }
 
     @Test
+    void pngLabeledAsJpegCannotPublishInEitherRoundPhotoSlot() throws Exception {
+        UUID host = profile("formatreviewhost");
+        UUID guest = profile("formatreviewguest");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :guest)")
+                .param("host", host).param("guest", guest).update();
+        var png = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(96, 96, BufferedImage.TYPE_INT_RGB), "png", png);
+        byte[] nonJpeg = png.toByteArray();
+        byte[] jpeg = jpeg(96, 96);
+
+        for (boolean invalidThumbnail : List.of(false, true)) {
+            UUID uploadKey = UUID.randomUUID();
+            String publishKey = uploadKey.toString();
+            byte[] detail = invalidThumbnail ? jpeg : nonJpeg;
+            byte[] thumbnail = invalidThumbnail ? nonJpeg : jpeg;
+            var round = queuedRound(publishKey, List.of(guest), List.of());
+            var reservation = parseUpload(http.perform(reserveUpload(host, uploadKey, "ROUND", detail, thumbnail, round))
+                    .andExpect(status().isAccepted()).andReturn());
+            assertThat(reservation.getTransfers()).hasSize(2).allSatisfy(target ->
+                    assertThat(target.getHeaders()).containsEntry("content-type", "image/jpeg"));
+            transfer(reservation, detail, thumbnail);
+
+            var result = awaitUpload(host, reservation.getId());
+            assertThat(result.getStatus()).isEqualTo(MediaUploadStatus.StatusEnum.FAILED);
+            assertThat(result.getErrorCode()).isEqualTo("INVALID_PHOTO");
+            assertThat(result.getRoundId()).isNull();
+            assertThat(result.getAssetId()).isNull();
+            http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", publishKey))
+                    .andExpect(status().isNotFound());
+        }
+        verify(moderation, never()).observe(any(Path.class));
+    }
+
+    @Test
     void aPartialUploadCanResumeAndOnlyTheScreenedCopiesAreExposed() throws Exception {
         UUID owner = profile("retryphotopair");
         UUID key = UUID.randomUUID();
-        byte[] detail = jpeg(200, 120);
-        byte[] thumbnail = jpeg(96, 96);
+        byte[] detail = jpeg(1440, 80);
+        byte[] thumbnail = jpeg(160, 160);
         var request = reserveUpload(owner, key, "ROUND", detail, thumbnail);
         var job = parseUpload(http.perform(request).andExpect(status().isAccepted()).andReturn());
         transfer(job, detail, null);
@@ -544,12 +586,12 @@ class AppFlowTest {
         var blocked = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var entered = new java.util.concurrent.atomic.AtomicBoolean();
-        when(moderation.isSafe(any(byte[].class))).thenAnswer(invocation -> {
+        when(moderation.observe(any(Path.class))).thenAnswer(invocation -> {
             if (entered.compareAndSet(false, true)) {
                 blocked.countDown();
                 assertThat(release.await(12, TimeUnit.SECONDS)).isTrue();
             }
-            return true;
+            return checkedObservation(true);
         });
         byte[] detail = jpeg(200, 120);
         byte[] thumbnail = jpeg(96, 96);
@@ -584,11 +626,11 @@ class AppFlowTest {
         var atProvider = new CountDownLatch(2);
         var done = new CountDownLatch(4);
         var release = new CountDownLatch(1);
-        when(moderation.isSafe(any(byte[].class))).thenAnswer(invocation -> {
+        when(moderation.observe(any(Path.class))).thenAnswer(invocation -> {
             atProvider.countDown();
             assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
             done.countDown();
-            return true;
+            return checkedObservation(true);
         });
         var toCancel = parseUpload(http.perform(reserveUpload(cancelOwner, UUID.randomUUID(), "ROUND", detail,
                 thumbnail, queuedRound("queued-cancel", List.of(voter), List.of())))
@@ -623,11 +665,11 @@ class AppFlowTest {
         byte[] photo = jpeg(96, 96);
         var atProvider = new CountDownLatch(8);
         var releaseProvider = new CountDownLatch(1);
-        when(moderation.isSafe(any(byte[].class))).thenAnswer(invocation -> {
+        when(moderation.observe(any(Path.class))).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             atProvider.countDown();
             if (!releaseProvider.await(15, TimeUnit.SECONDS)) throw SdkClientException.create("Fixture timed out");
-            return true;
+            return checkedObservation(true);
         });
 
         List<UUID> jobs = new ArrayList<>();
@@ -706,8 +748,9 @@ class AppFlowTest {
         UUID key = UUID.randomUUID();
         byte[] detail = jpeg(200, 120);
         byte[] thumbnail = jpeg(96, 96);
-        when(moderation.isSafe(any(byte[].class)))
-                .thenAnswer(invocation -> !Arrays.equals(invocation.<byte[]>getArgument(0), thumbnail));
+        when(moderation.observe(any(Path.class)))
+                .thenAnswer(invocation -> checkedObservation(
+                        !Arrays.equals(readStaged(invocation.getArgument(0)), thumbnail)));
         var job = transferAndAwait(owner, key, "ROUND", detail, thumbnail);
         assertThat(job.getErrorCode()).isEqualTo("PHOTO_FLAGGED");
         assertThat(job.getAssetId()).isNull();
@@ -1967,6 +2010,18 @@ class AppFlowTest {
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "jpeg", bytes);
         return bytes.toByteArray();
+    }
+
+    private static ImageObservation checkedObservation(boolean safe) {
+        return new ImageObservation(safe, true, List.of());
+    }
+
+    private static byte[] readStaged(Path path) {
+        try {
+            return java.nio.file.Files.readAllBytes(path);
+        } catch (java.io.IOException failure) {
+            throw new AssertionError(failure);
+        }
     }
 
     private UUID profile(String username) throws Exception {

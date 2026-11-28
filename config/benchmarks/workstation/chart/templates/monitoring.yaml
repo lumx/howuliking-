@@ -1,5 +1,12 @@
-{{- if eq .Values.environment "workstation" }}
-{{- if .Values.monitoring.enabled }}
+{{- $live := and (eq .Values.environment "production") .Values.production.observability (not .Values.production.secretsOnly) }}
+{{- if or $live (and (eq .Values.environment "workstation") .Values.monitoring.enabled) }}
+{{- $config := ternary "live-metrics" "bench-metrics" $live }}
+{{- $folders := dict }}
+{{- if $live }}
+{{- range $uid, $board := .Files.Get "live-observability/dashboards.yaml" | fromYaml }}
+{{- $_ := set $folders $board.folder (append (default (list) (get $folders $board.folder)) $uid) }}
+{{- end }}
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata: {name: prometheus}
@@ -19,7 +26,7 @@ spec:
     metadata:
       labels: {app: prometheus}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 65534}
@@ -34,8 +41,18 @@ spec:
             - {name: token, mountPath: /run/bench, readOnly: true}
             - {name: data, mountPath: /prometheus}
       volumes:
-        - {name: config, configMap: {name: bench-metrics}}
+        - {name: config, configMap: {name: {{ $config }}}}
+        {{- if $live }}
+        - name: token
+          projected:
+            sources:
+              - secret: {name: app-api, items: [{key: RATING_SCRAPE_TOKEN, path: api}]}
+              {{- if gt (int .Values.production.senderReplicas) 0 }}
+              - secret: {name: app-sender, items: [{key: RATING_SCRAPE_TOKEN, path: sender}]}
+              {{- end }}
+        {{- else }}
         - {name: token, secret: {secretName: bench-scrape}}
+        {{- end }}
         - {name: data, persistentVolumeClaim: {claimName: prometheus}}
 ---
 apiVersion: v1
@@ -57,7 +74,7 @@ spec:
     metadata:
       labels: {app: alertmanager}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 65534}
@@ -65,13 +82,17 @@ spec:
         - name: alertmanager
           image: {{ index .Values.images "alertmanager" }}
           resources: {{- toYaml (index .Values.resources "alertmanager") | nindent 12 }}
-          args: ["--config.file=/etc/bench/alertmanager-local.yaml", "--cluster.listen-address="]
+          args: ["--config.file=/etc/bench/{{ ternary "alertmanager.yaml" "alertmanager-local.yaml" $live }}", "--cluster.listen-address="]
           readinessProbe: {httpGet: {path: /-/ready, port: 9093}}
           volumeMounts:
             - {name: config, mountPath: /etc/bench, readOnly: true}
             - {name: data, mountPath: /alertmanager}
       volumes:
-        - {name: config, configMap: {name: bench-metrics}}
+        {{- if $live }}
+        - {name: config, secret: {secretName: app-observability, items: [{key: alertmanager.yaml, path: alertmanager.yaml}]}}
+        {{- else }}
+        - {name: config, configMap: {name: {{ $config }}}}
+        {{- end }}
         - {name: data, persistentVolumeClaim: {claimName: alertmanager}}
 ---
 apiVersion: v1
@@ -94,23 +115,42 @@ spec:
     metadata:
       labels: {app: alloy}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
-      automountServiceAccountToken: false
+      {{- if $live }}
+      serviceAccountName: live-log-reader
+      {{- end }}
+      automountServiceAccountToken: {{ $live }}
       containers:
         - name: alloy
           image: {{ index .Values.images "alloy" }}
           resources: {{- toYaml (index .Values.resources "alloy") | nindent 12 }}
           args: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/tmp/alloy", "/etc/bench/config.alloy"]
+          {{- if $live }}
+          env:
+            - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
+          {{- end }}
           readinessProbe: {tcpSocket: {port: 4318}}
           volumeMounts:
             - {name: config, mountPath: /etc/bench, readOnly: true}
+            {{- if and $live .Values.monitoring.umamiJournalEnvironment }}
+            - {name: journal, mountPath: /host-journal, readOnly: true}
+            - {name: positions, mountPath: /tmp/alloy}
+            {{- end }}
+            {{- if not $live }}
             - {name: api-logs, mountPath: /app-logs, readOnly: true}
             - {name: sender-logs, mountPath: /notification-logs, readOnly: true}
+            {{- end }}
       volumes:
-        - {name: config, configMap: {name: bench-metrics}}
+        {{- if and $live .Values.monitoring.umamiJournalEnvironment }}
+        - {name: journal, hostPath: {path: /var/log/journal, type: Directory}}
+        - {name: positions, hostPath: {path: /var/log/howuliking-alloy-positions, type: DirectoryOrCreate}}
+        {{- end }}
+        - {name: config, configMap: {name: {{ $config }}}}
+        {{- if not $live }}
         - {name: api-logs, persistentVolumeClaim: {claimName: api-logs}}
         - {name: sender-logs, persistentVolumeClaim: {claimName: sender-logs}}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -131,7 +171,7 @@ spec:
     metadata:
       labels: {app: loki}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 10001}
@@ -145,7 +185,7 @@ spec:
             - {name: config, mountPath: /etc/bench, readOnly: true}
             - {name: data, mountPath: /loki}
       volumes:
-        - {name: config, configMap: {name: bench-metrics}}
+        - {name: config, configMap: {name: {{ $config }}}}
         - {name: data, persistentVolumeClaim: {claimName: loki}}
 ---
 apiVersion: v1
@@ -168,7 +208,7 @@ spec:
     metadata:
       labels: {app: tempo}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 10001}
@@ -176,13 +216,14 @@ spec:
         - name: tempo
           image: {{ index .Values.images "tempo" }}
           resources: {{- toYaml (index .Values.resources "tempo") | nindent 12 }}
+          env: [{name: GOMAXPROCS, value: "2"}]
           args: ["-config.file=/etc/bench/tempo.yaml"]
           readinessProbe: {httpGet: {path: /ready, port: 3200}}
           volumeMounts:
             - {name: config, mountPath: /etc/bench, readOnly: true}
             - {name: data, mountPath: /var/tempo}
       volumes:
-        - {name: config, configMap: {name: bench-metrics}}
+        - {name: config, configMap: {name: {{ $config }}}}
         - {name: data, persistentVolumeClaim: {claimName: tempo}}
 ---
 apiVersion: v1
@@ -204,7 +245,7 @@ spec:
     metadata:
       labels: {app: grafana}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 472}
@@ -219,22 +260,44 @@ spec:
             - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "false"}
             - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
             - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            {{- if $live }}
+            - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: "/var/lib/howuliking-dashboards/Operations/site-overview.json"}
+            - {name: GF_SECURITY_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: app-observability, key: grafana-password}}}
+            {{- else }}
             - {name: GRAFANA_DIAGNOSTICS_HOST, value: "postgres:5432"}
             - {name: GRAFANA_DIAGNOSTICS_DB, value: "howuliking"}
             - {name: GRAFANA_DIAGNOSTICS_SSLMODE, value: "disable"}
             {{- include "bench.secret" (list "GF_SECURITY_ADMIN_PASSWORD" "BENCH_GRAFANA_PASSWORD") | nindent 12 }}
             {{- include "bench.secret" (list "GRAFANA_DIAGNOSTICS_PASSWORD" "BENCH_DIAGNOSTICS_PASSWORD") | nindent 12 }}
+            {{- end }}
           volumeMounts:
             - {name: config, mountPath: /etc/grafana/provisioning/datasources/beta.yaml, subPath: sources.yaml, readOnly: true}
             - {name: config, mountPath: /etc/grafana/provisioning/dashboards/beta.yaml, subPath: boards.yaml, readOnly: true}
+            {{- if $live }}
+            {{- range $folder, $_ := $folders }}
+            - {name: dashboards-{{ $folder | lower }}, mountPath: /var/lib/howuliking-dashboards/{{ $folder }}, readOnly: true}
+            {{- end }}
+            {{- else }}
             - {name: config, mountPath: /var/lib/howuliking-dashboards/push-delivery.json, subPath: push-delivery.json, readOnly: true}
             - {name: config, mountPath: /var/lib/howuliking-dashboards/beta-reliability.json, subPath: beta-reliability.json, readOnly: true}
             - {name: config, mountPath: /var/lib/howuliking-dashboards/beta-photo-and-product.json, subPath: beta-photo-and-product.json, readOnly: true}
             - {name: config, mountPath: /var/lib/howuliking-dashboards/redis-health.json, subPath: redis-health.json, readOnly: true}
+            {{- end }}
             - {name: data, mountPath: /var/lib/grafana}
       volumes:
-        - {name: config, configMap: {name: bench-metrics}}
+        - {name: config, configMap: {name: {{ $config }}}}
         - {name: data, persistentVolumeClaim: {claimName: grafana}}
+        {{- if $live }}
+        {{- range $folder, $uids := $folders }}
+        - name: dashboards-{{ $folder | lower }}
+          configMap:
+            name: live-dashboards
+            items:
+            {{- range $uid := $uids }}
+              - {key: {{ $uid }}.json, path: {{ $uid }}.json}
+            {{- end }}
+            {{- end }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -255,7 +318,7 @@ spec:
     metadata:
       labels: {app: redis-exporter}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       containers:
@@ -265,6 +328,9 @@ spec:
           args: ["-connection-timeout=2s", "-config-command=-", "-set-client-name=false", "-disable-scrape-endpoint", "-disable-exporting-key-values", "-exclude-latency-histogram-metrics", "-include-metrics-for-empty-databases=false", "-redis-only-metrics"]
           readinessProbe: {tcpSocket: {port: 9121}}
           env:
+            {{- if $live }}
+            - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: app-redis, key: password}}}
+            {{- end }}
             - {name: REDIS_ADDR, value: "redis://redis:6379"}
 ---
 apiVersion: v1
@@ -286,9 +352,10 @@ spec:
     metadata:
       labels: {app: postgres-exporter}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/monitoring-config.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
       automountServiceAccountToken: false
+      {{- if not $live }}
       initContainers:
         - name: metrics-roles
           image: {{ .Values.images.postgres }}
@@ -300,17 +367,27 @@ spec:
             {{- include "bench.secret" (list "BENCH_METRICS_PASSWORD" "BENCH_METRICS_PASSWORD") | nindent 12 }}
             {{- include "bench.secret" (list "BENCH_DIAGNOSTICS_PASSWORD" "BENCH_DIAGNOSTICS_PASSWORD") | nindent 12 }}
             {{- include "bench.secret" (list "BENCH_CRASH_PASSWORD" "BENCH_CRASH_PASSWORD") | nindent 12 }}
+      {{- end }}
       containers:
         - name: postgres-exporter
           image: {{ index .Values.images "postgres-exporter" }}
           resources: {{- toYaml (index .Values.resources "postgres-exporter") | nindent 12 }}
           readinessProbe: {tcpSocket: {port: 9187}}
           env:
+            {{- if $live }}
+            - {name: DATA_SOURCE_URI, valueFrom: {secretKeyRef: {name: app-observability, key: postgres-uri}}}
+            - {name: DATA_SOURCE_USER, value: howuliking_metrics}
+            - {name: DATA_SOURCE_PASS, valueFrom: {secretKeyRef: {name: app-observability, key: postgres-password}}}
+          volumeMounts: [{name: ca, mountPath: /run/db-tls, readOnly: true}]
+      volumes:
+        - {name: ca, configMap: {name: app-db-ca}}
+            {{- else }}
             - {name: DATA_SOURCE_URI, value: "postgres:5432/howuliking?sslmode=disable"}
             - {name: DATA_SOURCE_USER, value: "rating_pg_metrics"}
             {{- include "bench.secret" (list "DATA_SOURCE_PASS" "BENCH_METRICS_PASSWORD") | nindent 12 }}
       volumes:
-        - {name: config, configMap: {name: bench-metrics}}
+        - {name: config, configMap: {name: {{ $config }}}}
+            {{- end }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -337,8 +414,11 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: loki}
 spec:
+  {{- with ternary .Values.production.logStorageClass .Values.benchmarkLogStorageClass $live }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: {{ .Values.storageSize }}}}
+  resources: {requests: {storage: {{ ternary (default .Values.storageSize .Values.production.logStorageSize) .Values.storageSize $live }}}}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -346,11 +426,15 @@ metadata: {name: tempo}
 spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: {{ .Values.storageSize }}}}
+{{- if not $live }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: api-logs}
 spec:
+  {{- with .Values.benchmarkLogStorageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: {{ .Values.storageSize }}}}
 ---
@@ -358,8 +442,12 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: sender-logs}
 spec:
+  {{- with .Values.benchmarkLogStorageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: {{ .Values.storageSize }}}}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -376,5 +464,4 @@ spec:
   clusterIP: None
   selector: {app: notification-service}
   ports: [{port: 8081}]
-{{- end }}
 {{- end }}

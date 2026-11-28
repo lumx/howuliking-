@@ -37,3 +37,21 @@ http {
     include /etc/nginx/conf.d/*.conf;
 }
 {{- end -}}
+
+{{- define "app.originConfig" -}}
+{{- $base := .Files.Get "origin.conf.template" -}}
+{{- if .Values.production.workstationMedia -}}
+{{- $upstream := printf "storage.%s.svc.%s:8333" .Release.Namespace .Values.clusterDomain -}}
+{{- $public := .Files.Get "files/media-public.conf" | replace "STORAGE_SERVICE" $upstream -}}
+{{- $private := .Files.Get "files/media-private.conf" | replace "STORAGE_SERVICE" $upstream -}}
+{{- $base = $base | replace "# WORKSTATION_PUBLIC_MEDIA" $public | replace "# WORKSTATION_PRIVATE_MEDIA" $private -}}
+{{- end -}}
+{{- if .Values.production.runtimeAdmission -}}
+{{- $base = $base | replace "# RUNTIME_ADMISSION" (.Files.Get "files/admission.conf") -}}
+{{- end -}}
+{{- if .Values.production.playSigningSha256 -}}
+{{- $links := .Files.Get "files/store-links.conf" | replace "REHEARSAL_SIGNING_FINGERPRINT" .Values.production.rehearsalSigningSha256 | replace "PLAY_SIGNING_FINGERPRINT" .Values.production.playSigningSha256 -}}
+{{- $base = $base | replace "# STORE_APP_LINKS" $links -}}
+{{- end -}}
+{{ $base }}
+{{- end -}}

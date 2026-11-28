@@ -1,14 +1,19 @@
 {{- if eq .Values.environment "production" }}
+{{- if or .Values.moderationShadow.enabled .Values.moderationEnforcement.enabled }}{{ fail "The moderation model trial and publication rehearsal require the synthetic workstation chart" }}{{ end }}
 {{- if or (has .Release.Namespace (list "default" "howuliking-bench")) .Values.nativeHost .Values.device.domain (ne .Values.identityStore "postgres") (ne .Values.moderation "model") .Values.monitoring.enabled .Values.analytics.export .Values.analytics.enabled .Values.sender.enqueue .Values.tracing.enabled }}
 {{- fail "Use a dedicated production namespace, PostgreSQL, model moderation and the production settings in the site file" }}
 {{- end }}
 {{- if not .Values.production.secretsOnly }}
 {{- $images := list "api" "migrate" "sender" "nginx" "kratos" "redis" "pgdog" }}
-{{- if not .Values.production.deferModeration }}{{- $images = append $images "model" }}{{- end }}
+{{- if and (not .Values.production.deferModeration) (eq .Values.modelRuntime.device "cpu") }}{{- $images = append $images "model" }}{{- end }}
+{{- if .Values.production.workstationMedia }}{{- $images = append $images "storage" }}{{- end }}
+{{- if .Values.production.observability }}
+{{- $images = concat $images (list "prometheus" "grafana" "loki" "tempo" "alloy" "alertmanager" "blackbox" "postgres-exporter" "redis-exporter") }}
+{{- end }}
 {{- range $app := $images }}
 {{- if not (regexMatch "^[^/]+[.][^/]+/.+@sha256:[0-9a-f]{64}$" (index $.Values.images $app)) }}{{ fail (printf "Supply a registry image pinned by digest for images.%s" $app) }}{{ end }}
 {{- end }}
-{{- if and (not .Values.production.deferModeration) (eq .Values.modelRuntime.device "cuda") (not (regexMatch "@sha256:[0-9a-f]{64}$" .Values.modelRuntime.cudaImage)) }}{{ fail "Pin the production CUDA image by digest" }}{{ end }}
+{{- if and (not .Values.production.deferModeration) (eq .Values.modelRuntime.device "cuda") (not (regexMatch "^[^/]+[.][^/]+/.+@sha256:[0-9a-f]{64}$" .Values.modelRuntime.cudaImage)) }}{{ fail "Pin the production CUDA image by digest" }}{{ end }}
 {{- $origin := .Values.production.origin | default dict }}
 {{- range $key := list "apiHost" "authHost" "adminHost" }}
 {{- if not (regexMatch "^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]{2,63}$" (get $origin $key)) }}{{ fail (printf "Supply a DNS name for production.origin.%s" $key) }}{{ end }}
@@ -58,7 +63,7 @@ data:
   nginx.conf: |
 {{ include "app.nginxMain" . | indent 4 }}
   default.conf.template: |
-{{ .Files.Get "origin.conf.template" | indent 4 }}
+{{ include "app.originConfig" . | indent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -69,7 +74,7 @@ spec:
   template:
     metadata:
       labels: {app: ingress}
-      annotations: {checksum/template: {{ list (include "app.nginxMain" .) (.Files.Get "origin.conf.template") | join "" | sha256sum }}}
+      annotations: {checksum/template: {{ list (include "app.nginxMain" .) (include "app.originConfig" .) | join "" | sha256sum }}}
     spec:
       automountServiceAccountToken: false
       containers:
@@ -92,8 +97,14 @@ spec:
             - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
             - {name: tls, mountPath: /run/beta-tls, readOnly: true}
             - {name: jwks, mountPath: /run/beta-keys, readOnly: true}
+            {{- if .Values.production.runtimeAdmission }}
+            - {name: admission, mountPath: /run/admission, readOnly: true}
+            {{- end }}
             - {name: admin, mountPath: /run/beta-secrets, readOnly: true}
       volumes:
+        {{- if .Values.production.runtimeAdmission }}
+        - {name: admission, configMap: {name: app-public-registration, optional: true}}
+        {{- end }}
         - {name: config, configMap: {name: origin-template}}
         - {name: tls, secret: {secretName: app-origin-tls, items: [{key: tls.crt, path: fullchain.pem}, {key: tls.key, path: private.key}]}}
         - {name: jwks, configMap: {name: app-public-jwks}}
@@ -115,6 +126,14 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: default-deny-ingress}
 spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: openmoderate-offline}
+spec:
+  podSelector: {matchLabels: {app: openmoderate}}
+  policyTypes: [Egress]
+  egress: []
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

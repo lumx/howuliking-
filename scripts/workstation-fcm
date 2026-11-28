@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Verify the Android rehearsal's sender using an FCM validation-only request."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+PROJECT = "how-u-liking"
+
+
+def check(credential, sender):
+    key = json.loads(credential.read_text())
+    if (key.get("type") != "service_account" or key.get("project_id") != PROJECT
+            or key.get("token_uri") != "https://oauth2.googleapis.com/token"
+            or key.get("universe_domain", "googleapis.com") != "googleapis.com"
+            or not key.get("private_key") or not key.get("client_email")):
+        sys.exit("FAIL expected the Android rehearsal project's service account")
+    if sender:
+        values = json.loads(sender.read_text())
+        required = {"RATING_JDBC_URL", "RATING_DB_PASSWORD", "RATING_REDIS_URL", "RATING_SCRAPE_TOKEN"}
+        if (values.get("RATING_FIREBASE_PROJECT_ID") != PROJECT
+                or values.get("RATING_DB_USER") != "howuliking_sender"
+                or not all(isinstance(values.get(k), str) and values[k].strip() for k in required)):
+            sys.exit("FAIL incomplete app-sender bundle or unexpected project or database user")
+    with tempfile.TemporaryDirectory() as sandbox:
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}
+        env.update(CLOUDSDK_CONFIG=sandbox, CLOUDSDK_CORE_DISABLE_FILE_LOGGING="true",
+                   CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=str(credential.resolve()))
+        token = subprocess.run(["gcloud", "auth", "print-access-token", "--quiet"], env=env,
+                               check=False, capture_output=True, text=True, timeout=45)
+        if token.returncode or not token.stdout.strip():
+            sys.exit("FAIL Google Cloud CLI could not obtain a sender access token")
+        body = {"validate_only": True, "message": {"topic": "howuliking-workstation-check",
+                                                  "data": {"check": "configuration"}}}
+        request = urllib.request.Request(f"https://fcm.googleapis.com/v1/projects/{PROJECT}/messages:send",
+                                         json.dumps(body).encode(), {"Content-Type": "application/json",
+                                         "Authorization": "Bearer " + token.stdout.strip()})
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                if response.status != 200:
+                    sys.exit("FAIL unexpected FCM response")
+        except urllib.error.HTTPError as error:
+            sys.exit(f"FAIL FCM validation returned HTTP {error.code}. Check the HTTP v1 API and sender IAM.")
+    print("PASS Firebase project and sender authorization, validation only")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("credential", type=Path, help="private service-account JSON")
+    parser.add_argument("--sender", type=Path, help="also validate the private app-sender JSON")
+    args = parser.parse_args()
+    try:
+        check(args.credential, args.sender)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit("FAIL could not complete FCM preflight (" + type(error).__name__ + ")")

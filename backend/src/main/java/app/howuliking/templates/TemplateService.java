@@ -8,6 +8,8 @@ import app.howuliking.ApiFailure;
 import app.howuliking.WriteReplay;
 import app.howuliking.DirectoryPage;
 import app.howuliking.media.ContentScreeningService;
+import app.howuliking.media.ContentScreeningService.TextSurface;
+import app.howuliking.media.PublicationModerationService;
 import app.howuliking.rounds.RoundText;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -15,6 +17,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -31,18 +34,23 @@ public class TemplateService {
             """.formatted(sourceColumn);
     }
     private static final String SELECT_TEMPLATE = selectTemplate("t.source_id");
+    private final TransactionTemplate transactions;
     private final JdbcTemplate jdbc;
     private final ContentScreeningService screening;
+    private final PublicationModerationService publicationModeration;
 
     private final WriteReplay replay;
 
     private final TemplateAccess access;
 
-    public TemplateService(JdbcTemplate jdbc, ContentScreeningService screening, WriteReplay replay, TemplateAccess access) {
+    public TemplateService(TransactionTemplate transactions, JdbcTemplate jdbc, ContentScreeningService screening,
+            PublicationModerationService publicationModeration, WriteReplay replay, TemplateAccess access) {
+        this.transactions = transactions;
         this.access = access;
         this.replay = replay;
         this.jdbc = jdbc;
         this.screening = screening;
+        this.publicationModeration = publicationModeration;
     }
 
     public List<TemplateView> list(UUID owner) {
@@ -60,10 +68,14 @@ public class TemplateService {
         return DirectoryPage.read(jdbc, query, Map.of("owner", owner, "q", DirectoryPage.search(q)), cursor, true, this::template);
     }
 
-    @Transactional
     public TemplateView create(UUID owner, TemplateRequest request, String key) {
-        access.lockAccount(owner);
         validate(request);
+        if (shared(request.visibility())) prepare(request.name(), request.description(), request.questions());
+        return transactions.execute(tx -> createLocked(owner, request, key));
+    }
+
+    private TemplateView createLocked(UUID owner, TemplateRequest request, String key) {
+        access.lockAccount(owner);
         String fingerprint = request.description()==null && request.tagIds()==null && request.sourceId()==null
                 ? replay.fingerprint(request.name().trim(), request.questions())
                 : replay.fingerprint(request.name().trim(), request.questions(), request.description(), request.tagIds()==null ? null : new TreeSet<>(request.tagIds()), request.sourceId());
@@ -114,10 +126,20 @@ public class TemplateService {
         return get(owner, id);
     }
 
-    @Transactional
     public TemplateView update(UUID owner, UUID id, TemplateRequest request, Long expectedRevision) {
-        own(owner, id);
         validate(request);
+        if (publicationModeration.enabled() && !"PRIVATE".equals(request.visibility())) {
+            var previous = ownedSnapshot(owner, id);
+            if (previous.shareId() != null || shared(request.visibility())) {
+                prepare(request.name(), request.description() == null ? previous.description() : request.description(),
+                        request.questions());
+            }
+        }
+        return transactions.execute(tx -> updateLocked(owner, id, request, expectedRevision));
+    }
+
+    private TemplateView updateLocked(UUID owner, UUID id, TemplateRequest request, Long expectedRevision) {
+        own(owner, id);
         var previous = get(owner,id);
         boolean questionsChanged = !previous.questions().equals(request.questions().stream().map(String::trim).toList());
         boolean tagsChanged = request.tagIds() != null && !request.tagIds().equals(previous.tagIds());
@@ -135,12 +157,14 @@ public class TemplateService {
                     "Reopen this template in the updated app before editing it.");
         boolean staysListed = request.visibility() == null ? previous.listed() : "LISTED".equals(request.visibility());
         if (staysListed && request.description() != null && RoundText.isBlank(request.description())) throw descriptionRequired();
+        boolean shared = request.visibility() == null ? previous.shareId() != null : shared(request.visibility());
         if (contentChanged) {
             jdbc.update("update templates set name=?,description=coalesce(?,description),updated_at=now() where id=?",
                     request.name().trim(), request.description(), id);
             if (questionsChanged) replaceQuestions(id, request.questions());
             if (tagsChanged) replaceTags(id, request.tagIds());
         }
+        if (contentChanged && shared) requirePrepared(get(owner, id));
         if (visibilityChanged) return setVisibility(owner, id, request.visibility());
         return get(owner, id);
     }
@@ -165,10 +189,12 @@ public class TemplateService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is unavailable"));
     }
 
-    @Transactional
     public TemplateView publish(UUID owner, UUID id) {
-        own(owner, id);
-        return publishLocked(owner, id);
+        prepareExisting(owner, id);
+        return transactions.execute(tx -> {
+            own(owner, id);
+            return publishLocked(owner, id);
+        });
     }
 
     private TemplateView publishLocked(UUID owner, UUID id) {
@@ -179,7 +205,8 @@ public class TemplateService {
         }
         var template = get(owner, id);
         if (template.borrowed()) throw new ApiFailure(HttpStatus.CONFLICT,"BORROWED_COPY","Customize this copy before sharing it.");
-        screening.checkText(template.name(), template.description(), String.join(" ", template.questions()));
+        screening.checkText(TextSurface.TEMPLATE, template.name(), template.description(), String.join(" ", template.questions()));
+        requirePrepared(template);
         if (template.shareId() != null) {
             return template;
         }
@@ -199,10 +226,24 @@ public class TemplateService {
         return get(owner, id);
     }
 
-    @Transactional
     public TemplateView visibility(UUID owner, UUID id, String visibility) {
-        own(owner, id);
-        return setVisibility(owner, id, visibility);
+        if (shared(visibility)) prepareExisting(owner, id);
+        return transactions.execute(tx -> {
+            own(owner, id);
+            return setVisibility(owner, id, visibility);
+        });
+    }
+
+    private void prepareExisting(UUID owner, UUID id) {
+        if (!publicationModeration.enabled()) return;
+        var template = ownedSnapshot(owner, id);
+        prepare(template.name(), template.description(), template.questions());
+    }
+
+    private TemplateView ownedSnapshot(UUID owner, UUID id) {
+        return jdbc.query(SELECT_TEMPLATE + " and t.id=? and t.owner_id=?", this::template, id, owner)
+                .stream().findFirst().orElseThrow(() ->
+                        new org.springframework.security.access.AccessDeniedException("Template is not owned by this account"));
     }
 
     private TemplateView setVisibility(UUID owner, UUID id, String visibility) {
@@ -336,7 +377,23 @@ public class TemplateService {
                 || request.tagIds().stream().anyMatch(tag -> tag == null || tag.isBlank()))) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TAG", "Choose up to three available tags.");
         }
-        screening.checkText(request.name(),request.description(), String.join(" ", request.questions()));
+        screening.checkText(TextSurface.TEMPLATE, request.name(),request.description(), String.join(" ", request.questions()));
+    }
+
+    private void prepare(String name, String description, List<String> questions) {
+        publicationModeration.prepareText(TextSurface.TEMPLATE,
+                Map.of("name", name.trim(), "description", description == null ? "" : description,
+                        "questions", questions.stream().map(String::trim).toList()));
+    }
+
+    private void requirePrepared(TemplateView template) {
+        publicationModeration.requireTextAllowed(TextSurface.TEMPLATE,
+                Map.of("name", template.name(), "description", template.description() == null ? "" : template.description(),
+                        "questions", template.questions()));
+    }
+
+    private static boolean shared(String visibility) {
+        return visibility != null && !"PRIVATE".equals(visibility);
     }
 
     private void own(UUID owner, UUID id) {

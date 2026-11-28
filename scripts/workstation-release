@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Pass a fresh destination for each release. A failed run leaves no partial bundle.
+destination=${1:?Usage: scripts/workstation-release OUTPUT_DIRECTORY [SIGNED_WORKSTATION_APK]}
+[[ ! -e "$destination" ]] || { echo "Destination already exists" >&2; exit 1; }
+mkdir -p "$(dirname "$destination")"
+stage=$(mktemp -d "$(dirname "$destination")/.howuliking-package.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+chart=config/benchmarks/workstation/chart
+helm package "$chart" --destination "$stage"
+cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,tunnel.json,photos-lifecycle.json} "$stage/"
+packages=("$stage"/*.tgz)
+
+# Exercise the packaged chart. Fixture addresses and digests are never shipped as site values.
+args=(-n howuliking-live -f "$stage/values-production.yaml" -f "$stage/values-invited.yaml")
+args+=(--set-string production.origin.connectorIP=10.42.0.1,production.origin.backendCIDR=10.42.0.0/24)
+helm template app "${packages[0]}" "${args[@]}" --set production.secretsOnly=true > "$stage/bootstrap.yaml"
+for image in api migrate sender nginx kratos pgdog redis model; do
+    args+=(--set-string "images.$image=registry.example.test/$image@sha256:$(printf '%064d' 1)")
+done
+helm template app "${packages[0]}" "${args[@]}" > "$stage/rendered.yaml"
+helm template app "${packages[0]}" "${args[@]}" --set production.senderReplicas=1 > "$stage/push.yaml"
+helm template app "${packages[0]}" "${args[@]}" --set-string monitoring.umamiJournalEnvironment=beta > "$stage/journal.yaml"
+helm template app "${packages[0]}" "${args[@]}" --set-string production.playSigningSha256="$(printf 'AA:%.0s' {1..31})AA" > "$stage/store.yaml"
+python3 - "$stage" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+stage = Path(sys.argv[1])
+rules = json.loads((stage / "tunnel.json").read_text())["config"]["ingress"]
+mobile = json.loads(Path("apps/mobile/eas.json").read_text())["build"]["workstation"]["env"]
+hosts = [mobile[key].removeprefix("https://") for key in ("EXPO_PUBLIC_API_URL", "EXPO_PUBLIC_AUTH_URL")]
+profiles = json.loads(Path("apps/mobile/eas.json").read_text())["build"]
+store = profiles["live-store"]
+if (store["extends"] != "prod" or profiles["prod"]["distribution"] != "store"
+        or store["env"]["SELF_REGISTRATION_POLICY"] != "server"
+        or store["env"]["STORE_PUSH_DISABLED"] != "true"
+        or any(store["env"][key] != mobile[key] for key in ("EXPO_PUBLIC_API_URL", "EXPO_PUBLIC_AUTH_URL"))):
+    sys.exit("Store candidate must use the persistent site and its runtime admission policy")
+if len(set(hosts)) != 2 or [rule.get("hostname") for rule in rules] != [*hosts, None]:
+    sys.exit("Mobile and tunnel hostnames must agree")
+if rules[-1] != {"service": "http_status:404"}:
+    sys.exit("Unmatched hostnames must return 404")
+for host, rule in zip(hosts, rules):
+    if rule["service"] != "https://howuliking-origin.internal:8443" or rule["originRequest"] != {
+        "originServerName": host, "caPool": "/etc/howuliking/origin-ca.pem"
+    }:
+        sys.exit("Invalid HTTPS origin for " + host)
+manifest = (stage / "rendered.yaml").read_text()
+store_render = (stage / "store.yaml").read_text()
+line = next(line for line in store_render.splitlines() if "delegate_permission/common.handle_all_urls" in line)
+associations = {entry["target"]["package_name"]: entry["target"]["sha256_cert_fingerprints"]
+                for entry in json.loads(line.split("'", 2)[1])}
+import runpy
+dev = runpy.run_path("scripts/workstation-check")
+if associations != {dev["PACKAGE"]: [dev["CERT"]], "com.howuliking.app": [":".join(["AA"] * 32)]}:
+    sys.exit("Invalid Android store associations")
+for expected in ('if (!-f /run/admission/open)', 'name: app-public-registration, optional: true',
+                 'SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: "true"'):
+    if expected not in manifest:
+        sys.exit("Missing admission control " + expected)
+bootstrap = (stage / "bootstrap.yaml").read_text()
+journal = (stage / "journal.yaml").read_text()
+for component in ("web", "db", "retention"):
+    tag = f"CONTAINER_TAG=howuliking-umami-beta-{component}"
+    if tag not in journal or tag in manifest:
+        sys.exit("Incorrect journal selection for " + component)
+if "retention_period: 2160h" not in manifest or "max_query_length: 2161h" not in manifest:
+    sys.exit("Expected the workstation's 90-day Loki window")
+if "name: app-observability" not in bootstrap or "name: live-dashboards" in bootstrap:
+    sys.exit("Expected credential synchronization alone during monitoring bootstrap")
+for name, enabled in (("rendered.yaml", False), ("push.yaml", True)):
+    rendered = (stage / name).read_text()
+    targets = {doc.split("  name: ", 1)[1].splitlines()[0] for doc in rendered.split("\n---")
+               if "\nkind: ExternalSecret\n" in doc}
+    optional = {"app-sender", "app-firebase"}
+    if len(targets) != (12 if enabled else 10):
+        sys.exit("Invalid credential count in " + name)
+    if ("alert: WorkstationSenderReplicasMissing" in rendered) != enabled:
+        sys.exit("Sender monitoring does not match deployment in " + name)
+    if "app-storage" not in targets or "/photos/staging/" not in rendered or "RATING_STORAGE_PATH_STYLE" not in rendered:
+        sys.exit("Missing workstation media deployment")
+    if "app-observability" not in targets or "name: live-dashboards" not in rendered:
+        sys.exit("Missing workstation observability in " + name)
+    if (targets & optional != (optional if enabled else set())
+            or f'RATING_PUSH_ENABLED, value: "{str(enabled).lower()}"' not in rendered):
+        sys.exit("Unexpected Firebase wiring in " + name)
+for expected in (f'RATING_PUBLIC_URL, value: "https://{hosts[0]}"', f'RATING_JWT_ISSUER, value: "https://{hosts[1]}/"'):
+    if expected not in manifest:
+        sys.exit("Packaged chart is missing " + expected)
+PY
+rm "$stage/store.yaml" "$stage/bootstrap.yaml" "$stage/rendered.yaml" "$stage/push.yaml" "$stage/journal.yaml"
+helm pull external-secrets --repo https://charts.external-secrets.io --version 2.15.0 --destination "$stage"
+mkdir -p "$stage/docs/adr" "$stage/docs/runbooks" "$stage/config/pgdog"
+# The optional standalone Umami instance uses the same relative build and SQL paths as the checkout.
+mkdir -p "$stage/config/images/postgres" "$stage/config/images/umami" "$stage/config/umami" "$stage/scripts/analytics"
+cp compose.umami.yaml "$stage/"
+cp config/images/postgres/Dockerfile "$stage/config/images/postgres/"
+cp config/images/umami/Dockerfile "$stage/config/images/umami/"
+cp config/umami/*.sql "$stage/config/umami/"
+cp scripts/umami-init "$stage/scripts/"
+cp scripts/analytics/{backup,restore-choices} "$stage/scripts/analytics/"
+cp config/pgdog/hosted.example.toml "$stage/config/pgdog/"
+cp scripts/{admit-beta-account.mjs,workstation-db,workstation-deploy,workstation-check,workstation-admission,workstation-android,workstation-fcm,workstation-grafana,workstation-storage,workstation-media,workstation-media-lifecycle} "$stage/"
+extra=()
+if [[ -n ${2:-} ]]; then
+    python3 - "$2" <<'PYAPK'
+import json
+import os
+import re
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+from zipfile import ZipFile
+sdk = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
+signers = sorted((sdk / "build-tools").glob("*/apksigner"))
+if not signers:
+    sys.exit("Set ANDROID_HOME to the SDK with Android build tools")
+signer = signers[-1]
+certs = subprocess.check_output([signer, "verify", "--print-certs", sys.argv[1]], text=True)
+expected = runpy.run_path("scripts/workstation-check")
+if expected["CERT"].replace(":", "").lower() not in certs.lower():
+    sys.exit("Unexpected workstation signing certificate")
+manifest = subprocess.check_output([signer.with_name("aapt"), "dump", "badging", sys.argv[1]], text=True)
+if not manifest.startswith("package: name='" + expected["PACKAGE"] + "'"):
+    sys.exit("Unexpected Android package")
+aapt = signer.with_name("aapt")
+resources = subprocess.check_output([aapt, "dump", "--values", "resources", sys.argv[1]], text=True)
+project = runpy.run_path("scripts/workstation-fcm")["PROJECT"]
+def string_resource(name):
+    match = re.search(r"resource \S+ \S+:string/" + name + r':[^\n]*\n\s*\(string8\) "([^"]+)"', resources)
+    if not match:
+        sys.exit("Missing compiled Android resource " + name)
+    return match.group(1)
+if (string_resource("project_id") != project or not string_resource("google_app_id").startswith(
+        "1:" + string_resource("gcm_defaultSenderId") + ":android:")):
+    sys.exit("Android Firebase project or registration mismatch")
+xml = subprocess.check_output([aapt, "dump", "xmltree", sys.argv[1], "AndroidManifest.xml"], text=True)
+if ("android.permission.POST_NOTIFICATIONS" not in xml or "com.google.firebase.MESSAGING_EVENT" not in xml
+        or not re.search(r'="firebase_messaging_auto_init_enabled"[^\n]*\n[^\n]*android:value\([^)]*\)=\(type 0x12\)0x0\b', xml)):
+    sys.exit("Expected the Android messaging service, notification permission and disabled FCM auto-init")
+with ZipFile(sys.argv[1]) as apk:
+    abis = {n.split("/")[1] for n in apk.namelist() if n.startswith("lib/")}
+    config = apk.read("assets/app.config")
+    if json.loads(config)["extra"]["firebasePush"] != {"android": True, "ios": False}:
+        sys.exit("Expected the internal Android push configuration")
+    if not {"x86_64", "arm64-v8a"} <= abis or not all(host in config for host in (
+        b"https://howuliking-api.zhaveli.com", b"https://howuliking-auth.zhaveli.com"
+    )):
+        sys.exit("Expected the workstation APK for both release architectures")
+PYAPK
+    cp "$2" "$stage/android-workstation.apk"
+    extra+=(android-workstation.apk)
+fi
+cp docs/adr/{0002-private-beta-photo-storage.md,0003-privacy-and-gdpr.md,0005-push-notification-service.md,0006-beta-product-analytics.md,0008-beta-user-testing-and-release-evidence.md,0012-workstation-invited-release.md,0013-workstation-acceptance-and-store-review.md,0014-promote-the-running-workstation.md,0015-private-beta-moderation.md} "$stage/docs/adr/"
+cp docs/runbooks/{production-secrets.md,application-chart.md,workstation-benchmarks.md,workstation-observability.md,umami.md,android-push-release-check.md} "$stage/docs/runbooks/"
+cp docs/runbooks/moderation-{prototype.md,paired-evaluation.md,model-selection.md,model-results.csv,visual-study.md,ocr-and-two-images.md,ocr-results.jsonl,stock-image-benchmarks.md,stock-image-results.jsonl} "$stage/docs/runbooks/"
+cp docs/moderation-deep-research-brief.docx "$stage/docs/"
+(cd "$stage" && shasum -a 256 *.tgz *.yaml *.conf *.service *.json *.mjs workstation-* ${extra[@]+"${extra[@]}"} config/pgdog/*.toml config/images/*/Dockerfile config/umami/*.sql scripts/umami-init scripts/analytics/* docs/moderation-deep-research-brief.docx docs/adr/*.md docs/runbooks/* > SHA256SUMS)
+mv "$stage" "$destination"
+echo "Verified release package in $destination"

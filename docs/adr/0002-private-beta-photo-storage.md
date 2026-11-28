@@ -12,13 +12,15 @@ People upload private photos for rounds shared with selected recipients and for 
 
 ## Decision
 
-Use a **private Hetzner Object Storage bucket** from the first real tester upload. The phone receives a signed URL for staging writes. Spring reads approved photos from the bucket and checks the viewer’s current access before returning bytes. The live bucket follows the live dataset across any compute move. Mac development uses loopback S3Mock, the workstation uses synthetic SeaweedFS, and a separate hosted smoke test qualifies Hetzner with synthetic photos.
+For the invited Amsterdam workstation, use a **private SeaweedFS bucket on the workstation SSD**. The 26 November 2026 workstation amendment keeps the device contract and approved object keys. It requires encrypted off-host backups and a tested restore before admission. For the later Hetzner deployment, select a private Hetzner Object Storage bucket after qualifying it and copying and verifying the approved objects at cutover. [Workstation acceptance](0013-workstation-acceptance-and-store-review.md)
+
+The phone receives a signed URL for staging writes. Spring reads approved photos from the bucket and checks the viewer’s current access before returning bytes. Approved bytes and their PostgreSQL ownership records move together at cutover. Mac development uses loopback S3Mock, the workstation uses separate synthetic and invited SeaweedFS instances, and a separate hosted smoke test qualifies Hetzner with synthetic photos.
 
 | Environment | Storage and ownership |
 | --- | --- |
 | Local development and automated checks | Disposable S3Mock with the local PostgreSQL dataset. Works without cloud credentials or internet access and supports deliberate storage failures. Workstation benchmarks use their own synthetic stack and storage. |
 | Hosted synthetic smoke or preview | Separate private Hetzner bucket, scoped credentials, and disposable database. Use the existing hosted `dev` profile when it serves this purpose, with its matching app identity and issuer. |
-| Real tester beta and successor live deployment | One durable private Hetzner bucket and its matching live PostgreSQL and identity data. Protect it as live data while the beta runs on the workstation. When the API moves to Hetzner, point the successor at the same bucket after moving the corresponding data and fencing the old writers and cleanup jobs. |
+| Real tester beta and successor live deployment | The Amsterdam workstation owns live photos on its capped SSD, paired with live PostgreSQL and identity data. For a move to Hetzner, fence writers, copy approved objects under the same keys, verify counts and checksums against the database, and qualify recovery before switching traffic. |
 
 Two independent databases must never point their application or cleanup workers at the same bucket. The orphan reconciler treats missing database references as evidence that an object can be deleted. During a hosting cutover, stop accepting reservations on the old deployment, drain or explicitly expire outstanding jobs, stop its schedulers, and transfer the matching primary database and identity state. Verify existing photos and private access before reopening writes on the successor. Outstanding presigned transfers keep their original expiry, so account for those URLs and their grace window when planning the cutover.
 

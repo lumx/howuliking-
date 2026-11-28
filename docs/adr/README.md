@@ -13,3 +13,7 @@ The [configuration and decision reference](../configuration.md) connects these d
 | [0007 — PostgreSQL relationships, deletion and timestamps](0007-relational-integrity-and-deletion.md) | Accepted and implemented in V37 |
 | [0008 — Beta user testing and remaining release checks](0008-beta-user-testing-and-release-evidence.md) | Proposed · supervised user testing and release evidence |
 | [0009 — Mobile redesign, photo framing and beta delivery](0009-mobile-redesign-and-photo-framing.md) | Design direction accepted · implementation checklist and candidate gates open |
+| [0012 — Prepare the invite-only workstation release on the Mac](0012-workstation-invited-release.md) | Accepted · Cloudflare names reserved, workstation commissioning pending |
+| [0013 — Commission the workstation and qualify the store release](0013-workstation-acceptance-and-store-review.md) | Accepted · local preparation verified, workstation and store gates open |
+| [0014 — Promote the running workstation release](0014-promote-the-running-workstation.md) | Accepted · invite-only store promotion and subsequent runtime admission |
+| [0015 — Moderation for the private beta](0015-private-beta-moderation.md) | Private CPU gate deployed · workstation rehearsal measured · external photo-sharing qualification pending |

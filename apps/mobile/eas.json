@@ -15,6 +15,24 @@
       "distribution": "internal",
       "env": { "APP_PROFILE": "dev", "EXPO_NO_DOTENV": "1" }
     },
+    "workstation": {
+      "extends": "dev",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://howuliking-api.zhaveli.com",
+        "EXPO_PUBLIC_AUTH_URL": "https://howuliking-auth.zhaveli.com",
+        "SELF_REGISTRATION_OPEN": "false"
+      }
+    },
+    "live-store": {
+      "extends": "prod",
+      "android": { "buildType": "app-bundle" },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://howuliking-api.zhaveli.com",
+        "EXPO_PUBLIC_AUTH_URL": "https://howuliking-auth.zhaveli.com",
+        "SELF_REGISTRATION_POLICY": "server",
+        "STORE_PUSH_DISABLED": "true"
+      }
+    },
     "prod": {
       "environment": "production",
       "distribution": "store",

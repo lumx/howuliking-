@@ -53,7 +53,7 @@ spec:
             {{- end }}
             - {name: SERVE_PUBLIC_BASE_URL, value: "https://{{ .Values.production.origin.authHost }}/"}
             - {name: SELFSERVICE_DEFAULT_BROWSER_RETURN_URL, value: "https://{{ .Values.production.origin.apiHost }}/"}
-            - {name: SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: "false"}
+            - {name: SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: {{ .Values.production.runtimeAdmission | quote }}}
           {{- else }}
           env:
             {{- if eq .Values.identityStore "postgres" }}

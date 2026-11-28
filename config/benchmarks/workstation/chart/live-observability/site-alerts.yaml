@@ -1,0 +1,32 @@
+groups:
+  - name: site
+    rules:
+      - alert: WorkstationProbeFailed
+        expr: probe_success{job="probes"} == 0 or up{job="probes"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Workstation service probe failed"}
+      - alert: WorkstationMetricsUnavailable
+        expr: up{job=~"pgdog|postgres|external-secrets|alloy|loki|tempo|grafana|alertmanager"} == 0 or absent(up{job="external-secrets"}) or absent(up{job="spring"})
+        for: 3m
+        labels: {severity: warning}
+        annotations: {summary: "A workstation metrics endpoint is unavailable"}
+      - alert: WorkstationPrimaryUnavailable
+        expr: pg_up{job="postgres"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "PostgreSQL exporter cannot query the site database"}
+      - alert: WorkstationSecretSyncFailed
+        expr: externalsecret_status_condition{condition="Ready",status="False"} == 1
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "An application credential has failed to synchronize"}
+      - alert: WorkstationLokiDiskFull
+        expr: increase(loki_ingester_wal_disk_full_failures_total[5m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "Loki could not persist log writes on the HDD"}
+      - alert: WorkstationLokiRetentionStalled
+        expr: time() - loki_compactor_apply_retention_last_successful_run_timestamp_seconds > 21600
+        for: 6h
+        labels: {severity: warning}
+        annotations: {summary: "Check the Loki compactor and free HDD space"}

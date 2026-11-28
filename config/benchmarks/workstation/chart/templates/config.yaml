@@ -1,6 +1,18 @@
 {{- if eq .Values.environment "workstation" }}
 {{- if ne .Release.Namespace "howuliking-bench" }}{{ fail "Install the synthetic chart in howuliking-bench" }}{{ end }}
 {{- if not (has .Values.moderation (list "fixture" "fault" "model")) }}{{ fail "Choose fixture, fault or model moderation" }}{{ end }}
+{{- $shadow := .Values.moderationShadow | default dict }}
+{{- if or $shadow.enabled .Values.moderationEnforcement.enabled }}
+{{- if and $shadow.enabled .Values.moderationEnforcement.enabled }}{{ fail "Choose either shadow observation or the publication rehearsal" }}{{ end }}
+{{- if and .Values.moderationEnforcement.enabled (ne .Values.moderation "model") }}{{ fail "The publication rehearsal requires model image moderation" }}{{ end }}
+{{- $shadowIP := required "Set moderationShadow.privateIP to the private text runtime IP" $shadow.privateIP }}
+{{- if not (regexMatch "^(10[.]|192[.]168[.]|172[.](1[6-9]|2[0-9]|3[01])[.])" $shadowIP) }}{{ fail "moderationShadow.privateIP must be an RFC1918 workstation IP" }}{{ end }}
+{{- $shadowPort := int (default 11434 $shadow.port) }}
+{{- if or (lt $shadowPort 1) (gt $shadowPort 65535) }}{{ fail "moderationShadow.port must be between 1 and 65535" }}{{ end }}
+{{- $shadowURL := required "Set moderationShadow.textURL to the private text runtime HTTP origin" $shadow.textURL }}
+{{- $escapedIP := replace "." "[.]" $shadowIP }}
+{{- if not (regexMatch (printf "^http://%s:%d/?$" $escapedIP $shadowPort) $shadowURL) }}{{ fail "moderationShadow.textURL must be exactly http://<privateIP>:<port> (no public or proxied model route)" }}{{ end }}
+{{- end }}
 {{- if and .Values.nativeHost (not (has (int .Values.sender.replicas) (list 1 2))) }}{{ fail "Native mode supports one or two fixture senders" }}{{ end }}
 {{- if and .Release.IsUpgrade (eq .Values.identityStore "postgres") (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "kratos") }}{{ fail "Existing SQLite identities: use --set identityStore=sqlite for this installation, or initialize a fresh disposable stack for PostgreSQL" }}{{ end }}
 {{- if and .Release.IsUpgrade (eq .Values.identityStore "sqlite") }}

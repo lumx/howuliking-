@@ -15,3 +15,4 @@ target/
 /apps/mobile/.env*
 !/apps/mobile/.env.example
 /packages/api-client/generated/
+__pycache__/

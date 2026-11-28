@@ -18,6 +18,10 @@ spec:
       labels: {app: openmoderate}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: {type: RuntimeDefault}
       {{- if $gpu }}
       runtimeClassName: {{ .Values.modelRuntime.runtimeClass | quote }}
       nodeSelector: {kubernetes.io/arch: amd64}
@@ -26,6 +30,9 @@ spec:
         - name: openmoderate
           image: {{ if $gpu }}{{ required "Supply a CUDA-capable modelRuntime.cudaImage" .Values.modelRuntime.cudaImage }}{{ else }}{{ .Values.images.model }}{{ end }}
           resources: {{- toYaml $resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           imagePullPolicy: IfNotPresent
           readinessProbe: {exec: {command: [python, -c, "import json,sys,urllib.request; sys.exit(json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)).get('model_loaded') is not True)"]}, periodSeconds: 5, timeoutSeconds: 4}
           env:

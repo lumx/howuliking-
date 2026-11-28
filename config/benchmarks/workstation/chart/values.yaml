@@ -18,10 +18,14 @@ images:
   loki: docker.io/grafana/loki:3.6.22@sha256:4cf4ceb20e88b0543c88b541a71797c22a46eade04dd588dcdebf9f2b9c36063
   tempo: docker.io/grafana/tempo:2.10.10@sha256:12b0820f13ffa10ce956b6e9acc3b03f3cffded99109be6cc09d106fe56e5d38
   grafana: docker.io/grafana/grafana:13.0.13@sha256:9b031995a5483a44f80a5dd214a70cecb31448b42d765b44d3756e17b855775f
+  blackbox: docker.io/prom/blackbox-exporter:v0.29.1@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
   redis-exporter: docker.io/oliver006/redis_exporter:v1.96.0@sha256:3d57b9eb142a62ffc600063606a41cd471cd53d81bed10be5b56b3a8918f2c26
   postgres-exporter: ghcr.io/prometheus-community/postgres-exporter:v0.21.1@sha256:b0ba6fa4d10f8c0a567566058ddd56b5b1063e225631f1703db0bfac07805cb8
 monitoring:
   enabled: false
+  ssdMountpoint: /srv/howuliking-ssd
+  umamiJournalEnvironment: ""
+  logMountpoint: /srv/howuliking-hdd
   hostTargets: []  # Private node-exporter endpoints on the Linux workstation.
 clusterDomain: cluster.local
 # Set to the MacBook's private IPv4 address for native Java processes.
@@ -37,6 +41,18 @@ api:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 768Mi}
 moderation: fixture  # fixture, fault (stalled storage and moderation), or model
+moderationEnforcement:
+  enabled: false
+moderationShadow:
+  runtime: ollama
+  # Shared settings for the workstation OCR/text trial and publication rehearsal. The text runtime origin must be a
+  # private workstation IP; the chart never provisions or exposes the runtime.
+  enabled: false
+  textURL: ""
+  model: gemma3:4b
+  privateIP: ""
+  port: 11434
+  tmpSizeLimit: 256Mi
 sender:
   pool: 3
   replicas: 1
@@ -58,6 +74,12 @@ tracing:
 # The default preserves existing disposable installations. Use values-production.yaml for live data.
 environment: workstation
 production:
+  runtimeAdmission: false
+  rehearsalSigningSha256: "79:88:2C:45:05:DC:71:D2:ED:79:A5:B3:02:58:77:15:FD:8C:9E:49:F1:79:26:02:A6:0E:53:68:F4:46:90:4B"
+  playSigningSha256: ""
+  workstationMedia: false
+  observability: false
+  umamiHealthURL: ""
   secretsOnly: false  # First production install, before the Flyway hook can use its credentials.
   apiReplicas: 1
   senderReplicas: 0
@@ -110,8 +132,8 @@ resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 384Mi}
   tempo:
-    requests: {cpu: 100m, memory: 128Mi}
-    limits: {memory: 384Mi}
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
   grafana:
     requests: {cpu: 100m, memory: 192Mi}
     limits: {memory: 512Mi}

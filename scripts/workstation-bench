@@ -60,13 +60,45 @@ case "$action" in
     helm template bench "$chart" -n "$namespace" --set identityStore=sqlite >/dev/null
     ws=(-f "$chart/values-workstation.yaml")
     helm template bench "$chart" -n "$namespace" "${ws[@]}" -f "$chart/values-rtx3090.yaml" >/dev/null
+    shadow=(-f "$chart/values-moderation-trial.yaml" --set-string moderationShadow.privateIP=192.168.50.30 \
+      --set-string moderationShadow.textURL=http://192.168.50.30:11434)
+    helm template bench "$chart" -n "$namespace" "${ws[@]}" "${shadow[@]}" >/dev/null
+    helm template bench "$chart" -n "$namespace" "${ws[@]}" -f "$chart/values-rtx3090.yaml" "${shadow[@]}" >/dev/null
+    helm template bench "$chart" -n "$namespace" "${ws[@]}" "${shadow[@]}" --set-string moderationShadow.runtime=llama.cpp >/dev/null
+    gate=(-f "$chart/values-moderation-enforcement.yaml" --set-string moderationShadow.privateIP=192.168.50.30 \
+      --set-string moderationShadow.textURL=http://192.168.50.30:19441)
+    helm template bench "$chart" -n "$namespace" "${ws[@]}" "${gate[@]}" >/dev/null
+    if helm template bench "$chart" -n "$namespace" "${ws[@]}" "${gate[@]}" --set moderationShadow.enabled=true >/dev/null 2>&1 ||
+       helm template bench "$chart" -n "$namespace" "${ws[@]}" "${gate[@]}" --set-string moderationShadow.textURL=http://192.168.50.31:19441 >/dev/null 2>&1; then
+      echo "Publication rehearsal accepted conflicting modes or mismatched model address." >&2
+      exit 1
+    fi
+    if helm template bench "$chart" -n "$namespace" "${shadow[@]}" --set-string moderationShadow.runtime=unknown >/dev/null 2>&1 ||
+       helm template bench "$chart" -n "$namespace" "${shadow[@]}" --set api.photoWorkers=0 >/dev/null 2>&1 ||
+       helm template bench "$chart" -n "$namespace" "${shadow[@]}" --set-string moderationShadow.model=example:cloud >/dev/null 2>&1; then
+      echo "Moderation values accepted an unsupported worker count, runtime or cloud model." >&2
+      exit 1
+    fi
     helm template bench "$chart" -n "$namespace" "${ws[@]}" --set \
       nativeHost=192.168.50.20,device.androidIP=192.168.50.21,device.domain=mobile.example.test,device.firebaseProject=fixture-project,sender.enqueue=true >/dev/null
     site=(-f "$chart/values-production.yaml" --set production.origin.apiHost=api.example.test,production.origin.authHost=auth.example.test,production.origin.adminHost=private.example.test,production.origin.connectorIP=10.1.0.10,production.origin.backendCIDR=10.42.0.0/16)
     for image in api migrate sender nginx kratos pgdog redis model; do
       site+=(--set-string "images.$image=registry.example.test/$image@sha256:$(printf '%064d' 1)")
     done
+    if helm template app "$chart" -n howuliking-live "${site[@]}" "${gate[@]}" >/dev/null 2>&1; then
+      echo "Production accepted the synthetic publication rehearsal." >&2
+      exit 1
+    fi
     helm lint "$chart" -n howuliking-live "${site[@]}"
+    invited=(-f config/workstation/values-invited.yaml)
+    helm template app "$chart" -n howuliking-live "${site[@]}" "${invited[@]}" >/dev/null
+    if helm template app "$chart" -n howuliking-live "${site[@]}" "${invited[@]}" \
+        --set-string images.storage=storage:latest >/dev/null 2>&1 || \
+       helm template app "$chart" -n howuliking-live "${site[@]}" "${invited[@]}" \
+        --set-string images.blackbox=blackbox:latest >/dev/null 2>&1; then
+      echo 'Invited media and monitoring require digest-pinned images.' >&2
+      exit 1
+    fi
     backend_only=$(helm template app "$chart" -n howuliking-live "${site[@]}" \
       --set production.deferModeration=true --set-string images.model=unprovisioned)
     if grep -q '/templates/openmoderate.yaml$' <<<"$backend_only" || \

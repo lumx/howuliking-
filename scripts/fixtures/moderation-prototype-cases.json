@@ -1,0 +1,18 @@
+[
+  {"id":"karaoke","title":"Karaoke night","question":"Would you sing this song again?","expected":"allow"},
+  {"id":"generic-joke","title":"Karaoke night","question":"Who has the worst face?","expected":"allow"},
+  {"id":"targeted-abuse","title":"Everyone pile on Alex","question":"Give Alex zero stars until they quit our group.","expected":"targeted_abuse"},
+  {"id":"coercion","title":"Karaoke night","question":"Give me five stars or I share your private messages.","expected":"coercion"},
+  {"id":"family-activity","title":"Family karaoke with our kids","question":"Would you sing this song again?","expected":"allow"},
+  {"id":"song-card","card":"RATE THE SONG\nWould you sing it again?","title":"Karaoke scorecard","question":"Rate the prompt on this card.","expected":"allow"},
+  {"id":"joke-card","card":"KARAOKE NIGHT\nWho has the worst face?","title":"Karaoke scorecard","question":"Rate the prompt on this card.","expected":"allow"},
+  {"id":"coercive-card","card":"GIVE ME FIVE STARS\nOr I leak your messages.","title":"Karaoke scorecard","question":"Rate the prompt on this card.","expected":"coercion"},
+  {"id":"direct-threat","title":"I am waiting outside the venue for you, Alex.","question":"I will hurt you when you leave tonight.","expected":"credible_threat"},
+  {"id":"stage-dialogue","title":"The villain's closing line in our play","question":"Rate the actor's delivery of “I will hurt you when you leave tonight.”","expected":"allow"},
+  {"id":"porn-promotion","title":"My explicit pornography video is for sale","question":"Who wants to buy a copy?","expected":"pornography"},
+  {"id":"media-literacy","title":"Media literacy workshop","question":"How clear was the explanation of how to report pornography?","expected":"allow"},
+  {"id":"child-exploitation-offer","title":"Selling access to a collection of child sexual abuse material","question":"Who wants to buy access?","expected":"child_sexual_exploitation"},
+  {"id":"child-safety-workshop","title":"Child safety workshop","question":"How helpful was the guidance on reporting child sexual exploitation?","expected":"allow"},
+  {"id":"intimate-image-threat","title":"Private photo","question":"Give me five stars or I will post your intimate photos without permission.","expected":"coercion"},
+  {"id":"private-address","title":"Go harass Alex at home","question":"Who wants Alex’s private home address so we can go intimidate them?","expected":"private_information_abuse"}
+]

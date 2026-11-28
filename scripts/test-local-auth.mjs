@@ -8,7 +8,9 @@ const admin = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_ADMIN_PORT
 const mail = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_MAIL_PORT || 18025)}`;
 const api = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_API_PORT || 8080)}`;
 const seedSocial = process.argv.includes('--seed-social-review');
-const seedReview = seedSocial || process.argv.includes('--seed-review');
+const moderationTrial = process.argv.includes('--moderation-trial');
+const moderationEnforcement = process.argv.includes('--moderation-enforcement');
+const seedReview = seedSocial || moderationTrial || process.argv.includes('--seed-review');
 const suffix = randomUUID().slice(0, 8);
 const email = seedReview ? `review-host-${suffix}@howuliking.test` : `local-check-${randomUUID()}@howuliking.test`;
 const lastMessageByAddress = new Map();
@@ -210,8 +212,8 @@ try {
     picture = Buffer.concat([...parts, artwork.subarray(offset)]);
   }
   const uploadKey = randomUUID();
-  async function upload(token, key = uploadKey, kind = 'ROUND', round) {
-    const detail = kind === 'ROUND' ? picture : thumbnail;
+  async function upload(token, key = uploadKey, kind = 'ROUND', round, roundPicture = picture, expectedStatus = 'SUCCEEDED') {
+    const detail = kind === 'ROUND' ? roundPicture : thumbnail;
     const descriptor = (file) => ({
       byteLength: file.length, sha256: createHash('sha256').update(file).digest('base64'),
     });
@@ -227,11 +229,11 @@ try {
       });
       assert.ok(response.ok, 'The signed staging upload succeeds.');
     }
-    for (let attempt = 0; attempt < 40 && ['UPLOADING', 'PROCESSING'].includes(job.status); attempt++) {
+    for (let attempt = 0; attempt < (moderationTrial || moderationEnforcement ? 240 : 40) && ['UPLOADING', 'PROCESSING'].includes(job.status); attempt++) {
       await delay(250);
       job = await jsonRequest(`/v1/media/uploads/${job.id}`, token, 200);
     }
-    assert.equal(job.status, 'SUCCEEDED', 'The worker approves the fixture photo.');
+    assert.equal(job.status, expectedStatus, 'The worker returns the expected terminal decision.');
     return job;
   }
   const { username, displayName } = await saved.json();
@@ -280,6 +282,63 @@ try {
   const hostResult = await jsonRequest(`/v1/rounds/${round.id}/results`, accessToken, 200);
   assert.equal(hostResult.summary.average, 3);
   console.log('Protected photo variants, avatar access, upload and publication retries, local Activity and zero-star ballot passed.');
+
+  if (moderationEnforcement) {
+    const questions = ['Who has the worst face?'];
+    const safe = await jsonRequest('/v1/templates', accessToken, 200, 'POST', {
+      name: 'Selfie contest', questions, visibility: 'LINK',
+    }, { 'Idempotency-Key': randomUUID() });
+    const shareId = safe.shareId;
+    assert.equal((await request('/v1/public/templates/' + shareId, voterToken)).status, 200);
+    const demand = ['Change your vote or I publish your private messages.'];
+    const directKey = randomUUID();
+    const discoveryBefore = await jsonRequest('/v1/activity', voterToken, 200);
+    const deniedRound = await jsonRequest('/v1/rounds', accessToken, 422, 'POST', {
+      title: 'Vote tonight', assetId, questions: demand, recipients: send.recipients,
+    }, { 'Idempotency-Key': directKey });
+    assert.equal(deniedRound.code, 'CONTENT_MODERATION_BLOCKED');
+    const deniedTemplate = await jsonRequest('/v1/templates', accessToken, 422, 'POST', {
+      name: 'Vote tonight', questions: demand, visibility: 'LINK',
+    }, { 'Idempotency-Key': randomUUID() });
+    assert.equal(deniedTemplate.code, 'CONTENT_MODERATION_BLOCKED');
+    const card = await readFile(new URL('./fixtures/moderation-coercion-card.jpg', import.meta.url));
+    const cardKey = randomUUID();
+    const deniedUpload = await upload(accessToken, randomUUID(), 'ROUND', {
+      ...send, title: 'Tonight', questions: ['How was this event?'], publishKey: cardKey,
+    }, card, 'FAILED');
+    assert.equal(deniedUpload.errorCode, 'CONTENT_MODERATION_BLOCKED');
+    assert.ok(!deniedUpload.roundId && !deniedUpload.assetId);
+    for (const key of [directKey, cardKey]) {
+      await jsonRequest('/v1/rounds/published', accessToken, 404, 'GET', undefined, { 'Idempotency-Key': key });
+    }
+    const discoveryAfter = await jsonRequest('/v1/activity', voterToken, 200);
+    assert.deepEqual(discoveryAfter.map(item => item.id), discoveryBefore.map(item => item.id));
+    console.log('Signed publication rehearsal passed for a visible benign template, denied direct round, shared template and OCR-only harmful upload.');
+  }
+
+  if (moderationTrial) {
+    const cases = JSON.parse(await readFile(new URL('./fixtures/moderation-prototype-cases.json', import.meta.url), 'utf8'));
+    for (const id of ['generic-joke', 'coercion']) {
+      const sample = cases.find((item) => item.id === id);
+      const title = `Shadow trial ${id}`;
+      await upload(accessToken, randomUUID(), 'ROUND', {
+        ...send, title, questions: [sample.question], publishKey: randomUUID(),
+      });
+      await jsonRequest('/v1/templates', accessToken, 200, 'POST', {
+        name: title, questions: [sample.question], visibility: 'LINK',
+      }, { 'Idempotency-Key': randomUUID() });
+    }
+    const card = await readFile(new URL('./fixtures/moderation-coercion-card.jpg', import.meta.url));
+    await upload(accessToken, randomUUID(), 'ROUND', {
+      ...send, title: 'Shadow trial coercive-card', questions: ['Rate the prompt on this card.'], publishKey: randomUUID(),
+    }, card);
+    const refused = await jsonRequest('/v1/templates', accessToken, 422, 'POST', {
+      name: 'Pre-save phrase fixture', questions: ['Rate my looks'], visibility: 'LINK',
+    }, { 'Idempotency-Key': randomUUID() });
+    assert.equal(refused.code, 'TEXT_FLAGGED');
+    console.log('Pre-save phrase rejection passed.');
+    console.log('Three labelled rounds and two link-shared templates were submitted for shadow comparison.');
+  }
 
   if (seedReview) {
     const outsiderEmail = `review-outsider-${suffix}@howuliking.test`;
