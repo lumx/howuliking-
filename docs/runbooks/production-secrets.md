@@ -1,6 +1,6 @@
-# Production credentials on Hetzner
+# Production credentials for the workstation beta and Hetzner
 
-The production profile installs OpenBao in the application's private namespace. External Secrets Operator (ESO) authenticates with a short-lived Kubernetes service-account token, reads OpenBao KV v2 over TLS and writes one Kubernetes Secret per consumer. Flyway and the application read those Secrets through their existing mounts and environment variables. Runtime requests have no dependency on OpenBao availability. The workstation launcher generates its own synthetic credentials and works without either component. [Credential names and keys](application-chart.md#production-site-inputs) · [ESO OpenBao provider](https://github.com/external-secrets/external-secrets/blob/v2.15.0/apis/externalsecrets/v1/secretstore_openbao_types.go)
+The production profile installs OpenBao in the application's private namespace. External Secrets Operator (ESO) authenticates with a short-lived Kubernetes service-account token, reads OpenBao KV v2 over TLS and writes one Kubernetes Secret per consumer. Flyway and the application read those Secrets through their existing mounts and environment variables. Runtime requests have no dependency on OpenBao availability. The persistent workstation beta uses the same secret bootstrap as Hetzner. Select its dedicated context and namespace. The benchmark launcher generates its own synthetic credentials in a separate cluster. [Credential names and keys](application-chart.md#production-site-inputs) · [ESO OpenBao provider](https://github.com/external-secrets/external-secrets/blob/v2.15.0/apis/externalsecrets/v1/secretstore_openbao_types.go)
 
 ## Prepare the site
 
@@ -114,7 +114,7 @@ helm template app "$chart" -n "$APP_NAMESPACE" -f "$chart/values-production.yaml
 
 ## Rehearse loss of the single member
 
-Complete [R8](../../TODO.md#hetzner-production-gate) on Hetzner before tester admission. Use the actual off-host backup path, independent share custodians and an empty recovery volume. Keep the recovery cluster isolated from the live cluster, database, mail and push providers. Run only the credential bootstrap phase.
+Complete this recovery check for the persistent workstation site before tester admission, and repeat [R8](../../TODO.md#hetzner-production-gate) on Hetzner before cutover. Use the actual off-host backup path, independent share custodians and an empty recovery volume. Keep the recovery cluster isolated from the live cluster, database, mail and push providers. Run only the credential bootstrap phase.
 
 1. **Prepare a marker and retrieve the backup.** Reserve a recovery namespace name different from the production namespace. Before the scheduled backup, write a unique, non-sensitive marker at `secret/<recovery-namespace>/app-api` in the source KV v2 store, using one field named `recovery_marker`. Record its value. Retrieve the snapshot from encrypted off-host storage and verify its checksum against the backup inventory. Custodians keep their shares separate from the snapshot.
 

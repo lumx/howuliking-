@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Compile the internal dev app for the workstation's public API and Kratos.
+set -euo pipefail
+if [[ $# != 2 ]]; then
+    echo "Usage: scripts/android-https-apk https://api.example.com https://auth.example.com" >&2
+    exit 2
+fi
+node -e '
+const origins = process.argv.slice(1).map(address => URL.parse(address));
+for (const url of origins) {
+    if (!url || url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+        console.error("Supply a bare HTTPS origin for the API and authentication.");
+        process.exit(2);
+    }
+}
+if (origins[0].hostname === origins[1].hostname) {
+    console.error("The beta ingress requires distinct API and authentication hostnames.");
+    process.exit(2);
+}' -- "$1" "$2"
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+if [[ ! -f "$repo/packages/api-client/generated/index.ts" ]]; then
+    echo "Generate the mobile client first with ./scripts/dev api:generate." >&2
+    exit 1
+fi
+export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+if [[ ! -d "$ANDROID_HOME" && -d "$HOME/Library/Android/sdk" ]]; then
+    export ANDROID_HOME="$HOME/Library/Android/sdk"
+fi
+if [[ -n "${MOBILE_ANDROID_JAVA_HOME:-}" ]]; then export JAVA_HOME="$MOBILE_ANDROID_JAVA_HOME"; fi
+keystore=${ANDROID_KEYSTORE_HOW_U_LIKING_ENV:-}
+password_file=${ANDROID_KEYSTORE_PASSWORD_FILE_HOW_U_LIKING_ENV:-}
+unset ANDROID_KEYSTORE_HOW_U_LIKING_ENV ANDROID_KEYSTORE_PASSWORD_FILE_HOW_U_LIKING_ENV
+if [[ ! -f "$keystore" || ! -r "$keystore" || ! -f "$password_file" || ! -r "$password_file" ]]; then
+    echo "Set both internal keystore and password-file paths to readable files." >&2
+    exit 1
+fi
+keystore=$(realpath "$keystore")
+password_file=$(realpath "$password_file")
+
+umask 077
+mkdir -p "$repo/.dev/mobile"
+stage=$(mktemp -d "$repo/.dev/mobile/https-build.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cp "$repo"/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml} "$stage/"
+mkdir -p "$stage/apps/mobile" "$stage/packages"
+rsync -a --exclude=node_modules --exclude=.expo --exclude='.env*' --exclude=/android/ --exclude=/ios/ \
+    --exclude=build/ --exclude=.cxx/ "$repo/apps/mobile/" "$stage/apps/mobile/"
+rsync -a --exclude=node_modules "$repo/packages/" "$stage/packages/"
+cd "$stage"
+unset GOOGLE_SERVICES_IOS GOOGLE_SERVICES_ANDROID EXPO_PUBLIC_CRASH_DSN
+export APP_PROFILE=dev EXPO_NO_DOTENV=1 EXPO_PUBLIC_API_URL="$1" EXPO_PUBLIC_AUTH_URL="$2"
+export CRASH_REPORTS_ENABLED=false SENTRY_DISABLE_AUTO_UPLOAD=true SELF_REGISTRATION_OPEN=false
+pnpm_cli=(pnpm)
+if ! command -v pnpm >/dev/null; then pnpm_cli=(corepack pnpm); fi
+"${pnpm_cli[@]}" install --frozen-lockfile --prod=false
+export NODE_ENV=production
+cd apps/mobile
+"${pnpm_cli[@]}" exec expo prebuild --platform android --no-install
+cd android
+./gradlew app:assembleRelease "-PreactNativeArchitectures=${MOBILE_ANDROID_ABI:-arm64-v8a,x86_64}"
+
+apk=app/build/outputs/apk/release/app-release.apk
+python3 - "$apk" "$1" "$2" <<'PY'
+import json, sys, zipfile
+from urllib.parse import urlsplit
+
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    config = json.loads(apk.read("assets/app.config"))
+settings = config["extra"]
+def https_origin(value):
+    url = urlsplit(value)
+    return (url.scheme, url.hostname, url.port or 443, url.path.rstrip("/"), url.query, url.fragment)
+
+if (config["android"]["package"] != "com.howuliking.app.dev" or settings["profile"] != "dev"
+        or settings["registrationOpen"] or settings["pushFixture"] or any(settings["firebasePush"].values())
+        or settings["crashReporting"].get("dsn")
+        or any(https_origin(settings[key]) != https_origin(origin) for key, origin in
+               zip(("apiBaseUrl", "authBaseUrl"), sys.argv[2:]))):
+    sys.exit("The packaged Android configuration does not match the requested internal build.")
+PY
+signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+"$signer" sign --ks "$keystore" --ks-key-alias beta-dev \
+    --ks-pass "file:$password_file" --out "$stage/signed.apk" "$apk"
+"$signer" verify "$stage/signed.apk"
+mv -f -- "$stage/signed.apk" "$repo/.dev/mobile/android-dev-https.apk"
+echo "APK: .dev/mobile/android-dev-https.apk"

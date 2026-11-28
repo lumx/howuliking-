@@ -72,6 +72,20 @@ The benchmark ingress belongs to the synthetic cluster. For tester traffic, run 
 
 The API defaults to 20 friend requests, 10 friend links, 100 new invitation recipients across rounds, and 10 reports per account in a 24-hour window. A denied write returns HTTP 429, an action-specific error code and `Retry-After`. Replaying a committed invitation uses its original result. Tune the four `RATING_ACTION_BUDGET_*` limits and window with the workstation test results. The per-round limit of 100 active recipients also applies.
 
+### Android over the named tunnel
+
+Set `BETA_API_HOST` and `BETA_AUTH_HOST` to the two public DNS names configured on the named tunnel. Supply the internal keystore (alias `beta-dev`) and its password file through `ANDROID_KEYSTORE_HOW_U_LIKING_ENV` and `ANDROID_KEYSTORE_PASSWORD_FILE_HOW_U_LIKING_ENV`. Configure the API with `RATING_ANDROID_PACKAGE_ID=com.howuliking.app.dev`, the matching `RATING_ANDROID_CERT_SHA256` and `RATING_APP_SCHEME=howuliking-dev` for this rehearsal. On Fedora, set `MOBILE_ANDROID_JAVA_HOME` to the Android Studio JBR for Gradle and use the project’s Java 25 for API generation.
+
+```sh
+./scripts/dev api:generate
+scripts/android-https-apk "https://$BETA_API_HOST" "https://$BETA_AUTH_HOST"
+adb -s "$ANDROID_SERIAL" install -r .dev/mobile/android-dev-https.apk
+adb -s "$ANDROID_SERIAL" shell pm verify-app-links --re-verify com.howuliking.app.dev
+adb -s "$ANDROID_SERIAL" shell pm get-app-links com.howuliking.app.dev
+```
+
+The association check should eventually show the API hostname as `verified`. Test from the device using ordinary DNS with no Metro or ADB reverse. On the API hostname, expect the support page and matching Android association to return 200, anonymous `/v1/me` to return Spring’s 401, and `/actuator/health/readiness` to return 404. On the auth hostname, check the public JWKS against the origin’s exported public keys and expect 404 for admin and registration. Then sign in with an admitted account, complete profile setup, reopen the app and confirm the saved profile. For invitation readiness, also complete the two-account photo and ballot flow on the signed distribution candidate with the intended storage and moderation services. [Acceptance cases](../adr/0008-beta-user-testing-and-release-evidence.md#a-session-a-tester-can-run)
+
 ## Start the stack and verify recovery
 
 Build the rehearsal from this checkout. The chart creates its own labeled namespace through the launcher. Services use ClusterIP addresses. The default policy admits namespace pods. Native placement also permits the Mac’s private address to reach the specific dependency ports it needs. The forward binds private HTTPS to loopback. Use loopback for the forwarded smoke and fault drill. For capacity runs, point the Linux runner directly at the ingress Service IP. Trust only the generated CA for those requests. Use the private runner host mappings described [below](#prepare-the-linux-runner) before starting the smoke.

@@ -12,6 +12,8 @@ The supervised session reuses the Mac, existing devices and synthetic services. 
 
 ## What the rehearsal established
 
+On 28 November 2026 the Android 17 emulator verified the public App Link, completed admitted email-code sign-in through Cloudflare and reopened the same profile after process death. The temporary workstation site used a rehearsal signer and private mail sink. Remote invitations still depend on the persistent site, distribution build and admission gates below. [Workstation results](0001-workstation-beta-and-performance-testing.md#evidence-on-the-ryzen-workstation-28-november-2026)
+
 | Observed on the signed Android dev build and local services | Evidence still needed |
 | --- | --- |
 | The sender initially failed to construct the Firebase message. After repair, real background and cold tray taps reached the correct ballot. Android also received friend, first-vote and closure alerts. | Delivery on another physical installation, secure-lock delivery, a same-install token refresh and signed iPhone APNs. |

@@ -2,7 +2,7 @@
 
 Use the same chart package and candidate images for the workstation and Hetzner. Workstation values place infrastructure on Linux and optionally run Java on the Mac. Production runs Java pods and connects them to independently backed-up PostgreSQL and private Hetzner Object Storage. The chart owns the API, sender, Nginx, Kratos, PgDog, Redis and OpenModerate in both environments. [Editable topology](../diagrams/architecture.drawio) · [Chart](../../config/benchmarks/workstation/chart)
 
-| Setting | Workstation | Production |
+| Setting | Synthetic workstation | Persistent workstation beta and Hetzner |
 | --- | --- | --- |
 | Clients | Physical Android and iPhone Simulator in the isolated device run. Load runner in a separate fixture installation. | Invited devices through Cloudflare DNS and Tunnel, with media caching deferred |
 | Ingress and storage | Private Nginx for API, auth and signed PUTs. Java reaches SeaweedFS privately. | Connector to Nginx on 8443. API-only identity deletion on private 9443. Signed PUTs go directly to Hetzner. Reads require API authorization. |

@@ -10,7 +10,7 @@ images:
   model: localhost/howuliking-openmoderate:1.1.6-r2
   pgdog: ghcr.io/pgdogdev/pgdog:v0.1.65
   fixture: localhost/howuliking-benchmark-fixture:1
-  storage: docker.io/chrislusf/seaweedfs:4.55@sha256:1d857dc0ff7f0829e5f0228c7dd8d6907b4d1e7b01b553eb5c05c17c9a9a7b49
+  storage: docker.io/chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
   mailpit: docker.io/axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
   prometheus: docker.io/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
   alertmanager: docker.io/prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
