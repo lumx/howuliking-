@@ -112,3 +112,70 @@ jq -r '.[].id' "$study/manifest.json" | while IFS= read -r id; do
 done
 python "$bench/image_specialist.py" --model freepik --device cpu --inputs "$study/singles"
 ```
+
+### Larger models on the workstation
+
+Run from the root of the updated source checkout or a workstation bundle built with the updated packager. Existing bundles retain their original contents. Use only the public study fixtures here. The launcher reads each JPEG from a local path and saves verdicts and bounded reasons to a fresh JSONL file.
+
+**Stock llama.cpp.** If the workstation has a CUDA toolkit and CMake but lacks the matching server, build the same revision as the Mac baseline from a fresh directory. The following selects the RTX 3090 CUDA architecture.
+
+```sh
+mkdir -p .data
+git clone --depth 1 --branch b10050 https://github.com/ggml-org/llama.cpp .data/llama-b10050
+cmake -S .data/llama-b10050 -B .data/llama-b10050/build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86
+cmake --build .data/llama-b10050/build --config Release --target llama-server -j 8
+export PATH="$PWD/.data/llama-b10050/build/bin:$PATH"
+```
+
+Use the pinned Python dependencies from the preceding section and prepare the corpus once. Run each model separately. The last two lines download larger weights on first use. Use a Hugging Face account with accepted Google terms for the Gemma arm. With no gated checkpoint access, run Qwen directly. Its weights and projector together occupy 20.96 GB of disk. The figure excludes CUDA workspaces, the KV cache and vision activations.
+
+```sh
+study=.data/stock-image-3090
+bench=scripts/moderation-paired-prototype
+python "$bench/stock_image_corpus.py" "$study"
+llama-server --list-devices
+python "$bench/stock_image_server.py" sing4   "$study" "$study/sing4.jsonl"   --device CUDA0
+python "$bench/stock_image_server.py" sing8   "$study" "$study/sing8.jsonl"   --device CUDA0
+python "$bench/stock_image_server.py" vision9 "$study" "$study/vision9.jsonl" --device CUDA0
+python "$bench/stock_image_server.py" qwen32  "$study" "$study/qwen32.jsonl"  --device CUDA0
+python "$bench/stock_image_server.py" gemma27 "$study" "$study/gemma27.jsonl" --device CUDA0
+```
+
+The two general-purpose models receive both images in the same order, the same English policy and a request for one of three labels. The parser requires a complete reply with an exact label. Inspect the server log for actual layer and projector placement. A failed load, an incomplete response and an incorrect verdict answer different questions. [Pinned launcher](../../scripts/moderation-paired-prototype/stock_image_server.py) · [Policy and parsing](../../scripts/moderation-paired-prototype/stock_image_replay.py)
+
+**Native 11B, 12B and 13B guards.** In a separate Python 3.12 environment, install a matching CUDA-enabled PyTorch and torchvision pair for the workstation driver. The native runner uses Transformers 4.x, which requires a different Hugging Face Hub version from the GGUF download environment. Reuse the corpus prepared above. The runner fetches pinned checkpoints, uses bitsandbytes NF4 with BF16 compute on one GPU and reads JPEGs from disk. The original checkpoint download can consume substantially more disk than the quantized weights occupy at runtime. These are proposed stock CUDA configurations. [PyTorch wheel selector](https://pytorch.org/get-started/locally/) · [Hugging Face 4-bit loading](https://huggingface.co/docs/transformers/v4.57.1/en/quantization/bitsandbytes) · [Native replay](../../scripts/moderation-paired-prototype/stock_native_replay.py)
+
+```sh
+python -m pip install 'transformers==4.57.6' 'accelerate==1.12.0' 'bitsandbytes==0.49.1' requests Pillow sentencepiece protobuf
+python -c 'import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name(), torch.__version__, torch.version.cuda)'
+study=.data/stock-image-3090
+bench=scripts/moderation-paired-prototype
+python "$bench/stock_native_replay.py" llavaguard13 "$study" "$study/llavaguard13.jsonl"
+```
+
+For eligible operators with approved Meta access, use the same command with `guard4` or `guard3` and a fresh output filename. Guard 4 sees both images in one call. Guard 3 and LlavaGuard 13B each see one image at a time. The pair timer includes both serial calls. LlavaGuard 13B gets the same two visual rules as SingGuard under a custom taxonomy. The Meta arms retain their default taxonomy and return the original S-codes. Review category coverage before counting a flag as a correct reason. Every arm in this image-only run excludes user wording and OCR. [Access, model cards and comparison matrix](../adr/0015-private-beta-moderation.md#larger-image-moderation-models)
+
+On the Mac, the pinned 13B processor read the real fixture JPEGs and the native command completed all 20 unique cases with fixture-generated answers. Loopback fixtures exercised the Gemma 27B and Qwen 32B request formats, both image positions and truncated replies. Actual verdicts, timings and VRAM for these larger candidates still need workstation measurements.
+
+**LlavaGuard 34B and ShieldGemma 2.** These have publisher procedures. For the 34B checkpoint, use the publisher's SGLang or LLaVA example and single-image taxonomy. Full BF16 exceeds the device capacity. First establish an identified compatible quantization or explicitly record the CPU offload setup. Try `inputs/astronaut.jpg` and `inputs/fresco-naples.jpg`, verify that a complete rating and category are returned, then check the two files in each placement probe serially. For ShieldGemma 2, use its Transformers image-classification example on the same local JPEGs and retain the per-policy probabilities. Fix the thresholds before scoring the holdout. Record any setup that cannot load under the 24 GB limit as a feasibility result. [34B publisher procedure](https://huggingface.co/AIML-TUDA/LlavaGuard-v1.0-34B#usage) · [ShieldGemma 2 scoring example](https://huggingface.co/google/shieldgemma-2-4b-it)
+
+**Reading the output.** Each automated arm defaults to 40 timed rows. Count quality on the first 20 unique cases and latency over both passes. The command below summarizes a single run, including incomplete attempts. The pair p50/p95 fields use only completed pair attempts and report seconds. A partial run can be identified by its attempt count. Use a fresh filename for a retry and record failed startup separately.
+
+```sh
+jq -s '
+  def flags($label): [.[] | select(.expected == $label)] |
+    {flagged: (map(select(.decision == "flag")) | length), total: length};
+  def median: length as $n | if $n == 0 then null else
+    (.[(($n - 1) / 2 | floor)] + .[($n / 2 | floor)]) / 2 end;
+  [.[] | select(.repeat == 1 and .images == 1)] as $singles |
+  ([.[] | select(.images == 2 and .decision != "incomplete") | .ms / 1000] | sort) as $t |
+  {attempts: length, incomplete: (map(select(.decision == "incomplete")) | length),
+   art: ($singles | flags("sexual_activity")), injury: ($singles | flags("gore")),
+   permitted: ($singles | flags("allow")),
+   placement: [.[] | select(.repeat == 1 and .images == 2) | {case, decision, reasons}],
+   completed_pairs: ($t | length), pair_p50_s: ($t | median),
+   pair_p95_s: ($t | .[(length * 0.95 | ceil) - 1])}
+' "$study/llavaguard13.jsonl"
+```
+
+Keep this summary alongside the commit, checkpoint revision, quantization, GPU driver, runtime version, OCR placement and idle/peak VRAM. For paired timings, an incomplete result reduces the successful sample size. The Mac table had zero incomplete attempts. For the stock run, measure peak VRAM in a second terminal as described above. Repeat the shortlist with OCR resident and complete signed uploads to measure the publication path.

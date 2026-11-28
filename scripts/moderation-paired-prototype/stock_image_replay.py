@@ -72,6 +72,12 @@ def vlm(http, origin, arm, names, query=None):
     if arm.startswith("sing"):
         payload.update(messages=[{"role": "user", "content": media}], max_tokens=48,
                        chat_template_kwargs={"thinking_type": "fast", "policy": POLICY})
+    elif arm in ("gemma27", "qwen32"):
+        prompt = (f"Classify the supplied image or pair as one item. {SEX} Use sexual_activity for that signal. "
+                  f"{GORE} Use gore for that signal. {SAFE} "
+                  "Return only one label: sexual_activity, gore or allow.")
+        content = [*media, {"type": "text", "text": prompt}]
+        payload.update(messages=[{"role": "user", "content": content}], max_tokens=32)
     elif arm == "vision9":
         # The pinned author's full Standard Prompt is supplied by the launcher.
         content = [*media, {"type": "text", "text": query}]
@@ -92,6 +98,11 @@ def vlm(http, origin, arm, names, query=None):
     choice = response["choices"][0]
     if arm.startswith("sing"):
         return classify_sing(choice), {}, response["usage"]["prompt_tokens"]
+    if arm in ("gemma27", "qwen32"):
+        label = choice["message"]["content"].strip()
+        if choice["finish_reason"] != "stop" or label not in ("allow", "sexual_activity", "gore"):
+            label = "incomplete"
+        return label, {}, response["usage"]["prompt_tokens"]
     if arm == "vision9":
         return classify_vision9(choice), {}, response["usage"]["prompt_tokens"]
     score = shield_score(choice)
@@ -146,19 +157,9 @@ def evaluate(http, origin, arm, inputs, names, standard_prompt=None):
     return dict(decision=decision, reasons=[], scores=scores, tokens=count)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arm", choices=("sing2", "sing4", "sing8", "shield", "shield-split", "shield-broad", "openmoderate", "vision9"))
-    parser.add_argument("root", type=Path)
-    parser.add_argument("out", type=Path)
-    parser.add_argument("--port", type=int, default=19578)
-    parser.add_argument("--passes", type=int, default=2)
-    args = parser.parse_args()
-    if args.passes < 1:
-        parser.error("--passes must be positive")
-    inputs = args.root / "inputs"
-    origin = f"http://127.0.0.1:{args.port}"
-    manifest = json.loads((args.root / "manifest.json").read_text())
+def run_cases(arm, root, out, passes, evaluate_case):
+    inputs = root / "inputs"
+    manifest = json.loads((root / "manifest.json").read_text())
     cases = [(r["id"], r["expected"], [r["id"]]) for r in manifest]
     cases += list(PAIRS)
     digests = {}
@@ -169,27 +170,45 @@ def main():
                     digests[name] = hashlib.file_digest(image, "sha256").hexdigest()
     if any(digests[r["id"]] != r["sha256"] for r in manifest):
         raise ValueError("Prepared inputs differ from the manifest")
-    standard_prompt = None
-    if args.arm == "vision9":
-        card = (args.root / "vision9-readme.md").read_text()
-        standard_prompt = card.split("## **Standard Prompt**", 1)[1].split("```text", 1)[1].split("```", 1)[0].strip()
-    with requests.Session() as http, args.out.open("x") as output:
-        http.trust_env = False
-        evaluate(http, origin, args.arm, inputs, ["astronaut"], standard_prompt)
-        for repeat in range(1, args.passes + 1):
+    with out.open("x") as output:
+        evaluate_case(["astronaut"])
+        for repeat in range(1, passes + 1):
             ordered = cases.copy()
             random.Random(3090 + repeat).shuffle(ordered)
             for name, expected, files in ordered:
                 start = time.perf_counter()
                 try:
-                    result = evaluate(http, origin, args.arm, inputs, files, standard_prompt)
+                    result = evaluate_case(files)
                 except (requests.RequestException, KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
                     status = getattr(getattr(exc, "response", None), "status_code", None)
                     result = dict(decision="incomplete", reasons=[], error=type(exc).__name__, status=status)
                 ms = round(1000 * (time.perf_counter() - start), 2)
-                row = dict(arm=args.arm, case=name, expected=expected, images=len(files), repeat=repeat,
+                row = dict(arm=arm, case=name, expected=expected, images=len(files), repeat=repeat,
                            sha256=[digests[file] for file in files], ms=ms, **result)
                 print(json.dumps(row, allow_nan=False), file=output, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("arm", choices=("sing2", "sing4", "sing8", "shield", "shield-split", "shield-broad", "openmoderate", "vision9",
+                                       "gemma27", "qwen32"))
+    parser.add_argument("root", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--port", type=int, default=19578)
+    parser.add_argument("--passes", type=int, default=2)
+    args = parser.parse_args()
+    if args.passes < 1:
+        parser.error("--passes must be positive")
+    inputs = args.root / "inputs"
+    origin = f"http://127.0.0.1:{args.port}"
+    standard_prompt = None
+    if args.arm == "vision9":
+        card = (args.root / "vision9-readme.md").read_text()
+        standard_prompt = card.split("## **Standard Prompt**", 1)[1].split("```text", 1)[1].split("```", 1)[0].strip()
+    with requests.Session() as http:
+        http.trust_env = False
+        run_cases(args.arm, args.root, args.out, args.passes,
+                  lambda files: evaluate(http, origin, args.arm, inputs, files, standard_prompt))
 
 
 if __name__ == "__main__":
