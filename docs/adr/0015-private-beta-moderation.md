@@ -4,6 +4,43 @@
 
 **Status** Accepted for the prototype and supervised rehearsal. External photo sharing, new automatic rejection rules and target-host capacity remain open decisions.
 
+## Workstation deployment
+
+**During the invited-site install, bring up the private CPU OpenModerate service.** The Fedora workstation hosts two different installations. The release named `app` in `howuliking-live` uses the production and invited-site values. It screens uploaded photos with OpenModerate and applies the API’s configured text rules. The contextual Nemotron check for rounds and shared templates runs in the synthetic installation. Keep external photo sharing gated on the quality and response checks below. [Production values](../../config/benchmarks/workstation/chart/values-production.yaml) · [Release qualification](0008-beta-user-testing-and-release-evidence.md)
+
+| Where you are deploying | What to use | How to tell it worked |
+| --- | --- | --- |
+| Invited site, `howuliking-live` | Follow the commissioning ADR 0013 in the extracted workstation bundle. The packaged deployer uses `values-production.yaml`, `values-invited.yaml`, private site values and the imported image digests. The API calls `http://openmoderate:8000` over the cluster network. | The OpenModerate pod reports ready only after its health response confirms the model is loaded. A signed-in operator can upload an ordinary photo, see it publish, and vote from the invited account. |
+| Model rehearsal, `howuliking-bench` | Use a source checkout containing this ADR and the moderation overlays. Use disposable storage and synthetic accounts. The enforcement overlay selects Tesseract, CPU OpenModerate and the privately hosted Nemotron text model. It starts one photo worker and one inference slot is the host runtime setting. | An ordinary round publishes. A synthetic coercive round and shared template return `422 CONTENT_MODERATION_BLOCKED`. A demand present only in the JPEG fails the upload. Rejected rounds produce no recipient Activity. |
+| Image and OCR candidates | Run the SingGuard 4B and PP-OCRv5 comparison scripts on prepared fixtures. Both are offline candidates for the stock 3090 trial. | Record detections, false blocks, incomplete responses, runtime and peak VRAM. Installing the app or the CUDA image overlay does not start either candidate. |
+
+**Check an install already in progress.** After the backend stage of commissioning, run the following from the extracted `bundle/` directory on Fedora. Set `APP_CONTEXT` to the context used for that install. The commands read release and rollout state and print the configured model device. The 26 November bundle contains chart 0.9.0 and lacks the Nemotron settings. If you already transferred it, read this ADR alongside the extracted bundle and keep the original release checksums for verification.
+
+```sh
+: "${APP_CONTEXT:?Set APP_CONTEXT to the workstation context}"
+helm list --kube-context "$APP_CONTEXT" -n howuliking-live --filter '^app$'
+kubectl --context "$APP_CONTEXT" -n howuliking-live rollout status deployment/openmoderate --timeout=8m
+kubectl --context "$APP_CONTEXT" -n howuliking-live rollout status deployment/api --timeout=8m
+kubectl --context "$APP_CONTEXT" -n howuliking-live get deployment/openmoderate \
+  -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="OPENMODERATE_DEVICE")].value}{"\n"}'
+```
+
+Expect the intended release and chart version, two successful rollouts and `cpu` for the baseline device. Record the Helm revision and the signed photo result. If the required image service stays unavailable, inspect its readiness and restore it before retrying the upload. Exercise the deliberate outage test in the synthetic namespace. A healthy image pod alone gives no evidence about OCR, coercion in text or child-safety response.
+
+**Start the contextual rehearsal separately.** On the Fedora host, start the pinned Nemotron GGUF and its chat template with a CUDA build of `llama-server` bound to the actual private address reachable from the benchmark API pods, port 19441, one slot. Restrict the listener to the synthetic API traffic and verify GPU offload. Follow the workstation benchmark setup for the disposable context, credentials and image imports. From that source checkout, the install command for the prepared benchmark environment is below. Set `MODEL_IP` to that private IPv4 address. The chart checks that the endpoint and network-policy address agree. The production chart rejects the experimental modes. [Model download and launch flags](../runbooks/moderation-model-selection.md#repeat-on-the-3090) · [Synthetic workstation setup](../runbooks/workstation-benchmarks.md)
+
+```sh
+: "${BENCH_CONTEXT:?Set BENCH_CONTEXT to the disposable workstation context}"
+: "${MODEL_IP:?Set MODEL_IP to the private address of the llama.cpp server}"
+chart=config/benchmarks/workstation/chart
+./scripts/workstation-bench install -f "$chart/values-workstation.yaml" \
+  -f "$chart/values-moderation-enforcement.yaml" \
+  --set-string "moderationShadow.privateIP=$MODEL_IP" \
+  --set-string "moderationShadow.textURL=http://$MODEL_IP:19441"
+```
+
+Keep the GPU driver stock for the first measurement. Record stage and final-publication latency under load, then restore the private text service after a simulated outage and confirm withheld work can recover. Reapply the previous synthetic values to end the trial. A decision to enable this policy on invited traffic needs the external-sharing evidence below and a production-supported chart change. [Benchmark evidence and target-host criteria](../runbooks/moderation-model-selection.md#decision-before-inviting-external-testers)
+
 ## Decision
 
 Keep the Java moderation pipeline. OpenModerate screens images before publication. Tesseract reads embedded text from disk. For the opt-in enforcement rehearsal, NVIDIA Nemotron 3.5 Content Safety 4B running in private llama.cpp evaluates the submitted wording and OCR together. Trial PP-OCRv5 mobile on CPU as the next OCR candidate. Trial SingGuard 4B on both images in shadow, where its prediction can be compared with the actual outcome. Both candidates currently have benchmark runners. [Implementation and Helm settings](../runbooks/moderation-prototype.md) · [Enforcement overlay](../../config/benchmarks/workstation/chart/values-moderation-enforcement.yaml)
