@@ -1,0 +1,23 @@
+{
+  "config": {
+    "ingress": [
+      {
+        "hostname": "howuliking-api.zhaveli.com",
+        "service": "https://howuliking-origin.internal:8443",
+        "originRequest": {
+          "originServerName": "howuliking-api.zhaveli.com",
+          "caPool": "/etc/howuliking/origin-ca.pem"
+        }
+      },
+      {
+        "hostname": "howuliking-auth.zhaveli.com",
+        "service": "https://howuliking-origin.internal:8443",
+        "originRequest": {
+          "originServerName": "howuliking-auth.zhaveli.com",
+          "caPool": "/etc/howuliking/origin-ca.pem"
+        }
+      },
+      { "service": "http_status:404" }
+    ]
+  }
+}

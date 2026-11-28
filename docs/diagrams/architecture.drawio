@@ -112,7 +112,7 @@
         <mxCell id="identity" value="Kratos → identity DB&#10;Mailpit" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="489" y="150" width="226" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="store" value="SeaweedFS&#10;signed PUT / private S3" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
+        <mxCell id="store" value="SeaweedFS on SSD&#10;signed PUT / private S3" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="489" y="252" width="226" height="60" as="geometry" />
         </mxCell>
         <mxCell id="deps" value="PgDog → app primary&#10;streaming standby&#10;Redis · OpenModerate CPU/GPU&#10;Private text model (trial)" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
@@ -219,7 +219,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="detail" value="Device run: isolated database, one real sender, a dedicated dev Firebase project and private HTTPS.&#10;Capacity run: separate synthetic database and provider fixture. The simulator exercises the second account." style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
+        <mxCell id="detail" value="Device run: isolated database, one real sender, the Android dev registration and private HTTPS.&#10;Capacity run: separate synthetic database and provider fixture. The simulator exercises the second account." style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
           <mxGeometry x="24" y="585" width="1050" height="70" as="geometry" />
         </mxCell>
       </root>
@@ -251,7 +251,7 @@
         <mxCell id="id" value="Kratos + Mailpit" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="475" y="131" width="215" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="s3" value="SeaweedFS" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
+        <mxCell id="s3" value="SeaweedFS on SSD" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="475" y="299" width="215" height="56" as="geometry" />
         </mxCell>
         <mxCell id="mod" value="OpenModerate / fixture&#10;Private text model (trial)" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
@@ -263,7 +263,7 @@
         <mxCell id="worker" value="Fixture sender pods" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
           <mxGeometry x="475" y="397" width="215" height="57" as="geometry" />
         </mxCell>
-        <mxCell id="obs" value="Prometheus, Alloy,&#10;Grafana, Loki, Tempo" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
+        <mxCell id="obs" value="Prometheus, Alloy,&#10;Grafana, Loki (HDD), Tempo" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="796" y="397" width="244" height="57" as="geometry" />
         </mxCell>
         <mxCell id="e14" value="" edge="1" source="runner" target="edge" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endFill=1;strokeColor=#546b80;strokeWidth=1.5;fontSize=12;fontColor=#263c50;labelBackgroundColor=#ffffff;">
@@ -316,15 +316,15 @@
       </root>
     </mxGraphModel>
   </diagram>
-  <diagram id="cloud" name="Cloud production">
+  <diagram id="cloud" name="Persistent tester site">
     <mxGraphModel grid="1" gridSize="10" page="1" pageScale="1" pageWidth="1110" pageHeight="775" dx="1250" dy="850" background="#ffffff">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="First live beta on Hetzner" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=26;fontStyle=1;" vertex="1" parent="1">
+        <mxCell id="title" value="Persistent workstation for invited and public releases" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=26;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="20" y="14" width="1070" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="One application chart • persistent site configuration • Cloudflare DNS and Tunnel • media CDN deferred" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="Same live release and data • stable API and auth names • store distribution and registration change independently" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
           <mxGeometry x="20" y="58" width="1060" height="32" as="geometry" />
         </mxCell>
         <mxCell id="site" value="Private application network" style="rounded=1;arcSize=3;html=0;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontColor=#4c6179;fontStyle=1;fontSize=14;strokeColor=#cdd6e0;fillColor=#f9fbfd;" vertex="1" parent="1">
@@ -336,7 +336,7 @@
         <mxCell id="cf" value="Cloudflare&#10;DNS + Tunnel" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#ac8039;fillColor=#fff2da;" vertex="1" parent="1">
           <mxGeometry x="205" y="152" width="157" height="62" as="geometry" />
         </mxCell>
-        <mxCell id="ng" value="Nginx&#10;TLS origin" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
+        <mxCell id="ng" value="Nginx&#10;TLS + admission" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="439" y="155" width="126" height="62" as="geometry" />
         </mxCell>
         <mxCell id="api" value="Spring API&#10;photo workers" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
@@ -354,10 +354,10 @@
         <mxCell id="worker" value="Notification sender&#10;when enabled" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
           <mxGeometry x="836" y="361" width="212" height="63" as="geometry" />
         </mxCell>
-        <mxCell id="store" value="Hetzner Object Storage&#10;private bucket" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#ac8039;fillColor=#fff2da;" vertex="1" parent="1">
+        <mxCell id="store" value="Private SeaweedFS&#10;workstation SSD" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#ac8039;fillColor=#fff2da;" vertex="1" parent="1">
           <mxGeometry x="166" y="348" width="204" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="fcm" value="Firebase (later rollout)" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#ac8039;fillColor=#fff2da;" vertex="1" parent="1">
+        <mxCell id="fcm" value="Android FCM&#10;isolated rehearsal" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#ac8039;fillColor=#fff2da;" vertex="1" parent="1">
           <mxGeometry x="458" y="479" width="220" height="54" as="geometry" />
         </mxCell>
         <mxCell id="e15" value="" edge="1" source="phone" target="cf" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;exitX=1;exitY=0.25;entryX=0;entryY=0.25;endArrow=block;endFill=1;strokeColor=#546b80;strokeWidth=1.5;fontSize=12;fontColor=#263c50;labelBackgroundColor=#ffffff;">
@@ -397,7 +397,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e22" value="signed PUT" edge="1" source="phone" target="store" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endArrow=block;endFill=1;strokeColor=#546b80;strokeWidth=1.5;fontSize=12;fontColor=#263c50;labelBackgroundColor=#ffffff;">
+        <mxCell id="e22" value="signed PUT" edge="1" source="ng" target="store" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endArrow=block;endFill=1;strokeColor=#546b80;strokeWidth=1.5;fontSize=12;fontColor=#263c50;labelBackgroundColor=#ffffff;">
           <mxGeometry relative="1" x="0" as="geometry">
             <Array as="points">
               <mxPoint x="92" y="326" />
@@ -441,7 +441,7 @@
         <mxCell id="sync-secrets" value="" edge="1" source="eso" target="secrets" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endFill=1;strokeColor=#546b80;strokeWidth=1.5;fontSize=12;fontColor=#263c50;labelBackgroundColor=#ffffff;">
           <mxGeometry relative="1" x="0" as="geometry" />
         </mxCell>
-        <mxCell id="cap" value="Approved photos are read through the authorized API. The app DB and identity DB can share a PostgreSQL server.&#10;Live telemetry, encrypted off-host backups, the tunnel connector and optional Umami have separate lifecycles." style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
+        <mxCell id="cap" value="Approved photos are read through the authorized API. The app DB and identity DB can share a PostgreSQL server.&#10;Invited workstation: Grafana reads metrics, Loki logs and Tempo traces. Loki and private OpenBao audit files use the HDD.&#10;Alertmanager routes alerts. Optional Umami keeps analytics in its own database. Backups are encrypted off-host." style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
           <mxGeometry x="25" y="675" width="1050" height="79" as="geometry" />
         </mxCell>
       </root>

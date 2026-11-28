@@ -56,7 +56,7 @@ data:
   nginx.conf: |
 {{ include "app.nginxMain" . | indent 4 }}
   default.conf.template: |
-{{ .Files.Get "origin.conf.template" | indent 4 }}
+{{ include "app.originConfig" . | indent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -67,7 +67,7 @@ spec:
   template:
     metadata:
       labels: {app: ingress}
-      annotations: {checksum/template: {{ list (include "app.nginxMain" .) (.Files.Get "origin.conf.template") | join "" | sha256sum }}}
+      annotations: {checksum/template: {{ list (include "app.nginxMain" .) (include "app.originConfig" .) | join "" | sha256sum }}}
     spec:
       automountServiceAccountToken: false
       containers:
@@ -90,8 +90,14 @@ spec:
             - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
             - {name: tls, mountPath: /run/beta-tls, readOnly: true}
             - {name: jwks, mountPath: /run/beta-keys, readOnly: true}
+            {{- if .Values.production.runtimeAdmission }}
+            - {name: admission, mountPath: /run/admission, readOnly: true}
+            {{- end }}
             - {name: admin, mountPath: /run/beta-secrets, readOnly: true}
       volumes:
+        {{- if .Values.production.runtimeAdmission }}
+        - {name: admission, configMap: {name: app-public-registration, optional: true}}
+        {{- end }}
         - {name: config, configMap: {name: origin-template}}
         - {name: tls, secret: {secretName: app-origin-tls, items: [{key: tls.crt, path: fullchain.pem}, {key: tls.key, path: private.key}]}}
         - {name: jwks, configMap: {name: app-public-jwks}}

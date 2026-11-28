@@ -1,0 +1,16 @@
+# Layer on values-production.yaml for the persistent workstation release.
+# Supply the connector IP, API pod CIDR and image digests through private site values.
+production:
+  runtimeAdmission: true
+  workstationMedia: true
+  observability: true
+  logStorageClass: howuliking-log-hdd
+  logStorageSize: 64Gi
+  origin:
+    apiHost: howuliking-api.zhaveli.com
+    authHost: howuliking-auth.zhaveli.com
+    adminHost: howuliking-admin.zhaveli.com
+openbao:
+  server:
+    auditStorage:
+      storageClass: howuliking-log-hdd

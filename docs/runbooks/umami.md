@@ -17,6 +17,20 @@ Open the dashboard at `http://127.0.0.1:3300`. Sign in locally with the upstream
 
 For an approved beta deployment, run the initializer with `beta` on the beta host. Its env file selects `howuliking-umami-beta` and loopback port 3301. Restrict the dashboard and collector to their intended operator or exporter. Keep credentials and backups private to each environment. Mobile clients send only to their application API. The Helm chart and workstation validation belong to ADR 0001. [Workstation benchmarking](../adr/0001-workstation-beta-and-performance-testing.md#umami-helm-qualification)
 
+## Fedora workstation logging
+
+Prepare the HDD mounts and install the bundled journal drop-in before starting the containers. The journal and Loki write to the HDD. Umami’s PostgreSQL data, indexes and database WAL stay on the database volume. [Workstation disk setup](workstation-observability.md#place-the-workstation-filesystems-before-starting-k3s)
+
+From the extracted release, use the bundled Compose files. The first build of these optional standalone images needs internet access. On first setup only, generate credentials with `./scripts/umami-init synthetic` and keep the resulting env file in a private persistent location. Set `UMAMI_ENV_FILE` to its absolute path. Reuse the same env file and named volume on upgrades. For an approved invited instance, initialize `beta` separately and use its own env file. In a source checkout, the overlay is under `config/workstation/`.
+
+```sh
+docker compose --env-file "$UMAMI_ENV_FILE" -f compose.umami.yaml -f compose.umami-journal.yaml up --build -d --wait
+```
+
+Set `monitoring.umamiJournalEnvironment` to `synthetic` for rehearsal or `beta` for the invited instance in the private Helm site values. An empty value disables journal collection. With SELinux enforcing, verify that Alloy can read the mounted journal and write cursors under `/var/log/howuliking-alloy-positions` on the HDD. Scope any necessary host permissions to the collector and its cursor directory. Alloy reads the three matching container tags and limits catch-up to the last 24 hours after downtime. The original journal is operator-only, with a shared 8 GiB budget and up to 90 days of history.
+
+In Grafana’s **Service logs**, use the service filter or query `{job=~"umami-(web|db|retention)"}` in Explore. To confirm an hourly expiry run, query `{job="umami-retention"} |= "completed"`. A successful cleanup emits one line. Other messages entering Loki retain only a severity or lifecycle word. For private host troubleshooting, use the exact instance tag, for example `sudo journalctl CONTAINER_TAG=howuliking-umami-synthetic-retention --since today`. Product events, consent and erasure are handled in the application and Umami databases. [Alloy journal source](https://grafana.com/docs/alloy/latest/reference/components/loki/loki.source.journal/) · [Docker journald tags](https://docs.docker.com/engine/logging/drivers/journald/)
+
 ## Synthetic exporter
 
 Use the matching application profile and a dedicated Umami database containing only its intended data environment. Set a random private `RATING_PRODUCT_EXPORT_PASSWORD` in the operator environment. Initialize the exporter login after Umami has created its tables.
@@ -30,7 +44,7 @@ Set `RATING_PRODUCT_EXPORT_NETWORK` to the synthetic Compose project's default n
 
 ## Raw-event expiry
 
-The application and Umami sweep hourly at an age of 89 days and 23 hours, allowing one sweep before the 90-day limit. The exporter uses the same early cutoff. Withdrawal or deletion clears application events immediately on server confirmation. The next successful mirror removes destination events and the pseudonymous session, normally within a minute. If maintenance or export fails, hold dashboard access, repair connectivity, run expiry and verify reconciliation before resuming access. Monitor failures and the age of the oldest retained raw event before live rollout.
+The application and Umami sweep hourly at an age of 89 days and 23 hours, allowing one sweep before the 90-day limit. The packaged cleanup job enforces this policy on the self-hosted database. [Umami retention FAQ](https://docs.umami.is/docs/faq) The exporter uses the same early cutoff. Withdrawal or deletion clears application events immediately on server confirmation. The next successful mirror removes destination events and the pseudonymous session, normally within a minute. If maintenance or export fails, hold dashboard access, repair connectivity, run expiry and verify reconciliation before resuming access. Monitor failures and the age of the oldest retained raw event before live rollout.
 
 ## Backup and restore rehearsal
 

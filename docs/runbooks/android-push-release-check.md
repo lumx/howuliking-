@@ -23,7 +23,7 @@ The Mac runs all backend services. The iPhone Simulator hosts the round and the 
 
 For a fresh rehearsal database, provision the two synthetic identities with `scripts/admit-beta-account.mjs`. Keep the sender credential private to the worker. Its single Firebase permission is `cloudmessaging.messages.create`.
 
-The signed APK is already prepared. Rebuild with `scripts/android-device-apk` after app, Firebase or endpoint changes. Both Android registrations share `how-u-liking`: `com.howuliking.app.dev` for this session and `com.howuliking.app` for public beta. Keep the private signing files backed up. The first public build omits the Firebase file. For a later push-enabled release, map `GOOGLE_SERVICES_ANDROID_PROD_HOW_U_LIKING_ENV` to `GOOGLE_SERVICES_ANDROID` and use the distribution signing process. [FCM pricing](https://firebase.google.com/pricing)
+The signed APK is already prepared. After app, Firebase or endpoint changes, run `./scripts/dev api:generate` and rebuild with `scripts/android-device-apk`. Both Android registrations share `how-u-liking`: `com.howuliking.app.dev` for this session and `com.howuliking.app` for public beta. Keep the private signing files backed up. The first public build omits the Firebase file. For a later push-enabled release, map `GOOGLE_SERVICES_ANDROID_PROD_HOW_U_LIKING_ENV` to `GOOGLE_SERVICES_ANDROID` and use the distribution signing process. [FCM pricing](https://firebase.google.com/pricing)
 
 ### Rebuild the iPhone Simulator app
 

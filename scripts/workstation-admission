@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Switch the running site's public registration and wait for the origin to agree."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+NAMESPACE = "howuliking-live"
+CONFIG = "app-public-registration"
+STATUS = "https://howuliking-auth.zhaveli.com/admission"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("policy", choices=("open", "closed"))
+    parser.add_argument("--context", required=True)
+    args = parser.parse_args()
+    helm = ["helm", "get", "values", "app", "--kube-context", args.context, "-n", NAMESPACE, "-o", "json"]
+    values = json.loads(subprocess.check_output(helm))
+    if (values.get("environment") != "production" or values.get("production", {}).get("runtimeAdmission") is not True
+            or values["production"].get("origin", {}).get("authHost") != "howuliking-auth.zhaveli.com"):
+        sys.exit("This release is not configured for workstation admission.")
+    kube = ["kubectl", "--context", args.context, "-n", NAMESPACE, "--request-timeout=20s"]
+    opened = args.policy == "open"
+    if opened:
+        marker = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": CONFIG, "namespace": NAMESPACE},
+                  "data": {"open": "true"}}
+        subprocess.run(kube + ["apply", "--server-side", "--field-manager=workstation-admission", "-f", "-"],
+                       input=json.dumps(marker), text=True, check=True)
+    else:
+        subprocess.run(kube + ["delete", "configmap", CONFIG, "--ignore-not-found"], check=True)
+
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(STATUS, timeout=5) as response:
+                if (response.geturl() == STATUS and response.status == 200
+                        and json.loads(response.read(1024)).get("registrationOpen") is opened):
+                    subprocess.run([Path(__file__).with_name("workstation-check"), "public",
+                                    "--admission", args.policy], check=True)
+                    return
+        except (OSError, ValueError):
+            pass
+        time.sleep(3)
+    sys.exit("ConfigMap updated. Public policy unconfirmed. Inspect the origin before announcing the change.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

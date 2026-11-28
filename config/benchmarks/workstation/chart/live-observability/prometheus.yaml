@@ -1,0 +1,69 @@
+global: {scrape_interval: 30s, evaluation_interval: 30s}
+rule_files: [/etc/prometheus/alerts.yaml, /etc/prometheus/site-alerts.yaml]
+alerting:
+  alertmanagers: [{static_configs: [{targets: ["alertmanager:9093"]}]}]
+scrape_configs:
+  {{- range $job, $spec := dict "spring" (list "spring-pods" 8080 "api") "notifications" (list "notifications-pods" 8081 "sender") }}
+  {{- if or (eq $job "spring") (gt (int $.Values.production.senderReplicas) 0) }}
+  - job_name: {{ $job }}
+    metrics_path: /actuator/prometheus
+    authorization: {credentials_file: /run/bench/{{ index $spec 2 }}}
+    dns_sd_configs:
+      - names: [{{ index $spec 0 }}.{{ $.Release.Namespace }}.svc.{{ $.Values.clusterDomain }}]
+        type: A
+        port: {{ index $spec 1 }}
+  {{- end }}
+  {{- end }}
+  - job_name: external-secrets
+    dns_sd_configs:
+      - names: [howuliking-eso-metrics.external-secrets.svc.{{ .Values.clusterDomain }}]
+        type: A
+        port: 8080
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: "externalsecret_.*|controller_runtime_reconcile_(total|errors_total)", action: keep}
+  - job_name: redis
+    static_configs: [{targets: ["redis-exporter:9121"]}]
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: "redis_(up|memory_.*bytes|connected_clients|blocked_clients|pubsub_clients|commands_processed_total|evicted_keys_total|expired_keys_total|keyspace_(hits|misses)_total|rejected_connections_total|net_.*bytes_total|cpu_.*seconds_total)", action: keep}
+  - job_name: postgres
+    static_configs: [{targets: ["postgres-exporter:9187"]}]
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: "pg_up|pg_stat_database_(numbackends|deadlocks|xact_commit|xact_rollback|blks_read|blks_hit)|pg_database_size_bytes", action: keep}
+      - {source_labels: [datname], regex: "|howuliking_(live|identity_live)", action: keep}
+  {{- range $job, $port := dict "pgdog" 9090 "prometheus" 9090 "alloy" 12345 "loki" 3100 "tempo" 3200 "alertmanager" 9093 "grafana" 3000 }}
+  - job_name: {{ $job }}
+    static_configs: [{targets: ["{{ $job }}:{{ $port }}"]}]
+  {{- end }}
+  - job_name: probes
+    metrics_path: /probe
+    static_configs:
+      - targets: ["https://{{ .Values.production.origin.apiHost }}/.well-known/assetlinks.json"]
+        labels: {service: cloudflare-api, module: https}
+      - targets: ["https://{{ .Values.production.origin.authHost }}/.well-known/jwks.json"]
+        labels: {service: cloudflare-auth, module: https}
+      - targets: ["kratos:4433"]
+        labels: {service: kratos, module: tcp}
+      - targets: ["http://openmoderate:8000/health"]
+        labels: {service: openmoderate, module: model}
+      - targets: ["https://openbao.{{ .Release.Namespace }}.svc:8200/v1/sys/health?standbyok=true"]
+        labels: {service: openbao, module: bao}
+      {{- if .Values.production.workstationMedia }}
+      - targets: ["storage:8333"]
+        labels: {service: seaweedfs, module: tcp}
+      {{- end }}
+      {{- with .Values.production.umamiHealthURL }}
+      - targets: [{{ . | quote }}]
+        labels: {service: umami, module: http}
+      {{- end }}
+    relabel_configs:
+      - {source_labels: [__address__], target_label: __param_target}
+      - {source_labels: [module], target_label: __param_module}
+      - {source_labels: [service], target_label: instance}
+      - {target_label: __address__, replacement: "blackbox:9115"}
+  {{- with .Values.monitoring.hostTargets }}
+  - job_name: workstation-disk
+    static_configs: [{targets: {{ toJson . }} }]
+    metric_relabel_configs:
+      - {source_labels: [__name__], regex: "node_filesystem_((avail|size)_bytes|readonly)", action: keep}
+      - {source_labels: [mountpoint], regex: {{ printf "%s|%s" (regexQuoteMeta $.Values.monitoring.logMountpoint) (regexQuoteMeta $.Values.monitoring.ssdMountpoint) | quote }}, action: keep}
+  {{- end }}

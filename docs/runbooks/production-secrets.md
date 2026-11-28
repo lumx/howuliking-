@@ -95,7 +95,9 @@ helm template app "$chart" -n "$APP_NAMESPACE" -f "$chart/values-production.yaml
    k wait --for=condition=Ready externalsecret -l app.kubernetes.io/instance=app --timeout=10m
    ```
 
-5. After all eight targets have synced, upgrade the same release with both values files. The pre-upgrade Flyway Job now has its direct-primary credential and CA. Later upgrades use the same command. Keep `production.secretsOnly` out of the site file. Choose a previous **full application revision** for a rollback. Rolling back to the initial bootstrap revision removes the application workloads.
+For the invited workstation, seed `app-storage` using the [media credential procedure](application-chart.md#invited-workstation-media), and also seed `app-observability` from its private JSON file and verify its Ready condition. [Workstation credential fields](workstation-observability.md#first-installation)
+
+5. After all configured targets have synced, upgrade the same release with both values files. The pre-upgrade Flyway Job now has its direct-primary credential and CA. Later upgrades use the same command. Keep `production.secretsOnly` out of the site file. Choose a previous **full application revision** for a rollback. Rolling back to the initial bootstrap revision removes the application workloads.
 
    ```sh
    apphelm upgrade app "$chart" -f "$chart/values-production.yaml" -f "$SITE_VALUES" \

@@ -45,6 +45,7 @@ class MediaStorageConfiguration {
     record Settings(
             @NotNull URI storageEndpoint,
             URI storageUploadEndpoint,
+            boolean storagePathStyle,
             @NotBlank String storageRegion,
             @NotBlank String storageBucket,
             @NotBlank String storageAccessKey,
@@ -62,7 +63,7 @@ class MediaStorageConfiguration {
         return S3Client.builder()
                 .endpointOverride(endpoint)
                 .region(Region.of(settings.storageRegion()))
-                .forcePathStyle(local)
+                .forcePathStyle(local || settings.storagePathStyle())
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(settings.storageAccessKey(), settings.storageSecretKey())))
                 .overrideConfiguration(options -> options.apiCallTimeout(Duration.ofMillis(timeouts.storageCallMs())))
@@ -89,7 +90,7 @@ class MediaStorageConfiguration {
                         ? settings.storageEndpoint() : settings.storageUploadEndpoint())
                 .region(config.region()).credentialsProvider(config.credentialsProvider())
                 .serviceConfiguration(S3Configuration.builder()
-                        .pathStyleAccessEnabled(environment.acceptsProfiles(Profiles.of("local & !deployed")))
+                        .pathStyleAccessEnabled(settings.storagePathStyle() || environment.acceptsProfiles(Profiles.of("local & !deployed")))
                         .build()).build();
     }
 

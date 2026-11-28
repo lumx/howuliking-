@@ -42,8 +42,9 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
   const auth = endpoint('EXPO_PUBLIC_AUTH_URL', process.env.EXPO_PUBLIC_AUTH_URL ?? 'http://127.0.0.1:4433', local);
   const { suffix, scheme, label } = variants[profile];
   const pushFixture = local && process.env.LOCAL_PUSH_FIXTURE === 'true';
-  const firebaseIos = profile === 'local' ? undefined : process.env.GOOGLE_SERVICES_IOS;
-  const firebaseAndroid = profile === 'local' ? undefined : process.env.GOOGLE_SERVICES_ANDROID;
+  const pushDisabled = local || process.env.STORE_PUSH_DISABLED === 'true';
+  const firebaseIos = pushDisabled ? undefined : process.env.GOOGLE_SERVICES_IOS;
+  const firebaseAndroid = pushDisabled ? undefined : process.env.GOOGLE_SERVICES_ANDROID;
   const crashDsn = process.env.CRASH_REPORTS_ENABLED === 'true' ? process.env.EXPO_PUBLIC_CRASH_DSN : undefined;
   const crashUrl = crashDsn ? URL.parse(crashDsn) : undefined;
   if (process.env.CRASH_REPORTS_ENABLED === 'true' && (!crashUrl?.hostname || !crashUrl.username
@@ -110,6 +111,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
     extra: {
       ...config.extra,
       profile,
+      serverAdmission: process.env.SELF_REGISTRATION_POLICY === 'server',
       registrationOpen: process.env.SELF_REGISTRATION_OPEN === undefined ? local : process.env.SELF_REGISTRATION_OPEN === 'true',
       apiBaseUrl: api.href.replace(/\/$/, ''),
       authBaseUrl: auth.href.replace(/\/$/, ''),

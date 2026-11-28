@@ -1,0 +1,48 @@
+{{- if and (eq .Values.environment "production") .Values.production.workstationMedia (not .Values.production.secretsOnly) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: storage}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: storage}}
+  template:
+    metadata: {labels: {app: storage}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: storage
+          image: {{ .Values.images.storage }}
+          imagePullPolicy: IfNotPresent
+          resources: {{- toYaml .Values.resources.storage | nindent 12 }}
+          args: [mini, -ip=storage, -dir=/data, -bucket=photos, -s3.config=/iam/identities.json, -s3.autoCreateBucket=false, -s3.iam=false, -admin.ui=false, -master.telemetry=false]
+          readinessProbe: {tcpSocket: {port: 8333}}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: iam, mountPath: /iam, readOnly: true}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: storage}}
+        - {name: iam, secret: {secretName: app-storage, items: [{key: identities.json, path: identities.json}]}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: storage}
+spec:
+  storageClassName: howuliking-object-ssd
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 40Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: storage}
+spec: {selector: {app: storage}, ports: [{name: s3, port: 8333}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: media-origin}
+spec:
+  podSelector: {matchLabels: {app: storage}}
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: ingress}}}]
+      ports: [{port: 8333}]
+{{- end }}

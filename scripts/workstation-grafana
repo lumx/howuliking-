@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Verify provisioned Grafana dashboards through their actual data sources."""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import select
+import subprocess
+import sys
+import time
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+NAMESPACE = "howuliking-live"
+
+
+def expressions(board, template):
+    """Exercise both a single resource and All with the chart's Grafana formats."""
+    first = all_resources = template
+    for variable in board["templating"]["list"]:
+        name = variable["name"]
+        placeholder = "${" + name + ":regex}"
+        single = variable["query"].split(",")[0]
+        if not re.fullmatch(r"[A-Za-z0-9_=-]+", single):
+            raise ValueError("Invalid resource name in " + name)
+        first = first.replace(placeholder, single)
+        all_resources = all_resources.replace(placeholder, variable["allValue"])
+    if "${" in first:
+        raise ValueError("Unrecognized Grafana variable in " + template)
+    return dict.fromkeys([first, all_resources])
+
+
+def check_dashboards(get, expected):
+    search = get("/api/search", type="dash-db", limit=5000)
+    actual = {row["uid"]: row.get("folderTitle") for row in search}
+    for uid, folder in expected.items():
+        if actual.get(uid) != folder:
+            raise ValueError(f"Expected {uid} in Grafana folder {folder}")
+    sources = {row["uid"]: row["type"] for row in get("/api/datasources")}
+    for uid in ("prometheus", "loki", "tempo"):
+        if sources.get(uid) != uid:
+            raise ValueError("Missing Grafana data source " + uid)
+
+    prom = "/api/datasources/proxy/uid/prometheus/api/v1/query"
+    logs = "/api/datasources/proxy/uid/loki/loki/api/v1/query_range"
+    count = 0
+    for uid in sorted(expected):
+        board = get("/api/dashboards/uid/" + uid)["dashboard"]
+        for panel in board["panels"]:
+            for target in panel.get("targets", []):
+                source = target.get("datasource", panel["datasource"])["uid"]
+                for expr in expressions(board, target["expr"]):
+                    if source == "loki":
+                        end = time.time_ns()
+                        reply = get(logs, query=expr, start=end-300_000_000_000, end=end, step=30, limit=1)
+                    elif source == "prometheus":
+                        reply = get(prom, query=expr)
+                    else:
+                        raise ValueError("Unexpected panel source in " + uid)
+                    if reply.get("status") != "success":
+                        raise ValueError("Panel query failed in " + uid)
+                    count += 1
+    print(f"PASS {len(expected)} dashboards and {count} Grafana panel queries", flush=True)
+
+
+def filesystem_checks(mounts):
+    checks = {}
+    if mounts:
+        checks["disk exporter scrapes"] = 'min(up{job="workstation-disk"})'
+    for mount in mounts:
+        selector = '{job="workstation-disk",mountpoint=' + json.dumps(mount) + '}'
+        writable = f'node_filesystem_readonly{selector} == 0'
+        space = f'node_filesystem_avail_bytes{selector} / (node_filesystem_size_bytes{selector} > 0) >= 0.20'
+        checks[f"writable storage with space at {mount}"] = (
+            f'count(group by (instance) (({space}) and ({writable}))) '
+            '== bool count(up{job="workstation-disk"})')
+    return checks
+
+
+def verify(context, provisioning_only):
+    kubectl = ["kubectl", "--context", context, "-n", NAMESPACE, "--request-timeout=15s"]
+    def read(*args):
+        return subprocess.check_output([*kubectl, "get", *args], timeout=20)
+
+    config = json.loads(read("configmap/live-dashboards", "-o", "json"))
+    grafana = json.loads(read("deploy/grafana", "-o", "json"))
+    pod = grafana["spec"]["template"]["spec"]
+    mounts = {m["name"]: Path(m["mountPath"]).name for m in pod["containers"][0]["volumeMounts"]}
+    expected = {json.loads(config["data"][item["key"]])["uid"]: mounts[volume["name"]]
+                for volume in pod["volumes"] if volume.get("configMap", {}).get("name") == "live-dashboards"
+                for item in volume["configMap"]["items"]}
+    if not expected or len(expected) != len(config["data"]):
+        raise ValueError("Dashboard file projection is incomplete")
+    if os.environ.get("GRAFANA_TOKEN_FILE"):
+        auth = "Bearer " + Path(os.environ["GRAFANA_TOKEN_FILE"]).read_text().strip()
+    else:
+        password = base64.b64decode(read("secret/app-observability", "-o", "jsonpath={.data.grafana-password}"))
+        auth = "Basic " + base64.b64encode(b"admin:" + password).decode()
+
+    forward = subprocess.Popen([*kubectl, "port-forward", "--address", "127.0.0.1", "svc/grafana", ":3000"],
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        if not select.select([forward.stdout], [], [], 20)[0]:
+            raise ValueError("Timed out opening private Grafana connection")
+        port = re.search(r"127\.0\.0\.1:(\d+)", forward.stdout.readline())
+        if not port:
+            raise ValueError("Could not open private Grafana connection")
+        base = "http://127.0.0.1:" + port[1]
+        def get(path, **params):
+            url = base + path + ("?" + urlencode(params) if params else "")
+            with urlopen(Request(url, headers={"Authorization": auth}), timeout=20) as response:
+                return json.load(response)
+
+        check_dashboards(get, expected)
+        prom = "/api/datasources/proxy/uid/prometheus/api/v1/query"
+        if not provisioning_only:
+            jobs = ["spring", "redis", "postgres", "pgdog", "external-secrets", "prometheus", "grafana",
+                    "loki", "tempo", "alloy", "alertmanager"]
+            replicas = int(read("deploy/notification-service", "-o", "jsonpath={.spec.replicas}"))
+            if replicas:
+                jobs.append("notifications")
+            checks = {job: f'min(up{{job="{job}"}})' for job in jobs}
+            mounts = json.loads(read("configmap/live-metrics", "-o",
+                                     r"jsonpath={.data.workstation-filesystems\.json}"))
+            checks.update(filesystem_checks(mounts))
+            for name in ("redis_up", "pg_up"):
+                checks[name] = "min(" + name + ")"
+            checks["API replica scrapes"] = 'count(up{job="spring"} == 1) == bool ' + str(int(
+                read("deploy/api", "-o", "jsonpath={.spec.replicas}")))
+            if replicas:
+                checks["sender replica scrapes"] = f'count(up{{job="notifications"}} == 1) == bool {replicas}'
+            probes = ["kratos", "openmoderate", "openbao", "cloudflare-api", "cloudflare-auth"]
+            media = bool(read("deployment/storage", "--ignore-not-found", "-o", "name"))
+            if media:
+                probes.append("seaweedfs")
+            enabled = get(prom, query="workstation_umami_probe_enabled")["data"]["result"]
+            if len(enabled) != 1:
+                raise ValueError("Missing Umami configuration recording rule")
+            if float(enabled[0]["value"][1]) == 1:
+                probes.append("umami")
+            checks.update({name: f'min(probe_success{{service="{name}"}})' for name in probes})
+            synced = 'sum(externalsecret_status_condition{namespace="howuliking-live",name=~"app-.*",condition="Ready",status="True"})'
+            checks["synchronized site credentials"] = f"{synced} == bool {9 + int(media) + (2 if replicas else 0)}"
+            pending = checks.copy()
+            deadline = time.monotonic() + 120
+            while pending:
+                for name, expr in list(pending.items()):
+                    result = get(prom, query=expr)["data"]["result"]
+                    if len(result) == 1 and float(result[0]["value"][1]) == 1:
+                        del pending[name]
+                if pending:
+                    if time.monotonic() >= deadline:
+                        raise ValueError("Missing or unhealthy signals: " + ", ".join(pending))
+                    time.sleep(5)
+            print(f"PASS {len(checks)} live metric and endpoint checks", flush=True)
+    finally:
+        forward.terminate()
+        forward.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--context", required=True)
+    parser.add_argument("--provisioning-only", action="store_true", help="verify dashboards before site endpoints are ready")
+    args = parser.parse_args()
+    try:
+        verify(args.context, args.provisioning_only)
+    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit("FAIL Grafana verification: " + str(error))

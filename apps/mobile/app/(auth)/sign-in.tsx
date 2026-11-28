@@ -1,13 +1,13 @@
-import { type ComponentRef, useRef, useState } from 'react';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import Constants from 'expo-constants';
 import { Redirect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { Text, TextInput } from 'react-native';
+import { AppState, Text, TextInput } from 'react-native';
 import { Button, ErrorState, Header, Notice, ScrollScreen, TextField } from '@/components/ui';
 import { AccountLoadingScreen } from '@/components/account-loading-screen';
 import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
 import { exitScreen } from '@/components/done-button';
 import { crashReportingAvailable } from '@/crash-reporting';
-import { isAuthRateLimit, type AuthMode, useSession } from '@/state';
+import { isAuthRateLimit, registrationAvailable, type AuthMode, useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
 import { testIds } from '@/test-ids';
 
@@ -19,13 +19,33 @@ export default function SignIn() {
   const { codeRequestCoolingDown, loading, reloadProfile, requestCode, sessionError, signOut, user } = useSession();
   const focused = useIsFocused();
   const [email, setEmail] = useState('');
-  const registrationOpen = Constants.expoConfig?.extra?.registrationOpen === true;
+  const serverAdmission = Constants.expoConfig?.extra?.serverAdmission === true;
+  const [admitted, setAdmitted] = useState(false);
+  const registrationOpen = serverAdmission ? admitted : Constants.expoConfig?.extra?.registrationOpen === true;
   const [mode, setMode] = useState<AuthMode>('sign-in');
   const [error, setError] = useState('');
   const [emailError, setEmailError] = useState('');
   const emailRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [sending, setSending] = useState(false);
   const sendingNow = useRef(false);
+
+  useEffect(() => {
+    if (!serverAdmission || !focused || user) return;
+    let attempt = 0;
+    async function refresh() {
+      const current = ++attempt;
+      const open = await registrationAvailable().catch(() => false);
+      if (current === attempt) {
+        setAdmitted(open);
+        if (!open) setMode('sign-in');
+      }
+    }
+    void refresh();
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') void refresh();
+    });
+    return () => { attempt++; listener.remove(); };
+  }, [focused, serverAdmission, user]);
 
   async function continueWithEmail() {
     if (sendingNow.current || codeRequestCoolingDown || !navigation.isFocused()) return;

@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Prepare isolated SeaweedFS gateway and operator credentials for the invited workstation."""
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+
+if len(sys.argv) != 2:
+    sys.exit("Usage: workstation-media NEW_PRIVATE_DIRECTORY")
+os.umask(0o077)
+dest = Path(sys.argv[1])
+dest.mkdir(mode=0o700, exist_ok=False)
+def credential():
+    return {"accessKey": secrets.token_hex(12), "secretKey": secrets.token_urlsafe(36)}
+
+app = credential()
+operator = credential()
+identities = {"identities": [
+    {"name": "media-worker", "credentials": [app], "actions": ["Read:photos", "Write:photos", "List:photos"]},
+    {"name": "media-operator", "credentials": [operator], "actions": ["Admin", "Read", "Write", "List", "Tagging"]},
+]}
+(dest / "app-storage.json").write_text(json.dumps({"identities.json": json.dumps(identities)}) + "\n")
+(dest / "api-storage-fields.json").write_text(json.dumps(
+    {"RATING_STORAGE_ACCESS_KEY": app["accessKey"], "RATING_STORAGE_SECRET_KEY": app["secretKey"]}) + "\n")
+(dest / "operator.credentials").write_text(
+    "[default]\naws_access_key_id = " + operator["accessKey"] + "\naws_secret_access_key = " + operator["secretKey"] + "\n")
+print("Created private gateway, API and operator inputs in", dest)

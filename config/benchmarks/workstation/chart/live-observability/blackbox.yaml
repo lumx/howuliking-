@@ -1,0 +1,15 @@
+modules:
+  tcp: {prober: tcp, timeout: 4s}
+  http: {prober: http, timeout: 5s, http: {follow_redirects: false, valid_status_codes: [200]}}
+  https: {prober: http, timeout: 7s, http: {fail_if_not_ssl: true, follow_redirects: false, valid_status_codes: [200]}}
+  model:
+    prober: http
+    timeout: 4s
+    http:
+      fail_if_body_not_matches_regexp: ['"model_loaded"\s*:\s*true']
+  bao:
+    prober: http
+    timeout: 4s
+    http:
+      valid_status_codes: [200]
+      tls_config: {ca_file: /run/bao/ca.crt}

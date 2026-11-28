@@ -127,7 +127,7 @@ For both hosted applications, adapt [the hosted example](config/pgdog/hosted.exa
 
 ### Hosted photo storage
 
-Use separate private Hetzner Object Storage buckets and credentials for hosted synthetic and real tester data. Match `RATING_STORAGE_ENDPOINT` and `RATING_STORAGE_REGION` to the bucket’s location (for example, `https://fsn1.your-objectstorage.com` and `fsn1`). Supply `RATING_STORAGE_BUCKET`, `RATING_STORAGE_ACCESS_KEY`, and `RATING_STORAGE_SECRET_KEY` through backend secrets. Uploads use the signed Hetzner host. Approved reads go through Spring with shared caching off. Verify the signer and bucket policy before enabling tester uploads. [ADR 0002](docs/adr/0002-private-beta-photo-storage.md)
+Invited workstation photos use private SeaweedFS on the capped SSD. [Workstation media setup](docs/runbooks/application-chart.md#invited-workstation-media) On Hetzner, use separate private Object Storage buckets and credentials for synthetic and live data. Match `RATING_STORAGE_ENDPOINT` and `RATING_STORAGE_REGION` to the bucket’s location (for example, `https://fsn1.your-objectstorage.com` and `fsn1`). Supply `RATING_STORAGE_BUCKET`, `RATING_STORAGE_ACCESS_KEY`, and `RATING_STORAGE_SECRET_KEY` through backend secrets. Uploads use the signed Hetzner host. Approved reads go through Spring with shared caching off. Verify the signer and bucket policy before enabling tester uploads. [ADR 0002](docs/adr/0002-private-beta-photo-storage.md)
 
 Host OpenModerate on the backend's private container network without publishing its port. Set `RATING_MODERATION_URL` to its private origin (for example `http://openmoderate:8000`) and set `RATING_MODERATION_API_KEY` to the secret supplied as `OPENMODERATE_API_KEY` on the model container. Use HTTPS if the request crosses hosts. Hosted profiles require these settings, and moderation failures cause the worker to retry without publishing. Measure the selected model's throughput and review its decisions on labeled examples before enabling public uploads.
 
@@ -142,6 +142,8 @@ Signed URLs expire 15 minutes after reservation. An unused URL creates no object
 In EAS, set HTTPS URLs for `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_AUTH_URL` separately for `preview` and `production`. Run `eas build --platform ios --profile dev` or `eas build --platform ios --profile prod` from `apps/mobile`. Store only public client settings in Expo.
 
 Use the `local` profile for day-to-day Xcode and Metro work. Release-profile commands skip local Expo dotenv files. Regenerate the iOS project after an Expo SDK upgrade or before switching profiles with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --clean --platform ios`. Substitute the target profile and set `EXPO_NO_DOTENV=1` for dev or prod. This replaces the generated iOS directory.
+
+The invited workstation provisions private Grafana dashboards for the application, its dependencies and the telemetry services. [Dashboard access and automated checks](docs/runbooks/workstation-observability.md)
 
 ## Local observability
 
@@ -175,7 +177,7 @@ The November 20, 2026 local media check passed with 31 backend tests, 18 mobile 
 
 ## Architecture decisions and performance testing
 
-For invite-only workstation traffic, configure Cloudflare DNS, the named Cloudflare Tunnel, TLS origin and private identity deletion listener using the [HTTPS origin procedure](docs/runbooks/workstation-benchmarks.md#invite-only-https-origin).
+Prepare the signed Android candidate and Helm bundle on the Mac, then commission the Amsterdam workstation using the [invite-only release checklist](docs/adr/0012-workstation-invited-release.md). For database setup, Helm deployment, unattended emulator checks, physical Android FCM delivery, Google Play review and the deferred Apple checklist, follow the [workstation commissioning ADR](docs/adr/0013-workstation-acceptance-and-store-review.md).
 
 The [editable deployment diagrams](docs/diagrams/architecture.drawio) and [chart site settings](docs/runbooks/application-chart.md) cover direct local access, the native split, Linux pods and the first Hetzner deployment. The 5950X/64 GB profile includes a CPU moderation baseline and optional RTX 3090 trial. The isolated physical Android FCM run uses the iPhone Simulator as its second account. The workstation generates fixture credentials. Production installs private OpenBao on Hetzner and syncs credentials before the first migration. [Production setup](docs/runbooks/production-secrets.md)
 
@@ -184,6 +186,8 @@ The [workstation benchmark runbook](docs/runbooks/workstation-benchmarks.md#sing
 For a database upgrade, check the ballot-to-recipient preflight and the documented delete behavior. [PostgreSQL model and upgrade](docs/adr/0007-relational-integrity-and-deletion.md) · [Invite-only beta review](docs/workstation-beta-review.md)
 
 ## Configure store builds
+
+Use `live-store` for the closed Play track and promote that tested artifact on the same workstation. The registration operator can open or close public sign-up independently. [Store promotion checklist](docs/adr/0014-promote-the-running-workstation.md)
 
 - Set `RATING_INSTALL_URL` to an HTTPS page with links to both stores and set a monitored `RATING_SUPPORT_EMAIL` for each hosted profile. Use the same HTTPS origin for `RATING_PUBLIC_URL` and `EXPO_PUBLIC_API_URL`. The public support, privacy, terms, and account deletion pages live at `/support`, `/privacy`, `/terms`, and `/delete-account`.
 - Set `RATING_IOS_APP_ID` to the Apple Team ID followed by the matching iOS bundle ID. Set `RATING_ANDROID_PACKAGE_ID` to the matching Android application ID and `RATING_ANDROID_CERT_SHA256` to the colon-delimited SHA-256 fingerprint of the app signing certificate. If Play App Signing is in use, take the fingerprint from the app signing certificate in Play Console. Serve `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` directly over HTTPS. Both app profiles derive their associated host from `EXPO_PUBLIC_API_URL`. [Android App Links setup](https://developer.android.com/training/app-links/configure-assetlinks)

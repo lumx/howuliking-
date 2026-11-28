@@ -60,6 +60,17 @@ spec:
             {{- end }}
             {{- if $live }}
             - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            {{- if $.Values.production.workstationMedia }}
+            - {name: RATING_STORAGE_ENDPOINT, value: "https://{{ $.Values.production.origin.adminHost }}:9443"}
+            - {name: RATING_STORAGE_UPLOAD_ENDPOINT, value: "https://{{ $.Values.production.origin.apiHost }}"}
+            - {name: RATING_STORAGE_REGION, value: us-east-1}
+            - {name: RATING_STORAGE_BUCKET, value: photos}
+            - {name: RATING_STORAGE_PATH_STYLE, value: "true"}
+            {{- end }}
+            {{- if $.Values.production.observability }}
+            - {name: RATING_TRACING_EXPORT, value: "true"}
+            - {name: RATING_OTLP_TRACES_URL, value: "http://alloy:4318/v1/traces"}
+            {{- end }}
             - {name: RATING_PUBLIC_URL, value: "https://{{ $.Values.production.origin.apiHost }}"}
             - {name: RATING_JWT_ISSUER, value: "https://{{ $.Values.production.origin.authHost }}/"}
             - {name: RATING_JWT_JWKS, value: "https://{{ $.Values.production.origin.adminHost }}:9443/.well-known/jwks.json"}

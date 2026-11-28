@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Boot a disposable emulator, exercise the signed release, and stop the emulator."""
+import argparse
+from email import policy
+from email.parser import BytesParser
+import imaplib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from contextlib import ExitStack
+
+PKG = "com.howuliking.app.dev"
+HOST = "howuliking-api.zhaveli.com"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def wait(label, probe, seconds=65):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        result = probe()
+        if result:
+            return result
+        time.sleep(2)
+    raise ValueError("Timed out waiting for " + label)
+
+
+def run(argv, *, stdin=None, timeout=25, check=True):
+    result = subprocess.run(argv, capture_output=True, text=True, input=stdin, timeout=timeout)
+    if check:
+        require(result.returncode == 0, Path(argv[0]).name + " " + str(argv[3] if len(argv) > 3 and argv[1] == "-s" else argv[1]) + " failed")
+    return result.stdout.strip()
+
+
+def sign_in(mailbox, field, tap, enter, shell):
+    require(mailbox.is_file() and not mailbox.stat().st_mode & 0o077, "Test mailbox JSON needs mode 0600")
+    cfg = json.loads(mailbox.read_text())
+    address = cfg["address"]
+    require(re.fullmatch(r"[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+", address), "Unsupported test mailbox address")
+    require(re.fullmatch(r"[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+", cfg["sender"]), "Invalid mail sender")
+    with imaplib.IMAP4_SSL(cfg["host"], ssl_context=ssl.create_default_context(), timeout=12) as mail:
+        mail.login(cfg["user"], cfg["password"])
+        require(mail.select("INBOX", readonly=True)[0] == "OK", "Cannot read test inbox")
+        status, result = mail.status("INBOX", "(UIDNEXT)")
+        require(status == "OK", "Cannot read inbox watermark")
+        first = int(re.search(rb"UIDNEXT (\d+)", result[0])[1])
+        tap(field("auth-email"))
+        enter(address)
+        shell("input", "keyevent", "66")  # onSubmitEditing requests the code exactly once.
+        field("auth-code")
+
+        def new_code():
+            status, matches = mail.uid("search", None, "UID", f"{first}:*", "TO", address, "FROM", cfg["sender"])
+            require(status == "OK", "Mail search failed")
+            for uid in reversed(matches[0].split()):
+                if int(uid) < first:
+                    continue
+                status, parts = mail.uid("fetch", uid, "(BODY.PEEK[])")
+                require(status == "OK", "Mail fetch failed")
+                message = BytesParser(policy=policy.default).parsebytes(next(p[1] for p in parts if isinstance(p, tuple)))
+                body = message.get_body(preferencelist=("plain", "html"))
+                content = re.sub(r"<[^>]*>", " ", body.get_content()) if body else ""
+                match = re.search(r"(?<!\d)\d{6}(?!\d)", str(message.get("Subject", "")) + "\n" + content)
+                if match:
+                    return match[0]
+            return None
+
+        code = wait("a fresh test sign-in code", new_code, 120)
+        tap(field("auth-code"))
+        enter(code)
+        tap(field("auth-verify"))
+    field("home-activity")
+    print("PASS invited mailbox sign-in and signed-in Home", flush=True)
+
+
+def exercise(args):
+    sdk = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or
+               (Path.home() / ("Library/Android/sdk" if sys.platform == "darwin" else "Android/Sdk")))
+    adb = shutil.which("adb") or str(sdk / "platform-tools/adb")
+    emulator = shutil.which("emulator") or str(sdk / "emulator/emulator")
+    require(args.apk.is_file(), "Signed release APK is missing")
+    require(args.avd in run([emulator, "-list-avds"]).splitlines(), "Create the test AVD first")
+    attached = run([adb, "devices"])
+    require(not re.search(r"^emulator-\d+\s", attached, re.M), "Another emulator is running")
+    run([emulator, "-accel-check"])
+    # A private data directory starts empty and preserves the operator's AVD.
+    port = "5590"
+    linked = "https://" + HOST + "/r/00000000-0000-4000-8000-000000000000"
+    with tempfile.TemporaryDirectory(prefix="howuliking-avd-") as tmp, ExitStack() as cleanup:
+        # Provision a matching public/private ADB key before the first guest boot.
+        # Both the per-run server and Android guest see the same disposable identity.
+        home = Path(tmp)
+        android = home / ".android"
+        android.mkdir(mode=0o700)
+        source = Path(os.environ.get("ANDROID_AVD_HOME", Path(os.environ.get("ANDROID_USER_HOME", Path.home() / ".android")) / "avd"))
+        def settings(path):
+            return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
+        template = settings(source / (args.avd + ".ini"))
+        hardware = settings(Path(template["path"]) / "config.ini")
+        avds = android / "avd"
+        scratch = avds / "howuliking_check.avd"
+        scratch.mkdir(parents=True)
+        # Copy only hardware and SDK image settings. Every writable image starts
+        # inside the private AVD. Never boot the operator's named AVD itself.
+        config = {k: v for k, v in hardware.items() if k.startswith(("image.sysdir.", "tag.", "hw.lcd."))
+                  or k in ("abi.type", "hw.cpu.arch", "PlayStore.enabled", "target")}
+        config.update({"AvdId":"howuliking_check", "hw.keyboard":"yes", "hw.ramSize":"3072",
+                       "disk.dataPartition.size":"4G", "hw.gpu.enabled":"yes"})
+        (scratch / "config.ini").write_text("".join(f"{k}={v}\n" for k,v in config.items()))
+        (avds / "howuliking_check.ini").write_text(f"path={scratch}\ntarget={template['target']}\n")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            server_port = str(sock.getsockname()[1])
+        os.environ.update(HOME=tmp, ANDROID_USER_HOME=str(android), ANDROID_AVD_HOME=str(avds),
+                          ANDROID_ADB_SERVER_PORT=server_port, ADB_SERVER_SOCKET="tcp:localhost:" + server_port,
+                          ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk), ADB_VENDOR_KEYS=str(android / "adbkey"))
+        run([adb, "keygen", str(android / "adbkey")])
+        run([adb, "start-server"])
+        cleanup.callback(subprocess.run, [adb, "kill-server"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        target = [adb, "-s", "emulator-" + port]
+        process = subprocess.Popen([emulator, "-avd", "howuliking_check", "-port", port,
+                    "-no-snapshot", "-no-window", "-no-audio", "-no-boot-anim", "-gpu", "software"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            def boot():
+                require(process.poll() is None, "Emulator exited during boot")
+                return run(target + ["shell", "getprop", "sys.boot_completed"], check=False) == "1"
+            wait("Android boot", boot, 240)
+            def shell(*args):
+                return run(target + ["shell", *args])
+            require(shell("getprop", "ro.kernel.qemu") == "1" or shell("getprop", "ro.boot.qemu") == "1",
+                    "Expected an Android emulator")
+            require(not run(target + ["reverse", "--list"]), "Test requires a direct network path")
+            run(target + ["install", "-r", str(args.apk)], timeout=90)
+            shell("input", "keyevent", "82")
+            def launch():
+                shell("am", "start", "-W", "-n", PKG + "/.MainActivity")
+            def field(key):
+                def lookup():
+                    shell("uiautomator", "dump", "/data/local/tmp/howuliking-window.xml")
+                    tree = ET.fromstring(shell("cat", "/data/local/tmp/howuliking-window.xml"))
+                    for node in tree.iter("node"):
+                        if node.get("package") == PKG and (node.get("resource-id", "").split("/")[-1] == key
+                                or node.get("text") == key or node.get("content-desc") == key):
+                            return node.get("bounds")
+                return wait("app control " + key, lookup)
+            def tap(bounds):
+                left, top, right, bottom = map(int, re.findall(r"\d+", bounds))
+                shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+            def enter(value):
+                # Caller validates address and numeric code. Use stdin to keep both out of host arguments.
+                run(target + ["shell"], stdin="input text '" + value + "'\nexit\n")
+            launch()
+            field("auth-email")
+            print("PASS signed app opened its email sign-in screen on " + shell("getprop", "ro.product.cpu.abi"), flush=True)
+            if args.launch_only:
+                return
+            shell("pm", "verify-app-links", "--re-verify", PKG)
+            wait("Android domain verification", lambda: re.search(r"^\s*" + re.escape(HOST) + r": verified\s*$",
+                    shell("pm", "get-app-links", PKG), re.M), 150)
+            result = shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-c",
+                           "android.intent.category.BROWSABLE", "-d", linked)
+            require(re.search(r"Activity:\s+" + re.escape(PKG) + "/", result), "Public link opened another app")
+            field("Continue with email")
+            print("PASS verified public URL opened the native invitation screen", flush=True)
+            if args.mailbox:
+                shell("am", "force-stop", PKG)
+                launch()
+                sign_in(args.mailbox, field, tap, enter, shell)
+                shell("am", "force-stop", PKG)
+                launch()
+                field("home-activity")
+                print("PASS signed session survived app relaunch", flush=True)
+            else:
+                print("PENDING signed-in check requires --mailbox", flush=True)
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--avd", required=True)
+    parser.add_argument("--apk", type=Path, default=Path(__file__).with_name("android-workstation.apk"))
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--launch-only", action="store_true", help="offline app launch rehearsal")
+    group.add_argument("--mailbox", type=Path, help="dedicated test inbox and preconfigured tester profile")
+    try:
+        exercise(parser.parse_args())
+    except (ValueError, OSError, subprocess.SubprocessError, imaplib.IMAP4.error, ET.ParseError, KeyError, StopIteration) as error:
+        # Only our own check labels may go into unattended logs.
+        sys.exit("FAIL " + (str(error) if type(error) is ValueError else type(error).__name__))

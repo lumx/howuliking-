@@ -2,6 +2,10 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "monitoring": {
+      "type": "object",
+      "properties": {"umamiJournalEnvironment": {"enum": ["", "synthetic", "beta"]}}
+    },
     "nativeHost": {
       "description": "Private MacBook IPv4 address, or empty for Linux pods",
       "anyOf": [
@@ -97,6 +101,8 @@
     "production": {
       "type": "object",
       "properties": {
+        "runtimeAdmission": {"type": "boolean"},
+        "playSigningSha256": {"type": "string", "pattern": "^$|^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},
         "apiReplicas": {
           "type": "integer",
           "minimum": 1

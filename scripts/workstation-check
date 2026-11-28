@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Check the invited workstation release. Each PASS line is safe to retain."""
+import argparse
+import json
+import re
+from pathlib import Path
+import subprocess
+import sys
+import urllib.parse
+import urllib.error
+import urllib.request
+
+API = "https://howuliking-api.zhaveli.com"
+AUTH = "https://howuliking-auth.zhaveli.com"
+PACKAGE = "com.howuliking.app.dev"
+CERT = "79:88:2C:45:05:DC:71:D2:ED:79:A5:B3:02:58:77:15:FD:8C:9E:49:F1:79:26:02:A6:0E:53:68:F4:46:90:4B"
+NS = "howuliking-live"
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def public(admission="closed", play_cert=None):
+    client = urllib.request.build_opener(NoRedirect)
+    client.addheaders = [("User-Agent", "howuliking-workstation-check/1")]
+
+    def probe(name, url, expected, validate=None, *, method="GET", no_store=False):
+        try:
+            reply = client.open(urllib.request.Request(url, method=method), timeout=15)
+        except urllib.error.HTTPError as error:
+            reply = error
+        with reply:
+            require(reply.status == expected, f"{name} returned HTTP {reply.status}, expected {expected}")
+            if no_store:
+                directives = reply.headers.get("Cache-Control", "").lower().split(",")
+                require(any(item.strip() == "no-store" for item in directives), name + " must send no-store")
+            if validate:
+                body = reply.read(65537)
+                require(len(body) <= 65536 and validate(json.loads(body)), f"{name} returned unexpected JSON")
+        print("PASS", name, flush=True)
+
+    def associated(entries, package=PACKAGE, cert=CERT):
+        return any("delegate_permission/common.handle_all_urls" in entry.get("relation", [])
+                   and (target := entry.get("target", {})).get("namespace") == "android_app"
+                   and target.get("package_name") == package
+                   and cert in target.get("sha256_cert_fingerprints", []) for entry in entries)
+
+    def public_keys(jwks):
+        keys = jwks.get("keys", [])
+        return (any(k.get("kty") == "RSA" and all(k.get(field) for field in ("kid", "n", "e")) for k in keys)
+                and all(not k.keys() & {"d", "p", "q", "dp", "dq", "qi", "oth", "k"} for k in keys))
+
+    probe("Android association and release certificate", API + "/.well-known/assetlinks.json", 200, associated)
+    if play_cert:
+        probe("Play app-signing association", API + "/.well-known/assetlinks.json", 200,
+              lambda entries: associated(entries, "com.howuliking.app", play_cert))
+    probe("Public identity signing keys", AUTH + "/.well-known/jwks.json", 200, public_keys)
+    probe("Anonymous profile denied", API + "/v1/me", 401)
+    opened = admission == "open"
+    probe("Mobile admission policy " + admission, AUTH + "/admission", 200,
+          lambda body: body.get("registrationOpen") is opened, no_store=True)
+    probe("Native registration " + admission, AUTH + "/self-service/registration/api", 200 if opened else 404,
+          (lambda flow: flow.get("type") == "api" and bool(flow.get("id"))) if opened else None)
+    if not opened:
+        probe("Native registration submission closed", AUTH + "/self-service/registration", 404, method="POST")
+    probe("Browser registration denied", AUTH + "/self-service/registration/browser", 404)
+    for base in (API, AUTH):
+        probe("Admin route denied on " + base, base + "/admin/identities", 404)
+
+
+def cluster(context, play_cert=None, expected_revision=None):
+    k = ["kubectl", "--context", context, "-n", NS, "--request-timeout=20s"]
+    def command(label, args):
+        result = subprocess.run(args, capture_output=True, timeout=90)
+        require(result.returncode == 0, label)
+        return result.stdout
+
+    command("Tunnel systemd unit is inactive", ["systemctl", "is-active", "--quiet", "howuliking-tunnel.service"])
+    helm = json.loads(command("Could not read app release", ["helm", "list", "--kube-context", context,
+                          "-n", NS, "--filter", "^app$", "--output", "json"]))
+    require(len(helm) == 1 and helm[0]["status"] == "deployed", "Helm release app is not deployed")
+    if expected_revision is not None:
+        require(int(helm[0]["revision"]) == expected_revision, "Helm revision changed since candidate qualification")
+    print("PASS tunnel unit and Helm revision", helm[0]["revision"], flush=True)
+    values = json.loads(command("Could not read release values", ["helm", "get", "values", "app",
+                                "--kube-context", context, "-n", NS, "-o", "json"]))
+    sender_count = values["production"]["senderReplicas"]
+    require(type(sender_count) is int and sender_count >= 0, "Invalid Helm sender replica count")
+    if play_cert:
+        site = values["production"]
+        origin = site.get("origin", {})
+        require(values.get("environment") == "production" and site.get("runtimeAdmission") is True
+                and site.get("workstationMedia") is True and site.get("observability") is True
+                and origin.get("apiHost") == urllib.parse.urlsplit(API).hostname
+                and origin.get("authHost") == urllib.parse.urlsplit(AUTH).hostname,
+                "Store release does not match the persistent workstation configuration")
+        require(sender_count == 0, "End the external push rehearsal before store promotion")
+        require(site.get("playSigningSha256") == play_cert, "Helm and Play app-signing fingerprints differ")
+    secrets = ["migrations", "api", "redis", "pgdog", "identity", "origin-tls", "origin-admin", "signer"]
+    monitoring = values["production"].get("observability", False)
+    media = values["production"].get("workstationMedia", False)
+    if media:
+        secrets.append("storage")
+    if monitoring:
+        secrets.append("observability")
+    if sender_count:
+        secrets.extend(["sender", "firebase"])
+    command("Credential synchronization incomplete", k + ["wait", "--for=condition=Ready", "--timeout=60s",
+            *["externalsecret/app-" + name for name in secrets]])
+    command("OpenBao pod is unready", k + ["wait", "--for=condition=Ready", "--timeout=60s", "pod/openbao-0"])
+    print("PASS OpenBao and", len(secrets), "synchronized credentials", flush=True)
+    deployments = ["api", "kratos", "ingress", "redis", "pgdog", "openmoderate", "notification-service"]
+    if media:
+        deployments.append("storage")
+    if monitoring:
+        deployments.extend(["prometheus", "grafana", "tempo", "loki", "alloy", "alertmanager", "blackbox",
+                            "redis-exporter", "postgres-exporter"])
+    for name in deployments:
+        d = json.loads(command("Cannot read deployment " + name, k + ["get", "deployment", name, "-o", "json"]))
+        desired, status = d["spec"]["replicas"], d.get("status", {})
+        if name == "api":
+            api = next(c for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "api")
+            env = {entry["name"]: entry.get("value") for entry in api["env"]}
+            require(env.get("SPRING_PROFILES_ACTIVE") == "prod", "Live API requires the production profile")
+            require(env.get("RATING_PUSH_ENABLED") == str(sender_count > 0).lower(),
+                    "API push activation differs from the Helm release")
+        require((desired == sender_count if name == "notification-service" else desired > 0)
+                and status.get("observedGeneration") == d["metadata"]["generation"]
+                and all(status.get(key, 0) == desired for key in ("updatedReplicas", "availableReplicas", "replicas")),
+                name + " has not reached its intended replica count")
+        print("PASS", name, "replicas", desired, flush=True)
+    if monitoring:
+        subprocess.run([Path(__file__).with_name("workstation-grafana"), "--context", context], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("public", "cluster", "store", "all"))
+    parser.add_argument("--context", help="explicit workstation kube context")
+    parser.add_argument("--avd", help="installed dedicated test AVD for all mode")
+    parser.add_argument("--apk", type=Path, default=Path(__file__).with_name("android-workstation.apk"))
+    parser.add_argument("--mailbox", type=Path, help="private test mailbox JSON for signed-in checks")
+    parser.add_argument("--admission", choices=("closed", "open"), default="closed")
+    parser.add_argument("--play-cert", help="verify the Play app-signing SHA-256 for the store package")
+    parser.add_argument("--expect-revision", type=int, help="require the Helm revision recorded before promotion")
+    args = parser.parse_args()
+    if args.play_cert and not re.fullmatch(r"([0-9A-F]{2}:){31}[0-9A-F]{2}", args.play_cert):
+        parser.error("--play-cert requires the uppercase colon-separated SHA-256 fingerprint")
+    if args.mode != "public" and not args.context:
+        parser.error("cluster, store and all require --context")
+    if args.mode == "store" and not args.play_cert:
+        parser.error("store requires --play-cert from Play Console")
+    if args.mode == "public" and args.expect_revision is not None:
+        parser.error("--expect-revision requires a cluster check")
+    if args.mode == "all" and not (args.avd and args.mailbox):
+        parser.error("all requires --avd and --mailbox for the signed-in rehearsal")
+    try:
+        if args.mode != "public":
+            cluster(args.context, args.play_cert if args.mode == "store" else None, args.expect_revision)
+        if args.mode != "cluster":
+            public(args.admission, args.play_cert)
+        if args.mode == "all":
+            cmd = [Path(__file__).with_name("workstation-android"), "--avd", args.avd, "--apk", args.apk]
+            if args.mailbox:
+                cmd += ["--mailbox", args.mailbox]
+            sys.exit(subprocess.call(cmd))
+    except (ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError, AttributeError) as error:
+        sys.exit("FAIL " + str(error))

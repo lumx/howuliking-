@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Initialize only the invited release on the selected PostgreSQL primary.
+set -euo pipefail
+: "${PGSERVICE:?Set PGSERVICE to the private direct-primary admin service}"
+[[ $PGSERVICE =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
+psql_db() { psql -X -v ON_ERROR_STOP=1 -d "service=$PGSERVICE dbname=$1" "${@:2}"; }
+case ${1:-} in
+prepare)
+psql_db postgres <<'SQL'
+SELECT pg_advisory_lock(6432, 12013);
+DO $body$
+DECLARE r text;
+BEGIN
+  IF pg_is_in_recovery() THEN RAISE EXCEPTION 'Select the primary'; END IF;
+  FOREACH r IN ARRAY ARRAY['howuliking_migrate','howuliking_api','howuliking_identity','howuliking_metrics'] LOOP
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname=r) THEN
+      IF (SELECT shobj_description(oid,'pg_authid') FROM pg_roles WHERE rolname=r)
+            IS DISTINCT FROM 'howuliking invited workstation' THEN
+        RAISE EXCEPTION 'Existing role has a different owner: %', r;
+      END IF;
+    ELSE
+      EXECUTE format('CREATE ROLE %I LOGIN',r);
+      EXECUTE format('COMMENT ON ROLE %I IS %L',r,'howuliking invited workstation');
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT FROM pg_database WHERE
+      (datname='howuliking_live' AND datdba <> 'howuliking_migrate'::regrole) OR
+      (datname='howuliking_identity_live' AND datdba <> 'howuliking_identity'::regrole))
+    THEN RAISE EXCEPTION 'Existing database has a different owner'; END IF;
+END $body$;
+SELECT format('CREATE DATABASE %I OWNER %I', db, owner)
+FROM (VALUES ('howuliking_live','howuliking_migrate'),('howuliking_identity_live','howuliking_identity')) AS d(db,owner)
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname=db) \gexec
+REVOKE ALL ON DATABASE howuliking_live, howuliking_identity_live FROM PUBLIC;
+GRANT CONNECT ON DATABASE howuliking_live TO howuliking_api, howuliking_metrics;
+GRANT pg_monitor TO howuliking_metrics;
+ALTER ROLE howuliking_metrics CONNECTION LIMIT 3;
+SQL
+psql_db howuliking_live <<'SQL'
+CREATE SCHEMA IF NOT EXISTS howuliking AUTHORIZATION howuliking_migrate;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA howuliking TO howuliking_api;
+SQL
+;;
+passwords)
+# psql hashes each password client-side and reads it at a hidden prompt.
+verified=$(psql_db postgres -Atc "select count(*) from pg_roles where rolname in ('howuliking_migrate','howuliking_api','howuliking_identity') and shobj_description(oid,'pg_authid')='howuliking invited workstation'")
+[[ $verified == 3 ]] || { echo 'Run prepare on the intended primary before setting passwords' >&2; exit 1; }
+psql_db postgres -c '\password howuliking_migrate' -c '\password howuliking_api' -c '\password howuliking_identity'
+;;
+grants)
+psql_db howuliking_live <<'SQL'
+BEGIN;
+SELECT 'howuliking.flyway_schema_history'::regclass;
+SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO howuliking_api',schemaname,tablename)
+FROM pg_tables WHERE schemaname='howuliking' AND tablename <> 'flyway_schema_history' \gexec
+SELECT format('GRANT SELECT ON %I.%I TO howuliking_api',schemaname,viewname)
+FROM pg_views WHERE schemaname='howuliking' AND viewname NOT IN ('mobile_diagnostics_operator','product_export') \gexec
+GRANT SELECT, MAINTAIN ON howuliking.template_rankings TO howuliking_api;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA howuliking TO howuliking_api;
+COMMIT;
+SQL
+;;
+sender)
+# Run after Flyway, once per isolated Android rehearsal database.
+psql_db howuliking_live <<'SQL'
+BEGIN;
+SELECT pg_advisory_xact_lock(6432, 12013);
+DO $body$
+BEGIN
+  IF pg_is_in_recovery() OR current_database() <> 'howuliking_live' OR
+     (SELECT shobj_description(datdba,'pg_authid') FROM pg_database WHERE datname=current_database())
+       IS DISTINCT FROM 'howuliking invited workstation'
+    THEN RAISE EXCEPTION 'Select the prepared workstation primary'; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='howuliking_sender') THEN
+    CREATE ROLE howuliking_sender LOGIN;
+    COMMENT ON ROLE howuliking_sender IS 'howuliking invited workstation';
+  ELSIF (SELECT shobj_description(oid,'pg_authid') FROM pg_roles WHERE rolname='howuliking_sender')
+        IS DISTINCT FROM 'howuliking invited workstation'
+    THEN RAISE EXCEPTION 'Existing sender role belongs to another deployment'; END IF;
+END $body$;
+GRANT CONNECT ON DATABASE howuliking_live TO howuliking_sender;
+GRANT USAGE ON SCHEMA howuliking TO howuliking_sender;
+SET LOCAL search_path = howuliking;
+GRANT SELECT (id, deleted_at, suspended_at) ON accounts TO howuliking_sender;
+GRANT SELECT (id, closes_at) ON rounds TO howuliking_sender;
+GRANT SELECT ON notification_preferences, activity_items, visible_activity TO howuliking_sender;
+GRANT SELECT, INSERT, UPDATE, DELETE ON push_deliveries TO howuliking_sender;
+GRANT SELECT, UPDATE (activity_id), DELETE ON notification_intents TO howuliking_sender;
+GRANT SELECT, UPDATE (id), DELETE ON push_devices TO howuliking_sender;
+GRANT SELECT, INSERT (user_id), UPDATE (revision, dirty) ON push_subscription_versions TO howuliking_sender;
+COMMIT;
+SQL
+;;
+metrics-password)
+verified=$(psql_db postgres -Atc "select count(*) from pg_roles where rolname='howuliking_metrics' and shobj_description(oid,'pg_authid')='howuliking invited workstation'")
+[[ $verified == 1 ]] || { echo 'Run prepare on the intended primary first' >&2; exit 1; }
+psql_db postgres -c '\password howuliking_metrics'
+;;
+sender-password)
+verified=$(psql_db postgres -Atc "select count(*) from pg_roles where rolname='howuliking_sender' and shobj_description(oid,'pg_authid')='howuliking invited workstation'")
+[[ $verified == 1 ]] || { echo 'Run sender on the intended primary first' >&2; exit 1; }
+psql_db postgres -c '\password howuliking_sender'
+;;
+*) echo "Usage: workstation-db prepare|passwords|grants|metrics-password|sender|sender-password" >&2; exit 2 ;;
+esac

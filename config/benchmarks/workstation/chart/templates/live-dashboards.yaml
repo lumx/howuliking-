@@ -1,0 +1,46 @@
+{{- if and (eq .Values.environment "production") .Values.production.observability (not .Values.production.secretsOnly) }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: live-dashboards}
+data:
+{{- range $uid, $board := .Files.Get "live-observability/dashboards.yaml" | fromYaml }}
+  {{ $uid }}.json: |
+    {{- $variables := list }}
+    {{- range $name, $v := $board.variables }}
+    {{- if and (eq $uid "site-logs") (eq $name "service") $.Values.monitoring.umamiJournalEnvironment }}
+    {{- $_ := set $v "values" (concat $v.values (list "umami-web" "umami-db" "umami-retention")) }}
+    {{- end }}
+    {{- if and (eq $uid "site-telemetry") (eq $name "component") $.Values.monitoring.hostTargets }}
+    {{- $_ := set $v "values" (append $v.values "workstation-disk") }}
+    {{- end }}
+    {{- if and (eq $uid "site-overview") (eq $name "endpoint") }}
+    {{- if $.Values.production.workstationMedia }}{{- $_ := set $v "values" (append $v.values "seaweedfs") }}{{- end }}
+    {{- if $.Values.production.umamiHealthURL }}{{- $_ := set $v "values" (append $v.values "umami") }}{{- end }}
+    {{- end }}
+    {{- $variable := dict "name" $name "label" $v.label "skipUrlSync" false }}
+    {{- $_ := set $variable "type" "custom" }}
+    {{- $_ := set $variable "query" (join "," $v.values) }}
+    {{- $_ := set $variable "multi" true }}
+    {{- $_ := set $variable "allowCustomValue" false }}
+    {{- $_ := set $variable "includeAll" true }}
+    {{- $_ := set $variable "allValue" (default (join "|" $v.values) $v.all) }}
+    {{- $_ := set $variable "current" (dict "text" (list (default "All" $v.default)) "value" (list (default "$__all" $v.default))) }}
+    {{- $variables = append $variables $variable }}
+    {{- end }}
+    {{- $panels := list }}
+    {{- range $i, $p := $board.panels }}
+    {{- if or (not $p.hostDisk) $.Values.monitoring.hostTargets }}
+    {{- $ds := default "prometheus" $p.source }}
+    {{- $source := dict "uid" $ds "type" $ds }}
+    {{- $target := dict "refId" "A" "expr" $p.expr "datasource" $source "legendFormat" (default "" $p.legend) }}
+    {{- $grid := dict "x" (mul (mod $i 2) 12) "y" (mul (div $i 2) 8) "w" 12 "h" 8 }}
+    {{- if $p.wide }}{{- $grid = dict "x" 0 "y" (ternary (mul $i 8) (mul (div $i 2) 8) (eq $uid "site-logs")) "w" 24 "h" (ternary 14 8 (eq $p.type "logs")) }}{{- end }}
+    {{- $panel := dict "id" (add1 $i) "title" $p.title "description" (default "" $p.description) "type" (default "timeseries" $p.type) "gridPos" $grid "datasource" $source "targets" (list $target) "fieldConfig" (dict "defaults" (dict "unit" (default "short" $p.unit)) "overrides" (list)) }}
+    {{- if eq $p.type "logs" }}{{- $_ := set $panel "options" (dict "showTime" true "enableLogDetails" true "sortOrder" "Descending" "wrapLogMessage" true) }}{{- end }}
+    {{- $panels = append $panels $panel }}
+    {{- end }}
+    {{- end }}
+    {{- $links := list (dict "type" "dashboards" "title" "Workstation dashboards" "tags" (list "workstation") "asDropdown" true "keepTime" true) }}
+{{ dict "uid" $uid "title" $board.title "tags" (list "workstation" $board.folder) "links" $links "schemaVersion" 39 "version" 2 "refresh" "1m" "time" (dict "from" "now-1h" "to" "now") "templating" (dict "list" $variables) "panels" $panels | toJson | indent 4 }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,5 @@
+# Layer on values-workstation.yaml with prebound synthetic volumes.
+dataVolumeSize: 8Gi
+objectVolumeSize: 16Gi
+objectStorageClass: howuliking-object-ssd
+benchmarkLogStorageClass: howuliking-log-hdd

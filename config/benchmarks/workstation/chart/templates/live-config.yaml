@@ -1,0 +1,91 @@
+{{- if and (eq .Values.environment "production") .Values.production.observability (not .Values.production.secretsOnly) }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: live-metrics}
+data:
+  workstation-filesystems.json: {{ ternary (list .Values.monitoring.logMountpoint .Values.monitoring.ssdMountpoint) (list) (not (empty .Values.monitoring.hostTargets)) | toJson | quote }}
+  prometheus.yaml: |
+{{ tpl (.Files.Get "live-observability/prometheus.yaml") . | indent 4 }}
+  site-alerts.yaml: |
+{{ .Files.Get "live-observability/site-alerts.yaml" | indent 4 }}
+      - name: optional-services
+        rules:
+          - alert: WorkstationApiReplicasMissing
+            expr: (count(up{job="spring"} == 1) or vector(0)) < {{ int .Values.production.apiReplicas }}
+            for: 3m
+            labels: {severity: warning}
+            annotations: {summary: "Fewer API pods are reporting than the release expects"}
+          {{- if gt (int .Values.production.senderReplicas) 0 }}
+          - alert: WorkstationSenderReplicasMissing
+            expr: (count(up{job="notifications"} == 1) or vector(0)) < {{ int .Values.production.senderReplicas }}
+            for: 3m
+            labels: {severity: warning}
+            annotations: {summary: "Fewer sender pods are reporting than the release expects"}
+          {{- end }}
+          {{- if .Values.monitoring.hostTargets }}
+          - alert: WorkstationLogDiskLow
+            expr: (node_filesystem_avail_bytes{job="workstation-disk"} / node_filesystem_size_bytes{job="workstation-disk"}) < 0.20
+            for: 10m
+            labels: {severity: warning}
+            annotations: {summary: "Less than 20% space remains on a workstation data filesystem"}
+          - alert: WorkstationFilesystemReadOnly
+            expr: node_filesystem_readonly{job="workstation-disk"} == 1
+            for: 2m
+            labels: {severity: critical}
+            annotations: {summary: "A workstation data filesystem is mounted read-only"}
+          {{- range $mount := list .Values.monitoring.logMountpoint .Values.monitoring.ssdMountpoint }}
+          - alert: WorkstationLogDiskMetricsMissing
+            expr: |
+              up{job="workstation-disk"} unless on(instance)
+              (node_filesystem_size_bytes{job="workstation-disk",mountpoint={{ $mount | quote }}} > 0
+               and node_filesystem_avail_bytes{job="workstation-disk",mountpoint={{ $mount | quote }}}
+               and node_filesystem_readonly{job="workstation-disk",mountpoint={{ $mount | quote }}})
+              or up{job="workstation-disk"} == 0 or absent(up{job="workstation-disk"})
+            for: 5m
+            labels: {severity: warning, mountpoint: {{ $mount | quote }}}
+            annotations: {summary: "A required workstation filesystem is missing from the node exporter"}
+          {{- end }}
+          {{- end }}
+          - record: workstation_sender_replicas
+            expr: vector({{ int .Values.production.senderReplicas }})
+          - record: workstation_umami_probe_enabled
+            expr: vector({{ ternary 1 0 (ne .Values.production.umamiHealthURL "") }})
+  config.alloy: |
+{{ .Files.Get "metrics/config.alloy" | indent 4 }}
+{{ tpl (.Files.Get "live-observability/kubernetes.alloy") . | indent 4 }}
+  blackbox.yaml: |
+{{ .Files.Get "live-observability/blackbox.yaml" | indent 4 }}
+  sources.yaml: |
+    apiVersion: 1
+    datasources:
+    {{- range (.Files.Get "metrics/sources.yaml" | fromYaml).datasources }}
+    {{- if ne .type "postgres" }}
+{{ list . | toYaml | indent 6 }}
+    {{- end }}
+    {{- end }}
+  boards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: Workstation services
+        orgId: 1
+        type: file
+        updateIntervalSeconds: 30
+        allowUiUpdates: false
+        disableDeletion: false
+        options:
+          path: /var/lib/howuliking-dashboards
+          foldersFromFilesStructure: true
+  loki.yaml: |
+    {{- $loki := .Files.Get "metrics/loki.yaml" | fromYaml }}
+    {{- $_ := set $loki "ingester" (dict "wal" (dict "dir" "/loki/wal")) }}
+    {{- $_ := set $loki "storage_config" (dict "tsdb_shipper" (dict "active_index_directory" "/loki/index" "cache_location" "/loki/index-cache")) }}
+    {{- $_ := set $loki.limits_config "retention_period" "2160h" }}
+    {{- $_ := set $loki.limits_config "max_query_length" "2161h" }}
+    {{- $_ := set $loki.limits_config "split_queries_by_interval" "24h" }}
+    {{- $_ := set $loki.limits_config "tsdb_max_query_parallelism" 4 }}
+{{ $loki | toYaml | indent 4 }}
+{{- range $name := list "tempo.yaml" "alerts.yaml" }}
+  {{ $name }}: |
+{{ $.Files.Get (printf "metrics/%s" $name) | indent 4 }}
+{{- end }}
+{{- end }}
