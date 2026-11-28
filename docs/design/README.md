@@ -1,6 +1,6 @@
 # Mobile redesign reference
 
-[Open the interactive gallery](screen-gallery.html) · [Try the photo editor](photo-framing.html) · [Edit the icon family](icon-taxonomy.md) · [Open the implementation ADR and checklist](../adr/0009-mobile-redesign-and-photo-framing.md#implementation-checklist)
+[Open the interactive gallery](screen-gallery.html) · [Try the photo editor](photo-framing.html) · [Edit the icon family](icon-taxonomy.md) · [Open the implementation ADR and checklist](../adr/done/0009-mobile-redesign-and-photo-framing.md#implementation-checklist)
 
 Open the HTML files directly in a browser. The entire interactive reference travels with this folder, including styles, scripts, illustrations and the sample photo. It needs no install, build, login, network or API. Each gallery phone is an independent synthetic scenario. Pick a starting screen to reset it, or select the same screen twice in **Mixed** appearance to compare light and dark.
 
@@ -26,13 +26,13 @@ The November 26 review adds visible sample times in [Notifications](screen-galle
 | [Unavailable invitation](screen-gallery.html#unavailable) | Read the message, then choose **Go to Home**. | The landing screen reveals no private photo, title or sender and has a visible way out. |
 | [New template](screen-gallery.html#newTemplate) | Empty the name and a question, choose **Save template**, then fill each field. | Each message names its correction. Focus lands on the first invalid field. The other questions and the sharing choice stay in place. |
 
-Use the appearance controls to repeat a case in dark mode. The [ADR message catalogue](../adr/0009-mobile-redesign-and-photo-framing.md#beta-message-copy) also covers connectivity, permissions, storage, photo checks, voting, settings and account recovery.
+Use the appearance controls to repeat a case in dark mode. The [ADR message catalogue](../adr/done/0009-mobile-redesign-and-photo-framing.md#beta-message-copy) also covers connectivity, permissions, storage, photo checks, voting, settings and account recovery.
 
 ## Android review follow-up
 
 The [photo and artwork captures](android-photo-selection-vectors.webp) show the borderless Back chevron, the rounded framing viewport and selected thumbnail, and the template illustrations rendered from editable SVGs. [Artwork inventory](icon-taxonomy.md#editing-and-delivery)
 
-The November 26 [native presentation captures](android-presentation-review.webp) show interrupted sends, keyboard-open Friends errors and the restored earlier inbox page. The [Pixel Home captures](android-pinned-launcher.webp) show the same pinned app with themed icons off and on. [Build and verification details](../adr/0009-mobile-redesign-and-photo-framing.md#android-presentation-review--november-26-2026)
+The November 26 [native presentation captures](android-presentation-review.webp) show interrupted sends, keyboard-open Friends errors and the restored earlier inbox page. The [Pixel Home captures](android-pinned-launcher.webp) show the same pinned app with themed icons off and on. [Build and verification details](../adr/done/mobile-rehearsal-evidence.md#android-presentation-review--november-26-2026)
 
 The [whole-flow Android review](../../ARCHITECTURE_REVIEW.md#android-whole-flow-follow-up) records current implementation and verification. The captures below identify the builds used for visual comparison.
 
@@ -56,7 +56,7 @@ The earlier iPhone comparison used the iPhone 17 Pro simulator on this Mac. Its 
 
 The final installed JavaScript bundle has SHA-256 prefix `3165a0339336`. The social, template and framing captures were taken on bundle `6a1068bc3576`. The last change adjusted the short activity list toolbar and spacing. The round comparison uses the final bundle.
 
-To repeat this review, run `./scripts/dev up`, then `node scripts/test-local-auth.mjs --seed-social-review`. Install the local build with `./scripts/dev ios:release <booted-simulator-udid>` and sign in as the printed voter using local Mailpit. The gallery can be opened directly from this folder. The [ADR checklist](../adr/0009-mobile-redesign-and-photo-framing.md#implementation-checklist) tracks the remaining states, accessibility and release checks.
+To repeat this review, run `./scripts/dev up`, then `node scripts/test-local-auth.mjs --seed-social-review`. Install the local build with `./scripts/dev ios:release <booted-simulator-udid>` and sign in as the printed voter using local Mailpit. The gallery can be opened directly from this folder. The [ADR checklist](../adr/done/0009-mobile-redesign-and-photo-framing.md#implementation-checklist) tracks the remaining states, accessibility and release checks.
 
 ## Android gallery comparison
 
@@ -88,7 +88,7 @@ The November 25 voter build runs on the Pixel 10 Pro XL emulator with Android 16
 | Interrupt an inbox read or a ballot submission. Follow a private round link as an unrelated signed-in account. | A failed older page leaves the current invitation usable and offers retry at the bottom. **Check submission** reads the server. A ballot that never arrived can be explicitly resubmitted after relaunch. A committed ballot whose reply was lost opens the saved result. The outsider sees **Round unavailable** and a way Home. [Recovery screens](android-voter-recovery.webp) |
 | Open a private history link while signed out, sign in and choose **Done**. | The app returns to **Your activity** after email verification and **Done** takes the voter to Profile. |
 
-To repeat the signed-in walkthrough, start `./scripts/dev up`, seed the synthetic accounts with `node scripts/test-local-auth.mjs --seed-review`, then build and install with `./scripts/dev android:apk` and `./scripts/dev android:install` on a running emulator. The failure rehearsal used a temporary loopback proxy to split authorized inbox rows into two pages, fail requests before receipt and replace a successful ballot response with a gateway timeout. The real local API handled authorization and the vote. The mobile typecheck and all 66 mobile tests passed, including the 11 focused feed, return-path and round-access tests. [Previous Android build](android-voter-baseline.webp) · [Remaining D01 and D02 checks](../adr/0009-mobile-redesign-and-photo-framing.md#implementation-checklist)
+To repeat the signed-in walkthrough, start `./scripts/dev up`, seed the synthetic accounts with `node scripts/test-local-auth.mjs --seed-review`, then build and install with `./scripts/dev android:apk` and `./scripts/dev android:install` on a running emulator. The failure rehearsal used a temporary loopback proxy to split authorized inbox rows into two pages, fail requests before receipt and replace a successful ballot response with a gateway timeout. The real local API handled authorization and the vote. The mobile typecheck and all 66 mobile tests passed, including the 11 focused feed, return-path and round-access tests. [Previous Android build](android-voter-baseline.webp) · [Remaining D01 and D02 checks](../adr/done/0009-mobile-redesign-and-photo-framing.md#implementation-checklist)
 
 ## Source and evidence
 

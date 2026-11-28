@@ -16,6 +16,7 @@ const messages: Record<string, string> = {
   INVALID_TAG: 'Choose up to three available tags.',
   INVITATION_UNAVAILABLE: 'This invitation is no longer available.',
   PHOTO_FLAGGED: 'This photo can’t be used. Choose a different photo.',
+  PHOTO_REUPLOAD_REQUIRED: 'Upload the photo again to complete its required checks.',
   PHOTO_CHECK_UNAVAILABLE: 'Photo checks are temporarily unavailable. Try again shortly.',
   PHOTO_STORAGE_UNAVAILABLE: 'Photo uploads are temporarily unavailable. Try again shortly.',
   PHOTO_UPLOAD_BUSY: 'Photo uploads are busy. Try again shortly.',

@@ -8,7 +8,7 @@ import { Dialog } from './dialog';
 import { Button, Notice, TextField } from './ui';
 
 type Props = {
-  type: 'ACCOUNT' | 'ROUND' | 'TEMPLATE';
+  type: 'ACCOUNT' | 'ROUND' | 'TEMPLATE' | 'PHOTO';
   target: string;
   onClose: () => void;
   onSent: () => void;
@@ -24,7 +24,12 @@ export function SafetyReportDialog({ type, target, onClose, onSent, onUnavailabl
   const live = useRef(true);
   const sending = useRef(false);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  const explanation = type === 'TEMPLATE' ? 'Inappropriate or unwanted template' : reason.trim();
+  const photoPrefix = type === 'PHOTO' ? 'Round photo: ' : '';
+  const details = reason.trim();
+  const explanation = details ? photoPrefix + details : {
+    PHOTO: 'Round photo', TEMPLATE: 'Inappropriate or unwanted template', ACCOUNT: '', ROUND: '',
+  }[type];
+  const optionalDetails = type === 'PHOTO' || type === 'TEMPLATE';
 
   async function send() {
     if (sending.current || !user || !sessionId || !explanation) return;
@@ -32,7 +37,7 @@ export function SafetyReportDialog({ type, target, onClose, onSent, onUnavailabl
     setBusy(true);
     setError('');
     try {
-      await submitSafetyReport(user.id, sessionId, type, target, explanation);
+      await submitSafetyReport(user.id, sessionId, type === 'PHOTO' ? 'ROUND' : type, target, explanation);
       if (live.current) onSent();
     } catch (cause) {
       const problem = await describeApiError(cause, 'Couldn’t send this report.');
@@ -46,8 +51,8 @@ export function SafetyReportDialog({ type, target, onClose, onSent, onUnavailabl
     }
   }
   return <Dialog title={`Report this ${type.toLowerCase()}`} onClose={() => { if (!sending.current) onClose(); }}>
-    {type !== 'TEMPLATE' && <TextField label="Tell us what happened" value={reason} onChangeText={setReason}
-      editable={!busy && !uncertain} maxLength={400} multiline />}
+    <TextField label={optionalDetails ? 'Add details (optional)' : 'Tell us what happened'} value={reason} onChangeText={setReason}
+      editable={!busy && !uncertain} maxLength={400 - photoPrefix.length} multiline />
     {uncertain && <Notice message="We couldn’t confirm whether your report was sent." action={{
       label: 'Contact support', onPress: () => { void Linking.openURL(`${apiBaseUrl}/support`).catch(() => {
         if (live.current) setError(`Couldn’t open support. Visit ${apiBaseUrl}/support.`);

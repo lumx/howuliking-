@@ -1,0 +1,39 @@
+rule_files: [../../benchmarks/workstation/chart/live-observability/site-alerts.yaml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    name: A missing Alertmanager must persist before firing and resolve on rediscovery
+    input_series:
+      - series: 'prometheus_notifications_alertmanagers_discovered{job="prometheus"}'
+        values: '1 0 0 1 0x4 1'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: WorkstationAlertHandoffFailed, exp_alerts: []}
+      - {eval_time: 3m, alertname: WorkstationAlertHandoffFailed, exp_alerts: []}
+      - eval_time: 4m
+        alertname: WorkstationAlertHandoffFailed
+        exp_alerts:
+          - exp_labels: {job: prometheus, severity: warning}
+            exp_annotations: {summary: "Check Prometheus alert delivery and Alertmanager readiness"}
+      - {eval_time: 4m30s, alertname: WorkstationAlertHandoffFailed, exp_alerts: []}
+  - interval: 30s
+    name: Local delivery errors and rule errors clear once the counter window expires
+    input_series:
+      - series: 'prometheus_notifications_alertmanagers_discovered{job="prometheus"}'
+        values: '1x20'
+      - series: 'prometheus_notifications_errors_total{job="prometheus"}'
+        values: '0x2 1x17'
+      - series: 'prometheus_rule_evaluation_failures_total{job="prometheus",rule_group="site"}'
+        values: '0x2 1x17'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: WorkstationAlertHandoffFailed
+        exp_alerts:
+          - exp_labels: {job: prometheus, severity: warning}
+            exp_annotations: {summary: "Check Prometheus alert delivery and Alertmanager readiness"}
+      - eval_time: 4m
+        alertname: WorkstationRuleEvaluationFailed
+        exp_alerts:
+          - exp_labels: {rule_group: site, severity: warning}
+            exp_annotations: {summary: "Check the failing rule group on the private Prometheus Rules page"}
+      - {eval_time: 9m, alertname: WorkstationAlertHandoffFailed, exp_alerts: []}
+      - {eval_time: 9m, alertname: WorkstationRuleEvaluationFailed, exp_alerts: []}

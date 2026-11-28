@@ -10,7 +10,7 @@ stage=$(mktemp -d "$(dirname "$destination")/.howuliking-package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 chart=config/benchmarks/workstation/chart
 helm package "$chart" --destination "$stage"
-cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,tunnel.json,photos-lifecycle.json} "$stage/"
+cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-external-secrets.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,howuliking-visual-shadow.service,tunnel.json,photos-lifecycle.json} "$stage/"
 packages=("$stage"/*.tgz)
 
 # Exercise the packaged chart. Fixture addresses and digests are never shipped as site values.
@@ -21,7 +21,16 @@ for image in api migrate sender nginx kratos pgdog redis model; do
     args+=(--set-string "images.$image=registry.example.test/$image@sha256:$(printf '%064d' 1)")
 done
 helm template app "${packages[0]}" "${args[@]}" > "$stage/rendered.yaml"
-helm template app "${packages[0]}" "${args[@]}" --set production.senderReplicas=1 > "$stage/push.yaml"
+grep -q 'RATING_MODERATION_OBSERVE_ONLY, value: "true"' "$stage/rendered.yaml"
+grep -q 'RATING_MODERATION_SINGLE_OWNER, value: "true"' "$stage/rendered.yaml"
+ocr_args=(--set ppocr.enabled=true,ppocr.observeOnly=true --set-string "images.ppocr=registry.example.test/ppocr@sha256:$(printf '%064d' 1)" --set-string visualShadow.privateIP=10.42.0.1)
+helm template app "${packages[0]}" "${args[@]}" "${ocr_args[@]}" > "$stage/ocr-check.tmp"
+grep -q 'RATING_VISUAL_SHADOW_OCR, value: "true"' "$stage/ocr-check.tmp"
+if grep -q 'name: RATING_MODERATION_SHADOW_TEXT_URL' "$stage/ocr-check.tmp"; then exit 1; fi
+if helm template app "${packages[0]}" "${args[@]}" "${ocr_args[@]}" --set ppocr.device=cuda > /dev/null 2>&1; then exit 1; fi
+rm "$stage/ocr-check.tmp"
+helm template app "${packages[0]}" "${args[@]}" --set production.senderReplicas=1,production.senderMode=firebase > "$stage/push.yaml"
+helm template app "${packages[0]}" "${args[@]}" --set production.senderReplicas=0 > "$stage/no-sender.yaml"
 helm template app "${packages[0]}" "${args[@]}" --set-string monitoring.umamiJournalEnvironment=beta > "$stage/journal.yaml"
 helm template app "${packages[0]}" "${args[@]}" --set-string production.playSigningSha256="$(printf 'AA:%.0s' {1..31})AA" > "$stage/store.yaml"
 python3 - "$stage" <<'PY'
@@ -70,29 +79,37 @@ for component in ("web", "db", "retention"):
         sys.exit("Incorrect journal selection for " + component)
 if "retention_period: 2160h" not in manifest or "max_query_length: 2161h" not in manifest:
     sys.exit("Expected the workstation's 90-day Loki window")
+for claim in ("loki", "prometheus", "tempo", "grafana", "alertmanager", "alloy"):
+    header = f"kind: PersistentVolumeClaim\nmetadata: {{name: {claim}}}"
+    if not any(header in doc and 'storageClassName: "howuliking-log-hdd"' in doc
+               for doc in manifest.split("\n---")):
+        sys.exit(f"Missing HDD claim for {claim}")
 if "name: app-observability" not in bootstrap or "name: live-dashboards" in bootstrap:
     sys.exit("Expected credential synchronization alone during monitoring bootstrap")
-for name, enabled in (("rendered.yaml", False), ("push.yaml", True)):
+for name, running, enabled in (("rendered.yaml", True, False), ("push.yaml", True, True), ("no-sender.yaml", False, False)):
     rendered = (stage / name).read_text()
     targets = {doc.split("  name: ", 1)[1].splitlines()[0] for doc in rendered.split("\n---")
                if "\nkind: ExternalSecret\n" in doc}
     optional = {"app-sender", "app-firebase"}
-    if len(targets) != (12 if enabled else 10):
+    if len(targets) != 10 + int(running) + int(enabled):
         sys.exit("Invalid credential count in " + name)
-    if ("alert: WorkstationSenderReplicasMissing" in rendered) != enabled:
+    if ("alert: WorkstationSenderReplicasMissing" in rendered) != running:
         sys.exit("Sender monitoring does not match deployment in " + name)
     if "app-storage" not in targets or "/photos/staging/" not in rendered or "RATING_STORAGE_PATH_STYLE" not in rendered:
         sys.exit("Missing workstation media deployment")
     if "app-observability" not in targets or "name: live-dashboards" not in rendered:
         sys.exit("Missing workstation observability in " + name)
-    if (targets & optional != (optional if enabled else set())
+    expected_secrets = ({"app-sender"} if running else set()) | ({"app-firebase"} if enabled else set())
+    if ('name: GOOGLE_APPLICATION_CREDENTIALS' in rendered) != enabled:
+        sys.exit("Unexpected Firebase credentials in " + name)
+    if (targets & optional != expected_secrets
             or f'RATING_PUSH_ENABLED, value: "{str(enabled).lower()}"' not in rendered):
         sys.exit("Unexpected Firebase wiring in " + name)
 for expected in (f'RATING_PUBLIC_URL, value: "https://{hosts[0]}"', f'RATING_JWT_ISSUER, value: "https://{hosts[1]}/"'):
     if expected not in manifest:
         sys.exit("Packaged chart is missing " + expected)
 PY
-rm "$stage/store.yaml" "$stage/bootstrap.yaml" "$stage/rendered.yaml" "$stage/push.yaml" "$stage/journal.yaml"
+rm "$stage/no-sender.yaml" "$stage/store.yaml" "$stage/bootstrap.yaml" "$stage/rendered.yaml" "$stage/push.yaml" "$stage/journal.yaml"
 helm pull external-secrets --repo https://charts.external-secrets.io --version 2.15.0 --destination "$stage"
 mkdir -p "$stage/docs/adr" "$stage/docs/runbooks" "$stage/config/pgdog"
 # The optional standalone Umami instance uses the same relative build and SQL paths as the checkout.
@@ -101,13 +118,17 @@ cp compose.umami.yaml "$stage/"
 cp config/images/postgres/Dockerfile "$stage/config/images/postgres/"
 cp config/images/umami/Dockerfile "$stage/config/images/umami/"
 cp config/umami/*.sql "$stage/config/umami/"
+mkdir -p "$stage/apps/moderation"
+cp apps/moderation/{README.md,review.py} "$stage/apps/moderation/"
 mkdir -p "$stage/scripts/moderation-paired-prototype" "$stage/scripts/fixtures"
-cp scripts/moderation-paired-prototype/{stock_image_corpus,stock_image_replay,stock_image_server,stock_native_replay,image_specialist}.py "$stage/scripts/moderation-paired-prototype/"
-cp scripts/fixtures/moderation-stock-image-sources.json "$stage/scripts/fixtures/"
+cp scripts/moderation-paired-prototype/{stock_image_corpus,stock_image_replay,stock_image_server,stock_native_replay,image_specialist,holdout_image_corpus,unsafe_bench_corpus,holdout_results}.py "$stage/scripts/moderation-paired-prototype/"
+cp scripts/fixtures/{moderation-stock-image-sources.json,moderation-holdout-sources.csv} "$stage/scripts/fixtures/"
 cp scripts/umami-init "$stage/scripts/"
 cp scripts/analytics/{backup,restore-choices} "$stage/scripts/analytics/"
+mkdir -p "$stage/config/workstation"
+cp config/workstation/{postgres-1g,notification-subscriptions}.sql "$stage/config/workstation/"
 cp config/pgdog/hosted.example.toml "$stage/config/pgdog/"
-cp scripts/{admit-beta-account.mjs,workstation-db,workstation-deploy,workstation-check,workstation-admission,workstation-android,workstation-fcm,workstation-grafana,workstation-storage,workstation-media,workstation-media-lifecycle} "$stage/"
+cp scripts/{admit-beta-account.mjs,workstation-db,workstation-deploy,workstation-check,workstation-admission,workstation-android,workstation-fcm,workstation-grafana,workstation-storage,workstation-k3d-mounts,workstation-media,workstation-media-lifecycle} "$stage/"
 extra=()
 if [[ -n ${2:-} ]]; then
     python3 - "$2" <<'PYAPK'
@@ -159,10 +180,17 @@ PYAPK
     cp "$2" "$stage/android-workstation.apk"
     extra+=(android-workstation.apk)
 fi
-cp docs/adr/{0002-private-beta-photo-storage.md,0003-privacy-and-gdpr.md,0005-push-notification-service.md,0006-beta-product-analytics.md,0008-beta-user-testing-and-release-evidence.md,0012-workstation-invited-release.md,0013-workstation-acceptance-and-store-review.md,0014-promote-the-running-workstation.md,0015-private-beta-moderation.md} "$stage/docs/adr/"
-cp docs/runbooks/{production-secrets.md,application-chart.md,workstation-benchmarks.md,workstation-observability.md,umami.md,android-push-release-check.md} "$stage/docs/runbooks/"
-cp docs/runbooks/moderation-{prototype.md,paired-evaluation.md,model-selection.md,model-results.csv,visual-study.md,ocr-and-two-images.md,ocr-results.jsonl,stock-image-benchmarks.md,stock-image-results.jsonl} "$stage/docs/runbooks/"
+for adr_doc in docs/adr/*.md docs/adr/*/*.md; do
+    mkdir -p "$stage/${adr_doc%/*}"
+    cp "$adr_doc" "$stage/$adr_doc"
+done
+mkdir -p "$stage/docs/diagrams"
+cp docs/diagrams/{beta-capacity,beta-deployment}.{dot,svg} "$stage/docs/diagrams/"
+cp docs/runbooks/{production-secrets.md,application-chart.md,workstation-benchmarks.md,workstation-observability.md,workstation-resource-budget.md,workstation-production-tuning.md,workstation-postgres.md,umami.md,android-push-release-check.md} "$stage/docs/runbooks/"
+cp docs/runbooks/moderation-{prototype.md,paired-evaluation.md,model-selection.md,model-results.csv,visual-study.md,ocr-and-two-images.md,ocr-results.jsonl,stock-image-benchmarks.md,stock-image-results.jsonl,stock-3090-results.jsonl,workstation-image-policy.csv,independent-holdout.md,holdout-results.csv} "$stage/docs/runbooks/"
 cp docs/moderation-deep-research-brief.docx "$stage/docs/"
-(cd "$stage" && shasum -a 256 *.tgz *.yaml *.conf *.service *.json *.mjs workstation-* ${extra[@]+"${extra[@]}"} config/pgdog/*.toml config/images/*/Dockerfile config/umami/*.sql scripts/umami-init scripts/analytics/* scripts/moderation-paired-prototype/*.py scripts/fixtures/*.json docs/moderation-deep-research-brief.docx docs/adr/*.md docs/runbooks/* > SHA256SUMS)
+checksum=(shasum -a 256)
+if command -v sha256sum >/dev/null; then checksum=(sha256sum); fi
+(cd "$stage" && "${checksum[@]}" *.tgz *.yaml *.conf *.service *.json *.mjs workstation-* ${extra[@]+"${extra[@]}"} apps/moderation/* config/pgdog/*.toml config/workstation/*.sql config/images/*/Dockerfile config/umami/*.sql scripts/umami-init scripts/analytics/* scripts/moderation-paired-prototype/*.py scripts/fixtures/*.json scripts/fixtures/*.csv docs/moderation-deep-research-brief.docx docs/adr/*.md docs/adr/*/*.md docs/runbooks/* docs/diagrams/* > SHA256SUMS)
 mv "$stage" "$destination"
 echo "Verified release package in $destination"

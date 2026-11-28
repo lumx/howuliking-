@@ -68,6 +68,21 @@ case "$action" in
     gate=(-f "$chart/values-moderation-enforcement.yaml" --set-string moderationShadow.privateIP=192.168.50.30 \
       --set-string moderationShadow.textURL=http://192.168.50.30:19441)
     helm template bench "$chart" -n "$namespace" "${ws[@]}" "${gate[@]}" >/dev/null
+    for device in cpu cuda; do
+      helm template bench "$chart" -n "$namespace" "${ws[@]}" "${gate[@]}" \
+        --set "ppocr.enabled=true,ppocr.device=$device" --set-string "ppocr.image=localhost/howuliking-ppocr:$device" >/dev/null
+    done
+    helm template bench "$chart" -n "$namespace" "${ws[@]}" "${gate[@]}" \
+      --set ppocr.enabled=true,ppocr.device=cuda,ppocr.privateIP=172.20.0.3 >/dev/null
+    if helm template bench "$chart" -n "$namespace" "${ws[@]}" "${gate[@]}" \
+         --set ppocr.enabled=true,ppocr.device=cuda,ppocr.privateIP=8.8.8.8 >/dev/null 2>&1; then
+      echo "PP-OCRv5 accepted a public model address." >&2
+      exit 1
+    fi
+    if helm template bench "$chart" -n "$namespace" --set ppocr.enabled=true >/dev/null 2>&1; then
+      echo "PP-OCRv5 accepted an installation without a private model trial." >&2
+      exit 1
+    fi
     if helm template bench "$chart" -n "$namespace" "${ws[@]}" "${gate[@]}" --set moderationShadow.enabled=true >/dev/null 2>&1 ||
        helm template bench "$chart" -n "$namespace" "${ws[@]}" "${gate[@]}" --set-string moderationShadow.textURL=http://192.168.50.31:19441 >/dev/null 2>&1; then
       echo "Publication rehearsal accepted conflicting modes or mismatched model address." >&2
@@ -90,6 +105,10 @@ case "$action" in
       exit 1
     fi
     helm lint "$chart" -n howuliking-live "${site[@]}"
+    if helm template app "$chart" -n howuliking-live "${site[@]}" --set privateBetaModeration.singleOwner=true >/dev/null 2>&1; then
+      echo "Single-owner review must be scoped to the invited workstation." >&2
+      exit 1
+    fi
     invited=(-f config/workstation/values-invited.yaml)
     helm template app "$chart" -n howuliking-live "${site[@]}" "${invited[@]}" >/dev/null
     if helm template app "$chart" -n howuliking-live "${site[@]}" "${invited[@]}" \

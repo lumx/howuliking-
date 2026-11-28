@@ -2,6 +2,7 @@
 !/.env.example
 /.dev/
 /.data/
+/.aws/
 /backend/.data/
 /apps/mobile/dist/
 .DS_Store
@@ -16,3 +17,7 @@ target/
 !/apps/mobile/.env.example
 /packages/api-client/generated/
 __pycache__/
+
+# Locally supplied gated UnsafeBench shards
+/docs/test-00000-of-00001.parquet
+/docs/train-00000-of-00001.parquet

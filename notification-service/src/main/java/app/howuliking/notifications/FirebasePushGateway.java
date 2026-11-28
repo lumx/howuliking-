@@ -30,7 +30,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
 
 @Component
-@Profile({"dev & !prod & !local", "prod & !dev & !local"})
+@Profile({"dev & !prod & !local & !subscriptions-only", "prod & !dev & !local & !subscriptions-only"})
 class FirebasePushGateway implements PushGateway {
     private static final Logger log = LoggerFactory.getLogger(FirebasePushGateway.class);
     private final FirebaseMessaging messaging;
@@ -94,7 +94,7 @@ class FirebasePushGateway implements PushGateway {
 }
 
 @Configuration(proxyBeanMethods = false)
-@Profile({"dev & !prod & !local", "prod & !dev & !local"})
+@Profile({"dev & !prod & !local & !subscriptions-only", "prod & !dev & !local & !subscriptions-only"})
 class FirebasePushConfiguration {
     @Bean(destroyMethod = "delete")
     FirebaseApp firebaseApp(@Value("${RATING_PUSH_WORKER_ENABLED:false}") boolean enabled,

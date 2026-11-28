@@ -26,11 +26,13 @@ monitoring:
   ssdMountpoint: /srv/howuliking-ssd
   umamiJournalEnvironment: ""
   logMountpoint: /srv/howuliking-hdd
+  postgresDatabases: [howuliking_live, howuliking_identity_live]
   hostTargets: []  # Private node-exporter endpoints on the Linux workstation.
 clusterDomain: cluster.local
 # Set to the MacBook's private IPv4 address for native Java processes.
 # Empty runs API and sender pods on the workstation.
 nativeHost: ""
+identityGoMemoryLimit: 200MiB  # Soft Go runtime limit inside the 256Mi Kratos container.
 identityStore: postgres  # sqlite is for existing synthetic installations
 api:
   a: 1
@@ -41,6 +43,17 @@ api:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 768Mi}
 moderation: fixture  # fixture, fault (stalled storage and moderation), or model
+privateBetaModeration:
+  observeOnly: false
+  singleOwner: false
+visualShadow:
+  privateIP: ""  # Private bridge listener on port 19442. Empty disables image sampling.
+ppocr:
+  observeOnly: false
+  enabled: false
+  privateIP: ""  # Optional CUDA container on the isolated k3d network.
+  device: cpu
+  image: ""
 moderationEnforcement:
   enabled: false
 moderationShadow:
@@ -74,6 +87,7 @@ tracing:
 # The default preserves existing disposable installations. Use values-production.yaml for live data.
 environment: workstation
 production:
+  observabilityStorageClass: ""
   runtimeAdmission: false
   rehearsalSigningSha256: "79:88:2C:45:05:DC:71:D2:ED:79:A5:B3:02:58:77:15:FD:8C:9E:49:F1:79:26:02:A6:0E:53:68:F4:46:90:4B"
   playSigningSha256: ""
@@ -83,6 +97,7 @@ production:
   secretsOnly: false  # First production install, before the Flyway hook can use its credentials.
   apiReplicas: 1
   senderReplicas: 0
+  senderMode: firebase  # Existing delivery-enabled sites keep their provider when scaled up.
 device:
   # Dedicated native Android FCM rehearsal. Use private DNS and a publicly trusted TLS Secret.
   domain: ""
@@ -92,6 +107,12 @@ postgres:
   sharedBuffers: 256MB
   effectiveCacheSize: 640MB
 resources:
+  ppocr:
+    requests: {cpu: 2, memory: 1536Mi}
+    limits: {cpu: 2, memory: 2Gi}
+  blackbox:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 96Mi}
   postgres:
     requests: {cpu: 200m, memory: 256Mi}
     limits: {memory: 1Gi}

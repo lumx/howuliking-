@@ -4,6 +4,8 @@ resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
 ssl_certificate /run/beta-tls/fullchain.pem;
 ssl_certificate_key /run/beta-tls/private.key;
 ssl_protocols TLSv1.2 TLSv1.3;
+ssl_session_cache shared:beta_tls:1m;
+ssl_session_timeout 10m;
 
 log_format beta_status 'status=$status duration=$request_time upstream=$upstream_status';
 error_log /dev/stderr emerg;

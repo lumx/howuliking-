@@ -4,7 +4,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: private-rehearsal}
 spec:
-  podSelector: {}
+  podSelector:
+    matchExpressions: [{key: app, operator: NotIn, values: [ppocr]}]
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -18,9 +19,21 @@ spec:
   podSelector: {matchLabels: {component: api}}
   policyTypes: [Egress]
   egress:
+    {{- with .Values.visualShadow.privateIP }}
+    - to: [{ipBlock: {cidr: {{ printf "%s/32" . | quote }}}}]
+      ports: [{protocol: TCP, port: 19442}]
+    {{- end }}
     # The Flyway init container connects to the primary before the API starts.
     - to: [{podSelector: {matchLabels: {app: postgres}}}]
       ports: [{protocol: TCP, port: 5432}]
+    {{- if .Values.ppocr.enabled }}
+    {{- if .Values.ppocr.privateIP }}
+    - to: [{ipBlock: {cidr: {{ printf "%s/32" .Values.ppocr.privateIP | quote }}}}]
+    {{- else }}
+    - to: [{podSelector: {matchLabels: {app: ppocr}}}]
+    {{- end }}
+      ports: [{protocol: TCP, port: 8090}]
+    {{- end }}
     # Keep all in-cluster application calls available while adding only the
     # explicitly configured private text runtime IP as an external destination.
     - to: [{podSelector: {}}]

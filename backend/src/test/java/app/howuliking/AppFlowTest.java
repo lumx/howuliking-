@@ -337,6 +337,35 @@ class AppFlowTest {
     }
 
     @Test
+    void restoringImageEnforcementChecksBothStoredObservationsBeforeAssetReuse() throws Exception {
+        UUID host = profile("reuse_host"), guest = profile("reuse_guest"), asset = UUID.randomUUID();
+        jdbc.sql("insert into friendships(user_id,friend_id) values (:h,:g)").param("h",host).param("g",guest).update();
+        jdbc.sql("insert into media_assets(id,owner_id,kind,ready) values (:id,:h,'ROUND',true)")
+                .param("id",asset).param("h",host).update();
+        var body = json.writeValueAsString(Map.of("title","Test","questions",List.of("Which?"),"assetId",asset,
+                "recipients",Map.of("friendIds", List.of(guest), "groupIds", List.of())));
+        record PreviousObservation(String main, String thumbnail, String error) {}
+        for (var previous : List.of(
+                new PreviousObservation("allow", "flag", "PHOTO_FLAGGED"),
+                new PreviousObservation("flag", "same", "PHOTO_FLAGGED"),
+                new PreviousObservation("allow", "unavailable", "PHOTO_REUPLOAD_REQUIRED"),
+                new PreviousObservation("pending", "same", "PHOTO_REUPLOAD_REQUIRED"),
+                new PreviousObservation("allow", "allow", ""),
+                new PreviousObservation("allow", "same", ""))) {
+            var main = Map.of("openModerate", Map.of("outcome", previous.main()), "singGuard","gore");
+            var thumbnail = previous.thumbnail().equals("same") ? Map.of("sameAs", "main")
+                    : Map.of("openModerate", Map.of("outcome", previous.thumbnail()));
+            var result = Map.of("version",1,"mode","observe","variants",Map.of("main",main,"thumbnail",thumbnail));
+            jdbc.sql("update media_assets set moderation_result=cast(:r as jsonb) where id=:id")
+                    .param("r",json.writeValueAsString(result)).param("id",asset).update();
+            var response = http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", UUID.randomUUID())
+                    .contentType(MediaType.APPLICATION_JSON).content(body));
+            if (previous.error().isEmpty()) response.andExpect(status().isOk());
+            else response.andExpect(status().is(422)).andExpect(jsonPath("$.code").value(previous.error()));
+        }
+    }
+
+    @Test
     void pngLabeledAsJpegCannotPublishInEitherRoundPhotoSlot() throws Exception {
         UUID host = profile("formatreviewhost");
         UUID guest = profile("formatreviewguest");

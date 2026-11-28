@@ -1,0 +1,29 @@
+// Deploy-time dependencies for the persistent workstation. Arrows point to consumers.
+digraph beta_deployment {
+  graph [rankdir=TB, bgcolor="white", pad=0.25, nodesep=0.4, ranksep=0.38,
+         fontname="Helvetica", fontcolor="#19344a", fontsize=23, labelloc=t,
+         label="How Helm brings up the invited beta\n"];
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=12,
+        fillcolor="#edf5ff", color="#719cc5", fontcolor="#19344a", margin="0.16,0.11"];
+  edge [fontname="Helvetica", fontsize=10, color="#577487", fontcolor="#365669", arrowsize=0.7];
+  values [label="Application values · later files override earlier keys\nChart defaults → values-production.yaml → values-invited.yaml → private site values\nImage overlays pin the deployable artifacts"];
+  app [label="Helm release app · howuliking-beta\nhowuliking-workstation 0.15.0 · revision 13"];
+  eso [label="Helm release external-secrets\nChart 2.15.0 · namespace external-secrets"];
+  {rank=same; app; eso}
+  bao [label="OpenBao subchart\nPrivate Raft member · TLS · HDD audit"];
+  synced [fillcolor="#e9f5f0",color="#77a890",label="External Secrets reconciliation\n11 scoped Kubernetes Secrets · 5 min refresh"];
+  flyway [fillcolor="#fff5e4",color="#be985e",label="Flyway pre-install / pre-upgrade Job\nUses the direct primary · live schema V49"];
+  db [fillcolor="#fff5e4",color="#be985e",label="PostgreSQL primary\nSeparate namespace howuliking-beta-data"];
+  pods [fillcolor="#e9f5f0",color="#77a890",label="Application release workloads\nSpring API · notification service (subscriptions only)\nNGINX, Kratos, PgDog, Redis, SeaweedFS, CPU models\nPrivate Grafana, Prometheus, Loki, Tempo, Alloy, alerts and exporters"];
+  host [fillcolor="#f2effb",color="#9d90c1",label="Provisioned on Fedora\ncloudflared connector · SingGuard GPU service\nSSD and HDD mounts for retained volumes"];
+  values -> app;
+  app -> bao [label="fresh install · secretsOnly"];
+  bao -> synced [label="KV v2 service bundles"];
+  eso -> synced [label="controller reconciles"];
+  synced -> flyway [label="8 bootstrap secrets ready"];
+  flyway -> db [label="migrates before rollout",constraint=false];
+  {rank=same; flyway; db}
+  flyway -> pods [label="successful hook permits rollout"];
+  host -> pods [label="ingress, shadow inference and storage",constraint=false];
+  {rank=same; host; pods}
+}

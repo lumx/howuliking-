@@ -29,7 +29,7 @@ scrape_configs:
     static_configs: [{targets: ["postgres-exporter:9187"]}]
     metric_relabel_configs:
       - {source_labels: [__name__], regex: "pg_up|pg_stat_database_(numbackends|deadlocks|xact_commit|xact_rollback|blks_read|blks_hit)|pg_database_size_bytes", action: keep}
-      - {source_labels: [datname], regex: "|howuliking_(live|identity_live)", action: keep}
+      - {source_labels: [datname], regex: {{ printf "|%s" (join "|" .Values.monitoring.postgresDatabases) | quote }}, action: keep}
   {{- range $job, $port := dict "pgdog" 9090 "prometheus" 9090 "alloy" 12345 "loki" 3100 "tempo" 3200 "alertmanager" 9093 "grafana" 3000 }}
   - job_name: {{ $job }}
     static_configs: [{targets: ["{{ $job }}:{{ $port }}"]}]

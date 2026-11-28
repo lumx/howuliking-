@@ -82,7 +82,8 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   const [shareError, setShareError] = useState('');
   const [reportSent, setReportSent] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [dialog, setDialog] = useState<'menu' | 'report' | 'photo' | Confirmation>();
+  const [dialog, setDialog] = useState<'menu' | 'report' | 'reportPhoto' | 'photo' | Confirmation>();
+  const reporting = dialog === 'report' || dialog === 'reportPhoto';
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const ballotHeading = useRef<ComponentRef<typeof Text>>(null);
   const focusBallotHeading = useRef(false);
@@ -432,6 +433,12 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   const ballots = isHost && summary ? results?.ballots : undefined;
   const deadline = closed ? 'Voting ended' : `Closes ${dateTime.format(round.closesAt)}`;
 
+  function openReport(form: 'report' | 'reportPhoto') {
+    setActionError('');
+    setReportSent(false);
+    setDialog(form);
+  }
+
   function roundOptions() {
     if (isHost) return <>
       {(!closed || inviteAttempt) && <Button label={inviteAttempt ? 'Check invite delivery' : 'Invite more friends'}
@@ -475,11 +482,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
           exitScreen(router);
         },
       })} />}
-      <Button label="Report this round" variant="secondary" onPress={() => {
-        setActionError('');
-        setReportSent(false);
-        setDialog('report');
-      }} />
+      <Button label="Report this round" variant="secondary" onPress={() => openReport('report')} />
     </>;
   }
 
@@ -622,6 +625,8 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
             }} />
             {canSeeResults && <Text accessibilityRole="header" style={styles.screenName}>{isHost ? 'Host results' : 'Round results'}</Text>}
             <View style={styles.roundActions}>
+              {!isHost && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
+                disabled={busy} onPress={() => openReport('report')} />}
               {canShareLink && <IconButton label="Share invite link" icon="share-outline" onPress={shareInviteLink} />}
               <IconButton label="Round options" icon="ellipsis-horizontal" onPress={() => setDialog('menu')} disabled={busy} />
             </View>
@@ -660,7 +665,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
                 action={{ label: 'Try again', onPress: retry }} />
             : <Notice message={offline ? 'You’re offline. This round may be out of date.' : 'This round may be out of date.'}
                 tone="info" action={{ label: 'Try again', onPress: retry }} />) : null}
-          {!showInviteDialog && !(canVote && reviewing) && !missedVoting && dialog !== 'report' && actionError
+          {!showInviteDialog && !(canVote && reviewing) && !missedVoting && !reporting && actionError
             ? <Notice message={actionError} /> : null}
           {reportSent ? <Notice message="Report sent." tone="success" /> : null}
           {inviteMessage ? <Notice message={inviteMessage} tone="success" /> : null}
@@ -704,11 +709,14 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
           requestBallots.current?.(false);
         }} />}
       {inviteDialog}
-      {dialog === 'report' && <SafetyReportDialog type="ROUND" target={id} onClose={() => setDialog(undefined)}
+      {reporting && <SafetyReportDialog type={dialog === 'reportPhoto' ? 'PHOTO' : 'ROUND'} target={id} onClose={() => setDialog(undefined)}
         onUnavailable={denyAccess} onSent={() => { setDialog(undefined); setReportSent(true); }} />}
-      {dialog && dialog !== 'report' && <Dialog title={dialog === 'menu' ? 'Round options' : dialog === 'photo' ? round.title : dialog.label}
+      {dialog && !reporting && <Dialog title={dialog === 'menu' ? 'Round options' : dialog === 'photo' ? round.title : dialog.label}
         closeLabel={dialog === 'photo' ? 'Close photo' : undefined} onClose={() => setDialog(undefined)}>
-        {dialog === 'photo' ? <RoundPhoto assetId={round.assetId} sessionId={sessionId} /> : dialog === 'menu' ? roundOptions() : <>
+        {dialog === 'photo' ? <>
+          <RoundPhoto assetId={round.assetId} sessionId={sessionId} />
+          {!isHost && <Button label="Report this photo" variant="secondary" onPress={() => openReport('reportPhoto')} />}
+        </> : dialog === 'menu' ? roundOptions() : <>
           <Text style={styles.note}>{dialog.message}</Text>
           <Button label={dialog.label} variant="danger" onPress={() => {
             setDialog(undefined);

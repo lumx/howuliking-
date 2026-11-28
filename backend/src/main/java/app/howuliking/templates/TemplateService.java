@@ -145,8 +145,9 @@ public class TemplateService {
         boolean tagsChanged = request.tagIds() != null && !request.tagIds().equals(previous.tagIds());
         String previousVisibility = previous.listed() ? "LISTED" : previous.shareId() != null ? "LINK" : "PRIVATE";
         boolean visibilityChanged = request.visibility() != null && !request.visibility().equals(previousVisibility);
-        boolean contentChanged = questionsChanged || tagsChanged || !previous.name().equals(request.name().trim())
+        boolean textChanged = questionsChanged || !previous.name().equals(request.name().trim())
                 || (request.description() != null && !request.description().equals(previous.description()));
+        boolean contentChanged = textChanged || tagsChanged;
         if ((contentChanged || visibilityChanged) && expectedRevision != null && expectedRevision != previous.editRevision())
             throw new ApiFailure(HttpStatus.CONFLICT, "TEMPLATE_CHANGED", "This template changed on another device.");
         if (previous.borrowed() || previous.everListed() && questionsChanged)
@@ -164,7 +165,15 @@ public class TemplateService {
             if (questionsChanged) replaceQuestions(id, request.questions());
             if (tagsChanged) replaceTags(id, request.tagIds());
         }
-        if (contentChanged && shared) requirePrepared(get(owner, id));
+        if (contentChanged && shared) {
+            var edited = get(owner, id);
+            requirePrepared(edited);
+            if (textChanged && previous.shareId() != null && screening.observingText()) {
+                boolean flagged = screening.checkText(TextSurface.TEMPLATE, edited.name(), edited.description(),
+                        String.join(" ", edited.questions()));
+                screening.recordText(TextSurface.TEMPLATE, id, flagged);
+            }
+        }
         if (visibilityChanged) return setVisibility(owner, id, request.visibility());
         return get(owner, id);
     }
@@ -205,13 +214,15 @@ public class TemplateService {
         }
         var template = get(owner, id);
         if (template.borrowed()) throw new ApiFailure(HttpStatus.CONFLICT,"BORROWED_COPY","Customize this copy before sharing it.");
-        screening.checkText(TextSurface.TEMPLATE, template.name(), template.description(), String.join(" ", template.questions()));
+        boolean flagged = screening.checkText(TextSurface.TEMPLATE, template.name(), template.description(),
+                String.join(" ", template.questions()));
         requirePrepared(template);
         if (template.shareId() != null) {
             return template;
         }
         String share = UUID.randomUUID().toString();
         jdbc.update("update templates set visibility='PUBLIC',public_token=?,updated_at=now() where id=?", share, id);
+        screening.recordText(TextSurface.TEMPLATE, id, flagged);
         return get(owner, id);
     }
 
@@ -222,7 +233,10 @@ public class TemplateService {
     }
 
     private TemplateView unpublishLocked(UUID owner, UUID id) {
-        jdbc.update("update templates set visibility='UNPUBLISHED',public_token=null,updated_at=now() where id=? and visibility='PUBLIC'", id);
+        jdbc.update("""
+                update templates set visibility='UNPUBLISHED',public_token=null,updated_at=now(),
+                    text_moderation_at=null,text_moderation_result=null where id=? and visibility='PUBLIC'
+                """, id);
         return get(owner, id);
     }
 

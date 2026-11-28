@@ -55,13 +55,16 @@ def main():
     cli.add_argument("--device", required=True, help="Accelerator from llama-server --list-devices, e.g. CUDA0 or MTL0")
     cli.add_argument("--port", type=int, default=19578)
     cli.add_argument("--passes", type=int, default=2)
+    cli.add_argument("--case-list", type=Path, help="Frozen holdout requests for the replay")
     args = cli.parse_args()
     if args.out.exists() or not (args.root / "manifest.json").is_file() or args.passes < 1:
         cli.error("Provide a prepared corpus, new output file and at least one pass")
     url = f"http://127.0.0.1:{args.port}"
     # Refuse an occupied port before contacting another server or collecting mixed timings.
     with socket.socket() as check:
+        check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         check.bind(("127.0.0.1", args.port))
+        check.listen(1)
     (model, projector), template = download_files(args.arm, args.root)
     command = ["llama-server", "-m", model, "--mmproj", projector, *template, "--alias", "stock-image",
                "-c", "4096", "-np", "1", "-ngl", "all", "-t", "4", "--device", args.device,
@@ -83,8 +86,11 @@ def main():
                     time.sleep(1)
                 else:
                     raise TimeoutError("Model server did not become ready")
-            subprocess.run([sys.executable, str(HERE / "stock_image_replay.py"), args.arm, str(args.root),
-                            str(args.out), "--port", str(args.port), "--passes", str(args.passes)], check=True)
+            replay = [sys.executable, str(HERE / "stock_image_replay.py"), args.arm, str(args.root),
+                      str(args.out), "--port", str(args.port), "--passes", str(args.passes)]
+            if args.case_list is not None:
+                replay.extend(["--case-list", str(args.case_list)])
+            subprocess.run(replay, check=True)
         finally:
             server.terminate()
             try:

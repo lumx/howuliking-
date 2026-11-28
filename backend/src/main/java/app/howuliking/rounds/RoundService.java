@@ -111,7 +111,7 @@ public class RoundService {
                 sortedIds(selection.getGroupIds()));
         if (request.getSourceEditionId()!=null || request.getMeasurementRevision()!=null)
             fingerprint=replay.fingerprint(fingerprint,request.getSourceEditionId(),request.getMeasurementRevision());
-        screening.checkText(TextSurface.ROUND, title, String.join(" ", questions));
+        boolean textFlagged = screening.checkText(TextSurface.ROUND, title, String.join(" ", questions));
         var existing = published(owner, key);
         if (existing.isPresent()) {
             return replayRound(owner, existing.get(), fingerprint);
@@ -153,6 +153,7 @@ public class RoundService {
             return replayRound(owner, published(owner, key).orElseThrow(), fingerprint);
         }
         UUID id = created.get();
+        screening.recordText(TextSurface.ROUND, id, textFlagged);
         jdbc.sql("""
                 insert into round_questions(round_id, position, prompt)
                 select :id, position-1, prompt from unnest(:questions::text[]) with ordinality as q(prompt,position)

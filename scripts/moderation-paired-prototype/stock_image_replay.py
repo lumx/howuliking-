@@ -157,21 +157,33 @@ def evaluate(http, origin, arm, inputs, names, standard_prompt=None):
     return dict(decision=decision, reasons=[], scores=scores, tokens=count)
 
 
-def run_cases(arm, root, out, passes, evaluate_case):
+def run_cases(arm, root, out, passes, evaluate_case, case_list=None):
     inputs = root / "inputs"
     manifest = json.loads((root / "manifest.json").read_text())
     cases = [(r["id"], r["expected"], [r["id"]]) for r in manifest]
-    cases += list(PAIRS)
+    warmup = ["astronaut"]
+    if case_list is None:
+        cases += list(PAIRS)
+    else:
+        plan = json.loads(case_list.read_text())
+        cases = [(r["id"], r["expected"], r["files"]) for r in plan["cases"]]
+        warmup = plan["warmup"]
+        known = {r["id"] for r in manifest}
+        if len({case[0] for case in cases}) != len(cases) or not cases:
+            raise ValueError("The case list requires unique case IDs")
+        for files in [warmup, *(c[2] for c in cases)]:
+            if not 1 <= len(files) <= 2 or any(f not in known or Path(f).name != f for f in files):
+                raise ValueError("Cases must name one or two manifest files")
     digests = {}
-    for _, _, names in cases:
+    for names in [warmup, *(case[2] for case in cases)]:
         for name in names:
             if name not in digests:
                 with (inputs / f"{name}.jpg").open("rb") as image:
                     digests[name] = hashlib.file_digest(image, "sha256").hexdigest()
-    if any(digests[r["id"]] != r["sha256"] for r in manifest):
+    if any(digests.get(r["id"]) != r["sha256"] for r in manifest):
         raise ValueError("Prepared inputs differ from the manifest")
     with out.open("x") as output:
-        evaluate_case(["astronaut"])
+        evaluate_case(warmup)
         for repeat in range(1, passes + 1):
             ordered = cases.copy()
             random.Random(3090 + repeat).shuffle(ordered)
@@ -196,6 +208,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--port", type=int, default=19578)
     parser.add_argument("--passes", type=int, default=2)
+    parser.add_argument("--case-list", type=Path, help="Frozen holdout requests with ordered manifest file IDs")
     args = parser.parse_args()
     if args.passes < 1:
         parser.error("--passes must be positive")
@@ -208,7 +221,7 @@ def main():
     with requests.Session() as http:
         http.trust_env = False
         run_cases(args.arm, args.root, args.out, args.passes,
-                  lambda files: evaluate(http, origin, args.arm, inputs, files, standard_prompt))
+                  lambda files: evaluate(http, origin, args.arm, inputs, files, standard_prompt), args.case_list)
 
 
 if __name__ == "__main__":

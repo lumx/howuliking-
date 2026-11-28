@@ -141,10 +141,27 @@ class ModerationActivityTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].targetType").value("ROUND")).andReturn();
         UUID report = UUID.fromString(json.readTree(queue.getResponse().getContentAsString()).get(0).get("id").asText());
 
+        http.perform(get("/v1/moderation/reports/{id}/review", report).with(as(MODERATOR)))
+                .andExpect(status().isForbidden());
+        http.perform(get("/v1/moderation/reports/{id}/review", report).with(as(reporter)))
+                .andExpect(status().isForbidden());
+        http.perform(get("/v1/moderation/reports/{id}/review", round).with(moderator()))
+                .andExpect(status().isNotFound());
+        http.perform(get("/v1/moderation/reports/{id}/review", report).with(moderator()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.available").value(true))
+                .andExpect(jsonPath("$.title").isString()).andExpect(jsonPath("$.questions").isArray())
+                .andExpect(jsonPath("$.reporterId").doesNotExist());
+        http.perform(get("/v1/moderation/reports/{id}/photo", report).with(as(reporter)))
+                .andExpect(status().isForbidden());
+        assertThat(jdbc.sql("select count(*) from report_review_access where report_id=:id and moderator_id=:operator")
+                .param("id", report).param("operator", MODERATOR).query(Integer.class).single()).isEqualTo(1);
+
         http.perform(patch("/v1/moderation/reports/{id}", report).with(moderator())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"REMOVE\"}"))
                 .andExpect(status().isNoContent());
 
+        http.perform(get("/v1/moderation/reports/{id}/review", report).with(moderator()))
+                .andExpect(status().isNotFound());
         assertThat(jdbc.sql("select status from rounds where id = :id").param("id", round)
                 .query(String.class).single()).isEqualTo("DELETED");
         assertThat(jdbc.sql("select action from reports where id = :id").param("id", report)

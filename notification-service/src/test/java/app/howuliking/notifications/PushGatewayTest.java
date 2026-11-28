@@ -17,6 +17,18 @@ class PushGatewayTest {
             .withUserConfiguration(FixturePushGateway.class, FirebasePushConfiguration.class, FirebasePushGateway.class);
 
     @Test
+    void subscriptionsOnlyDoesNotInstantiateFirebaseOrClaimWork() {
+        profiles.withUserConfiguration(DispatchWorker.class, NotificationListener.class)
+                .withPropertyValues("spring.profiles.active=prod,subscriptions-only", "RATING_PUSH_WORKER_ENABLED=true")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(PushGateway.class);
+                    assertThat(context).doesNotHaveBean(DispatchWorker.class);
+                    assertThat(context).doesNotHaveBean(NotificationListener.class);
+                });
+    }
+
+    @Test
     void fixtureRequiresAnExplicitLocalProfile() {
         profiles.run(context -> assertThat(context).doesNotHaveBean(PushGateway.class));
         profiles.withPropertyValues("spring.profiles.active=local")

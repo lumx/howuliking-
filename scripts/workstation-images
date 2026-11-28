@@ -16,7 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"api": "api", "sender": "notification-service", "migrate": "migrate"}
 CONTEXTS = {"nginx": "config/images/auth-ingress", "redis": "config/images/redis",
-            "kratos": "config/images/kratos", "model": "config/openmoderate"}
+            "kratos": "config/images/kratos", "model": "config/openmoderate", "ppocr": "config/images/ppocr"}
 # Linux/amd64 manifest of the chart's PgDog v0.1.65.
 PGDOG = "ghcr.io/pgdogdev/pgdog@sha256:dc03f1e6c1b3b8da4df6fdf281e1fe8430dbbfb954a6b893a6e111d75569d296"
 NAMES = [*TARGETS, *CONTEXTS, "pgdog", "storage"]
@@ -100,7 +100,7 @@ def build(directory, monitoring=False):
 def install(directory):
     subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=directory, check=True)
     values = json.loads((directory / "images.json").read_text())["images"]
-    if set(values) not in (set(NAMES), set(MONITORING)):
+    if set(values) not in (set(NAMES), set(NAMES) - {"ppocr"}, set(MONITORING)):
         raise ValueError("Incomplete or unexpected image set")
     for name in values:
         archive = directory / f"{name}.oci"

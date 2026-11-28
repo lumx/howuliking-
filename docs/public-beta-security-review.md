@@ -1,8 +1,54 @@
 # Public beta code and security review
 
-21 November 2026. The starting checkout was clean at `e0092ea`. This register follows the [first architecture review](../ARCHITECTURE_REVIEW.md). The [beta checklist](../TODO.md) tracks the wider release. Three independent GPT-6.2 Astra reviewers used extra-high reasoning for backend privacy, native privacy and release infrastructure. The coordinating review covered cross-stack behavior and integration checks. Hosted controls and device-only checks remain open until verified on their respective targets.
+The 21 November application review started from a clean checkout at `e0092ea`. This register follows the [first architecture review](../ARCHITECTURE_REVIEW.md). The [beta checklist](../TODO.md) tracks the wider release. Three independent GPT-6.2 Astra reviewers used extra-high reasoning for backend privacy, native privacy and release infrastructure. The coordinating review covered cross-stack behavior and integration checks. Hosted controls and device-only checks remain open until verified on their respective targets.
 
-## Findings and fixes
+## Invited workstation infrastructure review · 28 November 2026
+
+Reviewed the persistent K3s beta, Helm release `app` revision 13 (chart 0.15.0, Flyway V49). The checks used live Kubernetes configuration, authorization decisions, PostgreSQL privilege queries, two ordinary HTTPS requests and a local scan of eight deployed Linux/amd64 images. This audit covers the deployed controls and identified packages. Cloudflare account-wide settings, full network enforcement, restore from off-host backups and code-path reachability for the CVEs require separate evidence.
+
+### Findings to carry into the next release
+
+| Priority | Finding | Follow-up |
+| --- | --- | --- |
+| High | The **Kratos** binary contains four High package findings. **OpenBao** contains two, both for the same advisory in different major versions of go-jose. | For OpenBao, qualify a vendor image with go-jose v4 ≥4.1.6 and review the remaining v3 dependency. For Kratos, track the vendor’s disposition for each bundled library. Re-scan the pinned replacements and rehearse sign-in and OpenBao recovery before rollout. |
+| Medium | The notification service has private ingress and restricted SQL grants. Its pod has no egress policy, and its container lacks an explicit privilege-escalation prohibition. Across the 19 running application-namespace pods, three set that prohibition on every regular container. | Start with the subscriptions-only worker. Qualify restricted egress for DNS, PgDog, Redis and the configured trace collector, drop unnecessary capabilities and exercise reconciliation before rolling out the policy. |
+| Recovery | PostgreSQL has one primary, zero streaming standbys and WAL archiving disabled. Operator credential inputs and recovery material also exist on this workstation. File permissions alone do not establish independent custody. | Verify an encrypted off-host backup and a matched restore. Keep independent OpenBao recovery material and record the achieved recovery point. |
+| Beta access | The single-owner moderator allowlist was empty. The app denies live owner review until the owner is assigned. | Assign the owner privately before relying on manual review for tester reports. The invited beta uses the documented email-code policy. |
+
+### Effective controls
+
+- **Exposure.** The k3d API port was published only on host loopback. The tunnel connector published no host ports. The sole Service with an external IP was `tunnel-origin`, bound to the private bridge on 8443. No NodePort or LoadBalancer Service was present. Normal public requests had valid TLS certificates and returned 401 for the unauthenticated account endpoint and 200 for the public signing keys.
+- **Workload and secret access.** The app and data namespaces had default-deny ingress policies. Application, Redis, database, model and telemetry access had workload-specific ingress rules. OpenModerate and PP-OCRv5 had deny-all egress. No running application-namespace pod used privileged mode, host networking or a hostPath volume in its pod spec. The k3d node container itself runs privileged, making host administration part of the trust boundary.
+- **Credentials.** K3s reported Secret encryption enabled with matching server hashes. All eleven ExternalSecrets were Ready. ESO used TLS with a configured CA and a namespace-scoped service account. Effective RBAC allowed its controller to read and update Secrets in the beta namespace and denied those verbs in `kube-system` and `external-secrets`. The beta default, log-reader and store-reader accounts could not get Kubernetes Secrets. The private kubeconfig was mode 0600 and the three inspected operator directories were 0700.
+- **Notification isolation.** PostgreSQL reported TLS enabled. Its subscription-worker role could update the dirty-revision column, could not read the device-token column, and could not delete notification intents. API enqueue was disabled. Revision 13 had already passed the disposable cache-fill and queue-preservation check, plus 27 live metric and endpoint checks. [Notification-service configuration](runbooks/application-chart.md#production-site-inputs)
+
+The focused regression pass exercised three owner-authorization cases against disposable PostgreSQL, including ordinary-user denial and stale moderation decisions. The two changed mobile report test files also passed. The staged release snapshot was checked for credential patterns. Downloaded dataset shards and private operator files stay outside Git.
+
+### Deployed image scan
+
+Trivy 0.76.2 used its 28 November 2026 13:03 UTC advisory database. The scan covered OS and recognized application packages at High and Critical severity. Each image came from the workstation container runtime. Config digest prefixes identify the local amd64 variant. A finding counts one package/advisory pair. The six findings correspond to four distinct CVEs.
+
+| Workload | Image config SHA-256 prefix | Critical | High |
+| --- | --- | ---: | ---: |
+| Spring API | `a75d73fe871a78e6` | 0 | 0 |
+| Notification service | `39529af394d40af0` | 0 | 0 |
+| NGINX | `bee34c11e709afa8` | 0 | 0 |
+| Kratos | `a41f89969a5577f2` | 0 | 4 |
+| PgDog | `1916296ee378c75c` | 0 | 0 |
+| Redis | `530aa5c42b6ce7a1` | 0 | 0 |
+| OpenBao | `2c755623159d92d5` | 0 | 2 |
+| PostgreSQL | `fb99442974a12680` | 0 | 0 |
+
+| Workload | Advisory | Bundled dependency | Fixed version listed by scanner |
+| --- | --- | --- | --- |
+| Kratos and OpenBao | CVE-2026-116587 | go-jose/v3 3.0.5 | None listed |
+| Kratos | CVE-2026-32286 | pgproto3/v2 2.3.3 | None listed |
+| Kratos | CVE-2026-41567 and CVE-2026-42306 | docker/docker 28.3.3+incompatible | None listed |
+| OpenBao | CVE-2026-116587 | go-jose/v4 4.1.4 | 4.1.6 |
+
+The scanner recognized OS packages for PgDog. That result does not establish coverage of statically linked Rust dependencies. Model images, GPU runtime, monitoring stack, node OS, ESO and tunnel binaries were outside this scan. [Trivy container scanning](https://trivy.dev/docs/latest/guide/target/container_image/) · [Kubernetes restricted pod controls](https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted)
+
+## Application findings and fixes · 21 November 2026
 
 | Priority | Finding | Change and evidence |
 | --- | --- | --- |
@@ -80,7 +126,7 @@ All 12 previously reported critical package/advisory pairs cleared across the fi
 
 ## Open findings and release checks
 
-The app enforces a 30-second visibility deadline for private rounds and limits new rounds to 100 active recipients. The target-host release gates are recorded in [ADR 0004](adr/0004-closed-round-privacy-and-beta-capacity.md).
+The app enforces a 30-second visibility deadline for private rounds and limits new rounds to 100 active recipients. The target-host release gates are tracked in [ADR 0001](adr/todo/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
 
 - [ ] **Release artifact scan.** Scan the assembled release images on the target platform, record their immutable digests, and triage outstanding high advisories for runtime reachability and remediation or explicit acceptance. The CSV covers the image platforms listed above.
 - [x] **Email-change UX.** The app uses the verification continuation from Kratos after a settings change. The signed local check covered the original code, an explicit resend, an incorrect code, expiry and the verified address. [Candidate review](workstation-beta-review.md)

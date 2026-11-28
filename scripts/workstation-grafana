@@ -125,6 +125,14 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             mounts = json.loads(read("configmap/live-metrics", "-o",
                                      r"jsonpath={.data.workstation-filesystems\.json}"))
             checks.update(filesystem_checks(mounts))
+            checks["Prometheus discovers Alertmanager"] = 'min(prometheus_notifications_alertmanagers_discovered{job="prometheus"}) >= bool 1'
+            checks["Alertmanager loaded its configuration"] = 'min(alertmanager_config_last_reload_successful{job="alertmanager"}) == bool 1'
+            database_board = get("/api/dashboards/uid/site-postgres")["dashboard"]
+            databases = next(v["query"].split(",") for v in database_board["templating"]["list"]
+                             if v["name"] == "database")
+            for database in databases:
+                checks["PostgreSQL samples for " + database] = (
+                    'count(pg_stat_database_numbackends{job="postgres",datname=' + json.dumps(database) + '}) > bool 0')
             for name in ("redis_up", "pg_up"):
                 checks[name] = "min(" + name + ")"
             checks["API replica scrapes"] = 'count(up{job="spring"} == 1) == bool ' + str(int(
@@ -144,7 +152,10 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
                 probes.append("umami")
             checks.update({name: f'min(probe_success{{service="{name}"}})' for name in probes})
             synced = 'sum(externalsecret_status_condition{namespace=%s,name=~"app-.*",condition="Ready",status="True"})' % json.dumps(namespace)
-            checks["synchronized site credentials"] = f"{synced} == bool {9 + int(media) + (2 if replicas else 0)}"
+            sender = json.loads(read("deploy/notification-service", "-o", "json"))["spec"]["template"]["spec"]["containers"][0]
+            firebase = bool(replicas) and any(e["name"] == "RATING_PUSH_WORKER_ENABLED" and e.get("value") == "true"
+                                              for e in sender["env"])
+            checks["synchronized site credentials"] = f"{synced} == bool {9 + int(media) + int(bool(replicas)) + int(firebase)}"
             pending = checks.copy()
             deadline = time.monotonic() + 120
             while pending:

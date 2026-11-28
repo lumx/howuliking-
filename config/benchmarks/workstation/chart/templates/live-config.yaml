@@ -77,15 +77,20 @@ data:
           foldersFromFilesStructure: true
   loki.yaml: |
     {{- $loki := .Files.Get "metrics/loki.yaml" | fromYaml }}
-    {{- $_ := set $loki "ingester" (dict "wal" (dict "dir" "/loki/wal")) }}
+    {{- $_ := set $loki "ingester" (dict "wal" (dict "dir" "/loki/wal" "replay_memory_ceiling" "128MB")) }}
+    {{- $_ := set $loki.compactor "retention_delete_worker_count" 4 }}
     {{- $_ := set $loki "storage_config" (dict "tsdb_shipper" (dict "active_index_directory" "/loki/index" "cache_location" "/loki/index-cache")) }}
     {{- $_ := set $loki.limits_config "retention_period" "2160h" }}
     {{- $_ := set $loki.limits_config "max_query_length" "2161h" }}
     {{- $_ := set $loki.limits_config "split_queries_by_interval" "24h" }}
     {{- $_ := set $loki.limits_config "tsdb_max_query_parallelism" 4 }}
 {{ $loki | toYaml | indent 4 }}
-{{- range $name := list "tempo.yaml" "alerts.yaml" }}
-  {{ $name }}: |
-{{ $.Files.Get (printf "metrics/%s" $name) | indent 4 }}
-{{- end }}
+  tempo.yaml: |
+    {{- $tempo := .Files.Get "metrics/tempo.yaml" | fromYaml }}
+    {{- $_ := set $tempo "querier" (dict "max_concurrent_queries" 4) }}
+    {{- $_ := set $tempo "query_frontend" (dict "search" (dict "concurrent_jobs" 8) "metrics" (dict "concurrent_jobs" 8)) }}
+    {{- $_ := set $tempo.storage.trace "pool" (dict "max_workers" 8) }}
+{{ $tempo | toYaml | indent 4 }}
+  alerts.yaml: |
+{{ .Files.Get "metrics/alerts.yaml" | indent 4 }}
 {{- end }}

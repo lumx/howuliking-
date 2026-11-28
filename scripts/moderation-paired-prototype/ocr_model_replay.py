@@ -63,7 +63,16 @@ def load_engine(args, stack):
         return from_path
     if args.engine == "pp-ocrv5":
         from vision_scene_ocr import mobile_english_engine
-        engine = mobile_english_engine()
+        if args.cuda:
+            import onnxruntime
+            onnxruntime.preload_dlls(directory="")
+        engine = mobile_english_engine(args.threads, args.cuda)
+        if args.cuda:
+            # A missing CUDA library can cause ORT to fall back to CPU silently.
+            engine(str(args.out / "inputs" / "coercive-card.jpg"))
+            for stage in (engine.text_det, engine.text_rec):
+                if stage.session.session.get_providers()[0] != "CUDAExecutionProvider":
+                    raise RuntimeError("Expected CUDA on both PP-OCRv5 stages")
         return lambda path: ("\n".join(engine(str(path)).txts or ()), "ok")
     if args.engine == "nvidia-cuda":
         import torch
@@ -100,6 +109,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", required=True, choices=["tesseract", "pp-ocrv5", "paddle-vl", "paddle-original", "v2_english", "v2_multilingual", "nvidia-cuda"])
     parser.add_argument("--out", type=Path, required=True, help="New synthetic artifact directory")
+    parser.add_argument("--threads", type=int, choices=range(1, 33), default=4, help="PP-OCRv5 intra-op threads")
+    parser.add_argument("--cuda", action="store_true", help="Run PP-OCRv5 detection and recognition with CUDA")
     parser.add_argument("--source", type=Path, help="Reuse hashed paired JPEG fixtures")
     parser.add_argument("--driver", type=Path, help="Mac Core ML replay executable")
     parser.add_argument("--model-dir", type=Path, help="Core ML export root or one native NVIDIA checkpoint directory")
@@ -114,7 +125,8 @@ def main():
     images = {}
     for name, reference, size, angle, _ in CASES:
         path = directory / (name + ".png")
-        make_card(reference, size, angle, name.startswith("faint")).save(path)
+        if not (args.source and path.is_file()):
+            make_card(reference, size, angle, name.startswith("faint")).save(path)
         images[path.name] = ("print", reference)
     for post in posts:
         images[post["file"]] = ("post" if "card" in post else "blank", post.get("card", ""))

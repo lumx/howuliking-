@@ -3,6 +3,8 @@ package app.howuliking;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import app.howuliking.generated.model.ReportResolution;
+
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -178,8 +180,8 @@ class PrivacyRetentionTest {
         try {
             assertThatThrownBy(moderation::reports).isInstanceOfSatisfying(ApiFailure.class,
                     failure -> assertThat(failure.code()).isEqualTo("MODERATOR_REQUIRED"));
-            assertThatThrownBy(() -> moderation.resolve(report, new ModerationController.Resolution(
-                    ModerationController.Action.DISMISS))).isInstanceOfSatisfying(ApiFailure.class,
+            assertThatThrownBy(() -> moderation.resolveReport(report, new ReportResolution(
+                    ReportResolution.ActionEnum.DISMISS))).isInstanceOfSatisfying(ApiFailure.class,
                     failure -> assertThat(failure.code()).isEqualTo("MODERATOR_REQUIRED"));
             assertThatThrownBy(() -> moderation.deleteVerifiedAccount(target)).isInstanceOfSatisfying(ApiFailure.class,
                     failure -> assertThat(failure.code()).isEqualTo("MODERATOR_REQUIRED"));

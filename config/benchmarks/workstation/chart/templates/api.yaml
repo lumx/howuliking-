@@ -1,6 +1,13 @@
 {{- if not .Values.production.secretsOnly }}
 {{- $domain := default "bench.test" .Values.device.domain }}
 {{- $live := eq .Values.environment "production" }}
+{{- $beta := .Values.privateBetaModeration }}
+{{- if and $live (or $beta.observeOnly $beta.singleOwner) (not (and .Values.production.workstationMedia .Values.production.runtimeAdmission)) }}
+{{- fail "Private-beta moderation requires the invited workstation profile" }}
+{{- end }}
+{{- if and $beta.observeOnly (or .Values.moderationEnforcement.enabled .Values.moderationShadow.enabled) }}
+{{- fail "Disable the contextual moderation rehearsal before selecting observation-only publication" }}
+{{- end }}
 {{- $shadow := .Values.moderationShadow | default dict }}
 {{- $apps := dict "api-a" .Values.api.a "api-b" .Values.api.b }}
 {{- if $live }}{{- $apps = dict "api" .Values.production.apiReplicas }}{{- end }}
@@ -51,9 +58,18 @@ spec:
           env:
             - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
             - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}
+            - {name: RATING_MODERATION_OBSERVE_ONLY, value: {{ $beta.observeOnly | quote }}}
+            - {name: RATING_MODERATION_SINGLE_OWNER, value: {{ $beta.singleOwner | quote }}}
+            - {name: RATING_VISUAL_SHADOW_OCR, value: {{ $.Values.ppocr.observeOnly | quote }}}
+            {{- with $.Values.visualShadow.privateIP }}
+            - {name: RATING_VISUAL_SHADOW_IP, value: {{ . | quote }}}
+            - name: RATING_VISUAL_SHADOW_KEY
+              valueFrom: {secretKeyRef: {name: {{ ternary "app-api" "singguard-shadow" $live }}, key: {{ ternary "RATING_VISUAL_SHADOW_KEY" "api-key" $live }}}}
+            {{- end }}
             - {name: RATING_MODERATION_ENFORCEMENT_ENABLED, value: {{ $.Values.moderationEnforcement.enabled | quote }}}
             - {name: RATING_MODERATION_SHADOW_ENABLED, value: {{ default false $shadow.enabled | quote }}}
             {{- if or $shadow.enabled $.Values.moderationEnforcement.enabled }}
+            - {name: RATING_MODERATION_SHADOW_PPOCR, value: {{ $.Values.ppocr.enabled | quote }}}
             - {name: RATING_MODERATION_SHADOW_TEXT_URL, value: {{ $shadow.textURL | quote }}}
             - {name: RATING_MODERATION_SHADOW_MODEL, value: {{ default "gemma3:4b" $shadow.model | quote }}}
             - {name: RATING_MODERATION_SHADOW_RUNTIME, value: {{ default "ollama" $shadow.runtime | quote }}}
@@ -77,7 +93,7 @@ spec:
             - {name: RATING_AUTH_ADMIN_URL, value: "https://{{ $.Values.production.origin.adminHost }}:9443"}
             - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"}
             - {name: RATING_MODERATION_URL, value: "http://openmoderate:8000"}
-            - {name: RATING_PUSH_ENABLED, value: {{ gt (int $.Values.production.senderReplicas) 0 | quote }}}
+            - {name: RATING_PUSH_ENABLED, value: {{ and (gt (int $.Values.production.senderReplicas) 0) (eq $.Values.production.senderMode "firebase") | quote }}}
             {{- else }}
             {{- if $.Values.monitoring.enabled }}
             - {name: RATING_LOG_FILE_FORMAT, value: logstash}

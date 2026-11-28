@@ -22,10 +22,16 @@
     items: [{key: {{ ternary "tls.crt" "server.crt" (ne .Values.device.domain "") }}, path: server.crt}, {key: {{ ternary "tls.key" "server.key" (ne .Values.device.domain "") }}, path: server.key}]
 {{- end -}}
 
+{{- define "app.mediaUploadLimits" -}}
+- -s3.concurrentFileUploadLimit=16
+- -s3.concurrentUploadLimitMB=48
+- -s3.inflightUploadDataTimeout=5s
+{{- end -}}
+
 {{- define "bench.identityDSN" -}}
 - name: KRATOS_DB_PASSWORD
   valueFrom: {secretKeyRef: {name: bench-identity-db, key: password}}
-- {name: DSN, value: "postgres://kratos:$(KRATOS_DB_PASSWORD)@postgres:5432/kratos?sslmode=disable"}
+- {name: DSN, value: "postgres://kratos:$(KRATOS_DB_PASSWORD)@postgres:5432/kratos?sslmode=disable&max_conns=8&max_idle_conns=8"}
 {{- end -}}
 
 {{- define "app.nginxMain" -}}

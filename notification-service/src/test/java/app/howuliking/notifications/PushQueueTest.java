@@ -360,7 +360,7 @@ class PushQueueTest {
             delivered.countDown();
             return java.util.Collections.nCopies(jobs.size(), PushGateway.Outcome.ACCEPTED);
         });
-        var listener = new NotificationListener(connections, worker, cache, localTelemetry);
+        var listener = new NotificationListener(connections, worker, localTelemetry);
         try {
             listener.reconcile();
             UUID device = queueRequest(1);

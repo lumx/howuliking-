@@ -2,9 +2,22 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "privateBetaModeration": {
+      "type": "object", "additionalProperties": false, "required": ["observeOnly", "singleOwner"],
+      "properties": {"observeOnly": {"type": "boolean"}, "singleOwner": {"type": "boolean"}}
+    },
     "monitoring": {
       "type": "object",
-      "properties": {"umamiJournalEnvironment": {"enum": ["", "synthetic", "beta"]}}
+      "properties": {
+        "umamiJournalEnvironment": {"enum": ["", "synthetic", "beta"]},
+        "postgresDatabases": {"enum": [["howuliking_live", "howuliking_identity_live"], ["howuliking", "kratos"]]}
+      }
+    },
+    "visualShadow": {
+      "type": "object", "additionalProperties": false, "required": ["privateIP"],
+      "properties": {"privateIP": {"anyOf": [{"const": ""}, {
+        "type": "string", "format": "ipv4", "pattern": "^(10[.]|192[.]168[.]|172[.](1[6-9]|2[0-9]|3[01])[.])"
+      }]}}
     },
     "nativeHost": {
       "description": "Private MacBook IPv4 address, or empty for Linux pods",
@@ -19,6 +32,7 @@
         }
       ]
     },
+    "identityGoMemoryLimit": {"type": "string", "pattern": "^[1-9][0-9]*(MiB|GiB)$"},
     "identityStore": {
       "enum": [
         "postgres",
@@ -111,6 +125,7 @@
         "deferModeration": {
           "type": "boolean"
         },
+        "senderMode": {"enum": ["subscriptions-only", "firebase"]},
         "senderReplicas": {
           "type": "integer",
           "minimum": 0

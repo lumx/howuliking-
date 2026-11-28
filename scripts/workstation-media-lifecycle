@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
+from uuid import uuid4
 
 context = os.environ.get("APP_CONTEXT")
 credentials = Path(os.environ.get("MEDIA_OPERATOR_FILE", "")).resolve()
@@ -13,14 +15,24 @@ if not context or not credentials.is_file() or credentials.stat().st_mode & 0o07
     sys.exit("Set APP_CONTEXT and MEDIA_OPERATOR_FILE to the private mode-0600 operator credentials")
 uid = ["get", "namespace", "kube-system", "-o", "jsonpath={.metadata.uid}"]
 kubectl = ["kubectl", "--context", context]
-if subprocess.check_output(kubectl + uid) != subprocess.check_output(["sudo", "k3s", "kubectl", *uid]):
+namespace = os.environ.get("APP_NAMESPACE", "howuliking-live")
+if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", namespace):
+    sys.exit("Expected a Kubernetes namespace")
+local = ["sudo", "k3s", "kubectl"]
+if node := os.environ.get("K3D_NODE"):
+    if not re.fullmatch(r"k3d-[a-z0-9-]+-server-0", node):
+        sys.exit("Expected a local k3d server")
+    local = ["docker", "exec", node, "kubectl", "--kubeconfig", "/etc/rancher/k3s/k3s.yaml"]
+if subprocess.check_output(kubectl + uid) != subprocess.check_output(local + uid):
     sys.exit("Expected the local workstation context")
 rule = Path(__file__).resolve().with_name("photos-lifecycle.json")
+if not rule.is_file():
+    rule = Path(__file__).resolve().parents[1] / "config/workstation/photos-lifecycle.json"
 expected = json.loads(rule.read_text())["Rules"]
 env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}
 env.update(AWS_SHARED_CREDENTIALS_FILE=str(credentials), AWS_CONFIG_FILE=os.devnull, AWS_EC2_METADATA_DISABLED="true",
            AWS_DEFAULT_REGION="us-east-1", AWS_PAGER="")
-forward = subprocess.Popen([*kubectl, "-n", "howuliking-live", "port-forward", "--address", "127.0.0.1",
+forward = subprocess.Popen([*kubectl, "-n", namespace, "port-forward", "--address", "127.0.0.1",
                             "svc/storage", ":8333"], stdout=subprocess.PIPE, text=True)
 try:
     first = forward.stdout.readline()
@@ -38,7 +50,20 @@ try:
     applied = json.loads(subprocess.check_output(read, env=env))["Rules"]
     if applied != expected:
         sys.exit("The photos lifecycle differs from the expected staging-only rule. Review the existing policy.")
-    print("Verified the two-day staging-only lifecycle for the private photos bucket")
+    # Bucket metadata is available even when the volume RPC cannot accept writes.
+    with tempfile.TemporaryDirectory(prefix="howuliking-media-check-") as tmp:
+        source = Path(tmp) / "source"
+        result = Path(tmp) / "readback"
+        source.write_bytes(os.urandom(1024))
+        obj = ["--bucket", "photos", "--key", f"staging/{uuid4()}.jpg"]
+        try:
+            subprocess.run([*client, "put-object", *obj, "--body", str(source)], env=env, check=True, stdout=subprocess.DEVNULL, timeout=20)
+            subprocess.run([*client, "get-object", *obj, str(result)], env=env, check=True, stdout=subprocess.DEVNULL, timeout=20)
+            if result.read_bytes() != source.read_bytes():
+                sys.exit("Private storage read-back differed from the uploaded fixture")
+        finally:
+            subprocess.run([*client, "delete-object", *obj], env=env, check=True, stdout=subprocess.DEVNULL, timeout=20)
+    print("Verified two-day staging expiry and private object write/read/delete")
 finally:
     forward.terminate()
     forward.wait()

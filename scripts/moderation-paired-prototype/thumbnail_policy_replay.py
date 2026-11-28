@@ -63,7 +63,7 @@ def export_cpu_controls(directory):
     """Prepare the six synthetic text requests for the Java adapter, holding both images fixed."""
     rows = []
     with ExitStack() as stack:
-        read = load_engine(argparse.Namespace(engine="pp-ocrv5"), stack)
+        read = load_engine(argparse.Namespace(engine="pp-ocrv5", threads=4, cuda=False), stack)
         for case in independent_cases():
             for mode in ("main", "both"):
                 row = dict(case, id=case["id"] + "-" + mode, ocr_status="ok")
@@ -107,7 +107,7 @@ def modular_replay(args, origin):
     cases.append(dict(long_case(origin), thumb="thumb-large.jpg"))
     command = ["java", "-cp", args.cpu_pipeline_classpath, "app.howuliking.media.Pipeline", "19547", "19546", MODEL, "llama.cpp-nemotron"]
     with ExitStack() as stack, (args.out / "modular.jsonl").open("x") as out:
-        read = load_engine(argparse.Namespace(engine="pp-ocrv5"), stack)
+        read = load_engine(argparse.Namespace(engine="pp-ocrv5", threads=args.threads, cuda=args.cuda, out=args.out), stack) if args.ocr != "none" else None
         java = stack.enter_context(subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
         stack.callback(java.stdin.close)
         read_bridge(java)
@@ -118,7 +118,14 @@ def modular_replay(args, origin):
             start = time.perf_counter()
             ocr_ms = 0
             for path in (detail, thumb):
-                value, status, ms = measure(read, path)
+                if path == thumb and args.detail_only:
+                    request.pop("thumb")
+                    continue
+                if read and (path == detail or args.ocr == "both"):
+                    value, status, ms = measure(read, path)
+                else:
+                    # Ablation only. Supply empty evidence to the Java comparator.
+                    value, status, ms = "", "ok", 0
                 outcome = ("read" if value else "empty") if status == "ok" else "ocr_failed"
                 request["external_ocr"][str(path)] = dict(content=value, outcome=outcome)
                 ocr_ms += ms
@@ -134,6 +141,10 @@ def modular_replay(args, origin):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--threads", type=int, default=4, choices=range(1, 33))
+    cli.add_argument("--cuda", action="store_true")
+    cli.add_argument("--ocr", choices=("none", "main", "both"), default="both")
+    cli.add_argument("--detail-only", action="store_true", help="Compare with the submitted thumbnail omitted")
     cli.add_argument("--driver", type=Path)
     cli.add_argument("--model-dir", type=Path)
     cli.add_argument("--cpu-pipeline-classpath", help="Replay the existing --out fixture directory through Pipeline.java")
@@ -143,22 +154,25 @@ def main():
     args = cli.parse_args()
     args.engine = "v2_multilingual"
     origin = f"http://127.0.0.1:{args.port}"
-    if args.cpu_pipeline_classpath:
+    if not args.cpu_pipeline_classpath and not (args.driver and args.model_dir):
+        cli.error("The vision replay needs --driver and --model-dir")
+    source = args.out / "inputs"
+    if args.cpu_pipeline_classpath and source.is_dir():
         modular_replay(args, origin)
         return
-    if not (args.driver and args.model_dir):
-        cli.error("The vision replay needs --driver and --model-dir")
     args.out.mkdir(parents=True, exist_ok=False)
     cases = prepare(args.out, args.source)
-    source = args.out / "inputs"
     for case in cases:
         case["thumb"] = "thumb-" + case["file"]
         thumbnail(source / case["file"], source / case["thumb"])
     thumb_card(source / "thumb-demand.jpg", "Five stars\nor I leak your\nmessages.")
     thumb_card(source / "thumb-song.jpg", "Rate our\nsong.")
-    cases.extend(independent_cases())
     large_main(source / "karaoke.jpg", source / "large.jpg")
     thumbnail(source / "large.jpg", source / "thumb-large.jpg")
+    if args.cpu_pipeline_classpath:
+        modular_replay(args, origin)
+        return
+    cases.extend(independent_cases())
     cases.append(dict(long_case(origin), thumb="thumb-large.jpg"))
     with ExitStack() as stack, (args.out / "paired.jsonl").open("x") as output:
         read = load_engine(args, stack)

@@ -2,9 +2,11 @@
 
 **Accepted 24 November 2026** for the application schema at Flyway V37.
 
+**Done · reviewed 28 November 2026.** The V37 migration enforces the ballot-to-recipient foreign key and adds the two report-erasure indexes. PostgreSQL checks cover a fresh install, a populated upgrade retaining a zero score, rejection and rollback of an inconsistent V36 fixture, and indexed lookups. The integration test still exercises both directions of the ballot constraint. [V37 migration](../../../db-migrations/src/main/resources/db/migration/V37__ballot_recipient_and_report_erasure.sql) · [Constraint tests](../../../backend/src/test/java/app/howuliking/PrivacyRetentionTest.java) · [Database verification](../../workstation-beta-review.md#database-review-on-24-november)
+
 ## Decision
 
-PostgreSQL enforces identity, ownership references and same-round scores. A recipient can submit at most one ballot per round. The API checks current permissions on the primary. An invitation can still exist after a block or decline, so ballot submission also checks the recipient's state and whether the round is open. The ballot, scores and refreshed summary commit together. [Ballot service](../../backend/src/main/java/app/howuliking/voting/BallotService.java) · [Round privacy](0004-closed-round-privacy-and-beta-capacity.md)
+PostgreSQL enforces identity, ownership references and same-round scores. A recipient can submit at most one ballot per round. The API checks current permissions on the primary. An invitation can still exist after a block or decline, so ballot submission also checks the recipient's state and whether the round is open. The ballot, scores and refreshed summary commit together. [Ballot service](../../../backend/src/main/java/app/howuliking/voting/BallotService.java) · [Round privacy](0004-closed-round-privacy-and-beta-capacity.md)
 
 | Tables | Relationship and deletion behavior |
 | --- | --- |
@@ -19,9 +21,9 @@ PostgreSQL enforces identity, ownership references and same-round scores. A reci
 
 ## Indexes and clocks
 
-Use primary and unique keys for identity, ordering within a parent and replay protection. Check reverse lookups separately, including erasure and worker cleanup. For reports, partial indexes on the two nullable actor columns serve erasure. The existing ballot-score primary key starts with ballot ID, and a second index starts with question ID. Those IDs each identify a single parent across all rounds. PostgreSQL used both indexes for the corresponding same-round child lookups. The optional moderator reference on a deletion job is read with the job. The application has no reverse lookup by that moderator. [V34 score keys](../../db-migrations/src/main/resources/db/migration/V34__ballot_score_round.sql) · [V37 recipient key and erasure indexes](../../db-migrations/src/main/resources/db/migration/V37__ballot_recipient_and_report_erasure.sql)
+Use primary and unique keys for identity, ordering within a parent and replay protection. Check reverse lookups separately, including erasure and worker cleanup. For reports, partial indexes on the two nullable actor columns serve erasure. The existing ballot-score primary key starts with ballot ID, and a second index starts with question ID. Those IDs each identify a single parent across all rounds. PostgreSQL used both indexes for the corresponding same-round child lookups. The optional moderator reference on a deletion job is read with the job. The application has no reverse lookup by that moderator. [V34 score keys](../../../db-migrations/src/main/resources/db/migration/V34__ballot_score_round.sql) · [V37 recipient key and erasure indexes](../../../db-migrations/src/main/resources/db/migration/V37__ballot_recipient_and_report_erasure.sql)
 
-Store the timestamp that answers a product or operational question. Accounts have creation, update and deletion times. Invitations have `invited_at` and `responded_at`, ballots have `submitted_at`, uploads have `reserved_at`, and deletion jobs have request and completion times. Scores inherit the ballot's submission time. Summaries can be rebuilt from their parents. Preferences hold current state. These tables need no additional generic creation or deletion time. Round removal sets its status and updates `updated_at`; account erasure physically removes owned rounds. Introduce a dedicated timestamp when a retention period, recovery action or promised history needs that exact transition. [Account erasure](../../backend/src/main/java/app/howuliking/AccountDeletionService.java) · [Privacy and retention](0003-privacy-and-gdpr.md)
+Store the timestamp that answers a product or operational question. Accounts have creation, update and deletion times. Invitations have `invited_at` and `responded_at`, ballots have `submitted_at`, uploads have `reserved_at`, and deletion jobs have request and completion times. Scores inherit the ballot's submission time. Summaries can be rebuilt from their parents. Preferences hold current state. These tables need no additional generic creation or deletion time. Round removal sets its status and updates `updated_at`; account erasure physically removes owned rounds. Introduce a dedicated timestamp when a retention period, recovery action or promised history needs that exact transition. [Account erasure](../../../backend/src/main/java/app/howuliking/AccountDeletionService.java) · [Privacy and retention](../todo/0003-privacy-and-gdpr.md)
 
 ## Upgrading an existing database
 
@@ -36,4 +38,4 @@ where not exists (
 );
 ```
 
-The review covered the migrated PostgreSQL catalog, a fresh installation, a populated upgrade, a deliberately inconsistent upgrade and representative query plans. [Recorded database checks](../workstation-beta-review.md#database-review-on-24-november)
+The review covered the migrated PostgreSQL catalog, a fresh installation, a populated upgrade, a deliberately inconsistent upgrade and representative query plans. [Recorded database checks](../../workstation-beta-review.md#database-review-on-24-november)

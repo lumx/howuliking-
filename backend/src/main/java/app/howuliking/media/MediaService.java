@@ -8,6 +8,7 @@ import app.howuliking.ApiFailure;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -52,32 +53,50 @@ public class MediaService {
     private final JdbcClient jdbc;
     private final ObjectStore storage;
     private final TransactionTemplate transactions;
+    private final boolean observeOnly;
 
-    MediaService(JdbcClient jdbc, ObjectStore storage, TransactionTemplate transactions) {
+    MediaService(JdbcClient jdbc, ObjectStore storage, TransactionTemplate transactions,
+                 @Value("${rating.moderation.observe-only:false}") boolean observeOnly) {
         this.jdbc = jdbc;
         this.storage = storage;
         this.transactions = transactions;
+        this.observeOnly = observeOnly;
     }
 
     public void requireOwnedPhoto(UUID owner, UUID assetId) {
-        var allowed = jdbc.sql("""
-                select id from media_assets where owner_id = :owner and id = :id
+        // After a site restores enforcement, only the required OpenModerate verdicts authorize reuse.
+        var verdict = jdbc.sql("""
+                select case
+                    when :observe or moderation_result is null then 'allow'
+                    when moderation_result #>> '{variants,main,openModerate,outcome}' = 'flag'
+                      or moderation_result #>> '{variants,thumbnail,openModerate,outcome}' = 'flag' then 'flag'
+                    when moderation_result @> '{"version":1,"mode":"observe","variants":{"main":{"openModerate":{"outcome":"allow"}}}}'::jsonb
+                      and (moderation_result #>> '{variants,thumbnail,openModerate,outcome}' = 'allow'
+                        or moderation_result #> '{variants,thumbnail}' = '{"sameAs":"main"}'::jsonb) then 'allow'
+                    else 'reupload' end
+                from media_assets where owner_id = :owner and id = :id
                     and ready and kind in ('LEGACY', 'ROUND') for update
                 """)
-                .param("owner", owner).param("id", assetId).query(UUID.class).optional();
-        if (allowed.isEmpty()) {
-            throw missing();
-        }
+                .param("observe", observeOnly).param("owner", owner).param("id", assetId)
+                .query(String.class).optional().orElseThrow(MediaService::missing);
+        if (verdict.equals("flag"))
+            throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");
+        if (verdict.equals("reupload"))
+            throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_REUPLOAD_REQUIRED",
+                    "Upload the photo again to complete its required checks.");
     }
 
     byte[] read(UUID viewer, UUID asset, boolean thumbnail) {
         StoredPhoto photo = authorizeRead(viewer, asset, thumbnail).orElseThrow(MediaService::missing);
+        byte[] bytes = readAuthorizedObject(asset, thumbnail && photo.hasThumbnail(), photo.approved());
+        authorizeRead(viewer, asset, thumbnail).orElseThrow(MediaService::missing);
+        return bytes;
+    }
+
+    /** Caller verifies access on the primary before and after this storage operation. */
+    public byte[] readAuthorizedObject(UUID asset, boolean thumbnail, boolean approved) {
         try {
-            byte[] bytes = storage.get(asset, thumbnail && photo.hasThumbnail(), photo.approved());
-            // Access can change while S3 is buffering the response. Do not return
-            // bytes that were authorized before a block or other revocation.
-            authorizeRead(viewer, asset, thumbnail).orElseThrow(MediaService::missing);
-            return bytes;
+            return storage.get(asset, thumbnail, approved);
         } catch (SdkException exception) {
             throw unavailable();
         }

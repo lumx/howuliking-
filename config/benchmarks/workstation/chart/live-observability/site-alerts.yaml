@@ -30,3 +30,16 @@ groups:
         for: 6h
         labels: {severity: warning}
         annotations: {summary: "Check the Loki compactor and free HDD space"}
+      - alert: WorkstationAlertHandoffFailed
+        expr: |
+          max by (job) (prometheus_notifications_alertmanagers_discovered{job="prometheus"}) == 0
+          or sum by (job) (increase(prometheus_notifications_errors_total{job="prometheus"}[5m])) > 0
+          or sum by (job) (increase(prometheus_notifications_dropped_total{job="prometheus"}[5m])) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Check Prometheus alert delivery and Alertmanager readiness"}
+      - alert: WorkstationRuleEvaluationFailed
+        expr: sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total{job="prometheus"}[5m])) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "Check the failing rule group on the private Prometheus Rules page"}

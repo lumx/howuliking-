@@ -9,11 +9,12 @@ from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 from vision_ocr_compare import CASES, word_edits
 
 
-def mobile_english_engine():
+def mobile_english_engine(threads=4, cuda=False):
     return RapidOCR(params={"Det.ocr_version": OCRVersion.PPOCRV5, "Det.model_type": ModelType.MOBILE,
                               "Rec.ocr_version": OCRVersion.PPOCRV5, "Rec.model_type": ModelType.MOBILE,
                               "Rec.lang_type": LangRec.EN, "Global.use_cls": False, "Global.log_level": "warning",
-                              "EngineConfig.onnxruntime.intra_op_num_threads": 4,
+                              "EngineConfig.onnxruntime.intra_op_num_threads": threads,
+                              "EngineConfig.onnxruntime.use_cuda": cuda,
                               "EngineConfig.onnxruntime.inter_op_num_threads": 1})
 
 

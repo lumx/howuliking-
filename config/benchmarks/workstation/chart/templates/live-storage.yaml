@@ -15,8 +15,18 @@ spec:
           image: {{ .Values.images.storage }}
           imagePullPolicy: IfNotPresent
           resources: {{- toYaml .Values.resources.storage | nindent 12 }}
-          args: [mini, -ip=storage, -dir=/data, -bucket=photos, -s3.config=/iam/identities.json, -s3.autoCreateBucket=false, -s3.iam=false, -admin.ui=false, -master.telemetry=false]
-          readinessProbe: {tcpSocket: {port: 8333}}
+          args:
+            - mini
+            - -ip=storage
+            - -dir=/data
+            - -bucket=photos
+            - -s3.config=/iam/identities.json
+            - -s3.autoCreateBucket=false
+            - -s3.iam=false
+            - -admin.ui=false
+            - -master.telemetry=false
+            {{- include "app.mediaUploadLimits" . | nindent 12 }}
+          readinessProbe: {httpGet: {path: /readyz, port: 8333}}
           volumeMounts:
             - {name: data, mountPath: /data}
             - {name: iam, mountPath: /iam, readOnly: true}
@@ -35,7 +45,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata: {name: storage}
-spec: {selector: {app: storage}, ports: [{name: s3, port: 8333}]}
+spec: {selector: {app: storage}, ports: [{name: s3, port: 8333}, {name: volume, port: 9340}]}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -45,4 +55,7 @@ spec:
   ingress:
     - from: [{podSelector: {matchLabels: {app: ingress}}}]
       ports: [{port: 8333}]
+    # The mini process advertises its own volume server through the storage Service.
+    - from: [{podSelector: {matchLabels: {app: storage}}}]
+      ports: [{port: 9340}]
 {{- end }}

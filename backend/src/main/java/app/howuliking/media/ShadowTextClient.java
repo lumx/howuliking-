@@ -106,6 +106,11 @@ class ShadowTextClient {
         return origin;
     }
 
+    @Value("${rating.moderation-shadow.ppocr:false}")
+    private boolean ppOcr;
+
+    boolean usesPpOcr() { return ppOcr; }
+
     boolean enabled() { return endpoint != null; }
     String model() { return model; }
     String policyVersion() {
@@ -125,7 +130,7 @@ class ShadowTextClient {
 
     /** Explicit, independently bumpable namespace for OCR/photo receipts. */
     String photoPolicyVersion() {
-        return "photo-enforcement-v1-" + enforcementPolicyVersion();
+        return (ppOcr ? "photo-ppocrv5-en-v1-" : "photo-enforcement-v1-") + enforcementPolicyVersion();
     }
 
     record Result(String decision, String reason) {

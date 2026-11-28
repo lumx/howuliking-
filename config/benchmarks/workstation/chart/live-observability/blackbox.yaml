@@ -1,7 +1,7 @@
 modules:
   tcp: {prober: tcp, timeout: 4s}
   http: {prober: http, timeout: 5s, http: {follow_redirects: false, valid_status_codes: [200]}}
-  https: {prober: http, timeout: 7s, http: {fail_if_not_ssl: true, follow_redirects: false, valid_status_codes: [200]}}
+  https: {prober: http, timeout: 7s, http: {preferred_ip_protocol: ip4, fail_if_not_ssl: true, follow_redirects: false, valid_status_codes: [200]}}
   model:
     prober: http
     timeout: 4s

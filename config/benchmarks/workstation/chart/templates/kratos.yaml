@@ -46,8 +46,9 @@ spec:
           imagePullPolicy: IfNotPresent
           args: [serve, --watch-courier, --sqa-opt-out, --config, /etc/kratos/kratos.yaml]
           readinessProbe: {httpGet: {port: 4434, path: /health/ready}}
-          {{- if $live }}
           env:
+            - {name: GOMEMLIMIT, value: {{ .Values.identityGoMemoryLimit | quote }}}
+          {{- if $live }}
             {{- range $key := list "DSN" "SECRETS_COOKIE" "SECRETS_CIPHER" "COURIER_SMTP_CONNECTION_URI" "COURIER_SMTP_FROM_ADDRESS" }}
             - {name: {{ $key }}, valueFrom: {secretKeyRef: {name: app-identity, key: {{ $key }}}}}
             {{- end }}
@@ -55,7 +56,6 @@ spec:
             - {name: SELFSERVICE_DEFAULT_BROWSER_RETURN_URL, value: "https://{{ .Values.production.origin.apiHost }}/"}
             - {name: SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: {{ .Values.production.runtimeAdmission | quote }}}
           {{- else }}
-          env:
             {{- if eq .Values.identityStore "postgres" }}
             {{- include "bench.identityDSN" . | nindent 12 }}
             {{- end }}

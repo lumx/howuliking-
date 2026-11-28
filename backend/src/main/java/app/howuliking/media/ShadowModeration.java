@@ -1,6 +1,12 @@
 package app.howuliking.media;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -129,7 +135,43 @@ class ShadowModeration {
         checks.add(new Check(variant + "_ocr", completed ? "checked" : "incomplete", List.of(result.outcome())));
     }
 
+    static final class PpOcr {
+        static final HttpClient HTTP = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY)
+                .connectTimeout(Duration.ofSeconds(2)).build();
+
+        static Ocr read(Path path) {
+            try {
+                return read(HttpRequest.BodyPublishers.ofFile(path));
+            } catch (IOException failure) {
+                return new Ocr("", "ocr_failed");
+            }
+        }
+
+        static Ocr read(HttpRequest.BodyPublisher jpeg) {
+            try {
+                var request = HttpRequest.newBuilder(URI.create("http://ppocr:8090/v1/text"))
+                        .timeout(Duration.ofSeconds(5)).header("Content-Type", "image/jpeg")
+                        .POST(jpeg).build();
+                var response = HTTP.send(request, HttpResponse.BodyHandlers.limiting(
+                        HttpResponse.BodyHandlers.ofByteArray(), OCR_BYTE_LIMIT));
+                if (response.statusCode() == 422) return new Ocr("", "input_limit");
+                if (response.statusCode() != 200 || !response.headers().firstValue("Content-Type")
+                        .orElse("").equalsIgnoreCase("text/plain; charset=utf-8")) return new Ocr("", "ocr_failed");
+                String value = new String(response.body(), StandardCharsets.UTF_8).strip();
+                return new Ocr(value, value.isEmpty() ? "empty" : "read");
+            } catch (HttpTimeoutException timeout) {
+                return new Ocr("", "ocr_timeout");
+            } catch (IOException failure) {
+                return new Ocr("", "ocr_failed");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return new Ocr("", "interrupted");
+            }
+        }
+    }
+
     Ocr readOcr(Path path) {
+        if (text.usesPpOcr()) return PpOcr.read(path);
         Process process = null;
         try {
             var builder = new ProcessBuilder("tesseract", path.toString(), "stdout", "-l", "eng")

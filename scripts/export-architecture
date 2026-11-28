@@ -9,3 +9,8 @@ pages=(local workstation kubernetes cloud)
 for index in "${!pages[@]}"; do
   "$drawio" --export --format png --scale 1.5 --theme light --page-index "$((index + 1))" --border 12 --output "$PWD/${pages[index]}.png" "$PWD/architecture.drawio"
 done
+
+# Graphviz handles layout and routing for the two text-authored operational views.
+for diagram in beta-deployment beta-capacity; do
+  dot -Tsvg "$diagram.dot" -o "$diagram.svg"
+done

@@ -1,5 +1,6 @@
 {{- if not .Values.production.secretsOnly }}
 {{- $live := eq .Values.environment "production" }}
+{{- $firebase := eq .Values.production.senderMode "firebase" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: notification-service}
@@ -34,13 +35,15 @@ spec:
           env:
             - {name: NOTIFICATION_DB_POOL_SIZE, value: {{ .Values.sender.pool | quote }}}
             {{- if $live }}
-            - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            - {name: SPRING_PROFILES_ACTIVE, value: {{ ternary "prod" "prod,subscriptions-only" $firebase | quote }}}
             {{- if $.Values.production.observability }}
             - {name: RATING_TRACING_EXPORT, value: "true"}
             - {name: RATING_OTLP_TRACES_URL, value: "http://alloy:4318/v1/traces"}
             {{- end }}
-            - {name: RATING_PUSH_WORKER_ENABLED, value: "true"}
+            - {name: RATING_PUSH_WORKER_ENABLED, value: {{ $firebase | quote }}}
+            {{- if $firebase }}
             - {name: GOOGLE_APPLICATION_CREDENTIALS, value: /run/firebase/credentials.json}
+            {{- end }}
             - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2"}
             {{- else }}
             {{- if .Values.monitoring.enabled }}
@@ -66,10 +69,14 @@ spec:
           {{- if $live }}
           volumeMounts:
             - {name: db-ca, mountPath: /run/db-tls, readOnly: true}
+            {{- if $firebase }}
             - {name: firebase, mountPath: /run/firebase, readOnly: true}
+            {{- end }}
       volumes:
         - {name: db-ca, configMap: {name: app-db-ca}}
+        {{- if $firebase }}
         - {name: firebase, secret: {secretName: app-firebase}}
+        {{- end }}
           {{- else if .Values.monitoring.enabled }}
           volumeMounts: [{name: logs, mountPath: /notification-logs}]
       volumes: [{name: logs, persistentVolumeClaim: {claimName: sender-logs}}]

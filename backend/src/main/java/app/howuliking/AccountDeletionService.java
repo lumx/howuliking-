@@ -154,6 +154,7 @@ public class AccountDeletionService {
                 where owner_id = :account and status in ('UPLOADING', 'PROCESSING')
                 """, account);
         update("update reports set reporter_id = null, submission_key = null where reporter_id = :account", account);
+        update("update report_review_access set moderator_id = null where moderator_id = :account", account);
         update("update reports set resolved_by = null where resolved_by = :account", account);
         jdbc.sql("insert into account_deletions(account_id, requested_by) values (:account, :operator)")
                 .param("account", account).param("operator", operator).update();

@@ -16,7 +16,9 @@ import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.Context;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -70,13 +72,21 @@ public class OpenModerateClient {
     }
 
     public ImageObservation observe(Path jpeg) {
+        return observeResource(new FileSystemResource(jpeg));
+    }
+
+    ImageObservation observeBytes(byte[] jpeg) {
+        return observeResource(new ByteArrayResource(jpeg));
+    }
+
+    private ImageObservation observeResource(Resource jpeg) {
         if (http == null) {
             // Local development can exercise uploads without running the model container.
             return new ImageObservation(true, false, List.of());
         }
 
         var form = new MultipartBodyBuilder();
-        form.part("file", new FileSystemResource(jpeg), MediaType.IMAGE_JPEG).filename("photo.jpg");
+        form.part("file", jpeg, MediaType.IMAGE_JPEG).filename("photo.jpg");
         try {
             var result = http.post().uri(endpoint).contentType(MediaType.MULTIPART_FORM_DATA).body(form.build())
                     .headers(headers -> W3CTraceContextPropagator.getInstance().inject(Context.current(), headers,

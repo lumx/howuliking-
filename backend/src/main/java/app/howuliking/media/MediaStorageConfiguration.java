@@ -183,6 +183,24 @@ class MediaStorageConfiguration {
                     request -> request.bucket(bucket).key(key(id, thumbnail, approved))).asByteArray());
         }
 
+        byte[] observationBytes(UUID id, boolean thumbnail, PreparedJpeg variant) {
+            return telemetry.measure("s3.get", () -> {
+                try (var body = client.getObject(request -> request.bucket(bucket).key(key(id, thumbnail, true)))) {
+                    long length = body.response().contentLength();
+                    if (length <= 0 || length > Integer.MAX_VALUE) {
+                        body.abort();
+                        throw PreparedJpeg.invalid();
+                    }
+                    variant.validateLength((int) length);
+                    byte[] bytes = body.readNBytes((int) length + 1);
+                    if (bytes.length != length) throw PreparedJpeg.invalid();
+                    return bytes;
+                } catch (IOException failure) {
+                    throw SdkClientException.create("Observation read interrupted", failure);
+                }
+            });
+        }
+
         void delete(UUID id, boolean thumbnail, boolean approved) {
             deleteKey(key(id, thumbnail, approved));
         }

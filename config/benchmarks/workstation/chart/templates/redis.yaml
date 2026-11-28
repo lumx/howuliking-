@@ -16,13 +16,27 @@ spec:
           image: {{ .Values.images.redis }}
           resources: {{- toYaml (index .Values.resources "redis") | nindent 12 }}
           imagePullPolicy: IfNotPresent
+          args:
+            - redis-server
+            {{- if eq .Values.environment "production" }}
+            - /run/redis/redis.conf
+            {{- end }}
+            - --save
+            - ""
+            - --appendonly
+            - "no"
+            - --maxmemory
+            - 48mb
+            - --maxmemory-policy
+            - allkeys-lru
+            - --maxclients
+            - "128"
+            - --maxmemory-clients
+            - 10%
+            - --client-output-buffer-limit
+            - pubsub 4mb 1mb 15
           {{- if eq .Values.environment "production" }}
-          args: [redis-server, /run/redis/redis.conf, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
           volumeMounts: [{name: redis-config, mountPath: /run/redis, readOnly: true}]
-          {{- else }}
-          args: [redis-server, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
-          {{- end }}
-          {{- if eq .Values.environment "production" }}
           env:
             - {name: REDISCLI_AUTH, valueFrom: {secretKeyRef: {name: app-redis, key: password}}}
           {{- end }}

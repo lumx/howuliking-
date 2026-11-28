@@ -11,7 +11,7 @@ import org.springframework.util.Assert;
 
 /** Local Compose exercises the full queue without credentials, network sends or token logging. */
 @Component
-@Profile("local & !prod & !dev")
+@Profile("local & !prod & !dev & !subscriptions-only")
 class FixturePushGateway implements PushGateway {
     private static final Logger log = LoggerFactory.getLogger("app.howuliking.notifications.fixture");
     private final long delayMs;

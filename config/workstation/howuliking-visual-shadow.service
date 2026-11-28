@@ -1,0 +1,19 @@
+[Unit]
+Description=Private beta SingGuard 8B visual shadow
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=%h/.config/howuliking/visual-shadow.env
+WorkingDirectory=%h/.local/share/howuliking-beta/visual-shadow
+ExecStart=/usr/bin/env ${RUNTIME}/llama-server -m model.gguf --mmproj projector.gguf --chat-template-file chat_template.jinja --alias singguard-8b --host ${BRIDGE_IP} --port 19442 --api-key-file api-key --no-webui --log-disable -c 4096 -np 1 -ngl all -t 4 --device CUDA0 --no-cache-prompt --cache-ram 0
+Restart=always
+RestartSec=10
+AllowedCPUs=2-15 18-31
+CPUAffinity=2-15 18-31
+MemoryMax=12G
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

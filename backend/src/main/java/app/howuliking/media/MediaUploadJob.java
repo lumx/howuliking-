@@ -46,10 +46,12 @@ class MediaUploadJob {
     private final ObjectStore storage;
     private final ContentScreeningService screening;
     private final ShadowModeration shadow;
+    private final VisualShadow visualShadow;
     private final PublicationModerationService publicationModeration;
     private final JdbcClient jdbc;
     private final Clock clock;
     private final BetaTelemetry telemetry;
+    private final boolean observeOnly;
     private final Semaphore slots;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final AtomicBoolean cleaning = new AtomicBoolean();
@@ -57,14 +59,17 @@ class MediaUploadJob {
     private String continuation;
 
     MediaUploadJob(MediaUploads uploads, ObjectStore storage, ContentScreeningService screening,
-                   ShadowModeration shadow, PublicationModerationService publicationModeration,
+                   ShadowModeration shadow, VisualShadow visualShadow, PublicationModerationService publicationModeration,
                    JdbcClient jdbc, Clock clock, BetaTelemetry telemetry,
-                   @Value("${rating.photo-workers}") int workers) {
+                   @Value("${rating.photo-workers}") int workers,
+                   @Value("${rating.moderation.observe-only:false}") boolean observeOnly) {
         if (workers < 1 || workers > 64) throw new IllegalArgumentException("RATING_PHOTO_WORKERS must be 1 to 64");
+        this.observeOnly = observeOnly;
         this.uploads = uploads;
         this.storage = storage;
         this.screening = screening;
         this.shadow = shadow;
+        this.visualShadow = visualShadow;
         this.publicationModeration = publicationModeration;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -155,28 +160,14 @@ class MediaUploadJob {
                     ? stagePrepared(claim.id(), input.getThumbnail(), PreparedJpeg.ROUND_THUMBNAIL,
                             work.resolve("thumbnail.jpg"), true)
                     : null;
-            ImageObservation detailObservation = moderate(detail);
-            ImageObservation thumbnailObservation = null;
-            if (round) {
-                if (sameDescriptor(input.getDetail(), input.getThumbnail())) thumbnailObservation = detailObservation;
-                else if (detailObservation.safe()) thumbnailObservation = moderate(thumbnail);
-                else thumbnailObservation = new ImageObservation(false, false, List.of());
-            }
-            if (publicationModeration.enabled()) {
-                var evaluation = shadow.evaluatePhoto(payload, detail, thumbnail, detailObservation, thumbnailObservation);
-                if (!publicationModeration.recordPhoto(claim.id(), claim.token(), evaluation, input.getRound())) return;
-                publicationModeration.requirePhotoTextAllowed(evaluation);
-            } else if (shadow.enabled()) {
-                shadow.observe(claim, payload, detail, thumbnail, detailObservation, thumbnailObservation);
-            }
-            screening.rejectPhoto(detailObservation);
-            if (thumbnailObservation != null) screening.rejectPhoto(thumbnailObservation);
+            boolean sameImage = round && sameDescriptor(input.getDetail(), input.getThumbnail());
+            if (!observeOnly && !passesRequiredChecks(claim, payload, detail, thumbnail, sameImage)) return;
             if (!uploads.reserveApprovedObject(claim, round)) return;
             storage.putApproved(claim.token(), false, detail);
             if (round) storage.putApproved(claim.token(), true, thumbnail);
 
             telemetry.measure("photo.publish", () -> {
-                uploads.publish(claim, payload);
+                uploads.publish(claim, payload, observeOnly ? PhotoObservationJob.pending(round, sameImage) : null);
                 return null;
             });
         } catch (ApiFailure failure) {
@@ -192,6 +183,29 @@ class MediaUploadJob {
         } finally {
             deleteWorkTree(work);
         }
+    }
+
+    private boolean passesRequiredChecks(Claim claim, MediaUploads.Payload payload, Path detail,
+                                         Path thumbnail, boolean sameImage) {
+        ImageObservation detailObservation = moderate(detail);
+        ImageObservation thumbnailObservation = null;
+        if (thumbnail != null) {
+            if (sameImage) thumbnailObservation = detailObservation;
+            else if (detailObservation.safe()) thumbnailObservation = moderate(thumbnail);
+            else thumbnailObservation = new ImageObservation(false, false, List.of());
+        }
+        visualShadow.observe(detail, sameImage ? null : thumbnail,
+                detailObservation, thumbnailObservation);
+        if (publicationModeration.enabled()) {
+            var evaluation = shadow.evaluatePhoto(payload, detail, thumbnail, detailObservation, thumbnailObservation);
+            if (!publicationModeration.recordPhoto(claim.id(), claim.token(), evaluation, payload.input().getRound())) return false;
+            publicationModeration.requirePhotoTextAllowed(evaluation);
+        } else if (shadow.enabled()) {
+            shadow.observe(claim, payload, detail, thumbnail, detailObservation, thumbnailObservation);
+        }
+        screening.rejectPhoto(detailObservation);
+        if (thumbnailObservation != null) screening.rejectPhoto(thumbnailObservation);
+        return true;
     }
 
     private void retry(Claim claim, RuntimeException failure) {

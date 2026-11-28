@@ -13,19 +13,17 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Component
+@Profile("!subscriptions-only")
 class NotificationListener {
     private static final Logger log = LoggerFactory.getLogger(NotificationListener.class);
     private final RedisMessageListenerContainer listener = new RedisMessageListenerContainer();
     private final ThreadPoolExecutor callbacks;
-    private final SubscriptionCache cache;
-    private final PushTelemetry telemetry;
 
-    NotificationListener(RedisConnectionFactory connections, DispatchWorker worker, SubscriptionCache cache, PushTelemetry telemetry) {
-        this.telemetry = telemetry;
-        this.cache = cache;
+    NotificationListener(RedisConnectionFactory connections, DispatchWorker worker, PushTelemetry telemetry) {
         callbacks = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
                 Thread.ofPlatform().name("notification-hint").factory(), (task, executor) -> {
                     if (!executor.isShutdown()) telemetry.wakeup("hint", "coalesced");
@@ -46,11 +44,6 @@ class NotificationListener {
 
     @Scheduled(fixedDelayString = "${NOTIFICATION_POLL_MS:15000}")
     void reconcile() {
-        try {
-            cache.refreshChanged();
-        } catch (RuntimeException failure) {
-            telemetry.failure("subscriptions", failure);
-        }
         if (!listener.isRunning()) {
             try { listener.start(); }
             catch (RuntimeException unavailable) { log.debug("Redis subscriber will retry"); }

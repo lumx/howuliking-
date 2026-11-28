@@ -199,6 +199,8 @@ export function ListingCard({ summary, initial, sessionId, owner, signal, onUse,
           else await directory.favouriteTemplate({ shareId });
           await read();
         })} />}
+      {!row.owned && <Button label="Report" accessibilityLabel={`Report template ${row.name}`} variant="ghost"
+        disabled={working} onPress={() => { setNotice(''); setError(''); setReporting(true); }} />}
     </View>
     {expanded && detail && <>
       <Text accessibilityRole="header" style={styles.section}>Questions in this set</Text>
@@ -229,11 +231,7 @@ export function ListingCard({ summary, initial, sessionId, owner, signal, onUse,
         <StarPicker label={row.name} value={row.myRating} disabled={working} onChange={changeRating} />
         {row.myRating && <Button label="Remove rating" variant="ghost" disabled={working} onPress={() => changeRating()} />}
       </>}
-      <ButtonRow>
-        <Button label="Share link" variant="ghost" onPress={() => void act(async () => { await Share.share({ message: apiBaseUrl.replace(/\/$/, '') + '/t/' + shareId }); })} />
-        {!row.owned && <Button label="Report" variant="ghost" disabled={working}
-          onPress={() => { setNotice(''); setError(''); setReporting(true); }} />}
-      </ButtonRow>
+      <Button label="Share link" variant="ghost" onPress={() => void act(async () => { await Share.share({ message: apiBaseUrl.replace(/\/$/, '') + '/t/' + shareId }); })} />
     </>}
     {working && <ActivityIndicator accessibilityLabel="Loading" />}
     {loadError}

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -237,7 +238,7 @@ class MediaUploads {
                 """, claim).param("thumbnail", thumbnail).update() == 1;
     }
 
-    void publish(Claim claim, Payload payload) {
+    void publish(Claim claim, Payload payload, Map<String, Object> observation) {
         transactions.executeWithoutResult(transaction -> {
             lockAccountWithTerms(claim.owner());
             if (owned("select id from media_uploads where ", claim, " for update")
@@ -246,10 +247,12 @@ class MediaUploads {
                     .param("id", claim.token()).update() == 0) return;
 
             jdbc.sql("""
-                    insert into media_assets(id, owner_id, kind, approved_upload)
-                    values (:id, :owner, :kind, true)
+                    insert into media_assets(id, owner_id, kind, approved_upload, moderation_result, moderation_due_at)
+                    values (:id, :owner, :kind, true, cast(:observation as jsonb),
+                            case when :observe then clock_timestamp() end)
                     """).param("id", claim.token()).param("owner", claim.owner())
-                    .param("kind", payload.input().getKind().name()).update();
+                    .param("kind", payload.input().getKind().name()).param("observe", observation != null)
+                    .param("observation", observation == null ? null : json.writeValueAsString(observation)).update();
 
             var intention = payload.input().getRound();
             UUID roundId = null;

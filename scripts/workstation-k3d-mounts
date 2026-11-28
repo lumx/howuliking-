@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Move an existing private-beta k3d node's audit trail and pod logs onto its ext4 HDD."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+from uuid import UUID
+
+
+def run(*args, capture=False):
+    return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE if capture else None).stdout
+
+
+def verify_copy(source, target):
+    # Each destination is new. Never synchronize deletions back to an original.
+    target.mkdir(mode=0o700)
+    run('rsync', '-aHAXS', '--numeric-ids', str(source) + '/', str(target) + '/')
+    diff = run('rsync', '-naciHAX', '--numeric-ids', '--delete', str(source) + '/', str(target) + '/', capture=True)
+    if diff:
+        raise RuntimeError('Restore verification found differences')
+
+
+def unit_name(where):
+    return run('systemd-escape', '--path', '--suffix=mount', where, capture=True).strip()
+
+
+def mount_unit(source, target, kind, options):
+    unit = unit_name(target)
+    body = f'[Unit]\nDescription=Private beta storage at {target}\n'
+    if str(source).startswith(('/home/', '/srv/')):
+        body += f'RequiresMountsFor={source}\n'
+    body += f'\n[Mount]\nWhat={source}\nWhere={target}\nType={kind}\nOptions={options}\n'
+    return unit, body
+
+
+def install_unit(name, body):
+    path = Path('/etc/systemd/system') / name
+    if path.exists():
+        if path.read_text() != body:
+            raise RuntimeError('An existing systemd unit differs: ' + name)
+    else:
+        with path.open('x') as f:
+            f.write(body)
+        path.chmod(0o644)
+        run('restorecon', str(path))
+
+
+def wait_node(node):
+    for _ in range(120):
+        result = subprocess.run(['docker', 'exec', node, 'kubectl', '--kubeconfig', '/etc/rancher/k3s/k3s.yaml',
+                                 'get', '--raw', '/readyz'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if result.returncode == 0:
+            return
+        time.sleep(1)
+    raise RuntimeError('K3s did not become ready')
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--hdd-uuid', required=True, type=UUID)
+    cli.add_argument('--ssd-image', required=True, type=Path)
+    args = cli.parse_args()
+    node = 'k3d-howuliking-beta-server-0'
+    service = 'howuliking-beta-node.service'
+    if os.geteuid() != 0:
+        raise ValueError('Root is required for the existing Docker mounts and filesystem attributes')
+    os.umask(0o077)
+    config = json.loads(run('docker', 'inspect', node, capture=True))[0]
+    if config['Config']['Labels'].get('k3d.cluster') != 'howuliking-beta' or not config['State']['Running']:
+        raise RuntimeError('Expected the running private beta server')
+    mounts = {m['Destination']: Path(m['Source']) for m in config['Mounts']}
+    storage = mounts['/var/lib/rancher/k3s/storage']
+    logs = mounts['/var/log']
+    image = args.ssd_image
+    if image.resolve() != image or image.parent != storage or image.name != 'howuliking-beta-ssd.img' or image.stat().st_size != 100_000_000_000:
+        raise ValueError('Expected the original 100 GB beta image on the Fedora SSD')
+    hdd_device = Path('/dev/disk/by-uuid') / str(args.hdd_uuid)
+    if run('blkid', '-s', 'TYPE', '-o', 'value', hdd_device, capture=True).strip() != 'ext4':
+        raise ValueError('Expected the existing ext4 filesystem')
+    disks = run('lsblk', '-snro', 'TYPE,ROTA,SIZE', '-b', hdd_device, capture=True).splitlines()
+    if not any(line.split() == ['disk', '1', '1000204886016'] for line in disks):
+        raise ValueError('Expected the 1 TB HGST rotating disk')
+    ssd_source = run('findmnt', '-ne', '-o', 'SOURCE', '-T', image, capture=True).split('[')[0].strip()
+    if not any(line.split() == ['disk', '0', '1000204886016'] for line in
+               run('lsblk', '-snro', 'TYPE,ROTA,SIZE', '-b', ssd_source, capture=True).splitlines()):
+        raise ValueError('Expected the 1 TB Fedora SSD')
+    client = ['docker', 'exec', node, 'kubectl', '--kubeconfig', '/etc/rancher/k3s/k3s.yaml']
+    pods = json.loads(run(*client, '-n', 'howuliking-beta', 'get', 'pods', '-o', 'json', capture=True))
+    static_claims = {'storage', 'loki', 'prometheus', 'tempo', 'grafana', 'alertmanager', 'alloy'}
+    if any(v.get('persistentVolumeClaim', {}).get('claimName') in static_claims for pod in pods['items']
+           for v in pod['spec'].get('volumes', [])):
+        raise RuntimeError('Existing static volume consumers must be quiesced before changing their node aliases')
+    claim = json.loads(run(*client, '-n', 'howuliking-beta', 'get', 'pvc', 'audit-openbao-0', '-o', 'json', capture=True))
+    pv = json.loads(run(*client, 'get', 'pv', claim['spec']['volumeName'], '-o', 'json', capture=True))
+    audit_path = Path(pv['spec']['hostPath']['path'])
+    if audit_path.parent != Path('/var/lib/rancher/k3s/storage') or not re.fullmatch(r'pvc-[a-f0-9-]{36}_howuliking-beta_audit-openbao-0', audit_path.name):
+        raise ValueError('Unexpected live audit claim path')
+    audit = storage / audit_path.name
+    if any(p.resolve() != p or not p.is_dir() for p in (audit, storage, logs)):
+        raise ValueError('Unexpected storage source')
+    if subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode == 0:
+        raise RuntimeError('The node already has a systemd storage dependency. Verify its mounts.')
+    base = Path('/srv/howuliking-beta')
+    hdd, ssd = base / 'hdd', base / 'ssd'
+    for path in (base, hdd, ssd):
+        path.mkdir(mode=0o755, exist_ok=True)
+    flags = 'rw,nosuid,nodev,noexec'
+    units = [mount_unit(hdd_device, hdd, 'ext4', flags), mount_unit(image, ssd, 'ext4', 'loop,' + flags)]
+    for name, body in units:
+        install_unit(name, body)
+    run('systemctl', 'daemon-reload')
+    run('systemctl', 'start', *(name for name, _ in units))
+    if run('findmnt', '-no', 'UUID', '-M', hdd, capture=True).strip() != str(args.hdd_uuid):
+        raise RuntimeError('The stable HDD mount has a different UUID')
+    loop = run('findmnt', '-no', 'SOURCE', '-M', ssd, capture=True).strip()
+    if Path(run('losetup', '--noheadings', '--output', 'BACK-FILE', loop, capture=True).strip()) != image:
+        raise RuntimeError('The stable SSD mount has a different backing file')
+    # Preserve existing root permissions, protecting entries from rename by unrelated HDD users.
+    if hdd.stat().st_mode & 0o002:
+        hdd.chmod((hdd.stat().st_mode & 0o7777) | 0o1000)
+    private = hdd / 'howuliking-beta-node'
+    private.mkdir(mode=0o700, exist_ok=True)
+    if private.resolve() != private or private.stat().st_uid != 0 or private.stat().st_mode & 0o077:
+        raise RuntimeError('HDD node data requires a private root-owned directory')
+    backup = Path('/var/backups/howuliking-beta') / time.strftime('mounts-%Y%m%d-%H%M%S')
+    backup.mkdir(mode=0o700, parents=True)
+    pairs = [('pod-logs', logs), ('openbao-audit', audit)]
+    for name, source in pairs:
+        snapshot = backup / ('before-' + name)
+        snapshot.mkdir(mode=0o700)
+        run('rsync', '-aHAXS', '--numeric-ids', str(source) + '/', str(snapshot) + '/')
+        verify_copy(snapshot, backup / ('restored-' + name))
+    print('Verified independent restore copies of pod logs and OpenBao audit before stopping the node.', flush=True)
+    if any((private / name).exists() for name, _ in pairs):
+        raise RuntimeError('HDD destinations already exist; inspect the previous cutover first')
+    anchors = [(hdd, storage / 'howuliking-hdd'), (ssd, storage / 'howuliking-ssd')]
+    for source, target in anchors:
+        target.mkdir(mode=0o755, exist_ok=True)
+        if target.is_symlink() or any(target.iterdir()):
+            raise RuntimeError('Expected a new empty node storage anchor')
+    bind_units = [mount_unit(source, target, 'none', 'bind') for source, target in anchors]
+    bind_units.extend(mount_unit(private / name, source, 'none', 'bind') for name, source in pairs)
+    for name, body in bind_units:
+        install_unit(name, body)
+    dependencies = ' '.join(name for name, _ in units + bind_units)
+    install_unit(service, f'''[Unit]
+Description=Private beta Kubernetes node with verified persistent storage
+Requires=docker.service {dependencies}
+After=docker.service {dependencies}
+PartOf=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/docker start --attach {node}
+ExecStop=/usr/bin/docker stop --time 90 {node}
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=110
+StandardOutput=null
+
+[Install]
+WantedBy=docker.service
+''')
+    run('systemctl', 'daemon-reload')
+    # Static local PV paths retain their published names. The new backing
+    # anchors are recursive children of the node's original storage bind.
+    for source, target in anchors:
+        link = '/srv/' + target.name
+        run('docker', 'exec', node, 'sh', '-ec', '''
+            if mountpoint -q "$1"; then umount "$1"; fi
+            if test -d "$1" && ! test -L "$1"; then rmdir "$1"; fi
+            if ! test -L "$1"; then ln -s "$2" "$1"; fi
+            test "$(readlink "$1")" = "$2"
+        ''', 'sh', link, '/var/lib/rancher/k3s/storage/' + target.name)
+    started = []
+    try:
+        run('docker', 'stop', '--time', '90', node)
+        for name, source in pairs:
+            verify_copy(source, backup / name)
+            verify_copy(backup / name, private / name)
+        for name, _ in bind_units:
+            run('systemctl', 'start', name)
+            started.append(name)
+        run('docker', 'update', '--restart=no', node)
+        run('systemctl', 'enable', '--now', service)
+        wait_node(node)
+        for host_path, node_path in [(private / 'pod-logs', '/var/log'), (private / 'openbao-audit', str(audit_path)),
+                                     (ssd, '/srv/howuliking-ssd'), (hdd, '/srv/howuliking-hdd')]:
+            stat = host_path.stat()
+            actual = run('docker', 'exec', node, 'stat', '-L', '-c', '%d:%i', node_path, capture=True).strip()
+            if actual != f'{stat.st_dev}:{stat.st_ino}':
+                raise RuntimeError('Node mount identity differs at ' + node_path)
+        print('Verified live claim, pod logs, HDD and SSD device/inode across the restarted node.', flush=True)
+    except BaseException:
+        subprocess.run(['systemctl', 'disable', '--now', service])
+        subprocess.run(['docker', 'stop', '--time', '90', node])
+        # Keep the two filesystem roots attached when falling back to the
+        # original audit and log directories, so the PV aliases still work.
+        anchor_units = {unit_name(target) for _, target in anchors}
+        for name in reversed(started):
+            if name in anchor_units:
+                continue
+            subprocess.run(['systemctl', 'stop', name])
+        subprocess.run(['docker', 'update', '--restart=' + config['HostConfig']['RestartPolicy']['Name'], node])
+        subprocess.run(['docker', 'start', node])
+        raise
+    print('Original source directories remain underneath their bind mounts. Verified backup:', backup)
+
+
+if __name__ == '__main__':
+    main()

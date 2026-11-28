@@ -7,6 +7,9 @@ data:
   {{ $uid }}.json: |
     {{- $variables := list }}
     {{- range $name, $v := $board.variables }}
+    {{- if and (eq $uid "site-postgres") (eq $name "database") }}
+    {{- $_ := set $v "values" $.Values.monitoring.postgresDatabases }}
+    {{- end }}
     {{- if and (eq $uid "site-logs") (eq $name "service") $.Values.monitoring.umamiJournalEnvironment }}
     {{- $_ := set $v "values" (concat $v.values (list "umami-web" "umami-db" "umami-retention")) }}
     {{- end }}

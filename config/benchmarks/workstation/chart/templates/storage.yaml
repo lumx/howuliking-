@@ -17,8 +17,19 @@ spec:
           image: {{ .Values.images.storage }}
           resources: {{- toYaml (index .Values.resources "storage") | nindent 12 }}
           imagePullPolicy: IfNotPresent
-          args: [mini, -ip=storage, -dir=/data, -bucket=photos, -s3.domainName=objects.{{ $domain }}, -s3.port.https=8445, -s3.cert.file=/tls/server.crt, -s3.key.file=/tls/server.key, -admin.ui=false, -master.telemetry=false]
-          readinessProbe: {tcpSocket: {port: 8333}}
+          args:
+            - mini
+            - -ip=storage
+            - -dir=/data
+            - -bucket=photos
+            - -s3.domainName=objects.{{ $domain }}
+            - -s3.port.https=8445
+            - -s3.cert.file=/tls/server.crt
+            - -s3.key.file=/tls/server.key
+            - -admin.ui=false
+            - -master.telemetry=false
+            {{- include "app.mediaUploadLimits" . | nindent 12 }}
+          readinessProbe: {httpGet: {path: /readyz, port: 8333}}
           env:
             - {name: AWS_ACCESS_KEY_ID, value: bench}
             {{- include "bench.secret" (list "AWS_SECRET_ACCESS_KEY" "BENCH_S3_PASSWORD") | nindent 12 }}

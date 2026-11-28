@@ -21,13 +21,16 @@ site-api:
     - {title: Nginx traffic by status, source: loki, expr: 'sum by (status) (rate({job="nginx"} | logfmt | status=~"(${status:regex})[0-9]{2}" | __error__="" [5m]))', legend: 'HTTP {{status}}', unit: reqps}
     - {title: Nginx response time · P95, source: loki, expr: 'quantile_over_time(0.95,{job="nginx"} | logfmt | status=~"(${status:regex})[0-9]{2}" | unwrap duration | __error__="" [5m]) by ()', unit: s}
     - {title: Photo moderation time · P95, expr: 'histogram_quantile(0.95,sum by (le) (rate(rating_operation_seconds_bucket{operation="photo.moderate"}[5m])))', unit: s}
-    - {title: Image gate decisions per second, expr: 'sum by (outcome) (rate(rating_photo_image_checks_total[5m]))', legend: '{{outcome}}', unit: ops, description: Counts each distinct file checked by the image gate. Provider errors appear in the dependency failure metrics.}
+    - {title: OpenModerate results per second, expr: 'sum by (outcome) (rate(rating_photo_image_checks_total[5m]))', legend: '{{outcome}}', unit: ops, description: Counts assessed main images and thumbnails by outcome. The invited beta records unavailable checks.}
+    - {title: SingGuard shadow decisions, expr: 'sum by (variant,gate,result) (increase(rating_visual_shadow_decisions_total[15m]))', legend: '{{variant}} · OpenModerate {{gate}} · SingGuard {{result}}', description: 'Main and thumbnail decisions over 15 minutes. An incomplete result counts as an attempted observation.'}
+    - {title: Skipped shadow observations, expr: 'sum by (reason) (increase(rating_visual_shadow_skipped_total[15m]))', legend: '{{reason}}', description: 'Uploads skipped by the observation worker over 15 minutes.'}
+    - {title: CPU OCR observations, expr: 'sum by (variant,outcome) (increase(rating_visual_ocr_checks_total[15m]))', legend: '{{variant}} · {{outcome}}', description: 'Distinct JPEG checks over 15 minutes. Read and empty are both successful OCR outcomes.'}
     - {title: Analytics export failures in 15 minutes, expr: 'sum(increase(rating_analytics_export_failures_total[15m]))', description: Populates when the product analytics exporter reports failures.}
 site-postgres:
   folder: Application
   title: Databases and connection pools
   variables:
-    database: {label: PostgreSQL database, values: [howuliking_live, howuliking_identity_live]}
+    database: {label: PostgreSQL database}
   panels:
     - {title: Sessions by database, expr: 'pg_stat_database_numbackends{datname=~"${database:regex}",datname!=""}', legend: '{{datname}}'}
     - {title: Deadlocks in 15 minutes, expr: 'sum by (datname) (increase(pg_stat_database_deadlocks{datname=~"${database:regex}",datname!=""}[15m]))', legend: '{{datname}}'}
@@ -54,7 +57,8 @@ site-telemetry:
     - {title: Healthy scrape targets by job, expr: 'avg by (job) (up{job=~"${component:regex}"})', legend: '{{job}}', unit: percentunit}
     - {title: Slowest scrape by job, expr: 'max by (job) (scrape_duration_seconds{job=~"${component:regex}"})', legend: '{{job}}', unit: s}
     - {title: Log intake before compression, expr: 'sum(rate(loki_distributor_bytes_received_total[5m]))', unit: Bps}
-    - {title: Alert delivery failures in 15 minutes, expr: 'sum by (integration) (increase(alertmanager_notifications_failed_total[15m]))', legend: '{{integration}}'}
+    - {title: Alerts held by Alertmanager, expr: 'sum by (state) (alertmanager_alerts{job="alertmanager"})', legend: '{{state}}', description: Current alerts received by the private Alertmanager. Silences suppress notifications while the alert remains visible.}
+    - {title: Prometheus handoff errors in 15 minutes, expr: 'sum(increase(prometheus_notifications_errors_total{job="prometheus"}[15m])) + sum(increase(prometheus_notifications_dropped_total{job="prometheus"}[15m]))', description: Failed deliveries to Alertmanager and alerts dropped by the local Prometheus queue.}
     - {title: Span export failures in 15 minutes, expr: 'sum(increase(otelcol_exporter_send_failed_spans_total[15m]))'}
     - {title: Spans refused in 15 minutes, expr: 'sum(increase(otelcol_receiver_refused_spans_total[15m]))'}
     - {title: Free space by filesystem, hostDisk: true, expr: 'node_filesystem_avail_bytes{job="workstation-disk"} / node_filesystem_size_bytes{job="workstation-disk"}', legend: '{{mountpoint}}', unit: percentunit, wide: true}

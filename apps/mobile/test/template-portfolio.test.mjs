@@ -5,7 +5,7 @@ import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
 const react = JSON.stringify(import.meta.resolve('react'));
 registerProvider('template-discovery.tsx', {
-  './safety-report-dialog': 'export const SafetyReportDialog = () => null;',
+  './safety-report-dialog': 'export const SafetyReportDialog = props => { fixture.reportDialog = props; return null; };',
   'expo-router': `import { useEffect } from ${react}; export const useFocusEffect = cb => useEffect(cb, [cb]); export const useRouter = () => ({});`,
   'react-native': `
     import { createElement, Fragment } from ${react};
@@ -41,7 +41,11 @@ registerProvider('template-discovery.tsx', {
   '@/use-directory': 'export const templateRow = row => row;',
   '@/save-template': 'export const copyOrRetryTemplate = () => {};',
   './ui': `export const SearchField = () => null, Divider = () => null;
-    export const Button = props => { if (props.label === 'Use template') fixture.useTemplate = props.onPress; return null; };
+    export const Button = props => {
+      if (props.label === 'Use template') fixture.useTemplate = props.onPress;
+      if (props.label === 'Report') fixture.report = props;
+      return null;
+    };
     export const Notice = props => { if (props.message) fixture.notice = props; return null; };
     export const ButtonRow = ({ children }) => children;
     export const IconButton = () => null;`,
@@ -58,6 +62,27 @@ const { DirectoryBrowser, ListingCard } = await import('../src/components/templa
 const listing = { id: 'a', shareId: 'a', name: 'Karaoke', author: 'singer', questionCount: 1,
   ratingCount: 0, starSum: 0, tagIds: [], saved: true, listed: true };
 const template = { listing, questions: ['Sound?'] };
+
+test('a collapsed template card opens a report for its public share ID and hides the action for its author', async () => {
+  for (const owned of [false, true]) {
+    const fixture = globalThis.fixture = {};
+    const screen = await mountProvider(ListingCard, () => null, { summary: { ...listing, shareId: 'public-edition', owned },
+      sessionId: 'session', owner: 'viewer', signal: new AbortController().signal, onUse() {}, onAuthor() {}, onUnavailable() {} });
+    try {
+      assert.equal(fixture.useTemplate, undefined);
+      if (owned) assert.equal(fixture.report, undefined);
+      else {
+        assert.equal(fixture.report.accessibilityLabel, 'Report template Karaoke');
+        await act(async () => fixture.report.onPress());
+        assert.equal(fixture.reportDialog.type, 'TEMPLATE');
+        assert.equal(fixture.reportDialog.target, 'public-edition');
+      }
+    } finally {
+      await screen.close();
+      delete globalThis.fixture;
+    }
+  }
+});
 
 test('losing a listed action keeps an accessible link and removes a confirmed inaccessible template', async () => {
   const missing = Object.assign(new Error('This template is no longer available.'), { status: 404 });

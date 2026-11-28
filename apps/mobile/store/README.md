@@ -38,7 +38,7 @@ Use the production HTTPS origin with `/support` as the support URL, `/privacy` a
 - iPhone screenshots from the local build at 1206 × 2622 px. [Home](artwork/screenshots/iphone/iphone-01-home.png) · [Host results](artwork/screenshots/iphone/iphone-02-results.png) · [New round](artwork/screenshots/iphone/iphone-03-create.png) · [Apple screenshot sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/).
 - Android screenshots from the local build at 1344 × 2992 px. [Activity](artwork/screenshots/android/android-01-activity.png) · [Ballot](artwork/screenshots/android/android-02-vote.png) · [Saved ratings](artwork/screenshots/android/android-03-results.png) · [Google Play listing artwork](https://support.google.com/googleplay/android-developer/answer/9866151).
 
-The standard launcher and Play listing use **#FFE600**. Android’s adaptive and monochrome foregrounds share the vector master and platform-safe inset. Regenerate and compare all four exports when the master changes. [Source and export commands](../../docs/design/icon-taxonomy.md#launcher-mark)
+The standard launcher and Play listing use **#FFE600**. Android’s adaptive and monochrome foregrounds share the vector master and platform-safe inset. Regenerate and compare all four exports when the master changes. [Source and export commands](../../../docs/design/icon-taxonomy.md#launcher-mark)
 
 The screenshots use synthetic accounts and a [karaoke photo](artwork/review-karaoke.jpg) made with the built-in image generation tool.
 
@@ -92,7 +92,7 @@ Use the [test ID catalog](../src/test-ids.ts) to select controls independently o
 
 For local review, `node scripts/test-local-auth.mjs --seed-review` prepares the accounts and rounds. Use fresh Mailpit codes. For store review, prepare synthetic accounts with reusable access as required by the stores, verify the sign-in procedure from a clean install, and provide the credentials privately in the review forms. Google expects reusable access when the normal sign-in flow uses one-time codes. The production reviewer access mechanism still needs to be provisioned and tested. [Apple review access](https://developer.apple.com/help/app-review/before-submitting-for-review/complete-review/) · [Google review access](https://support.google.com/googleplay/android-developer/answer/15748846).
 
-Use in-app Activity for the first iOS beta. Build without Firebase service files and set `RATING_PUSH_ENABLED=false` for that beta. Confirm a designated reviewer can respond to reports through the existing process. The separate internal moderation app is scheduled before public release.
+Use in-app Activity for the first iOS beta. Build without Firebase service files and set `RATING_PUSH_ENABLED=false` for that beta. Verify the designated responder and backup can review, dismiss and act on a reported item using the internal desktop app before public release. [Moderator desktop](../../moderation/README.md)
 
 The local artifacts use the loopback API and auth service. The store builds require the production profile, real HTTPS domains, distribution signing, and the matching associated-domain files. Verify the signed iPhone build in TestFlight and the signed AAB in Play testing. If the Play account falls under the new personal-account testing requirement, complete its closed test before requesting production access.
 

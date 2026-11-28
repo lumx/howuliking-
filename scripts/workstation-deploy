@@ -36,7 +36,7 @@ bootstrap)
     eso=(--kube-context "$APP_CONTEXT" -n external-secrets)
     present=$(helm list "${eso[@]}" --filter '^external-secrets$' -q)
     if [[ -z $present ]]; then
-        helm install external-secrets ./external-secrets-2.15.0.tgz "${eso[@]}" --create-namespace \
+        helm install external-secrets ./external-secrets-2.15.0.tgz "${eso[@]}" -f values-external-secrets.yaml --create-namespace \
           --set scopedRBAC=true --set-string scopedNamespace="$namespace" --set rbac.serviceAccountTokenCreate=false --wait --timeout 5m
     else
         helm get values external-secrets "${eso[@]}" -o json | python3 -c 'import json,sys
@@ -68,7 +68,10 @@ backend)
     "${k[@]}" wait --for=condition=Ready --timeout=3m externalsecret -l app.kubernetes.io/instance=app
     optional=$(helm get values app --kube-context "$APP_CONTEXT" -n "$namespace" -o json | python3 -c '
 import json, sys
-site = json.load(sys.stdin)["production"]
+values = json.load(sys.stdin)
+site = values["production"]
+if values.get("ppocr", {}).get("enabled", False):
+    print("ppocr")
 if not site.get("deferModeration", False):
     print("openmoderate")
 if site.get("workstationMedia", False):

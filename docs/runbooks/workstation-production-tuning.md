@@ -1,0 +1,54 @@
+# Workstation production tuning
+
+The invited beta runs one application replica on a Ryzen 9 5950X. The database profile targets the primary's **1 GiB cgroup**. The synthetic cluster has a 4 GiB primary and a streaming standby. Both clusters, the tunnel and the SingGuard service share the same 14 physical cores. Fedora has two reserved physical cores, including their SMT siblings. Use the [per-container CPU and memory inventory](workstation-resource-budget.md) when changing replicas or budgets.
+
+## Runtime settings
+
+| Workload | Invited beta configuration | Reason and operating check |
+| --- | --- | --- |
+| PostgreSQL 17.12 | 128 MiB shared buffers, 512 MiB estimated effective cache, 32 MiB of vacuum memory per autovacuum worker, LZ4 compression of WAL full-page images, WAL I/O timing on. API and Kratos logins have a 60-second idle-in-transaction timeout. | Keep durability enabled. Check checkpoint and WAL rates, vacuum progress and idle transactions. The effective cache setting is a planner estimate. See the [tested SQL, role limits and rollback](workstation-postgres.md). |
+| PgDog and Spring API | Transaction pooling with eight upstream connections for the app user, minimum one. Hikari can open eight per API pod with a three-second checkout. One photo worker, 768 MiB API memory limit, 55% JVM heap target, two active processors. | The live pool exposed eight slots and zero pending checkouts at sampling. Count pool users and API replicas separately before scaling. |
+| Redis 8.10.1 | 48 MiB allkeys-LRU in 96 MiB, 128 clients, aggregate client eviction threshold of 10% of maxmemory. Each Pub/Sub subscriber has a 4 MiB hard output limit and 1 MiB soft limit for 15 seconds. RDB and AOF disabled. | PostgreSQL owns durable deliveries. Check evictions, rejected connections and wake-up recovery. Cache and buffered-client thresholds do not cap total process RSS. [Redis client limits](https://redis.io/docs/latest/develop/reference/clients/) |
+| SeaweedFS 4.55 | 768 MiB container, 16 concurrent S3 uploads, 48 MiB in-flight declared-size watermark, five-second wait for capacity. Readiness uses S3 `/readyz`. | One request can cross the byte watermark. Unknown lengths are covered by the count limit. Track `503 SlowDown`, retry success and RSS before raising either limit. Photo data stays on the SSD-backed volume. [SeaweedFS admission implementation](https://github.com/seaweedfs/seaweedfs/blob/4.55/weed/s3api/s3api_circuit_breaker.go#L167-L208) |
+| Kratos | Eight direct PostgreSQL connections per replica, up to eight idle. OpenBao supplies the TLS-verified DSN. `identityGoMemoryLimit: 200MiB` inside the 256 MiB container leaves 56 MiB for memory outside Go's accounting. | Check `go_gc_gomemlimit_bytes`, process RSS and sign-in under concurrency. The Go setting is a soft runtime target. Adjust it with the pod memory budget. [Go GC guide](https://go.dev/doc/gc-guide) · [Ory database configuration](https://www.ory.com/docs/oss/deployment) |
+| NGINX | Two workers, 4,096 connections per worker, 64 upstream keepalive slots for API traffic, two-second upstream connect timeout. TLS session IDs share a 1 MiB cache with a ten-minute timeout. | Ticketless TLS 1.2 clients can resume sessions across workers. The tunnel can already reuse connections. This measurement does not predict public API latency. [NGINX session cache](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_session_cache) |
+| Prometheus, Loki and Tempo | Prometheus allows four concurrent queries, two million samples per query. Loki flushes during WAL replay at 128 MB and uses four deletion workers on the HDD. Tempo serves four concurrent querier jobs, up to eight frontend jobs per query and eight backend reader workers. | Preserve headroom for ingestion and recovery during queries. Refer to the [observability settings and fixtures](workstation-observability.md#monitoring-limits-on-the-invited-workstation). |
+| Grafana, Alloy, Alertmanager and exporters | Grafana uses SQLite WAL. Alloy bounds collector memory and tail sampling. Alertmanager uses a retained volume with gossip off. PostgreSQL exporter runs only the database and database-statistics collectors. Redis exporter avoids key scans. Blackbox probes have bounded timeouts. | Grafana dashboards and alert queries determine the required series. The nine monitoring pods together requested 944 MiB with 2,992 MiB total limits. Disk retention and CPU/memory knobs are itemized in the [observability runbook](workstation-observability.md). |
+| OpenModerate, PP-OCRv5, SingGuard 8B | Four CPU inference threads and a 6 GiB ceiling for OpenModerate. OCR has a two-CPU quota and 2 GiB ceiling. The 8B shadow uses one GPU slot, four host inference threads and a 12 GiB host RAM ceiling. | Keep the tested model configuration and measure the inference queues separately from publication. |
+| OpenBao, External Secrets | Single TLS-protected Raft member with 1 GiB memory limit and HDD audit storage. ESO reconciles every five minutes, with separate 192/256/192 MiB limits for controller, certificate controller and webhook. | Check Raft availability, SecretStore readiness and ExternalSecret freshness. OpenBao log and storage placement are covered in the [secrets runbook](production-secrets.md). |
+| K3s, CoreDNS, metrics-server, local-path provisioner and cloudflared | Single-node K3s with embedded SQLite. The kube-system services use the distribution's release settings. Metrics-server samples every 15 seconds. The tunnel and both cluster nodes use CPUs 2–15 and 18–31. | Check node pressure, DNS availability, metrics freshness and reconnects. A single physical host remains a shared failure domain. |
+| Sender, Umami and Mailpit | Revision 13 runs one subscriptions-only notification replica with a three-connection pool and a 512 MiB RAM limit. External push is disabled. No active Umami deployment found in either workstation container runtime. Mailpit is the local mail sink. | Provider delivery and analytics throughput require separate workloads. Real SMTP delivery is a separate check. |
+
+## Measurements on 28 November 2026
+
+The isolated 1 GiB PostgreSQL comparison alternated three trials per configuration. Across 96,000 committed transactions, none failed. Median WAL fell from 85.4 MB to 22.6 MB per 16,000 transactions. Median throughput rose from 2,633 to 2,664 transactions/s, within the observed trial-to-trial variation. These results describe the post-checkpoint update workload. [Method and raw medians](workstation-postgres.md#workstation-evidence-28-november-2026)
+
+The synthetic cluster ran the same two-minute workload before and after chart rollout. Each run completed 32 signed photo publications, 480 votes, 960 Activity reads and 800 closed-round reads. The synthetic primary kept its own database profile.
+
+| p95 | Before | After |
+| --- | ---: | ---: |
+| Photo publication | 1,510 ms | 1,007 ms |
+| Vote | 12.4 ms | 9.1 ms |
+| Activity read | 7.0 ms | 5.0 ms |
+| Closed-round read | 7.1 ms | 5.4 ms |
+
+These are single paired runs on a shared host. They establish successful processing at the offered rate. Repeat at steady state and higher arrival rates to establish a capacity or latency change.
+
+- Redis absorbed 20,000 synthetic 8 KiB writes, evicted 13,597 keys and used 78 MiB at the cgroup afterward. A 129th connection was rejected, and Pub/Sub delivery resumed after disconnecting a stalled subscriber. All 13 notification queue integration tests passed.
+- SeaweedFS round-tripped 16 signed 512 KiB objects at eight concurrent clients. Each overload test returned `503 SlowDown` after five seconds. A fresh write and read then passed on the same instance.
+- Kratos completed a synthetic email-code login, 128 signed session lookups at concurrency 16, the ordinary-user denial on the moderator API, and logout. On the NGINX origin, the TLS 1.2 probe opened one new session and made five reconnections with tickets disabled.
+- All 41 distinct Grafana PromQL expressions passed at one-hour and 14-day ranges. Their peak of 28,344 samples is below the two-million-sample ceiling. Isolated fixtures verified Prometheus rejection above the cap, Loki WAL recovery after abrupt termination, and Tempo ingestion and lookup. The two retained PostgreSQL exporter collectors produced the same 15 allowlisted series as the original 15 collectors.
+
+## Deployed verification
+
+Workstation beta release `app` revision 11 runs chart 0.14.1. After the rollout all 26 running pods were ready, with zero container restarts reported by those pods. The direct primary reported all four new settings, the three durability settings enabled and zero pending restarts. The Kratos process reported the 200 MiB soft limit. The live origin resumed all five ticketless TLS 1.2 reconnections, compared with zero of five before rollout.
+
+The Grafana checker passed 49 panel queries across six dashboards and 23 additional metric and endpoint checks. A controlled unauthorized API request appeared in Loki and Tempo through Grafana. All ten ExternalSecrets were ready. The mount check confirmed the photo claim on the SSD and observability claims on the HDD. Alertmanager had zero external delivery integrations. The live database has one primary with WAL archiving disabled; the streaming standby exercised by the synthetic cluster belongs to that cluster.
+
+## Rollback
+
+The Helm release, SQL profile and identity credential bundle have independent lifecycles. Roll back each setting at its owner.
+
+1. For chart flags, use the previous known-good Helm revision with `helm rollback app <revision> -n howuliking-beta --wait` in the persistent beta context. Verify deployments and run `scripts/workstation-grafana` after recovery.
+2. For PostgreSQL use the recorded previous values and [SQL rollback](workstation-postgres.md). Confirm fresh role logins and durable WAL settings after reloading.
+3. For the identity pool, update only the two pool query parameters in the current `app-identity` DSN using the OpenBao KV version for compare-and-set. Preserve subsequent secret changes. Sync the private recovery copy, refresh the ExternalSecret, then roll Kratos and verify readiness and login. Credential delivery alone does not change an existing pod's environment.

@@ -1,11 +1,11 @@
 # Private Grafana on the invited workstation
 
-The invited Grafana home page opens **Operations → Service overview** by default. The firing-alerts graph shows a zero line while the site rules are evaluating and no alert is firing. It leaves a gap when that evaluation signal is stale. Choose the affected endpoint and time range. The **Workstation dashboards** menu carries that time range into the next dashboard. Grafana has six dashboards with 32 panels by default. Configuring a private node exporter adds one capacity panel comparing the HDD and capped SSD filesystem.
+The invited Grafana home page opens **Operations → Service overview** by default. The firing-alerts graph shows a zero line while the site rules are evaluating and no alert is firing. It leaves a gap when that evaluation signal is stale. Choose the affected endpoint and time range. The **Workstation dashboards** menu carries that time range into the next dashboard. Grafana has six dashboards with 36 panels by default. Configuring a private node exporter adds one capacity panel comparing the HDD and capped SSD filesystem.
 
 | Folder | Dashboard | Question it answers |
 | --- | --- | --- |
 | Operations | Service overview | Can the workstation reach the two Cloudflare routes, Kratos, OpenBao, OpenModerate, SeaweedFS and the optional Umami heartbeat? Are credentials ready or alerts firing? |
-| Application | Requests and dependencies | Which HTTP status classes are affected? Compare API and Nginx traffic and P95 latency, then check moderation and analytics export failures. |
+| Application | Requests and dependencies | Which HTTP status classes are affected? Compare HTTP traffic and p95 latency with image gate outcomes, SingGuard disagreements, skipped observations and CPU OCR outcomes. |
 | Application | Databases and connection pools | Which PostgreSQL database has more sessions or deadlocks? Are PgDog clients waiting or Redis keys being evicted? |
 | Application | Push delivery | Is the sender enabled? Is work overdue, failing, slow locally or waiting on the provider? |
 | Diagnostics | Service logs | Which services emitted the selected signal? Compare counts and inspect the matching records on the same screen. |
@@ -13,9 +13,64 @@ The invited Grafana home page opens **Operations → Service overview** by defau
 
 Grafana recommends reusing dashboards through variables. Google's SRE practice starts with traffic, errors, latency and saturation. These informed the shared status and database panels, and the decision to keep sender queue age and provider time together. The alert rules and underlying metrics remain available for deeper investigation in Explore. [Grafana dashboard practices](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/best-practices/) · [Google SRE monitoring](https://sre.google/sre-book/monitoring-distributed-systems/)
 
-Helm provisions nine monitoring deployments and five persistent claims. Grafana queries Prometheus, Loki and Tempo. Alertmanager routes notifications to the operator. On an upgrade, the file provider retires obsolete dashboards it owned. Grafana may retain an empty legacy folder named **Workstation services**. The fresh installation creates the three folders above.
+The invited profile provisions nine monitoring deployments and six retained HDD claims. Loki stores logs, Prometheus stores metrics, Tempo stores traces, Grafana stores its database, Alertmanager stores silences and notification state, and Alloy stores collection positions. Grafana queries Prometheus, Loki and Tempo. Alertmanager receives firing alerts privately. The invited beta uses a receiver with zero notification integrations. On an upgrade, the file provider retires obsolete dashboards it owned. Grafana may retain an empty legacy folder named **Workstation services**. The fresh installation creates the three folders above.
 
-Umami keeps product events in its own database and dashboard. For service health, set `production.umamiHealthURL` to a private, reachable `/api/heartbeat` URL. A Compose instance bound to loopback needs a private access-controlled route for the probe. Leave the value empty until available. The baseline has zero push senders and the optional heartbeat disabled, so those traffic panels can legitimately have no samples.
+The existing beta uses `monitoring.postgresDatabases: [howuliking, kratos]`. Fresh installations use `[howuliking_live, howuliking_identity_live]`. This site value supplies both the Prometheus database-label allowlist and the Grafana database selector. The live check requires a session-count series for each configured database, including when its session count is zero.
+
+Metrics-server reports current per-pod CPU and memory through `kubectl top pods --containers`. The beta Prometheus scrape configuration collects application and service metrics. Historical per-pod CPU and RAM would require a workload metrics source. The optional private host disk exporter is absent on this installation. Use the read-only filesystem check below for current free capacity. The budget lists every workload’s requests, limits and measured working set. [Workstation resource budget](workstation-resource-budget.md)
+
+Umami keeps product events in its own database and dashboard. For service health, set `production.umamiHealthURL` to a private, reachable `/api/heartbeat` URL. A Compose instance bound to loopback needs a private access-controlled route for the probe. Leave the value empty until available. The invited notification service reports readiness and metrics in subscriptions-only mode. The external push and optional Umami heartbeat panels can have no samples.
+
+## Private alert inbox
+
+Open **Grafana → Operations → Service overview → Firing alerts** for current and recent firing rules. **Diagnostics → Telemetry pipeline** shows alert counts held by Alertmanager and Prometheus handoff failures. For an alert’s labels, start time and silences, open the private Alertmanager UI through a loopback connection on the workstation.
+
+```sh
+kubectl --context k3d-howuliking-beta -n howuliking-beta port-forward --address 127.0.0.1 svc/alertmanager 9093:9093
+```
+
+Visit [the private inbox](http://127.0.0.1:9093) while that command runs. A rule first becomes pending in Prometheus. If its condition persists for the configured interval, Prometheus marks it firing and sends it to Alertmanager. On recovery the alert clears from the inbox. Grafana can show the prior firing period within Prometheus retention. A silence suppresses notifications for matching labels while Prometheus continues evaluating the rule.
+
+| Signal to start with | When it triggers | First check |
+| --- | --- | --- |
+| Public API, auth or private service probe | Probe fails for 2 minutes | Find the failed service under **Operations → Service overview**. For a public endpoint check the tunnel and origin. |
+| PostgreSQL or Redis unreachable | Exporter reports it cannot reach the service for 2 minutes | Open the database or Redis dashboard and check exporter health and database readiness. |
+| Photo jobs not progressing | More than 8 processing for 10 minutes, or dispatch overdue by more than 120 seconds for 2 minutes | Check the worker, storage and model timings under **Application → Requests and dependencies**. |
+| Prometheus cannot hand off alerts | No discovered Alertmanager for 2 minutes, or delivery errors or queue drops in a 5-minute window that stays positive for 2 minutes | Check **Diagnostics → Telemetry pipeline**, then the Alertmanager Service and pod. A handoff failure can be visible only on the Prometheus side. |
+| Rule evaluation failure | A rule group’s failure counter increases within 5 minutes and the condition holds for 1 minute | Port-forward `svc/prometheus 9090:9090` in the same context and inspect the group on `/rules`. |
+
+The local receiver costs nothing to deliver to. The live configuration in the OpenBao `app-observability` bundle uses the following minimal routing policy. Keep the receiver free of notification integrations for this beta.
+
+```yaml
+route:
+  receiver: private-dashboard
+receivers:
+  - name: private-dashboard
+```
+
+On 28 November 2026, beta revision 12 fired a temporary rule in the live Prometheus. Alertmanager received it on the private receiver and cleared it on recovery. Grafana passed 50 panel queries and 25 metric and endpoint checks.
+
+Private monitoring shares the workstation’s failure domain. If the host is off, its dashboards and alert evaluator are offline too. [Site rules](../../config/benchmarks/workstation/chart/live-observability/site-alerts.yaml) · [Application and Redis rules](../../config/observability/alerts.yaml) · [Alertmanager routing configuration](https://prometheus.io/docs/alerting/latest/configuration/)
+
+## Monitoring limits on the invited workstation
+
+The production chart sizes query work and recovery for one Grafana operator and a shared 5400 RPM disk. Before tuning, nine monitoring pods used 676 MiB in one Metrics API sample. They requested 944 MiB in total and had 2,992 MiB of combined limits. Rehearsal runs its own monitoring stack with a separate Prometheus budget.
+
+| Component | RAM request / limit | Runtime settings |
+| --- | --- | --- |
+| Prometheus | 128 / 384 MiB | Four simultaneous queries, 2 million samples per query, 30-second scrape and rule intervals. A query exceeding the sample limit fails. Narrow its selector or increase the range step. [Query flags](https://prometheus.io/docs/prometheus/latest/command-line/prometheus/) |
+| Loki | 128 / 384 MiB | WAL replay flushes at a 128 MB ceiling. Four retention workers delete expired chunks on the HDD. TSDB query parallelism is four per query. Check replay time, compactor progress and free space after a long outage. [WAL recovery](https://grafana.com/docs/loki/latest/operations/storage/wal/) · [Compactor settings](https://grafana.com/docs/loki/latest/configure/#compactor) |
+| Tempo | 256 / 1,024 MiB | Two Go execution threads, four concurrent querier jobs, up to eight search or metrics jobs per incoming query, and eight backend reader workers. Excess work queues. Check search latency and queue errors before increasing parallelism. [Tempo 2.10 configuration](https://grafana.com/docs/tempo/v2.10.x/configuration/) |
+| Alloy | 128 / 320 MiB | 4 MiB HTTP input limit, 224 MiB collector memory limit with 48 MiB spike allowance. Tail sampling holds up to 3,000 traces for 30 seconds, retaining errors, slow traces and a sample of healthy traffic. |
+| Grafana | 192 / 512 MiB | SQLite uses write-ahead logging. The file provider checks dashboard definitions every 30 seconds. |
+| Alertmanager | 32 / 128 MiB | A single instance uses the retained claim with cluster gossip disabled. |
+| PostgreSQL exporter | 32 / 96 MiB | Queries the `database` and `stat_database` collectors. The live scrape retains database size, sessions, deadlocks, transactions, block reads/hits and availability. [Exporter collectors](https://github.com/prometheus-community/postgres_exporter#flags) |
+| Redis exporter | 16 / 48 MiB | Two-second connection timeout. The scrape excludes key values, key scans and command-latency histograms. |
+| Blackbox exporter | 32 / 96 MiB | TCP, model and OpenBao probes time out after four seconds, HTTP after five and HTTPS after seven. |
+
+On 28 November 2026 the live Prometheus had about 11,600 active series. All 41 distinct provisioned PromQL expressions succeeded over a one-hour range at 30-second steps and over a 14-day range at 10-minute steps. The largest query held 28,344 samples with the data then available. Before tuning, Prometheus permitted 20 queries of 50 million samples each, Loki allowed 4 GB for WAL replay and 150 deletion workers, and Tempo allowed 20 concurrent queries and 400 storage readers. These checks exercise current dashboards. A full retention window at peak beta traffic still needs measurement.
+
+With disposable fixtures, the pinned Prometheus returned a normal query and rejected one over the sample ceiling. Loki recovered an acknowledged record after abrupt termination. Tempo accepted an OTLP gRPC span and returned it by trace ID. PostgreSQL exporter returned the same 15 allowlisted series across two fixture databases with two collectors instead of 15.
 
 ## Find an event in Loki
 
@@ -38,14 +93,33 @@ Alloy reads allowlisted containers in the application namespace and the scoped E
 | Umami product events | 90-day window in the instance’s own PostgreSQL database. The hourly sweep starts at 89 days 23 hours. [Expiry and erasure](umami.md#raw-event-expiry) |
 | Original pod output and persistent system journal | HDD. Kubelet rotates original container files by size. The host journal rotates daily with a 90-day age limit and an 8 GiB size budget shared across all services. It can rotate earlier under pressure. Measure actual growth on the workstation. These raw, operator-only sources can contain more information than Loki. |
 | OpenBao audit file | Separate private HDD claim, initially 2 GiB. Set and test restricted file rotation and `SIGHUP` per the secrets runbook. Loki retention applies only to Loki. |
-| Prometheus and Tempo | Existing volumes, up to 14 days or 1 GB for metrics, 72 hours for sampled traces. |
+| Prometheus and Tempo | Separate HDD claims, up to 14 days or 1 GB for metrics and 72 hours for sampled traces. |
 | SeaweedFS media | Invited and synthetic media use separate credentials, buckets in separate instances, and separate retained SSD volumes. The invited claim requests 40 GiB and the synthetic claim requests 16 GiB. Both share the hard filesystem ceiling with the other SSD-backed Helm claims. |
 
 Loki places chunks, the write-ahead log, TSDB active index/cache and compactor state under `/loki` on the HDD. Its 24-hour index and persistent compactor enforce the 90-day workstation policy. A full-window search uses day-long query splits with up to four parallel TSDB subqueries per query to limit concurrent reads on the 5400 RPM disk. Deletion runs asynchronously. Retention changes apply to newly ingested logs. The initial 64 GiB claim is a sizing assumption. Local PV capacity describes scheduling and does not enforce a filesystem quota. Measure on-disk growth daily during the first week, including the audit file, journal and runtime. Reserve at least 20% free and allow for compaction and image imports. Loki's intake graph reports uncompressed bytes. Check retained blocks and actual free space on Fedora. [Loki retention](https://grafana.com/docs/loki/latest/operations/storage/retention/) · [Kubernetes local volumes](https://kubernetes.io/docs/concepts/storage/volumes/#local)
 
 ### Place the workstation filesystems before starting K3s
 
-1. Identify both physical drives with `lsblk -o NAME,MODEL,SERIAL,TYPE,ROTA,SIZE,FSTYPE,UUID,MOUNTPOINTS`. The 1 TB log HDD currently uses NTFS. For this single 5400 RPM disk and low-volume workload, choose **ext4 with its default journaling and mount settings**. Red Hat identifies ext4 as a good fit for limited I/O bandwidth. The actual release workload on this HDD determines performance. Its backup, reformat and UUID mount are pending operator tasks in ADR 0013. [Red Hat filesystem selection](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/storage-choosing_a_local_file_system) Use persistent UUID mounts. The default mount for log data is `/srv/howuliking-hdd`. Use a dedicated partition or fixed-size logical volume on the 1 TB WD_BLACK SN850 for `/srv/howuliking-ssd`. Allocate **100 GB decimal** (about 93 GiB, e.g. a 93 GiB LV). An ordinary directory on the Fedora root filesystem would let Helm data consume the whole SSD. Select capacity already available on the drive and take a verified backup before any disk layout change. The provisioner checks the size and media and does no partitioning. On the separate 1 TB 5400 RPM HDD, measure search latency and image startup time under concurrent log writes. Keep the PostgreSQL data directory and database WAL on the database disk.
+### Existing private beta k3d node
+
+The 1 TB HGST uses the existing ext4 partition. The Fedora SSD has a 100 GB decimal ext4 image. On 28 November the operator approved a maintenance window for the existing audit claim and node logs. The cutover verified restore copies, stopped the node, recopied the quiescent sources and compared contents, ownership, ACLs and extended attributes. Systemd mounts the audit and pod log directories back at their existing Docker sources. The original files are retained under the bind mounts; the protected restore set is under `/var/backups/howuliking-beta/`. The service `howuliking-beta-node.service` depends on both filesystems and the bind mounts. Docker starts the node through this service. The node restart, unseal, application readiness and before/after database counts passed. A cold host reboot has yet to be rehearsed.
+
+The six observability claims and the 40 GiB media claim have explicit local paths and Retain policy. On 28 November, Helm revision 9 passed six Grafana dashboards, 49 panel queries and 23 live health checks. Both configured PostgreSQL databases had session metrics. The public HTTPS probes prefer IPv4 on this IPv4-only Kubernetes network. A controlled denied API request was found by request ID in Loki and by trace ID in Tempo. The invited beta uses the [private alert inbox](#private-alert-inbox). The existing OpenBao audit claim kept its original identity and storage class. Its underlying directory and the node's `/var/log` now use the HGST. Fedora's system journal and the container image store are outside this k3d cutover. The 2 TB SSD is outside the deployment.
+
+To verify the seven bound claims on the running site, point `KUBECONFIG` at the site's kubeconfig and use the host-side mount anchors. They are present before the node starts.
+
+```sh
+volumes="$HOME/.local/share/howuliking-beta/kubernetes/volumes"
+./scripts/workstation-storage site-volumes --check --context k3d-howuliking-beta \
+  --namespace howuliking-beta --k3d-node k3d-howuliking-beta-server-0 \
+  --hdd "$volumes/howuliking-hdd" --ssd "$volumes/howuliking-ssd"
+```
+
+The one-time cutover helper is `scripts/workstation-k3d-mounts`. Run it as root only for the verified workstation disk, original SSD image and existing claim in an authorized maintenance window. It verifies physical backing, saves and tests protected restore copies, leaves the original directories intact and compares device/inode identities after restart. On recovery, stop the node before changing its mounts. The copy in the old directories reflects the time of cutover. Preserve subsequent writes from the HDD before using a previous copy.
+
+### Native K3s installations
+
+1. Mount the verified ext4 HDD at `/srv/howuliking-hdd` and the separately capped Fedora SSD filesystem at `/srv/howuliking-ssd` before provisioning volumes. Verify both physical devices and available space.
 2. On the fresh machine, bind a dedicated HDD directory at `/var/log` and another at `/var/lib/rancher/k3s/agent/containerd` before installing K3s. The latter covers containerd's rotating log and puts its image cache and snapshots on the HDD too. The K3s datastore and local SeaweedFS volume can still use the SSD. For an existing installation, stop writers and migrate the directories offline with ownership, ACLs, xattrs and SELinux contexts preserved. Confirm the copy before mounting over existing paths. Configure PostgreSQL operational logs under `/var/log/postgresql` or send them to journald. For standalone Umami Compose on Fedora, add `-f config/workstation/compose.umami-journal.yaml` after `-f compose.umami.yaml` in the checkout. [Kubernetes node logging](https://kubernetes.io/docs/concepts/cluster-administration/logging/) · [K3s containerd paths](https://github.com/k3s-io/k3s/blob/main/pkg/agent/config/config.go)
 3. Make the mounts persistent and ordered at boot. Example bind entries for `/etc/fstab`, after configuring both UUID mounts and creating each source and target directory:
 
@@ -65,10 +139,10 @@ Loki places chunks, the write-ahead log, TSDB active index/cache and compactor s
    ```
 
    At 8 GiB, an average of about 91 MiB/day uses the full raw journal budget over 90 days. Loki has its own storage and expiry. Confirm `/var/log/journal` and `/var/log/pods` exist on the HDD. Kubelet rotation can start at 10 MiB per file and three files per container. Review and qualify raw log expiry separately, including quiet pods.
-4. On the prepared host, `workstation-deploy bootstrap` and `backend` call `workstation-storage live` before Helm. The helper checks the local cluster, actual mount and rotational media, checks the default K3s provisioner path, reserves separate retained volumes for Loki, the OpenBao audit file and photos, and verifies bindings after rollout. It requires sudo for host directory setup. If using a different HDD path set `WORKSTATION_LOG_MOUNT`. If resizing before first install, match `WORKSTATION_LOKI_GIB` to the site value `production.logStorageSize`. For an existing bound claim, plan an offline backed-up copy and restore to the new volume before upgrading. Bound claims and retained directories are never automatically repurposed.
+4. On the prepared host, `workstation-deploy bootstrap` and `backend` call `workstation-storage live` before Helm. The helper checks the local cluster, actual mount and rotational media, checks the default K3s provisioner path, reserves separate retained volumes for the six observability stores, the OpenBao audit file and photos, and verifies bindings after rollout. It requires sudo for host directory setup. If using a different HDD path set `WORKSTATION_LOG_MOUNT`. If resizing before first install, match `WORKSTATION_LOKI_GIB` to the site value `production.logStorageSize`. For an existing bound claim, plan an offline backed-up copy and restore to the new volume before upgrading. Bound claims and retained directories are never automatically repurposed.
 5. For HDD and SSD free-space monitoring, enable a private node exporter on Fedora and put its address in `monitoring.hostTargets` and actual mounts in `monitoring.logMountpoint` and `monitoring.ssdMountpoint` in the private site values. Prometheus collects size, available bytes and read-only status for the two configured mounts. Both share one capacity panel. The disk exporter appears in the scrape-job filter. Alertmanager signals low space, missing per-mount measurements and read-only mounts. The full workstation check requires each configured exporter to report both mounts writable with at least 20% available. Loki disk-full write failures and stalled retention are monitored even without the host exporter.
 
-The 100 GB is one hard limit shared by Helm filesystem claims on the SSD. The per-claim requests guide scheduling. The default local-path volumes for Grafana, Tempo, Prometheus, OpenBao data and other Helm workloads use the capped mount. The benchmark overlay requests 8 GiB per database claim. Fedora, the host PostgreSQL data directory and the K3s control-plane datastore have separate disk budgets. The HDD handles Loki, the audit file and raw logs.
+The 100 GB is one hard limit shared by Helm filesystem claims on the SSD. The per-claim requests guide scheduling. With the invited profile the six observability claims request the HDD class. Default local-path volumes, including OpenBao data, follow the configured provisioner path. The benchmark overlay requests 8 GiB per database claim. Fedora, the host PostgreSQL data directory and the K3s control-plane datastore have separate disk budgets. The HDD handles Loki, the audit file and raw logs.
 
 From the release bundle, repeat `./workstation-storage live --context "$APP_CONTEXT" --check` after reboot. For the synthetic benchmark, first run `./workstation-storage benchmark --context "$BENCH_CONTEXT" --ssd /srv/howuliking-ssd` on the benchmark node. From the checkout, pass the disk overlay on the first install:
 
@@ -89,7 +163,7 @@ From the release bundle, repeat `./workstation-storage live --context "$APP_CONT
 | `grafana-password` | A new random initial Grafana admin password. Grafana stores its password in its persistent database. Coordinate later changes there and in the credential bundle. |
 | `postgres-uri` | Direct primary, for example `postgres.site.internal:5432/howuliking_live?sslmode=verify-full&sslrootcert=/run/db-tls/root.crt`. Supply the matching CA in `app-db-ca`. |
 | `postgres-password` | Password for `howuliking_metrics` |
-| `alertmanager.yaml` | The complete Alertmanager configuration with an operator-owned receiver, a route to it and resolved notifications enabled. Store any receiver credential here. Reload Alertmanager after a rotation. |
+| `alertmanager.yaml` | The full YAML string for the private alert inbox shown above. The beta receiver needs no delivery credentials. Reload Alertmanager after a configuration rotation. |
 
 ```sh
 bao kv put -mount=secret "$APP_NAMESPACE/app-observability" "@$PRIVATE_INPUT_DIR/app-observability.json"
@@ -108,4 +182,4 @@ ssh -N -L 3000:127.0.0.1:3000 "$WORKSTATION_SSH"
 The checker uses the initial admin credential from Kubernetes. For repeated checks set `GRAFANA_TOKEN_FILE` to an operator-owned 0600 file containing a Grafana service account token with dashboard and data source read/query access. It evaluates every panel through Grafana and writes only pass counts or the failing check. A quiet panel can have no samples until a relevant request, failure or delivery occurs. The Cloudflare panels measure end-to-end availability from the cluster. A physical phone on mobile data provides the independent off-network check. An outage of the entire workstation also takes its alert sender offline.
 
 
-[Workstation acceptance checklist](../adr/0013-workstation-acceptance-and-store-review.md)
+[Workstation acceptance checklist](../adr/done/0013-workstation-acceptance-and-store-review.md)

@@ -124,7 +124,15 @@ rating:
     auth-admin-read-ms: ${RATING_AUTH_ADMIN_READ_MS:10000}
   moderation-url: ${RATING_MODERATION_URL:}
   moderation-api-key: ${RATING_MODERATION_API_KEY:}
+  moderation:
+    observe-only: ${RATING_MODERATION_OBSERVE_ONLY:false}
+    single-owner: ${RATING_MODERATION_SINGLE_OWNER:false}
+  visual-shadow:
+    ocr: ${RATING_VISUAL_SHADOW_OCR:false}
+    ip: ${RATING_VISUAL_SHADOW_IP:}
+    key: ${RATING_VISUAL_SHADOW_KEY:}
   moderation-shadow:
+    ppocr: ${RATING_MODERATION_SHADOW_PPOCR:false}
     enabled: ${RATING_MODERATION_SHADOW_ENABLED:false}
     text-url: ${RATING_MODERATION_SHADOW_TEXT_URL:}
     model: ${RATING_MODERATION_SHADOW_MODEL:gemma3:4b}

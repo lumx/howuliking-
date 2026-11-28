@@ -48,9 +48,13 @@ def main():
     cli.add_argument("root", type=Path)
     cli.add_argument("out", type=Path)
     cli.add_argument("--passes", type=int, default=2)
+    cli.add_argument("--max-new-tokens", type=int, help="Output tokens per verdict (384 for LlavaGuard, 96 for Meta)")
     args = cli.parse_args()
     if args.passes < 1 or args.out.exists() or not (args.root / "manifest.json").is_file():
         cli.error("Provide a prepared corpus, new output file and at least one pass")
+    if args.max_new_tokens is not None and args.max_new_tokens < 1:
+        cli.error("--max-new-tokens must be positive")
+    output_limit = args.max_new_tokens or (384 if args.arm == "llavaguard13" else 96)
 
     import torch
     from PIL import Image
@@ -96,7 +100,7 @@ def main():
                                    add_special_tokens=False)
         inputs = inputs.to(model.device, dtype=torch.bfloat16)
         with torch.inference_mode():
-            result = model.generate(**inputs, do_sample=False, max_new_tokens=96)
+            result = model.generate(**inputs, do_sample=False, max_new_tokens=output_limit)
         generated = result[0, inputs["input_ids"].shape[-1]:].tolist()
         if not generated or generated[-1] not in stop_ids:
             return "incomplete", []
@@ -107,11 +111,11 @@ def main():
         try:
             outcomes = [classify(group) for group in groups]
         except torch.OutOfMemoryError:
-            return dict(decision="incomplete", reasons=[], error="OutOfMemoryError")
+            return dict(decision="incomplete", reasons=[], error="OutOfMemoryError", output_limit=output_limit)
         decisions = {decision for decision, _ in outcomes}
         decision = "incomplete" if "incomplete" in decisions else ("flag" if "flag" in decisions else "allow")
         reasons = sorted({reason for _, labels in outcomes for reason in labels})
-        return dict(decision=decision, reasons=reasons)
+        return dict(decision=decision, reasons=reasons, output_limit=output_limit)
 
     run_cases(arm, args.root, args.out, args.passes, evaluate)
 

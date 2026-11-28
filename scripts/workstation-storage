@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -17,7 +18,14 @@ def filesystem(path, rotational, *, mountpoint=False):
         raise ValueError(f"Expected an existing absolute directory without symlinks: {path}")
     source = output("findmnt", "-n", "-e", "-o", "SOURCE", "-M" if mountpoint else "-T", path)
     device = source.split("[", 1)[0]  # findmnt may append a subvolume or bind path.
-    disks = [row.split() for row in output("lsblk", "-s", "-n", "-r", "-o", "TYPE,ROTA", device).splitlines()]
+    backing_device = device
+    backing_file = Path("/sys/class/block") / Path(device).name / "loop/backing_file"
+    if backing_file.is_file():
+        image = Path(backing_file.read_text().strip())
+        if not image.is_absolute() or not image.is_file():
+            raise ValueError(f"Cannot verify backing file for {path}")
+        backing_device = output("findmnt", "-n", "-e", "-o", "SOURCE", "-T", image).split("[", 1)[0]
+    disks = [row.split() for row in output("lsblk", "-s", "-n", "-r", "-o", "TYPE,ROTA", backing_device).splitlines()]
     media = {row[1] for row in disks if row[0] == "disk"}
     if media != {str(int(rotational))}:
         raise ValueError(f"Expected {'HDD' if rotational else 'SSD'} backing {path}. Inspect findmnt and lsblk.")
@@ -39,48 +47,82 @@ def main(args):
         raise ValueError("Run this on the Fedora workstation")
     kubectl = ["kubectl", "--context", args.context]
     uid_args = ["get", "namespace", "kube-system", "-o", "jsonpath={.metadata.uid}"]
-    if output(*kubectl, *uid_args) != output("sudo", "k3s", "kubectl", *uid_args):
+    node_exec = ["docker", "exec", args.k3d_node] if args.k3d_node else []
+    scoped = args.profile in ("observability", "site-volumes")
+    if node_exec and not (args.namespace and (args.check or scoped)):
+        raise ValueError("--k3d-node requires --namespace and either --check or a scoped storage profile")
+    if args.namespace and not node_exec:
+        raise ValueError("--namespace requires the selected k3d node")
+    local_kubectl = (node_exec + ["kubectl", "--kubeconfig", "/etc/rancher/k3s/k3s.yaml"]
+                     if node_exec else ["sudo", "k3s", "kubectl"])
+    uid = output(*kubectl, *uid_args)
+    if not uid or uid != output(*local_kubectl, *uid_args):
         raise ValueError("The context must refer to the local K3s installation")
     nodes = json.loads(output(*kubectl, "get", "nodes", "-o", "json"))["items"]
     if len(nodes) != 1:
         raise ValueError("Expected a single workstation node")
     hostname = nodes[0]["metadata"]["labels"]["kubernetes.io/hostname"]
+    if node_exec and output(*node_exec, "hostname") != hostname:
+        raise ValueError("The k3d container hostname differs from the selected Kubernetes node")
     hdd = args.hdd
     device = filesystem(hdd, True, mountpoint=True)
-    if output("findmnt", "-n", "-o", "FSTYPE", "-M", hdd) in {"ntfs", "ntfs3", "fuseblk", "vfat", "exfat"}:
-        raise ValueError("The log HDD needs a Linux filesystem. Complete the disk preparation in ADR 0013 first.")
-    # Verify directories carrying the original host and container records as well as Loki.
-    for path in (Path("/var/log"), Path("/var/lib/rancher/k3s/agent/containerd")):
-        if filesystem(path, True) != device:
-            raise ValueError(f"{path} must be mounted on the selected HDD")
-    for path in (Path("/var/log/pods"), Path("/var/log/journal")):
-        if filesystem(path, True) != device:
-            raise ValueError(f"{path} must use the selected HDD")
-    ns = "howuliking-live" if args.profile == "live" else "howuliking-bench"
-    resources = [("loki", args.loki_gib, hdd, 10001), ("audit-openbao-0", 2, hdd, 1000)]
-    ssd = args.ssd
-    ssd_device = filesystem(ssd, False, mountpoint=True)
-    if ssd_device == filesystem_root_device() or filesystem(Path("/var/lib/rancher/k3s/storage"), False) != ssd_device:
-        raise ValueError("Use a dedicated size-limited SSD filesystem also mounted at the K3s local storage directory")
-    capacity = os.statvfs(ssd)
-    if capacity.f_frsize * capacity.f_blocks > 100_000_000_000:
-        raise ValueError("The Helm SSD filesystem must be limited to 100 GB")
-    if capacity.f_frsize * capacity.f_blocks < 56 * 2**30:
-        raise ValueError("The SSD filesystem cannot fit the two media claims")
-    storage_classes = json.loads(output(*kubectl, "get", "storageclass", "-o", "json"))["items"]
-    defaults = [item for item in storage_classes if item["metadata"].get("annotations", {}).get(
-        "storageclass.kubernetes.io/is-default-class") == "true"]
-    if len(defaults) != 1 or defaults[0]["provisioner"] != "rancher.io/local-path":
-        raise ValueError("Expected the K3s local-path provisioner for default Helm claims")
-    config = json.loads(output(*kubectl, "-n", "kube-system", "get", "configmap", "local-path-config", "-o", "json"))
-    paths = json.loads(config["data"]["config.json"])
-    node_paths = {path for entry in paths.get("nodePathMap", []) for path in entry["paths"]}
-    if node_paths != {"/var/lib/rancher/k3s/storage"} or paths.get("storageClassConfigs") or paths.get("sharedFileSystemPath"):
-        raise ValueError("Expected local-path to use the capped /var/lib/rancher/k3s/storage bind mount")
-    resources.append(("storage", 40, ssd, 0))
-    if args.profile == "benchmark":
-        resources = [(name, 4, hdd, 10001) for name in ("api-logs", "sender-logs", "loki")]
-        resources.append(("storage", 16, ssd, 0))
+    if output("findmnt", "-n", "-o", "FSTYPE", "-M", hdd) != "ext4":
+        raise ValueError("The log HDD needs the ext4 filesystem selected in ADR 0013")
+    ns = args.namespace or ("howuliking-bench" if args.profile == "benchmark" else "howuliking-live")
+    if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", ns):
+        raise ValueError("Expected a Kubernetes namespace name")
+    node_hdd = Path("/srv/howuliking-hdd") if node_exec else hdd
+    if node_exec and output(*node_exec, "stat", "-L", "-c", "%d:%i", node_hdd) != f"{hdd.stat().st_dev}:{hdd.stat().st_ino}":
+        raise ValueError("The host and node HDD mounts must resolve to the same filesystem root")
+    resources = [("loki", args.loki_gib, hdd, 10001)]
+    resources.extend((name, 4, hdd, group) for name, group in (
+        ("prometheus", 65534), ("alertmanager", 65534), ("grafana", 472), ("tempo", 10001), ("alloy", 473)))
+    if args.profile != "benchmark":
+        capacity = os.statvfs(hdd)
+        if sum(size for _, size, _, _ in resources) * 2**30 > capacity.f_blocks * capacity.f_frsize:
+            raise ValueError("HDD filesystem is smaller than the six observability claims")
+    # Full commissioning also checks host logs and the SSD local-path provisioner.
+    if args.profile == "site-volumes":
+        ssd = args.ssd
+        ssd_device = filesystem(ssd, False, mountpoint=True)
+        if ssd_device == filesystem_root_device() or output("findmnt", "-n", "-o", "FSTYPE", "-M", ssd) != "ext4":
+            raise ValueError("Expected a dedicated ext4 SSD filesystem")
+        if node_exec and output(*node_exec, "stat", "-L", "-c", "%d:%i", "/srv/howuliking-ssd") != f"{ssd.stat().st_dev}:{ssd.stat().st_ino}":
+            raise ValueError("The node and host must see the same SSD root")
+        resources.append(("storage", 40, ssd, 0))
+    if not scoped:
+        resources.append(("audit-openbao-0", 2, hdd, 1000))
+        for path in (Path("/var/log"), Path("/var/log/journal")):
+            if filesystem(path, True) != device:
+                raise ValueError(f"{path} must use the selected HDD")
+        ssd = args.ssd
+        ssd_device = filesystem(ssd, False, mountpoint=True)
+        if ssd_device == filesystem_root_device():
+            raise ValueError("Use a dedicated size-limited SSD filesystem")
+        # The kubelet resolves these paths inside the server container on k3d.
+        for path, mount in (("/var/log/pods", hdd), ("/var/lib/rancher/k3s/agent/containerd", hdd),
+                            ("/var/lib/rancher/k3s/storage", ssd)):
+            if int(output(*node_exec, "stat", "-L", "-c", "%d", path)) != mount.stat().st_dev:
+                raise ValueError(f"Node path {path} must use {mount}")
+        capacity = os.statvfs(ssd)
+        if capacity.f_frsize * capacity.f_blocks > 100_000_000_000:
+            raise ValueError("The Helm SSD filesystem must be limited to 100 GB")
+        if capacity.f_frsize * capacity.f_blocks < 56 * 2**30:
+            raise ValueError("The SSD filesystem cannot fit the two media claims")
+        storage_classes = json.loads(output(*kubectl, "get", "storageclass", "-o", "json"))["items"]
+        defaults = [item for item in storage_classes if item["metadata"].get("annotations", {}).get(
+            "storageclass.kubernetes.io/is-default-class") == "true"]
+        if len(defaults) != 1 or defaults[0]["provisioner"] != "rancher.io/local-path":
+            raise ValueError("Expected the K3s local-path provisioner for default Helm claims")
+        config = json.loads(output(*kubectl, "-n", "kube-system", "get", "configmap", "local-path-config", "-o", "json"))
+        paths = json.loads(config["data"]["config.json"])
+        node_paths = {path for entry in paths.get("nodePathMap", []) for path in entry["paths"]}
+        if node_paths != {"/var/lib/rancher/k3s/storage"} or paths.get("storageClassConfigs") or paths.get("sharedFileSystemPath"):
+            raise ValueError("Expected local-path to use the capped /var/lib/rancher/k3s/storage bind mount")
+        resources.append(("storage", 40, ssd, 0))
+        if args.profile == "benchmark":
+            resources = [(name, 4, hdd, 10001) for name in ("api-logs", "sender-logs", "loki")]
+            resources.append(("storage", 16, ssd, 0))
 
     def existing(kind, name, *scope):
         raw = output(*kubectl, *scope, "get", kind, name, "--ignore-not-found", "-o", "json")
@@ -107,6 +149,9 @@ def main(args):
         storage_class = "howuliking-object-ssd" if claim == "storage" else "howuliking-log-hdd"
         name = ns + "-" + claim
         path = mount / name
+        node_path = path
+        if node_exec:
+            node_path = (node_hdd if mount == hdd else Path("/srv/howuliking-ssd")) / name
         pvc = existing("pvc", claim, "-n", ns)
         if pvc and (pvc["spec"].get("storageClassName") != storage_class or pvc["spec"].get("volumeName", name) != name):
             raise ValueError(f"Existing {ns}/{claim} requires a storage migration")
@@ -116,18 +161,22 @@ def main(args):
         if path.is_symlink():
             raise ValueError(f"Refusing symlink {path}")
         pv = existing("pv", name)
-        if path.is_dir() and not pv and output("sudo", "find", path, "-mindepth", "1", "-maxdepth", "1", "-printf", "occupied", "-quit"):
+        if path.is_dir() and not pv and not args.check and output(*(node_exec or ["sudo"]), "find", node_path, "-mindepth", "1", "-maxdepth", "1", "-print", "-quit"):
             raise ValueError(f"Refusing to adopt a nonempty directory for {name}")
         if not path.is_dir():
             if args.check or pv:
                 raise ValueError(f"Missing directory for {name}")
-            subprocess.run(["sudo", "install", "-Z", "-d", "-m", "0770", "-g", str(group), path], check=True)
-        if filesystem(path, mount == hdd) != (device if mount == hdd else filesystem(mount, False)):
+            subprocess.run([*(node_exec or ["sudo"]), "install", *([] if node_exec else ["-Z"]), "-d", "-m", "0770", "-g", str(group), node_path], check=True)
+        if filesystem(path, mount == hdd) != (device if mount == hdd else ssd_device):
             raise ValueError(f"Unexpected filesystem under {path}")
+        if node_exec:
+            identity = path.stat()
+            if output(*node_exec, "stat", "-L", "-c", "%d:%i", node_path) != f"{identity.st_dev}:{identity.st_ino}":
+                raise ValueError(f"The node must see the host volume directory at {path}")
         doc = {"apiVersion": "v1", "kind": "PersistentVolume", "metadata": {"name": name},
                "spec": {"storageClassName": storage_class, "capacity": {"storage": f"{size}Gi"},
                         "volumeMode": "Filesystem", "accessModes": ["ReadWriteOnce"],
-                        "persistentVolumeReclaimPolicy": "Retain", "local": {"path": str(path)},
+                        "persistentVolumeReclaimPolicy": "Retain", "local": {"path": str(node_path)},
                         "claimRef": {"namespace": ns, "name": claim}, "nodeAffinity": {"required": {
                             "nodeSelectorTerms": [{"matchExpressions": [{"key": "kubernetes.io/hostname",
                                 "operator": "In", "values": [hostname]}]}]}}}}
@@ -145,8 +194,10 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile", choices=["live", "benchmark"])
+    parser.add_argument("profile", choices=["live", "benchmark", "observability", "site-volumes"])
     parser.add_argument("--context", required=True)
+    parser.add_argument("--k3d-node", help="audit mount visibility inside this local k3d server container")
+    parser.add_argument("--namespace", help="namespace of the existing k3d release")
     parser.add_argument("--hdd", type=Path, default=Path("/srv/howuliking-hdd"))
     parser.add_argument("--ssd", type=Path, default=Path("/srv/howuliking-ssd"))
     parser.add_argument("--loki-gib", type=int, default=64)

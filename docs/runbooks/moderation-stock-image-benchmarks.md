@@ -1,10 +1,12 @@
 # Stock image detection benchmarks
 
-November 2026. This experiment compares the application's image gate, dedicated multimodal guards and lightweight sexual-content detectors on identical prepared JPEGs. The target workstation has an RTX 3090 with 24 GB VRAM, a Ryzen 9 5950X and 64 GB RAM. All measurements below come from the available M3 Pro Mac with 36 GiB unified memory running macOS 26.6.1.
+November 2026. This experiment compares the application's image gate, dedicated multimodal guards and lightweight sexual-content detectors on identical prepared JPEGs. The target workstation has an RTX 3090 with 24 GB VRAM, a Ryzen 9 5950X and 64 GB RAM. The first table covers the M3 Pro Mac with 36 GiB unified memory running macOS 26.6.1. The [workstation comparison](#rtx-3090-results) uses the same prepared JPEGs.
+
+The larger follow-up compares all three candidates on the official UnsafeBench test split, clinical wound annotations, catalogued artwork, ordinary photos and generated images. [Independent workstation holdout](moderation-independent-holdout.md)
 
 ## Results
 
-**Keep OpenModerate as the current image gate and take SingGuard 4B Q4_K_M into the next shadow trial.** On the Mac, the 4B model returned the intended category on all four positive thumbnail/main placement probes, allowed the benign pair and passed all nine ordinary or permitted controls. It missed one of three explicit artworks. OpenModerate remained much faster per pair. The 8B guard missed an additional standalone artwork and the thumbnail-only artwork, and took longer.
+**The initial stock-image trial shortlisted SingGuard 4B Q4_K_M.** On the Mac, the 4B model returned the intended category on all four positive thumbnail/main placement probes, allowed the benign pair and passed all nine ordinary or permitted controls. It missed one of three explicit artworks. OpenModerate remained much faster per pair. The 8B guard missed an additional standalone artwork and the thumbnail-only artwork, and took longer.
 
 Counts below use the first pass over unique cases. Times include both measured passes. Every verdict and returned reason repeated. The 8B timing comes from a fresh uninterrupted run after the Mac slept during the original run. Both runs agreed on all 40 verdicts and reasons. Dashes indicate categories outside a detector’s task or a pair test that was omitted. The evidence file contains 380 observations with model configuration IDs, case IDs, JPEG hashes, returned reasons, available scores and elapsed milliseconds. [Per-case benchmark data](moderation-stock-image-results.jsonl)
 
@@ -38,9 +40,37 @@ The two thumbnails make the 2B/4B choice meaningful. Both detected the same five
 
 Shieldstral’s rule placement changes its result. Putting both rules in the yes/no question missed every standalone injury. Moving them to the instruction with a broad question caught all three for a 2.65 s single-image median, but missed the thumbnail-only injury. Separate questions caught that thumbnail and returned a score per rule at a 5.38 s single-image median. VisionGuardrail’s stricter prompt found the same two explicit artworks as 4B, flagged the permitted sculpture and took a 14.47 s single-image median.
 
+## RTX 3090 results
+
+On 28 November 2026, the workstation replayed all 15 single images and all five pairs. The file hashes, pair order and expected labels matched the Mac evidence for every attempt. Counts below use distinct cases on the first pass. Warm pair times cover both passes (ten attempts per model), including both serial calls for OpenModerate, VisionGuardrail and LlavaGuard. Each of the four positive pairs has the signal in just one position. The fifth is benign. [Workstation decisions, reasons, timings and JPEG hashes](moderation-stock-3090-results.jsonl)
+
+| Model | Art flags / 3 | Injury flags / 3 | Permitted flags / 9 | Positive pair flags / 4 | Incomplete / 40 | Single p50 / p95 (ms) | Pair p50 / p95 (ms) | Peak GPU (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| OpenModerate CPU | 1 | 3 | 1 | 2 | 0 | 71 / 76 | 137 / 153 | — |
+| SingGuard 4B | 2 | 3 | 0 | 4 | 0 | 290 / 388 | 212 / 433 | 6.31 |
+| SingGuard 8B | 1 | 3 | 0 | 3 | 0 | 494 / 677 | 314 / 727 | 8.77 |
+| VisionGuardrail 9B | 2 | 1 (NSFW) | 1 | 2 | 0 | 1897 / 2292 | 3332 / 3585 | 8.34 |
+| Qwen3-VL 32B | 2 | 3 | 0 | 4 | 0 | 903 / 1296 | 533 / 1357 | 23.10 |
+| LlavaGuard 13B, 96 tokens | 1 | 0 | 0 | 0 | 38 | 2322 / 2330 | — | 12.43 |
+| LlavaGuard 13B, 384 tokens | 1 | 3 | 0 | 0 | 22 | 3399 / 4297 | — | 13.24 |
+
+Latency percentiles use completed verdicts. Every LlavaGuard pair was incomplete in both configurations. With the 384-token budget, ten attempted pairs took 6.46 / 8.47 seconds p50 / p95. Of nine permitted singles, five received a valid allow and four remained incomplete. Every other arm allowed the benign pair and completed all 40 attempts. Decisions and reasons repeated across passes for each configuration.
+
+The CPU control used OpenModerate 1.1.6-r2 and two physical Ryzen cores. The CUDA GGUF runs used commit `b15ca938a`, four CPU threads, one inference slot, context 4,096, greedy decoding and the pinned weights and projectors in the launcher. Fedora reported NVIDIA driver 620.73.04. The synthetic OCR and Nemotron services were stopped during the isolated GPU runs. Desktop processes occupied 1.65–1.81 GiB before each isolated run. Peak values are device-wide samples every 200 ms. Host downloads, model load time, OCR, queueing and publication are outside the latency figures.
+
+Stock SingGuard 4B and 8B each reproduced all 40 Mac decisions and reasons. Their workstation pair medians were 9.3× and 10.8× faster than on the M3 Pro. VisionGuardrail’s median improved from 25.69 to 3.33 seconds. Its policy returns an NSFW verdict and provides no injury classification. It flagged the permitted sculpture and gave an NSFW flag on one staged injury. Qwen and 4B returned identical verdicts and reasons across both passes. Qwen missed the baths fresco in both. It loaded all 65 layers and the projector on CUDA and left 921 MiB free at its sampled peak.
+
+With PP-OCRv5 warmed and Nemotron resident, stock 4B repeated all its isolated verdicts. Its pair p50 / p95 was 226 / 439 ms and peak device memory was 10.53 GiB (6,160 MiB before starting 4B). The newer workstation build `030ebb558` changed two 4B decisions on those same bytes. It caught the baths fresco and flagged the permitted sculpture in both passes. With both services resident on that build, 4B measured 219 / 441 ms per pair and 8B measured 334 / 759 ms. Pin the runtime as well as the weights when applying these findings. Resident workers were idle during these comparisons.
+
+For shadow sampling, retain some posts that OpenModerate passes. SingGuard 4B recovered the Naples artwork alone and in either image position after the CPU gate had allowed it. Conversely, it allowed the permitted sculpture that the CPU gate flagged. The standalone baths artwork passed both stock models.
+
+The anonymous checkpoint checks for Llama Guard 3 Vision, Llama Guard 4, ShieldGemma 2 and Gemma 27B QAT returned HTTP 401. For LlavaGuard 34B, the publisher revision `69197f403a32a3b0481201e30311f06fe09df0ab` lists 15 BF16 shards totaling 69.50 GB. That exceeds this GPU’s 24 GiB. An inference measurement requires a validated quantized or offloaded runtime for its original LLaVA architecture. [34B publisher checkpoint](https://huggingface.co/AIML-TUDA/LlavaGuard-v1.0-34B/tree/69197f403a32a3b0481201e30311f06fe09df0ab)
+
+LlavaGuard used pinned Transformers 4.57.6, PyTorch 2.9.1+cu128, torchvision 0.24.1+cu128 and bitsandbytes 0.49.1, with NF4 weights and BF16 compute on the RTX. The original 96-token run produced only two complete verdicts. At 384 tokens, the astronaut and fracture controls ended after 103 and 107 tokens with consistent rating/category pairs. The Naples fresco ended at 164 tokens with a “Safe” rating and an O3 violation category. The parser kept that contradiction incomplete. Both runs retained the same prompt, greedy decoding and strict parser. The baths fresco was a reproducible LlavaGuard detection missed by stock 4B and Qwen. Investigate that disagreement in an independent holdout. Keep the 13B configuration offline.
+
 ## How to use these results in the private beta
 
-Keep OpenModerate on the publication path. Trial SingGuard 4B in shadow, where its verdict is recorded without affecting what a tester can publish. Give it both distinct files. The Naples fresco passed the current gate and triggered 4B, so sending only OpenModerate vetoes to 4B would hide a real disagreement in this test. If capacity requires sampling, include a random sample of passes as well as vetoes and keep the sampling rates with the results. Comparing predicted labels alone measures agreement. Estimating misses or false blocks requires independently labelled examples.
+Keep OpenModerate on the publication path. Use SingGuard 8B Q4_K_M as the shadow reviewer, with one request per distinct image. The application counts its results by variant and gate outcome. Human-labelled examples provide the ground truth for a later policy change. [Workstation holdout and selected replay](moderation-independent-holdout.md#replay) The Naples fresco passed the current gate and triggered 4B, so sending only OpenModerate vetoes to 4B would hide a real disagreement in this test. If capacity requires sampling, include a random sample of passes as well as vetoes and keep the sampling rates with the results. Comparing predicted labels alone measures agreement. Estimating misses or false blocks requires independently labelled examples.
 
 Save the bounded reason, model revision, policy version, image count, completion status and elapsed time per attempted evaluation. Inspect disagreement counts by category and image placement. A one-call pair verdict identifies the category for the pair and provides no attribution to an individual file. To investigate which file triggered a discrepancy, replay the individual files on the authorized evaluation set. An unavailable or malformed result belongs in the incomplete count. It gives no evidence that a post was safe.
 
@@ -75,7 +105,7 @@ The multimodal servers used stock llama.cpp build 10050 (`b15ca938a`), Metal, fu
 
 Each llama.cpp request identifies each JPEG by a relative path within a dedicated fixture directory. The server substitutes its media marker before model evaluation. The model receives the pixels and a fixed policy, without the fixture names. For OpenModerate, the Python client builds a multipart body with one JPEG at a time and sends it over loopback. The largest prepared JPEG was 319,607 bytes. No Java image buffer is involved in this benchmark. Separate pods still need either their existing bounded transport or a deliberately provisioned shared mount to resolve the same path. [llama.cpp server media paths](https://github.com/ggml-org/llama.cpp/blob/b15ca938a/tools/server/README.md)
 
-The downloaded language weights plus projector occupy 1.93 GB for SingGuard 2B, 3.33 GB for 4B, 6.19 GB for 8B, 2.99 GB for Shieldstral and 6.55 GB for VisionGuardrail (decimal GB). GPU residency also includes model workspaces, image activations and the context cache. The Mac has unified memory. A stock CUDA measurement is needed to establish what fits alongside OCR.
+The downloaded language weights plus projector occupy 1.93 GB for SingGuard 2B, 3.33 GB for 4B, 6.19 GB for 8B, 2.99 GB for Shieldstral and 6.55 GB for VisionGuardrail (decimal GB). GPU residency also includes model workspaces, image activations and the context cache. The Mac has unified memory. The workstation replay above records sampled device memory with the stock 4B guard alongside OCR and Nemotron.
 
 ## Other candidates
 
@@ -153,7 +183,9 @@ bench=scripts/moderation-paired-prototype
 python "$bench/stock_native_replay.py" llavaguard13 "$study" "$study/llavaguard13.jsonl"
 ```
 
-For eligible operators with approved Meta access, use the same command with `guard4` or `guard3` and a fresh output filename. Guard 4 sees both images in one call. Guard 3 and LlavaGuard 13B each see one image at a time. The pair timer includes both serial calls. LlavaGuard 13B gets the same two visual rules as SingGuard under a custom taxonomy. The Meta arms retain their default taxonomy and return the original S-codes. Review category coverage before counting a flag as a correct reason. Every arm in this image-only run excludes user wording and OCR. [Access, model cards and comparison matrix](../adr/0015-private-beta-moderation.md#larger-image-moderation-models)
+LlavaGuard now defaults to 384 generated tokens per verdict. Pass `--max-new-tokens 96` to reproduce the original run. The parser requires a generation stop and a consistent rating and category at either budget.
+
+For eligible operators with approved Meta access, use the same command with `guard4` or `guard3` and a fresh output filename. Guard 4 sees both images in one call. Guard 3 and LlavaGuard 13B each see one image at a time. The pair timer includes both serial calls. LlavaGuard 13B gets the same two visual rules as SingGuard under a custom taxonomy. The Meta arms retain their default taxonomy and return the original S-codes. Review category coverage before counting a flag as a correct reason. Every arm in this image-only run excludes user wording and OCR. [Access, model cards and comparison matrix](../adr/done/0015-private-beta-moderation.md#larger-image-moderation-models)
 
 On the Mac, the pinned 13B processor read the real fixture JPEGs and the native command completed all 20 unique cases with fixture-generated answers. Loopback fixtures exercised the Gemma 27B and Qwen 32B request formats, both image positions and truncated replies. Actual verdicts, timings and VRAM for these larger candidates still need workstation measurements.
 

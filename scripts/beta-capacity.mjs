@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const [mode, run, ...args] = process.argv.slice(2);
 const { values } = parseArgs({ args, options: {
   smoke: { type: 'boolean', default: false }, 'load-percent': { type: 'string' }, seconds: { type: 'string' },
-  'uploads-per-minute': { type: 'string' },
+  'uploads-per-minute': { type: 'string' }, 'thumbnail-file': { type: 'string' },
 } });
 const smoke = values.smoke;
 if (!['seed', 'run'].includes(mode) || !/^[a-z0-9-]{8,64}$/.test(run ?? '') ||
@@ -137,14 +137,16 @@ const publicationMs = [];
 const photoFailures = {};
 function photoWorkload() {
   const jpeg = readFileSync(new URL('./fixtures/review-karaoke-square.jpg', import.meta.url));
-  const file = { byteLength: jpeg.length, sha256: createHash('sha256').update(jpeg).digest('base64') };
+  const thumbnail = values['thumbnail-file'] ? readFileSync(values['thumbnail-file']) : jpeg;
+  const descriptor = bytes => ({ byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('base64') });
+  const detailFile = descriptor(jpeg), thumbFile = descriptor(thumbnail);
   async function sendPhoto(n) {
     const owner = tokens[n % viewers];
     let stage = 'reservation';
     try {
       const reserved = await request(owner, '/v1/media/uploads', { method: 'POST',
         headers: { 'content-type': 'application/json', 'Idempotency-Key': id('upload', n) },
-        body: JSON.stringify({ kind: 'ROUND', detail: file, thumbnail: file, round: {
+        body: JSON.stringify({ kind: 'ROUND', detail: detailFile, thumbnail: thumbFile, round: {
           publishKey: id('publish', n), title: 'Fixture photo', questions: ['Photo quality'],
           recipients: { friendIds: [id('host', 0)], groupIds: [] } } }) });
       if (reserved.status !== 202) throw new Error();
@@ -155,7 +157,7 @@ function photoWorkload() {
         const url = new URL(transfer.url);
         const expectedOrigin = origin.protocol === 'https:' ? 'https://photos.objects.bench.test:18443' : 'http://127.0.0.1:9090';
         if (url.origin !== expectedOrigin) throw new Error();
-        const put = await fetch(url, { method: 'PUT', body: jpeg, headers: transfer.headers,
+        const put = await fetch(url, { method: 'PUT', body: transfer.variant === 'THUMBNAIL' ? thumbnail : jpeg, headers: transfer.headers,
           redirect: 'error', signal: AbortSignal.timeout(10000) });
         await put.arrayBuffer();
         if (!put.ok) throw new Error();
@@ -173,6 +175,10 @@ function photoWorkload() {
           const image = await request(hostToken, '/v1/media/' + receipt.assetId);
           const approved = await image.arrayBuffer();
           if (!image.ok || !Buffer.from(approved).equals(jpeg)) throw new Error();
+          if (values['thumbnail-file']) {
+            const preview = await request(hostToken, '/v1/media/' + receipt.assetId + '?variant=THUMBNAIL');
+            if (!preview.ok || !Buffer.from(await preview.arrayBuffer()).equals(thumbnail)) throw new Error();
+          }
           return new Response(approved, { status: image.status });
         }
         if (['FAILED', 'CANCELLED', 'EXPIRED'].includes(receipt.status)) throw new Error();

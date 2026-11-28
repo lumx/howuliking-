@@ -98,6 +98,7 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
                                 "--kube-context", context, "-n", namespace, "-o", "json"]))
     sender_count = values["production"]["senderReplicas"]
     require(type(sender_count) is int and sender_count >= 0, "Invalid Helm sender replica count")
+    firebase = sender_count > 0 and values["production"].get("senderMode", "firebase") == "firebase"
     if play_cert:
         site = values["production"]
         origin = site.get("origin", {})
@@ -107,7 +108,7 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
                 and origin.get("apiHost") == urllib.parse.urlsplit(API).hostname
                 and origin.get("authHost") == urllib.parse.urlsplit(AUTH).hostname,
                 "Store release does not match the persistent workstation configuration")
-        require(sender_count == 0, "End the external push rehearsal before store promotion")
+        require(not firebase, "End the external push rehearsal before store promotion")
         require(site.get("playSigningSha256") == play_cert, "Helm and Play app-signing fingerprints differ")
     secrets = ["migrations", "api", "redis", "pgdog", "identity", "origin-tls", "origin-admin", "signer"]
     monitoring = values["production"].get("observability", False)
@@ -117,7 +118,9 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
     if monitoring:
         secrets.append("observability")
     if sender_count:
-        secrets.extend(["sender", "firebase"])
+        secrets.append("sender")
+    if firebase:
+        secrets.append("firebase")
     command("Credential synchronization incomplete", k + ["wait", "--for=condition=Ready", "--timeout=60s",
             *["externalsecret/app-" + name for name in secrets]])
     command("OpenBao pod is unready", k + ["wait", "--for=condition=Ready", "--timeout=60s", "pod/openbao-0"])
@@ -137,8 +140,15 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
             api = next(c for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "api")
             env = {entry["name"]: entry.get("value") for entry in api["env"]}
             require(env.get("SPRING_PROFILES_ACTIVE") == "prod", "Live API requires the production profile")
-            require(env.get("RATING_PUSH_ENABLED") == str(sender_count > 0).lower(),
+            require(env.get("RATING_PUSH_ENABLED") == str(firebase).lower(),
                     "API push activation differs from the Helm release")
+        if name == "notification-service" and desired:
+            worker = d["spec"]["template"]["spec"]["containers"][0]
+            env = {entry["name"]: entry.get("value") for entry in worker["env"]}
+            require(env.get("SPRING_PROFILES_ACTIVE") == ("prod" if firebase else "prod,subscriptions-only")
+                    and env.get("RATING_PUSH_WORKER_ENABLED") == str(firebase).lower()
+                    and ("GOOGLE_APPLICATION_CREDENTIALS" in env) == firebase,
+                    "Notification-service profile or provider differs from the release")
         require((desired == sender_count if name == "notification-service" else desired > 0)
                 and status.get("observedGeneration") == d["metadata"]["generation"]
                 and all(status.get(key, 0) == desired for key in ("updatedReplicas", "availableReplicas", "replicas")),

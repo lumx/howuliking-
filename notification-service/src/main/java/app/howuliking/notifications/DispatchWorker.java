@@ -16,9 +16,11 @@ import org.springframework.context.event.EventListener;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Component
+@Profile("!subscriptions-only")
 class DispatchWorker {
     private static final Logger log = LoggerFactory.getLogger(DispatchWorker.class);
     private final IntentFanout fanout;

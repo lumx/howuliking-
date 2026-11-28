@@ -290,6 +290,75 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AudiencePreview'}
         default: {$ref: '#/components/responses/Problem'}
+  "/v1/moderation/flags":
+    get:
+      tags: [Moderation]
+      operationId: pageModerationFlags
+      description: Pending private-beta observations on currently published items, newest first. Owner access only.
+      parameters:
+        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: Stored model or rule outcomes without original content
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationFlagPage'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/moderation/flags/{id}/review":
+    post:
+      tags: [Moderation]
+      operationId: openModerationFlag
+      description: Open or resume an owner review of the selected observation. The existing report workflow handles previews and resolution.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Review case for this version of the flagged item
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/QueueReport'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/moderation/reports/{id}/review":
+    get:
+      tags: [Moderation]
+      operationId: reviewReport
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Current target preview for an unresolved report
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReportReview'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/moderation/reports/{id}/photo":
+    get:
+      tags: [Moderation]
+      operationId: reviewReportPhoto
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: variant, in: query, description: Omit for the detail JPEG., schema: {$ref: '#/components/schemas/MediaVariant'}}
+      responses:
+        '200':
+          description: Current approved JPEG attached to the reported target
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/moderation/reports/{id}":
+    patch:
+      tags: [Moderation]
+      operationId: resolveReport
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReportResolution'}
+      responses:
+        '204': {description: Decision recorded}
+        default: {$ref: '#/components/responses/Problem'}
   "/v1/moderation/reports/page":
     get:
       tags: [Moderation]
@@ -2090,11 +2159,29 @@ components:
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Template'}}
         nextCursor: {type: string}
+    ModerationFlagPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ModerationFlag'}}
+        nextCursor: {type: string}
+    ModerationFlag:
+      type: object
+      required: [id, targetType, observedAt, result]
+      properties:
+        id: {type: string, format: uuid, description: Identifies the current observation version.}
+        targetType: {type: string}
+        observedAt: {type: string, format: date-time}
+        result:
+          type: object
+          additionalProperties: true
+          description: Versioned photo and text-rule outcomes for the selected item.
     ReportPage:
       type: object
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/QueueReport'}}
+        modelFlagsEnabled: {type: boolean, description: The reviewer can open recorded private-beta model flags.}
         nextCursor: {type: string}
     GroupSummary:
       type: object
@@ -2117,6 +2204,21 @@ components:
         recipients: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/Person'}}
         newCount: {type: integer, minimum: 0}
         remaining: {type: integer, minimum: 0}
+    ReportResolution:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [DISMISS, REMOVE]}
+    ReportReview:
+      type: object
+      required: [available, title, description, questions, hasPhoto, hasThumbnail]
+      properties:
+        available: {type: boolean}
+        title: {type: string}
+        description: {type: string}
+        questions: {type: array, items: {type: string}}
+        hasPhoto: {type: boolean}
+        hasThumbnail: {type: boolean}
     QueueReport:
       type: object
       required: [id, targetType, targetId, reason, createdAt]

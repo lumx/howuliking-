@@ -48,7 +48,7 @@ spec:
           image: {{ .Values.images.blackbox }}
           args: ["--config.file=/config/blackbox.yaml"]
           readinessProbe: {httpGet: {path: /-/healthy, port: 9115}}
-          resources: {requests: {cpu: 20m, memory: 16Mi}, limits: {memory: 96Mi}}
+          resources: {{- toYaml .Values.resources.blackbox | nindent 12 }}
           volumeMounts:
             - {name: config, mountPath: /config, readOnly: true}
             - {name: ca, mountPath: /run/bao, readOnly: true}

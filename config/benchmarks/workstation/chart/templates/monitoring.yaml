@@ -1,5 +1,6 @@
 {{- $live := and (eq .Values.environment "production") .Values.production.observability (not .Values.production.secretsOnly) }}
 {{- if or $live (and (eq .Values.environment "workstation") .Values.monitoring.enabled) }}
+{{- $observabilityClass := and $live .Values.production.observabilityStorageClass }}
 {{- $config := ternary "live-metrics" "bench-metrics" $live }}
 {{- $folders := dict }}
 {{- if $live }}
@@ -34,7 +35,15 @@ spec:
         - name: prometheus
           image: {{ index .Values.images "prometheus" }}
           resources: {{- toYaml (index .Values.resources "prometheus") | nindent 12 }}
-          args: ["--config.file=/etc/prometheus/prometheus.yaml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=14d", "--storage.tsdb.retention.size=1GB"]
+          args:
+            - --config.file=/etc/prometheus/prometheus.yaml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=14d
+            - --storage.tsdb.retention.size=1GB
+            {{- if $live }}
+            - --query.max-concurrency=4
+            - --query.max-samples=2000000
+            {{- end }}
           readinessProbe: {httpGet: {path: /-/ready, port: 9090}}
           volumeMounts:
             - {name: config, mountPath: /etc/prometheus, readOnly: true}
@@ -121,6 +130,9 @@ spec:
       serviceAccountName: live-log-reader
       {{- end }}
       automountServiceAccountToken: {{ $live }}
+      {{- if $observabilityClass }}
+      securityContext: {fsGroup: 473}
+      {{- end }}
       containers:
         - name: alloy
           image: {{ index .Values.images "alloy" }}
@@ -135,6 +147,8 @@ spec:
             - {name: config, mountPath: /etc/bench, readOnly: true}
             {{- if and $live .Values.monitoring.umamiJournalEnvironment }}
             - {name: journal, mountPath: /host-journal, readOnly: true}
+            {{- end }}
+            {{- if or $observabilityClass (and $live .Values.monitoring.umamiJournalEnvironment) }}
             - {name: positions, mountPath: /tmp/alloy}
             {{- end }}
             {{- if not $live }}
@@ -144,6 +158,10 @@ spec:
       volumes:
         {{- if and $live .Values.monitoring.umamiJournalEnvironment }}
         - {name: journal, hostPath: {path: /var/log/journal, type: Directory}}
+        {{- end }}
+        {{- if $observabilityClass }}
+        - {name: positions, persistentVolumeClaim: {claimName: alloy}}
+        {{- else if and $live .Values.monitoring.umamiJournalEnvironment }}
         - {name: positions, hostPath: {path: /var/log/howuliking-alloy-positions, type: DirectoryOrCreate}}
         {{- end }}
         - {name: config, configMap: {name: {{ $config }}}}
@@ -372,6 +390,13 @@ spec:
         - name: postgres-exporter
           image: {{ index .Values.images "postgres-exporter" }}
           resources: {{- toYaml (index .Values.resources "postgres-exporter") | nindent 12 }}
+          {{- if $live }}
+          # The live scrape retains the database and stat_database collectors.
+          args:
+            {{- range list "locks" "replication" "replication_slots" "roles" "settings" "stat_activity" "stat_archiver" "stat_bgwriter" "stat_progress_vacuum" "stat_replication" "stat_user_tables" "statio_user_tables" "wal" }}
+            - --no-collector.{{ . }}
+            {{- end }}
+          {{- end }}
           readinessProbe: {tcpSocket: {port: 9187}}
           env:
             {{- if $live }}
@@ -388,44 +413,30 @@ spec:
       volumes:
         - {name: config, configMap: {name: {{ $config }}}}
             {{- end }}
+{{- $claims := list "prometheus" "alertmanager" "grafana" "tempo" }}
+{{- if $observabilityClass }}{{- $claims = append $claims "alloy" }}{{- end }}
+{{- range $claims }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: prometheus}
+metadata: {name: {{ . }}}
 spec:
+  {{- with $observabilityClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: {{ .Values.storageSize }}}}
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: {name: alertmanager}
-spec:
-  accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: {{ .Values.storageSize }}}}
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: {name: grafana}
-spec:
-  accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: {{ .Values.storageSize }}}}
+  resources: {requests: {storage: {{ $.Values.storageSize }}}}
+{{- end }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: loki}
 spec:
-  {{- with ternary .Values.production.logStorageClass .Values.benchmarkLogStorageClass $live }}
+  {{- with ternary (coalesce $observabilityClass .Values.production.logStorageClass) .Values.benchmarkLogStorageClass $live }}
   storageClassName: {{ . | quote }}
   {{- end }}
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: {{ ternary (default .Values.storageSize .Values.production.logStorageSize) .Values.storageSize $live }}}}
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: {name: tempo}
-spec:
-  accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: {{ .Values.storageSize }}}}
 {{- if not $live }}
 ---
 apiVersion: v1

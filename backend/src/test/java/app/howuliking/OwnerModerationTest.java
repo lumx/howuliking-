@@ -1,0 +1,167 @@
+package app.howuliking;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.ObjectMapper;
+
+@Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SpringBootTest(properties = {
+        "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
+        "rating.moderation.single-owner=true", "logging.file.name="
+})
+@ActiveProfiles("local")
+class OwnerModerationTest {
+    private static final UUID OWNER = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    private static final UUID AUTHOR = UUID.randomUUID();
+    @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
+    @DynamicPropertySource
+    static void connect(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", postgres::getJdbcUrl);
+        properties.add("spring.datasource.username", postgres::getUsername);
+        properties.add("spring.datasource.password", postgres::getPassword);
+        properties.add("spring.flyway.url", postgres::getJdbcUrl);
+        properties.add("spring.flyway.user", postgres::getUsername);
+        properties.add("spring.flyway.password", postgres::getPassword);
+    }
+    @Autowired WebApplicationContext context;
+    @Autowired JdbcClient jdbc;
+    @Autowired ObjectMapper json;
+    MockMvc http;
+
+    @BeforeEach
+    void prepare() {
+        http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        jdbc.sql("truncate accounts cascade").update();
+        for (UUID account : new UUID[]{OWNER, AUTHOR}) {
+            jdbc.sql("insert into accounts(id,auth_subject) values (:id,cast(:id as text))").param("id",account).update();
+        }
+    }
+
+    @Test
+    void ownerCanReviewAndDismissWithEmailWhileOtherAccountsAndSupportErasureAreDenied() throws Exception {
+        var round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at,text_moderation_at,text_moderation_result)
+                values (:author,'Private fixture wording',now()+interval '1 day',now(),'{"version":1,"outcome":"flag"}') returning id
+                """).param("author",AUTHOR).query(UUID.class).single();
+        var asset = jdbc.sql("""
+                insert into media_assets(id,owner_id,kind,moderation_result)
+                values(gen_random_uuid(),:author,'ROUND','{"version":1,"status":"pending"}') returning id
+                """).param("author", AUTHOR).query(UUID.class).single();
+        jdbc.sql("update rounds set asset_id=:asset where id=:id").param("asset",asset).param("id",round).update();
+        http.perform(get("/v1/moderation/flags").with(session(AUTHOR,"aal2"))).andExpect(status().isForbidden());
+        http.perform(get("/v1/moderation/flags")).andExpect(status().isUnauthorized());
+        http.perform(delete("/v1/moderation/accounts/{id}",AUTHOR).with(session(OWNER,"aal1"))).andExpect(status().isForbidden());
+        var response = http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1"))).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control","no-store")).andExpect(jsonPath("$.items[0].result.text.outcome").value("flag"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(response).doesNotContain("Private fixture wording");
+        assertThat(jdbc.sql("select count(*) from reports").query(Integer.class).single()).isZero();
+        UUID flag = UUID.fromString(json.readTree(response).at("/items/0/id").asString());
+        Callable<String> open = () -> http.perform(post("/v1/moderation/flags/{id}/review",flag).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String report;
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(open);
+            var second = pool.submit(open);
+            report = json.readTree(first.get()).get("id").asString();
+            assertThat(json.readTree(second.get()).get("id").asString()).isEqualTo(report);
+        }
+        http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Private fixture wording"));
+        http.perform(patch("/v1/moderation/reports/{id}",report).with(session(OWNER,"aal1"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"DISMISS\"}")).andExpect(status().isNoContent());
+        http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1"))).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(post("/v1/moderation/flags/{id}/review",flag).with(session(OWNER,"aal1"))).andExpect(status().isNotFound());
+        assertThat(jdbc.sql("select status from rounds where id=:id").param("id",round).query(String.class).single()).isEqualTo("OPEN");
+
+        jdbc.sql("""
+                update media_assets set moderation_result='{"version":1,"variants":{"main":{"singGuard":"gore"}}}' where id=:asset
+                """).param("asset",asset).update();
+        http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1")))
+                .andExpect(jsonPath("$.items[0].result.photo.variants.main.singGuard").value("gore"));
+        jdbc.sql("update accounts set deleted_at=now() where id=:id").param("id",AUTHOR).update();
+        http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1"))).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void changedAvatarCannotBeRemovedUsingAnOldCaseAndRemovingPhotoKeepsAccountActive() throws Exception {
+        var first = avatarOrRound("AVATAR");
+        var second = avatarOrRound("AVATAR");
+        jdbc.sql("update accounts set avatar_id=:asset where id=:author").param("asset",first).param("author",AUTHOR).update();
+        var caseId = openOnlyFlag();
+        jdbc.sql("update accounts set avatar_id=:asset where id=:author").param("asset",second).param("author",AUTHOR).update();
+        http.perform(patch("/v1/moderation/reports/{id}",caseId).with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\":\"REMOVE\"}")).andExpect(status().isNotFound());
+        http.perform(patch("/v1/moderation/reports/{id}",openOnlyFlag()).with(session(OWNER,"aal1"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"REMOVE\"}")).andExpect(status().isNoContent());
+        assertThat(jdbc.sql("select avatar_id is null and suspended_at is null from accounts where id=:id")
+                .param("id",AUTHOR).query(Boolean.class).single()).isTrue();
+        assertThat(jdbc.sql("select not ready from media_assets where id=:id").param("id",second).query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
+    void editingAFlaggedTemplateInvalidatesAnOpenCase() throws Exception {
+        var template = jdbc.sql("""
+                insert into templates(owner_id,name,visibility,public_token,text_moderation_at,text_moderation_result)
+                values (:author,'First revision','PUBLIC',gen_random_uuid()::text,now(),'{"version":1,"outcome":"flag"}')
+                returning id
+                """).param("author", AUTHOR).query(UUID.class).single();
+        var report = openOnlyFlag();
+        jdbc.sql("update templates set name='Edited', text_moderation_at=clock_timestamp() where id=:id")
+                .param("id", template).update();
+        http.perform(get("/v1/moderation/reports/{id}/review", report).with(session(OWNER,"aal1")))
+                .andExpect(status().isNotFound());
+        http.perform(patch("/v1/moderation/reports/{id}", report).with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\":\"REMOVE\"}")).andExpect(status().isNotFound());
+        assertThat(jdbc.sql("select visibility from templates where id=:id").param("id",template)
+                .query(String.class).single()).isEqualTo("PUBLIC");
+    }
+
+    private String openOnlyFlag() throws Exception {
+        var response = http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String id = json.readTree(response).at("/items/0/id").asString();
+        var opened = http.perform(post("/v1/moderation/flags/{id}/review",id).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return json.readTree(opened).get("id").asString();
+    }
+
+    private UUID avatarOrRound(String kind) {
+        return jdbc.sql("""
+                insert into media_assets(id,owner_id,kind,moderation_result)
+                values(gen_random_uuid(),:owner,:kind,'{"version":1,"variants":{"main":{"singGuard":"gore"}}}') returning id
+                """).param("owner",AUTHOR).param("kind",kind).query(UUID.class).single();
+    }
+
+    private static RequestPostProcessor session(UUID id, String aal) {
+        return jwt().jwt(j -> j.subject(id.toString()).claim("sid",id.toString()).claim("aal",aal)
+                .claim("email",id+"@example.test").claim("session_end",Instant.now().plusSeconds(3600).toString()));
+    }
+}

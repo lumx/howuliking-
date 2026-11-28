@@ -6,7 +6,15 @@ production:
     connectorIP: ""   # Private IPv4 socket peer observed by Nginx for cloudflared
     backendCIDR: ""   # Private source range used by API pods on the admin listener
 monitoring:
+  # On the existing k3d beta use postgresDatabases: [howuliking, kratos].
   hostTargets: []  # Private Fedora node-exporter address for log HDD monitoring
   ssdMountpoint: /srv/howuliking-ssd
   umamiJournalEnvironment: ""  # Set to beta or synthetic when that Compose instance runs on the node.
   logMountpoint: /srv/howuliking-hdd
+# The current image bundle supplies the CPU OCR digest in images.ppocr.
+ppocr:
+  enabled: true
+  observeOnly: true
+  device: cpu
+visualShadow:
+  privateIP: ""  # Set the private address of the authenticated 8B listener once ready.
