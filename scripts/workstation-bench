@@ -136,7 +136,14 @@ case "$action" in
       echo "The Helm test pod must only receive the public OpenBao CA." >&2
       exit 1
     fi
-    helm template app "$chart" -n howuliking-live "${site[@]}" --set production.apiReplicas=2,production.senderReplicas=2 >/dev/null
+    for setting in apiReplicas senderReplicas; do
+      for count in 0 2; do
+        if helm template app "$chart" -n howuliking-live "${site[@]}" --set "production.$setting=$count" >/dev/null 2>&1; then
+          echo "Production accepted $setting=$count. Expected exactly one replica." >&2
+          exit 1
+        fi
+      done
+    done
     exit ;;
   install|forward|smoke|measure|faults) ;;
   *) echo "Usage: scripts/workstation-bench init|build|archive|lint|install [helm options]|forward|smoke|measure [--load-percent=N --seconds=N]|faults"; exit 2 ;;

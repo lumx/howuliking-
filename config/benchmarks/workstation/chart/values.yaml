@@ -96,8 +96,8 @@ production:
   umamiHealthURL: ""
   secretsOnly: false  # First production install, before the Flyway hook can use its credentials.
   apiReplicas: 1
-  senderReplicas: 0
-  senderMode: firebase  # Existing delivery-enabled sites keep their provider when scaled up.
+  senderReplicas: 1
+  senderMode: subscriptions-only
 device:
   # Dedicated native Android FCM rehearsal. Use private DNS and a publicly trusted TLS Secret.
   domain: ""

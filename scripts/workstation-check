@@ -95,12 +95,12 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
         require(int(helm[0]["revision"]) == expected_revision, "Helm revision changed since candidate qualification")
     print("PASS tunnel connector and Helm revision", helm[0]["revision"], flush=True)
     values = json.loads(command("Could not read release values", ["helm", "get", "values", "app",
-                                "--kube-context", context, "-n", namespace, "-o", "json"]))
-    sender_count = values["production"]["senderReplicas"]
-    require(type(sender_count) is int and sender_count >= 0, "Invalid Helm sender replica count")
-    firebase = sender_count > 0 and values["production"].get("senderMode", "firebase") == "firebase"
+                                "--kube-context", context, "-n", namespace, "--all", "-o", "json"]))
+    site = values["production"]
+    for setting in ("apiReplicas", "senderReplicas"):
+        require(site[setting] == 1, f"Production requires {setting}=1")
+    firebase = site["senderMode"] == "firebase"
     if play_cert:
-        site = values["production"]
         origin = site.get("origin", {})
         require(values.get("environment") == "production" and site.get("runtimeAdmission") is True
                 and site.get("workstationMedia") is True and site.get("observability") is True
@@ -110,15 +110,13 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
                 "Store release does not match the persistent workstation configuration")
         require(not firebase, "End the external push rehearsal before store promotion")
         require(site.get("playSigningSha256") == play_cert, "Helm and Play app-signing fingerprints differ")
-    secrets = ["migrations", "api", "redis", "pgdog", "identity", "origin-tls", "origin-admin", "signer"]
+    secrets = ["migrations", "api", "sender", "redis", "pgdog", "identity", "origin-tls", "origin-admin", "signer"]
     monitoring = values["production"].get("observability", False)
     media = values["production"].get("workstationMedia", False)
     if media:
         secrets.append("storage")
     if monitoring:
         secrets.append("observability")
-    if sender_count:
-        secrets.append("sender")
     if firebase:
         secrets.append("firebase")
     command("Credential synchronization incomplete", k + ["wait", "--for=condition=Ready", "--timeout=60s",
@@ -142,14 +140,14 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
             require(env.get("SPRING_PROFILES_ACTIVE") == "prod", "Live API requires the production profile")
             require(env.get("RATING_PUSH_ENABLED") == str(firebase).lower(),
                     "API push activation differs from the Helm release")
-        if name == "notification-service" and desired:
+        if name == "notification-service":
             worker = d["spec"]["template"]["spec"]["containers"][0]
             env = {entry["name"]: entry.get("value") for entry in worker["env"]}
             require(env.get("SPRING_PROFILES_ACTIVE") == ("prod" if firebase else "prod,subscriptions-only")
                     and env.get("RATING_PUSH_WORKER_ENABLED") == str(firebase).lower()
                     and ("GOOGLE_APPLICATION_CREDENTIALS" in env) == firebase,
                     "Notification-service profile or provider differs from the release")
-        require((desired == sender_count if name == "notification-service" else desired > 0)
+        require((desired == 1 if name in ("api", "notification-service") else desired > 0)
                 and status.get("observedGeneration") == d["metadata"]["generation"]
                 and all(status.get(key, 0) == desired for key in ("updatedReplicas", "availableReplicas", "replicas")),
                 name + " has not reached its intended replica count")

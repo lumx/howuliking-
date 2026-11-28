@@ -8,6 +8,8 @@ The 28 November revision 11 check of the beta and revision 20 check of rehearsal
 
 Revision 13 adds one notification-service pod at 500m CPU and 256 MiB requested, with a 512 MiB RAM limit. The running beta now requests **9.570 CPUs and 6,604 MiB**. Including synthetic rehearsal, the two clusters request **21.045 CPUs and 16.59 GiB**, leaving 6.955 of the 28 logical CPUs above requests. The new pod used 216 MiB in one post-rollout sample. The following tables preserve the earlier measurement with the sender off.
 
+The production API and notification service each have one desired replica. For a simultaneous rolling update, allow another **1.5 logical CPUs and 768 MiB of requests** for the replacements (API 1 CPU / 512 MiB, notifications 500m / 256 MiB), plus headroom for terminating pods.
+
 ## CPU reservation and GPU
 
 Linux CPUs **0, 1, 16 and 17** are the sibling pairs for two physical cores. Both k3d nodes, the tunnel and the live SingGuard process run on **2–15,18–31**, leaving 14 physical cores and 28 logical CPUs for the beta and rehearsal. A CPU request is a scheduler reservation and affects CPU shares under contention. A limit of two CPUs gives PP-OCRv5 two logical CPUs’ worth of runtime per period. The scheduler can distribute that runtime across the allowed cores. Fedora can use any core.

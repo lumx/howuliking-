@@ -6,7 +6,11 @@ kind: Deployment
 metadata: {name: notification-service}
 spec:
   replicas: {{ ternary .Values.production.senderReplicas (ternary 0 .Values.sender.replicas (ne .Values.nativeHost "")) $live }}
+  {{- if $live }}
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  {{- else }}
   strategy: {type: Recreate}
+  {{- end }}
   selector: {matchLabels: {app: notification-service}}
   template:
     metadata:

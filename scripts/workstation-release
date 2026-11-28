@@ -29,8 +29,7 @@ grep -q 'RATING_VISUAL_SHADOW_OCR, value: "true"' "$stage/ocr-check.tmp"
 if grep -q 'name: RATING_MODERATION_SHADOW_TEXT_URL' "$stage/ocr-check.tmp"; then exit 1; fi
 if helm template app "${packages[0]}" "${args[@]}" "${ocr_args[@]}" --set ppocr.device=cuda > /dev/null 2>&1; then exit 1; fi
 rm "$stage/ocr-check.tmp"
-helm template app "${packages[0]}" "${args[@]}" --set production.senderReplicas=1,production.senderMode=firebase > "$stage/push.yaml"
-helm template app "${packages[0]}" "${args[@]}" --set production.senderReplicas=0 > "$stage/no-sender.yaml"
+helm template app "${packages[0]}" "${args[@]}" --set production.senderMode=firebase > "$stage/push.yaml"
 helm template app "${packages[0]}" "${args[@]}" --set-string monitoring.umamiJournalEnvironment=beta > "$stage/journal.yaml"
 helm template app "${packages[0]}" "${args[@]}" --set-string production.playSigningSha256="$(printf 'AA:%.0s' {1..31})AA" > "$stage/store.yaml"
 python3 - "$stage" <<'PY'
@@ -86,20 +85,24 @@ for claim in ("loki", "prometheus", "tempo", "grafana", "alertmanager", "alloy")
         sys.exit(f"Missing HDD claim for {claim}")
 if "name: app-observability" not in bootstrap or "name: live-dashboards" in bootstrap:
     sys.exit("Expected credential synchronization alone during monitoring bootstrap")
-for name, running, enabled in (("rendered.yaml", True, False), ("push.yaml", True, True), ("no-sender.yaml", False, False)):
+for name, enabled in (("rendered.yaml", False), ("push.yaml", True)):
     rendered = (stage / name).read_text()
+    for service in ("api", "notification-service"):
+        header = f"kind: Deployment\nmetadata: {{name: {service}}}\nspec:\n  replicas: 1\n"
+        if header + "  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}" not in rendered:
+            sys.exit(f"{service} requires one replica and a ready replacement during rollout in {name}")
     targets = {doc.split("  name: ", 1)[1].splitlines()[0] for doc in rendered.split("\n---")
                if "\nkind: ExternalSecret\n" in doc}
     optional = {"app-sender", "app-firebase"}
-    if len(targets) != 10 + int(running) + int(enabled):
+    if len(targets) != 11 + int(enabled):
         sys.exit("Invalid credential count in " + name)
-    if ("alert: WorkstationSenderReplicasMissing" in rendered) != running:
+    if "alert: WorkstationSenderReplicasMissing" not in rendered:
         sys.exit("Sender monitoring does not match deployment in " + name)
     if "app-storage" not in targets or "/photos/staging/" not in rendered or "RATING_STORAGE_PATH_STYLE" not in rendered:
         sys.exit("Missing workstation media deployment")
     if "app-observability" not in targets or "name: live-dashboards" not in rendered:
         sys.exit("Missing workstation observability in " + name)
-    expected_secrets = ({"app-sender"} if running else set()) | ({"app-firebase"} if enabled else set())
+    expected_secrets = {"app-sender", "app-firebase"} if enabled else {"app-sender"}
     if ('name: GOOGLE_APPLICATION_CREDENTIALS' in rendered) != enabled:
         sys.exit("Unexpected Firebase credentials in " + name)
     if (targets & optional != expected_secrets
@@ -109,7 +112,7 @@ for expected in (f'RATING_PUBLIC_URL, value: "https://{hosts[0]}"', f'RATING_JWT
     if expected not in manifest:
         sys.exit("Packaged chart is missing " + expected)
 PY
-rm "$stage/no-sender.yaml" "$stage/store.yaml" "$stage/bootstrap.yaml" "$stage/rendered.yaml" "$stage/push.yaml" "$stage/journal.yaml"
+rm "$stage/store.yaml" "$stage/bootstrap.yaml" "$stage/rendered.yaml" "$stage/push.yaml" "$stage/journal.yaml"
 helm pull external-secrets --repo https://charts.external-secrets.io --version 2.15.0 --destination "$stage"
 mkdir -p "$stage/docs/adr" "$stage/docs/runbooks" "$stage/config/pgdog"
 # The optional standalone Umami instance uses the same relative build and SQL paths as the checkout.

@@ -78,13 +78,9 @@ if site.get("workstationMedia", False):
     print("storage")
 if site.get("observability", False):
     print("prometheus grafana loki tempo alertmanager alloy blackbox redis-exporter postgres-exporter")')
-    for name in api kratos pgdog redis ingress $optional; do
+    for name in api notification-service kratos pgdog redis ingress $optional; do
         "${k[@]}" rollout status "deployment/$name" --timeout=8m
     done
-    replicas=$("${k[@]}" get deployment/notification-service -o 'jsonpath={.spec.replicas}')
-    if (( replicas > 0 )); then
-        "${k[@]}" rollout status deployment/notification-service --timeout=8m
-    fi
     monitoring=$("${k[@]}" get externalsecret app-observability --ignore-not-found -o name)
     if [[ -n $monitoring ]]; then
         "${storage[@]}" --check
