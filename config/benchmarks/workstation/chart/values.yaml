@@ -37,6 +37,18 @@ api:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 768Mi}
 moderation: fixture  # fixture, fault (stalled storage and moderation), or model
+moderationEnforcement:
+  enabled: false
+moderationShadow:
+  runtime: ollama
+  # Shared settings for the workstation OCR/text trial and publication rehearsal. The text runtime origin must be a
+  # private workstation IP; the chart never provisions or exposes the runtime.
+  enabled: false
+  textURL: ""
+  model: gemma3:4b
+  privateIP: ""
+  port: 11434
+  tmpSizeLimit: 256Mi
 sender:
   pool: 3
   replicas: 1

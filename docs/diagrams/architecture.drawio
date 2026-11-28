@@ -115,7 +115,7 @@
         <mxCell id="store" value="SeaweedFS&#10;signed PUT / private S3" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="489" y="252" width="226" height="60" as="geometry" />
         </mxCell>
-        <mxCell id="deps" value="PgDog → app primary&#10;streaming standby&#10;Redis · OpenModerate CPU/GPU" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
+        <mxCell id="deps" value="PgDog → app primary&#10;streaming standby&#10;Redis · OpenModerate CPU/GPU&#10;Private text model (trial)" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="784" y="150" width="265" height="100" as="geometry" />
         </mxCell>
         <mxCell id="obs" value="Private metrics, logs, traces" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
@@ -254,7 +254,7 @@
         <mxCell id="s3" value="SeaweedFS" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="475" y="299" width="215" height="56" as="geometry" />
         </mxCell>
-        <mxCell id="mod" value="OpenModerate or fixture" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
+        <mxCell id="mod" value="OpenModerate / fixture&#10;Private text model (trial)" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="796" y="298" width="244" height="58" as="geometry" />
         </mxCell>
         <mxCell id="pg" value="PgDog → primary&#10;Redis · standby" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">

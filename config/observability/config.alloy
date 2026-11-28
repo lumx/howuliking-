@@ -94,19 +94,19 @@ loki.source.file "backend" {
 
 loki.process "redacted" {
   stage.json {
-    expressions = { "message" = "message", "level" = "level", "traceId" = "traceId", "spanId" = "spanId", "requestId" = "requestId", "attemptId" = "attemptId" }
+    expressions = { "message" = "message", "level" = "level", "traceId" = "traceId", "spanId" = "spanId", "requestId" = "requestId", "attemptId" = "attemptId", "surface" = "surface", "reason" = "reason", "configuredRule" = "configuredRule", "failureType" = "failureType" }
   }
   stage.labels {
     values = { level = "level" }
   }
   stage.match {
-    selector = `{job="spring"} !~ "\"message\":\"(API request (completed|failed)|Photo processing will retry|Beta KPI refresh unavailable)"`
+    selector = `{job="spring"} !~ "\"message\":\"(API request (completed|failed)|Photo processing will retry|Beta KPI refresh unavailable|Configured moderation phrase rejected|Shadow photo decision could not be recorded|Shadow template check could not finish)"`
     action = "drop"
     drop_counter_reason = "not_allowlisted"
   }
   stage.template {
     source = "line"
-    template = `{{ dict "message" .message "traceId" .traceId "spanId" .spanId "requestId" .requestId "attemptId" .attemptId | toJson }}`
+    template = `{{ $line := dict "message" .message "traceId" .traceId "spanId" .spanId "requestId" .requestId "attemptId" .attemptId }}{{ if eq .message "Configured moderation phrase rejected" }}{{ $_ := set $line "surface" .surface }}{{ $_ := set $line "reason" .reason }}{{ $_ := set $line "configuredRule" .configuredRule }}{{ else if or (eq .message "Shadow photo decision could not be recorded") (eq .message "Shadow template check could not finish") }}{{ $_ := set $line "failureType" .failureType }}{{ end }}{{ $line | toJson }}`
   }
   stage.output {
     source = "line"

@@ -1,11 +1,15 @@
 package app.howuliking.media;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -13,6 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 import app.howuliking.ApiFailure;
 import app.howuliking.BetaTelemetry;
@@ -32,11 +37,16 @@ import org.springframework.stereotype.Component;
 class MediaUploadJob {
     private static final Logger log = LoggerFactory.getLogger(MediaUploadJob.class);
     private static final Duration UPLOAD_GRACE = Duration.ofMinutes(5);
+    private static final Duration WORKSPACE_TTL = Duration.ofHours(2);
+    private static final String WORKSPACE_PREFIX = "howuliking-photo-";
+    private static final Pattern WORKSPACE_NAME = Pattern.compile(WORKSPACE_PREFIX + "[0-9a-f-]{36}-[0-9]+");
     private static final int CLEANUP_BATCH = 16;
 
     private final MediaUploads uploads;
     private final ObjectStore storage;
     private final ContentScreeningService screening;
+    private final ShadowModeration shadow;
+    private final PublicationModerationService publicationModeration;
     private final JdbcClient jdbc;
     private final Clock clock;
     private final BetaTelemetry telemetry;
@@ -46,12 +56,16 @@ class MediaUploadJob {
     private final AtomicBoolean reconciling = new AtomicBoolean();
     private String continuation;
 
-    MediaUploadJob(MediaUploads uploads, ObjectStore storage, ContentScreeningService screening, JdbcClient jdbc,
-                   Clock clock, BetaTelemetry telemetry, @Value("${rating.photo-workers}") int workers) {
+    MediaUploadJob(MediaUploads uploads, ObjectStore storage, ContentScreeningService screening,
+                   ShadowModeration shadow, PublicationModerationService publicationModeration,
+                   JdbcClient jdbc, Clock clock, BetaTelemetry telemetry,
+                   @Value("${rating.photo-workers}") int workers) {
         if (workers < 1 || workers > 64) throw new IllegalArgumentException("RATING_PHOTO_WORKERS must be 1 to 64");
         this.uploads = uploads;
         this.storage = storage;
         this.screening = screening;
+        this.shadow = shadow;
+        this.publicationModeration = publicationModeration;
         this.jdbc = jdbc;
         this.clock = clock;
         this.telemetry = telemetry;
@@ -61,6 +75,24 @@ class MediaUploadJob {
     @PreDestroy
     void stop() {
         executor.shutdownNow();
+    }
+
+    @Scheduled(fixedDelay = 3_600_000)
+    void cleanAbandonedWorkspaces() {
+        Path temporaryRoot = Path.of(System.getProperty("java.io.tmpdir"));
+        var cutoff = clock.instant().minus(WORKSPACE_TTL);
+        try (var entries = Files.list(temporaryRoot)) {
+            entries.filter(path -> WORKSPACE_NAME.matcher(path.getFileName().toString()).matches())
+                    .filter(path -> Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)).filter(path -> {
+                        try {
+                            return Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toInstant().isBefore(cutoff);
+                        } catch (IOException ignored) {
+                            return false;
+                        }
+                    }).limit(128).forEach(MediaUploadJob::deleteWorkTree);
+        } catch (IOException ignored) {
+            log.debug("Abandoned photo workspace scan unavailable");
+        }
     }
 
     @Scheduled(fixedDelayString = "${rating.photo-poll-ms}", initialDelayString = "${rating.photo-poll-ms}")
@@ -92,6 +124,7 @@ class MediaUploadJob {
     }
 
     private void process(Claim claim) {
+        Path work = null;
         try {
             if (!clock.instant().isBefore(claim.processingUntil().toInstant())) {
                 telemetry.count("rating.photo.jobs", "timeout");
@@ -112,10 +145,32 @@ class MediaUploadJob {
             }
             if (!uploads.processing(claim)) return;
 
-            byte[] detail = readPrepared(claim.id(), input.getDetail(), PreparedJpeg.detail(round));
-            byte[] thumbnail = round ? readPrepared(claim.id(), input.getThumbnail(), PreparedJpeg.ROUND_THUMBNAIL) : null;
-            moderate(detail);
-            if (round) moderate(thumbnail);
+            try {
+                work = Files.createTempDirectory(WORKSPACE_PREFIX + claim.token() + "-");
+            } catch (IOException failure) {
+                throw new IllegalStateException("Unable to create private photo workspace", failure);
+            }
+            Path detail = stagePrepared(claim.id(), input.getDetail(), PreparedJpeg.detail(round), work.resolve("detail.jpg"), false);
+            Path thumbnail = round
+                    ? stagePrepared(claim.id(), input.getThumbnail(), PreparedJpeg.ROUND_THUMBNAIL,
+                            work.resolve("thumbnail.jpg"), true)
+                    : null;
+            ImageObservation detailObservation = moderate(detail);
+            ImageObservation thumbnailObservation = null;
+            if (round) {
+                if (sameDescriptor(input.getDetail(), input.getThumbnail())) thumbnailObservation = detailObservation;
+                else if (detailObservation.safe()) thumbnailObservation = moderate(thumbnail);
+                else thumbnailObservation = new ImageObservation(false, false, List.of());
+            }
+            if (publicationModeration.enabled()) {
+                var evaluation = shadow.evaluatePhoto(payload, detail, thumbnail, detailObservation, thumbnailObservation);
+                if (!publicationModeration.recordPhoto(claim.id(), claim.token(), evaluation, input.getRound())) return;
+                publicationModeration.requirePhotoTextAllowed(evaluation);
+            } else if (shadow.enabled()) {
+                shadow.observe(claim, payload, detail, thumbnail, detailObservation, thumbnailObservation);
+            }
+            screening.rejectPhoto(detailObservation);
+            if (thumbnailObservation != null) screening.rejectPhoto(thumbnailObservation);
             if (!uploads.reserveApprovedObject(claim, round)) return;
             storage.putApproved(claim.token(), false, detail);
             if (round) storage.putApproved(claim.token(), true, thumbnail);
@@ -134,6 +189,8 @@ class MediaUploadJob {
             // If COMMIT succeeded despite a lost response, the claim was cleared in that transaction.
             // Requeue can never change the committed result. Object cleanup also checks committed ownership.
             retry(claim, failure);
+        } finally {
+            deleteWorkTree(work);
         }
     }
 
@@ -148,25 +205,43 @@ class MediaUploadJob {
         return Math.min(30, 2 << Math.min(claim.retries(), 4));
     }
 
-    private byte[] readPrepared(UUID id, MediaUploadFile file, PreparedJpeg variant) {
+    private Path stagePrepared(UUID id, MediaUploadFile file, PreparedJpeg variant, Path destination,
+                               boolean thumbnail) {
         int length = file.getByteLength();
         variant.validateLength(length);
-        byte[] bytes = storage.readStaging(id, variant == PreparedJpeg.ROUND_THUMBNAIL, length);
+        byte[] expected;
         try {
-            var hash = MessageDigest.getInstance("SHA-256").digest(bytes);
-            if (!MessageDigest.isEqual(hash, Base64.getDecoder().decode(file.getSha256()))) throw PreparedJpeg.invalid();
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException(failure);
+            expected = Base64.getDecoder().decode(file.getSha256());
+        } catch (IllegalArgumentException malformedDigest) {
+            throw PreparedJpeg.invalid();
         }
-        variant.validate(bytes);
-        return bytes;
+        byte[] actual = storage.readStaging(id, thumbnail, length, destination);
+        if (!MessageDigest.isEqual(actual, expected)) throw PreparedJpeg.invalid();
+        variant.validate(destination);
+        return destination;
     }
 
-    private void moderate(byte[] bytes) {
-        telemetry.measure("photo.moderate", () -> {
-            screening.checkPhoto(bytes);
-            return null;
-        });
+    private ImageObservation moderate(Path path) {
+        var image = telemetry.measure("photo.moderate", () -> screening.checkPhoto(path));
+        String outcome = !image.checked() ? "unchecked" : image.safe() ? "allow" : "veto";
+        telemetry.count("rating.photo.image.checks", outcome);
+        return image;
+    }
+
+    private static boolean sameDescriptor(MediaUploadFile first, MediaUploadFile second) {
+        return first.getByteLength().equals(second.getByteLength())
+                && first.getSha256().equals(second.getSha256());
+    }
+
+    private static void deleteWorkTree(Path work) {
+        if (work == null || !Files.isDirectory(work, LinkOption.NOFOLLOW_LINKS)) return;
+        try {
+            Files.deleteIfExists(work.resolve("detail.jpg"));
+            Files.deleteIfExists(work.resolve("thumbnail.jpg"));
+            Files.deleteIfExists(work);
+        } catch (IOException failure) {
+            log.warn("Photo workspace cleanup will retry (exception={})", failure.getClass().getSimpleName());
+        }
     }
 
     private record Garbage(UUID id, boolean thumbnail) {}

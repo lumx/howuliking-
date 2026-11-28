@@ -1,0 +1,8 @@
+# Layer on values-workstation.yaml. Supply the private text runtime IP and URL at install time.
+# Keep these worker settings fixed when comparing CPU and CUDA OpenModerate.
+api:
+  a: 1
+  b: 0
+  photoWorkers: 1
+moderationShadow:
+  enabled: true

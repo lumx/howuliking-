@@ -6,6 +6,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -27,6 +28,7 @@ import javax.imageio.ImageIO;
 
 import app.howuliking.media.MediaService;
 import app.howuliking.media.OpenModerateClient;
+import app.howuliking.media.ImageObservation;
 import app.howuliking.generated.model.MediaUploadStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -138,7 +140,7 @@ class AppFlowTest {
 
     @BeforeEach
     void mvc() {
-        when(moderation.isSafe(any(byte[].class))).thenReturn(true);
+        when(moderation.observe(any(Path.class))).thenAnswer(invocation -> checkedObservation(true));
         http = MockMvcBuilders.webAppContextSetup(context).addFilters(diagnostics, context.getBean(ConditionalResponse.class)).apply(springSecurity()).build();
     }
 
@@ -365,7 +367,7 @@ class AppFlowTest {
             http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", publishKey))
                     .andExpect(status().isNotFound());
         }
-        verify(moderation, never()).isSafe(any(byte[].class));
+        verify(moderation, never()).observe(any(Path.class));
     }
 
     @Test
@@ -584,12 +586,12 @@ class AppFlowTest {
         var blocked = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var entered = new java.util.concurrent.atomic.AtomicBoolean();
-        when(moderation.isSafe(any(byte[].class))).thenAnswer(invocation -> {
+        when(moderation.observe(any(Path.class))).thenAnswer(invocation -> {
             if (entered.compareAndSet(false, true)) {
                 blocked.countDown();
                 assertThat(release.await(12, TimeUnit.SECONDS)).isTrue();
             }
-            return true;
+            return checkedObservation(true);
         });
         byte[] detail = jpeg(200, 120);
         byte[] thumbnail = jpeg(96, 96);
@@ -624,11 +626,11 @@ class AppFlowTest {
         var atProvider = new CountDownLatch(2);
         var done = new CountDownLatch(4);
         var release = new CountDownLatch(1);
-        when(moderation.isSafe(any(byte[].class))).thenAnswer(invocation -> {
+        when(moderation.observe(any(Path.class))).thenAnswer(invocation -> {
             atProvider.countDown();
             assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
             done.countDown();
-            return true;
+            return checkedObservation(true);
         });
         var toCancel = parseUpload(http.perform(reserveUpload(cancelOwner, UUID.randomUUID(), "ROUND", detail,
                 thumbnail, queuedRound("queued-cancel", List.of(voter), List.of())))
@@ -663,11 +665,11 @@ class AppFlowTest {
         byte[] photo = jpeg(96, 96);
         var atProvider = new CountDownLatch(8);
         var releaseProvider = new CountDownLatch(1);
-        when(moderation.isSafe(any(byte[].class))).thenAnswer(invocation -> {
+        when(moderation.observe(any(Path.class))).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             atProvider.countDown();
             if (!releaseProvider.await(15, TimeUnit.SECONDS)) throw SdkClientException.create("Fixture timed out");
-            return true;
+            return checkedObservation(true);
         });
 
         List<UUID> jobs = new ArrayList<>();
@@ -746,8 +748,9 @@ class AppFlowTest {
         UUID key = UUID.randomUUID();
         byte[] detail = jpeg(200, 120);
         byte[] thumbnail = jpeg(96, 96);
-        when(moderation.isSafe(any(byte[].class)))
-                .thenAnswer(invocation -> !Arrays.equals(invocation.<byte[]>getArgument(0), thumbnail));
+        when(moderation.observe(any(Path.class)))
+                .thenAnswer(invocation -> checkedObservation(
+                        !Arrays.equals(readStaged(invocation.getArgument(0)), thumbnail)));
         var job = transferAndAwait(owner, key, "ROUND", detail, thumbnail);
         assertThat(job.getErrorCode()).isEqualTo("PHOTO_FLAGGED");
         assertThat(job.getAssetId()).isNull();
@@ -2007,6 +2010,18 @@ class AppFlowTest {
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "jpeg", bytes);
         return bytes.toByteArray();
+    }
+
+    private static ImageObservation checkedObservation(boolean safe) {
+        return new ImageObservation(safe, true, List.of());
+    }
+
+    private static byte[] readStaged(Path path) {
+        try {
+            return java.nio.file.Files.readAllBytes(path);
+        } catch (java.io.IOException failure) {
+            throw new AssertionError(failure);
+        }
     }
 
     private UUID profile(String username) throws Exception {

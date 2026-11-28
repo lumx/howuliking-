@@ -1,4 +1,5 @@
 {{- if eq .Values.environment "production" }}
+{{- if or .Values.moderationShadow.enabled .Values.moderationEnforcement.enabled }}{{ fail "The moderation model trial and publication rehearsal require the synthetic workstation chart" }}{{ end }}
 {{- if or (has .Release.Namespace (list "default" "howuliking-bench")) .Values.nativeHost .Values.device.domain (ne .Values.identityStore "postgres") (ne .Values.moderation "model") .Values.monitoring.enabled .Values.analytics.export .Values.analytics.enabled .Values.sender.enqueue .Values.tracing.enabled }}
 {{- fail "Use a dedicated production namespace, PostgreSQL, model moderation and the production settings in the site file" }}
 {{- end }}

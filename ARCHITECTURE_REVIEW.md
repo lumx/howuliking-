@@ -86,6 +86,8 @@ Use native Java on the MacBook first. Set `nativeHost` to its private IPv4 addre
 
 Linux owns the runner, primary and streaming standby, Kratos, Mailpit, telemetry and optional Umami. The Mac reaches selected Service IPs over a private routed VPN. Helm limits the allowed native source and dependency ports. Nginx and Prometheus reach explicitly configured Mac ports. [Native runtime bundle](scripts/workstation-native) · [Namespace network policy](config/benchmarks/workstation/chart/templates/network.yaml)
 
+The synthetic workstation supports an optional publication gate. OpenModerate reads a bounded file transfer from the Java worker, Tesseract reads the worker’s temporary JPEG, and private llama.cpp receives the round wording and extracted text in one contextual check. A separate shared-template or direct-round request checks its wording before opening the write transaction. The transaction verifies the current policy receipt and the photo claim before creating invitations or share links. PostgreSQL keeps the decision and bounded reasons. The earlier shadow configuration records observations. Invited and production profiles retain their image gate. [Model comparison and workstation settings](docs/runbooks/moderation-model-selection.md) · [Moderation workflow](docs/runbooks/moderation-prototype.md)
+
 ### Linux workstation · all-pod comparison
 
 ![All-pod comparison on the Linux workstation](docs/diagrams/kubernetes.png)

@@ -33,10 +33,18 @@ class ModerationController implements ModerationApi {
     private final AccountService accounts;
     private final AccountActionBudget actionBudget;
     private final Set<UUID> moderators;
+    private final boolean repeatedReportsOnly;
+    private static final String QUEUE_FILTER = """
+            r.resolved_at is null and (not :repeatedOnly or (r.created_at > now() - interval '90 days' and exists (
+                select 1 from reports other where other.target_type=r.target_type and other.target_id=r.target_id
+                    and other.reporter_id <> r.reporter_id and other.created_at > now() - interval '90 days')))
+            """;
 
     ModerationController(JdbcClient jdbc, AccountDeletionService deletions, AccountService accounts,
             AccountActionBudget actionBudget,
-            @Value("${rating.moderator-ids}") String moderators) {
+            @Value("${rating.moderator-ids}") String moderators,
+            @Value("${rating.repeated-reports-only:${rating.moderation-shadow.enabled}}") boolean repeatedReportsOnly) {
+        this.repeatedReportsOnly = repeatedReportsOnly;
         this.jdbc = jdbc;
         this.deletions = deletions;
         this.accounts = accounts;
@@ -119,8 +127,8 @@ class ModerationController implements ModerationApi {
         lockActiveModerator(requireModerator());
         return jdbc.sql("""
                 select id, target_type, target_id, reason, created_at
-                from reports where resolved_at is null order by created_at, id limit 100
-                """).query((row, index) -> new Report(row.getObject(1, UUID.class), row.getString(2),
+                from reports r where %s order by created_at, id limit 100
+                """.formatted(QUEUE_FILTER)).param("repeatedOnly", repeatedReportsOnly).query((row, index) -> new Report(row.getObject(1, UUID.class), row.getString(2),
                         row.getObject(3, UUID.class), row.getString(4), row.getObject(5, OffsetDateTime.class))).list();
     }
 
@@ -135,10 +143,10 @@ class ModerationController implements ModerationApi {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the report queue.");
         }
         var rows = jdbc.sql("""
-                select id, target_type, target_id, reason, created_at from reports where resolved_at is null
+                select id, target_type, target_id, reason, created_at from reports r where %s
                 and (cast(:time as timestamptz) is null or (created_at,id) > (:time,:id))
                 order by created_at,id limit :limit
-                """).param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
+                """.formatted(QUEUE_FILTER)).param("repeatedOnly", repeatedReportsOnly).param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
                 .param("limit", PageSizes.REPORTS + 1)
                 .query((row, i) -> new QueueReport(row.getObject(1, UUID.class), row.getString(2),
                         row.getObject(3, UUID.class), row.getString(4), row.getObject(5, OffsetDateTime.class))).list();

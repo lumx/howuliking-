@@ -131,6 +131,8 @@ Use separate private Hetzner Object Storage buckets and credentials for hosted s
 
 Host OpenModerate on the backend's private container network without publishing its port. Set `RATING_MODERATION_URL` to its private origin (for example `http://openmoderate:8000`) and set `RATING_MODERATION_API_KEY` to the secret supplied as `OPENMODERATE_API_KEY` on the model container. Use HTTPS if the request crosses hosts. Hosted profiles require these settings, and moderation failures cause the worker to retry without publishing. Measure the selected model's throughput and review its decisions on labeled examples before enabling public uploads.
 
+The [moderation prototype runbook](docs/runbooks/moderation-prototype.md) covers shadow decisions and the opt-in publication check. The [image benchmark](docs/runbooks/moderation-stock-image-benchmarks.md) includes per-model results and commands for replaying them on a stock RTX 3090.
+
 Hosted backend URLs for the public site, Kratos admin proxy, storage, JWT issuer, and JWKS must use HTTPS. The backend container requires exactly one hosted profile. Photo uploads share a PostgreSQL-backed limit of 10 attempts per account per minute. Clients that hit the limit receive HTTP 429 with a `Retry-After` header.
 
 Roll out the new backend and mobile builds together. The mobile upload API now uses `/v1/media/uploads`. The authenticated photo download API continues to serve existing media.

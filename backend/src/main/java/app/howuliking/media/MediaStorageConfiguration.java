@@ -2,6 +2,11 @@ package app.howuliking.media;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -120,31 +125,56 @@ class MediaStorageConfiguration {
             }
         }
 
-        byte[] readStaging(UUID id, boolean thumbnail, int length) {
-            return telemetry.measure("s3.read_staging", () -> readChecked(id, thumbnail, length));
+        byte[] readStaging(UUID id, boolean thumbnail, int length, Path destination) {
+            return telemetry.measure("s3.read_staging", () -> readChecked(id, thumbnail, length, destination));
         }
 
-        private byte[] readChecked(UUID id, boolean thumbnail, int length) {
+        private byte[] readChecked(UUID id, boolean thumbnail, int length, Path destination) {
+            boolean complete = false;
             try (var body = client.getObject(request -> request.bucket(bucket).key(stagingKey(id, thumbnail)))) {
+                var digest = MessageDigest.getInstance("SHA-256");
                 if (body.response().contentLength() != length || !"image/jpeg".equals(body.response().contentType())) {
                     body.abort();
                     throw PreparedJpeg.invalid();
                 }
-                byte[] bytes = body.readNBytes(length + 1);
-                if (bytes.length != length) {
-                    body.abort();
-                    throw PreparedJpeg.invalid();
+                try (var output = Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW,
+                        StandardOpenOption.WRITE)) {
+                    byte[] buffer = new byte[Math.min(64 * 1024, Math.max(1, length))];
+                    int remaining = length;
+                    while (remaining > 0) {
+                        int count = body.read(buffer, 0, Math.min(buffer.length, remaining));
+                        if (count < 0) throw PreparedJpeg.invalid();
+                        if (count == 0) continue;
+                        output.write(buffer, 0, count);
+                        digest.update(buffer, 0, count);
+                        remaining -= count;
+                    }
+                    if (body.read() != -1) {
+                        body.abort();
+                        throw PreparedJpeg.invalid();
+                    }
                 }
-                return bytes;
+                complete = true;
+                return digest.digest();
+            } catch (NoSuchAlgorithmException failure) {
+                throw new IllegalStateException("SHA-256 unavailable", failure);
             } catch (IOException failure) {
                 throw SdkClientException.create("Staged photo read interrupted", failure);
+            } finally {
+                if (!complete) {
+                    try {
+                        Files.deleteIfExists(destination);
+                    } catch (IOException ignored) {
+                        // The original storage error is more useful to the retry path.
+                    }
+                }
             }
         }
 
-        void putApproved(UUID id, boolean thumbnail, byte[] data) {
+        void putApproved(UUID id, boolean thumbnail, Path data) {
             telemetry.measure("s3.put_approved", () -> client.putObject(
                     request -> request.bucket(bucket).key(key(id, thumbnail, true)).contentType("image/jpeg"),
-                    RequestBody.fromBytes(data)));
+                    RequestBody.fromFile(data)));
         }
 
         byte[] get(UUID id, boolean thumbnail, boolean approved) {

@@ -46,7 +46,7 @@ sudo turbostat --quiet --interval 5 --show Busy%,Bzy_MHz
 
 If the generator is the bottleneck, select two complete physical cores and their SMT siblings from the actual topology for a controlled runner trial, or use a separate wired generator. Keep the CPU allocation identical across placements. Report a run curtailed by runner drops as a lower bound.
 
-Compare the fast fixture and real CPU model first. For the optional GPU experiment, use the same candidate, JPEG corpus, model weights, offered rates and warm-up. On Linux with a compatible NVIDIA driver, Container Toolkit, K3s NVIDIA runtime and device plugin, build the CUDA variant, import it and confirm the node advertises one GPU. [K3s NVIDIA runtime](https://docs.k3s.io/advanced#nvidia-container-runtime-support) · [OpenModerate device selection](https://github.com/karammm/openmoderate-image-moderation/blob/5c2c734fe5774726237eeb19d28cacb6f08b386f/src/openmoderate/server/app.py)
+Use the RTX 3090 immediately for synthetic moderation prototypes. The [context moderation prototype](../../scripts/moderation-prototype.py) compares a local model’s decisions with and without the image on the same examples. For infrastructure qualification, compare the fast fixture with the real CPU model, then use the same candidate, JPEG corpus, model weights, offered rates and warm-up on the GPU. On Linux with a compatible NVIDIA driver, Container Toolkit, K3s NVIDIA runtime and device plugin, build the CUDA variant, import it and confirm the node advertises one GPU. [K3s NVIDIA runtime](https://docs.k3s.io/advanced#nvidia-container-runtime-support) · [OpenModerate device selection](https://github.com/karammm/openmoderate-image-moderation/blob/5c2c734fe5774726237eeb19d28cacb6f08b386f/src/openmoderate/server/app.py)
 
 ```sh
 chart=config/benchmarks/workstation/chart
@@ -60,6 +60,23 @@ nvidia-smi --query-gpu=timestamp,name,clocks.current.graphics,temperature.gpu,po
 ```
 
 The GPU overlay requests one GPU, selects the NVIDIA runtime and explicitly selects CUDA in OpenModerate. Verify a known image decision and watch the model process use GPU memory and compute during uploads. Record actual clocks, temperatures, driver, CUDA build, GPU utilization and errors during the sustained window. Keep one run with identical inputs on CPU. Report the change in both moderation latency and completed publications/s while the API stays within its targets. A cloud CPU deployment needs the CPU results for its capacity estimate. [NVIDIA telemetry](https://docs.nvidia.com/deploy/nvidia-smi/index.html)
+
+### Inspect moderation decisions before changing the policy
+
+For a synthetic **publication** rehearsal on one RTX 3090, layer `values-moderation-enforcement.yaml` over the workstation values and supply the private IP and matching text URL. It starts with one API replica, one photo worker, a CPU image endpoint and a GPU text endpoint. The observation-only overlay below exercises a different experiment. [Exact model, commands and Grafana checks](moderation-model-selection.md)
+
+
+For the Java upload and shared-template trial, including Helm values and queries for comparing actual rejections with shadow reasons, use the [moderation prototype runbook](moderation-prototype.md).
+
+Start a local Ollama server with the cached `gemma3:4b` model (use `ollama pull gemma3:4b` on first use). The prototype uses Python 3.10+, Pillow and Tesseract with English language data. It sends the fixtures to loopback and writes synthetic results under `.data/moderation-prototype/`. Run it from the repository root.
+
+```sh
+python3 scripts/moderation-prototype.py
+```
+
+Open the printed run directory. Start with `review.md` for the items that would be blocked, the policy reason, which checks flagged them and where the model disagreed with the fixture label. `decisions.jsonl` records each completed case as it finishes. `run.json` records the model digest, policy, enabled checks and run status. A failed check leaves the item undecided unless a successful check already supplied a block reason. A failed run exits nonzero.
+
+Edit a copy of the [trial policy](../../scripts/fixtures/moderation-prototype-policy.json), give it a new version and vary one rule at a time. Rerun with `--policy path/to/policy.json --compare path/to/prior-run` to see changed decisions and reasons. Keep good-faith discussion, family activities and generic teasing in the comparison alongside the harmful examples. Use `--cases path/to/cases.json` for a fresh labelled set. Each case takes a synthetic ID, title, question, expected reason and an optional sign (`card`) or local fixture image (`image`, relative to the case file). Use synthetic or appropriately licensed fixtures. Child-exploitation examples in this trial use harmless text or approved benign fixtures. Visual detection of sexual imagery and child exploitation requires separate qualification. These experiments are independent of real-user publication and reporting.
 
 ## Production site inputs
 

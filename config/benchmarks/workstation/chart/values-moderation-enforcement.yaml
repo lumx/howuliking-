@@ -1,0 +1,12 @@
+# Layer on values-workstation.yaml. Set the IP and matching textURL in private site values.
+api:
+  a: 1
+  b: 0
+  photoWorkers: 1
+moderationEnforcement:
+  enabled: true
+moderationShadow:
+  enabled: false
+  runtime: llama.cpp-nemotron
+  model: nemotron-safety-4fcb2495-q4km
+  port: 19441

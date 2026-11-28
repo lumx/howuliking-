@@ -95,6 +95,8 @@ Durable formats also count as hardcoded decisions. Advisory lock keys must agree
 
 ## Background work, cleanup and retention
 
+`RATING_MODERATION_SHADOW_RUNTIME` selects `ollama`, `llama.cpp`, or `llama.cpp-nemotron` on a local or synthetic workstation. The Nemotron option uses the model publisher’s custom-policy template and a private endpoint. Enable `RATING_MODERATION_SHADOW_ENABLED` for observations or `RATING_MODERATION_ENFORCEMENT_ENABLED` for the synthetic publication rehearsal. Each API replica permits two text calls in flight. The recommended 3090 starting configuration uses one replica, one photo worker and one GPU inference slot. [Measured selection, exact weights and Helm values](runbooks/moderation-model-selection.md)
+
 The schema decision maps ownership, cascades, logical references, erasure indexes and lifecycle timestamps. It includes the V37 preflight for an existing database. [PostgreSQL relationships and deletion](adr/0007-relational-integrity-and-deletion.md)
 
 These timers coordinate multiple API instances and persisted timestamps. Editing a Java constant alone can leave existing rows, another worker or an object-store lifecycle using a different policy.

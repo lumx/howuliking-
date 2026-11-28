@@ -21,6 +21,51 @@
         "sqlite"
       ]
     },
+    "moderationEnforcement": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {"enabled": {"type": "boolean"}},
+      "additionalProperties": false
+    },
+    "moderationShadow": {
+      "type": "object",
+      "properties": {
+        "runtime": {"enum": ["ollama", "llama.cpp", "llama.cpp-nemotron"]},
+        "enabled": {
+          "type": "boolean"
+        },
+        "textURL": {
+          "type": "string",
+          "pattern": "^$|^http://[^\\s]+$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,119}$",
+          "not": {"pattern": "[:-]cloud$"}
+        },
+        "privateIP": {
+          "anyOf": [
+            {
+              "const": ""
+            },
+            {
+              "type": "string",
+              "format": "ipv4",
+              "pattern": "^(10[.]|192[.]168[.]|172[.](1[6-9]|2[0-9]|3[01])[.])"
+            }
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "tmpSizeLimit": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(?:[EPTGMK]i?|m)?$"
+        }
+      }
+    },
     "api": {
       "type": "object",
       "required": [
@@ -30,6 +75,11 @@
       "properties": {
         "a": {
           "const": 1
+        },
+        "photoWorkers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
         },
         "b": {
           "type": "integer",
@@ -141,6 +191,27 @@
                 "const": false
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "moderationShadow": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": ["moderationShadow"],
+        "properties": {
+          "moderationShadow": {
+            "required": ["textURL", "privateIP"]
           }
         }
       }

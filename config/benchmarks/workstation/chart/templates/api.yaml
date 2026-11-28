@@ -1,6 +1,7 @@
 {{- if not .Values.production.secretsOnly }}
 {{- $domain := default "bench.test" .Values.device.domain }}
 {{- $live := eq .Values.environment "production" }}
+{{- $shadow := .Values.moderationShadow | default dict }}
 {{- $apps := dict "api-a" .Values.api.a "api-b" .Values.api.b }}
 {{- if $live }}{{- $apps = dict "api" .Values.production.apiReplicas }}{{- end }}
 {{- range $name, $replicas := $apps }}
@@ -50,6 +51,13 @@ spec:
           env:
             - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
             - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}
+            - {name: RATING_MODERATION_ENFORCEMENT_ENABLED, value: {{ $.Values.moderationEnforcement.enabled | quote }}}
+            - {name: RATING_MODERATION_SHADOW_ENABLED, value: {{ default false $shadow.enabled | quote }}}
+            {{- if or $shadow.enabled $.Values.moderationEnforcement.enabled }}
+            - {name: RATING_MODERATION_SHADOW_TEXT_URL, value: {{ $shadow.textURL | quote }}}
+            - {name: RATING_MODERATION_SHADOW_MODEL, value: {{ default "gemma3:4b" $shadow.model | quote }}}
+            - {name: RATING_MODERATION_SHADOW_RUNTIME, value: {{ default "ollama" $shadow.runtime | quote }}}
+            {{- end }}
             {{- if $live }}
             - {name: SPRING_PROFILES_ACTIVE, value: prod}
             - {name: RATING_PUBLIC_URL, value: "https://{{ $.Values.production.origin.apiHost }}"}
@@ -97,8 +105,12 @@ spec:
             {{- end }}
             {{- end }}
           {{- if $live }}
-          volumeMounts: [{name: db-ca, mountPath: /run/db-tls, readOnly: true}]
-      volumes: [{name: db-ca, configMap: {name: app-db-ca}}]
+          volumeMounts:
+            - {name: db-ca, mountPath: /run/db-tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: db-ca, configMap: {name: app-db-ca}}
+        - {name: tmp, emptyDir: {sizeLimit: {{ default "256Mi" $shadow.tmpSizeLimit | quote }}}}
           {{- else }}
           volumeMounts:
             {{- if $.Values.monitoring.enabled }}
@@ -106,12 +118,14 @@ spec:
             {{- end }}
             - {name: trust, mountPath: /bench, readOnly: true}
             - {name: names, mountPath: /etc/hosts, subPath: hosts, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
       volumes:
         {{- if $.Values.monitoring.enabled }}
         - {name: logs, persistentVolumeClaim: {claimName: api-logs}}
         {{- end }}
         - {name: trust, secret: {secretName: bench-trust}}
         - {name: names, emptyDir: {}}
+        - {name: tmp, emptyDir: {sizeLimit: {{ default "256Mi" $shadow.tmpSizeLimit | quote }}}}
           {{- end }}
 {{- end }}
 {{- end }}
