@@ -1,5 +1,5 @@
 {{- if not .Values.production.secretsOnly }}
-{{- if eq .Values.moderation "model" }}
+{{- if and (eq .Values.moderation "model") (not (and (eq .Values.environment "production") .Values.production.deferModeration)) }}
 {{- $gpu := eq .Values.modelRuntime.device "cuda" }}
 {{- $resources := deepCopy .Values.resources.openmoderate }}
 {{- if $gpu }}

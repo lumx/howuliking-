@@ -67,6 +67,13 @@ case "$action" in
       site+=(--set-string "images.$image=registry.example.test/$image@sha256:$(printf '%064d' 1)")
     done
     helm lint "$chart" -n howuliking-live "${site[@]}"
+    backend_only=$(helm template app "$chart" -n howuliking-live "${site[@]}" \
+      --set production.deferModeration=true --set-string images.model=unprovisioned)
+    if grep -q '/templates/openmoderate.yaml$' <<<"$backend_only" || \
+        ! grep -Fq 'name: RATING_MODERATION_URL, value: "http://openmoderate:8000"' <<<"$backend_only"; then
+      echo 'Deferred moderation must leave the API pointed at the private model without starting a model pod.' >&2
+      exit 1
+    fi
     recovery=(-f "$chart/values-production.yaml" --set production.secretsOnly=true)
     bootstrap=$(helm template app "$chart" -n howuliking-live "${recovery[@]}")
     if grep -Eq '^kind: (Deployment|Job)$' <<<"$bootstrap" || ! grep -q '^kind: SecretStore$' <<<"$bootstrap"; then

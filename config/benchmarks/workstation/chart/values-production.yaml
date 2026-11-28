@@ -3,6 +3,7 @@ environment: production
 moderation: model
 identityStore: postgres
 production:
+  deferModeration: false  # Set true during backend bring-up; photo publication waits for the private model.
   apiReplicas: 1
   senderReplicas: 0
 # Match the workstation baseline for app workloads. Size for the measured site before deployment.

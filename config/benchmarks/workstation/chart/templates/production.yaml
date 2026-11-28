@@ -3,10 +3,12 @@
 {{- fail "Use a dedicated production namespace, PostgreSQL, model moderation and the production settings in the site file" }}
 {{- end }}
 {{- if not .Values.production.secretsOnly }}
-{{- range $app := list "api" "migrate" "sender" "nginx" "kratos" "redis" "model" "pgdog" }}
+{{- $images := list "api" "migrate" "sender" "nginx" "kratos" "redis" "pgdog" }}
+{{- if not .Values.production.deferModeration }}{{- $images = append $images "model" }}{{- end }}
+{{- range $app := $images }}
 {{- if not (regexMatch "^[^/]+[.][^/]+/.+@sha256:[0-9a-f]{64}$" (index $.Values.images $app)) }}{{ fail (printf "Supply a registry image pinned by digest for images.%s" $app) }}{{ end }}
 {{- end }}
-{{- if and (eq .Values.modelRuntime.device "cuda") (not (regexMatch "@sha256:[0-9a-f]{64}$" .Values.modelRuntime.cudaImage)) }}{{ fail "Pin the production CUDA image by digest" }}{{ end }}
+{{- if and (not .Values.production.deferModeration) (eq .Values.modelRuntime.device "cuda") (not (regexMatch "@sha256:[0-9a-f]{64}$" .Values.modelRuntime.cudaImage)) }}{{ fail "Pin the production CUDA image by digest" }}{{ end }}
 {{- $origin := .Values.production.origin | default dict }}
 {{- range $key := list "apiHost" "authHost" "adminHost" }}
 {{- if not (regexMatch "^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]{2,63}$" (get $origin $key)) }}{{ fail (printf "Supply a DNS name for production.origin.%s" $key) }}{{ end }}
@@ -26,6 +28,7 @@ spec:
   activeDeadlineSeconds: 600
   backoffLimit: 2
   template:
+    metadata: {labels: {app: app-migrate}}
     spec:
       automountServiceAccountToken: false
       restartPolicy: Never
