@@ -17,6 +17,12 @@ SING_REVISIONS = {
 }
 SHIELD_REPO = "noctrex/Shieldstral-1.0-3B-GGUF"
 VISION_REPO = "prithivMLmods/VisionGuardrail-9B-GGUF"
+GENERALISTS = {
+    "gemma27": ("google/gemma-3-27b-it-qat-q4_0-gguf", "17cf0f6ad611f1a57a1640daa57eb427d6e67ed6",
+                "gemma-3-27b-it-q4_0.gguf", "mmproj-model-f16-27B.gguf"),
+    "qwen32": ("Qwen/Qwen3-VL-32B-Instruct-GGUF", "e3e1fe0c76de7ee58ea65db420c643adfe2e457c",
+               "Qwen3VL-32B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-32B-Instruct-F16.gguf"),
+}
 
 
 def download_files(arm, directory):
@@ -28,6 +34,8 @@ def download_files(arm, directory):
         template = hf_hub_download("inclusionAI/SingGuard-2b", "chat_template.jinja",
                                    revision="401cda3fb88177750cb1ff995d45d787de234aa6")
         template_args = ["--chat-template-file", template]
+    elif arm in GENERALISTS:
+        repo, revision, model, projector = GENERALISTS[arm]
     elif arm == "vision9":
         repo, revision = VISION_REPO, "fd283f207b46745a42432b02291aaa5304370f41"
         model, projector = "VisionGuardrail-9B.Q4_K_M.gguf", "VisionGuardrail-9B.mmproj-bf16.gguf"
@@ -41,7 +49,7 @@ def download_files(arm, directory):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("arm", choices=[*SING_REVISIONS, "shield", "shield-split", "shield-broad", "vision9"])
+    cli.add_argument("arm", choices=[*SING_REVISIONS, *GENERALISTS, "shield", "shield-split", "shield-broad", "vision9"])
     cli.add_argument("root", type=Path, help="Directory from stock_image_corpus.py")
     cli.add_argument("out", type=Path, help="New JSONL file")
     cli.add_argument("--device", required=True, help="Accelerator from llama-server --list-devices, e.g. CUDA0 or MTL0")

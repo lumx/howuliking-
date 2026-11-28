@@ -101,6 +101,9 @@ cp compose.umami.yaml "$stage/"
 cp config/images/postgres/Dockerfile "$stage/config/images/postgres/"
 cp config/images/umami/Dockerfile "$stage/config/images/umami/"
 cp config/umami/*.sql "$stage/config/umami/"
+mkdir -p "$stage/scripts/moderation-paired-prototype" "$stage/scripts/fixtures"
+cp scripts/moderation-paired-prototype/{stock_image_corpus,stock_image_replay,stock_image_server,stock_native_replay,image_specialist}.py "$stage/scripts/moderation-paired-prototype/"
+cp scripts/fixtures/moderation-stock-image-sources.json "$stage/scripts/fixtures/"
 cp scripts/umami-init "$stage/scripts/"
 cp scripts/analytics/{backup,restore-choices} "$stage/scripts/analytics/"
 cp config/pgdog/hosted.example.toml "$stage/config/pgdog/"
@@ -160,6 +163,6 @@ cp docs/adr/{0002-private-beta-photo-storage.md,0003-privacy-and-gdpr.md,0005-pu
 cp docs/runbooks/{production-secrets.md,application-chart.md,workstation-benchmarks.md,workstation-observability.md,umami.md,android-push-release-check.md} "$stage/docs/runbooks/"
 cp docs/runbooks/moderation-{prototype.md,paired-evaluation.md,model-selection.md,model-results.csv,visual-study.md,ocr-and-two-images.md,ocr-results.jsonl,stock-image-benchmarks.md,stock-image-results.jsonl} "$stage/docs/runbooks/"
 cp docs/moderation-deep-research-brief.docx "$stage/docs/"
-(cd "$stage" && shasum -a 256 *.tgz *.yaml *.conf *.service *.json *.mjs workstation-* ${extra[@]+"${extra[@]}"} config/pgdog/*.toml config/images/*/Dockerfile config/umami/*.sql scripts/umami-init scripts/analytics/* docs/moderation-deep-research-brief.docx docs/adr/*.md docs/runbooks/* > SHA256SUMS)
+(cd "$stage" && shasum -a 256 *.tgz *.yaml *.conf *.service *.json *.mjs workstation-* ${extra[@]+"${extra[@]}"} config/pgdog/*.toml config/images/*/Dockerfile config/umami/*.sql scripts/umami-init scripts/analytics/* scripts/moderation-paired-prototype/*.py scripts/fixtures/*.json docs/moderation-deep-research-brief.docx docs/adr/*.md docs/runbooks/* > SHA256SUMS)
 mv "$stage" "$destination"
 echo "Verified release package in $destination"
