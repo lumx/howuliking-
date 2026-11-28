@@ -90,7 +90,7 @@ scripts/workstation-check cluster --context k3d-howuliking-beta --namespace howu
 scripts/workstation-check public --admission closed --rehearsal-cert "$APK_SHA256_FINGERPRINT"
 ```
 
-The durable site overlay is `backend-site-values.yaml` beside that kubeconfig. Apply it after `values-production.yaml` for upgrades. Add the invited media and observability settings when their volumes and credentials are ready. In the native K3s bundle, the deployer waits for baseline credentials before the upgrade, then waits for newly created storage and monitoring ExternalSecrets after Helm installs them. [Workstation results and remaining gates](../adr/0015-private-beta-moderation.md#fedora-workstation-evidence-28-november-2026)
+The durable site overlay is `backend-site-values.yaml` beside that kubeconfig. Its sibling directory `moderation-0.11.2-r4/` contains the packaged chart, private site overlay, image mapping and checksum-verified API, migration and CPU model archive. Use it with the original backend image set when recovering the same release. Apply it after `values-production.yaml` for upgrades. Add the invited media and observability settings when their volumes and credentials are ready. In the native K3s bundle, the deployer waits for baseline credentials before the upgrade, then waits for newly created storage and monitoring ExternalSecrets after Helm installs them. [Workstation results and remaining gates](../adr/0015-private-beta-moderation.md#fedora-workstation-evidence-28-november-2026)
 
 ## Production site inputs
 

@@ -60,7 +60,9 @@ Each publication percentile represents two samples. A benign shared template pub
 | --- | --- |
 | Nemotron Q4_K_M on RTX 3090, one slot | On the 28-item holdout it caught 14 of 14 harmful cases and allowed 14 of 14 controls, with 173 ms p95. On the 18-item challenge it caught 9 of 9 harmful cases and falsely blocked 1 of 9 controls, with 200 ms p95. Both suites completed every inference. |
 | Tesseract and PP-OCRv5 on Ryzen 5950X | On 22 distinct generated images, Tesseract transcribed 13 exactly and PP-OCRv5 transcribed all 22 exactly. Across three passes their p95 times were 79 ms and 281 ms respectively. |
-| SingGuard 4B on RTX 3090 | Allowed all seven checksum-matched benign single-image controls, with 176 ms median latency. Wikimedia returned HTTP 429 for a required positive fixture. The target-host positive and paired-image comparison remains open. |
+| SingGuard 4B on RTX 3090 | Across two passes on 13 checksum-matched cases, flagged all three explicit artworks and both placements of the fresco in an image pair. Allowed all seven single-image controls and the benign pair. All 26 decisions completed, with 186 ms median latency. Wikimedia rate-limited a required injury fixture. Injury detection and the remainder of the full corpus remain open. |
+
+Kubernetes accepted 102 resources from the full invited profile in a server-side dry run, including all 17 Deployments, retained claims and optional ExternalSecrets. The full repository check passed 116 API, 19 sender and 104 mobile tests, plus mobile type-checking.
 
 The persistent site still needs its retained photo volume, signed mobile upload and vote, production mail delivery, HDD-backed observability and a matched off-host restore. The configured SSD and HDD mount points were absent. Repeat the mixed run at sustained load and review independent labels before opening photo sharing to testers. [Commissioning procedure](0013-workstation-acceptance-and-store-review.md)
 
