@@ -4,7 +4,7 @@ import { useProductAnalytics } from '@/product-analytics';
 import { randomUUID as analyticsVisitId } from 'expo-crypto';
 import { privateViewTiming } from '@/client-policy';
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, BackHandler, ScrollView, Pressable, Share, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, AppState, BackHandler, Platform, ScrollView, Pressable, Share, Text, View, useWindowDimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pendingInvites, type InviteAttempt } from '@/pending-invites';
 import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from 'expo-network';
@@ -794,6 +794,6 @@ const useStyles = themedStyles((colors) => ({
   actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm },
   screenName: { ...typography.item, fontSize: 16, letterSpacing: -0.5, color: colors.ink, flex: 1, marginEnd: spacing.sm },
   roundActions: { flexDirection: 'row', alignItems: 'center' },
-  title: { ...typography.title, fontSize: 39, lineHeight: 43, letterSpacing: -2.5, fontWeight: '800', color: colors.ink },
+  title: { ...typography.title, fontSize: 39, lineHeight: 43, letterSpacing: Platform.OS === 'android' ? 0 : -2.5, fontWeight: '800', color: colors.ink },
   note: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
 }));

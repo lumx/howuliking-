@@ -1,5 +1,5 @@
 FROM docker.io/library/golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
-RUN apk add --no-cache build-base git
+RUN apk add --no-cache build-base git patch
 WORKDIR /src
 # Rebuild the upstream release with SQLite support and the corrected PostgreSQL driver.
 ARG REVISION=9d7085948039ffb8960160d4979f71527b5cf4d5
@@ -7,13 +7,21 @@ RUN wget -qO /tmp/kratos.tgz "https://codeload.github.com/ory/kratos/tar.gz/${RE
     && echo '7d597eaa5aa2a2111efb60c2b7805cdc2801d3e66b32e480ab3de04000c8bb31  /tmp/kratos.tgz' | sha256sum -c - \
     && tar -xzf /tmp/kratos.tgz --strip-components=1 && rm /tmp/kratos.tgz
 ENV CGO_ENABLED=1 CGO_CPPFLAGS=-DSQLITE_DEFAULT_FILE_PERMISSIONS=0600
+COPY pgx-v5.patch /tmp/pgx-v5.patch
+RUN go mod download github.com/ory/pop/v6 \
+    && cp -R "$(go list -m -f '{{.Dir}}' github.com/ory/pop/v6)" ./pop \
+    && chmod -R u+w ./pop \
+    && patch -p1 < /tmp/pgx-v5.patch \
+    && go mod edit -replace github.com/ory/pop/v6=./pop
 RUN go get github.com/jackc/pgx/v5@v5.13.0 \
         github.com/go-jose/go-jose/v3@v3.0.5 github.com/go-jose/go-jose/v4@v4.1.6 \
         google.golang.org/grpc@v1.83.2 \
         golang.org/x/net@v0.62.0 \
     && go build -p 2 -trimpath -tags sqlite \
        -ldflags="-X github.com/ory/kratos/driver/config.Version=v26.2.0 -X github.com/ory/kratos/driver/config.Commit=${REVISION}" \
-       -o /out/kratos .
+       -o /out/kratos . \
+    && go version -m /out/kratos > /tmp/modules \
+    && ! grep -F github.com/jackc/pgproto3/v2 /tmp/modules
 
 FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk add --no-cache ca-certificates tzdata \

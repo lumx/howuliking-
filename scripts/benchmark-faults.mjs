@@ -2,13 +2,18 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, rmdirSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readFileSync, rmdirSync } from 'node:fs';
 import https from 'node:https';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { promisify } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 import { fixtureIdentity, fixtureSigner } from './fixtures/benchmark-identity.mjs';
 
+const { values: { sustained, runner } } = parseArgs({ options: {
+  sustained: { type: 'boolean', default: false }, runner: { type: 'string' },
+} });
+assert.ok(!runner || sustained, '--runner is only used with --sustained');
+if (runner) accessSync(runner, constants.X_OK);
 const state = process.env.BENCH_STATE_DIR || '.data/workstation-bench';
 const context = process.env.BENCH_CONTEXT;
 assert.ok(context, 'Set BENCH_CONTEXT to the disposable synthetic cluster');
@@ -17,7 +22,7 @@ const scrapeToken = readFileSync(state + '/scrape-token', 'utf8').trim();
 const ca = readFileSync(state + '/ca.crt');
 const run = 'fault-' + randomUUID();
 const id = (kind, n = 0) => fixtureIdentity(run, kind, n);
-const sign = fixtureSigner(state + '/keys/signing.jwks.json', 'https://auth.bench.test:18443/', 1800);
+const sign = fixtureSigner(state + '/keys/signing.jwks.json', 'https://auth.bench.test:18443/', sustained ? 3600 : 1800);
 const host = sign(id('host'), id('host-session'));
 const viewer = n => sign(id('viewer', n), id('session', n));
 const origin = name => new URL('https://' + name + '.bench.test:18443');
@@ -182,6 +187,51 @@ async function databaseRecovery() {
   evidence.primary = { bothUnready: true, bothLive: true, interruptionThroughUnreadyMs: Math.ceil(restartAt - stopAt),
     startCommandMs: Math.ceil(restored - restartAt), apiRecoveryMs: times, reconciledVotes: 2 };
 }
+async function sustainedWorkload() {
+  const flags = ['--load-percent=100', '--seconds=1800', '--uploads-per-minute=0'];
+  // A separately placed runner uses the same flags and emits beta-capacity's JSON.
+  const controller = new AbortController();
+  const started = performance.now();
+  const completed = wait(runner || 'scripts/workstation-bench', runner ? flags : ['measure', ...flags], {
+    signal: controller.signal, timeout: 35 * 60000, maxBuffer: 256 * 1024,
+  }).then(({ stdout }) => ({ stdout, ok: true }), error => ({ stdout: error.stdout, ok: false }));
+  let samples = 0;
+  let minActive = 8, maxActive = 0;
+  let result;
+  try {
+    do {
+      if (signal) throw new Error('Interrupted by ' + signal);
+      const unpublished = await sql('postgres', `select count(*) from media_uploads where owner_id='${id('host')}'
+        and status='PROCESSING' and round_id is null and asset_id is null`);
+      assert.equal(unpublished, '8', 'All eight uploads must stay unpublished throughout the capacity sample');
+      const active = Number(await fixture('cat', '/tmp/bench-moderation-active'));
+      assert.ok(Number.isInteger(active) && active >= 0 && active <= 8, 'Fixture active moderation count');
+      minActive = Math.min(minActive, active);
+      maxActive = Math.max(maxActive, active);
+      samples++;
+      result = await Promise.race([completed, sleep(15000, undefined, { ref: false })]);
+    } while (!result);
+  } finally {
+    controller.abort();
+    await completed;
+  }
+  let load;
+  try {
+    load = JSON.parse(result.stdout || '{}');
+  } catch {
+    throw new Error('The capacity runner did not emit a JSON workload report');
+  }
+  const expected = { vote: 144000, activity: 288000, closed: 240000 };
+  const elapsedMs = Math.round(performance.now() - started);
+  const passed = result.ok && elapsedMs >= 1800000 && load.seconds === 1800
+    && load.votesPerSecond === 80 && load.activityReadsPerSecond === 160 && load.viewers === 2000
+    && load.verifiedBallots === expected.vote && load.uploadsPerMinute === 0 && load.streams?.length === 3
+    && Object.entries(expected).every(([name, offered]) =>
+      load.streams.some(s => s.operation === name && s.offered === offered && s.passed && s.dropped === 0));
+  evidence.sustained = { passed, elapsedMs, unpublishedPerSample: 8, samples, minActive, maxActive, load };
+  console.error(passed ? 'Passed sustained traffic with eight stalled uploads.' : 'Sustained capacity gate missed.');
+}
+
 const jpeg = readFileSync('scripts/fixtures/review-karaoke-square.jpg');
 const photo = { byteLength: jpeg.length, sha256: createHash('sha256').update(jpeg).digest('base64') };
 async function uploads() {
@@ -225,8 +275,14 @@ async function uploads() {
     assert.ok(page.items.some(item => item.entityId === id('open')));
     if (kind === 'storage') await fixture('rm', '-f', '/tmp/bench-storage-hold');
   }
-  // All eight slots are occupied, including four on A. Keep A down until B has
-  // published every accepted Send using the actual two-minute claim expiry.
+  if (sustained) {
+    await sustainedWorkload();
+    // Normal HTTP timeouts put each stalled job into backoff between claims.
+    // Five active calls guarantee that at least one of the four slots on A holds a claim.
+    await until('Both pods hold moderation claims before stopping A', 90000,
+      async () => Number(await fixture('cat', '/tmp/bench-moderation-active')) > 4);
+  }
+  // Keep A down until B publishes every accepted Send using the actual claim expiry.
   apiDown = true;
   await scale('api-a', 0);
   await until('Ingress distinguishes the stopped API from its peer', 10000, async () =>
@@ -267,6 +323,8 @@ async function uploads() {
 
 const lock = state + '/faults.lock';
 assert.equal(await kube('get', 'namespace', 'howuliking-bench', '-o', 'jsonpath={.metadata.labels.purpose}'), 'howuliking-synthetic');
+assert.equal(await kube('get', 'configmap', 'rehearsal-purpose', '--ignore-not-found', '-o', 'jsonpath={.data.domain}'), '',
+  'The pod fault drill requires the fixture installation');
 mkdirSync(lock);
 try {
   assert.equal(await kube('get', 'configmap', 'native-placement', '--ignore-not-found', '-o', 'name'), '',
@@ -290,6 +348,7 @@ try {
   console.error('Passed primary recovery, cross-instance ballot replay and counts.');
   await uploads();
   console.log(JSON.stringify(evidence, null, 2));
+  if (sustained && !evidence.sustained.passed) process.exitCode = 1;
 } finally {
   try {
     if (held) await fixture('rm', '-f', '/tmp/bench-storage-hold', '/tmp/bench-moderation-hold');

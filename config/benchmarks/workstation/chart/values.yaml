@@ -5,7 +5,7 @@ images:
   sender: localhost/howuliking-notification-service:bench
   postgres: localhost/howuliking-postgres:17-r2
   redis: localhost/howuliking-redis:8.10.1-r1
-  kratos: localhost/howuliking-kratos:v26.2.0-r2
+  kratos: localhost/howuliking-kratos:v26.2.0-r3
   nginx: localhost/howuliking-auth-ingress:1.30.7-r1
   model: localhost/howuliking-openmoderate:1.1.6-r2
   pgdog: ghcr.io/pgdogdev/pgdog:v0.1.65

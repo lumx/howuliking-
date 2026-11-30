@@ -19,6 +19,7 @@ import org.springframework.web.servlet.ModelAndView;
 class LinkPages {
     private final String installUrl;
     private final String email;
+    private final String operatorName;
     private final String appId;
     private final String appScheme;
     private final String androidPackage;
@@ -28,9 +29,11 @@ class LinkPages {
             @Value("${rating.support-email}") String email, @Value("${rating.ios-app-id}") String appId,
             @Value("${rating.app-scheme}") String appScheme,
             @Value("${rating.android-package-id}") String androidPackage,
-            @Value("${rating.android-cert-sha256}") String androidCertificate) {
+            @Value("${rating.android-cert-sha256}") String androidCertificate,
+            @Value("${rating.operator-name}") String operatorName) {
         this.installUrl = installUrl;
         this.email = email;
+        this.operatorName = operatorName;
         this.appId = appId;
         this.appScheme = appScheme;
         this.androidPackage = androidPackage;
@@ -78,6 +81,28 @@ class LinkPages {
         privatePage(response);
         return page("Shared template", "Sign in or create an account to open this template.",
                 appLink("/t/" + shareId), "Open how u liking?");
+    }
+
+    @GetMapping("/")
+    ModelAndView home() {
+        return page("Rate things with friends",
+                "Choose a photo, ask your friends a few questions and see how your private round scored.",
+                "/support", "Get help or report a concern")
+                .addObject("operatorName", operatorName);
+    }
+
+    @GetMapping("/child-safety")
+    ModelAndView childSafety() {
+        return page("Child safety standards", """
+                How u liking? prohibits child sexual abuse and exploitation, including grooming, sextortion
+                and sharing child sexual abuse material. You can report a round, account or public template
+                using Report in the app. If you do not have an account, contact support with the link or
+                username and a brief description. Do not attach or forward suspected abuse material.
+                """, "/support", "Contact support")
+                .addObject("sections", List.of(new Section("How reports are handled", """
+                        The site operator reviews reports and can remove content or suspend an account.
+                        If someone is in immediate danger, contact your local emergency services.
+                        """)));
     }
 
     @GetMapping("/support")

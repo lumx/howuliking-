@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Build and qualify the workstation's Linux/amd64 identity images."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / ".data/identity-candidates"
+VERSION = "0.76.2"
+ARCHIVE_SHA = "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
+IMAGES = {"kratos": "localhost/howuliking-kratos:v26.2.0-r3", "openbao": "localhost/howuliking-openbao:2.7.3-r1"}
+
+
+def command(args, stage, env=None):
+    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    diagnostics = [line[:350] for line in result.stdout.splitlines()
+                   if re.search(r'\b(?:WARN(?:ING)?|ERROR|FATAL)\b', line, re.I)]
+    for line in dict.fromkeys(diagnostics[-12:]):
+        print(f"{stage}: {line}", file=sys.stderr)
+    if result.returncode:
+        raise RuntimeError(f"{stage} failed (exit {result.returncode})")
+
+
+def scanner():
+    binary = CACHE / f"trivy-{VERSION}"
+    if binary.is_file():
+        return binary
+    name = f"trivy_{VERSION}_Linux-64bit.tar.gz"
+    with tempfile.TemporaryDirectory(dir=CACHE) as temp:
+        archive = Path(temp) / name
+        urllib.request.urlretrieve(f"https://github.com/aquasecurity/trivy/releases/download/v{VERSION}/{name}", archive)
+        with archive.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_SHA:
+                raise RuntimeError("Trivy download failed checksum verification")
+        with tarfile.open(archive) as tar, (Path(temp) / "trivy").open("wb") as out:
+            shutil.copyfileobj(tar.extractfile("trivy"), out)
+        (Path(temp) / "trivy").chmod(0o700)
+        (Path(temp) / "trivy").replace(binary)
+    return binary
+
+
+def build(component, env):
+    command(["docker", "build", "--platform", "linux/amd64", "--progress=plain", "-t", IMAGES[component],
+             str(ROOT / "config/images" / component)], f"build {component}", env)
+
+
+def scan(tool, component, env):
+    with tempfile.TemporaryDirectory(dir=CACHE) as temp:
+        report = Path(temp) / "scan.json"
+        command([tool, "image", "--image-src", "docker", "--cache-dir", CACHE / "trivy-cache",
+                 "--db-repository", "mirror.gcr.io/aquasec/trivy-db:2", "--scanners", "vuln",
+                 "--severity", "HIGH,CRITICAL", "--format", "json", "--output", report, IMAGES[component]],
+                f"scan {component}", env)
+        data = json.loads(report.read_text())
+        if not any(r.get("Type") == "gobinary" and Path(r["Target"]).name == ("bao" if component == "openbao" else "kratos")
+                   for r in data["Results"]):
+            raise RuntimeError(f"scanner missed the {component} executable")
+        findings = [v for r in data["Results"] for v in r.get("Vulnerabilities", [])]
+        for v in findings:
+            print(f"WARNING {component}: {v['Severity']} {v['VulnerabilityID']} in {v['PkgName']} {v['InstalledVersion']}", file=sys.stderr)
+        report.replace(CACHE / f"scan-{component}.json")
+        targeted = "CVE-2026-32286" if component == "kratos" else "CVE-2026-116587"
+        if any(v["VulnerabilityID"] == targeted or v["Severity"] == "CRITICAL" for v in findings):
+            raise RuntimeError(f"{component} failed the candidate security check")
+        return data["Metadata"]["ImageID"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-scan-only", action="store_true", help="skip the disposable runtime checks")
+    args = parser.parse_args()
+    os.umask(0o077)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with (CACHE / "run.lock").open("a") as lock, tempfile.TemporaryDirectory(dir=CACHE) as config:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Build inputs are public. Keep registry credentials out of this workflow.
+        env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR")
+               if key in os.environ}
+        env.update(DOCKER_CONFIG=config, DOCKER_HOST="unix:///var/run/docker.sock")
+        tool = scanner()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda component: build(component, env), IMAGES))
+        ids = {component: scan(tool, component, env) for component in IMAGES}
+        if not args.build_scan_only:
+            result = subprocess.run([sys.executable, ROOT / "scripts/fixtures/identity-candidate-rehearsal.py",
+                                     IMAGES["kratos"], ids["kratos"], IMAGES["openbao"], ids["openbao"]], env=env)
+            if result.returncode:
+                sys.exit(1)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BlockingIOError:
+        sys.exit("ERROR another candidate run is already active")
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        sys.exit(f"ERROR {exc}")

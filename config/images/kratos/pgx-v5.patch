@@ -1,0 +1,50 @@
+--- a/oryx/popx/transaction.go
++++ b/oryx/popx/transaction.go
+@@ -9,7 +9,6 @@
+ 	"strings"
+ 
+ 	"github.com/cockroachdb/cockroach-go/v2/crdb"
+-	"github.com/jackc/pgconn"
+ 	pgxconn "github.com/jackc/pgx/v5/pgconn"
+ 	"github.com/jmoiron/sqlx"
+ 	"github.com/pkg/errors"
+@@ -65,9 +64,6 @@
+ 			})
+ 			if err == nil {
+ 				return nil
+-			}
+-			if e := new(pgconn.PgError); errors.As(err, &e) && e.Code == "40001" {
+-				continue
+ 			}
+ 			if e := new(pgxconn.PgError); errors.As(err, &e) && e.Code == "40001" {
+ 				continue
+--- a/oryx/sqlcon/error.go
++++ b/oryx/sqlcon/error.go
+@@ -8,7 +8,6 @@
+ 	"net/http"
+ 
+ 	"github.com/go-sql-driver/mysql"
+-	"github.com/jackc/pgconn"
+ 	pgxconn "github.com/jackc/pgx/v5/pgconn"
+ 	"github.com/lib/pq"
+ 	"github.com/pkg/errors"
+@@ -85,8 +84,6 @@
+ 		return errors.WithStack(handlePostgres(err, st.SQLState()))
+ 	} else if e := new(pq.Error); errors.As(err, &e) {
+ 		return errors.WithStack(handlePostgres(err, string(e.Code)))
+-	} else if e := new(pgconn.PgError); errors.As(err, &e) {
+-		return errors.WithStack(handlePostgres(err, e.Code))
+ 	} else if e := new(pgxconn.PgError); errors.As(err, &e) {
+ 		return errors.WithStack(handlePostgres(err, e.Code))
+ 	} else if e := new(mysql.MySQLError); errors.As(err, &e) {
+--- a/pop/dialect_postgresql.go
++++ b/pop/dialect_postgresql.go
+@@ -11,7 +11,7 @@
+ 
+ 	"github.com/gobuffalo/fizz"
+ 	"github.com/gobuffalo/fizz/translators"
+-	"github.com/jackc/pgconn"
++	"github.com/jackc/pgx/v5/pgconn"
+ 	_ "github.com/jackc/pgx/v5/stdlib" // Load pgx driver
+ 	"github.com/jmoiron/sqlx"
+ 	"github.com/ory/pop/v6/columns"

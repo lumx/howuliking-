@@ -12,7 +12,7 @@ The [deployment diagrams](../../diagrams/architecture.drawio) show both client a
 
 ## Context
 
-People upload private photos for rounds shared with selected recipients and for profiles visible according to friendship and block rules. The app prepares the JPEGs on the device, sends them directly to S3-compatible staging under a short-lived signature, and lets Spring validate, moderate, and publish them. Spring authorizes photo reads against PostgreSQL. We need storage for 20–30 beta testers that can keep the same object keys and media URLs when we move the API from the workstation to Hetzner and if we add a CDN later. [ADR 0001](../todo/0001-workstation-beta-and-performance-testing.md)
+People upload private photos for rounds shared with selected recipients and for profiles visible according to friendship and block rules. The app prepares the JPEGs on the device, sends them directly to S3-compatible staging under a short-lived signature, and lets Spring validate, moderate, and publish them. Spring authorizes photo reads against PostgreSQL. We need storage for 20–30 beta testers that can keep the same object keys and media URLs when we move the API from the workstation to Hetzner and if we add a CDN later. [ADR 0001](../in-progress/0001-workstation-beta-and-performance-testing.md)
 
 ## Decision
 

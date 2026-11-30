@@ -70,6 +70,10 @@ for expected in ('if (!-f /run/admission/open)', 'name: app-public-registration,
                  'SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: "true"'):
     if expected not in manifest:
         sys.exit("Missing admission control " + expected)
+for route in ('location = / { proxy_pass http://beta_api; }', 'child-safety|support|terms|privacy|delete-account',
+              'location / { return 404; }'):
+    if route not in manifest:
+        sys.exit("Missing public site routing " + route)
 bootstrap = (stage / "bootstrap.yaml").read_text()
 journal = (stage / "journal.yaml").read_text()
 for component in ("web", "db", "retention"):
@@ -91,6 +95,9 @@ for name, enabled in (("rendered.yaml", False), ("push.yaml", True)):
         header = f"kind: Deployment\nmetadata: {{name: {service}}}\nspec:\n  replicas: 1\n"
         if header + "  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}" not in rendered:
             sys.exit(f"{service} requires one replica and a ready replacement during rollout in {name}")
+    has_subscription_egress = "metadata: {name: notification-subscriptions-egress}" in rendered
+    if has_subscription_egress != (not enabled):
+        sys.exit("Unexpected subscriptions-only egress policy in " + name)
     targets = {doc.split("  name: ", 1)[1].splitlines()[0] for doc in rendered.split("\n---")
                if "\nkind: ExternalSecret\n" in doc}
     optional = {"app-sender", "app-firebase"}

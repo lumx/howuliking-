@@ -15,6 +15,32 @@ Reviewed the persistent K3s beta, Helm release `app` revision 13 (chart 0.15.0, 
 | Recovery | PostgreSQL has one primary, zero streaming standbys and WAL archiving disabled. Operator credential inputs and recovery material also exist on this workstation. File permissions alone do not establish independent custody. | Verify an encrypted off-host backup and a matched restore. Keep independent OpenBao recovery material and record the achieved recovery point. |
 | Beta access | The single-owner moderator allowlist was empty. The app denies live owner review until the owner is assigned. | Assign the owner privately before relying on manual review for tester reports. The invited beta uses the documented email-code policy. |
 
+### Candidate worker and dependency triage · 29 November 2026
+
+Chart 0.15.3 qualified the subscriptions-only worker on the disposable stack. The installed beta still runs revision 14. [Worker acceptance](adr/done/0005-push-notification-service.md#subscriptions-only-worker-hardening)
+
+The six High **package** findings from the November 28 scan remain in the pinned binaries. The following dispositions apply only to the Linux/amd64 executables from the image configuration IDs in the scan table below. Recheck them on each rebuild. The inspection used defined Go text symbols, embedded function and package names, the upstream affected paths and the stable release dependency manifests.
+
+| Image and advisory | Evidence and disposition |
+| --- | --- |
+| Kratos · CVE-2026-41567 and CVE-2026-42306 | Both Go advisories identify the Docker daemon package. The Kratos binary includes Docker client code. The daemon package path had zero occurrences in the executable and zero defined text symbols among 58,924 inspected. Classify both as **affected code absent in this executable**. Docker 28.5.2 is still in the affected range for the legacy module. [Go advisory 5746](https://pkg.go.dev/vuln/GO-2026-5746) · [Go advisory 5617](https://pkg.go.dev/vuln/GO-2026-5617) |
+| Kratos · CVE-2026-116587 | The v3 root package contributed only its initializer to the defined text symbols. Its JSON subpackage is linked. The v3 JWK unmarshal and RSA key parser names were absent, while the corresponding v4 functions were present. The project build already pins v4.1.6. The v3 finding has **no affected parser identified in this executable**. Upstream lists no patched v3 release. [Kratos build](../config/images/kratos/Dockerfile) · [go-jose advisory](https://github.com/go-jose/go-jose/security/advisories/GHSA-mgcc-cww5-fp2q) |
+| Kratos · CVE-2026-32286 | Both affected pgproto3/v2 functions, `DataRow.Decode` and `Frontend.Receive`, are linked. The latest v2 release, 2.3.3, is affected. Keep this finding open for removal or migration of the transitive dependency and a signed sign-in regression test. [Go advisory 4518](https://pkg.go.dev/vuln/GO-2026-4518) · [Kratos v26.2.0 dependencies](https://github.com/ory/kratos/blob/v26.2.0/go.mod) |
+| OpenBao · CVE-2026-116587, two module versions | The latest stable vendor release checked was 2.7.3. Its pinned amd64 binary contains the JWK and RSA key parsers for **both** v3.0.5 and v4.1.4. The v4 fix is available in go-jose 4.1.6. No stable OpenBao replacement containing the fix was identified, and v3 has no published patch. Keep both findings open. Qualify the next vendor candidate by exact digest, repeat the binary check and rehearse unseal and isolated Raft snapshot restore before promotion. [OpenBao v2.7.3 dependencies](https://github.com/openbao/openbao/blob/v2.7.3/go.mod) · [go-jose advisory](https://github.com/go-jose/go-jose/security/advisories/GHSA-mgcc-cww5-fp2q) |
+
+### Identity and secrets image candidates · 30 November 2026
+
+All three findings with affected code present in the November 29 review cleared in the **disposable Linux/amd64 candidates**. The live site still uses its previous images. Trivy 0.76.2 scanned the exported images with the November 29 19:07 UTC advisory database. The image configuration IDs below matched the disposable node's container runtime.
+
+| Candidate | Change | Exact image scan |
+| --- | --- | --- |
+| Kratos v26.2.0-r3 · `sha256:13c477b1d7b7a6bf6ae8ed8df089115004f8241945866eb50470b6164da0df45` | Ory Pop's PostgreSQL URL parser uses the existing pgx/v5 driver. The bundled Ory transaction and error handlers use its PostgreSQL errors. The binary no longer contains pgproto3/v2. | CVE-2026-32286 cleared. Zero Critical and three High package findings remain. The two Docker daemon findings and the v3 JOSE finding retain their earlier binary-level disposition. The daemon package path and the v3 JWK unmarshal function were absent in r3. [Build and dependency guard](../config/images/kratos/Dockerfile) |
+| OpenBao v2.7.3+hul.1 · `sha256:1c9a3e6b519b7d1cd735747bcb6e7e1a2cc424bf804b7d4484e6a5eec8618566` | The downstream build uses CAP v0.16.0. The remaining Okta SDK v2 caller uses v4 signing and compact serialization. Go build metadata records go-jose/v4 v4.1.6 and excludes v3. The image retains the release UI and vendor runtime base. | Both CVE-2026-116587 entries cleared. Zero High and zero Critical findings. A synthetic Okta assertion retained its key ID, RS256 signature, issuer, subject and audience, and verification rejected a different key. [Build and dependency guards](../config/images/openbao/Dockerfile) · [CAP release](https://github.com/hashicorp/cap/releases/tag/v0.16.0) · [JOSE advisory](https://github.com/go-jose/go-jose/security/advisories/GHSA-mgcc-cww5-fp2q) |
+
+The checkout owns the small Pop and Okta source patches until their upstream consumers migrate. Rebuild and rescan each target architecture when updating either dependency. The stock OpenBao image remains pinned in the production chart. A future rollout of the downstream image requires a digest available to the target runtime, an independently retrievable backup and the operator's maintenance window. [Disposable sign-in and restore evidence](adr/done/0013-workstation-acceptance-and-store-review.md#identity-and-raft-compatibility--30-november-2026)
+
+On the Linux workstation, run `./scripts/identity-candidates` to repeat both amd64 builds, scan the images, and check signed access and Raft restore on the disposable stack. Use `--build-scan-only` to stop after the scans. The runner prints warnings and errors and writes the two scan reports under `.data/identity-candidates/`. A targeted High finding or any Critical finding fails the run. Other High findings appear as warnings. [Build and rehearsal script](../scripts/identity-candidates)
+
 ### Effective controls
 
 - **Exposure.** The k3d API port was published only on host loopback. The tunnel connector published no host ports. The sole Service with an external IP was `tunnel-origin`, bound to the private bridge on 8443. No NodePort or LoadBalancer Service was present. Normal public requests had valid TLS certificates and returned 401 for the unauthenticated account endpoint and 200 for the public signing keys.
@@ -126,7 +152,7 @@ All 12 previously reported critical package/advisory pairs cleared across the fi
 
 ## Open findings and release checks
 
-The app enforces a 30-second visibility deadline for private rounds and limits new rounds to 100 active recipients. The target-host release gates are tracked in [ADR 0001](adr/todo/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
+The app enforces a 30-second visibility deadline for private rounds and limits new rounds to 100 active recipients. The target-host release gates are tracked in [ADR 0001](adr/in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
 
 - [ ] **Release artifact scan.** Scan the assembled release images on the target platform, record their immutable digests, and triage outstanding high advisories for runtime reachability and remediation or explicit acceptance. The CSV covers the image platforms listed above.
 - [x] **Email-change UX.** The app uses the verification continuation from Kratos after a settings change. The signed local check covered the original code, an explicit resend, an incorrect code, expiry and the verified address. [Candidate review](workstation-beta-review.md)

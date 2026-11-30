@@ -27,8 +27,8 @@ spec:
   template:
     metadata: {labels: {app: {{ $name }}, component: api}}
     spec:
-      # The fault run abruptly removes a lease holder. Ordinary rollouts allow in-flight requests to drain.
-      terminationGracePeriodSeconds: {{ ternary 1 30 (eq $.Values.moderation "fault") }}
+      # Normal rollouts allow endpoint withdrawal before the API's 30-second shutdown budget.
+      terminationGracePeriodSeconds: {{ ternary 1 38 (eq $.Values.moderation "fault") }}
       {{- if $.Values.monitoring.enabled }}
       securityContext: {fsGroup: 10001}
       {{- end }}
@@ -48,6 +48,10 @@ spec:
         - name: api
           image: {{ $.Values.images.api }}
           imagePullPolicy: IfNotPresent
+          {{- if ne $.Values.moderation "fault" }}
+          lifecycle:
+            preStop: {sleep: {seconds: 8}}
+          {{- end }}
           resources: {{- toYaml $.Values.api.resources | nindent 12 }}
           startupProbe: {httpGet: {path: /actuator/health/liveness, port: 8080}, periodSeconds: 5, failureThreshold: 36}
           livenessProbe: {httpGet: {path: /actuator/health/liveness, port: 8080}, periodSeconds: 10, timeoutSeconds: 4}

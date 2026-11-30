@@ -14,14 +14,14 @@ case "$action" in
     for part in migrate api notification-service; do
       "$engine" build --target "$part" -t "localhost/howuliking-$part:bench" .
     done
-    for item in postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r2 auth-ingress:1.30.7-r1 benchmark-fixture:1; do
+    for item in postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r3 auth-ingress:1.30.7-r1 benchmark-fixture:1; do
       "$engine" build -t "localhost/howuliking-$item" "config/images/${item%%:*}"
     done
     if [[ ${BENCH_MODEL:-false} == true ]]; then
       "$engine" build -t localhost/howuliking-openmoderate:1.1.6-r2 config/openmoderate
     fi
     # A changed build must change the pod template even when the checkout revision is the same.
-    refs=(api:bench migrate:bench notification-service:bench postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r2 auth-ingress:1.30.7-r1 benchmark-fixture:1)
+    refs=(api:bench migrate:bench notification-service:bench postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r3 auth-ingress:1.30.7-r1 benchmark-fixture:1)
     [[ ${BENCH_MODEL:-false} != true ]] || refs+=(openmoderate:1.1.6-r2)
     tmp=$(mktemp "$state/.images.XXXXXX")
     trap 'rm -f "$tmp"' EXIT
@@ -146,7 +146,7 @@ case "$action" in
     done
     exit ;;
   install|forward|smoke|measure|faults) ;;
-  *) echo "Usage: scripts/workstation-bench init|build|archive|lint|install [helm options]|forward|smoke|measure [--load-percent=N --seconds=N]|faults"; exit 2 ;;
+  *) echo "Usage: scripts/workstation-bench init|build|archive|lint|install [helm options]|forward|smoke|measure [--load-percent=N --seconds=N]|faults [--sustained [--runner PATH]]"; exit 2 ;;
 esac
 : "${BENCH_CONTEXT:?Set BENCH_CONTEXT to the disposable workstation Kubernetes context}"
 k=(kubectl --context "$BENCH_CONTEXT" -n "$namespace")
@@ -186,7 +186,7 @@ case "$action" in
     node scripts/beta-capacity.mjs seed "${workload[@]}" | "${k[@]}" exec -i statefulset/postgres -- \
       env PGOPTIONS='-c search_path=howuliking' psql -Xq -v ON_ERROR_STOP=1 -U postgres -d howuliking >&2
     exec node scripts/beta-capacity.mjs run "${workload[@]}" ;;
-  faults) exec node scripts/benchmark-faults.mjs ;;
+  faults) exec node scripts/benchmark-faults.mjs "$@" ;;
 esac
 [[ -s $state/settings.env ]] || { echo 'Initialize the benchmark state first.' >&2; exit 1; }
 secret() {

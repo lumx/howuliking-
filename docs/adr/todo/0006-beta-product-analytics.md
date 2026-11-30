@@ -2,12 +2,18 @@
 
 2026-11-23. Beta accounts will continue into production. Umami will run as a separate service with its own PostgreSQL instance, credentials, volume and backups. The beta cohort is 18+ in the EU and Kosovo. The raw-event retention target is 90 days. Synthetic and live environments have independent collectors, credentials, databases and backups. Before live collection, document the permitted default and basis for each purpose in each jurisdiction and verify expiry and erasure.
 
-**Queued after Helm setup, during pre-publication preparation · 28 November 2026.** Account choices, committed-event reporting, synthetic Umami export and erasure, native push attribution and version 3 template-use contributions are implemented. The signed Android rehearsal matched 46 events across 21 types between the stores, then verified withdrawal cleared both. [Consent and tracking API](../../../backend/src/main/java/app/howuliking/ProductAnalyticsController.java) · [Umami reconciler](../../../backend/src/main/java/app/howuliking/ProductAnalyticsExport.java) · [Template-use migration](../../../db-migrations/src/main/resources/db/migration/V38__template_directory.sql) · [Synthetic consent and restore results](../done/mobile-rehearsal-evidence.md#synthetic-consent-attribution-and-restore) · [Handset results](../../runbooks/extended-device-rehearsal.md#results-and-exit)
+**Queued for live measurement approval and qualification.** Account choices, committed-event reporting, synthetic Umami export and erasure, native push attribution and version 3 template-use contributions are implemented. The signed Android rehearsal matched 46 events across 21 types between the stores, then verified withdrawal cleared both. [Consent and tracking API](../../../backend/src/main/java/app/howuliking/ProductAnalyticsController.java) · [Umami reconciler](../../../backend/src/main/java/app/howuliking/ProductAnalyticsExport.java) · [Template-use migration](../../../db-migrations/src/main/resources/db/migration/V38__template_directory.sql) · [Synthetic consent and restore results](../done/mobile-rehearsal-evidence.md#synthetic-consent-attribution-and-restore) · [Handset results](../../runbooks/extended-device-rehearsal.md#results-and-exit)
+
+**Workstation check · 29 November 2026.** The private beta API had its collection and export flags unset. Both default to false. Its cluster had no Umami Deployment or StatefulSet. Provision the separate live store after the owner approves collection. [API defaults](../../../backend/src/main/resources/application.yaml) · [Store isolation](../../runbooks/umami.md)
+
+### Signed application workload, 29 November 2026
+
+The synthetic workstation passed database restart, archive restore and the 90-day expiry check. Sixty consenting accounts produced 120 events that matched in both stores. Partial withdrawal preserved the other accounts’ events. After the remaining withdrawals, both stores and the dashboard cleared. [Setup, counts and timings](../done/workstation-and-privacy-evidence.md#adr-0006-workstation-analytics-29-november-2026)
 
 **Remaining before live measurement**
 
 - Approve the purpose, legal basis, cohort notice, access and disclosures for the intended markets. Keep collection and export disabled on live data pending approval. [Privacy decision](0003-privacy-and-gdpr.md)
-- Verify workstation Umami persistence across a restart, resource use under load, deployed 90-day expiry, cross-store erasure and recovery from backups that exclude raw events. Keep synthetic and live stores isolated. [Workstation measurement](0001-workstation-beta-and-performance-testing.md#umami-helm-qualification) · [Site checks](../done/0013-workstation-acceptance-and-store-review.md) · [Restore procedure](../../runbooks/umami.md)
+- On the approved deployment, verify the scheduled expiry job runs and repeat withdrawal and restore checks with a designated test account. [Workstation measurement](../in-progress/0001-workstation-beta-and-performance-testing.md#umami-helm-qualification) · [Site checks](../done/0013-workstation-acceptance-and-store-review.md) · [Restore procedure](../../runbooks/umami.md)
 - Rehearse the applicable signed-device consent, withdrawal and attribution paths before enabling notification measurement for that cohort. At promotion verify a surviving account's choice and eligible history, withdrawal, deleted-account exclusion and a new event. [Device matrix](0008-beta-user-testing-and-release-evidence.md#device-checks-that-need-a-facilitator) · [Same-site promotion](0014-promote-the-running-workstation.md)
 
 ## 1. Finish the phone controls before enabling delivery
@@ -19,7 +25,7 @@ Offline sign-out can clear the local session before either server cleanup reques
 ## 2. Prove Umami on synthetic data
 
 - **Invite-only beta.** The standalone Compose stack uses per-environment credentials, databases, volumes and backups. A synthetic event and a logical restore were verified locally. Rehearse live cutover independently. [Setup and restore](../../runbooks/umami.md) [Umami release Compose](https://github.com/umami-software/umami/blob/v3.5.0/docker-compose.yml)
-- **Workstation testing.** The Helm values and pinned install command are ready for the Linux workstation. ADR 0001 owns chart installation, testing and evidence during the benchmarking session. [Workstation values](../../../config/benchmarks/workstation/umami-values.yaml) · [Benchmarking ADR](0001-workstation-beta-and-performance-testing.md#umami-helm-qualification)
+- **Workstation testing.** The pinned chart ran on the disposable Linux workstation. The dashboard, retention and restore checks passed there. [Workstation values](../../../config/benchmarks/workstation/umami-values.yaml) · [Benchmarking ADR](../in-progress/0001-workstation-beta-and-performance-testing.md#umami-helm-qualification)
 
 ## 3. Measure the product loop
 

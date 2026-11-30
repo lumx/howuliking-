@@ -2,7 +2,7 @@
 
 The [workstation resource inventory](workstation-resource-budget.md) lists the CPU and memory request, limit and measured use of the deployed workloads, including the private beta monitoring stack.
 
-Follow this runbook to prepare the workstation and collect the measurements described in [ADR 0001](../adr/todo/0001-workstation-beta-and-performance-testing.md).
+Follow this runbook to prepare the workstation and collect the measurements described in [ADR 0001](../adr/in-progress/0001-workstation-beta-and-performance-testing.md).
 
 ## Single-API Compose control
 
@@ -194,9 +194,77 @@ Enable API enqueueing, Redis and a local-profile fixture worker in the synthetic
 
 The push-enabled fixture enables the private Redis scrape. Check **Redis health and capacity** for one healthy exporter and Redis server. Record server CPU, peak RSS, command rate, expirations and evictions over the same window as sender cache read/fill P96, calls, failures and account lookup outcomes. On the disposable stack, stop Redis with a pending event. Verify that the exporter stays reachable, the Redis health warning fires after two minutes, and poll-driven claims drain while the sender stays ready. Restart Redis, allow a 30-second scrape and alert evaluation, then confirm recovery of the subscriber and cache fills. [Redis and sender signals](../adr/done/0005-push-notification-service.md#operating-the-sender)
 
-Register a distinct synthetic token per installation through the device API. Use `local-fixture-<uuid>` for success, `local-fixture-unregistered-<uuid>` for confirmed unregistration, `local-fixture-reject-<uuid>` for permanent rejection, and `local-fixture-retry-once-<uuid>` for a transient failure followed by acceptance. In a mixed batch, verify the first group drains, only the unregistered phones lose their binding, and only transient failures become due again. Compare full-batch `local_us` and `provider_us` with equal workload, warm-up and worker count. Record cold batches separately. [Sender P96 and resource gates](../adr/todo/0001-workstation-beta-and-performance-testing.md#push-sender-qualification)
+Register a distinct synthetic token per installation through the device API. Use `local-fixture-<uuid>` for success, `local-fixture-unregistered-<uuid>` for confirmed unregistration, `local-fixture-reject-<uuid>` for permanent rejection, and `local-fixture-retry-once-<uuid>` for a transient failure followed by acceptance. In a mixed batch, verify the first group drains, only the unregistered phones lose their binding, and only transient failures become due again. Compare full-batch `local_us` and `provider_us` with equal workload, warm-up and worker count. Record cold batches separately. [Sender P96 and resource gates](../adr/in-progress/0001-workstation-beta-and-performance-testing.md#push-sender-qualification)
 
 To reproduce a crash between acceptance and acknowledgement, start a single delayed fixture worker with `LOGGING_LEVEL_APP_HOWULIKING_NOTIFICATIONS_FIXTURE=TRACE` and send one all-success batch. This local logger records each synthetic dispatch ID and outcome as the fixture returns. Keep it off for timing runs. During the delay, hold a row lock on one of its already-claimed deliveries in a separate primary transaction. Wait until PostgreSQL reports the worker’s acknowledgement delete waiting for that lock. Record the blocked acknowledgement’s database session ID. Kill the sender and terminate that specific blocked database session on the disposable primary before releasing the lock. A statement already received by PostgreSQL can otherwise finish after its client exits. Confirm all claimed rows remain, start a replacement and let the two-minute lease expire. Verify the same logical dispatches are attempted again and the queue drains. The integration test exercises the same boundary by interrupting acknowledgement and expiring the lease on its disposable database.
+
+### Linux sender measurements, 29 November 2026
+
+**All 24 trials passed the 500 ms local P96 target.** Three independent trials per condition measured 25,409 warm full batches. The sender histograms and redacted batch logs agreed on 25,400 batches within 500 ms. Both durable queues drained after every trial. Each trial started with a fresh disposable primary, one API, PgDog and one or two local fixture senders. The signed API registered two installations for each of 100 synthetic voters. Three concurrent clients invited those voters to distinct rounds, submitted one first ballot per round and read Activity. A separate 64-batch warm-up preceded each timed burst.
+
+The three values in each cell follow trial order. Local P96 uses nearest rank on full batches of 25. Provider P96 is measured separately. The last column includes API submission, queue drain and any retry backoff.
+
+| Provider / cache | Senders | Full batches | Partial batches | Local P96, ms | Provider P96 range, ms | Burst to drain, s |
+| --- | --- | --- | --- | --- | --- | --- |
+| Immediate | One | 1,056 / 1,056 / 1,056 | 0 / 0 / 0 | 258.215 / 187.875 / 201.324 | 0.009–0.010 | 39.5–66.2 |
+| Immediate | Two | 1,056 / 1,056 / 1,056 | 0 / 0 / 0 | 211.999 / 201.902 / 203.878 | 0.011–0.013 | 30.3–33.2 |
+| 750 ms, mixed | One | 1,069 / 1,068 / 1,069 | 39 / 42 / 40 | 150.156 / 153.660 / 149.103 | 750.092–750.093 | 910.2–917.3 |
+| 750 ms, mixed | Two | 1,065 / 1,065 / 1,065 | 101 / 98 / 105 | 162.355 / 168.671 / 155.326 | 750.095–750.096 | 497.2–499.8 |
+| Eviction pressure | One | 1,056 / 1,056 / 1,056 | 0 / 0 / 0 | 206.009 / 202.685 / 204.735 | 0.008–0.009 | 41.9–42.9 |
+| Eviction pressure | Two | 1,056 / 1,056 / 1,056 | 0 / 0 / 0 | 198.058 / 186.325 / 210.155 | 0.011–0.012 | 27.5–34.3 |
+| Redis unavailable | One | 1,056 / 1,056 / 1,056 | 0 / 0 / 0 | 197.201 / 203.431 / 205.594 | 0.010–0.011 | 40.7–44.1 |
+| Redis unavailable | Two | 1,056 / 1,056 / 1,056 | 0 / 0 / 0 | 199.703 / 195.624 / 196.492 | 0.012 | 28.6–31.8 |
+
+Each immediate or degraded-cache trial claimed 26,400 invitations across 132 rounds, accepted 26,136 and skipped 264 because the recipients had already voted. Each delayed trial used 130 rounds, with 186 success, eight retry-once, four reject and two unregistered fixture tokens at the start. Every delayed trial accepted 24,960, retried 1,040, rejected 520, skipped 260 and retired exactly two bindings. The other 198 bindings survived. Exhausted attempts were zero.
+
+| Provider / cache | Senders | Pooled local p50 / p95 / p99, ms | Accepted/s | Peak RSS per worker / Redis, MiB | Worker + Redis CPU s per 1,000 claimed | PostgreSQL calls / execution s | Oldest due delivery observed, s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Immediate | One | 6.96 / 202.30 / 262.85 | 394.7–662.2 | 253–264 / 23 | 0.137–0.195 | 11,389–11,837 / 24.4–50.5 | 19.7–42.0 |
+| Immediate | Two | 6.48 / 202.64 / 216.10 | 787.5–861.7 | 240–260 / 23 | 0.191–0.225 | 11,701–11,815 / 45.4–49.7 | 16.4–19.2 |
+| 750 ms, mixed | One | 5.53 / 138.65 / 191.95 | 27.2–27.4 | 261–272 / 23 | 0.827–0.835 | 27,156–27,393 / 20.9–21.7 | 713.8–718.2 |
+| 750 ms, mixed | Two | 7.47 / 154.43 / 198.04 | 49.9–50.2 | 252–270 / 23 | 0.964–0.977 | 26,259–26,395 / 24.3–27.0 | 333.9–346.3 |
+| Eviction pressure | One | 4.65 / 202.23 / 212.15 | 608.9–623.9 | 248–266 / 26 | 0.166–0.177 | 11,595–11,647 / 27.9–28.4 | 22.4–22.8 |
+| Eviction pressure | Two | 5.11 / 200.59 / 213.87 | 762.4–950.1 | 246–271 / 26 | 0.222–0.247 | 11,832–12,041 / 39.0–51.8 | 13.8–19.6 |
+| Redis unavailable | One | 5.25 / 198.27 / 211.28 | 592.1–641.5 | 248–265 / stopped | 0.120–0.129 | 11,146–11,176 / 26.3–28.7 | 21.6–23.9 |
+| Redis unavailable | Two | 4.75 / 195.08 / 210.61 | 822.7–915.1 | 243–262 / stopped | 0.168–0.186 | 11,374–11,448 / 40.5–45.2 | 15.3–17.4 |
+
+Across the timed bursts, client p95 was 31.6–48.6 ms for adding 100 invites, 9.8–21.5 ms for the first ballot and 8.5–12.5 ms for Activity. Matched API-only controls with enqueueing disabled recorded 37.0–48.0, 15.4–18.7 and 8.3–11.7 ms respectively. Resources and queue age were sampled every two seconds. PostgreSQL totals include the API, workers and sampler. Mean per-trial sender Hikari acquisition time was 0.001–0.017 ms, with zero checkout timeouts or worker failures. In 14 separately sampled trials, every PgDog poll found zero clients waiting and its checkout-timeout counters stayed at zero. Every delayed-trial sample had zero idle-in-transaction sessions older than 500 ms.
+
+The eviction fixture primed all 100 recipient keys, temporarily reduced the synthetic Redis memory limit to 4 MiB and applied approximately 1 MiB/s of 32 KiB cache writes under `allkeys-lru`. All six timed eviction runs began with zero of the 100 recipient keys still cached. Two eviction setup attempts ended before the timed burst. Priming was retried from fresh state, using smaller write batches in the last repetition. The timed pressure rate remained the same. The unavailable fixture stopped its private Redis container after warm-up. Read/fill P96 values below are upper bounds from the pooled authenticated histograms. Server evictions are counted from the end of priming through the post-drain read. Database lookups during Redis backoff are counted separately from failed Redis calls.
+
+| Provider / cache | Senders | Redis reads / fills per trial | Read / fill P96 bounds, ms | Cache misses / unavailable lookups per trial | Server evictions after priming |
+| --- | --- | --- | --- | --- | --- |
+| Immediate | One | 134 / 0 | ≤ 5 / — | 0 / 0 | — |
+| Immediate | Two | 263–271 / 0 | ≤ 5 / — | 0 / 0 | — |
+| 750 ms, mixed | One | 132–133 / 1–2 | ≤ 1 / ≤ 5 | 0–1 / 0 | — |
+| 750 ms, mixed | Two | 160–191 / 1 | ≤ 5 / ≤ 5 | 1 / 0 | — |
+| Eviction pressure | One | 134–135 / 73–88 | ≤ 1 / ≤ 5 | 304–361 / 0 | 1,851–1,940 |
+| Eviction pressure | Two | 266–268 / 75–97 | ≤ 5 / ≤ 5 | 377–452 / 0 | 1,366–1,613 |
+| Redis unavailable | One | 1 / 2–3 | ≤ 1000 / ≤ 1000 | 0 / 10,941–12,094 | — |
+| Redis unavailable | Two | 1–2 / 2–5 | ≤ 1000 / ≤ 1000 | 0 / 19,178–21,586 | — |
+
+A separate signed trial held pending work with Redis offline. It changed a category preference, revoked a session, transferred one installation to another account, blocked a sender, added a late registration, rotated a token on its current binding, voted and unsubscribed. Controlled fixture timestamps also expired an invitation and a first-ballot event. The provider received **exactly the 10 expected dispatch IDs** after 12 primary fallback lookups. Redis restarted empty and refilled its cache. A new invitation reached exactly the three intended installations on the recovered account, including the transferred one. Both queues emptied with zero duplicate attempts. Earlier packaged-worker drills recovered all six deliveries during a separate Redis outage and replayed the same 25 logical dispatch IDs after a crash between provider acceptance and acknowledgement. [Earlier packaged drills](../adr/done/workstation-and-privacy-evidence.md#mac-development-evidence-23-november-2026) · [Queue and cache integration tests](../../notification-service/src/test/java/app/howuliking/notifications/PushQueueTest.java)
+
+The isolated Linux Compose network used PostgreSQL 17, PgDog 0.1.65 and the local provider. The runner checkout was `379a34f`. The API image was `owner-observe-v49` (`cc0d3b456257`) and the sender image was `subscriptions-v1` (`dbe24b7a10b0`). Memory limits were 640 MiB for the API, 384 MiB per sender, 96 MiB for Redis, 128 MiB for PgDog and 768 MiB for PostgreSQL. API, per-sender and shared PgDog pools were 8, 3 and 8. Each JVM used two active processors. The sender recovery poll ran every 100 ms for these queue bursts. Its default is 15 seconds. The run used authenticated per-sender scrapes and local logs with trace export disabled. Redacted per-batch timings, resource and metric deltas, controls and exact image digests are retained in `.data/workstation-bench/sender-2026-11-29-vvr2rj/`.
+
+Use the fixed one-API fixture results for sender sizing. The [combined two-API run](#combined-sender-and-photo-workload-29-november-2026) records photo and ballot traffic during sender backlog. Verify the deployment polling interval, linked API/worker traces, per-replica dashboard and staffed alert on the target installation. Device and store qualification remain separate release activities. [Qualification matrix](../adr/in-progress/0001-workstation-beta-and-performance-testing.md#push-sender-qualification)
+
+### Combined sender and photo workload, 29 November 2026
+
+Two API pods behind Nginx and PgDog served a signed mixed workload for **120 seconds at 25% of the ADR target**. Each pod had one photo worker using the real CPU moderator in observe-only mode. The same primary, streaming standby and eight-connection PgDog primary pool served both pods and one local fixture sender. The sender used a 100 ms recovery poll and zero simulated provider delay. External delivery was disabled. Eight warm-up rounds and their 1,600 dispatch candidates were excluded.
+
+| Workload over 120 seconds | Offered | Completed | Client P95 |
+| --- | ---: | ---: | ---: |
+| Fresh signed ballots | 2,400 | 2,400 verified | 9.2 ms |
+| Signed Activity reads | 4,800 | 4,800 | 4.5 ms |
+| Closed results, 500 staggered viewers | 4,000 | 4,000 | 5.3 ms |
+| Photo rounds with signed detail and thumbnail uploads | 24 | 24 published and media verified | 1,038.7 ms |
+
+All four streams had zero failures, invalid responses or dropped iterations. Photo publication P95 from the final PUT was 1,008 ms. During the same window, a second cohort submitted 132 signed invitations to 100 recipients apiece, then submitted 132 first ballots and read Activity 132 times. Every request returned HTTP 200. The 100 recipients had two synthetic installations each. The sender claimed **26,400 deliveries in 1,056 full batches**, accepted 26,136 and skipped 264 after eligibility checks. There were zero retries, rejections, exhausted deliveries or unregistrations. Full-batch local P96 was 110.311 ms. The separate provider fixture P96 was 0.010 ms.
+
+The first and last completed sender batches were **29.798 seconds apart**. In that interval the primary recorded **596 fresh ballots and six published photo rounds** from the independent mixed workload. Across 60 samples about two seconds apart, the queues peaked at 9,232 intents and 22,600 deliveries. The oldest sampled intent was 9.378 seconds old and the oldest due delivery was 16.174 seconds old. Both queues drained. No sample showed a lock waiter or a long idle transaction. The 15-second metric scrapes recorded zero waiting Hikari and PgDog clients.
+
+The release was restored to its original one-API, one-sender configuration with enqueueing disabled. Verification found zero registered fixture installations and both queues empty. Redacted timing and reconciliation files are under `.data/adr-0001-20261129-paired/combo-1795979846/`. The separate 30-minute full-load results are in the [Linux capacity measurements](../adr/in-progress/0001-workstation-beta-and-performance-testing.md#linux-workstation-measurements-29-november-2026).
 
 ## Prepare the Linux runner
 
@@ -204,7 +272,7 @@ Run the seed and traffic generator on Linux for both native MacBook and all-K3s 
 
 In the Linux runner’s private hosts file, map `api.bench.test a.bench.test b.bench.test auth.bench.test objects.bench.test photos.objects.bench.test` to the IP from `kubectl --context "$BENCH_CONTEXT" -n howuliking-bench get service ingress -o jsonpath='{.spec.clusterIP}'`. Use 127.0.0.1 with the forward for a short smoke. The fault drill always uses the loopback forward. Set `BENCH_API=https://api.bench.test:18443`, `BENCH_ISSUER=https://auth.bench.test:18443/`, `BENCH_SIGNING_JWKS=$PWD/.data/workstation-bench/keys/signing.jwks.json` and `NODE_EXTRA_CA_CERTS=$PWD/.data/workstation-bench/ca.crt`. Generate seed SQL with `node scripts/beta-capacity.mjs seed "$bench_run"` and load it into the disposable primary with the application search path. Run `node scripts/beta-capacity.mjs run "$bench_run"` from the workstation runner and save its JSON. [Workload runner](../../scripts/beta-capacity.mjs) · [Fixture SQL](../../scripts/fixtures/beta-capacity.sql)
 
-For a 30-second wiring check, append `--smoke` after `"$bench_run"` on both the seed and runner commands. Use a new run ID for every measurement. The full seed prepares 144,000 eligible voter/round pairs, with each successive 100 ballots converging on one round, and 2,000 viewers who have already voted on closed rounds. The three independent streams measure fresh votes, visible notifications and conditional closed-result reads including response transfer. Before timing, the runner authenticates as the fixture host and checks the expected audience and zero recorded votes on every open round. After timing it reconciles each round’s recorded count with successful submissions. Each closed viewer must receive an ETag on its initial read and a 304 on unchanged conditional reads. Each stream records statuses, invalid responses, transport failures, drops, bytes and p50/p95/p99 in milliseconds. The exit status checks the traffic and latency targets in [ADR 0001](../adr/todo/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
+For a 30-second wiring check, append `--smoke` after `"$bench_run"` on both the seed and runner commands. Use a new run ID for every measurement. The full seed prepares 144,000 eligible voter/round pairs, with each successive 100 ballots converging on one round, and 2,000 viewers who have already voted on closed rounds. The three independent streams measure fresh votes, visible notifications and conditional closed-result reads including response transfer. Before timing, the runner authenticates as the fixture host and checks the expected audience and zero recorded votes on every open round. After timing it reconciles each round’s recorded count with successful submissions. Each closed viewer must receive an ETag on its initial read and a 304 on unchanged conditional reads. Each stream records statuses, invalid responses, transport failures, drops, bytes and p50/p95/p99 in milliseconds. The exit status checks the traffic and latency targets in [ADR 0001](../adr/in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
 
 Run the mixed workload with the eight delayed uploads and telemetry described below. Seed approved photo objects for the upload and device scenarios. During a separate fault window, pause standby replay after an authorized viewer receives an ETag. Block that viewer through the API. Confirm the standby still lacks the block and both instances deny the old conditional request and omit private rows from Activity. Then interrupt and restore the disposable primary. Timestamp loss and return of readiness at both instances, and the first successful fresh vote and authorized read after restoration. Enforce the 60-second recovery gate separately from steady-state latency and error measurements. Check stored ballot counts against successful fresh votes and verify each upload publishes once.
 
@@ -259,7 +327,7 @@ Test WAL compression off versus LZ4 with five-minute checkpoints. Separately com
 
 1. Establish the baseline on one K3s API pod using the same image, fresh equivalent seed, PgDog upstream budget, moderation mode, telemetry and offered load. Run one API topology at a time. Verify signed access, upload publication, per-pod scraping and primary-backed readiness through the benchmark ingress before collecting timings.
 2. Repeat with two ready pods. Two is the maximum for this rehearsal. Start with API-only traffic, then repeat with uploads. Record per-pod CPU and memory, total Hikari capacity, active photo workers, PgDog checkout waits, PostgreSQL lock waits, publication backlog and the load generator’s dropped iterations. A growing DB lock wait or moderation queue identifies where to investigate before adding pods.
-3. Roll a compatible API image under traffic one Deployment at a time. Use `kubectl --context "$BENCH_CONTEXT" -n howuliking-bench set image deploy/api-a api="$CANDIDATE_IMAGE"`, wait for its rollout and verify its named readiness before updating B. Reverse the sequence using the previous image for rollback. Reconcile the selected image in Helm afterwards. Each singleton Deployment uses Recreate, so its old pod terminates before the replacement starts during an upgrade. Separately delete a pod holding a photo lease and retry a ballot through its peer. Verify traffic reaches ready pods, each replay returns the original ballot receipt and each accepted upload publishes once. Interrupt the primary and check that readiness removes affected pods from routing while their restart counts stay stable. Use the [ADR 0004 latency, correctness and recovery gates](../adr/todo/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
+3. Roll a compatible API image under traffic one Deployment at a time. Use `kubectl --context "$BENCH_CONTEXT" -n howuliking-bench set image deploy/api-a api="$CANDIDATE_IMAGE"`, wait for its rollout and verify its named readiness before updating B. Reverse the sequence using the previous image for rollback. Reconcile the selected image in Helm afterwards. Each singleton Deployment uses Recreate, so its old pod terminates before the replacement starts during an upgrade. Separately delete a pod holding a photo lease and retry a ballot through its peer. Verify traffic reaches ready pods, each replay returns the original ballot receipt and each accepted upload publishes once. Interrupt the primary and check that readiness removes affected pods from routing while their restart counts stay stable. Use the [ADR 0004 latency, correctness and recovery gates](../adr/in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
 4. Keep replica counts fixed throughout each measurement. Compare the highest repeatable passing throughput and per-operation latency at identical offered load. If a second API leaves throughput flat while PgDog, PostgreSQL, storage or moderation queues grow, report that dependency as the next investigation. Profile before considering more replicas.
 
 ### Umami on the workstation
@@ -276,7 +344,7 @@ umami_deployment=$(kubectl -n umami-bench get deployment -l app.kubernetes.io/in
 kubectl -n umami-bench port-forward "$umami_deployment" 3300:3000
 ```
 
-Use the [benchmarking ADR](../adr/todo/0001-workstation-beta-and-performance-testing.md#umami-helm-qualification) for the checks and evidence.
+Use the [benchmarking ADR](../adr/in-progress/0001-workstation-beta-and-performance-testing.md#umami-helm-qualification) for the checks and evidence.
 
 ## Record the capacity limit
 

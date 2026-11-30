@@ -2,6 +2,8 @@
 
 A private game for friends on iPhone and Android. Share a photo from a moment you hosted, ask friends to rate it from 0 to 5, and watch scores update as they vote.
 
+For the prepared Fedora 45 session, connect the approved Android phone by USB and open **how u liking? (Local)**. The phone has a pending invitation and a hosted round with a named ballot. The desktop emulator holds the companion account. [Practice instructions](docs/runbooks/extended-device-rehearsal.md#using-the-prepared-fedora-practice-session)
+
 ## Run locally
 
 Use Java 25, Node.js 22.13 or newer, pnpm 12, and Podman with a Compose provider. Use Xcode and the iPhone Simulator for iOS. For Android, install Android Studio, an Android phone emulator, Android SDK platform tools with `adb` on your PATH, and the SDK requested by Gradle. Start your Podman machine on macOS before bringing up the local services.
@@ -206,7 +208,7 @@ For an emailed deletion request, confirm control of the address on the account. 
 
 The API checks the title and 1–10 nonblank questions on direct round creation and before reserving a round upload. On ballot submission it loads the round’s ordered question IDs once, checks for exactly one integer from 0 to 5 per ID, and reuses the order for score storage and totals. Validation adds no separate count query. An identical retry returns the saved ballot.
 
-The mobile app revalidates a focused closed round every 15 seconds and hides private content when its 30-second authorization window expires. A send supports up to 100 active recipients per round. Friends, requests, groups, blocks, templates, notifications and round history support server-side search and cursor paging. PostgreSQL stores round summaries and Activity. Firebase can deliver event notifications when enabled. [Privacy and list sizes](docs/adr/done/0004-closed-round-privacy-and-beta-capacity.md) · [Beta capacity gates](docs/adr/todo/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate)
+The mobile app revalidates a focused closed round every 15 seconds and hides private content when its 30-second authorization window expires. A send supports up to 100 active recipients per round. Friends, requests, groups, blocks, templates, notifications and round history support server-side search and cursor paging. PostgreSQL stores round summaries and Activity. Firebase can deliver event notifications when enabled. [Privacy and list sizes](docs/adr/done/0004-closed-round-privacy-and-beta-capacity.md) · [Beta capacity gates](docs/adr/in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate)
 
 ## Backup retention
 

@@ -2,6 +2,8 @@
 
 **The Mac rehearsal passed background and cold tray taps, voting, Android hosting, installation withdrawal, stale-invite access checks and analytics erasure on Android 17 on 24 November 2026.** The ten-minute secure-lock check was deferred. [Handset results and remaining gates](extended-device-rehearsal.md#results-and-exit) The local fixture exercises registration, queueing, retries and revocation. This rehearsal checks the signed Android build, Google Play services, the matching Firebase project and the system notification tray together. Keep live customer delivery disabled until the release gates pass.
 
+The 30 November Fedora Local rehearsal used in-app Activity with external push disabled. It verified offline local sign-out and found the emulator’s provider session still active 32 seconds after reconnect. Secure-lock delivery still needs a fresh send to an authorized recipient on the matching isolated push environment. [Device and provider evidence](extended-device-rehearsal.md#fedora-continuation--30-november-2026)
+
 On 23 November 2026 a cold Activity link opened sign-in on the Android Emulator and iPhone Simulator. Both returned to the Notifications feed after an email-code login through local Kratos and the API. These runs entered through the app URL. The handset ledger records subsequent Android tray taps and Firebase delivery.
 
 For the split-host workstation run, use the [device DNS, TLS, native sender and profiling instructions](workstation-benchmarks.md#physical-android-and-iphone-simulator). The physical Android is the Firebase target and the iPhone Simulator on the Mac is the second account.
@@ -75,4 +77,4 @@ For each row record **pass / fail / pending**, UTC time, build, expected and obs
 
 Android sign-off: **pending** · Build: ___ · Operator/date: ___ · Evidence: ___
 
-Before enabling production push, also verify hosted alert delivery and recovery and complete the workstation run of at least 1,000 warm full batches per condition. The P96 target is 500 ms of sender processing per 25-device batch. Record Firebase wait separately. A signed iPhone and matching APNs credentials have their own delivery gate. [Release checklist](../../TODO.md) · [Workstation protocol](../adr/todo/0001-workstation-beta-and-performance-testing.md#push-sender-qualification)
+Before enabling production push, also verify hosted alert delivery and recovery and complete the workstation run of at least 1,000 warm full batches per condition. The P96 target is 500 ms of sender processing per 25-device batch. Record Firebase wait separately. A signed iPhone and matching APNs credentials have their own delivery gate. [Release checklist](../../TODO.md) · [Workstation protocol](../adr/in-progress/0001-workstation-beta-and-performance-testing.md#push-sender-qualification)

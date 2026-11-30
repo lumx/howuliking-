@@ -14,7 +14,11 @@ spec:
   selector: {matchLabels: {app: notification-service}}
   template:
     metadata:
-      labels: {app: notification-service}
+      labels:
+        app: notification-service
+        {{- if and $live (not $firebase) }}
+        sender-mode: subscriptions-only
+        {{- end }}
     spec:
       {{- if .Values.monitoring.enabled }}
       securityContext: {fsGroup: 10001}
@@ -29,6 +33,11 @@ spec:
         - name: notification-service
           image: {{ .Values.images.sender }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
           resources: {{- toYaml .Values.sender.resources | nindent 12 }}
           startupProbe: {httpGet: {path: /actuator/health/liveness, port: 8081}, periodSeconds: 5, failureThreshold: 36}
           livenessProbe: {httpGet: {path: /actuator/health/liveness, port: 8081}, periodSeconds: 10, timeoutSeconds: 4}
@@ -85,4 +94,26 @@ spec:
           volumeMounts: [{name: logs, mountPath: /notification-logs}]
       volumes: [{name: logs, persistentVolumeClaim: {claimName: sender-logs}}]
       {{- end }}
+{{- if and $live (not $firebase) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: notification-subscriptions-egress}
+spec:
+  podSelector: {matchLabels: {app: notification-service, sender-mode: subscriptions-only}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to: [{podSelector: {matchLabels: {app: pgdog}}}]
+      ports: [{protocol: TCP, port: 6432}]
+    - to: [{podSelector: {matchLabels: {app: redis}}}]
+      ports: [{protocol: TCP, port: 6379}]
+    {{- if .Values.production.observability }}
+    - to: [{podSelector: {matchLabels: {app: alloy}}}]
+      ports: [{protocol: TCP, port: 4318}]
+    {{- end }}
+{{- end }}
 {{- end }}

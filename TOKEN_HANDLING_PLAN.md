@@ -20,6 +20,8 @@ Kratos issues native sessions and short-lived JWTs. Expo stores the opaque sessi
 - [x] Exercise a private round through local Activity with Firebase disabled. XCUITest opened the invited round with a Kratos session, fetched the protected photo, and submitted a zero-star ballot. The live API verified publication, invitation privacy and the saved zero-star ballot.
 - [x] Use generated keys and a separate local issuer to verify wrong-issuer denial, overlap, and retirement after reloading the verifier. Verify the backend denies invalid credentials with `401` and preserves privacy responses for valid credentials without access.
 
+The Android 17 Local handset stayed signed out across an offline relaunch and denied the previous account’s round and photos after account switch. In a separate emulator run, both endpoints were unreachable during sign-out. The app warned that revocation was unconfirmed, and the same Kratos session was still active 32 seconds after reconnect. [Identity and device observations](docs/runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
+
 ## Release verification
 
 - [ ] Rehearse urgent revocation with the Hetzner cache and rollout settings.

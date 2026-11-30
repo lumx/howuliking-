@@ -9,7 +9,13 @@ ssl_session_timeout 10m;
 
 log_format beta_status 'status=$status duration=$request_time upstream=$upstream_status';
 error_log /dev/stderr emerg;
-upstream beta_api { zone beta_api 64k; server ${BETA_API_UPSTREAM} resolve; keepalive 64; }
+upstream beta_api {
+    zone beta_api 64k;
+    server ${BETA_API_UPSTREAM} resolve;
+    keepalive 64;
+    keepalive_time 3s;
+    keepalive_timeout 3s;
+}
 upstream identity { zone identity 64k; server ${BETA_KRATOS_PUBLIC} resolve; }
 upstream identity_admin { zone identity_admin 64k; server ${BETA_KRATOS_ADMIN} resolve; }
 # Starting a native flow also allocates state in Kratos.
@@ -46,7 +52,8 @@ server {
     # STORE_APP_LINKS
     # WORKSTATION_PUBLIC_MEDIA
     location ~ ^/(v1/|[rft]/) { proxy_pass http://beta_api; }
-    location ~ ^/(support|terms|privacy|delete-account|\.well-known/(assetlinks\.json|apple-app-site-association))$ {
+    location = / { proxy_pass http://beta_api; }
+    location ~ ^/(child-safety|support|terms|privacy|delete-account|\.well-known/(assetlinks\.json|apple-app-site-association))$ {
         proxy_pass http://beta_api;
     }
     location / { return 404; }

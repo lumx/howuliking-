@@ -2,9 +2,76 @@
 
 These dated results preserve the environment and workload used for each check. Each linked decision records its current implementation or qualification status.
 
+## Pre-distribution beta verification · 29 November 2026
+
+The Linux checks used the current working tree at `379a34f`, including its uncommitted changes. The persistent beta ran Helm release `app` at revision 14. Tests that write application data used disposable services.
+
+| Area | Check and observed result |
+| --- | --- |
+| Application and API contract | `./scripts/dev check` passed with a Java 25 JDK. The build regenerated the Java and TypeScript contracts. All 126 backend tests, 20 notification-service tests and 106 mobile tests passed with zero skipped. Icon checks and mobile type-checking also passed. Backend coverage included signed-token validation, authorization, owner moderation, privacy retention, publication and voting against disposable infrastructure. |
+| Notification delivery and Activity | The sender suite exercised competing claims, mixed provider outcomes, rotation, unavailable Redis, session-bound expiry and logical restore. The physical Android rehearsal established Activity, signed invite routing and ballot recovery. Earlier controlled Android sends established background and cold notification taps. The live worker ran in subscriptions-only mode with provider delivery disabled. The ten-minute keyguard case still needs its isolated push environment. [Handset evidence](../../runbooks/extended-device-rehearsal.md#linux-usb-rehearsal--29-november-2026) |
+| Checkout Helm chart | `scripts/workstation-bench lint` passed its render and invalid-configuration checks. Rendering the checkout chart with the installed release's values produced 110 resources including 18 Deployments. Six admission-helper regression tests passed. |
+| Deployed Helm release and monitoring | `scripts/workstation-check cluster` passed for the existing beta namespace and tunnel. All 18 Deployments were ready, OpenBao was ready and all 11 ExternalSecrets were synchronized. Six dashboards, 50 panel queries and 27 live metric and endpoint checks passed. Prometheus 3.16.0 passed the analytics, push, Redis and workstation alert rule fixtures locally. |
+| Public boundary | `scripts/workstation-check public --admission closed` passed with the checkout rehearsal APK certificate. Public signing keys and the Android association were available. The anonymous profile returned 401. Registration was closed, and both public hosts denied the identity administration route. |
+| Security and recovery | The namespace had zero NodePort or LoadBalancer Services. The API, ingress, Kratos, notification worker, OpenBao, PgDog and Redis pod images matched their previously scanned configuration IDs. The November 28 scan recorded four High findings in Kratos and two in OpenBao. The deployed worker's policies selected ingress only and its container lacked an explicit privilege-escalation prohibition. Advisory remediation or risk acceptance, worker hardening, the owner's moderation sign-off and the matched off-host restore remain open. [Security findings](../../public-beta-security-review.md#findings-to-carry-into-the-next-release) · [Recovery inventory](../../runbooks/production-secrets.md#workstation-recovery-inventory-29-november-2026) |
+
+The follow-up qualified worker confinement on the disposable stack and recorded an exact-binary disposition for each of the six High package findings. [Worker acceptance](0005-push-notification-service.md#subscriptions-only-worker-hardening) · [Dependency review](../../public-beta-security-review.md#candidate-worker-and-dependency-triage--29-november-2026)
+
+The Linux application and deployment checks passed. ADR 0001 still needs the matched native Mac comparison, 0008 needs an unaided participant, 0003 needs privacy and signed crash-report evidence, and 0006 needs owner approval and live qualification before collection. ADR 0014 covers the deferred store release. [Decision index](../README.md)
+
 ## ADR 0001
 
-[Decision record](../todo/0001-workstation-beta-and-performance-testing.md)
+[Decision record](../in-progress/0001-workstation-beta-and-performance-testing.md)
+
+### Linux workstation measurements, 29 November 2026
+
+The disposable `howuliking-bench` release used chart 0.14.1 revision 20, CPU OpenModerate in observation mode, one photo worker per API, one fixture sender, a streaming standby and telemetry. Both V49 API pods used image ID `sha256:a75d73fe871a78e660ac1d7043d9a239ea381b063a748291f097258d5c853184`. Each API had eight Hikari connections and a 768 MiB memory limit. PgDog shared eight primary connections with a three-second checkout timeout. Memory limits were 128 MiB for PgDog, 6 GiB for OpenModerate and 2 GiB for storage. CPU was uncapped for these services.
+
+A non-root Linux runner limited to two CPUs used the disposable node’s network namespace to send TLS requests directly to its Nginx Service. Each trial added a fresh synthetic cohort to the existing database. Photos included the independently framed thumbnail.
+
+At 100%, the generator offers 80 fresh votes/s, 160 Activity reads/s and 2,000 staggered closed-round viewers revalidating every 15 seconds. Votes, Activity reads and viewers all scale by the displayed percentage. Each level adds 12 private photo uploads per minute with a signed PUT for each image variant. Publication p95 runs from the last PUT to the observed successful publication. The CPU model records its observations asynchronously. The final column sums unexpected failures and invalid responses across all four streams, followed by dropped iterations. Raw machine-readable results remain in the workstation’s private `.data/adr-0001-20261129-paired/` directory.
+
+| API pods | Load | Duration | Reconciled ballots | Activity reads | Closed reads | Photos | Vote p95 | Activity p95 | Publication p95 | Errors / drops |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 25% | 5 min | 6,000 | 12,000 | 10,000 | 60 | 7.3 ms | 3.6 ms | 1,005 ms | 0 / 0 |
+| 2 | 25% | 5 min | 6,000 | 12,000 | 10,000 | 60 | 8.0 ms | 4.1 ms | 505 ms | 0 / 0 |
+| 1 | 50% | 5 min | 12,000 | 24,000 | 20,000 | 60 | 7.0 ms | 3.1 ms | 504 ms | 0 / 0 |
+| 2 | 50% | 5 min | 12,000 | 24,000 | 20,000 | 60 | 6.6 ms | 3.1 ms | 504 ms | 0 / 0 |
+| 1 | 75% | 5 min | 18,000 | 36,000 | 30,000 | 60 | 7.0 ms | 3.2 ms | 3,509 ms | 0 / 0 |
+| 2 | 75% | 5 min | 18,000 | 36,000 | 30,000 | 60 | 6.0 ms | 2.6 ms | 503 ms | 0 / 0 |
+| 1 | 100% | 5 min | 24,000 | 48,000 | 40,000 | 60 | 6.8 ms | 2.9 ms | 1,506 ms | 0 / 0 |
+| 2 | 100% | 5 min | 24,000 | 48,000 | 40,000 | 60 | 6.3 ms | 2.7 ms | 505 ms | 0 / 0 |
+
+The single-pod 25% sample overlapped a targeted Java build and a point-in-time primary sample found zero idle transactions and zero lock waits. The two-pod 25% sample overlapped startup of a separate resource-limited synthetic Umami cluster. A separate repository search used roughly 12 of the host’s 32 hardware threads during part of the single-pod 25% sample, the two-pod 25% sample, the single-pod 50–100% samples and the first two minutes of the two-pod 50% sample. It stopped before the higher two-pod steps. At 15-second Prometheus scrape intervals, the maximum observed Hikari and PgDog waiter counts were zero across all eight five-minute trials. The one-minute primary samples during the 50–100% trials showed zero idle-in-transaction app sessions and zero lock waiters. The 100% rate is the highest tested step, and these fresh seeds accumulated in the same database.
+
+#### Thirty minutes with eight stalled uploads
+
+The same API image ran with four photo workers per pod, the private fault fixture, normal outbound timeouts and eight accepted photo jobs held at moderation. The separate load generator ran the standard 100% ballot, Activity and closed-result streams for 1,800 seconds. Every scheduled request completed and all 144,000 ballots reconciled, with zero unexpected failures, invalid responses or dropped iterations.
+
+| Operation | Completed | Achieved rate | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh ballots | 144,000 | 80/s | 5.4 ms | 7.3 ms |
+| Activity reads | 288,000 | 160/s | 3.0 ms | 4.6 ms |
+| Closed-round reads | 240,000 | 2,000 viewers polling every 15 s | 2.8 ms | 4.4 ms |
+
+All 120 hold checks found the same eight uploads unpublished. Active moderation calls ranged from zero to eight as the normal application timeouts and retries cycled. Prometheus observed zero Hikari and PgDog waiters at its scrape instants. Across 112 additional transaction samples, the oldest sampled idle transaction was 3 ms and no session had been idle in a transaction for one second. Peak sampled API memory was 430 and 414 MiB. The load generator peaked at 14.45% of one core and 101.5 MiB in its 27 samples.
+
+With standby replay paused, both APIs denied the blocked viewer’s conditional results and removed the private Activity while the standby still held the old state. Both APIs became unready in 3.401 s when the primary stopped and stayed live. After the primary start command returned, each served an authorized read and accepted a fresh vote in 2.466 s and 2.482 s respectively. Cross-pod replays preserved the receipts and the stored count was two.
+
+The fixture first stalled eight staged reads, then eight moderation calls. With one API taken down, the peer drained the jobs in 118.508 s after release, including expiry of the two-minute leases. Each Send produced one round, one recipient and one invite Activity item with a readable approved photo. The original single-pod CPU model configuration was restored at Helm revision 22 with the same primary, standby and storage volumes. [Repeatable command](../in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate)
+
+#### API version rollout and rollback
+
+The disposable cluster retained two different API builds for Flyway schema 49, `owner-json-v49` and `owner-observe-v49`. Both served an existing signed ballot and recipient-authorized photo. With two pods ready, the trial upgraded A and then B, then rolled back B and then A. Through the shared HTTPS ingress, a signed client replayed the original ballot and checked the detail and independently framed thumbnail bytes. Fresh writes ran during each replacement and both named pods checked the saved data and denied an unrelated viewer afterward.
+
+| Synthetic chart behavior | Monitored traffic | Successful signed requests | HTTP 502s | Reconciled ballots |
+| --- | ---: | ---: | ---: | ---: |
+| Original termination and upstream connection settings | 49 s | 316/322 | 6 | 9 |
+| Eight-second pre-stop wait and three-second upstream connection lifetimes | 82 s | 532/532 | 0 | 17 |
+
+On the original chart, B’s upgrade and A’s rollback each interrupted one ballot replay and both photo reads. The original receipt and media stayed intact. The chart now gives Kubernetes eight seconds to withdraw a terminating endpoint before sending TERM, followed by the existing 30-second application shutdown budget. Both Nginx profiles close an idle upstream connection after three seconds and retire a reused connection after a request once its age reaches three seconds. Proxy retries remain disabled.
+
+The repeat used the **same original receipt and photo**. It completed 176 pooled checks of each of the receipt, photo detail and thumbnail, plus four fresh pooled votes during replacement. Four further fresh votes on newly ready pods brought the original nine stored ballots to 17. Both pod routes denied the unrelated account access to the photo after every stage. All 98 sampled Service endpoint counts included at least one ready, non-terminating API. After the test, the original chart, single API and images were restored at Helm revision 24, and the original signed receipt and photo were verified again. The 30-minute capacity figures above were measured before the drain change. The redacted comparison files are `version-rollout.json` and `version-rollout-drain.json`. [Chart drain settings](../../runbooks/application-chart.md#workstation-sizing) · [Rollout procedure](../../runbooks/workstation-benchmarks.md#kubernetes-rollout-and-scaling-experiments)
 
 ### Evidence on the Ryzen workstation, 28 November 2026
 
@@ -28,7 +95,7 @@ Revision 5 subsequently commissioned retained media and observability storage. A
 
 A signed local API client submitted 33 distinct friend requests for one account with 25 registered fixture installations. One packaged sender, Redis, PgDog and a disposable PostgreSQL primary drained all 825 dispatches. The first 25-device batch took 45.7 ms of sender processing. Nearest-rank P96 across the next 32 full batches was 27.7 ms. In a separate cold-start smoke test, two sender containers started with a pending 25-device batch. One claimed all 25 and recorded 579 ms of local processing. With Redis stopped, the signed API accepted three further friend requests in a fresh environment and the worker recovered all six expected fixture deliveries for two installations. These samples exercise the service boundary and distinguish a cold process with backlog from warm handling. The mixed-load workstation run above supplies the capacity result.
 
-A separate packaged-worker crash drill held the acknowledgement delete after the fixture accepted all 25 messages, killed the sender and terminated its blocked database session. After forcing the lease due on the disposable primary, a replacement sent the same 25 dispatch IDs and drained the queue. The single cold recovery batch recorded 212.5 ms of local processing and 755.0 ms in the provider call with a configured 750 ms delay and fixture tracing enabled. This exercises the two timers and the replay window. The sustained P96 gate remains open.
+A separate packaged-worker crash drill held the acknowledgement delete after the fixture accepted all 25 messages, killed the sender and terminated its blocked database session. After forcing the lease due on the disposable primary, a replacement sent the same 25 dispatch IDs and drained the queue. The single cold recovery batch recorded 212.5 ms of local processing and 755.0 ms in the provider call with a configured 750 ms delay and fixture tracing enabled. This exercises the two timers and the replay window. On 29 November the repeated Linux fixture runs passed the 500 ms P96 target. [Sender measurements](../../runbooks/workstation-benchmarks.md#linux-sender-measurements-29-november-2026)
 
 ## ADR 0003
 
@@ -85,3 +152,21 @@ The former benchmark Compose project and fault runner passed on the Mac using th
 | One API killed with four photo claims outstanding | The peer accepted retries and published all eight jobs exactly once. The queue drained **117.048 s** after release of the moderation stall, including expiry of the two-minute photo leases. Every Send had one round, one recipient invitation, one notification and a readable approved photo. The stopped instance then returned to readiness. |
 
 The 60-second gate applies to service recovery after the primary returns. Upload-job recovery uses its own two-minute lease. The [workstation procedure](../../runbooks/workstation-benchmarks.md#start-the-stack-and-verify-recovery) reproduces the fault check without generating sustained traffic.
+
+## ADR 0006 workstation analytics, 29 November 2026
+
+A disposable workstation cluster ran the pinned Helm chart 2.4.7 with the repository’s Umami 3.5.0-r1 and PostgreSQL 17-r2 images. One synthetic event appeared in the dashboard metrics API. After PostgreSQL pod replacement, the same volume, website and dashboard count were available again in 22 seconds. A fresh database restored with `scripts/analytics/backup umami` and `pg_restore` held the website and zero raw events or sessions. The source retained its event. Running the repository’s expiry SQL kept the fresh and 89-day events and removed the 91-day event. [Workstation values](../../../config/benchmarks/workstation/umami-values.yaml) · [Archive exclusions](../../../scripts/analytics/backup) · [Expiry SQL](../../../config/umami/expire-events.sql)
+
+The standalone collector accepted and stored all 120 synthetic events at four per second over 30.1 seconds. Collector HTTP P95 was 18.0 ms. Five-second samples from Kubernetes Metrics Server peaked at 31.8 millicores and 161.8 MiB for Umami, and 17.1 millicores and 55.4 MiB for PostgreSQL. These requests went directly to the collector.
+
+### Signed application workload, 29 November 2026
+
+A separate synthetic API used the workstation candidate image, its own PgDog and application PostgreSQL, and a dedicated Helm Umami database. The signed workload used 100 fixture viewers and the same warmed API for two 30-second windows. Each window verified 60 committed ballots, 120 Activity reads and 200 closed-result reads with no failures or dropped requests. The exporter was enabled in both windows and reconciled every five seconds for this exercise. [Workload runner](../../../scripts/beta-capacity.mjs) · [Fixture settings](../../../config/benchmarks/adr-0004.json) · [Exporter](../../../backend/src/main/java/app/howuliking/ProductAnalyticsExport.java)
+
+| Measurement | No accounts opted in | 60 accounts opted in |
+| --- | ---: | ---: |
+| Ballot / Activity / closed-result P95 | 11.5 / 6.5 / 6.3 ms | 9.5 / 5.4 / 5.6 ms |
+| Umami highest sampled CPU / memory | 15.2 millicores / 141.5 MiB | 1.0 millicore / 141.3 MiB |
+| Umami PostgreSQL highest sampled CPU / memory | 16.1 millicores / 38.9 MiB | 14.6 millicores / 38.4 MiB |
+
+The no-grant window produced zero eligible events. In the second window, 60 accounts granted consent through the API, then each sent one app-active event and cast one ballot. The dashboard counted 60 of each. All 120 event IDs, audience IDs and names matched the application projection. After 30 accounts withdrew, both stores retained exactly the other 30 accounts’ events. After the remaining withdrawals, the application had zero eligible events, and Umami had zero events and sessions. The dashboard confirmed erasure after 4.5 seconds. The paired windows establish correctness and provide a short latency comparison. The sustained release workload is tracked in ADR 0001. [Signed consent API](../../../backend/src/main/java/app/howuliking/ProductAnalyticsController.java) · [Workstation capacity](../in-progress/0001-workstation-beta-and-performance-testing.md#umami-helm-qualification)

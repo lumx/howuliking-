@@ -144,6 +144,7 @@ rating:
   app-scheme: howuliking
   install-url: ${RATING_INSTALL_URL:}
   support-email: ${RATING_SUPPORT_EMAIL:}
+  operator-name: ${RATING_OPERATOR_NAME:how u liking?}
   ios-app-id: ${RATING_IOS_APP_ID:}
   android-package-id: ${RATING_ANDROID_PACKAGE_ID:}
   android-cert-sha256: ${RATING_ANDROID_CERT_SHA256:}

@@ -1,5 +1,7 @@
 # how u liking? store materials
 
+The Local Android 17 build passed the 160% dark and standard-size light heading checks. TalkBack initial focus was observed on the emulator. Spoken traversal, participant use and the exact Play build still require qualification. [Handset ledger](../../../docs/runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
+
 ## English listing
 
 **App name**
@@ -32,7 +34,7 @@ Entertainment on Apple and Google Play.
 
 ## Links and art
 
-Use the production HTTPS origin with `/support` as the support URL, `/privacy` as the privacy policy URL, and `/delete-account` as the Google Play account deletion URL. The in-app terms are served from `/terms`.
+Use the production HTTPS origin with `/support` as the support URL, `/privacy` as the privacy policy URL, and `/delete-account` as the Google Play account deletion URL. The in-app terms are served from `/terms`. The release candidate adds the public homepage at `/` and named reporting standards at `/child-safety`. The homepage uses the app display name **how u liking?** as its public operator label. Set `RATING_OPERATOR_NAME` to use a different display name. Support and deletion use the configured support mailbox. Verify both new paths at the public origin after deploying the candidate.
 
 - [App icon](../assets/app-icon.png) · [Play icon](artwork/google-play-icon.png) · [Play feature graphic](artwork/google-play-feature.png). Re-export listing graphics from the [launcher SVG](../assets/vectors/app-mark.svg) and [banner SVG](../assets/vectors/google-play-feature.svg) using the [artwork commands](../../../docs/design/icon-taxonomy.md#editing-and-delivery).
 - iPhone screenshots from the local build at 1206 × 2622 px. [Home](artwork/screenshots/iphone/iphone-01-home.png) · [Host results](artwork/screenshots/iphone/iphone-02-results.png) · [New round](artwork/screenshots/iphone/iphone-03-create.png) · [Apple screenshot sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/).

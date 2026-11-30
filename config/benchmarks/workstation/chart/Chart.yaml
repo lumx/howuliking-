@@ -1,7 +1,7 @@
 apiVersion: v2
 name: howuliking-workstation
 description: Application services for workstation qualification and private cloud deployment
-version: 0.15.1
+version: 0.15.3
 type: application
 dependencies:
   - name: openbao

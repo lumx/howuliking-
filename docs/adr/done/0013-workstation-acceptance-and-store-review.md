@@ -6,6 +6,19 @@ The procedures below are retained for repeat installations and release rehearsal
 
 Commands for the packaged fresh installation use `howuliking-live`. For checks on the existing k3d release, select its actual context and `--namespace howuliking-beta`. The cluster checker also accepts `--connector-container` for its Docker tunnel. Bootstrap, role creation and first-install steps below are reference procedures. Keep the running site's data, issuer and existing namespace when checking it.
 
+## Identity and Raft compatibility · 30 November 2026
+
+The labeled `howuliking-bench` namespace on the disposable Linux cluster hosted the checks. The release-build inputs and exact scanned image IDs are in the [dependency review](../../public-beta-security-review.md#identity-and-secrets-image-candidates--30-november-2026).
+
+| Check | Observed result |
+| --- | --- |
+| Kratos PostgreSQL sign-in | The r3 migration and server started against the synthetic PostgreSQL identity database. Registration and fresh email-code sign-in passed. In a separate run an account created by the prior Kratos build signed in through r3. Spring accepted the signed JWT for profile setup and read, rejected the opaque session token with 401, and denied the deleted account with 403. |
+| OpenBao Raft restore | Two independent single-node Raft fixtures were initialized and unsealed with different synthetic keys. The original vendor 2.7.3 server stored a versioned KV marker and issued a policy-limited token. The final candidate restored its snapshot, unsealed with the source key and returned the original marker using the restored token. An attempted write returned 403 and the destination's pre-restore token lost access. |
+| Authentication after restore | The restored server accepted a correctly signed RS256 JWT with the configured issuer and audience. The resulting token could read the fixture. Changing the audience caused login denial. The bundled web UI served HTML. |
+| Initial attempt and cleanup | An early image appended a suffix to the base version and failed initialization when OpenBao formed its built-in plugin versions. The final build uses the designated downstream metadata field. Initialization and the full restore passed on the corrected image. The disposable pods, configurations, synthetic identities and test mail were cleaned up. |
+
+The restore exercised synthetic OpenBao data. The matched off-host recovery of the live identity database, application database, media and OpenBao remains a separate gate.
+
 ## 1. Connect and prepare the workstation
 
 ### First on-device task · SSH

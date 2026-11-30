@@ -4,7 +4,7 @@ Decision recorded 22 November 2026.
 
 **Done · privacy and audience implementation reviewed 28 November 2026.** The app expires private round content from the start of the authorization request. The server enforces the 100-recipient cap, and paged APIs serve the bounded lists below. Recorded checks cover cross-instance retries, stale replica denial and private content expiry on both mobile platforms. [Mobile access window](../../../apps/mobile/src/round-access.ts) · [Round service](../../../backend/src/main/java/app/howuliking/rounds/RoundService.java) · [API integration tests](../../../backend/src/test/java/app/howuliking/AppFlowTest.java) · [Verification history](workstation-and-privacy-evidence.md#adr-0004)
 
-The sustained public-beta capacity qualification is still open in [ADR 0001](../todo/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
+The sustained public-beta capacity qualification is still open in [ADR 0001](../in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
 
 ## Visibility of private round content
 
@@ -38,4 +38,4 @@ Deploy the compatible API before distributing the mobile build that uses the pag
 
 ## Public beta release gate
 
-The workstation capacity record owns the sustained workload, topology comparisons and recovery targets. [ADR 0001 release gate](../todo/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate)
+The workstation capacity record owns the sustained workload, topology comparisons and recovery targets. [ADR 0001 release gate](../in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate)

@@ -1,7 +1,7 @@
 import { GalleryIcon } from '@/components/gallery-icon';
 import type { ActivityItem } from '@howuliking/api-client';
 import { useRouter } from 'expo-router';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { Sticker } from '@/components/gallery-art';
 import { Button } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
@@ -57,7 +57,7 @@ const useStyles = themedStyles(colors => ({
   photo: { width: '100%', height: '100%' },
   body: { padding: 13, gap: spacing.xs },
   caption: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.ink, paddingEnd: 67 },
-  title: { ...typography.title, fontSize: 28, lineHeight: 31, letterSpacing: -1.7, fontWeight: '800', color: colors.ink },
+  title: { ...typography.title, fontSize: 28, lineHeight: 31, letterSpacing: Platform.OS === 'android' ? 0 : -1.7, fontWeight: '800', color: colors.ink },
   detail: { fontSize: 14, lineHeight: 20, color: colors.muted, marginBottom: spacing.xs },
   tape: { position: 'absolute', right: 9, top: -47, transform: [{ rotate: '8deg' }] },
 }));

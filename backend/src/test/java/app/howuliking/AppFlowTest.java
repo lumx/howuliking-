@@ -245,6 +245,12 @@ class AppFlowTest {
                 .content("""
                     {"name":"Party","questions":["Rate my—face"]}
                     """)).andExpect(status().is(422)).andExpect(jsonPath("$.code").value("TEXT_FLAGGED"));
+        http.perform(get("/")).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Rate things with friends")))
+                .andExpect(content().string(containsString("Operated by how u liking?")));
+        http.perform(get("/child-safety")).andExpect(status().isOk())
+                .andExpect(content().string(containsString("child sexual abuse and exploitation")))
+                .andExpect(content().string(containsString("href=\"/support\"")));
         http.perform(get("/terms")).andExpect(status().isOk())
                 .andExpect(content().string(containsString("Version 1")));
         http.perform(get("/delete-account")).andExpect(status().isOk())
@@ -1384,13 +1390,15 @@ class AppFlowTest {
                     .andExpect(status().isBadRequest());
         }
         var ballot = json.writeValueAsString(Map.of("scores", List.of(second, first)));
+        var receiptTimes = new ArrayList<OffsetDateTime>();
         for (int attempt = 0; attempt < 2; attempt++) {
-            http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter))
+            var receipt = http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter))
                     .contentType(MediaType.APPLICATION_JSON).content(ballot)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.summary").exists()).andExpect(jsonPath("$.summary.invitedCount").value(1))
                     .andExpect(jsonPath("$.summary.votedCount").value(1))
                     .andExpect(jsonPath("$.summary.average").doesNotExist())
-                    .andExpect(jsonPath("$.summary.questions").isEmpty());
+                    .andExpect(jsonPath("$.summary.questions").isEmpty()).andReturn();
+            receiptTimes.add(OffsetDateTime.parse(field(receipt, "submittedAt")));
         }
         var differentBallot = json.writeValueAsString(Map.of("scores", List.of(
                 Map.of("questionId", questions.get(0).get("id").asString(), "score", 3),
@@ -1406,6 +1414,8 @@ class AppFlowTest {
                 .andExpect(jsonPath("$.items[0].pending").value(false)).andReturn();
         var storedSubmission = jdbc.sql("select submitted_at from ballots where round_id = :round and voter_id = :voter")
                 .param("round", UUID.fromString(round)).param("voter", voter).query(OffsetDateTime.class).single();
+        assertThat(receiptTimes).extracting(OffsetDateTime::toInstant).containsExactly(
+                storedSubmission.toInstant(), storedSubmission.toInstant());
         assertThat(OffsetDateTime.parse(json.readTree(submitted.getResponse().getContentAsString())
                 .at("/items/0/submittedAt").asString()).toInstant()).isEqualTo(storedSubmission.toInstant());
         http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").with(as(voter)))
@@ -1427,7 +1437,14 @@ class AppFlowTest {
         var result = http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.summary.average").value(2.5))
                 .andExpect(jsonPath("$.summary.questions.length()").value(2))
-                .andExpect(jsonPath("$.ballots[0].voter.id").value(voter.toString())).andReturn();
+                .andExpect(jsonPath("$.ballots[0].voter.id").value(voter.toString()))
+                .andExpect(jsonPath("$.ballots[0].voter.displayName").value("friendvotes"))
+                .andExpect(jsonPath("$.ballots[0].scores[0].questionId").value(first.get("questionId")))
+                .andExpect(jsonPath("$.ballots[0].scores[0].score").value(0))
+                .andExpect(jsonPath("$.ballots[0].scores[1].questionId").value(second.get("questionId")))
+                .andExpect(jsonPath("$.ballots[0].scores[1].score").value(5)).andReturn();
+        assertThat(OffsetDateTime.parse(json.readTree(result.getResponse().getContentAsString())
+                .at("/ballots/0/submittedAt").asString()).toInstant()).isEqualTo(storedSubmission.toInstant());
         var compact = http.perform(get("/v1/rounds/{id}/results", round).with(as(host)).param("includeBallots", "false"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.summary.average").value(2.5))
                 .andExpect(jsonPath("$.ballots[0]").doesNotExist()).andReturn();
