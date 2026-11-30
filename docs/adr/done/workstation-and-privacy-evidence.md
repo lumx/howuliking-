@@ -2,6 +2,22 @@
 
 These dated results preserve the environment and workload used for each check. Each linked decision records its current implementation or qualification status.
 
+## Fedora 45 post-reboot readiness · 30 November 2026
+
+The read-only `scripts/workstation-check cluster` check passed on the existing beta namespace after restart. The tunnel and Helm revision 14 (chart 0.15.1) were running. All 18 Deployments were ready, OpenBao was ready, and all 11 ExternalSecrets reported Ready. The API and subscriptions-only notification service each had one ready replica, with external push off. Six dashboards, 50 Grafana panel queries and 27 live metric and endpoint checks passed.
+
+With the workstation checker's user agent, the public profile returned 401 without sign-in, the signing keys returned 200, and the admission endpoint reported registration closed. A generic Python HTTP client received 403 on all three routes. The local Android practice API, identity service, mail inbox and photo storage each returned 200. This check used no tester login or media upload.
+
+Both beta data mounts were present with about 92 GiB available on the SSD volume and 869 GiB on the HDD. The system reported one failed service, `nvidia-device-labels.service`. The RTX 3090 was visible, the user-level moderation observer was active and its local health probe returned 200. GPU inference after reboot and delivery of an alert to the operator still need direct verification. Before external photo sharing, complete the persistent moderation owner check. Before expanding the cohort, restore the matched off-host backup and measure recovery. [Moderation sign-off](../../../TODO.md#private-beta-follow-ups) · [Recovery inventory](../../runbooks/production-secrets.md#workstation-recovery-inventory-29-november-2026)
+
+The boot journal narrowed the NVIDIA fault to startup ordering. The labeling unit exited 7.39 seconds after boot. Fedora finished building and installing the NVIDIA kernel module at 49.79 seconds, and the driver loaded at 51.24 seconds. After startup, `matchpathcon -V` confirmed the expected SELinux contexts on both UVM device nodes. A separate unprivileged CUDA process initialized a context, filled 4 KiB of GPU memory and read back all bytes correctly. Qualify the labeling unit after `akmods.service` on a future kernel-update boot before closing this item.
+
+## Disposable alert delivery and recovery inventory · 30 November 2026
+
+An isolated Docker network ran the pinned Prometheus and Alertmanager images with a disposable Mailpit inbox and the repository’s local email receiver. A time-limited Prometheus rule fired and cleared. Mailpit received the firing email at 12:15:30 UTC and the resolved email at 12:16:30 UTC. The analytics, push, Redis and workstation rule suites also passed with the pinned `promtool`. The drill containers, volumes and network were removed. Receipt at a staffed destination remains open. [Local receiver](../../../config/observability/alertmanager-local.yaml) · [Invited-site alert routing](../../runbooks/workstation-observability.md#private-alert-inbox)
+
+The local OpenBao snapshot still matched its checksum. A full site restore requires an independently retrievable set containing OpenBao, both databases and approved photos. A read-only check of the running API confirmed single-owner moderation mode with an empty owner allowlist. Assigning the owner and recording their first decision remain pending. [Recovery inventory](../../runbooks/production-secrets.md#workstation-recovery-inventory-29-november-2026) · [Owner setup](../../../apps/moderation/README.md#private-beta-owner)
+
 ## Pre-distribution beta verification · 29 November 2026
 
 The Linux checks used the current working tree at `379a34f`, including its uncommitted changes. The persistent beta ran Helm release `app` at revision 14. Tests that write application data used disposable services.

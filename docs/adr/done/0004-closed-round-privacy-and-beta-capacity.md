@@ -4,7 +4,9 @@ Decision recorded 22 November 2026.
 
 **Done · privacy and audience implementation reviewed 28 November 2026.** The app expires private round content from the start of the authorization request. The server enforces the 100-recipient cap, and paged APIs serve the bounded lists below. Recorded checks cover cross-instance retries, stale replica denial and private content expiry on both mobile platforms. [Mobile access window](../../../apps/mobile/src/round-access.ts) · [Round service](../../../backend/src/main/java/app/howuliking/rounds/RoundService.java) · [API integration tests](../../../backend/src/test/java/app/howuliking/AppFlowTest.java) · [Verification history](workstation-and-privacy-evidence.md#adr-0004)
 
-The sustained public-beta capacity qualification is still open in [ADR 0001](../in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate).
+On 30 November the physical Android voter retained their own ratings as the count rose from one ballot to three. Group averages appeared at three and disappeared from the foreground phone when the third voter was removed after closure. The primary then held two ballots, and the removed voter’s round, results and both photo requests returned 404. [Android device evidence](../../runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
+
+The Linux sustained-load and primary-recovery checks passed. ADR 0001 remains open for the matched native Mac comparison. [Capacity evidence](../in-progress/0001-workstation-beta-and-performance-testing.md#linux-workstation-measurements-29-november-2026)
 
 ## Visibility of private round content
 
@@ -27,7 +29,7 @@ The cap bounds relationship locks and invitation writes in one transaction. Dire
 | Templates and the new-round chooser | 20 | Search authorized starter and personal templates by name or question. A template opened from a link or the library is fetched by ID. |
 | Notifications, To vote and Profile → Your activity | 50 | Search visible event wording, titles and host names. Apply authorization and view filters before taking the page. |
 | My rounds | 100 | Title search combines with the existing sort, date and hidden filters. |
-| Moderator reports | 100 | Continue the oldest-first unresolved queue using the timestamp and report ID. Every page requires the allowlisted MFA moderator. |
+| Moderator reports | 100 | Continue the oldest-first unresolved queue using the timestamp and report ID. Each page requires a signed-in, allowlisted moderator. The invited single-owner profile accepts the designated owner’s email-code session. Other profiles require MFA. [Moderation decision](0015-private-beta-moderation.md#decision) |
 | Named ballots | On demand | Hosts can expand ballots. The recipient limit bounds this response for new rounds. Existing larger rounds retain access to their full history. |
 
 The mobile lists offer scroll loading and a labeled button. Cursors include an ID tie-breaker. Changing search or account starts a new window. Home and Activity poll the first page and visible pages. Re-entering a stale page rechecks it. A changed boundary discards invalid continuations. The older directory and moderation endpoints remain available to existing callers.

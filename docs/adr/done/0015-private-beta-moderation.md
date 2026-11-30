@@ -2,7 +2,7 @@
 
 **Decision date** 28 November 2026
 
-**Private-beta policy, amended 28 November 2026.** The site owner selected observation-only moderation. Reviewer access belongs to one explicitly assigned account using an email code. The persistent release runs Helm revision 10, chart 0.14.0 and Flyway V49. Its reviewer allowlist is empty.
+**Private-beta policy, amended 28 November 2026.** The site owner selected observation-only moderation. Reviewer access belongs to one explicitly assigned account using an email code. The 28 November acceptance used Helm revision 10, chart 0.14.0 and Flyway V49. The 29 November check found revision 14, chart 0.15.1, with the persistent reviewer allowlist still empty. Before external photo sharing, the owner must sign in and record a moderation decision. [Owner access follow-up](../../../TODO.md#private-beta-follow-ups)
 
 ## Decision
 

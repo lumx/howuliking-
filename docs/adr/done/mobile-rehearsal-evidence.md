@@ -4,7 +4,7 @@ These engineering observations support ADRs 0006, 0008 and 0009. The participant
 
 ## Fedora Android 17 follow-up
 
-The physical voter saw group averages appear at three counted ballots and disappear again at two. The phone recovered a signed friend invitation, and a signed stranger was denied round, results and photo access. On the emulator the fixed Local build kept the invitation and review headings legible at 160% dark and at standard size in light mode. The commissioning build opened a verified public HTTPS link to neutral sign-in. Physical camera, full TalkBack traversal and unaided use remain open. [Per-case results and build scope](../../runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
+The physical voter saw group averages appear at three counted ballots and disappear again at two. The phone recovered a signed friend invitation, and a signed stranger was denied round, results and photo access. On the emulator the fixed Local build kept the invitation and review headings legible at 160% dark and at standard size in light mode. The commissioning build opened a verified public HTTPS link to neutral sign-in. The owner subsequently confirmed physical camera recovery after closing and reopening the app. Full TalkBack traversal and unaided use remain open. [Owner and engineering checks](../../runbooks/extended-device-rehearsal.md#usb-engineering-checks--30-november-2026) [Per-case results and build scope](../../runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
 
 ## Synthetic consent, attribution and restore
 

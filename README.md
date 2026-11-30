@@ -2,7 +2,7 @@
 
 A private game for friends on iPhone and Android. Share a photo from a moment you hosted, ask friends to rate it from 0 to 5, and watch scores update as they vote.
 
-For the prepared Fedora 45 session, connect the approved Android phone by USB and open **how u liking? (Local)**. The phone has a pending invitation and a hosted round with a named ballot. The desktop emulator holds the companion account. [Practice instructions](docs/runbooks/extended-device-rehearsal.md#using-the-prepared-fedora-practice-session)
+For the prepared Fedora 45 session, connect the approved Android phone by USB and open **how u liking? (Local)**. On the phone, find submitted votes under **Profile → Your activity** and the prepared host result under **My rounds**. The desktop emulator holds the companion account. [Practice instructions](docs/runbooks/extended-device-rehearsal.md#using-the-prepared-fedora-practice-session)
 
 ## Run locally
 

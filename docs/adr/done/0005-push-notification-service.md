@@ -7,8 +7,8 @@
 External delivery stays disabled in the first public beta. Capacity, device and hosted checks are tracked below.
 
 - **Capacity.** On 29 November both worker counts passed all 24 immediate, delayed and degraded-cache trials. Each trial recorded at least 1,000 warm full batches. The highest local P96 was 258.215 ms. [ADR 0001 workload](../in-progress/0001-workstation-beta-and-performance-testing.md#push-sender-qualification)
-- **Devices.** Record secure-lock arrival, delivery to two physical installations, same-install rotation, fully offline sign-out and signed iPhone APNs. [ADR 0008 facilitator matrix](../todo/0008-beta-user-testing-and-release-evidence.md#device-checks-that-need-a-facilitator)
-- **Hosted operation.** Verify target-host authenticated scrapes, trace links, staffed alert delivery and recovery. Run the isolated Android rehearsal and restore the zero-sender baseline. [ADR 0013 commissioning](0013-workstation-acceptance-and-store-review.md)
+- **Devices.** Record secure-lock arrival, delivery to two physical installations, same-install rotation, push-binding cleanup after offline account switching and signed iPhone APNs. The Local Android phone passed offline sign-out, relaunch and account isolation with push disabled. [Android device evidence](../../runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026) · [ADR 0008 facilitator matrix](../todo/0008-beta-user-testing-and-release-evidence.md#device-checks-that-need-a-facilitator)
+- **Hosted operation.** Verify target-host authenticated scrapes, trace links, staffed alert delivery and recovery. After an isolated Android delivery rehearsal, restore one subscriptions-only notification replica. Verify that Firebase delivery and API enqueue are disabled and Activity still works. [ADR 0013 commissioning](0013-workstation-acceptance-and-store-review.md)
 
 ## Architecture
 
@@ -126,7 +126,7 @@ Before enabling a hosted sender, verify the private probes, every replica’s sc
 
 ## Deployment, recovery and scaling
 
-On the workstation, qualify real FCM on the physical Android using one dedicated native MacBook sender and separate synthetic accounts. Use the iPhone Simulator as the second account. Synthetic bulk dispatch uses the fixture installation. The production profile starts with zero sender replicas. [Provider rehearsal](../../runbooks/workstation-benchmarks.md#physical-android-and-iphone-simulator)
+On the workstation, qualify real FCM on the physical Android using one dedicated native MacBook sender and separate synthetic accounts. Use the iPhone Simulator as the second account. Synthetic bulk dispatch uses the fixture installation. The production profile starts one notification replica in `subscriptions-only` mode. It reconciles the Redis subscription cache with PostgreSQL while Firebase dispatch stays off. [Provider rehearsal](../../runbooks/workstation-benchmarks.md#physical-android-and-iphone-simulator)
 
 The API and sender initially share the application database through PgDog. Kratos owns a separate database and login, and Umami owns its own PostgreSQL installation. Benchmark one and two sender processes with the API count fixed. If notification history and delivery writes begin to constrain the primary, move sender-owned delivery state and history to a separate database. Keep the transactional outbox with the API and use idempotent handoff and replay before cutting over. [Database ownership and recovery](../../../ARCHITECTURE_REVIEW.md#database-ownership-and-recovery)
 

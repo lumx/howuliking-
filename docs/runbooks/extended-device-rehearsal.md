@@ -174,8 +174,23 @@ The owner reauthorized the same USB phone after reboot. The Android 17 arm64 pho
 
 Redacted evidence and the local practice entry point are under `.data/android-usb-rehearsal/2026-11-30/`.
 
+### USB engineering checks · 30 November 2026
+
+The Android 17 phone ran the same signed Local 0.1.0 build 1. Separate synthetic accounts and rounds kept the owner’s practice invitation available.
+
+| Case | Result | Observation |
+| --- | --- | --- |
+| Ballot opening time on the phone | Pass on this handset | Eight distinct authorized invitations showed all three rating rows within 0.681–1.018 seconds of launching the link. The relay applied 10 Mb/s down, 5 Mb/s up and 80 ms added round-trip delay across the Local app routes. These are upper bounds from captured frames. The representative mid-range device check remains open. |
+| Private ballot during an API outage | Pass on phone | The private view was still visible at 25.1 seconds. At 27.5 seconds the neutral retry screen had cleared the title, questions and controls. Retry restored the unsent zero. Two unanswered questions still prevented review. |
+| Fresh-code account deletion | Pass on phone and server | Deletion of a dedicated test account returned the phone to sign-in across relaunch. The API denied its unexpired token and denied the former recipient the round, results and both photo sizes. The surviving round lost the ballot and average. The deletion job finished and the identity was gone. |
+| TalkBack 17 | Pass on emulator for focus return | Swipes and double taps opened Notifications and Profile. With High verbosity, the speech display identified the zero rating as a radio button and reported it checked after focus moved away and returned. An immediate announcement on selection and unaided use remain open. |
+
+The phone returned to **Home → To vote** with its original invitation unvoted, the named host result available and the original USB forwards restored. External delivery stayed off.
+
+The owner tested the camera on the physical Android phone, closed and reopened the app, and confirmed that the camera flow recovered. The owner also reported submitting a vote.
+
 ### Using the prepared Fedora practice session
 
-On the workstation used on 30 November, keep the host awake, connect the approved phone by USB and open **how u liking? (Local)**. Under **Home → To vote**, open **Practice invitation**, leave one question unanswered, then select zero and finish the ballot. Under **My rounds**, open **Practice host result → View ballots** and select its voter. To try hosting, choose the generated photo from the **HowULikingPractice** gallery album and invite **Practice Host**.
+On the workstation used on 30 November, keep the host awake, connect the approved phone by USB and open **how u liking? (Local)**. Open **Profile → Your activity** to find a submitted vote. For another ballot, have the companion host send a fresh invitation and open it under **Home → To vote**. Under **My rounds**, open **Practice host result → View ballots** and select its voter. To try hosting, choose the generated photo from the **HowULikingPractice** gallery album and invite **Practice Host**.
 
 The private helper and `START-HERE.md` are stored in `.data/android-usb-rehearsal/2026-11-30/` on that workstation. In that directory, run `./practice status` to check readiness, `./practice start` after a restart or USB reconnect, and `./practice host` from the desktop to open the companion emulator. Use `./practice accounts` locally if either account needs a fresh email code. When finished, `./practice remove-photo` removes the generated picture and `./practice stop` stops the session while retaining its progress.
