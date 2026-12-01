@@ -10,7 +10,9 @@ The invited beta used source commit `47a5bd508e19938a0e8ce1af91bf6e97e081958c`. 
 - Revision 17 used chart `0.15.1+public.1`. Its rollout changed the ingress route ConfigMap and reload checksum to serve the previously committed homepage and child safety pages. The homepage, child safety, support, privacy, terms and deletion pages returned HTTP 200 through Cloudflare. Registration remained invite-only. The two Activity routes returned HTTP 401 without a session.
 - The APK is `com.howuliking.app.dev` version 0.1.2, build 3, with `arm64-v8a` and `x86_64` support and the site's trusted signing certificate. Installing it over the existing build 1 beta emulator preserved the package UID and first-install time. The app launched and stayed running on Android 17. A full download through the temporary Cloudflare link matched SHA-256 `9db0133b28a45792003d13d65272428ed5415e8a7bdecaff8df78e0da81751a0`.
 
-Physical tray delivery, secure-lock arrival and two-device inbox verification remain in the [signed-device checklist](../../runbooks/android-push-release-check.md#verify-the-notification-inbox).
+At 00:48 CET, the signed beta emulator sent one round invite to a physical Android phone. The Firebase worker claimed one delivery and Firebase accepted it. The recipient confirmed that tapping the tray notification opened the test round. The server recorded the matching Activity item as read after the tap.
+
+Secure-lock arrival and two-device inbox verification remain in the [signed-device checklist](../../runbooks/android-push-release-check.md#verify-the-notification-inbox).
 
 ## Database, release and APK preparation on the Mac
 
