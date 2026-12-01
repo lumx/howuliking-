@@ -33,7 +33,11 @@ The existing Cloudflare zone is `zhaveli.com`. Each public name has a proxied CN
 
 ## First installation on the workstation
 
-[ADR 0013](0013-workstation-acceptance-and-store-review.md) owns installation, private access, email, recovery, device and store acceptance. Its release commands distinguish a fresh site from the existing persistent workstation. [ADR 0014](../todo/0014-promote-the-running-workstation.md) tracks Play signing association, continuity and the later admission switch.
+[Runbook index](../../runbooks/README.md) is the operator flow entry point. [ADR 0013](0013-workstation-acceptance-and-store-review.md) owns installation, private access, email, recovery, device and store acceptance. Its packaged installer targets a fresh native K3s cluster in `howuliking-live` and requires the selected context to match the local `sudo k3s` cluster. The existing k3d beta uses its actual context and `howuliking-beta`; do not run the packaged installer against that site. [ADR 0014](../todo/0014-promote-the-running-workstation.md) tracks Play signing association, continuity and the later admission switch.
+
+### Cloudflare, tunnel and origin troubleshooting
+
+On the persistent k3d beta, use the [cluster and public checks](../../runbooks/README.md#existing-persistent-k3d-beta) to test the Docker connector and the two public hostnames. On native K3s, run `./workstation-check cluster --context "$APP_CONTEXT" --namespace howuliking-live` from the extracted bundle. For a closed site, follow with `./workstation-check public --admission closed`. The bundled checker reads the signing fingerprint recorded at packaging. If the cluster is healthy and a public check fails, inspect the hostname, tunnel route and origin certificate using the [private Cloudflare checks](0013-workstation-acceptance-and-store-review.md#keep-the-workstation-private-behind-cloudflare) and [HTTPS origin procedure](../../runbooks/workstation-benchmarks.md#invite-only-https-origin).
 
 ## Release commands
 
@@ -48,44 +52,36 @@ scripts/workstation-images monitoring .dev/workstation-release/monitoring-amd64
 (cd .dev/workstation-release && COPYFILE_DISABLE=1 tar -cf howuliking-workstation.tar bundle linux-amd64 monitoring-amd64 && shasum -a 256 howuliking-workstation.tar > howuliking-workstation.tar.sha256)
 ```
 
-Transfer the bundle, linux-amd64 and monitoring-amd64 directories together. On Fedora, enter the bundle. The image installer validates checksums, imports the OCI archives into the local K3s node and verifies that CRI resolves each digest. The separate ESO and OpenBao images come from their pinned release configurations. The Android APK uses the internal dev signing identity and contains arm64-v8a for phones and Apple Silicon emulators and x86_64 for the Fedora emulator.
+On the Linux workstation run `scripts/identity-candidates --export-directory .dev/workstation-release/identity-amd64` to qualify and export the exact Kratos, OpenBao and ingress images. Transfer this directory alongside the application and monitoring image sets. Its checksummed `images.json` supplies both the Kratos and ingress digests and the OpenBao subchart override. The extracted `workstation-deploy` imports it during bootstrap and applies it last on upgrade. Keep this identity directory beside the bundle and both other image directories. On an existing single-member OpenBao site, arrange local snapshot and unseal coverage before scheduling the pod replacement.
 
-Set `APP_NAMESPACE=howuliking-live` for the credential procedure. Copy `site.example.yaml` to a private path. Set `APP_CONTEXT` to the workstation context and `SITE_VALUES` to this YAML file with `production.origin.connectorIP` (the connector peer seen by Nginx) and `production.origin.backendCIDR` (the API pod source range). Use the first-install procedure below once per site. The bundled runbooks also cover the source checkout. Use the packaged chart and values commands on this page when working from the archive.
+Place the four directories together on the target: `bundle`, `linux-amd64`, `monitoring-amd64` and `identity-amd64`. On Fedora, enter the bundle. The image installer validates checksums, imports the OCI archives into the local K3s node and verifies that CRI resolves each digest. The identity archive supplies OpenBao. The server bundle verifies the ESO chart download against its pinned SHA-256. The Android APK uses the internal dev signing identity and contains arm64-v8a for phones and Apple Silicon emulators and x86_64 for the Fedora emulator.
+
+Set `APP_NAMESPACE=howuliking-live` for the fresh packaged site. Copy `site.example.yaml` to a private path. Set `APP_CONTEXT` to the context for the workstation's native K3s cluster and `SITE_VALUES` to this YAML file with `production.origin.connectorIP` (the connector peer seen by Nginx) and `production.origin.backendCIDR` (the API pod source range). Set `PKI_DIR` to the private OpenBao TLS directory and `PGSERVICE` to the direct-primary operator service before the backend phase. The packaged helper checks that `APP_CONTEXT` resolves to the same cluster as local `sudo k3s` and always uses the `howuliking-live` namespace. Do not use it to inspect or upgrade the existing k3d beta in `howuliking-beta`; follow the existing-site commands in [ADR 0013](0013-workstation-acceptance-and-store-review.md) and [ADR 0014](../todo/0014-promote-the-running-workstation.md). The bundled runbooks also cover source-checkout commands. [Runbook index](../../runbooks/README.md)
+
+From the `bundle` directory, verify the release and start the three supported helper phases. Keep `linux-amd64`, `monitoring-amd64` and `identity-amd64` as sibling directories of `bundle`, as shown above.
 
 ```sh
 sha256sum -c SHA256SUMS
-sudo ../linux-amd64/workstation-images install ../linux-amd64
-sudo ../monitoring-amd64/workstation-images install ../monitoring-amd64
-export IMAGE_VALUES=../linux-amd64/images.json
-export MONITORING_VALUES=../monitoring-amd64/images.json
+# Replace `workstation` with the actual native K3s context name.
+export APP_CONTEXT=workstation APP_NAMESPACE=howuliking-live
+export SITE_VALUES="$HOME/howuliking-private/site.yaml"
+export PKI_DIR="$HOME/howuliking-private/openbao-tls"
+export PGSERVICE=howuliking-workstation-admin
+./workstation-deploy bootstrap
 ```
 
-Create the namespace and its OpenBao TLS Secret and CA ConfigMap as described in the credential procedure. Install the scoped ESO controller using the chart in the bundle.
+`workstation-deploy bootstrap` validates the chart archive and context, imports the identity images, installs the scoped ESO release with the bundled `values-external-secrets.yaml`, and installs the secrets-only app release with its production, invited, site, release and identity values. After it reports that OpenBao is present, follow [the private OpenBao initialization and credential seeding steps](../../runbooks/production-secrets.md#initialize-and-seed-openbao); skip that runbook's direct Helm installation step. After credentials are synchronized and the database roles are prepared as described in ADR 0013, run the backend phase:
 
 ```sh
-helm upgrade --install external-secrets ./external-secrets-2.15.0.tgz \
-  --kube-context "$APP_CONTEXT" -n external-secrets --create-namespace \
-  --set scopedRBAC=true --set-string scopedNamespace=howuliking-live \
-  --set rbac.serviceAccountTokenCreate=false --wait --timeout 5m
+./workstation-deploy backend
 ```
 
-Once the validating webhook is ready, bootstrap the packaged release. Follow the initialization, credential sync and restore instructions before the full upgrade. [Credential procedure](../../runbooks/production-secrets.md#bootstrap-a-fresh-release)
+The backend helper imports the Linux and monitoring images, applies the complete values overlay set, waits for Flyway to finish, applies the runtime and V52 Firebase grants where configured, then waits for ExternalSecrets and workload readiness. Once origin DNS/TLS and the tunnel token are installed as described in ADR 0013, run the connect phase:
 
 ```sh
-helm install app ./howuliking-workstation-*.tgz --kube-context "$APP_CONTEXT" \
-  -n howuliking-live -f values-production.yaml -f values-invited.yaml \
-  -f "$SITE_VALUES" --set production.secretsOnly=true
+./workstation-deploy connect
 ```
 
-For the separate database roles initialized by ADR 0013, use its `workstation-deploy backend` command to apply schema grants after Flyway. For sites that already manage runtime grants, use the image values from the same candidate. Install and start the tunnel unit after checking the origin TLS names and the token file.
+The connect helper installs and starts the tunnel unit and runs the cluster check. ADR 0013 owns the database preparation, private inputs, tunnel setup and acceptance evidence.
 
-```sh
-helm upgrade app ./howuliking-workstation-*.tgz --kube-context "$APP_CONTEXT" \
-  -n howuliking-live -f values-production.yaml -f values-invited.yaml \
-  -f "$SITE_VALUES" -f "$IMAGE_VALUES" -f "$MONITORING_VALUES" --wait --wait-for-jobs --timeout 12m
-sudo install -m 0644 howuliking-tunnel.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now howuliking-tunnel.service
-```
-
-For a connector problem, stop `howuliking-tunnel.service` to take this origin offline. For an application rollback, keep the connector, DNS records and credential store in place and select a previous full Helm revision compatible with the committed database schema. Never roll back to the credential-bootstrap revision. [Rollback procedure](../../runbooks/production-secrets.md#bootstrap-a-fresh-release)
+For a connector problem, stop `howuliking-tunnel.service` to take this origin offline. For an application rollback, keep the connector, DNS records and credential store in place and select a previous full Helm revision compatible with the committed database schema. Never roll back to the credential-bootstrap revision. [Rollback procedure](../../runbooks/production-secrets.md#application-release-rollback)

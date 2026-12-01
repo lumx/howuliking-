@@ -1,5 +1,5 @@
 import { GalleryIcon } from '@/components/gallery-icon';
-import { nativeNotificationVisits } from '@/push-open';
+import { isNotificationId, nativeNotificationVisits } from '@/push-open';
 import { useProductAnalytics } from '@/product-analytics';
 import { randomUUID as analyticsVisitId } from 'expo-crypto';
 import { privateViewTiming } from '@/client-policy';
@@ -9,6 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pendingInvites, type InviteAttempt } from '@/pending-invites';
 import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from 'expo-network';
 import { Redirect, useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useFocusedReload } from '@/use-focused-reload';
 import { ResponseError, RoundsApi, VotingApi, type Round, type RoundResults, type Score } from '@howuliking/api-client';
 import { api, createApiConfiguration, newIdempotencyKey } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
@@ -20,22 +21,24 @@ import { GalleryBack, Sticker } from '@/components/gallery-art';
 import { SubmittedBallots } from '@/components/submitted-ballots';
 import { RatingScoreboard, RatingSummary, RoundBallot } from '@/components/round-ratings';
 import { RoundUnavailable } from '@/components/round-unavailable';
-import { Button, ErrorState, Header, IconButton, KeyboardLayout, Notice, Screen, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, Screen, ScrollScreen } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import { SafetyReportDialog } from '@/components/safety-report-dialog';
-import { RecipientPicker, useAudience } from '@/components/recipient-picker';
+import { AudienceCount, RecipientPicker, useAudience } from '@/components/recipient-picker';
 import { useSession } from '@/state';
 import { testIds } from '@/test-ids';
-import { radius, themedStyles, spacing, typography, useColors } from '@/theme';
+import { useMarkActivityAfterLoad } from '@/activity-read';
+import { radius, roundPhotoAspectRatio, themedStyles, spacing, typography, useColors } from '@/theme';
 
 const invitations = pendingInvites(AsyncStorage);
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const receiptTeeth = Array.from({ length: 56 }, (_, index) => index);
 const unknownSubmission = 'We couldn’t confirm whether your ratings were saved.';
 type Confirmation = { label: string; message: string; action: () => Promise<unknown> };
 
 export default function RoundScreen() {
-  const { id: routeId, pushInvite: routeInvite } = useLocalSearchParams<{ id: string; pushInvite?: string }>();
+  const { id: routeId, pushInvite: routeInvite, readNotificationId } = useLocalSearchParams<{
+    id: string; pushInvite?: string; readNotificationId?: string;
+  }>();
   const id = roundRouteId(routeId);
   const { user, loading, sessionId, sessionError, demoMode } = useSession();
   if (!id) return <RoundUnavailable />;
@@ -43,7 +46,9 @@ export default function RoundScreen() {
   if (loading) return <LoadingRound />;
   if (!sessionId && !sessionError && !demoMode) return <Redirect href={{ pathname: '/r/[id]', params: { id } }} />;
   if (sessionError || !user?.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/r/' + id } }} />;
-  return <RoundDetail key={sessionId + ':' + id + ':' + (pushInvite ?? '')} id={id} pushInvite={pushInvite} sessionId={sessionId} accountId={user.id} />;
+  return <RoundDetail key={sessionId + ':' + id + ':' + (pushInvite ?? '')} id={id} pushInvite={pushInvite}
+    readNotificationId={isNotificationId(readNotificationId) ? readNotificationId : undefined}
+    sessionId={sessionId} accountId={user.id} />;
 }
 
 function LoadingRound() {
@@ -54,13 +59,17 @@ function LoadingRound() {
   </ScrollScreen>;
 }
 
-function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pushInvite?: string; sessionId?: string; accountId: string }) {
+function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId }: {
+  id: string; pushInvite?: string; sessionId?: string; accountId: string; readNotificationId?: string;
+}) {
   const router = useRouter();
   const styles = useStyles();
   const [round, setRound] = useState<Round>();
   const [results, setResults] = useState<RoundResults>();
   const [scores, setScores] = useState<Record<string, number>>({});
   const [reviewing, setReviewing] = useState(false);
+  const [showRatingErrors, setShowRatingErrors] = useState(false);
+  const [showInviteError, setShowInviteError] = useState(false);
   const [showBallots, setShowBallots] = useState(false);
   const requestBallots = useRef<(include: boolean) => void>(undefined);
   const [unavailable, setUnavailable] = useState(false);
@@ -69,7 +78,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   const [inviteMessage, setInviteMessage] = useState('');
   const [friendIds, setFriendIds] = useState<string[]>([]);
   const [groupIds, setGroupIds] = useState<string[]>([]);
-  const { audience, remaining, issue: audienceIssue, retry: checkAudience } = useAudience({ friendIds, groupIds }, id, inviting);
+  const { audience, remaining, state: audienceState, issue: audienceIssue, retry: checkAudience } = useAudience({ friendIds, groupIds }, id, inviting);
   const [inviteAttempt, setInviteAttempt] = useState<InviteAttempt>();
   const ballotAttempt = useRef<Score[]>(undefined);
   const [resubmitReady, setResubmitReady] = useState(false);
@@ -81,7 +90,6 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   const [actionError, setActionError] = useState('');
   const [shareError, setShareError] = useState('');
   const [reportSent, setReportSent] = useState(false);
-  const [revision, setRevision] = useState(0);
   const [dialog, setDialog] = useState<'menu' | 'report' | 'reportPhoto' | 'photo' | Confirmation>();
   const reporting = dialog === 'report' || dialog === 'reportPhoto';
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -89,13 +97,14 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   const focusBallotHeading = useRef(false);
   const { begin, record, currentGrant, choice, pending: withdrawing, busy: changingChoice } = useProductAnalytics();
   const [pushReadyAt, setPushReadyAt] = useState<Date>();
+  const handledPushReadyAt = useRef<Date>(undefined);
   useEffect(() => {
-    if (!pushReadyAt || !choice || !pushInvite) return;
+    if (!pushReadyAt || pushReadyAt === handledPushReadyAt.current || !choice || !pushInvite) return;
+    handledPushReadyAt.current = pushReadyAt;
     if (choice.available && choice.enabled && !withdrawing && !changingChoice) {
       record('PUSH_BALLOT_READY', undefined, undefined,
         { dispatchId: pushInvite, notificationKind: 'ROUND_INVITE', destinationId: id }, pushReadyAt);
     }
-    setPushReadyAt(undefined);
   }, [pushReadyAt, choice, pushInvite, withdrawing, changingChoice, record, id]);
   const observation = useRef<{ record: ReturnType<typeof begin>; visit: string; start: number; ended: boolean; results: boolean }>(undefined);
   useFocusEffect(useCallback(() => {
@@ -105,14 +114,14 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
     record('BALLOT_OPEN', id, visit);
     return () => { observation.current = undefined; };
   }, [id, begin]));
-  function ballotOutcome(failed: boolean) {
+  const ballotOutcome = useCallback((failed: boolean) => {
     const open = observation.current;
     if (!open || open.ended) return;
     open.ended = true;
     if (!failed && pushInvite) setPushReadyAt(new Date());
     open.record(failed ? 'BALLOT_LOAD_FAILED' : performance.now()-open.start <= 3000
       ? 'BALLOT_READY_FAST' : 'BALLOT_READY_SLOW', id, open.visit);
-  }
+  }, [id, pushInvite]);
   useEffect(() => {
     const open = observation.current;
     if (round?.role === 'HOST' && results?.summary && open && !open.results) {
@@ -122,6 +131,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   }, [id, results, round?.role]);
   const currentRead = useRef<AbortController>(undefined);
   const [access] = useState(() => new RoundAccess());
+  useMarkActivityAfterLoad(readNotificationId, Boolean(round && access.valid));
   const reviewBallot = useCallback((next: boolean) => {
     focusBallotHeading.current = true;
     setReviewing(next);
@@ -188,7 +198,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
     return () => cancelAnimationFrame(frame);
   }, [reviewing]);
 
-  useFocusEffect(useCallback(() => {
+  const retry = useFocusedReload(useCallback(() => {
     if (!id || !sessionId || unavailable) return;
     let request: AbortController;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -224,7 +234,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
       const start = performance.now();
       let nextCheck: number | undefined;
       try {
-        const response = await clients.voting.getRoundResultsRaw({ id, ifNoneMatch: etag, includeBallots: named }, { signal });
+        const response = await clients.voting.getRoundResultsRaw({
+          id, ifNoneMatch: etag, includeBallots: named, compactOwnBallot: true,
+        }, { signal });
         const value = await response.value();
         if (signal.aborted) return;
         if (!verified(start, value.status === 'CLOSED')) return;
@@ -371,11 +383,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
       pause();
       appState.remove();
     };
-  }, [access, accountId, clearBallotAttempt, clearPrivateRound, clients, denyAccess, id, revision, sessionId, unavailable]));
-
-  function retry() {
-    setRevision((value) => value + 1);
-  }
+  }, [access, accountId, ballotOutcome, clearBallotAttempt, clearPrivateRound, clients, denyAccess, id, sessionId, unavailable]));
 
   async function run(
     action: () => Promise<unknown>, failure: string,
@@ -497,12 +505,17 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
   }
 
   function cancelInvites() {
+    setShowInviteError(false);
     setActionError('');
     setInviting(false);
   }
 
   function sendInvites() {
     if (!sessionId) return;
+    if (!inviteAttempt && !audience?.length) {
+      setShowInviteError(true);
+      return;
+    }
     void run(async () => {
       const attempt = inviteAttempt ?? await invitations.begin(accountId, id, () => ({
         key: newIdempotencyKey(), friendIds: (audience ?? []).map((friend) => friend.id),
@@ -602,15 +615,15 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
       {inviteAttempt ? <Text style={styles.note}>Check delivery for the original {inviteAttempt.friendIds.length === 1
         ? 'friend' : `${inviteAttempt.friendIds.length} friends`}.</Text> : <>
         <RecipientPicker friendIds={friendIds} groupIds={groupIds} setFriendIds={setFriendIds} setGroupIds={setGroupIds}
-          disabled={busy} />
-        {audienceIssue && <Notice message={audienceIssue} action={{ label: 'Check audience', onPress: checkAudience }} />}
-        {audience && remaining !== undefined ? <Text style={styles.note} accessibilityLiveRegion="polite">
-          {audience.length} selected · Room for {remaining - audience.length} more
-        </Text> : null}
+          disabled={busy} header={audienceIssue ? <Notice message={audienceIssue}
+            action={audienceState === 'failed' ? { label: 'Check audience', onPress: checkAudience } : undefined} /> : undefined} />
+        {audience ? <AudienceCount count={audience.length} remaining={remaining} />
+          : audienceState === 'checking' ? <Text style={styles.note} accessibilityLiveRegion="polite">Checking audience…</Text> : null}
       </>}
       <Notice message={actionError} />
+      {showInviteError && !inviteAttempt && !audienceIssue && !audience?.length && <FieldError message="Choose at least one friend." />}
       <Button label={busy ? 'Sending…' : inviteAttempt ? 'Check delivery' : 'Send invites'}
-        disabled={busy || (!inviteAttempt && !audience?.length)} onPress={sendInvites} />
+        disabled={busy || (!inviteAttempt && audienceState === 'checking')} onPress={sendInvites} />
     </Dialog>
   ) : null;
 
@@ -618,48 +631,47 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
     <Screen>
       <KeyboardLayout>
         <ScrollView ref={list} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <View style={styles.actions}>
-            <GalleryBack onPress={() => {
-              if (canEditReview) reviewBallot(false);
-              else exitScreen(router);
-            }} />
-            {canSeeResults && <Text accessibilityRole="header" style={styles.screenName}>{isHost ? 'Host results' : 'Round results'}</Text>}
-            <View style={styles.roundActions}>
-              {!isHost && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
-                disabled={busy} onPress={() => openReport('report')} />}
-              {canShareLink && <IconButton label="Share invite link" icon="share-outline" onPress={shareInviteLink} />}
-              <IconButton label="Round options" icon="ellipsis-horizontal" onPress={() => setDialog('menu')} disabled={busy} />
+          <View style={canSeeResults ? styles.resultsIntro : styles.roundIntro}>
+            <View style={styles.actions}>
+              <GalleryBack onPress={() => {
+                if (canEditReview) reviewBallot(false);
+                else exitScreen(router);
+              }} />
+              {canSeeResults && <Text accessibilityRole="header" style={styles.screenName}>{isHost ? 'Host results' : 'Round results'}</Text>}
+              <View style={styles.roundActions}>
+                {!isHost && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
+                  disabled={busy} onPress={() => openReport('report')} />}
+                {canShareLink && <IconButton label="Share invite link" icon="share-outline" onPress={shareInviteLink} />}
+                <IconButton label="Round options" icon="ellipsis-horizontal" onPress={() => setDialog('menu')} disabled={busy} />
+              </View>
             </View>
+            {canShareLink && <Notice message={shareError} />}
+            {canVote ? <View style={styles.ballotIntro}>
+              <Text ref={ballotHeading} accessible accessibilityRole="header" dynamicTypeRamp="title1" style={styles.title}>
+                {reviewing ? 'Review your ratings' : round.title}
+              </Text>
+              <View style={styles.ballotContext}>
+                <RoundPhoto assetId={round.assetId} sessionId={sessionId} compact onOpen={() => setDialog('photo')} />
+                <View style={styles.contextText}>
+                  <Text style={styles.deadline}>{reviewing ? `${round.title} · ` : ''}Hosted by <Text style={styles.byline}>{hostName}</Text></Text>
+                  {!reviewing && <Text style={styles.deadline}>{deadline}</Text>}
+                </View>
+              </View>
+            </View> : missedVoting ? <Text accessibilityRole="header" dynamicTypeRamp="title1" style={styles.title}>Voting ended</Text> : (
+              <View style={styles.receipt}>
+                <View style={styles.resultPhoto}>
+                  <RoundPhoto assetId={round.assetId} sessionId={sessionId} onOpen={() => setDialog('photo')} />
+                  <Sticker kind="tape" size={56} style={styles.receiptTape} />
+                </View>
+                <View style={styles.metadata}>
+                  <Text style={styles.byline}>{isHost ? 'Hosted by you' : `Hosted by ${hostName}`}</Text>
+                  <Text accessibilityRole="header" dynamicTypeRamp="title1" style={styles.occasion}>{round.title}</Text>
+                  <Text style={styles.deadline}>{deadline}</Text>
+                </View>
+                {summary ? <RatingScoreboard summary={summary} isHost={isHost} closed={closed} /> : null}
+              </View>
+            )}
           </View>
-          {canShareLink && <Notice message={shareError} />}
-          {canVote ? <>
-            <Text ref={ballotHeading} accessible accessibilityRole="header" dynamicTypeRamp="title1" style={styles.title}>
-              {reviewing ? 'Review your ratings' : round.title}
-            </Text>
-            <View style={styles.ballotContext}>
-              <RoundPhoto assetId={round.assetId} sessionId={sessionId} compact onOpen={() => setDialog('photo')} />
-              <View style={styles.contextText}>
-                <Text style={styles.deadline}>{reviewing ? `${round.title} · ` : ''}Hosted by <Text style={styles.byline}>{hostName}</Text></Text>
-                {!reviewing && <Text style={styles.deadline}>{deadline}</Text>}
-              </View>
-            </View>
-          </> : missedVoting ? <Text accessibilityRole="header" dynamicTypeRamp="title1" style={styles.title}>Voting ended</Text> : (
-            <View style={styles.receipt}>
-              <View style={styles.resultPhoto}>
-                <RoundPhoto assetId={round.assetId} sessionId={sessionId} onOpen={() => setDialog('photo')} />
-                <Sticker kind="tape" size={56} style={styles.receiptTape} />
-              </View>
-              <View style={styles.metadata}>
-                <Text style={styles.byline}>{isHost ? 'Hosted by you' : `Hosted by ${hostName}`}</Text>
-                <Text accessibilityRole="header" dynamicTypeRamp="title1" style={styles.occasion}>{round.title}</Text>
-                <Text style={styles.deadline}>{deadline}</Text>
-              </View>
-              {summary ? <RatingScoreboard summary={summary} isHost={isHost} /> : null}
-              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.receiptEdge}>
-                {receiptTeeth.map(tooth => <View key={tooth} style={styles.receiptTooth} />)}
-              </View>
-            </View>
-          )}
           {error && !(canVote && submissionPending) ? (canSeeResults && !summary
             ? <ErrorState message={offline ? 'You’re offline. Reconnect to load results.' : 'Couldn’t load results.'}
                 action={{ label: 'Try again', onPress: retry }} />
@@ -673,32 +685,43 @@ function RoundDetail({ id, sessionId, accountId, pushInvite }: { id: string; pus
             ? <ErrorState message="Voting ended before you submitted your ratings."
                 action={{ label: 'Back to Home', onPress: () => router.dismissTo('/(tabs)') }} /> : null}
           {canSeeResults && summary ? (
-            <RatingSummary questions={round.questions} summary={summary} ownBallot={results?.ownBallot}
+            <RatingSummary questions={round.questions} summary={summary}
+              ownBallot={results?.ownBallotDetails ?? results?.ownBallot}
               hostName={hostName} isHost={isHost} closed={closed} />
           ) : null}
           {canSeeResults && !summary && !error ? <Text accessibilityLiveRegion="polite" style={styles.note}>Loading results…</Text> : null}
-          {canVote ? <View onLayout={() => { if (!busy && !reviewing) ballotOutcome(false); }}>
-            <RoundBallot questions={round.questions} scores={scores} reviewing={reviewing} disabled={busy} onScore={selectScore} />
+          {canVote ? <View style={styles.ballotBody} onLayout={() => { if (!busy && !reviewing) ballotOutcome(false); }}>
+            <RoundBallot questions={round.questions} scores={scores} reviewing={reviewing} disabled={busy} showErrors={showRatingErrors} onScore={selectScore} />
             {reviewing ? <View style={styles.ballotNote}>
               <Text style={styles.deadline}>{hostName} can see your name and scores.</Text>
             </View> : null}
           </View> : null}
-          {isHost && summary && summary.votedCount > 0 ? <Button label="View ballots" variant="secondary"
-            onPress={() => { setShowBallots(true); requestBallots.current?.(true); }} /> : null}
+          {isHost && summary && summary.votedCount > 0 ? <ActionFooter>
+            <Button label="View ballots" variant="secondary"
+              onPress={() => { setShowBallots(true); requestBallots.current?.(true); }} />
+          </ActionFooter> : null}
           {canVote ? (
-            <View style={styles.ballotActions}>
+            <ActionFooter>
               {reviewing && submissionPending ? <Notice tone="info" message={resubmitReady
                 ? 'No saved ratings were found. You can submit the same ratings again.' : unknownSubmission} /> : null}
               {reviewing && actionError && actionError !== unknownSubmission ? <Notice message={actionError} /> : null}
+              {showRatingErrors && !reviewing && !answered && <FieldError
+                message={unanswered <= 1 ? 'Rate the remaining question.' : `Rate the remaining ${unanswered} questions.`} />}
               <Button label={reviewing ? submitLabel : 'Review ratings'}
                 testID={reviewing ? testIds.ballot.submit : testIds.ballot.review}
-                onPress={reviewing ? checkingSubmission ? checkSubmission : submit : () => reviewBallot(true)}
-                disabled={(!submissionPending && !answered) || busy} busy={busy && reviewing} />
+                onPress={reviewing ? checkingSubmission ? checkSubmission : submit : () => {
+                  if (!answered) { setShowRatingErrors(true); return; }
+                  setShowRatingErrors(false);
+                  reviewBallot(true);
+                }}
+                disabled={busy || (reviewing && !submissionPending && !answered)} busy={busy && reviewing} />
               {reviewing && !submissionPending ? <Button label="Edit ratings" testID={testIds.ballot.edit}
                 variant="secondary" onPress={() => reviewBallot(false)} disabled={busy} /> : null}
-            </View>
+            </ActionFooter>
           ) : round.voted && !isHost ? (
-            <Button label="Start your own round" variant="secondary" onPress={() => router.push('/new-round')} />
+            <ActionFooter>
+              <Button label="Start your own round" variant="secondary" onPress={() => router.push('/new-round')} />
+            </ActionFooter>
           ) : null}
         </ScrollView>
       </KeyboardLayout>
@@ -744,7 +767,7 @@ function RoundPhoto({ assetId, sessionId, compact, onOpen }: {
   const image = <AuthenticatedImage assetId={assetId} sessionId={sessionId} variant={compact ? 'THUMBNAIL' : undefined}
     accessible={!onOpen}
     accessibilityLabel={onOpen ? undefined : 'Round photo'} accessibilityRole="image"
-    resizeMode={onOpen ? 'cover' : 'contain'} style={[styles.photo, onOpen ? previewStyle : { height: viewerHeight }]}
+    resizeMode={compact ? 'cover' : 'contain'} style={[styles.photo, onOpen ? previewStyle : { height: viewerHeight }]}
     onLoad={onOpen ? undefined : ({ nativeEvent: { source } }) => {
       if (source.width > 0 && source.height > 0) setAspectRatio(source.width / source.height);
     }}
@@ -768,31 +791,31 @@ function RoundPhoto({ assetId, sessionId, compact, onOpen }: {
 }
 
 const useStyles = themedStyles((colors) => ({
-  content: { paddingBottom: spacing.lg },
-  ballotContext: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: spacing.md, marginBottom: spacing.sm },
+  content: { gap: spacing.lg, paddingBottom: spacing.lg },
+  roundIntro: { gap: spacing.lg },
+  resultsIntro: { gap: spacing.md },
+  ballotIntro: { gap: spacing.md },
+  ballotBody: { gap: spacing.md },
+  ballotContext: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   contextText: { flex: 1, gap: spacing.xs },
-  receipt: { borderWidth: 1, borderColor: colors.line, borderRadius: 6, backgroundColor: colors.paper,
-    padding: 14, gap: 12, marginEnd: 2, marginBottom: spacing.lg, boxShadow: `2px 3px 0px ${colors.line}` },
-  receiptEdge: { position: 'absolute', left: 0, right: 0, bottom: -5, height: 6, overflow: 'hidden', flexDirection: 'row' },
-  receiptTooth: { flexShrink: 0, width: 0, height: 0, borderRightWidth: 5, borderLeftWidth: 5,
-    borderTopWidth: 6, borderRightColor: 'transparent', borderLeftColor: 'transparent', borderTopColor: colors.paper },
-  metadata: { gap: 3 },
+  receipt: { borderWidth: 1, borderColor: colors.line, borderRadius: radius.surface, backgroundColor: colors.paper,
+    padding: spacing.md, gap: spacing.md },
+  metadata: { gap: spacing.xs },
   resultPhoto: { position: 'relative' },
   receiptTape: { position: 'absolute', bottom: -9, right: 3, transform: [{ rotate: '10deg' }] },
-  occasion: { ...typography.title, fontSize: 27, lineHeight: 30, letterSpacing: -1.5, color: colors.ink, fontWeight: '800' },
+  occasion: { ...typography.title, fontSize: 27, lineHeight: 30, letterSpacing: Platform.OS === 'android' ? 0 : -1.5, color: colors.ink, fontWeight: '800' },
   byline: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.ink },
   deadline: { ...typography.caption, color: colors.muted },
-  ballotNote: { padding: 12, backgroundColor: colors.paper, borderRadius: 9, borderWidth: 1, borderColor: colors.line, marginVertical: spacing.sm },
-  ballotActions: { gap: spacing.xs, marginTop: spacing.sm },
-  preview: { width: '100%', height: 102 },
+  ballotNote: { padding: spacing.md, backgroundColor: colors.paper, borderRadius: radius.control },
+  preview: { width: '100%', aspectRatio: roundPhotoAspectRatio },
   compactPreview: { width: 48, height: 48 },
   photo: { width: '100%' },
   photoFrame: { borderRadius: 6, overflow: 'hidden', backgroundColor: colors.inset },
   compactPhotoFrame: { borderRadius: radius.control - spacing.xs, overflow: 'hidden', backgroundColor: colors.inset },
   photoPlaceholder: { justifyContent: 'center', alignItems: 'center', padding: spacing.sm, backgroundColor: colors.inset },
   fullPlaceholder: { minHeight: 160 },
-  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm },
-  screenName: { ...typography.item, fontSize: 16, letterSpacing: -0.5, color: colors.ink, flex: 1, marginEnd: spacing.sm },
+  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  screenName: { ...typography.item, fontSize: 16, letterSpacing: Platform.OS === 'android' ? 0 : -0.5, color: colors.ink, flex: 1, marginEnd: spacing.sm },
   roundActions: { flexDirection: 'row', alignItems: 'center' },
   title: { ...typography.title, fontSize: 39, lineHeight: 43, letterSpacing: Platform.OS === 'android' ? 0 : -2.5, fontWeight: '800', color: colors.ink },
   note: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },

@@ -1,14 +1,14 @@
 import { AccountScreen } from '@/components/account-screen';
 import { GalleryIcon } from '@/components/gallery-icon';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, BackHandler, Keyboard, Modal, Pressable, SectionList, Share, StyleSheet, Text, type TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, BackHandler, Keyboard, Modal, Pressable, SectionList, Share, StyleSheet, Text, type TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { PageControls, templateRow as mapTemplate, useDirectory } from '@/use-directory';
 import { ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { ChoiceRow } from '@/components/action-row';
 import { TemplateCover, TemplateThumbnail, isFeaturedStarter } from '@/components/template-art';
-import { Button, Divider, Header, IconButton, Notice, Screen, ScrollScreen, Segments, SearchField, SectionHeading, TextField } from '@/components/ui';
+import { ActionFooter, Button, Divider, ErrorState, FieldError, Header, IconButton, Notice, Screen, ScrollScreen, Segments, SearchField, SectionHeading, TextField } from '@/components/ui';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
@@ -140,22 +140,28 @@ function Library() {
   const editorFocus = useRef<QuestionEditorFocus>(null);
   const editingTemplate = Boolean(draft);
   const [selecting, setSelecting] = useState(false);
+  const [selectionAttempted, setSelectionAttempted] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [previewState, setPreviewState] = useState<PreviewState>();
   const previewRequest = useRef<AbortController | undefined>(undefined);
   const [managedId, setManagedId] = useState<string>();
+  const [libraryDialog, setLibraryDialog] = useState<
+    { kind: 'copies' } | { kind: 'selection'; current: () => boolean } | { kind: 'item'; id: string; current: () => boolean }
+  >();
   const preview = previewState?.mode === 'library' ? items.find(({ id }) => id === previewState.id) : previewState?.item;
   const managed = items.find(({ id }) => id === managedId);
-  useEffect(() => {
-    if (previewState?.mode === 'library' && !preview && !loading) setPreviewState(undefined);
-  }, [previewState, preview, loading]);
+  const deleteItem = libraryDialog?.kind === 'item' && libraryDialog.id === managed?.id ? libraryDialog : undefined;
+  const deleteLabel = managed?.alsoOnline ? 'Remove phone copy' : 'Delete template';
+  if (previewState?.mode === 'library' && !preview && !loading) setPreviewState(undefined);
   useFocusEffect(useCallback(() => () => {
     previewRequest.current?.abort();
     setPreviewState(undefined);
     setManagedId(undefined);
+    setLibraryDialog(undefined);
   }, []));
 
   const endSelection = useCallback(() => {
+    setSelectionAttempted(false);
     setSelecting(false);
     setSelected([]);
     setError(undefined);
@@ -209,7 +215,11 @@ function Library() {
     if (!draft || busy.current || !current()) return;
     const title = draft.title.trim();
     setShowErrors(true);
-    if (!title) { nameInput.current?.focus(); return; }
+    if (!title) {
+      editorFocus.current?.revealHeader();
+      requestAnimationFrame(() => nameInput.current?.focus());
+      return;
+    }
     if (questionDraftError(draft)) { editorFocus.current?.focusInvalid(); return; }
     if (draft.destination === 'LISTED' && !draft.description.trim()) { descriptionInput.current?.focus(); return; }
     const ready = appendPendingQuestion(draft, randomUUID);
@@ -427,19 +437,14 @@ function Library() {
 
   function confirmSelection() {
     const current = capture();
-    Alert.alert(`Delete ${selected.length} ${selected.length === 1 ? 'template' : 'templates'}?`,
-      'Public links to these templates will stop working. Existing rounds keep their questions.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => { if (current()) void deleteSelected(); } },
-      ]);
+    if (busy.current || !current()) return;
+    if (!selected.length) { setSelectionAttempted(true); return; }
+    setLibraryDialog({ kind: 'selection', current });
   }
 
-  function confirmDelete(item: TemplateRow) {
+  function confirmDelete() {
     const current = capture();
-    Alert.alert(item.alsoOnline ? 'Remove phone copy?' : 'Delete template?', item.alsoOnline
-      ? 'Your private online copy will still be in My templates.' : '“' + item.title + '” will be removed from your templates.', [
-      { text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { if (current()) void manage(item, 'delete'); } },
-    ]);
+    if (managed && !busy.current && current()) setLibraryDialog({ kind: 'item', id: managed.id, current });
   }
 
   const closeLibrary = () => exitScreen(router, '/(tabs)/profile');
@@ -462,14 +467,14 @@ function Library() {
   if (draft) {
     return (
       <Screen>
-        <QuestionEditor ref={editorFocus} showErrors={showErrors} disabled={saving} draft={draft} contentStyle={styles.content}
+        <QuestionEditor ref={editorFocus} showErrors={showErrors} disabled={saving} draft={draft}
           onChange={(change) => setDraft((current) => current ? { ...current, ...change } : current)}
           header={<>
             <GalleryBack label="Cancel editing" disabled={saving} onPress={() => { setDraft(null); setError(undefined); }} />
             <View style={styles.headingOffset}>
               <Header title={draft.original?.borrowed ? 'Customize a copy' : draft.original ? 'Edit template' : 'New template'} />
             </View>
-            <TextField ref={nameInput} label="Name" editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
+            <TextField ref={nameInput} label="Name" required editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
               placeholder="A night out" maxLength={80} error={showErrors && !draft.title.trim() ? 'Give your template a name.' : undefined} />
           </>}
           footer={<>
@@ -480,7 +485,7 @@ function Library() {
               {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
             </>}
             {!demoMode && (draft.destination === 'LISTED' || showDetails) && <>
-              <TextField ref={descriptionInput} label="Short description" value={draft.description} maxLength={160} editable={!saving}
+              <TextField ref={descriptionInput} label="Short description" required={draft.destination === 'LISTED'} value={draft.description} maxLength={160} editable={!saving}
                 onChangeText={description => setDraft({ ...draft, description })}
                 error={showErrors && draft.destination === 'LISTED' && !draft.description.trim() ? 'Add a short description to list your template.' : undefined} />
               {sessionId && <TagPicker value={draft.tags} sessionId={sessionId} onChange={tags => setDraft({ ...draft, tags })} />}
@@ -518,7 +523,7 @@ function Library() {
   return (
     <Screen>
       <SectionList
-        onEndReached={page.more} ListFooterComponent={<PageControls page={page} />}
+        onEndReached={page.more} ListFooterComponent={<PageControls page={page} placement="footer" />}
         sections={sections}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
@@ -534,48 +539,72 @@ function Library() {
               action={{ label: 'Check again', onPress: () => {
                 try { reloadPhone(); } catch { setError('Couldn’t open the templates on this phone.'); }
               } }} />
-              <Button variant="ghost" label="View affected copies" onPress={() =>
-                Alert.alert('Affected phone copies', unreadable.join('\n'))} />
+              <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
             </>}
             {!selecting && <Button label="New template" variant="secondary" onPress={startNew} />}
             <SearchField outlined label="Search templates" value={search} onChangeText={setSearch} editable={!selecting} />
+            <PageControls page={page} placement="header" />
             {!managed && <Notice message={notice ?? ''} tone="success" />}
           </>
         }
         ItemSeparatorComponent={selecting ? undefined : Divider}
         renderSectionHeader={({ section }) => section.key === 'personal' && !selecting ? <View style={styles.selection}>
-          <Button label="Select" variant="ghost" onPress={() => { setSelecting(true); setNotice(undefined); }} />
+          <Button label="Select" variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
         </View> : null}
         renderItem={({ item }) => selecting ? <ChoiceRow label={item.title}
           detail={libraryStatus(item)} checked={selected.includes(item.id)} disabled={saving}
           onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} />
           : <TemplateCard item={item} featured={item.builtIn && !search.trim() && isFeaturedStarter(item.id)}
             onPreview={() => { Keyboard.dismiss(); setPreviewState({ mode: 'library', id: item.id }); }}
-            onManage={() => { setError(undefined); setNotice(undefined); setManagedId(item.id); }} />}
+            onManage={() => { setError(undefined); setNotice(undefined); setLibraryDialog(undefined); setManagedId(item.id); }} />}
         ListEmptyComponent={loading ? <ActivityIndicator accessibilityLabel="Loading templates" color={colors.action} style={styles.loader} />
           : loadError ? undefined
           : <Text style={styles.empty}>{search.trim() ? 'No matching templates.' : 'No templates yet.'}</Text>}
       />
-      {selecting && <View>
+      {selecting && <ActionFooter pinned>
+        {selectionAttempted && !selected.length && <FieldError message="Select at least one template." />}
         <Notice message={error ?? ''} />
         <Button label={saving ? 'Deleting…' : `Delete selected (${selected.length})`} icon="trash-outline" variant="danger"
-          busy={saving} disabled={!selected.length || saving} onPress={confirmSelection} />
-      </View>}
+          busy={saving} disabled={saving} onPress={confirmSelection} />
+      </ActionFooter>}
       {previewModal}
+      {libraryDialog?.kind === 'copies' && <Dialog title="Affected phone copies" message={unreadable.join('\n')}
+        closeLabel="Done" onClose={() => setLibraryDialog(undefined)} />}
+      {libraryDialog?.kind === 'selection' && <Dialog
+        title={`Delete ${selected.length} ${selected.length === 1 ? 'template' : 'templates'}?`}
+        message="Public links to these templates will stop working. Existing rounds keep their questions."
+        onClose={() => setLibraryDialog(undefined)}>
+        <Button label="Delete selected" variant="danger" onPress={() => {
+          setLibraryDialog(undefined);
+          if (libraryDialog.current()) void deleteSelected();
+        }} />
+      </Dialog>}
       {managed ? (
-        <Dialog title={managed.title} closeLabel="Close options" onClose={() => { if (!saving) setManagedId(undefined); }}>
+        <Dialog title={deleteItem ? `${deleteLabel}?` : managed.title}
+          message={deleteItem ? managed.alsoOnline ? 'Your private online copy will still be in My templates.'
+            : `“${managed.title}” will be removed from your templates.` : undefined}
+          closeLabel={deleteItem ? 'Cancel' : 'Close options'} onClose={() => {
+            if (saving) return;
+            if (deleteItem) setLibraryDialog(undefined);
+            else setManagedId(undefined);
+          }}>
           <Notice message={notice ?? ''} tone="success" />
           <Notice message={error ?? ''} />
-          <Button label="Edit template" onPress={() => { setManagedId(undefined); startEdit(managed); }} disabled={saving} />
-          {managed.phone && managed.borrowed && managed.sourceShareId && !managed.alsoOnline && <Button label="Save privately online" variant="secondary"
-            disabled={saving} onPress={() => void manage(managed, 'online')} />}
-          {managed.sourceId && sessionId && <SourceCredit sourceId={managed.sourceId} sessionId={sessionId}
-            onOpen={id => { setManagedId(undefined); router.push({ pathname: '/t/[id]', params: { id } }); }} />}
-          {managed.isPublic && <>
-            <Button label="Share link" onPress={() => void manage(managed, 'share')} variant="secondary" disabled={saving} />
-            <Button label="Unpublish template" onPress={() => void manage(managed, 'unpublish')} variant="ghost" disabled={saving} />
+          {deleteItem ? <Button label={deleteLabel} variant="danger" onPress={() => {
+            setLibraryDialog(undefined);
+            if (deleteItem.current()) void manage(managed, 'delete');
+          }} /> : <>
+            <Button label="Edit template" onPress={() => { setManagedId(undefined); startEdit(managed); }} disabled={saving} />
+            {managed.phone && managed.borrowed && managed.sourceShareId && !managed.alsoOnline && <Button label="Save privately online" variant="secondary"
+              disabled={saving} onPress={() => void manage(managed, 'online')} />}
+            {managed.sourceId && sessionId && <SourceCredit key={`${sessionId}:${managed.sourceId}`} sourceId={managed.sourceId} sessionId={sessionId}
+              onOpen={id => { setManagedId(undefined); router.push({ pathname: '/t/[id]', params: { id } }); }} />}
+            {managed.isPublic && <>
+              <Button label="Share link" onPress={() => void manage(managed, 'share')} variant="secondary" disabled={saving} />
+              <Button label="Unpublish template" onPress={() => void manage(managed, 'unpublish')} variant="ghost" disabled={saving} />
+            </>}
+            <Button label={deleteLabel} onPress={confirmDelete} variant="danger" disabled={saving} />
           </>}
-          <Button label={managed.alsoOnline ? 'Remove phone copy' : 'Delete template'} onPress={() => confirmDelete(managed)} variant="danger" disabled={saving} />
         </Dialog>
       ) : null}
     </Screen>
@@ -586,7 +615,6 @@ function SourceCredit({ sourceId, sessionId, onOpen }: { sourceId: string; sessi
   const [credit, setCredit] = useState<{ title: string; shareId: string }>();
   useEffect(() => {
     const request = new AbortController();
-    setCredit(undefined);
     templateClient(sessionId).getTemplate({ id: sourceId }, { signal: request.signal }).then(value => {
       if (!request.signal.aborted && isApiSessionCurrent(sessionId) && value.listed && value.shareId) {
         setCredit({ title: value.name, shareId: value.shareId });
@@ -658,10 +686,10 @@ function TemplatePreview({ item, sessionId, latest, saved, error, onRetry, onUse
             accessible accessibilityLabel={`Question ${index + 1}, ${question.prompt}`}>
             <Text style={styles.promptText}>{question.prompt}</Text><Text style={styles.promptNumber}>{index + 1}</Text>
           </View>)}
-          {item.sourceId && sessionId && <SourceCredit sourceId={item.sourceId} sessionId={sessionId} onOpen={onSource} />}
+          {item.sourceId && sessionId && <SourceCredit key={`${sessionId}:${item.sourceId}`} sourceId={item.sourceId} sessionId={sessionId} onOpen={onSource} />}
           <Button label={latest ? 'Apply my edits to this version'
             : `Use ${item.questions.length} ${item.questions.length === 1 ? 'question' : 'questions'}`} onPress={onUse} />
-        </> : error ? <Notice message={error} action={onRetry ? { label: 'Retry', onPress: onRetry } : undefined} />
+        </> : error ? <ErrorState message={error} action={onRetry ? { label: 'Retry', onPress: onRetry } : undefined} />
           : <ActivityIndicator accessibilityLabel="Loading template" color={colors.action} />}
       </View>
     </ScrollScreen>

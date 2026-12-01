@@ -42,10 +42,17 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
   const auth = endpoint('EXPO_PUBLIC_AUTH_URL', process.env.EXPO_PUBLIC_AUTH_URL ?? 'http://127.0.0.1:4433', local);
   const { suffix, scheme, label } = variants[profile];
   const pushFixture = local && process.env.LOCAL_PUSH_FIXTURE === 'true';
-  const pushDisabled = local || process.env.STORE_PUSH_DISABLED === 'true';
-  const firebaseIos = pushDisabled ? undefined : process.env.GOOGLE_SERVICES_IOS;
-  const firebaseAndroid = pushDisabled ? undefined : process.env.GOOGLE_SERVICES_ANDROID;
+  const releasePush = !local && (profile === 'prod' || process.env.MOBILE_PUSH_REQUIRED === 'true');
+  const firebaseIos = local ? undefined : process.env.GOOGLE_SERVICES_IOS;
+  const firebaseAndroid = local ? undefined : process.env.GOOGLE_SERVICES_ANDROID;
+  const firebaseAndroidEnabled = Boolean(firebaseAndroid)
+    || (profile !== 'local' && process.env.MOBILE_FIREBASE_ANDROID_ENABLED === 'true');
+  const apsEnvironment = releasePush ? 'production' : firebaseIos ? 'development' : undefined;
   const crashDsn = process.env.CRASH_REPORTS_ENABLED === 'true' ? process.env.EXPO_PUBLIC_CRASH_DSN : undefined;
+  const mobileSourceSha256 = process.env.MOBILE_SOURCE_SHA256;
+  if (mobileSourceSha256 && !/^[0-9a-f]{64}$/.test(mobileSourceSha256)) {
+    throw new Error('MOBILE_SOURCE_SHA256 must be a lowercase SHA-256 digest.');
+  }
   const crashUrl = crashDsn ? URL.parse(crashDsn) : undefined;
   if (process.env.CRASH_REPORTS_ENABLED === 'true' && (!crashUrl?.hostname || !crashUrl.username
       || crashUrl.password || crashUrl.search || crashUrl.hash
@@ -60,7 +67,7 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
         'application-identifier': simulatorAppId,
         'keychain-access-groups': [simulatorAppId],
       }
-    : firebaseIos ? { ...ios.entitlements, 'aps-environment': 'development' } : ios.entitlements;
+    : apsEnvironment ? { ...ios.entitlements, 'aps-environment': apsEnvironment } : ios.entitlements;
 
   return {
     ...config,
@@ -106,7 +113,8 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
           includeSourceContext: false,
         },
       }],
-      ...(firebaseIos || firebaseAndroid ? ['@react-native-firebase/app', '@react-native-firebase/messaging'] : []),
+      ...(releasePush ? ['./plugins/release-push.cjs'] : []),
+      ...(firebaseIos || firebaseAndroidEnabled ? ['@react-native-firebase/app', '@react-native-firebase/messaging'] : []),
     ],
     extra: {
       ...config.extra,
@@ -116,8 +124,9 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
       apiBaseUrl: api.href.replace(/\/$/, ''),
       authBaseUrl: auth.href.replace(/\/$/, ''),
       crashReporting: { dsn: crashDsn, smoke: crashSmoke },
+      mobileSourceSha256,
       pushFixture,
-      firebasePush: { ios: Boolean(firebaseIos), android: Boolean(firebaseAndroid) },
+      firebasePush: { ios: Boolean(firebaseIos), android: firebaseAndroidEnabled },
     },
   };
 }

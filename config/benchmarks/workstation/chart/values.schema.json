@@ -126,6 +126,10 @@
           "type": "boolean"
         },
         "senderMode": {"enum": ["subscriptions-only", "firebase"]},
+        "alertmanagerRoute": {
+          "description": "Select the default dashboard-only Alertmanager Secret key or an optional staffed configuration held in OpenBao.",
+          "enum": ["dashboard", "staffed"]
+        },
         "senderReplicas": {
           "const": 1
         },

@@ -143,7 +143,6 @@ export const api = {
       },
     }),
 
-  lookupPerson: async (username: string, sessionId: string) => clients(sessionId).people.lookupPerson({ username: username.replace(/^@/, '') }),
   removeFriend: (id: string, sessionId: string) => clients(sessionId).people.removeFriend({ id }),
   blockPerson: (id: string, sessionId: string) => clients(sessionId).people.blockPerson({ id }),
   sendFriendRequest: (recipientId: string, sessionId: string) => clients(sessionId).people.sendFriendRequest({ friendRequestInput: { recipientId } }),

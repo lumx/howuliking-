@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { act } from 'react';
+import { mountProvider, registerProvider } from './provider-fixture.mjs';
+
+const react = JSON.stringify(import.meta.resolve('react'));
+registerProvider('/(tabs)/index.tsx', {
+  'react-native': 'export const Text = ({ children }) => { home.text.push(children); return null; }; export const View = ({ children }) => children;',
+  'expo-router/react-navigation': 'export const CommonActions = { setParams: params => ({ type: "SET_PARAMS", payload: { params } }) };',
+  'expo-router': `import { useEffect } from ${react};
+    export const useFocusEffect = effect => useEffect(effect, [effect]);
+    export const useLocalSearchParams = () => home.params, useNavigation = () => home.navigation, useRouter = () => home.router;`,
+  '@/components/feed-cards': `import { createElement, Fragment } from ${react};
+    export const FeedList = props => { home.list = props; return createElement(Fragment, null, props.header, props.emptyContent); };`,
+  '@/components/feed-filters': `export const defaultRoundFilters = { includeHidden: false }, feedViews = { active: 'To vote', rounds: 'My rounds' };
+    export const roundFilterSummary = filters => filters.includeHidden ? 'Includes hidden' : '';
+    export const FeedFilters = props => { home.filters = props; return null; };`,
+  '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
+  '@/components/ui': `const container = ({children}) => children;
+    export const Card = container, Screen = container, Notice = () => null, Segments = props => { home.segments = props; return null; };
+    export const Button = ({ label, onPress }) => { home.actions.set(label, onPress); return null; };
+    export const IconButton = Button;`,
+  '@/activity-read': `export const useActivityUnreadCount = () => home.unreadCount;
+    export const useActivityRead = () => ({ beginInboxVisit: () => 'bell-visit' });`,
+  '@/product-analytics': 'export const useProductAnalytics = () => ({ record() {} });',
+  '@/round-upload': 'export const useRoundUpload = () => ({});',
+  '@/use-home-feed': 'export const useHomeFeed = () => home.feed;',
+  '@/use-directory': 'export const useDirectory = (_kind, _search, enabled) => { home.readFriends = enabled; return home.friends; };',
+  '@/theme': 'export const themedStyles = () => () => ({}), useColors = () => ({}), spacing = {}, typography = {}, radius = {};',
+  '@/test-ids': 'export const testIds = {home: {}};',
+});
+
+const { default: Home } = await import('../app/(tabs)/index.tsx');
+
+async function screen({ view = 'active', feed, friends, unreadCount = 0 } = {}) {
+  globalThis.home = {
+    params: { view },
+    unreadCount,
+    feed: { ready: true, sections: [], search: '', ...feed },
+    friends: { items: [], ...friends },
+    actions: new Map(),
+    text: [],
+    links: [],
+    navigation: { dispatch: action => Object.assign(home.params, action.payload.params) },
+    router: { push: link => home.links.push(link) },
+  };
+  return mountProvider(Home, () => undefined);
+}
+
+test('the notification bell shows an accessible unread count and opens the inbox', async () => {
+  const app = await screen({ unreadCount: 123 });
+  try {
+    assert.ok(globalThis.home.text.includes('99+'));
+    globalThis.home.actions.get('Notifications, 123 unread')();
+    assert.deepEqual(globalThis.home.links, [{ pathname: '/activity', params: { inboxVisit: 'bell-visit' } }]);
+  } finally { await app.close(); }
+});
+
+test('empty voting shows how to get started once the friends list is confirmed empty', async () => {
+  const app = await screen();
+  try {
+    assert.equal(home.readFriends, true);
+    assert.ok(home.text.includes('Add your first friend'));
+    assert.ok(home.text.some(text => text.includes('How’s this outfit?')));
+    home.actions.get('Add friends')();
+    assert.deepEqual(home.links, [{ pathname: '/friends', params: { view: 'add' } }]);
+  } finally { await app.close(); }
+});
+
+test('connections and unavailable friend data use neutral voting copy', async () => {
+  for (const friends of [{ items: [{ id: 'friend' }] }, { loading: true }, { error: 'Offline' }]) {
+    const app = await screen({ friends });
+    try {
+      assert.ok(home.text.includes('Nothing to vote on yet'));
+      assert.equal(home.actions.has('Add friends'), true);
+    } finally { await app.close(); }
+  }
+});
+
+test('empty My rounds can start a draft and still offers access to hidden rounds', async () => {
+  const app = await screen({ view: 'rounds' });
+  try {
+    assert.ok(home.text.includes('Make a round to get feedback'));
+    assert.equal(home.list.searchVisible, false);
+    home.actions.get('Start a draft')();
+    assert.deepEqual(home.links, ['/new-round']);
+    await act(async () => home.actions.get('Filters')());
+    await act(async () => home.filters.onApply({ includeHidden: true }));
+    assert.equal(home.readFriends, false);
+    assert.equal(home.list.emptyContent, undefined);
+    assert.equal(home.list.searchVisible, true);
+    assert.equal(home.list.emptyAction.label, 'Clear filters');
+  } finally { await app.close(); }
+});
+
+test('switching Home sections updates the mounted screen’s params', async () => {
+  const app = await screen();
+  try {
+    home.segments.onChange('rounds');
+    assert.equal(home.params.view, 'rounds');
+  } finally { await app.close(); }
+});
+
+test('populated, searching, and failed feeds skip onboarding', async () => {
+  for (const feed of [{ sections: [{ data: [{ id: 'round' }] }] }, { search: 'outfit' }, { error: 'Offline' }, { ready: false }]) {
+    const app = await screen({ view: 'rounds', feed });
+    try {
+      assert.equal(home.readFriends, false);
+      assert.equal(home.list.emptyContent, undefined);
+    } finally { await app.close(); }
+  }
+});

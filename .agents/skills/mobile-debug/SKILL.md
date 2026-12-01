@@ -1,9 +1,11 @@
 ---
 name: mobile-debug
-description: Diagnose local Expo builds and signed Android device rehearsals, including ADB, auth, telemetry and session relaunch.
+description: Diagnose local Expo builds, signed device rehearsals and invited-beta push delivery.
 ---
 
 # Mobile debugging
+
+- If an invited-beta phone misses a notification, verify the installed build uses the expected Firebase project, then check OS permission and **Push on this phone**. Verify the actual beta namespace runs the Firebase sender with matching credentials. Record provider acceptance, observed handset arrival and the authorized tap destination separately. [Private beta release procedure](../../../docs/runbooks/android-push-release-check.md#private-beta-release)
 
 - For the signed dev handset session, run `scripts/mac-device check` from a zsh login shell. Start the rehearsal with `scripts/mac-device observe` after shutdown. Use the [device checklist](../../../docs/runbooks/android-push-release-check.md#macbook-with-one-android-phone) for the HTTPS forwards, dashboards and synthetic accounts. After a Wi-Fi reconnect, verify the selected transport with `adb -s "$serial" reverse --list`. The commands below target the local profile.
 

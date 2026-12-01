@@ -1,12 +1,13 @@
-import { type ComponentRef, type PropsWithChildren, useRef, useState } from 'react';
+import { type ComponentRef, type PropsWithChildren, useEffect, useRef, useState } from 'react';
 import { useIsFocused } from 'expo-router';
-import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, Modal, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, TextField } from '@/components/ui';
+import { Button, KeyboardLayout, TextField } from '@/components/ui';
 import { radius, spacing, themedStyles, typography } from '@/theme';
 
 type DialogProps = PropsWithChildren<{
   title: string;
+  message?: string;
   onClose: () => void;
   onDismiss?: () => void;
   visible?: boolean;
@@ -19,24 +20,36 @@ export function Dialog(props: DialogProps) {
   return <AppDialog {...props} visible={focused && (props.visible ?? true)} onDismiss={focused ? props.onDismiss : undefined} />;
 }
 
-export function AppDialog({ title, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, children }: DialogProps) {
+export function AppDialog({ title, message, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, children }: DialogProps) {
   const styles = useStyles();
   const heading = useRef<ComponentRef<typeof Text>>(null);
+  const announcedTitle = useRef<string>(undefined);
   const Content = scroll ? ScrollView : View;
+  useEffect(() => {
+    if (!visible) announcedTitle.current = undefined;
+    else if (announcedTitle.current !== undefined && announcedTitle.current !== title && heading.current) {
+      announcedTitle.current = title;
+      AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+    }
+  }, [title, visible]);
   return (
     <Modal transparent visible={visible} onRequestClose={onClose} onDismiss={onDismiss} onShow={() => {
-      if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+      if (heading.current) {
+        announcedTitle.current = title;
+        AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
+      }
     }}>
       <SafeAreaView style={styles.overlay}>
-        <KeyboardAvoidingView style={styles.layout} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardLayout style={styles.layout}>
           <View style={styles.panel} accessibilityViewIsModal>
             <Content style={styles.scroll} {...(scroll ? { keyboardShouldPersistTaps: 'handled' as const, bounces: false } : {})}>
               <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>{title}</Text>
+              {message ? <Text style={styles.message}>{message}</Text> : null}
               {children}
             </Content>
             <Button label={closeLabel} variant="ghost" onPress={onClose} />
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardLayout>
       </SafeAreaView>
     </Modal>
   );
@@ -64,8 +77,9 @@ export function DialogPrompt({ label, submitLabel, maxLength, multiline, onSubmi
 
 const useStyles = themedStyles((colors) => ({
   overlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.55)' },
-  layout: { flex: 1, justifyContent: 'center', padding: spacing.md },
+  layout: { justifyContent: 'center', padding: spacing.md },
   panel: { backgroundColor: colors.canvas, borderRadius: radius.surface, padding: spacing.md, maxHeight: '95%' },
   title: { ...typography.heading, color: colors.ink, marginBottom: spacing.md },
+  message: { ...typography.body, color: colors.muted, marginBottom: spacing.md },
   scroll: { flexGrow: 0, flexShrink: 1 },
 }));

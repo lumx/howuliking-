@@ -40,7 +40,7 @@ registerProvider('template-discovery.tsx', {
   '@/phone-templates': 'export const matchesPublicSnapshot = () => false, savePhoneCopy = (...args) => fixture.savePhoneCopy(...args);',
   '@/use-directory': 'export const templateRow = row => row;',
   '@/save-template': 'export const copyOrRetryTemplate = () => {};',
-  './ui': `export const SearchField = () => null, Divider = () => null;
+  './ui': `export const SearchField = () => null, Divider = () => null, ErrorState = () => null;
     export const Button = props => {
       if (props.label === 'Use template') fixture.useTemplate = props.onPress;
       if (props.label === 'Report') fixture.report = props;
@@ -50,6 +50,7 @@ registerProvider('template-discovery.tsx', {
     export const ButtonRow = ({ children }) => children;
     export const IconButton = () => null;`,
   '@/client-policy': 'export const searchDebounceMs = 1;',
+  '@/use-focused-reload': `export * from ${JSON.stringify(import.meta.resolve('../src/use-focused-reload.ts'))};`,
   './template-art': 'export const TemplateCover = () => null, TemplateThumbnail = () => null;',
   './dialog': 'export const Dialog = () => null;',
   './action-row': 'export const ChoiceRow = () => null;',

@@ -16,10 +16,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"api": "api", "sender": "notification-service", "migrate": "migrate"}
 CONTEXTS = {"nginx": "config/images/auth-ingress", "redis": "config/images/redis",
-            "kratos": "config/images/kratos", "model": "config/openmoderate", "ppocr": "config/images/ppocr"}
+            "kratos": "config/images/kratos", "model": "config/openmoderate", "ppocr": "config/images/ppocr",
+            "storage": "config/images/storage"}
 # Linux/amd64 manifest of the chart's PgDog v0.1.65.
 PGDOG = "ghcr.io/pgdogdev/pgdog@sha256:dc03f1e6c1b3b8da4df6fdf281e1fe8430dbbfb954a6b893a6e111d75569d296"
-NAMES = [*TARGETS, *CONTEXTS, "pgdog", "storage"]
+NAMES = [*TARGETS, "nginx", "redis", "kratos", "model", "ppocr", "pgdog", "storage"]
 
 
 def run(*args):
@@ -37,10 +38,13 @@ def metadata(archive):
         config = read("blobs/" + manifest["config"]["digest"].replace(":", "/"))
         if (config["os"], config["architecture"]) != ("linux", "amd64"):
             raise ValueError(f"Expected linux/amd64 in {archive.name}")
-        return descriptor["annotations"]["org.opencontainers.image.ref.name"], digest
+        annotations = descriptor["annotations"]
+        tag = annotations.get("io.containerd.image.name") or annotations["org.opencontainers.image.ref.name"]
+        return tag, digest, manifest["config"]["digest"]
 
 
 MONITORING = ("prometheus", "grafana", "loki", "tempo", "alloy", "alertmanager", "blackbox", "postgres-exporter", "redis-exporter")
+MONITORING_CONTEXTS = {"grafana": "config/images/grafana", "tempo": "config/images/tempo"}
 
 
 def build(directory, monitoring=False):
@@ -55,7 +59,7 @@ def build(directory, monitoring=False):
         for name in (MONITORING if monitoring else NAMES):
             tag = f"localhost/howuliking-live-{name}:candidate"
             archive = stage / f"{name}.oci"
-            upstream = monitoring or name == "storage"
+            upstream = monitoring and name not in MONITORING_CONTEXTS
             if upstream:
                 ref = re.search(rf"^  {name}: (\S+@sha256:[a-f0-9]{{64}})$", defaults, re.M)[1]
                 # Stream upstream blobs to the shared output volume, outside Podman image storage.
@@ -72,42 +76,86 @@ def build(directory, monitoring=False):
                 run("podman", "pull", "--platform", "linux/amd64", PGDOG)
                 run("podman", "tag", PGDOG, tag)
             else:
-                context = ["--target", TARGETS[name], "."] if name in TARGETS else [CONTEXTS[name]]
+                context = ["--target", TARGETS[name], "."] if name in TARGETS else [
+                    MONITORING_CONTEXTS[name] if monitoring else CONTEXTS[name]]
                 host_options = []
-                if platform.system() == "Darwin" and platform.machine() == "arm64" and name in {"nginx", "redis", "kratos"}:
+                if platform.system() == "Darwin" and platform.machine() == "arm64" and name in {"nginx", "redis", "kratos", "grafana", "tempo", "storage"}:
                     # Alpine's emulated resolver can fail even when the Mac resolves these build endpoints.
-                    hosts = ["dl-cdn.alpinelinux.org"]
-                    if name == "kratos":
+                    hosts = [] if name == "tempo" else ["dl-cdn.alpinelinux.org"]
+                    if name in {"kratos", "tempo"}:
                         hosts += ["codeload.github.com", "proxy.golang.org", "sum.golang.org", "storage.googleapis.com"]
                     for host in hosts:
                         host_options.extend(["--add-host", f"{host}:{socket.gethostbyname(host)}"])
                 run("podman", "build", "--platform", "linux/amd64", *host_options, "-t", tag, *context)
             if not upstream:
                 run("podman", "save", "--format", "oci-archive", "-o", archive, tag)
-            _, digest = metadata(archive)
+            _, digest, _ = metadata(archive)
             values[name] = f"howuliking.invalid/{name}@{digest}"
-        (stage / "images.json").write_text(json.dumps({"images": values}, indent=2) + "\n")
-        shutil.copy2(__file__, stage / "workstation-images")
-        with (stage / "SHA256SUMS").open("w") as checksums:
-            for path in sorted(stage.iterdir()):
-                if path.name != "SHA256SUMS":
-                    with path.open("rb") as stream:
-                        checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-                    checksums.write(f"{checksum}  {path.name}\n")
-        stage.rename(directory)
+        finish_bundle(stage, directory, {"images": values})
+
+
+def finish_bundle(stage, directory, values):
+    (stage / "images.json").write_text(json.dumps(values, indent=2) + "\n")
+    shutil.copy2(__file__, stage / "workstation-images")
+    with (stage / "SHA256SUMS").open("w") as checksums:
+        for path in sorted(stage.iterdir()):
+            if path.name != "SHA256SUMS":
+                with path.open("rb") as stream:
+                    checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+                checksums.write(f"{checksum}  {path.name}\n")
+    stage.rename(directory)
+
+
+def export_identity(directory, images, scanned):
+    """Export only the Linux images that passed the sign-in and recovery rehearsal."""
+    if directory.exists():
+        raise ValueError("Choose a fresh output directory")
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
+        stage = Path(temp) / "images"
+        stage.mkdir()
+        values = {}
+        for name, tag in images.items():
+            archive = stage / f"{name}.oci"
+            # Inspect the scanned immutable identity. Containerd returns a manifest digest,
+            # while the classic Docker image store returns the configuration digest.
+            expected = subprocess.check_output(
+                ["docker", "image", "inspect", "--platform", "linux/amd64", "--format", "{{.Id}}", scanned[name]],
+                text=True).strip()
+            run("docker", "save", "--platform", "linux/amd64", "-o", archive, tag)
+            _, digest, config_digest = metadata(archive)
+            if expected not in (digest, config_digest):
+                raise ValueError(f"{name} export differs from the qualified image")
+            values[name] = f"howuliking.invalid/{name}@{digest}"
+        finish_bundle(stage, directory, identity_values(values))
+
+
+def identity_values(images):
+    registry, name = images["openbao"].split("/", 1)
+    repository, digest = name.split("@")
+    return {"images": images, "openbao": {"server": {"image": {
+        "registry": registry, "repository": repository, "tag": "qualified@" + digest,
+        "pullPolicy": "IfNotPresent"}}}}
 
 
 def install(directory):
     subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=directory, check=True)
-    values = json.loads((directory / "images.json").read_text())["images"]
-    if set(values) not in (set(NAMES), set(NAMES) - {"ppocr"}, set(MONITORING)):
+    overrides = json.loads((directory / "images.json").read_text())
+    values = overrides["images"]
+    if set(values) not in (set(NAMES), set(NAMES) - {"ppocr"}, set(MONITORING), {"kratos", "openbao"}, {"kratos", "openbao", "nginx"}):
         raise ValueError("Incomplete or unexpected image set")
+    expected = identity_values(values) if "openbao" in values else {"images": values}
+    if overrides != expected:
+        raise ValueError("Image bundle contains unexpected Helm settings")
+    imports = []
     for name in values:
         archive = directory / f"{name}.oci"
-        tag, digest = metadata(archive)
+        tag, digest, _ = metadata(archive)
         reference = f"howuliking.invalid/{name}@{digest}"
         if values[name] != reference:
             raise ValueError(f"Image digest mismatch for {name}")
+        imports.append((archive, tag, reference))
+    for archive, tag, reference in imports:
         subprocess.run(["k3s", "ctr", "-n", "k8s.io", "images", "import", str(archive)], check=True)
         subprocess.run(["k3s", "ctr", "-n", "k8s.io", "images", "tag", "--force", tag, reference], check=True)
         subprocess.run(["k3s", "crictl", "inspecti", reference], stdout=subprocess.DEVNULL, check=True)

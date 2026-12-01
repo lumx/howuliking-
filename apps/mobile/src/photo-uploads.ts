@@ -17,6 +17,7 @@ type AndroidTransfers = {
   enqueue(name: string, file: string, url: string, checksum: string, length: number, expiresAt: number, epoch: string | null): Promise<void>;
   takeCompletion(name: string, epoch: string): Promise<{ durationMs: number; status?: number } | null>;
   failed(name: string): Promise<boolean>;
+  uploadedBytes?(name: string): Promise<number>;
   cancel(name: string): Promise<void>;
 };
 
@@ -80,7 +81,7 @@ function transferName(id: string, variant: Variant) {
   return `photo-upload-${id}-${variant}`;
 }
 
-const iosTransfers = new Map<string, { controller: AbortController; completion: Promise<void> }>();
+const iosTransfers = new Map<string, { controller: AbortController; completion: Promise<void>; readonly bytesSent: number }>();
 class TransientPhotoTransferError extends Error {}
 
 async function transfer(job: MediaUploadStatus, key: string, target: MediaUploadTransfer, kind: MediaUploadKind) {
@@ -98,17 +99,21 @@ async function transfer(job: MediaUploadStatus, key: string, target: MediaUpload
     return;
   }
   const controller = new AbortController();
-  const completion = putPhoto(file, target, job, controller.signal).finally(() => iosTransfers.delete(name));
-  iosTransfers.set(name, { controller, completion });
+  let bytesSent = 0;
+  const completion = putPhoto(file, target, job, controller.signal, bytes => { bytesSent = bytes; })
+    .finally(() => iosTransfers.delete(name));
+  iosTransfers.set(name, { controller, completion, get bytesSent() { return bytesSent; } });
   return completion;
 }
 
-async function putPhoto(file: File, target: MediaUploadTransfer, job: MediaUploadStatus, signal: AbortSignal) {
+async function putPhoto(file: File, target: MediaUploadTransfer, job: MediaUploadStatus, signal: AbortSignal,
+    onBytes: (bytes: number) => void) {
   const diagnostic = beginDiagnostic('PHOTO_PUT');
   let status: number;
   try {
     const result = await file.createUploadTask(target.url, {
       httpMethod: 'PUT', headers: target.headers, sessionType: 'background', signal,
+      onProgress: ({ bytesSent }) => onBytes(bytesSent),
     }).uploadAsync();
     status = result.status;
   } catch (failure) {
@@ -125,12 +130,31 @@ async function putPhoto(file: File, target: MediaUploadTransfer, job: MediaUploa
 }
 
 const retryDelays = [2_500, 5_000, 10_000];
-type VariantAttempt = { count: number; retryAt?: number; failed?: boolean };
+type VariantAttempt = { count: number; retryAt?: number; failed?: boolean; complete?: boolean };
 
 // One instance per reconciliation loop. Reopening the app or tapping Retry checks the same reservation.
 export class RoundPhotoTransfers {
   private started = false;
   private attempts = new Map<Variant, VariantAttempt>();
+  private staged = new Set<Variant>();
+
+  async percentUploaded(id: string, input: MediaUploadInput) {
+    const sizes = [input.detail?.byteLength ?? 0, input.thumbnail?.byteLength ?? 0];
+    const total = sizes[0] + sizes[1];
+    if (!total) return undefined;
+    const sent = await Promise.all(variants.map(async (variant, index) => {
+      const size = sizes[index];
+      if (!size || this.staged.has(variant)) return size;
+      const name = transferName(id, variant);
+      const attempt = this.attempts.get(variant);
+      const bytes = Platform.OS === 'android' ? await androidTransfers().uploadedBytes?.(name)
+        : attempt?.complete ? size : iosTransfers.get(name)?.bytesSent ?? (attempt ? 0 : undefined);
+      return bytes !== undefined && Number.isFinite(bytes) ? Math.min(size, Math.max(0, bytes)) : undefined;
+    }));
+    const [detail, thumbnail] = sent;
+    if (detail === undefined || thumbnail === undefined) return undefined;
+    return Math.floor((detail + thumbnail) * 100 / total);
+  }
 
   needsReservation(job: MediaUploadStatus) {
     const now = Date.now();
@@ -147,6 +171,7 @@ export class RoundPhotoTransfers {
     const expiresAt = job.uploadUntil.getTime();
     if (job.status !== 'UPLOADING' || Date.now() >= expiresAt) return;
     const targets = job.transfers ?? [];
+    this.staged = new Set(targets.length ? variants.filter(variant => targets.every(target => target.variant !== variant)) : []);
     // A lost PUT response can still leave the file staged. Only the refreshed reservation can tell.
     for (const variant of this.attempts.keys()) {
       if (!targets.some((target) => target.variant === variant)) this.attempts.delete(variant);
@@ -156,7 +181,7 @@ export class RoundPhotoTransfers {
       if (previous && (previous.retryAt === undefined || Date.now() < previous.retryAt)) continue;
       const attempt: VariantAttempt = { count: (previous?.count ?? 0) + 1 };
       this.attempts.set(target.variant, attempt);
-      void transfer(job, key, target, 'ROUND').catch((failure) => {
+      void transfer(job, key, target, 'ROUND').then(() => { attempt.complete = true; }).catch((failure) => {
         const retryAt = Date.now() + (retryDelays[attempt.count - 1] ?? Infinity);
         if (failure instanceof TransientPhotoTransferError && retryAt < expiresAt) {
           attempt.retryAt = retryAt;

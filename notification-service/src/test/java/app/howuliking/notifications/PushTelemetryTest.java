@@ -38,7 +38,7 @@ class PushTelemetryTest {
                     var providerSpan = (ReadableSpan) Span.current();
                     assertThat(providerSpan.getParentSpanContext()).isEqualTo(dispatch.getSpanContext());
                     assertThat(MDC.get("spanId")).isEqualTo(providerSpan.getSpanContext().getSpanId());
-                    return List.of(PushGateway.Outcome.ACCEPTED);
+                    return new PushGateway.SendResult(List.of(PushGateway.Outcome.ACCEPTED));
                 });
                 assertThat(MDC.get("spanId")).isEqualTo(dispatch.getSpanContext().getSpanId());
                 throw new IllegalStateException("fixture");

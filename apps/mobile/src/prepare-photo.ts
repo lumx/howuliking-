@@ -145,6 +145,7 @@ export async function preparePhoto(uri: string, kind: MediaUploadKind, requested
   try {
     const context = ImageManipulator.manipulate(uri, { maxWidth: bounds, maxHeight: bounds });
     try {
+      if (frame.rotation) context.rotate(frame.rotation);
       const source = await context.renderAsync();
       try {
         const original = { x: 0, y: 0, width: source.width, height: source.height };
@@ -153,7 +154,8 @@ export async function preparePhoto(uri: string, kind: MediaUploadKind, requested
           file = await prepareVariant(source, detail, detailCrop, original);
           preview = await prepareVariant(source, thumbnail, thumbCrop, original);
         } else {
-          const avatarFrame = { ...centeredPhotoFrame(frame.sourceRevision), thumbX: frame.thumbX, thumbY: frame.thumbY };
+          const avatarFrame = { ...centeredPhotoFrame(frame.sourceRevision),
+            thumbX: frame.thumbX, thumbY: frame.thumbY, thumbZoom: frame.thumbZoom };
           const avatarCrop = integerFrameRectangles(source.width, source.height, avatarFrame).thumb;
           file = await prepareVariant(source, avatar, avatarCrop, original);
         }

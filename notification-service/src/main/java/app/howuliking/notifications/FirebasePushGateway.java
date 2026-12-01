@@ -3,11 +3,16 @@ package app.howuliking.notifications;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import app.howuliking.events.NotificationEvent;
 import app.howuliking.notifications.PushQueue.Delivery;
 import com.google.auth.oauth2.GoogleCredentials;
+import com.google.firebase.ErrorCode;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
 import com.google.firebase.messaging.AndroidConfig;
@@ -20,6 +25,7 @@ import com.google.firebase.messaging.FirebaseMessagingException;
 import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.MessagingErrorCode;
 import com.google.firebase.messaging.Notification;
+import com.google.firebase.messaging.SendResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +39,7 @@ import org.springframework.util.Assert;
 @Profile({"dev & !prod & !local & !subscriptions-only", "prod & !dev & !local & !subscriptions-only"})
 class FirebasePushGateway implements PushGateway {
     private static final Logger log = LoggerFactory.getLogger(FirebasePushGateway.class);
+    private static final String TITLE = "how u liking?";
     private final FirebaseMessaging messaging;
 
     FirebasePushGateway(FirebaseApp firebase) { this.messaging = FirebaseMessaging.getInstance(firebase); }
@@ -42,41 +49,79 @@ class FirebasePushGateway implements PushGateway {
         return () -> send(messages);
     }
 
-    private List<Outcome> send(List<Message> messages) {
+    private SendResult send(List<Message> messages) {
         try {
-            var batch = messaging.sendEach(messages);
-            int mismatches = 0;
-            var outcomes = new java.util.ArrayList<Outcome>(messages.size());
-            for (var result : batch.getResponses()) {
-                if (result.isSuccessful()) {
-                    outcomes.add(Outcome.ACCEPTED);
-                } else {
-                    var code = result.getException().getMessagingErrorCode();
-                    if (code == MessagingErrorCode.SENDER_ID_MISMATCH) mismatches++;
-                    outcomes.add(failureOutcome(code));
-                }
-            }
-            if (mismatches > 0) log.atWarn().addKeyValue("code", "SENDER_ID_MISMATCH").addKeyValue("affected", mismatches).log("Push provider failure");
-            return outcomes;
+            return outcomes(messaging.sendEach(messages).getResponses(), Instant.now());
         } catch (FirebaseMessagingException failure) {
             log.atWarn().addKeyValue("code", failure.getErrorCode()).addKeyValue("affected", messages.size()).log("Push provider failure");
-            return java.util.Collections.nCopies(messages.size(), Outcome.RETRY);
+            var now = Instant.now();
+            var until = FirebaseRetryPolicy.cooldown(now, FirebaseRetryPolicy.retryAfter(failure.getHttpResponse(), now));
+            return new SendResult(Collections.nCopies(messages.size(), Outcome.RETRY), Map.of(), until);
         }
     }
 
+    static SendResult outcomes(List<SendResponse> responses, Instant now) {
+        int mismatches = 0;
+        int throttled = 0;
+        boolean outage = !responses.isEmpty();
+        Instant outageRetryAfter = null;
+        Instant cooldownUntil = null;
+        var outcomes = new ArrayList<Outcome>(responses.size());
+        var retries = new HashMap<Integer, Instant>();
+        for (var response : responses) {
+            if (response.isSuccessful()) {
+                outage = false;
+                outcomes.add(Outcome.ACCEPTED);
+                continue;
+            }
+
+            var failure = response.getException();
+            var code = failure.getMessagingErrorCode();
+            var http = failure.getHttpResponse();
+            var outcome = failureOutcome(code);
+            var retryAfter = outcome == Outcome.RETRY ? FirebaseRetryPolicy.retryAfter(http, now) : null;
+            boolean unavailable = indicatesProviderFailure(code, failure.getErrorCode());
+            outage &= unavailable;
+            if (unavailable) outageRetryAfter = FirebaseRetryPolicy.later(outageRetryAfter, retryAfter);
+            if (code == MessagingErrorCode.SENDER_ID_MISMATCH) mismatches++;
+            if (code == MessagingErrorCode.QUOTA_EXCEEDED || failure.getErrorCode() == ErrorCode.RESOURCE_EXHAUSTED
+                    || http != null && http.getStatusCode() == 429) {
+                throttled++;
+                retryAfter = FirebaseRetryPolicy.cooldown(now, retryAfter);
+                if (!FirebaseRetryPolicy.isTargetQuota(http)) {
+                    cooldownUntil = FirebaseRetryPolicy.later(cooldownUntil, retryAfter);
+                }
+            }
+            if (retryAfter != null) retries.put(outcomes.size(), retryAfter);
+            outcomes.add(outcome);
+        }
+        if (outage) cooldownUntil = FirebaseRetryPolicy.later(cooldownUntil, FirebaseRetryPolicy.cooldown(now, outageRetryAfter));
+        if (mismatches > 0) log.atWarn().addKeyValue("code", "SENDER_ID_MISMATCH").addKeyValue("affected", mismatches).log("Push provider failure");
+        if (throttled > 0) log.atWarn().addKeyValue("code", "QUOTA_EXCEEDED").addKeyValue("affected", throttled).log("Push provider failure");
+        return new SendResult(outcomes, retries, cooldownUntil);
+    }
+
+    static boolean indicatesProviderFailure(MessagingErrorCode code, ErrorCode error) {
+        return code == MessagingErrorCode.UNAVAILABLE || code == MessagingErrorCode.INTERNAL
+                || code == null && (error == ErrorCode.UNAVAILABLE || error == ErrorCode.INTERNAL
+                        || error == ErrorCode.DEADLINE_EXCEEDED);
+    }
+
     static Outcome failureOutcome(MessagingErrorCode code) {
-        if (code == MessagingErrorCode.UNREGISTERED) return Outcome.INVALID_DEVICE;
-        if (code == MessagingErrorCode.INVALID_ARGUMENT) return Outcome.REJECTED;
-        return Outcome.RETRY;
+        return switch (code) {
+            case UNREGISTERED -> Outcome.INVALID_DEVICE;
+            case INVALID_ARGUMENT -> Outcome.REJECTED;
+            case null, default -> Outcome.RETRY;
+        };
     }
 
     static Message message(Delivery job) {
         String text = switch (NotificationEvent.Kind.valueOf(job.kind())) {
             case FRIEND_REQUEST -> "You have a friend request.";
-            case FRIEND_ACCEPTED -> "A friend accepted your request.";
-            case ROUND_INVITE -> "You have a round to rate.";
+            case FRIEND_ACCEPTED -> "Your friend request was accepted.";
+            case ROUND_INVITE -> "You're invited to vote in a round.";
             case FIRST_BALLOT -> "Your round has its first vote.";
-            case ROUND_CLOSED -> "Voting has ended.";
+            case ROUND_CLOSED -> "Voting on your round has ended.";
         };
         String dispatch = job.dispatchId().toString();
         long remaining = Math.max(0, Duration.between(Instant.now(), job.expiresAt()).toMillis());
@@ -84,11 +129,12 @@ class FirebasePushGateway implements PushGateway {
                 .setAndroidConfig(AndroidConfig.builder().setTtl(remaining)
                         .setNotification(AndroidNotification.builder().setTag(dispatch).build()).build())
                 .setApnsConfig(ApnsConfig.builder()
-                        .setAps(Aps.builder().setAlert(ApsAlert.builder().setTitle("how u liking?").setBody(text).build()).build())
+                        .setAps(Aps.builder().setAlert(ApsAlert.builder().setTitle(TITLE).setBody(text).build()).build())
                         .putHeader("apns-collapse-id", dispatch)
                         .putHeader("apns-expiration", Long.toString(job.expiresAt().getEpochSecond())).build())
                 .putData("dispatchId", dispatch)
-                .setNotification(Notification.builder().setTitle("how u liking?").setBody(text).build())
+                .putData("activityId", job.activityId().toString())
+                .setNotification(Notification.builder().setTitle(TITLE).setBody(text).build())
                 .putData("kind", job.kind()).putData("entityId", job.entityId().toString()).build();
     }
 }

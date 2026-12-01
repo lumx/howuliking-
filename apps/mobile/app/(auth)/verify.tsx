@@ -2,7 +2,7 @@ import type { TextInput } from 'react-native';
 import { type ComponentRef, useCallback, useRef, useState } from 'react';
 import { Redirect, useRouter, useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { AccountLoadingScreen } from '@/components/account-loading-screen';
-import { Button, Header, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
+import { ActionFooter, Button, Header, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
 import { CodeVerificationError, isAuthRateLimit, type AuthMode, useSession } from '@/state';
 import { testIds } from '@/test-ids';
 
@@ -29,7 +29,12 @@ export default function Verify() {
   const previousCodeAction = codeVerified ? 'Select Continue sign-in to finish.' : 'You can still enter the code you already have.';
 
   async function verify() {
-    if (pendingNow.current || code.length !== 6 || !navigation.isFocused()) return;
+    if (pendingNow.current || !navigation.isFocused()) return;
+    if (code.length !== 6) {
+      setFieldError('Enter the 6-digit code.');
+      codeRef.current?.focus();
+      return;
+    }
     flowActive.current = true;
     pendingNow.current = true;
     setPending('verify');
@@ -90,14 +95,16 @@ export default function Verify() {
         setFieldError('');
         setVerificationError('');
       }} autoFocus editable={!pending && !codeVerified} />
-      <Notice message={verificationError} />
-      <Button testID={testIds.auth.verify} label={pending === 'verify' ? 'Verifying…' : codeVerified ? 'Continue sign-in' : 'Verify email'}
-        onPress={verify} disabled={Boolean(pending) || code.length !== 6} />
-      <Notice message={codeRequestCoolingDown ? `Wait before resending. ${previousCodeAction}` : resendFeedback?.message ?? ''}
-        tone={codeRequestCoolingDown ? 'error' : resendFeedback?.tone} />
-      <Button label={pending === 'resend' ? 'Sending…' : 'Resend code'} variant="secondary" onPress={resend}
-        disabled={Boolean(pending) || codeRequestCoolingDown || codeVerified} />
-      <Button label="Use a different email" icon="arrow-back" variant="ghost" onPress={() => router.dismissTo({ pathname: '/(auth)/sign-in', params: { redirect } })} />
+      <ActionFooter>
+        <Notice message={verificationError} />
+        <Button testID={testIds.auth.verify} label={pending === 'verify' ? 'Verifying…' : codeVerified ? 'Continue sign-in' : 'Verify email'}
+          onPress={verify} disabled={Boolean(pending)} />
+        <Notice message={codeRequestCoolingDown ? `Wait before resending. ${previousCodeAction}` : resendFeedback?.message ?? ''}
+          tone={codeRequestCoolingDown ? 'error' : resendFeedback?.tone} />
+        <Button label={pending === 'resend' ? 'Sending…' : 'Resend code'} variant="secondary" onPress={resend}
+          disabled={Boolean(pending) || codeRequestCoolingDown || codeVerified} />
+        <Button label="Use a different email" icon="arrow-back" variant="ghost" onPress={() => router.dismissTo({ pathname: '/(auth)/sign-in', params: { redirect } })} />
+      </ActionFooter>
     </ScrollScreen>
   );
 }

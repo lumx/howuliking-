@@ -1,6 +1,8 @@
 package app.howuliking.notifications;
 
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -20,14 +22,28 @@ class IntentFanout {
 
     record Pending(UUID activity, UUID owner, UUID revision) {}
 
-    int expand(UUID batch) {
-        var pending = jdbc.sql("""
+    int expandHint(UUID batch) {
+        Objects.requireNonNull(batch, "batch");
+        return expand(pending("where i.batch_id = :batch", batch));
+    }
+
+    int recover() {
+        return expand(pending("", null));
+    }
+
+    private List<Pending> pending(String scope, UUID batch) {
+        var query = jdbc.sql("""
                 select i.activity_id, a.user_id, s.revision from notification_intents i
                 join activity_items a on a.id=i.activity_id join push_subscription_versions s on s.user_id=a.user_id
-                where cast(:batch as uuid) is null or i.batch_id=:batch
+                %s
                 order by i.created_at, i.activity_id limit :limit
-                """).param("batch", batch).param("limit", PAGE_SIZE).query((r, i) -> new Pending(r.getObject(1, UUID.class),
-                        r.getObject(2, UUID.class), r.getObject(3, UUID.class))).list();
+                """.formatted(scope)).param("limit", PAGE_SIZE);
+        if (batch != null) query.param("batch", batch);
+        return query.query((r, i) -> new Pending(r.getObject(1, UUID.class),
+                r.getObject(2, UUID.class), r.getObject(3, UUID.class))).list();
+    }
+
+    private int expand(List<Pending> pending) {
         if (pending.isEmpty()) return 0;
         var owners = new LinkedHashMap<UUID, UUID>();
         pending.forEach(row -> owners.put(row.owner(), row.revision()));

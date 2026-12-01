@@ -34,11 +34,12 @@ class FixturePushGateway implements PushGateway {
                     throw new IllegalStateException("Fixture send interrupted", interrupted);
                 }
             }
-            return jobs.stream().map(job -> {
+            var outcomes = jobs.stream().map(job -> {
                 var result = outcome(job);
                 if (log.isTraceEnabled()) log.trace("Fixture provider dispatch={} outcome={}", job.dispatchId(), result);
                 return result;
             }).toList();
+            return new SendResult(outcomes);
         };
     }
 

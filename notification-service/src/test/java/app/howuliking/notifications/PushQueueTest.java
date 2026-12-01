@@ -1,6 +1,9 @@
 package app.howuliking.notifications;
 
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -9,6 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import app.howuliking.events.NotificationEvent;
 import org.flywaydb.core.Flyway;
@@ -22,6 +26,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.boot.health.contributor.Status;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.images.builder.ImageFromDockerfile;
@@ -44,12 +50,15 @@ class PushQueueTest {
             .withExposedPorts(6379);
     private static LettuceConnectionFactory connections;
     private static StringRedisTemplate redis;
+    private static final ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
 
     private static final io.micrometer.core.instrument.MeterRegistry meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
     private static final PushTelemetry telemetry = new PushTelemetry(meters, io.opentelemetry.api.OpenTelemetry.noop());
     private static JdbcClient jdbc;
     private static TransactionTemplate transactions;
     private static UUID preMigrationDevice;
+    private static JdbcClient firebaseRoleJdbc;
+    private static JdbcClient subscriptionsRoleJdbc;
 
     @BeforeAll
     static void upgrade() {
@@ -63,18 +72,86 @@ class PushQueueTest {
         jdbc.sql("update push_deliveries set next_attempt_at = 'infinity' where device_id = :device")
                 .param("device", preMigrationDevice).update();
         migration.target("27").load().migrate();
+        // Recreate both roles as they existed before V52, then upgrade the same schema.
+        migration.target("51").load().migrate();
+        grantPreV52FirebaseSender("howuliking_sender_regression");
+        grantSubscriptionsOnlyWorker("howuliking_subscriptions_regression");
         var current = migration.target("latest").load();
-        assertThat(current.info().current().getVersion().getVersion()).isEqualTo("27");
+        assertThat(current.info().current().getVersion().getVersion()).isEqualTo("51");
         assertThat(current.migrate().migrationsExecuted).isPositive();
         assertThat(current.info().applied()).anyMatch(entry -> entry.getVersion() != null && "28".equals(entry.getVersion().getVersion()));
         assertThat(current.migrate().migrationsExecuted).isZero();
+        firebaseRoleJdbc = roleJdbc("howuliking_sender_regression");
+        subscriptionsRoleJdbc = roleJdbc("howuliking_subscriptions_regression");
         connections = new LettuceConnectionFactory(redisServer.getHost(), redisServer.getMappedPort(6379));
         connections.afterPropertiesSet();
         redis = new StringRedisTemplate(connections);
+        scheduler.initialize();
+    }
+
+    @Test
+    void v52ReadinessRequiresCooldownGrantsForFirebaseButKeepsSubscriptionsRoleLimited() {
+        var management = new WorkerManagement();
+        assertThat(management.pushPrimary(firebaseRoleJdbc, true).health().getStatus()).isEqualTo(Status.DOWN);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                new PushQueue(firebaseRoleJdbc, false, "firebase-fixture").claimDue(UUID.randomUUID()))
+                .hasMessageContaining("push_firebase_cooldowns");
+
+        assertThat(subscriptionsRoleJdbc.sql("select current_user || ':' || coalesce(current_schema(), 'NULL') || ':' || coalesce(to_regclass('push_devices')::text, 'NULL')")
+                .query(String.class).single()).isEqualTo("howuliking_subscriptions_regression:howuliking:push_devices");
+        assertThat(management.pushPrimary(subscriptionsRoleJdbc, false).health().getStatus()).isEqualTo(Status.UP);
+        assertThat(subscriptionsRoleJdbc.sql("select has_table_privilege(current_user, 'howuliking.push_firebase_cooldowns', 'SELECT')").query(Boolean.class).single()).isFalse();
+        assertThat(subscriptionsRoleJdbc.sql("select has_table_privilege(current_user, 'howuliking.push_firebase_cooldowns', 'INSERT')").query(Boolean.class).single()).isFalse();
+        assertThat(subscriptionsRoleJdbc.sql("select has_table_privilege(current_user, 'howuliking.push_firebase_cooldowns', 'UPDATE')").query(Boolean.class).single()).isFalse();
+
+        jdbc.sql("grant select, insert, update on howuliking.push_firebase_cooldowns to howuliking_sender_regression").update();
+        assertThat(management.pushPrimary(firebaseRoleJdbc, true).health().getStatus()).isEqualTo(Status.UP);
+        var worker = new PushQueue(firebaseRoleJdbc, false, "firebase-fixture");
+        assertThat(worker.claimDue(UUID.randomUUID())).isZero();
+        assertThat(worker.extendCooldown(Instant.now().plusSeconds(60))).isTrue();
+    }
+
+    private static JdbcClient roleJdbc(String role) {
+        var baseUrl = postgres.getJdbcUrl();
+        var url = baseUrl + (baseUrl.contains("?") ? "&" : "?") + "currentSchema=howuliking";
+        return JdbcClient.create(new DriverManagerDataSource(url, role, "regression-fixture"));
+    }
+
+    private static void createRegressionRole(String role) {
+        jdbc.sql("create role " + role + " login password 'regression-fixture'").update();
+        jdbc.sql("grant connect on database " + postgres.getDatabaseName() + " to " + role).update();
+        jdbc.sql("grant usage on schema howuliking to " + role).update();
+    }
+
+    private static void grantPreV52FirebaseSender(String role) {
+        createRegressionRole(role);
+        for (String grant : List.of(
+                "grant select (id, deleted_at, suspended_at) on howuliking.accounts to " + role,
+                "grant select (id, closes_at) on howuliking.rounds to " + role,
+                "grant select on howuliking.notification_preferences, howuliking.activity_items, howuliking.visible_activity to " + role,
+                "grant select, insert, update, delete on howuliking.push_deliveries to " + role,
+                "grant select, update (activity_id), delete on howuliking.notification_intents to " + role,
+                "grant select, update (id), delete on howuliking.push_devices to " + role,
+                "grant select, insert (user_id), update (revision, dirty) on howuliking.push_subscription_versions to " + role)) {
+            jdbc.sql(grant).update();
+        }
+    }
+
+    private static void grantSubscriptionsOnlyWorker(String role) {
+        createRegressionRole(role);
+        for (String grant : List.of(
+                "grant select (user_id, revision, dirty), update (dirty) on howuliking.push_subscription_versions to " + role,
+                "grant select (id, deleted_at, suspended_at) on howuliking.accounts to " + role,
+                "grant select (user_id, friend_activity, round_invites, round_updates) on howuliking.notification_preferences to " + role,
+                "grant select (id, user_id, expires_at) on howuliking.push_devices to " + role,
+                "grant select (origin_trace_id, origin_span_id) on howuliking.push_deliveries, howuliking.notification_intents to " + role)) {
+            jdbc.sql(grant).update();
+        }
     }
 
     @AfterAll
     static void disconnect() {
+        scheduler.destroy();
         if (connections != null) connections.destroy();
     }
 
@@ -137,7 +214,7 @@ class PushQueueTest {
         assertThat(worker.forDispatch(current)).filteredOn(job -> job.deviceId().equals(device))
                 .singleElement().matches(job -> !job.eligible());
         worker.completeBatch(expired, List.of(original));
-        worker.retryBatch(expired, List.of(original));
+        worker.retryBatch(expired, List.of(new PushQueue.Retry(original, null)));
         transactions.executeWithoutResult(status -> worker.removeInvalidDevice(expired, original));
         assertThat(jdbc.sql("select delivery_claim from push_deliveries where device_id = :device")
                 .param("device", device).query(UUID.class).single()).isEqualTo(current);
@@ -165,10 +242,10 @@ class PushQueueTest {
                     attempts.add(job);
                     if (attempts.size() == 1) {
                         jdbc.sql("update push_devices set token='rotated-fixture' where id=:id").param("id", device).update();
-                        return List.of(PushGateway.Outcome.INVALID_DEVICE);
+                        return new PushGateway.SendResult(List.of(PushGateway.Outcome.INVALID_DEVICE));
                     }
-                    return List.of(PushGateway.Outcome.ACCEPTED);
-                });
+                    return new PushGateway.SendResult(List.of(PushGateway.Outcome.ACCEPTED));
+                }, scheduler);
         worker.recover();
         worker.recover();
         assertThat(attempts).hasSize(2);
@@ -218,16 +295,16 @@ class PushQueueTest {
         var attempts = new ArrayList<UUID>();
         PushGateway gateway = jobs -> () -> {
             attempts.add(jobs.getFirst().dispatchId());
-            return List.of(PushGateway.Outcome.ACCEPTED);
+            return new PushGateway.SendResult(List.of(PushGateway.Outcome.ACCEPTED));
         };
         var fanout = new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters));
         var interrupted = org.mockito.Mockito.spy(new PushQueue(jdbc));
         org.mockito.Mockito.doThrow(new IllegalStateException("acknowledgement fixture")).when(interrupted)
                 .completeBatch(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyList());
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new DispatchWorker(fanout, interrupted, telemetry, gateway).drain(null))
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new DispatchWorker(fanout, interrupted, telemetry, gateway, scheduler).drain(null))
                 .hasMessage("acknowledgement fixture");
         jdbc.sql("update push_deliveries set next_attempt_at=now() where device_id=:id").param("id", device).update();
-        var recovered = new DispatchWorker(fanout, new PushQueue(jdbc), telemetry, gateway);
+        var recovered = new DispatchWorker(fanout, new PushQueue(jdbc), telemetry, gateway, scheduler);
         recovered.recover();
         recovered.recover();
         assertThat(attempts).hasSize(2);
@@ -242,14 +319,14 @@ class PushQueueTest {
         var attempted = new EnumMap<PushGateway.Outcome, UUID>(PushGateway.Outcome.class);
         org.mockito.Mockito.doThrow(new IllegalStateException("cleanup fixture")).when(queue)
                 .removeInvalidDevice(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
-        var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters)), queue, telemetry, jobs -> () ->
+        var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters)), queue, telemetry, jobs -> () -> new PushGateway.SendResult(
                 jobs.stream().map(job -> {
                     if (job.deviceId().equals(device)) return PushGateway.Outcome.RETRY;
                     var outcome = List.of(PushGateway.Outcome.INVALID_DEVICE, PushGateway.Outcome.ACCEPTED,
                             PushGateway.Outcome.RETRY).get(attempted.size());
                     attempted.put(outcome, job.deviceId());
                     return outcome;
-                }).toList());
+                }).toList()), scheduler);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> worker.drain(null)).hasMessage("cleanup fixture");
         var remaining = jdbc.sql("""
                 select d.device_id from push_deliveries d join push_devices p on p.id=d.device_id
@@ -300,8 +377,8 @@ class PushQueueTest {
         jdbc.sql("update push_devices set session_id=gen_random_uuid() where id=:id").param("id", rebound).update();
 
         var fanout = new IntentFanout(jdbc, cache);
-        fanout.expand(batch);
-        fanout.expand(batch);
+        fanout.expandHint(batch);
+        fanout.expandHint(batch);
         assertThat(jdbc.sql("select device_id from push_deliveries where activity_id=:id")
                 .param("id", activity).query(UUID.class).list()).containsExactlyInAnyOrder(kept, other);
         assertThat(jdbc.sql("select distinct origin_trace_id || origin_span_id from push_deliveries where activity_id=:id")
@@ -313,6 +390,151 @@ class PushQueueTest {
         assertThat(refreshed.revision()).isNotEqualTo(before.revision());
         assertThat(redis.opsForValue().get("hul:push:subscriptions:v1:" + user)).isEqualTo(refreshed.encode());
         jdbc.sql("delete from activity_items where id=:id").param("id", activity).update();
+    }
+
+    @Test
+    void hintedFanoutLeavesOtherBatchesForRecovery() {
+        UUID firstDevice = queueRequest(1);
+        UUID firstActivity = jdbc.sql("delete from push_deliveries where device_id=:id returning activity_id")
+                .param("id", firstDevice).query(UUID.class).single();
+        UUID secondDevice = queueRequest(1);
+        UUID secondActivity = jdbc.sql("delete from push_deliveries where device_id=:id returning activity_id")
+                .param("id", secondDevice).query(UUID.class).single();
+        UUID hintedBatch = UUID.randomUUID();
+        UUID otherBatch = UUID.randomUUID();
+        jdbc.sql("insert into notification_intents(activity_id,batch_id) values (:activity,:batch)")
+                .param("activity", firstActivity).param("batch", hintedBatch).update();
+        jdbc.sql("insert into notification_intents(activity_id,batch_id) values (:activity,:batch)")
+                .param("activity", secondActivity).param("batch", otherBatch).update();
+
+        var fanout = new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters));
+        fanout.expandHint(hintedBatch);
+        assertThat(jdbc.sql("select count(*) from push_deliveries where activity_id=:activity")
+                .param("activity", firstActivity).query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("select count(*) from push_deliveries where activity_id=:activity")
+                .param("activity", secondActivity).query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("select count(*) from notification_intents where batch_id=:batch")
+                .param("batch", otherBatch).query(Integer.class).single()).isEqualTo(1);
+
+        fanout.recover();
+        assertThat(jdbc.sql("select count(*) from push_deliveries where activity_id=:activity")
+                .param("activity", secondActivity).query(Integer.class).single()).isEqualTo(1);
+        jdbc.sql("delete from activity_items where id in (:first,:second)")
+                .param("first", firstActivity).param("second", secondActivity).update();
+    }
+
+    @Test
+    void isolatedRetriesAndExhaustedDevicesDoNotStopBoundedDrain() {
+        UUID firstDevice = queueRequest(30);
+        UUID activity = jdbc.sql("select activity_id from push_deliveries where device_id=:device")
+                .param("device", firstDevice).query(UUID.class).single();
+        var devices = jdbc.sql("select device_id from push_deliveries where activity_id=:activity order by device_id")
+                .param("activity", activity).query(UUID.class).list();
+        UUID retryDevice = devices.get(0);
+        UUID exhaustedDevice = devices.get(1);
+        jdbc.sql("update push_deliveries set attempts=:attempts where device_id=:device")
+                .param("attempts", PushQueue.MAX_ATTEMPTS - 1).param("device", exhaustedDevice).update();
+        var calls = new ArrayList<Integer>();
+        var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters)),
+                new PushQueue(jdbc), telemetry, jobs -> () -> {
+                    calls.add(jobs.size());
+                    var outcomes = jobs.stream().map(job -> job.deviceId().equals(retryDevice)
+                            || job.deviceId().equals(exhaustedDevice)
+                            ? PushGateway.Outcome.RETRY : PushGateway.Outcome.ACCEPTED).toList();
+                    return new PushGateway.SendResult(outcomes);
+                }, scheduler);
+
+        try {
+            worker.drain(null);
+
+            assertThat(calls).containsExactly(PushQueue.BATCH_SIZE, 5);
+            assertThat(jdbc.sql("select count(*) from push_deliveries where activity_id=:activity")
+                    .param("activity", activity).query(Integer.class).single()).isEqualTo(1);
+            assertThat(jdbc.sql("select attempts=1 and delivery_claim is null and next_attempt_at>now() from push_deliveries where device_id=:device")
+                    .param("device", retryDevice).query(Boolean.class).single()).isTrue();
+            assertThat(jdbc.sql("select count(*) from push_deliveries where device_id=:device")
+                    .param("device", exhaustedDevice).query(Integer.class).single()).isZero();
+            assertThat(jdbc.sql("select count(*) from push_deliveries where activity_id=:activity and device_id<>:retry")
+                    .param("activity", activity).param("retry", retryDevice).query(Integer.class).single()).isZero();
+        } finally {
+            jdbc.sql("delete from activity_items where id=:activity").param("activity", activity).update();
+        }
+    }
+
+    @Test
+    void projectCooldownSurvivesAnotherSenderWakeupAndPoll() {
+        UUID firstDevice = queueRequest(30);
+        UUID activity = jdbc.sql("select activity_id from push_deliveries where device_id=:device")
+                .param("device", firstDevice).query(UUID.class).single();
+        String project = "shared-project";
+        var firstQueue = new PushQueue(jdbc, false, project);
+        var secondQueue = new PushQueue(jdbc, false, project);
+        Instant cooldown = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(180);
+        var fanout = new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters));
+        var firstCalls = new ArrayList<Integer>();
+        var first = new DispatchWorker(fanout, firstQueue, telemetry, jobs -> () -> {
+            firstCalls.add(jobs.size());
+            return new PushGateway.SendResult(java.util.Collections.nCopies(jobs.size(), PushGateway.Outcome.RETRY),
+                    Map.of(0, cooldown.plusSeconds(30)), cooldown);
+        }, scheduler);
+        var secondCalls = new ArrayList<Integer>();
+        var second = new DispatchWorker(fanout, secondQueue, telemetry, jobs -> () -> {
+            secondCalls.add(jobs.size());
+            return new PushGateway.SendResult(java.util.Collections.nCopies(jobs.size(), PushGateway.Outcome.ACCEPTED));
+        }, scheduler);
+
+        try {
+            first.drain(null);
+            first.drain(UUID.randomUUID());
+            second.drain(UUID.randomUUID());
+            second.recover();
+
+            assertThat(firstCalls).containsExactly(PushQueue.BATCH_SIZE);
+            assertThat(secondCalls).isEmpty();
+            var retryDeadlines = jdbc.sql("""
+                    select next_attempt_at from push_deliveries where activity_id=:activity and attempts=1 and delivery_claim is null
+                    order by next_attempt_at
+                    """).param("activity", activity).query(OffsetDateTime.class).list().stream()
+                    .map(OffsetDateTime::toInstant).toList();
+            assertThat(retryDeadlines).hasSize(PushQueue.BATCH_SIZE);
+            assertThat(retryDeadlines.subList(0, PushQueue.BATCH_SIZE - 1)).containsOnly(cooldown);
+            assertThat(retryDeadlines.getLast()).isEqualTo(cooldown.plusSeconds(30));
+
+            secondQueue.extendCooldown(cooldown.minusSeconds(30));
+            assertThat(jdbc.sql("select blocked_until from push_firebase_cooldowns where project_id=:project")
+                    .param("project", project).query(OffsetDateTime.class).single().toInstant()).isEqualTo(cooldown);
+            jdbc.sql("update push_firebase_cooldowns set blocked_until=now() where project_id=:project")
+                    .param("project", project).update();
+            second.recover();
+
+            assertThat(secondCalls).containsExactly(5);
+            assertThat(jdbc.sql("select count(*) from push_deliveries where activity_id=:activity")
+                    .param("activity", activity).query(Integer.class).single()).isEqualTo(PushQueue.BATCH_SIZE);
+        } finally {
+            jdbc.sql("delete from activity_items where id=:activity").param("activity", activity).update();
+            jdbc.sql("delete from push_firebase_cooldowns where project_id=:project").param("project", project).update();
+        }
+    }
+
+    @Test
+    void releasesAnExistingClaimWhenAnotherSenderSetsCooldownBeforeDispatch() {
+        UUID device = queueRequest(1);
+        UUID claim = UUID.randomUUID();
+        var queue = new PushQueue(jdbc, false, "claimed-project");
+        var other = new PushQueue(jdbc, false, "claimed-project");
+        var cooldown = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(90);
+        try {
+            assertThat(queue.claimDue(claim)).isOne();
+            other.extendCooldown(cooldown);
+
+            assertThat(queue.forDispatch(claim)).isEmpty();
+            assertThat(jdbc.sql("""
+                    select next_attempt_at from push_deliveries where device_id=:device and delivery_claim is null and attempts=0
+                    """).param("device", device).query(OffsetDateTime.class).single().toInstant()).isEqualTo(cooldown);
+        } finally {
+            jdbc.sql("delete from push_deliveries where device_id=:device").param("device", device).update();
+            jdbc.sql("delete from push_firebase_cooldowns where project_id='claimed-project'").update();
+        }
     }
 
     @Test
@@ -329,10 +551,10 @@ class PushQueueTest {
         var sample = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
         var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, offline, sample)), new PushQueue(jdbc),
                 new PushTelemetry(sample, io.opentelemetry.api.OpenTelemetry.noop()),
-                jobs -> () -> jobs.stream().map(job -> {
+                jobs -> () -> new PushGateway.SendResult(jobs.stream().map(job -> {
                     accepted.add(job.dispatchId());
                     return PushGateway.Outcome.ACCEPTED;
-                }).toList());
+                }).toList()), scheduler);
         worker.recover();
         worker.recover();
         assertThat(accepted).hasSize(1);
@@ -358,8 +580,8 @@ class PushQueueTest {
         var cache = new SubscriptionCache(jdbc, redis, sample);
         var worker = new DispatchWorker(new IntentFanout(jdbc, cache), new PushQueue(jdbc), localTelemetry, jobs -> () -> {
             delivered.countDown();
-            return java.util.Collections.nCopies(jobs.size(), PushGateway.Outcome.ACCEPTED);
-        });
+            return new PushGateway.SendResult(java.util.Collections.nCopies(jobs.size(), PushGateway.Outcome.ACCEPTED));
+        }, scheduler);
         var listener = new NotificationListener(connections, worker, localTelemetry);
         try {
             listener.reconcile();
@@ -383,6 +605,28 @@ class PushQueueTest {
         } finally {
             listener.close();
         }
+    }
+
+    @Test
+    void oneWakeDrainsABurstBeyondEightBatchesWithoutAPoll() {
+        int deviceCount = 9 * PushQueue.BATCH_SIZE;
+        UUID device = queueRequest(deviceCount);
+        UUID activity = jdbc.sql("select activity_id from push_deliveries where device_id=:device")
+                .param("device", device).query(UUID.class).single();
+        var sent = new AtomicInteger();
+        var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters)),
+                new PushQueue(jdbc), telemetry, jobs -> () -> {
+                    sent.addAndGet((int) jobs.stream().filter(job -> activity.equals(job.activityId())).count());
+                    return new PushGateway.SendResult(
+                            java.util.Collections.nCopies(jobs.size(), PushGateway.Outcome.ACCEPTED));
+                }, scheduler);
+
+        worker.wake(null);
+
+        org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() ->
+                jdbc.sql("select count(*) from push_deliveries where activity_id=:activity")
+                        .param("activity", activity).query(Integer.class).single() == 0);
+        assertThat(sent.get()).isEqualTo(deviceCount);
     }
 
     @Test
@@ -485,7 +729,7 @@ class PushQueueTest {
                     .param("id", next).param("batch", batch).update();
             restored.sql("insert into push_devices(id,user_id,token) values(gen_random_uuid(),:user,gen_random_uuid()::text)")
                     .param("user", owner).update();
-            new IntentFanout(restored, new SubscriptionCache(restored, redis, meters)).expand(batch);
+            new IntentFanout(restored, new SubscriptionCache(restored, redis, meters)).expandHint(batch);
             assertThat(restored.sql("select device_id from push_deliveries where activity_id=:id")
                     .param("id", next).query(UUID.class).list()).containsExactlyInAnyOrder(kept, late, queued);
         } finally {

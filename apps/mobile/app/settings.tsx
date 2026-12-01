@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
+import { CommonActions } from 'expo-router/react-navigation';
 import { Linking, Text } from 'react-native';
 import { apiBaseUrl, termsVersion } from '@/api';
 import { AccountScreen } from '@/components/account-screen';
 import { GalleryBack } from '@/components/gallery-art';
 import { ActionRow } from '@/components/action-row';
 import { TermsConsent } from '@/components/terms-consent';
-import { Button, Header, Notice, ScrollScreen } from '@/components/ui';
+import { Button, FieldError, Header, Notice, ScrollScreen } from '@/components/ui';
 import { crashReportingAvailable } from '@/crash-reporting';
 import { useProductAnalytics } from '@/product-analytics';
 import { useSession } from '@/state';
@@ -27,22 +28,32 @@ function SettingsContent() {
   const styles = useSettingsStyles();
   const session = useSession();
   const analytics = useProductAnalytics();
-  const { busy, error, perform } = useSettingsAction();
+  const { busy, error: signOutError, perform } = useSettingsAction();
+  const [verificationError, setVerificationError] = useState<string>();
+  const [supportError, setSupportError] = useState<string>();
   const { emailStatus } = useLocalSearchParams<{ emailStatus?: string }>();
   const [showTerms, setShowTerms] = useState(false);
   const appDiagnosticsAvailable = !session.demoMode && Boolean(session.sessionId);
   const emailNotice = emailStatus === 'verified' ? 'Email verified.' : emailStatus === 'changed' ? 'Email changed.' : '';
 
   function open(href: Href) {
-    if (emailStatus) router.setParams({ emailStatus: undefined });
+    if (emailStatus) navigation.dispatch(CommonActions.setParams({ emailStatus: undefined }));
     router.push(href);
   }
 
   function verifyCurrentEmail(address: string) {
     void perform(async () => {
+      setVerificationError(undefined);
       await session.resendEmailVerification(address);
       if (navigation.isFocused()) open({ pathname: '/settings/email', params: { verify: '1', sent: '1' } });
-    });
+    }, setVerificationError);
+  }
+
+  function openSupportPage(path: '/support' | '/privacy' | '/terms') {
+    void perform(async () => {
+      setSupportError(undefined);
+      await Linking.openURL(apiBaseUrl + path);
+    }, setSupportError);
   }
 
   return (
@@ -56,6 +67,7 @@ function SettingsContent() {
       {session.email && session.needsEmailVerification
         ? <ActionRow icon="mail-outline" label="Verify current email" disabled={busy}
           onPress={() => verifyCurrentEmail(session.email!)} /> : null}
+      {verificationError && <FieldError message={verificationError} />}
       {session.email ? <ActionRow icon="mail-outline" label="Change email" onPress={() => open('/settings/email')} /> : null}
       <ActionRow icon="notifications-outline" label="Notification settings" onPress={() => open('/notifications')} />
       <Text accessibilityRole="header" style={styles.section}>Privacy</Text>
@@ -65,23 +77,22 @@ function SettingsContent() {
       {(analytics.choice?.available || analytics.choice?.enabled || analytics.pending || analytics.error) &&
         <ActionRow icon="bar-chart-outline" label="Product analytics" onPress={() => open('/settings/analytics')} />}
       <Text accessibilityRole="header" style={styles.section}>Support</Text>
-      <ActionRow label="Help and support"
-        onPress={() => { void perform(() => Linking.openURL(`${apiBaseUrl}/support`)); }} />
-      <ActionRow label="Privacy"
-        onPress={() => { void perform(() => Linking.openURL(`${apiBaseUrl}/privacy`)); }} />
-      <ActionRow label="Terms of Use" onPress={() => {
+      <ActionRow label="Help and support" disabled={busy} onPress={() => openSupportPage('/support')} />
+      <ActionRow label="Privacy" disabled={busy} onPress={() => openSupportPage('/privacy')} />
+      <ActionRow label="Terms of Use" disabled={busy} onPress={() => {
         if (session.demoMode || session.user?.acceptedTermsVersion === termsVersion) {
-          void perform(() => Linking.openURL(`${apiBaseUrl}/terms`));
+          openSupportPage('/terms');
         } else {
           setShowTerms(true);
         }
       }} />
       {showTerms ? <TermsConsent onClose={() => setShowTerms(false)} /> : null}
-      <Notice message={error ?? ''} />
+      {supportError && <Notice message={supportError} />}
       <Button label="Sign out" variant="ghost" disabled={busy} onPress={() => { void perform(async () => {
         await session.signOut();
         if (navigation.isFocused()) router.replace('/(auth)/sign-in');
       }); }} />
+      {signOutError && <FieldError message={signOutError} />}
       <Button label="Delete account" variant="danger" disabled={busy} onPress={() => open('/settings/delete')} />
     </ScrollScreen>
   );

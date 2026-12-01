@@ -60,7 +60,11 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
         setStep('currentCode');
         return;
       }
-      if (needsCode || !verificationAddress || code.length !== 6) return;
+      if (needsCode || !verificationAddress) return;
+      if (code.length !== 6) {
+        showFieldError('Enter the 6-digit code.');
+        return;
+      }
       const result = await session.verifyEmailChange(verificationAddress, code, step === 'currentCode' ? 'current' : 'verification');
       if (result === 'invalid') {
         setAccepted(false);
@@ -125,7 +129,7 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
           {error ? <Notice message={error} /> : <Notice message={resent ? 'A new code is on its way.' : ''} tone="success" />}
           {!needsCode ? (
             <Button label={busy ? 'Working…' : step === 'address' ? 'Send verification codes' : accepted ? 'Continue verification' : 'Verify email'}
-              onPress={submit} disabled={busy || (step !== 'address' && (!verificationAddress || code.length !== 6))} />
+              onPress={submit} disabled={busy || (step !== 'address' && !verificationAddress)} />
           ) : null}
           {step !== 'address' && verificationAddress && !accepted ? (
             <Button label={needsCode ? 'Send a code' : 'Send another code'} variant={needsCode ? 'primary' : 'secondary'}

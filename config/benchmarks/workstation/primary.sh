@@ -12,5 +12,6 @@ create database kratos owner kratos;
 revoke connect on database kratos from public;
 create schema howuliking authorization bench;
 create extension pgcrypto with schema howuliking;
+create extension pg_trgm with schema howuliking;
 create extension pg_stat_statements;
 SQL

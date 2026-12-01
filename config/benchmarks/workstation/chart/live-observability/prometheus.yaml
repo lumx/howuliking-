@@ -38,9 +38,9 @@ scrape_configs:
     metrics_path: /probe
     static_configs:
       - targets: ["https://{{ .Values.production.origin.apiHost }}/.well-known/assetlinks.json"]
-        labels: {service: cloudflare-api, module: https}
+        labels: {service: cloudflare-api, module: https_assetlinks}
       - targets: ["https://{{ .Values.production.origin.authHost }}/.well-known/jwks.json"]
-        labels: {service: cloudflare-auth, module: https}
+        labels: {service: cloudflare-auth, module: https_jwks}
       - targets: ["kratos:4433"]
         labels: {service: kratos, module: tcp}
       {{- if not .Values.production.deferModeration }}

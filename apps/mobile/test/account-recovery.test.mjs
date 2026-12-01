@@ -8,7 +8,7 @@ const noop = 'export const ignored = () => {}';
 registerProvider('state.tsx', {
   './phone-templates': 'export const clearPhoneTemplates = async () => {}',
   'react-native-url-polyfill/auto': noop,
-  'react-native': 'export const Alert = { alert() {} }, AppState = { addEventListener: () => ({ remove() {} }) }, Platform = { OS: "android" }',
+  'react-native': 'export const AppState = { addEventListener: () => ({ remove() {} }) }, Platform = { OS: "android" }',
   '@howuliking/api-client': 'export class ResponseError extends Error {}',
   '@react-native-async-storage/async-storage': 'export default { getAllKeys: async () => [], multiRemove: async () => {} }',
   'expo-constants': 'export default { expoConfig: { extra: { authBaseUrl: "https://auth.example.test" } } }',
@@ -19,7 +19,7 @@ registerProvider('state.tsx', {
   'expo/fetch': 'export const fetch = (...args) => fixture.fetch(...args)',
   '@/api': 'export const termsVersion = 1, newIdempotencyKey = () => "", setApiAuthAdapter = () => {}, api = { me: () => fixture.profile, deleteAccount: (...args) => fixture.deleteAccount(...args), revokeSession: async () => {} }',
   '@/media': 'export const clearAuthenticatedImageCache = () => {}',
-  '@/push': 'export const clearDeletedPushDevices = async () => {}, prepareNewProfilePushOffer = async () => {}, unregisterPushDevice = async () => {}',
+  '@/push': 'export const clearDeletedPushDevices = async () => {}, unregisterPushDevice = async () => {}',
   '@/pending-invites': 'export const inviteStoragePrefix = () => ""',
   '@/pending-ballot': 'export const clearPendingBallots = async () => {}',
   '@/group-attempt': 'export const pendingGroupAttempts = { clear: async () => {} }',
@@ -86,7 +86,7 @@ async function openAccount() {
           this.verified = true;
           if (this.loseVerificationResponse) throw new TypeError('Response lost');
           return Response.json({ state: 'passed_challenge' });
-        case '/self-service/logout/api': return new Response(null, { status: 204 });
+        case '/self-service/logout/api': return new Response(null, { status: this.logoutFails ? 503 : 204 });
         default: assert.fail(`Unexpected auth route ${route.pathname}`);
       }
     },
@@ -98,6 +98,22 @@ async function openAccount() {
 }
 
 const accepted = error => error instanceof CodeVerificationError && error.codeVerified;
+
+test('a failed server sign-out still clears the local session and exposes a dismissible warning', async () => {
+  const app = await openAccount();
+  try {
+    fixture.logoutFails = true;
+    await act(async () => app.state.signOut());
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+    assert.equal(app.state.user, null);
+    assert.equal(fixture.opaqueToken, null);
+    assert.equal(app.state.signOutUnconfirmed, true);
+    await act(() => app.state.dismissSignOutWarning());
+    assert.equal(app.state.signOutUnconfirmed, false);
+  } finally {
+    await app.close();
+  }
+});
 
 test('email change reconciles a lost settings response and a lost verification response', async () => {
   const app = await openAccount();

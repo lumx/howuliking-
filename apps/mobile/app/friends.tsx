@@ -1,22 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, AppState, BackHandler, Keyboard, Pressable, SectionList, Share, Text, type TextInput, View } from 'react-native';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, ActivityIndicator, AppState, BackHandler, Keyboard, Platform, Pressable, SectionList, Share, Text, View, useWindowDimensions } from 'react-native';
 import { PageControls, useDirectory } from '@/use-directory';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { CommonActions } from 'expo-router/react-navigation';
 import { createURL } from 'expo-linking';
-import { type FriendDecision, type FriendRequest, type PersonLookup, ResponseError } from '@howuliking/api-client';
-import { Button, Header, IconButton, KeyboardLayout, Notice, Screen, ScrollScreen, SearchField, SectionHeading, Segments, TextField } from '@/components/ui';
+import { type FriendDecision, type FriendRequest, type PersonLookup } from '@howuliking/api-client';
+import { Button, ButtonRow, FieldError, Header, IconButton, KeyboardLayout, Notice, Screen, ScrollScreen, SearchField, SectionHeading, Segments } from '@/components/ui';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { exitScreen } from '@/components/done-button';
 import { Bulletin, GalleryBack } from '@/components/gallery-art';
 import { AccountScreen } from '@/components/account-screen';
 import { Dialog } from '@/components/dialog';
 import { SafetyReportDialog } from '@/components/safety-report-dialog';
-import { api, type Person, usernameHint, usernamePattern } from '@/api';
+import { api, type Person } from '@/api';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { isNotificationId } from '@/push-open';
-import { useData, useSession } from '@/state';
+import { useSession } from '@/state';
 import { themedStyles, spacing, typography, useColors } from '@/theme';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
+import { useMarkActivityAfterLoad } from '@/activity-read';
 
 type FriendItem = { request: FriendRequest } | { person: Person };
 
@@ -24,7 +26,9 @@ const views = [{ key: 'friends', label: 'Your friends' }, { key: 'requests', lab
 
 export default function Friends() {
   const { sessionAccountId } = useSession();
-  const { view, requestId } = useLocalSearchParams<{ view?: string; requestId?: string }>();
+  const { view, requestId, readNotificationId } = useLocalSearchParams<{
+    view?: string; requestId?: string; readNotificationId?: string;
+  }>();
   const requests = view === 'requests';
   const selectedRequest = requests && isNotificationId(requestId) ? requestId : undefined;
   const destination = selectedRequest ? `/friends?view=requests&requestId=${selectedRequest}` as const
@@ -32,79 +36,95 @@ export default function Friends() {
   return <AccountScreen title="Friends" destination={destination}
     signInMessage="Sign in to see your friends.">
     <FriendDirectory key={sessionAccountId} view={requests ? 'requests' : 'friends'}
-      requestId={selectedRequest} openLookup={view === 'add'} />
+      requestId={selectedRequest} openLookup={view === 'add'}
+      readNotificationId={isNotificationId(readNotificationId) ? readNotificationId : undefined} />
   </AccountScreen>;
 }
 
-function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'requests'; requestId?: string; openLookup: boolean }) {
+function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
+  view: 'friends' | 'requests'; requestId?: string; openLookup: boolean; readNotificationId?: string;
+}) {
   const styles = useStyles();
   const colors = useColors();
   const router = useRouter();
+  const navigation = useNavigation();
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(openLookup);
+  const [previousOpenLookup, setPreviousOpenLookup] = useState(openLookup);
+  if (previousOpenLookup !== openLookup) {
+    setPreviousOpenLookup(openLookup);
+    if (openLookup) setAdding(true);
+  }
   const [searching, setSearching] = useState(false);
   const friendsPage = useDirectory('friends', search, view === 'friends' && !adding);
   const requestsPage = useDirectory('requests', requestId ? '' : search, view === 'requests' && !adding, undefined, { requestId });
   const page = view === 'friends' ? friendsPage : requestsPage;
-  const people = friendsPage.items;
+  useMarkActivityAfterLoad(readNotificationId, !adding && !page.loading && !page.error);
+  const [recentFriend, setRecentFriend] = useState<Person>();
+  const people = useMemo(() => {
+    const friends = friendsPage.items;
+    if (!recentFriend || search.trim() || friendsPage.error) return friends;
+    return [friends.find(friend => friend.id === recentFriend.id) ?? recentFriend,
+      ...friends.filter(friend => friend.id !== recentFriend.id)];
+  }, [friendsPage.items, friendsPage.error, recentFriend, search]);
   const requests = requestsPage.items;
   const { sessionId, user, demoMode } = useSession();
-  const { people: demoPeople } = useData();
-  const [username, setUsername] = useState('');
-  const [match, setMatch] = useState<PersonLookup>();
+  const { width, fontScale } = useWindowDimensions();
+  const stackLookup = (width - 2 * spacing.md) / fontScale < 340;
+  const [peopleSearch, setPeopleSearch] = useState('');
+  const peopleQuery = peopleSearch.trim().replace(/^@/, '').trim();
+  const canSearch = Array.from(peopleQuery).length >= 3;
+  const matches = useDirectory('people', peopleQuery, adding && canSearch);
   const [refreshing, setRefreshing] = useState(false);
   const pendingAction = useRef(false);
   const [pending, setPending] = useState<'work' | 'share'>();
   const working = pending === 'work';
   const sharing = pending === 'share';
-  const [lookupError, setLookupError] = useState('');
-  const usernameField = useRef<ComponentRef<typeof TextInput>>(null);
-  const [relationshipError, setRelationshipError] = useState('');
+  const [relationshipError, setRelationshipError] = useState<{ id: string; message: string; expected?: 'FRIENDS' | 'OUTGOING' }>();
+  const relationshipConfirmed = relationshipError?.expected && matches.items.some(match => match.id === relationshipError.id
+    && (match.relationship === relationshipError.expected || match.relationship === 'FRIENDS'));
+  const visibleRelationshipError = relationshipConfirmed ? undefined : relationshipError;
   const [notice, setNotice] = useState('');
-  const [noticeFriend, setNoticeFriend] = useState<Person>();
   const [noticeError, setNoticeError] = useState('');
-  const [friendDialog, setFriendDialog] = useState<{ person: Person; action: 'options' | 'block' | 'report' }>();
+  const [friendDialog, setFriendDialog] = useState<{ person: Person; action: 'options' | 'block' | 'remove' | 'report'; current: () => boolean }>();
+  const [declineDialog, setDeclineDialog] = useState<{ id: string; current: () => boolean }>();
   const [friendError, setFriendError] = useState('');
   const [requestError, setRequestError] = useState<{ id: string; message: string }>();
   const [requestNotice, setRequestNotice] = useState('');
   const [shareError, setShareError] = useState('');
-  const { capture, invalidate } = useFocusedActionScope(JSON.stringify([adding, view, requestId, openLookup]));
+  const resetActions = useCallback(() => {
+    pendingAction.current = false;
+    setPending(undefined);
+    setRefreshing(false);
+    setFriendDialog(undefined);
+    setDeclineDialog(undefined);
+  }, []);
+  const { capture, invalidate } = useFocusedActionScope(JSON.stringify([adding, view, requestId, openLookup]), resetActions);
 
-  useEffect(() => {
-    const field = usernameField.current;
-    if (!lookupError || !field) return;
-    if (field.isFocused()) AccessibilityInfo.sendAccessibilityEvent(field, 'focus');
-    else field.focus();
-  }, [lookupError]);
-
-  useEffect(() => { if (openLookup) setAdding(true); }, [openLookup]);
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS === 'ios' && notice && !adding) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(notice, { queue: true });
+    }
+  }, [notice, adding]));
 
   const closeAddFriends = useCallback(() => {
     invalidate();
     Keyboard.dismiss();
     setAdding(false);
-    if (openLookup) router.setParams({ view: 'friends' });
-  }, [invalidate, openLookup, router]);
+    if (openLookup) navigation.dispatch(CommonActions.setParams({ view: 'friends' }));
+  }, [invalidate, navigation, openLookup]);
 
   useFocusEffect(useCallback(() => () => {
-    setMatch(undefined);
-    setUsername('');
-    setLookupError('');
-    setRelationshipError('');
+    setPeopleSearch('');
+    setRelationshipError(undefined);
     setShareError('');
     setFriendDialog(undefined);
     setNotice('');
-    setNoticeFriend(undefined);
+    setRecentFriend(undefined);
     setNoticeError('');
     setRequestError(undefined);
     setRequestNotice('');
   }, []));
-
-  useFocusEffect(useCallback(() => {
-    pendingAction.current = false;
-    setPending(undefined);
-    setRefreshing(false);
-  }, [adding, view, requestId, openLookup, sessionId]));
 
   useFocusEffect(useCallback(() => {
     if (!adding) return;
@@ -126,48 +146,15 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
     };
   }
 
-  async function findPerson() {
-    const value = username.trim().replace(/^@/, '');
-    const current = capture();
-    if (!value || pendingAction.current || !current()) return;
-    setMatch(undefined);
-    setRelationshipError('');
-    if (!usernamePattern.test(value)) {
-      setLookupError(`Use ${usernameHint}`);
-      return;
-    }
-    setLookupError('');
-    const finish = beginAction('work', current);
-    if (!finish) return;
-    try {
-      let person: PersonLookup | undefined;
-      if (demoMode) {
-        const friend = demoPeople.find(p => p.username.toLowerCase() === value.toLowerCase());
-        if (friend) person = { ...friend, relationship: 'FRIENDS' };
-      } else {
-        person = await api.lookupPerson(value, sessionId!);
-      }
-      if (!current()) return;
-      setMatch(person);
-      if (!person) setLookupError('No match. Check the exact username and try again.');
-    } catch (failure) {
-      const message = failure instanceof ResponseError && failure.response.status === 404
-        ? 'No match. Check the exact username and try again.'
-        : (await describeApiError(failure, 'Couldn’t look up this username. Try again.')).message;
-      if (current()) setLookupError(message);
-    } finally {
-      finish();
-    }
-  }
-
-  async function updateRelationship() {
-    if (!match || !sessionId || demoMode) return;
+  async function updateRelationship(match: PersonLookup) {
+    if (!sessionId || demoMode) return;
     const incoming = match.relationship === 'INCOMING' && match.pendingRequestId;
     if (!incoming && match.relationship !== 'NONE') return;
     const current = capture();
     const finish = beginAction('work', current);
     if (!finish) return;
-    setRelationshipError('');
+    setRelationshipError(undefined);
+    Keyboard.dismiss();
     try {
       const request = incoming ? await api.decideFriendRequest(incoming, 'ACCEPT', sessionId)
         : await api.sendFriendRequest(match.id, sessionId);
@@ -177,14 +164,18 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
     } catch (failure) {
       const problem = await describeApiError(failure, 'Couldn’t update the request. Try again.');
       if (!current()) return;
-      if (problem.code === 'ALREADY_FRIENDS') {
-        finishLookup('friends', `You and ${match.displayName} are already friends.`);
-        setNoticeFriend(match);
-      }
-      else if (problem.code === 'REQUEST_PENDING') finishLookup('requests', 'Your request is already pending.');
-      else {
-        if ([401, 403, 404, 409].includes(problem.status ?? 0)) setMatch(undefined);
-        setRelationshipError(problem.status === 404 ? 'Check the username and try again.' : problem.message);
+      if (problem.code === 'ALREADY_FRIENDS') finishLookup('friends', `Already friends with ${match.displayName}.`);
+      else if (writeOutcomeUncertain(problem.status)) {
+        setRelationshipError({ id: match.id, expected: incoming ? 'FRIENDS' : 'OUTGOING',
+          message: 'Couldn’t confirm the request update. Check your requests before trying again.' });
+        await matches.refresh();
+      } else {
+        const message = problem.status === 404 ? 'This account is no longer available.' : problem.message;
+        setRelationshipError({ id: match.id, message });
+        if ([401, 403, 404, 409].includes(problem.status ?? 0)) {
+          matches.remove(match.id);
+          await matches.refresh();
+        }
       }
     } finally {
       finish();
@@ -192,51 +183,23 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
   }
 
   function finishLookup(next: 'friends' | 'requests', message: string, nextRequestId?: string) {
-    setUsername('');
-    setMatch(undefined);
+    Keyboard.dismiss();
+    setPeopleSearch('');
     setSearch('');
     setSearching(false);
     setAdding(false);
     setNotice(message);
-    setRelationshipError('');
-    setNoticeFriend(undefined);
+    setRecentFriend(undefined);
+    setRelationshipError(undefined);
     setNoticeError('');
     setRequestError(undefined);
     setRequestNotice('');
-    router.setParams({ view: next, requestId: nextRequestId });
+    navigation.dispatch(CommonActions.setParams({ view: next, requestId: nextRequestId }));
   }
 
   function showAcceptedFriend(person: Person) {
-    finishLookup('friends', `You and ${person.displayName} are now friends.`);
-    setNoticeFriend(person);
-  }
-
-  async function viewFriend(person: Person) {
-    if (!sessionId) return;
-    const current = capture();
-    const finish = beginAction('work', current);
-    if (!finish) return;
-    setNoticeError('');
-    try {
-      const friend = await api.lookupPerson(person.username, sessionId);
-      if (!current()) return;
-      if (friend.id !== person.id || friend.relationship !== 'FRIENDS') {
-        setNoticeFriend(undefined);
-        setNoticeError('This friend is no longer available.');
-        return;
-      }
-      setFriendError('');
-      setFriendDialog({ person: friend, action: 'options' });
-    } catch (cause) {
-      const failure = await describeApiError(cause, 'Couldn’t open this friend. Try again.');
-      if (!current()) return;
-      if (failure.status === 404) {
-        setNoticeFriend(undefined);
-        setNoticeError('This friend is no longer available.');
-      } else setNoticeError(failure.message);
-    } finally {
-      finish();
-    }
+    finishLookup('friends', `Added ${person.displayName} to your friends.`);
+    setRecentFriend(person);
   }
 
   async function decide(id: string, decision: FriendDecision['decision'], current: () => boolean) {
@@ -246,7 +209,6 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
     setRequestError(undefined);
     setRequestNotice('');
     setNotice('');
-    setNoticeFriend(undefined);
     setNoticeError('');
     try {
       const result = await api.decideFriendRequest(id, decision, sessionId);
@@ -275,25 +237,17 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
   function chooseDecision(id: string, decision: 'ACCEPT' | 'DECLINE' | 'CANCEL') {
     const current = capture();
     if (!current() || pendingAction.current) return;
-    if (decision === 'DECLINE') {
-      Alert.alert('Decline friend request?', undefined, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Decline', onPress: () => { void decide(id, 'DECLINE', current); } },
-        { text: 'Decline and block', style: 'destructive', onPress: () => { void decide(id, 'DECLINE_AND_BLOCK', current); } },
-      ]);
-    } else void decide(id, decision, current);
+    if (decision === 'DECLINE') setDeclineDialog({ id, current });
+    else void decide(id, decision, current);
   }
 
-  function confirmRemove(person: Person) {
-    const current = capture();
-    if (!current() || pendingAction.current) return;
-    Alert.alert('Remove this friend?', 'You can send them a new friend request later.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => { void changeFriend(person, 'remove', current); } },
-    ]);
+  function confirmDecline(decision: 'DECLINE' | 'DECLINE_AND_BLOCK') {
+    if (!declineDialog) return;
+    setDeclineDialog(undefined);
+    void decide(declineDialog.id, decision, declineDialog.current);
   }
 
-  async function changeFriend(person: Person, action: 'remove' | 'block', current = capture()) {
+  async function changeFriend(person: Person, action: 'remove' | 'block', current: () => boolean) {
     if (!sessionId) return;
     const finish = beginAction('work', current);
     if (!finish) return;
@@ -304,18 +258,16 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
       if (!current()) return;
       setFriendDialog(undefined);
       friendsPage.remove(person.id);
-      if (noticeFriend?.id === person.id) {
-        setNoticeFriend(undefined);
-        setNotice('');
-      }
+      setRecentFriend(undefined);
+      setNotice('');
     } catch (cause) {
       const failure = await describeApiError(cause, 'Couldn’t update this friend. Try again.');
       if (!current()) return;
       if (failure.status === 404) {
         setFriendDialog(undefined);
         friendsPage.remove(person.id);
+        setRecentFriend(undefined);
         setNotice('');
-        setNoticeFriend(undefined);
         setNoticeError('This friend is no longer available.');
       } else {
         setFriendError(failure.message);
@@ -356,6 +308,7 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
   async function refreshFriends() {
     const current = capture();
     setRefreshing(true);
+    setRecentFriend(undefined);
     try {
       await page.refresh();
     } finally {
@@ -365,10 +318,8 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
 
   function openAddFriends() {
     invalidate();
-    setMatch(undefined);
-    setUsername('');
-    setLookupError('');
-    setRelationshipError('');
+    setPeopleSearch('');
+    setRelationshipError(undefined);
     setShareError('');
     setAdding(true);
   }
@@ -378,31 +329,38 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
       <GalleryBack onPress={closeAddFriends} />
     </View>
     <Header title="Add friends" />
-    <TextField ref={usernameField} label="Exact username" value={username} error={lookupError} onChangeText={(value) => {
-      setUsername(value);
-      setMatch(undefined);
-      setLookupError('');
-      setRelationshipError('');
-    }} onSubmitEditing={findPerson} submitBehavior="submit" maxLength={25} editable={!working}
-      placeholder="@username" autoCapitalize="none" autoCorrect={false} />
-    <Button label="Find account" onPress={findPerson} disabled={Boolean(pending) || !username.trim().replace(/^@/, '')} busy={working && !match} />
-    {match ? <>
-      <View style={styles.friend}><FriendRow {...match} sessionId={sessionId} /></View>
-      <Text style={[styles.username, styles.lookupHandle]}>@{match.username}</Text>
-      {match.relationship === 'FRIENDS' ? <Text style={styles.username}>You and {match.displayName} are already friends.</Text>
-        : match.relationship === 'OUTGOING' ? <>
-          <Text style={styles.username}>Friend request sent.</Text>
-          <Button label="View sent request" variant="secondary" onPress={() => finishLookup('requests', '', match.pendingRequestId)} />
-        </>
-        : match.relationship === 'INCOMING' && match.pendingRequestId
-          ? <Button label="Accept friend request" onPress={updateRelationship} busy={working} disabled={sharing} />
-          : match.relationship === 'NONE' ? <Button label="Send friend request" onPress={updateRelationship} busy={working} disabled={sharing} />
-          : <Button label="View requests" variant="secondary" onPress={() => finishLookup('requests', '')} />}
-      <Notice message={relationshipError} />
-    </> : null}
-    {!match && <Notice message={relationshipError} />}
+    <SearchField label="Name or username" value={peopleSearch} onChangeText={value => {
+      setPeopleSearch(value);
+      setRelationshipError(undefined);
+    }} onSubmitEditing={Keyboard.dismiss} editable={!working} maxLength={80} />
+    {!canSearch && <Text style={styles.searchHint}>Enter at least 3 characters.</Text>}
+    {matches.loading && <ActivityIndicator accessibilityLabel="Searching accounts" color={colors.action} />}
+    {canSearch && !matches.loading && !matches.error && !matches.items.length &&
+      <>
+        <Text accessibilityLiveRegion="polite" style={styles.searchHint}>No matching accounts.</Text>
+        <Button label="Clear search" variant="secondary" onPress={() => setPeopleSearch('')} />
+      </>}
+    {matches.items.map(person => <View key={person.id} style={styles.result}>
+      <View style={[styles.resultRow, stackLookup && styles.stackedResult]}>
+        <View style={stackLookup ? undefined : styles.resultPerson}><FriendRow {...person} sessionId={sessionId} showHandle /></View>
+        {person.relationship === 'FRIENDS' ? <Text style={styles.username}>Already friends</Text>
+          : person.relationship === 'OUTGOING' ? <Button label="Request sent" variant="ghost"
+            accessibilityLabel={`View request sent to ${person.displayName}`}
+            onPress={() => finishLookup('requests', '', person.pendingRequestId)} disabled={Boolean(pending)} />
+          : person.relationship === 'INCOMING' && !person.pendingRequestId
+            ? <Button label="View requests" variant="ghost" onPress={() => finishLookup('requests', '')} disabled={Boolean(pending)} />
+            : <Button label={person.relationship === 'INCOMING' ? 'Accept request' : 'Send request'} variant="secondary"
+              accessibilityLabel={person.relationship === 'INCOMING' ? `Accept friend request from ${person.displayName}`
+                : `Send friend request to ${person.displayName}`}
+              disabled={Boolean(pending) || matches.loading || Boolean(matches.error)} onPress={() => void updateRelationship(person)} />}
+      </View>
+      {visibleRelationshipError?.id === person.id && <FieldError message={visibleRelationshipError.message} />}
+    </View>)}
+    {visibleRelationshipError && !matches.items.some(person => person.id === visibleRelationshipError.id) &&
+      <Notice message={visibleRelationshipError.message} />}
+    <PageControls page={matches} section />
     <Button label="Share invite link" variant="ghost" busy={sharing} disabled={sharing || working} onPress={shareFriendLink} />
-    <Notice message={shareError} />
+    {shareError ? <FieldError message={shareError} /> : null}
   </ScrollScreen>;
 
   return (
@@ -432,19 +390,18 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
                   invalidate();
                   setSearch('');
                   setNotice('');
-                  setNoticeFriend(undefined);
+                  setRecentFriend(undefined);
                   setNoticeError('');
                   setRequestError(undefined);
                   setRequestNotice('');
-                  router.setParams({ view: next, requestId: undefined });
+                  navigation.dispatch(CommonActions.setParams({ view: next, requestId: undefined }));
                 }} />
               </View>
               {!requestId && searching && <SearchField label={view === 'friends' ? 'Search your friends' : 'Search requests'} value={search} onChangeText={setSearch} />}
-              <Notice message={notice} tone="success" action={noticeFriend ? {
-                label: 'View friend', onPress: () => void viewFriend(noticeFriend),
-              } : undefined} />
+              {!!notice && <Text style={styles.status} accessibilityLiveRegion="polite">{notice}</Text>}
               <Notice message={noticeError} />
               <Notice message={requestNotice} tone="info" />
+              <PageControls page={page} placement="header" />
             </>
           }
           onEndReached={page.more}
@@ -455,15 +412,17 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
               working={working} onDecision={(decision) => chooseDecision(item.request.id, decision)} />
           ) : (
             <Pressable style={styles.friend} disabled={!sessionId || working} accessibilityRole="button"
-              accessibilityLabel={item.person.displayName} accessibilityHint="Opens friend options" onPress={() => {
+              accessibilityLabel={item.person.id === recentFriend?.id
+                ? `${item.person.displayName}, @${item.person.username}` : item.person.displayName}
+              accessibilityHint="Opens friend options" onPress={() => {
                 setFriendError('');
-                setFriendDialog({ person: item.person, action: 'options' });
+                setFriendDialog({ person: item.person, action: 'options', current: capture() });
               }}>
-              <FriendRow {...item.person} sessionId={sessionId} />
+              <FriendRow {...item.person} sessionId={sessionId} showHandle={item.person.id === recentFriend?.id} />
             </Pressable>
           )}
           ListFooterComponent={<>
-            {!page.items.length && (page.loading
+            {!(view === 'friends' ? people.length : requests.length) && (page.loading
               ? <ActivityIndicator accessibilityLabel="Loading list" color={colors.action} />
               : !page.error && !requestId && <View style={styles.empty}>
                 <Text style={styles.name}>{search.trim() ? 'No matches' : view === 'requests' ? 'No pending requests' : 'No friends yet'}</Text>
@@ -472,19 +431,29 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
               {!page.items.length && !notice && !requestNotice && <Notice tone="info" message="This friend request is no longer pending." />}
               <Button label="View all requests" variant="secondary" onPress={() => finishLookup('requests', '')} />
             </>}
-            <PageControls page={page} />
+            <PageControls page={page} placement="footer" />
           </>}
         />
       </KeyboardLayout>
+      {declineDialog && <Dialog title="Decline friend request?" onClose={() => setDeclineDialog(undefined)}>
+        <Button label="Decline request" onPress={() => confirmDecline('DECLINE')} />
+        <Button label="Decline and block" variant="danger" onPress={() => confirmDecline('DECLINE_AND_BLOCK')} />
+      </Dialog>}
       {friendDialog?.action === 'report' && <SafetyReportDialog type="ACCOUNT" target={friendDialog.person.id}
         onClose={() => setFriendDialog(undefined)} onSent={() => { setFriendDialog(undefined); setNotice('Report sent.'); }} />}
       {friendDialog && friendDialog.action !== 'report' && <Dialog
-        title={friendDialog.action === 'block' ? `Block ${friendDialog.person.displayName}?` : friendDialog.person.displayName}
-        onClose={() => { if (!working) setFriendDialog(undefined); }}>
+        title={friendDialog.action === 'block' ? `Block ${friendDialog.person.displayName}?`
+          : friendDialog.action === 'remove' ? `Remove ${friendDialog.person.displayName}?` : friendDialog.person.displayName}
+        message={friendDialog.action === 'block' ? 'You’ll be removed from each other’s friends and lose access to rounds you shared.'
+          : friendDialog.action === 'remove' ? 'You can send them a new friend request later.' : undefined}
+        onClose={() => { if (!working) setFriendDialog(friendDialog.action === 'remove' ? { ...friendDialog, action: 'options' } : undefined); }}>
         <Notice message={friendError} />
         {friendDialog.action === 'options' ? <>
           <Text style={styles.username}>@{friendDialog.person.username}</Text>
-          <Button label="Remove friend" variant="danger" disabled={working} onPress={() => confirmRemove(friendDialog.person)} />
+          <Button label="Remove friend" variant="danger" disabled={working} onPress={() => {
+            setFriendError('');
+            setFriendDialog({ ...friendDialog, action: 'remove' });
+          }} />
           <Button label="Block" variant="danger" disabled={working} onPress={() => {
             setFriendError('');
             setFriendDialog({ ...friendDialog, action: 'block' });
@@ -494,10 +463,8 @@ function FriendDirectory({ view, requestId, openLookup }: { view: 'friends' | 'r
             setNotice('');
             setFriendDialog({ ...friendDialog, action: 'report' });
           }} />
-        </> : <>
-          <Text style={styles.username}>You’ll be removed from each other’s friends and lose access to rounds you shared.</Text>
-          <Button label="Block" variant="danger" disabled={working} onPress={() => { void changeFriend(friendDialog.person, 'block'); }} />
-        </>}
+        </> : <Button label={friendDialog.action === 'remove' ? 'Remove friend' : 'Block'} variant="danger" disabled={working}
+          onPress={() => { void changeFriend(friendDialog.person, friendDialog.action === 'remove' ? 'remove' : 'block', friendDialog.current); }} />}
       </Dialog>}
     </Screen>
   );
@@ -515,15 +482,15 @@ function FriendRequestCard({ request, incoming, working, onDecision, error }: {
   return (
     <View style={styles.request}>
       <FriendRow {...(incoming ? request.sender : request.recipient)} showHandle />
-      <Notice message={error ?? ''} />
-      <View style={styles.actions}>
-        {incoming ? <>
-          <Button label="Accept" onPress={() => onDecision('ACCEPT')} disabled={working} />
+      {error ? <FieldError message={error} /> : null}
+      <View style={styles.requestActions}>
+        {incoming ? <ButtonRow>
           <Button label="Decline" variant="ghost" onPress={() => onDecision('DECLINE')} disabled={working} />
-        </> : <>
+          <Button label="Accept" onPress={() => onDecision('ACCEPT')} disabled={working} />
+        </ButtonRow> : <View style={styles.outgoingActions}>
           <Text style={styles.username}>Requested</Text>
           <Button label="Cancel request" variant="ghost" disabled={working} onPress={() => onDecision('CANCEL')} />
-        </>}
+        </View>}
       </View>
     </View>
   );
@@ -552,8 +519,14 @@ const useStyles = themedStyles((colors) => ({
   friendCopy: { flex: 1 },
   name: { ...typography.item, color: colors.ink },
   username: { ...typography.caption, color: colors.muted },
-  lookupHandle: { marginVertical: spacing.xs },
+  result: { paddingVertical: spacing.sm, gap: spacing.xs, borderBottomWidth: 1, borderColor: colors.line },
+  resultRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm },
+  stackedResult: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch', gap: spacing.xs },
+  resultPerson: { flex: 1, flexDirection: 'row', minWidth: 140 },
+  searchHint: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
+  status: { ...typography.caption, color: colors.ink, marginBottom: spacing.sm },
   toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginStart: 40 + spacing.sm, marginTop: spacing.xs },
+  requestActions: { marginTop: spacing.sm },
+  outgoingActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginStart: 40 + spacing.sm },
   empty: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg },
 }));

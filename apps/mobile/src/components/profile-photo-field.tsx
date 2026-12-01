@@ -8,10 +8,10 @@ import { isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { CropPreview, PhotoFramingEditor, usePhotoSize } from '@/components/photo-framing-editor';
-import { Button, Notice } from '@/components/ui';
+import { Button, FieldError } from '@/components/ui';
 import { spacing, themedStyles, typography } from '@/theme';
 import { PhotoPreparationError } from '@/prepare-photo';
-import { centeredPhotoFrame, frameRectangles, type PhotoFrame } from '@/photo-framing';
+import { centeredPhotoFrame, frameRectangles, photoSizeAfterRotation, type PhotoFrame } from '@/photo-framing';
 import { discardUploadFiles, PhotoProcessingError, prepareUpload, processAvatar, type PreparedUpload } from '@/photo-uploads';
 
 type AvatarSelection = { uri: string; key: string; frame?: PhotoFrame };
@@ -173,14 +173,16 @@ export function ProfilePhotoField({ label, photo, disabled }: {
   const hasPhoto = Boolean(photo.selection || photo.avatarId);
   const { selection, framing } = photo;
   const { dimensions } = usePhotoSize(selection?.frame ? selection.uri : undefined);
-  const crop = dimensions && selection?.frame && frameRectangles(dimensions.width, dimensions.height, selection.frame).thumb;
+  const oriented = dimensions && photoSizeAfterRotation(dimensions, selection?.frame?.rotation);
+  const crop = oriented && selection?.frame && frameRectangles(oriented.width, oriented.height, selection.frame).thumb;
   return (
     <>
       <Text accessibilityRole="header" style={styles.label}>Profile photo</Text>
       <Text style={styles.hint}>Optional. Visible to your friends.</Text>
       <View style={styles.photo}>
         {selection && dimensions && crop
-          ? <CropPreview uri={selection.uri} dimensions={dimensions} crop={crop} width={64} circle label="Selected profile photo" />
+          ? <CropPreview uri={selection.uri} dimensions={dimensions} crop={crop} rotation={selection.frame?.rotation}
+            width={64} circle label="Selected profile photo" />
           : <ProfileAvatar label={label} assetId={photo.avatarId} sessionId={photo.sessionId}
             uri={selection?.frame ? undefined : selection?.uri} size={64} />}
         <Button label={hasPhoto ? 'Change photo' : 'Choose photo'} variant="secondary"
@@ -188,7 +190,7 @@ export function ProfilePhotoField({ label, photo, disabled }: {
         {hasPhoto ? <Button label="Remove photo" variant="ghost" onPress={photo.remove}
           disabled={disabled || photo.choosing} /> : null}
       </View>
-      <Notice message={photo.error} />
+      {photo.error ? <FieldError message={photo.error} /> : null}
       {framing ? <Modal onRequestClose={photo.cancelFraming}>
         <PhotoFramingEditor key={framing.frame.sourceRevision} mode="avatar" uri={framing.uri} initialFrame={framing.frame}
           busy={false} onCancel={photo.cancelFraming} onApply={photo.applyFraming} />

@@ -18,7 +18,9 @@ services:
       - ${OBS_SECRETS_DIR:-./.data/observability}/targets:/etc/prometheus/targets:ro
       - prometheus:/prometheus
   grafana:
-    image: docker.io/grafana/grafana:13.0.13@sha256:9b031995a5483a44f80a5dd214a70cecb31448b42d765b44d3756e17b855775f
+    image: localhost/howuliking-grafana:13.0.13-r1
+    build: ./config/images/grafana
+    pull_policy: build
     profiles: [metrics]
     mem_limit: 512m
     ports: ["127.0.0.1:3000:3000"]
@@ -32,6 +34,7 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_FEATURE_TOGGLES_zanzana: "false"
       GRAFANA_DIAGNOSTICS_PASSWORD: ${OBS_GRAFANA_DB_PASSWORD:-}
       GRAFANA_DIAGNOSTICS_DB: ${OBS_APP_DB_NAME:-howuliking}
       GRAFANA_DIAGNOSTICS_HOST: ${OBS_POSTGRES_HOST:-postgres}:5432
@@ -112,11 +115,14 @@ services:
       - ./config/observability/loki.yaml:/etc/loki/config.yaml:ro
       - loki:/loki
   tempo:
-    image: docker.io/grafana/tempo:2.10.10@sha256:12b0820f13ffa10ce956b6e9acc3b03f3cffded99109be6cc09d106fe56e5d38
+    image: localhost/howuliking-tempo:2.10.10-r1
+    build: ./config/images/tempo
+    pull_policy: build
     profiles: [traces]
     mem_limit: ${OBS_TEMPO_MEMORY_LIMIT:-384m}
     environment:
       GOMEMLIMIT: ${OBS_TEMPO_HEAP_LIMIT:-256MiB}
+      GRPC_EXPERIMENTAL_XDS_MTLS_SPIFFE: "false"
     command: [-config.file=/etc/tempo/config.yaml]
     volumes:
       - ./config/observability/tempo.yaml:/etc/tempo/config.yaml:ro

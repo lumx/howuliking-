@@ -2,6 +2,21 @@ rule_files: [../../benchmarks/workstation/chart/live-observability/site-alerts.y
 evaluation_interval: 30s
 tests:
   - interval: 30s
+    name: A required edge target disappears from discovery and returns
+    input_series:
+      - series: 'up{job="probes",service="cloudflare-api",instance="cloudflare-api",module="https_assetlinks"}'
+        values: '1 stale _x4 1'
+      - series: 'up{job="probes",service="cloudflare-auth",instance="cloudflare-auth",module="https_jwks"}'
+        values: '1x8'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: WorkstationProbeFailed, exp_alerts: []}
+      - eval_time: 2m30s
+        alertname: WorkstationProbeFailed
+        exp_alerts:
+          - exp_labels: {job: probes, service: cloudflare-api, severity: critical}
+            exp_annotations: {summary: "Workstation service probe failed"}
+      - {eval_time: 3m30s, alertname: WorkstationProbeFailed, exp_alerts: []}
+  - interval: 30s
     name: A missing Alertmanager must persist before firing and resolve on rediscovery
     input_series:
       - series: 'prometheus_notifications_alertmanagers_discovered{job="prometheus"}'

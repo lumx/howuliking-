@@ -1,15 +1,18 @@
 package app.howuliking.voting;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.generated.model.Ballot;
+import app.howuliking.generated.model.BallotDetails;
 import app.howuliking.generated.model.BallotInput;
 import app.howuliking.generated.model.BallotReceipt;
 import app.howuliking.generated.model.Person;
@@ -20,6 +23,7 @@ import app.howuliking.generated.model.Score;
 import app.howuliking.rounds.RoundService;
 import app.howuliking.rounds.RoundSummaries;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -52,14 +56,13 @@ class BallotService {
         if (round.host() || round.declined()) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "BALLOT_UNAVAILABLE", "This invitation can’t be rated.");
         }
-        var previous = ownBallot(roundId, voter);
+        var previous = ownBallot(roundId, voter).orElse(null);
         if (previous != null) {
-            var recorded = receipt(roundId, previous, summary(roundId, false));
-            if (input.getScores().size() != recorded.getScores().size()
-                    || !new HashSet<>(recorded.getScores()).equals(new HashSet<>(input.getScores()))) {
+            if (input.getScores().size() != previous.getScores().size()
+                    || !new HashSet<>(previous.getScores()).equals(new HashSet<>(input.getScores()))) {
                 throw new ApiFailure(HttpStatus.CONFLICT, "BALLOT_ALREADY_SUBMITTED", "Your ratings are already recorded.");
             }
-            return recorded;
+            return receipt(previous, summary(roundId, false));
         }
         RoundService.ensureOpen(round);
         var byQuestion = new HashMap<UUID, Integer>();
@@ -111,25 +114,26 @@ class BallotService {
         if (summary.getVotedCount() == 1) {
             activity.add(round.owner().getId(), "FIRST_BALLOT", roundId);
         }
-        return receipt(roundId, ballot, summary);
+        var scores = questions.stream().map(question -> new Score(question, byQuestion.get(question))).toList();
+        return new BallotReceipt(scores, ballot.submittedAt(), summary);
     }
 
     // PgDog can send BEGIN READ ONLY to a standby even with prefer_primary.
     @Transactional
-    public RoundResults results(UUID viewer, UUID roundId, boolean includeBallots) {
+    public RoundResults results(UUID viewer, UUID roundId, boolean includeBallots, boolean compactOwnBallot) {
         rounds.beginPrimarySnapshot();
         var round = rounds.view(viewer, roundId);
-        var own = round.host() ? null : ownBallot(roundId, viewer);
-        if (!round.host() && own == null) {
-            throw new ApiFailure(HttpStatus.FORBIDDEN, "VOTE_REQUIRED", "Submit your ballot to see results.");
-        }
+        var own = round.host() ? null : ownBallot(roundId, viewer).orElseThrow(() ->
+                new ApiFailure(HttpStatus.FORBIDDEN, "VOTE_REQUIRED", "Submit your ballot to see results."));
         var summary = summary(roundId, round.host());
         var result = new RoundResults(round.host() ? RoundResults.RoleEnum.HOST : RoundResults.RoleEnum.VOTER,
                 round.open() ? RoundResults.StatusEnum.OPEN : RoundResults.StatusEnum.CLOSED, summary);
         if (round.host()) {
             if (includeBallots) result.setBallots(namedBallots(roundId));
+        } else if (compactOwnBallot) {
+            result.setOwnBallotDetails(own);
         } else {
-            result.setOwnBallot(receipt(roundId, own, summary));
+            result.setOwnBallot(receipt(own, summary));
         }
         return result;
     }
@@ -161,40 +165,53 @@ class BallotService {
         return new ApiFailure(HttpStatus.BAD_REQUEST, "INCOMPLETE_BALLOT", "Choose one score for each question.");
     }
 
-    private BallotReceipt receipt(UUID roundId, StoredBallot ballot, RoundSummary summary) {
-        List<Score> scores = jdbc.sql("""
-                select s.question_id, s.score from ballot_scores s join round_questions q on q.id = s.question_id
-                where q.round_id = :round and s.ballot_id = :id order by q.position
-                """).param("round", roundId).param("id", ballot.id())
-                .query((row, index) -> new Score(row.getObject(1, UUID.class), row.getInt(2))).list();
-        return new BallotReceipt(scores, ballot.submittedAt(), summary);
+    private static BallotReceipt receipt(BallotDetails ballot, RoundSummary summary) {
+        return new BallotReceipt(ballot.getScores(), ballot.getSubmittedAt(), summary);
     }
 
-    private StoredBallot ownBallot(UUID roundId, UUID voter) {
-        return jdbc.sql("select id, submitted_at from ballots where round_id = :round and voter_id = :voter")
-                .param("round", roundId).param("voter", voter).query((row, index) -> new StoredBallot(
-                        row.getObject(1, UUID.class), row.getObject(2, OffsetDateTime.class))).optional().orElse(null);
+    private Optional<BallotDetails> ownBallot(UUID roundId, UUID voter) {
+        return jdbc.sql("""
+                select b.submitted_at, q.id as question_id, s.score
+                from ballots b
+                left join ballot_scores s on s.ballot_id = b.id and s.round_id = b.round_id
+                left join round_questions q on q.id = s.question_id and q.round_id = b.round_id
+                where b.round_id = :round and b.voter_id = :voter
+                order by q.position
+                """).param("round", roundId).param("voter", voter).query(row -> {
+                    if (!row.next()) return Optional.empty();
+                    var submittedAt = row.getObject("submitted_at", OffsetDateTime.class);
+                    var scores = new ArrayList<Score>();
+                    do {
+                        UUID question = row.getObject("question_id", UUID.class);
+                        if (question != null) scores.add(new Score(question, row.getInt("score")));
+                    } while (row.next());
+                    return Optional.of(new BallotDetails(scores, submittedAt));
+                });
     }
 
     private RoundSummary summary(UUID roundId, boolean host) {
-        var counts = jdbc.sql("""
-                select invited_count, voted_count, round(score_total::numeric / nullif(score_count, 0), 1)::float8
-                from round_summaries where round_id = :round
-                """).param("round", roundId).query((row, index) -> new SummaryCounts(
-                        row.getInt(1), row.getInt(2), row.getObject(3, Double.class))).single();
-        if (!host && counts.votedCount() < MIN_VISIBLE_BALLOTS) {
-            return new RoundSummary(counts.invitedCount(), counts.votedCount(), null, List.of());
-        }
-        var averages = jdbc.sql("""
-                select q.id, round(s.question_totals[q.position + 1]::numeric / nullif(s.voted_count, 0), 1)::float8
-                from round_questions q join round_summaries s on s.round_id = q.round_id
-                where q.round_id = :round order by q.position
-                """).param("round", roundId)
-                .query((row, index) -> new QuestionAverage(row.getObject(1, UUID.class), row.getObject(2, Double.class))).list();
-        return new RoundSummary(counts.invitedCount(), counts.votedCount(), counts.average(), averages);
+        return jdbc.sql("""
+                select s.invited_count, s.voted_count,
+                    case when :host or s.voted_count >= :minimum
+                        then round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 end as average,
+                    q.id as question_id,
+                    round(s.question_totals[q.position + 1]::numeric / nullif(s.voted_count, 0), 1)::float8 as question_average
+                from round_summaries s
+                left join round_questions q on q.round_id = s.round_id and (:host or s.voted_count >= :minimum)
+                where s.round_id = :round
+                order by q.position
+                """).param("round", roundId).param("host", host).param("minimum", MIN_VISIBLE_BALLOTS).query(row -> {
+                    if (!row.next()) throw new EmptyResultDataAccessException(1);
+                    var result = new RoundSummary(row.getInt("invited_count"), row.getInt("voted_count"),
+                            row.getObject("average", Double.class), new ArrayList<>());
+                    do {
+                        UUID question = row.getObject("question_id", UUID.class);
+                        if (question != null) result.addQuestionsItem(new QuestionAverage(question,
+                                row.getObject("question_average", Double.class)));
+                    } while (row.next());
+                    return result;
+                });
     }
-
-    private record SummaryCounts(int invitedCount, int votedCount, Double average) {}
 
     private record StoredBallot(UUID id, OffsetDateTime submittedAt) {}
 }

@@ -48,6 +48,8 @@ data:
           {{- end }}
           - record: workstation_sender_replicas
             expr: vector({{ int .Values.production.senderReplicas }})
+          - record: workstation_external_push_enabled
+            expr: vector({{ ternary 1 0 (and (gt (int .Values.production.senderReplicas) 0) (eq .Values.production.senderMode "firebase")) }})
           - record: workstation_umami_probe_enabled
             expr: vector({{ ternary 1 0 (ne .Values.production.umamiHealthURL "") }})
   config.alloy: |

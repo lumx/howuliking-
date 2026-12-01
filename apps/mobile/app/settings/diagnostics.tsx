@@ -3,7 +3,7 @@ import { useRouter } from 'expo-router';
 import { ActivityIndicator, Text } from 'react-native';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
-import { Button, Card, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
+import { Button, Card, FieldError, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
 import { crashReportingAvailable, crashReportSmokeTest, crashSmokeAvailable,
   restoreCrashReporting, setCrashReporting } from '@/crash-reporting';
 import { useDiagnosticSettings } from '@/diagnostics-settings';
@@ -15,7 +15,9 @@ export default function DiagnosticSharing() {
   const { demoMode, loading, reloadProfile, sessionError, sessionId, user } = useSession();
   const styles = useSettingsStyles();
   const diagnostics = useDiagnosticSettings();
-  const { busy, error, perform } = useSettingsAction();
+  const { busy, perform } = useSettingsAction();
+  const [diagnosticsSaveError, setDiagnosticsSaveError] = useState<string>();
+  const [crashSaveError, setCrashSaveError] = useState<string>();
   const appDiagnosticsAvailable = !demoMode && !loading && !sessionError && Boolean(sessionId && user);
   const [crashEnabled, setCrashEnabled] = useState<boolean>();
   const [crashLoadError, setCrashLoadError] = useState(false);
@@ -42,7 +44,11 @@ export default function DiagnosticSharing() {
       {appDiagnosticsAvailable ? <Card>
         <ToggleRow label="App diagnostics" value={diagnostics.enabled} disabled={busy || !diagnostics.ready}
           detail="Share technical details about session, API, and photo transfer failures. Reports include timing, status codes, and identifiers that help us find the failure. We keep reports for up to 14 days."
-          onChange={value => { void perform(() => diagnostics.setEnabled(value)); }} />
+          onChange={value => { void perform(async () => {
+            setDiagnosticsSaveError(undefined);
+            await diagnostics.setEnabled(value);
+          }, setDiagnosticsSaveError); }} />
+        {diagnosticsSaveError && <FieldError message={diagnosticsSaveError} />}
         {diagnostics.loadError ? <Notice message="Couldn’t check your app diagnostics preference."
           action={{ label: 'Retry', onPress: diagnostics.refresh }} />
           : !diagnostics.ready ? <ActivityIndicator accessibilityLabel="Checking app diagnostics preference" /> : null}
@@ -51,7 +57,12 @@ export default function DiagnosticSharing() {
         <Card>
           <ToggleRow label="Crash reports" value={crashEnabled ?? false} disabled={busy || crashEnabled === undefined}
             detail="Automatically share the app stack, build, and operating system if the app crashes. A report can be sent when you reopen the app. We keep reports for up to 14 days."
-            onChange={value => { void perform(async () => { await setCrashReporting(value); setCrashEnabled(value); }); }} />
+            onChange={value => { void perform(async () => {
+              setCrashSaveError(undefined);
+              await setCrashReporting(value);
+              setCrashEnabled(value);
+            }, setCrashSaveError); }} />
+          {crashSaveError && <FieldError message={crashSaveError} />}
           {crashLoadError ? <Notice message="Couldn’t load crash report settings."
             action={{ label: 'Retry', onPress: () => setCrashRevision((value) => value + 1) }} /> : null}
           {crashSmokeAvailable && crashEnabled ? <>
@@ -64,7 +75,6 @@ export default function DiagnosticSharing() {
         : sessionError ? <Notice message="Couldn’t load your account settings."
           action={{ label: 'Retry', onPress: () => { void reloadProfile(); } }} />
           : !appDiagnosticsAvailable && !crashReportingAvailable ? <Text style={styles.detail}>Diagnostic sharing is unavailable.</Text> : null}
-      <Notice message={error ?? ''} />
     </ScrollScreen>
   );
 }

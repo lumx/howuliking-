@@ -59,8 +59,9 @@ const summaryCards = (v, host, state) => {
   const subject = host ? 'Karaoke encore' : 'Friday night set';
   return '<article class="receipt"><div class="result-photo"><img class="photo" src="'+photo+'" alt="Microphone on a karaoke stage">'+sticker('tape')+'</div><p class="meta">'+(host?'Hosted by you':'Hosted by Jules')+'</p><div class="occasion">'+subject+'</div><p class="sub">'+(state==='closed'?'Voting ended':'Closes Friday at 10 pm')+'</p><div class="result-stats">'+
     (visible?'<div><div class="meta">Overall average</div><span class="score">4.2<small> / 5</small></span></div>':'<div><div class="meta">Your ballot</div><strong>Saved</strong></div>')+
-    '<div><div class="meta">Participation</div>'+participation(count,5)+'</div></div></article>'+
-    (!visible?notice(state==='closed'?'The round ended with fewer than three ballots. Group averages stay private.':'Group averages appear after three friends vote.'):'')+
+    '<div><div class="meta">Participation</div>'+participation(count,5)+
+    (!visible?'<p class="hint">'+(state==='closed'?'Fewer than three friends voted. Group averages stay private.':'Group averages need three votes.')+'</p>':'')+
+    '</div></div></article>'+
     (host?'<h3>Live results</h3>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join('')+row('View ballots','3 submitted','namedBallots','friends'):
      '<h3>Your ratings</h3>'+prompts.map((q,i)=>read(q,values[i]+' / 5')).join('')+'<p class="hint">Jules can see your name and scores.</p>'+
      (visible?'<p class="section">Group averages</p>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join(''):''));

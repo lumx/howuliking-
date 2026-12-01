@@ -19,7 +19,7 @@ The existing beta uses `monitoring.postgresDatabases: [howuliking, kratos]`. Fre
 
 Metrics-server reports current per-pod CPU and memory through `kubectl top pods --containers`. The beta Prometheus scrape configuration collects application and service metrics. Historical per-pod CPU and RAM would require a workload metrics source. The optional private host disk exporter is absent on this installation. Use the read-only filesystem check below for current free capacity. The budget lists every workload’s requests, limits and measured working set. [Workstation resource budget](workstation-resource-budget.md)
 
-Umami keeps product events in its own database and dashboard. For service health, set `production.umamiHealthURL` to a private, reachable `/api/heartbeat` URL. A Compose instance bound to loopback needs a private access-controlled route for the probe. Leave the value empty until available. The invited notification service reports readiness and metrics in subscriptions-only mode. The external push and optional Umami heartbeat panels can have no samples.
+Umami keeps product events in its own database and dashboard. For service health, set `production.umamiHealthURL` to a private, reachable `/api/heartbeat` URL. A Compose instance bound to loopback needs a private access-controlled route for the probe. Leave the value empty until available. The running beta uses one Firebase sender. Its health and scrape targets are visible even when there are no deliveries. Provider timing needs dispatch traffic and the optional Umami heartbeat needs a configured URL.
 
 ## Private alert inbox
 
@@ -33,13 +33,13 @@ Visit [the private inbox](http://127.0.0.1:9093) while that command runs. A rule
 
 | Signal to start with | When it triggers | First check |
 | --- | --- | --- |
-| Public API, auth or private service probe | Probe fails for 2 minutes | Find the failed service under **Operations → Service overview**. For a public endpoint check the tunnel and origin. |
+| Public API, auth or private service probe | Probe fails for 2 minutes, or either required Cloudflare target disappears for 2 minutes | Find the failed service under **Operations → Service overview**. For a public endpoint check the tunnel and origin. |
 | PostgreSQL or Redis unreachable | Exporter reports it cannot reach the service for 2 minutes | Open the database or Redis dashboard and check exporter health and database readiness. |
 | Photo jobs not progressing | More than 8 processing for 10 minutes, or dispatch overdue by more than 120 seconds for 2 minutes | Check the worker, storage and model timings under **Application → Requests and dependencies**. |
 | Prometheus cannot hand off alerts | No discovered Alertmanager for 2 minutes, or delivery errors or queue drops in a 5-minute window that stays positive for 2 minutes | Check **Diagnostics → Telemetry pipeline**, then the Alertmanager Service and pod. A handoff failure can be visible only on the Prometheus side. |
 | Rule evaluation failure | A rule group’s failure counter increases within 5 minutes and the condition holds for 1 minute | Port-forward `svc/prometheus 9090:9090` in the same context and inspect the group on `/rules`. |
 
-The local receiver costs nothing to deliver to. The live configuration in the OpenBao `app-observability` bundle uses the following minimal routing policy. Keep the receiver free of notification integrations for this beta.
+The live workstation defaults to a dashboard-only receiver. The `app-observability` OpenBao bundle supplies the mounted `alertmanager.yaml` configuration. Keep `production.alertmanagerRoute=dashboard` for the private beta and leave its receiver free of notification integrations.
 
 ```yaml
 route:
@@ -48,7 +48,29 @@ receivers:
   - name: private-dashboard
 ```
 
-On 28 November 2026, beta revision 12 fired a temporary rule in the live Prometheus. Alertmanager received it on the private receiver and cleared it on recovery. Grafana passed 50 panel queries and 25 metric and endpoint checks.
+Chart 0.15.6 checks the public association and signing-key JSON through Cloudflare. A fallback HTML page, an empty key set or the wrong app association fails the corresponding probe. The public certificate panel shows the TLS chain presented at the edge.
+
+For free off-host delivery, create a Telegram bot, start a private chat with it and record the chat’s numeric ID. Use this receiver in the private OpenBao configuration described below. Replace both example values there and keep paid broadcasts disabled. Only the alert name, severity and firing or resolved status are sent. [Telegram bot limits](https://core.telegram.org/bots/faq) · [Alertmanager Telegram receiver](https://prometheus.io/docs/alerting/latest/configuration/#telegram_config)
+
+```yaml
+route:
+  receiver: operator
+  group_by: [alertname, severity]
+receivers:
+  - name: operator
+    telegram_configs:
+      - bot_token: "REPLACE_IN_OPENBAO"
+        chat_id: 123456789 # Replace with the operator chat ID.
+        send_resolved: true
+        parse_mode: ""
+        message: '{{ .Status }} {{ .GroupLabels.alertname }} ({{ .GroupLabels.severity }})'
+```
+
+A staffed destination is an optional site change. Set `production.alertmanagerRoute=staffed` only after placing a complete, validated `alertmanager-staffed.yaml` under the same `app-observability` OpenBao object. The chart mounts that key as Alertmanager's active configuration; store any provider URL, credential or recipient inside OpenBao, never in the site values file or release archive. The default dashboard receiver remains available as a separate key for rollback. The post-deploy checker confirms which Secret key the pod mounts and that Alertmanager loaded a configuration. It does not send a test notification. Validate a future receiver with `amtool check-config` in a `--network=none` container, then verify firing and recovery against a local fake receiver before enabling a staffed destination. Keep the current workstation route local until that operator arrangement is explicitly ready.
+
+On 1 December, revision 15 reported one configured Alertmanager receiver with zero notification integrations. With a loopback Telegram stand-in and dummy credentials, the example receiver delivered both firing and resolved notifications with only the fields shown above. The live cluster check passed 50 Grafana panel queries and 27 metric and endpoint checks.
+
+On 28 November 2026, beta revision 12 fired a temporary rule in the live Prometheus. Alertmanager received it on the private receiver and cleared it on recovery. Grafana passed 50 panel queries and 25 metric and endpoint checks. On 1 December 2026, the pinned Alertmanager image validated the local configuration and delivered synthetic firing and recovery emails to a loopback-only Mailpit fixture; no external receiver was used.
 
 Private monitoring shares the workstation’s failure domain. If the host is off, its dashboards and alert evaluator are offline too. [Site rules](../../config/benchmarks/workstation/chart/live-observability/site-alerts.yaml) · [Application and Redis rules](../../config/observability/alerts.yaml) · [Alertmanager routing configuration](https://prometheus.io/docs/alerting/latest/configuration/)
 
@@ -154,7 +176,9 @@ From the release bundle, repeat `./workstation-storage live --context "$APP_CONT
 
 ## First installation
 
-1. Run `./workstation-db prepare`, then `./workstation-db metrics-password` to initialize the monitoring login on the direct primary. The login has `pg_monitor`, a three-connection limit and no application table grants. Allow its TLS connection through the site firewall and PostgreSQL authentication policy. Preserve the application and identity credentials on an existing installation.
+This procedure runs from the extracted release bundle at its root and targets the fresh native K3s installation in `howuliking-live`. `workstation-deploy bootstrap` and `backend` validate that `APP_CONTEXT` is the same local cluster as `sudo k3s`; they cannot target the existing k3d beta in `howuliking-beta`. For that running site, use its actual context and namespace for checks only. Start with the [runbook index](README.md) for the right operator flow.
+
+1. On a fresh database run `./workstation-db prepare`, then `./workstation-db passwords` to set the migration, API, identity and dormant Firebase sender logins. Set `./workstation-db metrics-password` separately for the monitoring login, which has `pg_monitor`, a three-connection limit and no application table grants. Allow its TLS connection through the site firewall and PostgreSQL authentication policy. Preserve the application and identity credentials on an existing installation.
 2. Before the full Helm upgrade, seed the additional OpenBao bundle. Create `app-observability.json` in the operator's private directory, with string fields from the table below. Keep the private directory off the release archive. The standard namespace reader policy already covers the new path.
 3. Run `./workstation-deploy backend`. The installer imports the nine monitoring images, waits for credential synchronization and waits for all monitoring pods. Confirm provisioning with `./workstation-grafana --context "$APP_CONTEXT" --provisioning-only`. Once the tunnel connects, `./workstation-check cluster --context "$APP_CONTEXT"` also verifies service scrapes, endpoint health and both public probes.
 
@@ -163,7 +187,8 @@ From the release bundle, repeat `./workstation-storage live --context "$APP_CONT
 | `grafana-password` | A new random initial Grafana admin password. Grafana stores its password in its persistent database. Coordinate later changes there and in the credential bundle. |
 | `postgres-uri` | Direct primary, for example `postgres.site.internal:5432/howuliking_live?sslmode=verify-full&sslrootcert=/run/db-tls/root.crt`. Supply the matching CA in `app-db-ca`. |
 | `postgres-password` | Password for `howuliking_metrics` |
-| `alertmanager.yaml` | The full YAML string for the private alert inbox shown above. The beta receiver needs no delivery credentials. Reload Alertmanager after a configuration rotation. |
+| `alertmanager.yaml` | Dashboard-only Alertmanager YAML shown above. The private beta receiver needs no delivery credentials. |
+| `alertmanager-staffed.yaml` | Optional full Alertmanager configuration for an explicitly staffed destination. Select it with `production.alertmanagerRoute=staffed`; keep provider configuration and credentials in this OpenBao value. Validate through `amtool check-config` and a local fake receiver before enabling it. |
 
 ```sh
 bao kv put -mount=secret "$APP_NAMESPACE/app-observability" "@$PRIVATE_INPUT_DIR/app-observability.json"

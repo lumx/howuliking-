@@ -4,7 +4,7 @@ export const privateViewTiming = {
   roundPollMs: 15_000,
   openHostPollMs: 10_000,
   retryMs: 5_000,
-  feedPollMs: 30_000,
+  feedPollMs: 15_000,
 };
 
 export const searchDebounceMs = 180;

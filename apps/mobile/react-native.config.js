@@ -1,7 +1,11 @@
 const deployed = ['dev', 'prod'].includes(process.env.APP_PROFILE);
+const firebaseAndroidEnabled = deployed && (
+  Boolean(process.env.GOOGLE_SERVICES_ANDROID)
+  || process.env.MOBILE_FIREBASE_ANDROID_ENABLED === 'true'
+);
 const platforms = {
   ...(deployed && process.env.GOOGLE_SERVICES_IOS ? {} : { ios: null }),
-  ...(deployed && process.env.GOOGLE_SERVICES_ANDROID ? {} : { android: null }),
+  ...(firebaseAndroidEnabled ? {} : { android: null }),
 };
 
 module.exports = {

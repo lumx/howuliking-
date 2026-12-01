@@ -62,12 +62,12 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
 
 const useStyles = themedStyles((colors) => ({
   bar: {
-    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingVertical: spacing.xs,
+    flexDirection: 'row', alignItems: 'stretch', paddingHorizontal: 6,
     backgroundColor: colors.paper, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line,
   },
   iconTile: { minWidth: 38, height: 24, borderRadius: 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   selectedTile: { backgroundColor: colors.goldSurface },
-  tab: { minHeight: 48, flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 3 },
+  tab: { minHeight: 56, flex: 1, alignItems: 'center', gap: 2, paddingHorizontal: 3, paddingVertical: spacing.sm },
   label: { ...typography.caption, fontSize: 11, lineHeight: 15, color: colors.muted, textAlign: 'center' },
   activeLabel: { color: colors.ink, fontWeight: '700' },
   pressed: { opacity: 0.65 },

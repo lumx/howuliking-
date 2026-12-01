@@ -1,0 +1,57 @@
+# Backend operations
+
+Choose the section for the site you are operating. The [rollout checklist](../../TODO.md#private-beta-follow-ups) records outstanding gates.
+
+## Existing persistent k3d beta
+
+From the repository root on the beta workstation, use the private kubeconfig and the existing tunnel container. This read-only check reports the installed chart and Helm revision, verifies credentials and workload readiness, and reports the active notification sender and alert route.
+
+```sh
+export KUBECONFIG="$HOME/.local/share/howuliking-beta/kubernetes/kubeconfig"
+export PATH="$PWD/.data/workstation-bench/tools:$PATH"
+scripts/workstation-check cluster --context k3d-howuliking-beta --namespace howuliking-beta \
+  --connector-container howuliking-beta-cloudflared
+```
+
+For a closed-admission site, the public check verifies the Cloudflare-facing routes and the signing association. Set `APK_SHA256_FINGERPRINT` to the fingerprint of the exact signed commissioning APK.
+
+```sh
+scripts/workstation-check public --admission closed --rehearsal-cert "$APK_SHA256_FINGERPRINT"
+```
+
+For a rollout comparison, set `CHART_ARCHIVE` to the exact application chart in the checksum-verified candidate bundle. Read the candidate's `version` from its metadata and compare it with the installed release. To check a previously recorded revision, pass `--expect-revision` to the cluster check above.
+
+```sh
+helm show chart "$CHART_ARCHIVE"
+helm --kube-context k3d-howuliking-beta -n howuliking-beta list --filter '^app$' -o json
+```
+
+Use the [application chart notes](application-chart.md#checking-the-existing-fedora-private-beta) for deployment details. For public failures, follow [Cloudflare, tunnel and origin troubleshooting](../adr/done/0012-workstation-invited-release.md#cloudflare-tunnel-and-origin-troubleshooting). For firing alerts, open the [private alert inbox](workstation-observability.md#private-alert-inbox).
+
+## Fresh native K3s workstation
+
+Build the candidate bundle with [workstation-release](../../scripts/workstation-release) and prepare the [pinned image archives](../../scripts/workstation-images) specified in the [commissioning procedure](../adr/done/0013-workstation-acceptance-and-store-review.md#1-connect-and-prepare-the-workstation). Follow that procedure from the extracted bundle on the intended Fedora host. It covers the private site inputs, bootstrap, OpenBao initialization, database grants, backend deployment and tunnel connection in order. The deploy helper checks the selected cluster against the host's native K3s installation.
+
+[Production site inputs](application-chart.md#production-site-inputs) · [Fresh secret bootstrap](production-secrets.md#bootstrap-a-fresh-release) · [Application rollback](production-secrets.md#application-release-rollback)
+
+## Disposable rehearsal
+
+Use synthetic accounts, databases, storage and credentials. Follow the [benchmark procedure](workstation-benchmarks.md#single-api-compose-control) for local load tests. For Firebase delivery on a disposable native K3s workstation, follow the [isolated sender procedure](../adr/done/0013-workstation-acceptance-and-store-review.md#4-qualify-android-notifications-on-the-workstation). Its subscriptions-only reset applies to that rehearsal site. Use the existing beta check above to inspect the persistent sender.
+
+## Cloud cutover
+
+Keep the workstation's backup material on private local storage. The [recovery inventory](production-secrets.md#workstation-recovery-inventory-29-november-2026) records which stores have been recovered. Follow the [OpenBao snapshot and restore procedure](production-secrets.md#rotation-and-recovery) and the [media backup procedure](application-chart.md#invited-workstation-media) for those stores.
+
+For the hosted cluster, use the [production secret and chart procedures](production-secrets.md#prepare-the-site). Before cloud cutover, retrieve an independently stored, encrypted backup set and demonstrate a matched restore on an isolated site. Track that work in the [cloud rollout checklist](../../TODO.md#hetzner-production-gate).
+
+## Firebase, alerts and moderation
+
+The site's `production.senderMode` controls backend delivery. In `firebase` mode, the API enqueues notifications and the sender dispatches them. In `subscriptions-only` mode, the worker maintains subscription state. The app obtains a device token after account opt-in and OS permission. In-app Activity remains available when a person declines push. [Sender operations and queue recovery](../adr/done/0005-push-notification-service.md#operating-the-sender) · [Firebase sender network policy](firebase-sender-network.md)
+
+Workstation alerts go to the private Grafana dashboard and Alertmanager inbox by default. The [alert routing procedure](workstation-observability.md#private-alert-inbox) also covers optional Telegram delivery. Human triage for reported or flagged images is deferred in the [private beta checklist](../../TODO.md#private-beta-follow-ups).
+
+After changing a runbook, command or heading, check local references from the repository root.
+
+```sh
+python3 scripts/workstation-release-docs.py --check .
+```

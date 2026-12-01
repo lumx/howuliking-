@@ -11,6 +11,7 @@ production:
   runtimeAdmission: true
   workstationMedia: true
   observability: true
+  alertmanagerRoute: dashboard
   observabilityStorageClass: howuliking-log-hdd
   logStorageSize: 64Gi
   origin:

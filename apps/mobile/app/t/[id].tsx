@@ -1,14 +1,15 @@
 import { useCallback, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
-import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { TemplatesApi, type PublicTemplate } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
 import { exitScreen } from '@/components/done-button';
 import { ListingCard, publicTemplateUnavailable } from '@/components/template-discovery';
-import { Button, Header, Notice, ScrollScreen } from '@/components/ui';
+import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
 import { useSession } from '@/state';
+import { useFocusedReload } from '@/use-focused-reload';
 
 export default function SharedTemplate() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -23,7 +24,7 @@ export default function SharedTemplate() {
     {signedOut && <IdentityPoster />}
     <Header title="Shared template" subtitle={signedOut ? 'Sign in to see the questions and use them in a round.' : undefined} />
     {loading ? <ActivityIndicator accessibilityLabel="Loading account" /> : sessionError ?
-      <Notice message="Couldn’t load your account." action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} /> : user && sessionId ?
+      <ErrorState message="Couldn’t load your account." action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} /> : user && sessionId ?
       <Detail key={JSON.stringify([sessionId, user.id, id])} sessionId={sessionId} owner={user.id} shareId={id} /> :
       <Button label="Continue with email" onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { redirect: '/t/' + id } })} />}
   </ScrollScreen>;
@@ -34,8 +35,7 @@ function Detail({ shareId, sessionId, owner }: { shareId: string; sessionId: str
   const [detail, setDetail] = useState<{ template: PublicTemplate; signal: AbortSignal }>();
   const [error, setError] = useState('');
   const [unavailable, setUnavailable] = useState(false);
-  const [retry, setRetry] = useState(0);
-  useFocusEffect(useCallback(() => {
+  const retry = useFocusedReload(useCallback(() => {
     const request = new AbortController();
     const current = () => !request.signal.aborted && isApiSessionCurrent(sessionId);
     setDetail(undefined); setError(''); setUnavailable(false);
@@ -52,10 +52,10 @@ function Detail({ shareId, sessionId, owner }: { shareId: string; sessionId: str
         else setError(failure.message);
       });
     return () => { request.abort(); setDetail(undefined); };
-  }, [shareId, sessionId, retry]));
+  }, [shareId, sessionId]));
   if (unavailable) return <Notice tone="info" message="This template is no longer available to this account."
     action={{ label: 'Go to Templates', onPress: () => router.replace('/templates') }} />;
-  if (error) return <Notice message={error} action={{ label: 'Retry', onPress: () => setRetry(n => n + 1) }} />;
+  if (error) return <ErrorState message={error} action={{ label: 'Retry', onPress: retry }} />;
   if (!detail?.template.listing) return <ActivityIndicator accessibilityLabel="Loading template" />;
   return <ListingCard summary={detail.template.listing} initial={detail.template} signal={detail.signal} sessionId={sessionId} owner={owner}
     onUse={templateId => router.replace({ pathname: '/new-round', params: { templateId } })}

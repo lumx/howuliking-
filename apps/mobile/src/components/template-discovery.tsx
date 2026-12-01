@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Share, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { DiscoveryApi, TemplatesApi, type Listing, type ListingPage, type PublicTemplate, type TemplateTag } from '@howuliking/api-client';
 import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy } from '@/phone-templates';
 import { templateRow } from '@/use-directory';
 import { copyOrRetryTemplate } from '@/save-template';
-import { Button, ButtonRow, Divider, IconButton, Notice, SearchField } from './ui';
+import { Button, ButtonRow, Divider, ErrorState, IconButton, Notice, SearchField } from './ui';
 import { searchDebounceMs } from '@/client-policy';
 import { Dialog } from './dialog';
 import { SafetyReportDialog } from './safety-report-dialog';
@@ -16,6 +16,7 @@ import { GalleryIcon, TopicIcon } from './gallery-icon';
 import { StarPicker } from './star-score';
 import { TemplateCover, TemplateThumbnail } from './template-art';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
+import { useFocusedReload } from '@/use-focused-reload';
 
 function tagLabel(id: string) {
   const words = id.replace(/[-_]+/g, ' ');
@@ -24,17 +25,18 @@ function tagLabel(id: string) {
 
 export function TagPicker({ value, onChange, sessionId, inline = false }: { inline?: boolean; value: string[]; onChange: (ids: string[]) => void; sessionId: string }) {
   const [open, setOpen] = useState(false);
-  const [catalog, setCatalog] = useState<TemplateTag[]>([]);
-  const [error, setError] = useState(false);
+  const [result, setResult] = useState<{ sessionId: string; tags: TemplateTag[] }>();
+  const [failure, setFailure] = useState<{ sessionId: string; retry: number }>();
   const [retry, setRetry] = useState(0);
+  const catalog = result?.sessionId === sessionId ? result.tags : [];
+  const error = failure?.sessionId === sessionId && failure.retry === retry;
   const styles = useStyles();
   useEffect(() => {
     if (!open && !inline) return;
     const request = new AbortController();
-    setError(false);
     new DiscoveryApi(createApiConfiguration({ sessionId })).templateTags({ signal: request.signal })
-      .then(tags => { if (!request.signal.aborted && isApiSessionCurrent(sessionId)) setCatalog(tags); })
-      .catch(() => { if (!request.signal.aborted && isApiSessionCurrent(sessionId)) setError(true); });
+      .then(tags => { if (!request.signal.aborted && isApiSessionCurrent(sessionId)) setResult({ sessionId, tags }); })
+      .catch(() => { if (!request.signal.aborted && isApiSessionCurrent(sessionId)) setFailure({ sessionId, retry }); });
     return () => request.abort();
   }, [open, inline, sessionId, retry]);
   const colors = useColors();
@@ -49,7 +51,7 @@ export function TagPicker({ value, onChange, sessionId, inline = false }: { inli
   </>;
   if (inline) return choices;
   return <>
-    <Button label={value.length ? 'Tags · ' + value.map(id => catalog.find(tag => tag.id === id)?.label ?? tagLabel(id)).join(', ') : 'Choose tags'} variant="secondary" onPress={() => setOpen(true)} />
+    <Button label={value.length ? 'Tags · ' + value.map(id => catalog.find(tag => tag.id === id)?.label ?? tagLabel(id)).join(', ') : 'Choose tags'} variant="secondary" onPress={() => { setFailure(undefined); setOpen(true); }} />
     {open && <Dialog title="Choose up to three tags" closeLabel="Done" onClose={() => setOpen(false)}>
       {choices}
     </Dialog>}
@@ -255,9 +257,8 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   const [sort, setSort] = useState('match');
   const [filters, setFilters] = useState(false);
   const [page, setPage] = useState<ListingPage>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string; cursor?: string }>();
   const [loading, setLoading] = useState(false);
-  const [retry, setRetry] = useState(0);
   const active = useRef<AbortController | null>(null);
   const loadingPage = useRef(false);
   const portfolioRead = useRef<AbortController | null>(null);
@@ -266,7 +267,7 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
     const current = () => !signal.aborted && isApiSessionCurrent(sessionId);
     if (!current() || loadingPage.current) return;
     loadingPage.current = true;
-    setLoading(true); setError('');
+    setLoading(true); setError(undefined);
     try {
       const fresh = await new DiscoveryApi(createApiConfiguration({ sessionId })).searchListings({ q: q.trim(), tags: tags.join(','), sort, favourites, cursor }, { signal });
       if (current()) setPage(previous => {
@@ -278,19 +279,20 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
     } catch (cause) {
       const failure = await describeApiError(cause, 'Couldn’t load templates.');
       if (current()) {
-        if (accessDenialStatus(cause)) setPage(undefined);
-        setError(failure.message);
+        const denied = accessDenialStatus(cause);
+        if (denied) setPage(undefined);
+        setError({ message: failure.message, cursor: denied ? undefined : cursor });
       }
     } finally {
       if (current()) { loadingPage.current = false; setLoading(false); }
     }
   }, [sessionId, q, tags, sort, favourites]);
-  useFocusEffect(useCallback(() => {
+  const retry = useFocusedReload(useCallback(() => {
     const request = new AbortController();
-    active.current = request; loadingPage.current = false; setLoading(true); setPage(undefined); setError(''); setPortfolioError('');
+    active.current = request; loadingPage.current = false; setLoading(true); setPage(undefined); setError(undefined); setPortfolioError('');
     const timer = setTimeout(() => void read(request.signal), searchDebounceMs);
     return () => { request.abort(); portfolioRead.current?.abort(); clearTimeout(timer); active.current = null; setPage(undefined); };
-  }, [read, retry]));
+  }, [read]));
   async function refreshPortfolio() {
     const scope = active.current;
     if (!scope || scope.signal.aborted || !isApiSessionCurrent(sessionId) || !q.trim().startsWith('@')) return;
@@ -333,7 +335,7 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
         {`@${q.trim().slice(1)} · ${page.authorTemplateCount} ${page.authorTemplateCount === 1 ? 'template' : 'templates'} · ${ratingSummary('Portfolio', page.authorStarSum ?? 0, page.authorRatingCount ?? 0)}`}
       </Text>}
       {portfolioError && <Notice message={portfolioError} action={{ label: 'Retry', onPress: () => {
-        if (page) void refreshPortfolio(); else setRetry(n => n + 1);
+        if (page) void refreshPortfolio(); else retry();
       } }} />}
       {Boolean(page?.items.length) && <Text accessibilityRole="header" style={styles.section}>{favourites ? 'Favourited listings' : 'From the directory'}</Text>}
     </>}
@@ -346,9 +348,12 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
       onChange={row => setPage(p => p && ({ ...p,
         items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t),
       }))} /> : null}
-    ListEmptyComponent={!error && !loading ? <Text style={styles.body}>{favourites ? 'No matching favourites.' : 'No matching templates.'}</Text> : undefined}
-    ListFooterComponent={error ? <Notice message={error} action={{ label: 'Retry', onPress: () => page?.nextCursor ? next() : setRetry(n => n + 1) }} />
-      : loading ? <ActivityIndicator accessibilityLabel="Loading templates" /> : page?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />;
+    ListEmptyComponent={error && !error.cursor ? <ErrorState message={error.message} action={{ label: 'Retry', onPress: retry }} />
+      : !error && !loading && !portfolioError ? <Text style={styles.body}>{favourites ? 'No matching favourites.' : 'No matching templates.'}</Text> : undefined}
+    ListFooterComponent={error?.cursor ? <Notice message={error.message} action={{ label: 'Retry', onPress: () => {
+      if (active.current) void read(active.current.signal, error.cursor);
+    } }} /> : loading ? <ActivityIndicator accessibilityLabel="Loading templates" />
+      : !error && page?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />;
 }
 
 const useStyles = themedStyles(colors => ({

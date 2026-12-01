@@ -20,6 +20,7 @@ import app.howuliking.generated.api.ActivityApi;
 import app.howuliking.generated.model.ActivityItem;
 import app.howuliking.generated.model.ActivityItem.KindEnum;
 import app.howuliking.generated.model.ActivityPage;
+import app.howuliking.generated.model.ActivityUnreadCount;
 import app.howuliking.generated.model.DeviceInput;
 import app.howuliking.generated.model.NotificationPreferences;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,7 +49,7 @@ class ActivityController implements ActivityApi {
     public ResponseEntity<List<ActivityItem>> listActivity() {
         UUID owner = activeUser();
         return ResponseEntity.ok(jdbc.sql("""
-                select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name, submitted_at
+                select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name, submitted_at, read_at
                 from visible_activity where user_id = :owner
                 order by created_at desc, id
                 limit 100
@@ -68,11 +69,15 @@ class ActivityController implements ActivityApi {
         } catch (DateTimeException | IllegalArgumentException invalid) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the activity feed.");
         }
-        boolean submittedOnly = "SUBMITTED_VOTES".equals(view);
+        return conditional.of("SUBMITTED_VOTES".equals(view)
+                ? submittedVotes(owner, anchor, q) : feedPage(owner, view, anchor, q));
+    }
+
+    private ActivityPage feedPage(UUID owner, String view, PageAnchor anchor, String q) {
         var items = jdbc.sql("""
                 with feed as (
                     select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
-                        submitted_at, case when :submittedOnly then submitted_at else created_at end as sort_at
+                        submitted_at, read_at, created_at as sort_at
                     from visible_activity where user_id = :owner
                         and (:q = '' or strpos(lower(concat_ws(' ', label, round_host_name,
                             case kind when 'ROUND_INVITE' then 'Round invite'
@@ -81,7 +86,6 @@ class ActivityController implements ActivityApi {
                             lower(:q)) > 0)
                         and (:allStates or pending = :pending)
                         and (not :votingOnly or kind = 'ROUND_INVITE')
-                        and (not :submittedOnly or (kind = 'ROUND_INVITE' and submitted_at is not null))
                 ), page as (
                     select * from feed
                     where cast(:time as timestamptz) is null or (sort_at, id) < (:time, :id)
@@ -94,31 +98,96 @@ class ActivityController implements ActivityApi {
                 from page left join rounds r on :votingOnly and r.id = page.entity_id
                 order by page.sort_at desc, page.id desc
                 """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", !"HISTORY".equals(view))
-                .param("allStates", submittedOnly || "NOTIFICATIONS".equals(view))
-                .param("submittedOnly", submittedOnly)
+                .param("allStates", "NOTIFICATIONS".equals(view))
                 .param("votingOnly", "ACTIVE_VOTING".equals(view))
                 .param("time", anchor == null ? null : anchor.time())
                 .param("id", anchor == null ? null : anchor.id()).param("limit", PageSizes.ACTIVITY + 1)
                 .query((result, row) -> activityItem(result)
                         .roundQuestionCount(result.getObject("round_question_count", Integer.class))
                         .roundClosesAt(result.getObject("round_closes_at", OffsetDateTime.class))).list();
+        return activityPage(items, false);
+    }
+
+    private ActivityPage submittedVotes(UUID owner, PageAnchor anchor, String q) {
+        String boundary = anchor == null ? "" : """
+                and b.submitted_at <= :time and (b.submitted_at, a.id) < (:time, :id)
+                """;
+        var query = jdbc.sql("""
+                select a.id, a.kind, a.entity_id, a.created_at, a.label, false as pending,
+                    a.round_asset_id, a.round_host_name, b.submitted_at, a.read_at
+                from ballots b
+                join visible_activity a on a.user_id = b.voter_id and a.kind = 'ROUND_INVITE'
+                    and a.entity_id = b.round_id
+                where b.voter_id = :owner
+                    and (:q = '' or strpos(lower(concat_ws(' ', a.label, a.round_host_name, 'Round invite')),
+                        lower(:q)) > 0)
+                    %s
+                order by b.submitted_at desc, a.id desc
+                limit :limit
+                """.formatted(boundary)).param("owner", owner).param("q", DirectoryPage.search(q))
+                .param("limit", PageSizes.ACTIVITY + 1);
+        if (anchor != null) query.param("time", anchor.time()).param("id", anchor.id());
+        return activityPage(query.query((result, row) -> activityItem(result)).list(), true);
+    }
+
+    private static ActivityPage activityPage(List<ActivityItem> items, boolean submittedOnly) {
         if (items.size() <= PageSizes.ACTIVITY) {
-            return conditional.of(new ActivityPage(items));
+            return new ActivityPage(items);
         }
         var last = items.get(PageSizes.ACTIVITY - 1);
         var sortAt = submittedOnly ? last.getSubmittedAt() : last.getCreatedAt();
-        return conditional.of(new ActivityPage(items.subList(0, PageSizes.ACTIVITY))
-                .nextCursor(new PageAnchor(sortAt, last.getId()).encode()));
+        return new ActivityPage(items.subList(0, PageSizes.ACTIVITY))
+                .nextCursor(new PageAnchor(sortAt, last.getId()).encode());
     }
 
     private static ActivityItem activityItem(ResultSet result) throws SQLException {
+        var readAt = result.getObject("read_at", OffsetDateTime.class);
         return new ActivityItem(result.getObject("id", UUID.class),
                 KindEnum.valueOf(result.getString("kind")), result.getObject("entity_id", UUID.class),
                 result.getObject("created_at", OffsetDateTime.class), result.getBoolean("pending"))
                 .label(result.getString("label"))
                 .roundAssetId(result.getObject("round_asset_id", UUID.class))
                 .roundHostName(result.getString("round_host_name"))
-                .submittedAt(result.getObject("submitted_at", OffsetDateTime.class));
+                .submittedAt(result.getObject("submitted_at", OffsetDateTime.class))
+                .unread(readAt == null).readAt(readAt == null ? null : readAt.toString());
+    }
+
+    @Override
+    @Transactional
+    public ResponseEntity<ActivityPage> openActivityInbox() {
+        UUID owner = activeUser(true);
+        // Both candidate scans use the unread predicate. The write sees one statement snapshot.
+        var markedAt = jdbc.sql("""
+                with opening as (select statement_timestamp() as read_at),
+                marked as (
+                    update activity_items a set read_at = opening.read_at
+                    from opening
+                    where a.user_id = :owner and a.read_at is null
+                        and a.id in (select v.id from visible_activity v where v.user_id = :owner and v.read_at is null)
+                )
+                select read_at from opening
+                """).param("owner", owner).query(OffsetDateTime.class).single();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(feedPage(owner, "NOTIFICATIONS", null, null).markedReadAt(markedAt.toString()));
+    }
+
+    @Override
+    public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount() {
+        long count = jdbc.sql("""
+                select count(*) from visible_activity where user_id = :owner and read_at is null
+                """).param("owner", activeUser()).query(Long.class).single();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ActivityUnreadCount(count));
+    }
+
+    @Override
+    @Transactional
+    public ResponseEntity<Void> markActivityRead(UUID id) {
+        jdbc.sql("""
+                update activity_items a set read_at = clock_timestamp()
+                where a.id = :id and a.user_id = :owner and a.read_at is null
+                    and exists (select 1 from visible_activity v where v.id = a.id and v.user_id = :owner)
+                """).param("id", id).param("owner", activeUser(true)).update();
+        return ResponseEntity.noContent().build();
     }
 
     @Override

@@ -3,6 +3,7 @@
 {{- if or (has .Release.Namespace (list "default" "howuliking-bench")) .Values.nativeHost .Values.device.domain (ne .Values.identityStore "postgres") (ne .Values.moderation "model") .Values.monitoring.enabled .Values.analytics.export .Values.analytics.enabled .Values.sender.enqueue .Values.tracing.enabled }}
 {{- fail "Use a dedicated production namespace, PostgreSQL, model moderation and the production settings in the site file" }}
 {{- end }}
+{{- if and (eq .Values.production.alertmanagerRoute "staffed") (not .Values.production.observability) }}{{ fail "A staffed Alertmanager route requires production.observability=true" }}{{ end }}
 {{- if not .Values.production.secretsOnly }}
 {{- $images := list "api" "migrate" "sender" "nginx" "kratos" "redis" "pgdog" }}
 {{- if and (not .Values.production.deferModeration) (eq .Values.modelRuntime.device "cpu") }}{{- $images = append $images "model" }}{{- end }}
@@ -50,11 +51,14 @@ kind: ConfigMap
 metadata: {name: identity-config}
 data:
   kratos.yaml: |
-{{ omit (.Files.Get "files/kratos.yaml" | fromYaml) "dsn" "courier" | toYaml | indent 4 }}
+{{- $identity := .Files.Get "files/kratos.yaml" | fromYaml }}
+{{- $_ := set $identity "courier" (pick $identity.courier "template_override_path" "worker") }}
+{{ omit $identity "dsn" | toYaml | indent 4 }}
   identity.schema.json: |
 {{ .Files.Get "files/identity.schema.json" | indent 4 }}
   claims.jsonnet: |
 {{ .Files.Get "files/claims.jsonnet" | indent 4 }}
+{{- include "app.courierTemplateData" . | trim | nindent 2 }}
 ---
 apiVersion: v1
 kind: ConfigMap

@@ -1,7 +1,7 @@
 import { clearPhoneTemplates } from './phone-templates';
 import 'react-native-url-polyfill/auto';
 import { PropsWithChildren, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { ResponseError } from '@howuliking/api-client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
@@ -11,7 +11,7 @@ import { fetch as expoFetch } from 'expo/fetch';
 
 import { api, Group, Person, Question, Template, newIdempotencyKey, setApiAuthAdapter, termsVersion } from '@/api';
 import { clearAuthenticatedImageCache } from '@/media';
-import { clearDeletedPushDevices, prepareNewProfilePushOffer, unregisterPushDevice } from '@/push';
+import { clearDeletedPushDevices, unregisterPushDevice } from '@/push';
 import { inviteStoragePrefix } from '@/pending-invites';
 import { clearPendingBallots } from '@/pending-ballot';
 import { pendingGroupAttempts } from '@/group-attempt';
@@ -262,6 +262,8 @@ type SessionContextValue = {
   email?: string;
   loading: boolean;
   sessionError?: string;
+  signOutUnconfirmed: boolean;
+  dismissSignOutWarning: () => void;
   demoMode: boolean;
   codeRequestCoolingDown: boolean;
   requestCode: (email: string, mode?: AuthMode) => Promise<void>;
@@ -327,9 +329,13 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [user, setUser] = useState<Person | null>(null);
   const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
   const [email, setEmail] = useState<string>();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(demoMode || authBaseUrl));
   const [sessionError, setSessionError] = useState<string>();
-  const [sessionId, setSessionId] = useState<string>();
+  const [signOutUnconfirmed, setSignOutUnconfirmed] = useState(false);
+  const [session, setSession] = useState<SessionScope | 'demo:me'>();
+  const sessionId = typeof session === 'string' ? session : session?.id;
+  const providerSessionId = typeof session === 'object' ? session.providerId : undefined;
+  const sessionAccountId = typeof session === 'object' ? session.accountId : undefined;
   const [accountBoundary, setAccountBoundary] = useState(0);
   const [codeRequestRetryAt, setCodeRequestRetryAt] = useState<number>();
   const scope = useRef<SessionScope>(null);
@@ -373,15 +379,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
         if (active) {
           const next = value ? JSON.parse(value) as Person : null;
           setUser(next);
-          if (next) setSessionId('demo:me');
+          if (next) setSession('demo:me');
         }
       }).catch(() => {}).finally(() => { if (active) setLoading(false); });
       return () => { active = false; };
     }
-    if (!authBaseUrl) {
-      setLoading(false);
-      return;
-    }
+    if (!authBaseUrl) return;
 
     let refresh: { id: string; task: Promise<string | undefined> } | undefined;
 
@@ -463,7 +466,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         stopDiagnosticSharing();
         clearCrashCorrelation();
         scope.current = { id: randomUUID(), accountId: next.accountId, providerId: next.providerId };
-        setSessionId(scope.current.id);
+        setSession(scope.current);
       }
       setEmail(next.email);
       setNeedsEmailVerification(next.needsEmailVerification);
@@ -478,6 +481,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (!current || (!scopeChanged && previous)) return current;
       if (!previous || previous.accountId !== next.accountId) setLoading(true);
       setSessionError(undefined);
+      setSignOutUnconfirmed(false);
       setTimeout(() => {
         if (!active || scope.current !== current) return;
         void profileForSession(current.id, next.accountId).then((profile) => {
@@ -506,11 +510,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
       clearCrashCorrelation();
       scope.current = null;
       latestSession.current = undefined;
-      setSessionId(undefined);
+      setSession(undefined);
       setEmail(undefined);
       setNeedsEmailVerification(false);
       setUser(null);
       setSessionError(undefined);
+      setSignOutUnconfirmed(false);
       setLoading(false);
       setAccountBoundary((value) => value + 1);
       clearAuthenticatedImageCache();
@@ -593,7 +598,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (demoMode) {
         await AsyncStorage.removeItem('hul-user');
         setUser(null);
-        setSessionId(undefined);
+        setSession(undefined);
         setAccountBoundary((value) => value + 1);
         return;
       }
@@ -615,8 +620,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
         signingOut.current = false;
       }
       if (session || opaqueToken) {
+        const signedOutAttempt = authAttempt.current;
         void revokeSignedOutSession(opaqueToken, session).then((revoked) => {
-          if (!revoked && !scope.current) Alert.alert('Signed out on this device', 'Server revocation could not be confirmed.');
+          if (!revoked && !scope.current && authAttempt.current === signedOutAttempt) setSignOutUnconfirmed(true);
         });
       }
     }
@@ -625,12 +631,14 @@ export function SessionProvider({ children }: PropsWithChildren) {
       user,
       accountBoundary,
       sessionId,
-      providerSessionId: scope.current?.providerId,
-      sessionAccountId: scope.current?.accountId,
+      providerSessionId,
+      sessionAccountId,
       email,
       needsEmailVerification,
       loading,
       sessionError,
+      signOutUnconfirmed,
+      dismissSignOutWarning: () => setSignOutUnconfirmed(false),
       demoMode,
       codeRequestCoolingDown: codeRequestRetryAt !== undefined,
       async requestCode(nextEmail, mode: AuthMode = 'sign-in') {
@@ -662,7 +670,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         if (demoMode) {
           const profile = { id: 'me', username: '', displayName: '' };
           setUser(profile);
-          setSessionId('demo:me');
+          setSession('demo:me');
           await AsyncStorage.setItem('hul-user', JSON.stringify(profile));
           return;
         }
@@ -730,9 +738,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
         const current = scope.current;
         if (!sessionId || current?.id !== sessionId) throw new Error('Your session expired. Sign in again.');
         const saved = await api.updateMe(profile, sessionId);
-        if (!user?.username && scope.current === current) {
-          await prepareNewProfilePushOffer(saved.id).catch(() => {});
-        }
         requireCurrent(current);
         setUser(saved);
       },
@@ -945,7 +950,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
       },
       signOut: () => signOut(scope.current?.id === sessionId ? scope.current : null),
     };
-  }, [accountBoundary, cancelCode, codeRequestRetryAt, email, needsEmailVerification, loading, sessionError, sessionId, user]);
+  }, [accountBoundary, cancelCode, codeRequestRetryAt, email, needsEmailVerification, loading, providerSessionId,
+    sessionAccountId, sessionError, sessionId, signOutUnconfirmed, user]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

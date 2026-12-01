@@ -7,7 +7,7 @@ import { act } from 'react';
 const bridges = {
   '@react-native-async-storage/async-storage': 'export default globalThis.roundFixture.storage',
   'expo-crypto': 'export { randomUUID } from "node:crypto"',
-  'react-native': 'export const AppState = {currentState:"background", addEventListener:(_, listener) => { globalThis.roundFixture.reconcile = listener; return {remove(){}} }}',
+  'react-native': 'export const AppState = {get currentState() {return globalThis.roundFixture.appState ?? "background"}, addEventListener:(_, listener) => { globalThis.roundFixture.reconcile = listener; return {remove(){}} }}',
   '@/api': 'export const {api} = globalThis.roundFixture; export const isApiSessionCurrent = () => true',
   '@/state': 'export const useSession = () => ({user:{id:"account"}, sessionId:"session"})',
   '@/product-analytics': 'const begin = () => () => {}; export const useProductAnalytics = () => ({begin})',
@@ -29,6 +29,7 @@ const bridges = {
       failedVariants = [];
       started = false;
       needsReservation() { return !this.started; }
+      percentUploaded() { return globalThis.roundFixture.percent?.(); }
       sendMissing() { this.started = true; globalThis.roundFixture.puts++; }
     }`,
 };
@@ -203,5 +204,32 @@ test('lost cancellation responses survive relaunch and resolve either cancellati
       assert.equal(after.state.roundId, response().roundId);
       assert.deepEqual(fixture.events.at(-1), { outcome: 'SUCCESS', traceId: 'a'.repeat(32) });
     } finally { await after.close(); }
+  }
+});
+
+test('a late progress sample cannot overwrite the server processing stage', async () => {
+  saved.clear();
+  const reading = Promise.withResolvers();
+  let percent = 45;
+  fixture.percent = () => percent ?? reading.promise;
+  fixture.appState = 'active';
+  fixture.api.reserveMediaUpload = async () => ({ id: 'job-id', status: 'UPLOADING' });
+  fixture.api.mediaUpload = async () => ({ id: 'job-id', status: 'PROCESSING' });
+  const app = await mount();
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    assert.equal(app.state.progress.photoStage, 'uploading');
+    assert.equal(app.state.progress.percentUploaded, 45);
+    percent = undefined;
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 270)); });
+    await act(async () => fixture.reconcile('active'));
+    assert.equal(app.state.progress.photoStage, 'checking');
+    await act(async () => reading.resolve(100));
+    assert.equal(app.state.progress.photoStage, 'checking');
+    assert.equal(app.state.progress.percentUploaded, undefined);
+  } finally {
+    fixture.appState = undefined;
+    fixture.percent = undefined;
+    await app.close();
   }
 });

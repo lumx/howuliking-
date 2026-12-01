@@ -1,20 +1,28 @@
 import { useProductAnalytics } from '@/product-analytics';
 import { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { CommonActions } from 'expo-router/react-navigation';
 import { FeedList } from '@/components/feed-cards';
 import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type HomeView } from '@/components/feed-filters';
-import { IconButton, Notice, Screen, Segments } from '@/components/ui';
+import { GalleryIcon } from '@/components/gallery-icon';
+import { Button, Card, IconButton, Notice, Screen, Segments } from '@/components/ui';
 import { useRoundUpload } from '@/round-upload';
 import { useHomeFeed } from '@/use-home-feed';
-import { spacing, themedStyles, typography } from '@/theme';
+import { useDirectory } from '@/use-directory';
+import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
+import { useActivityRead, useActivityUnreadCount } from '@/activity-read';
 
 const homeViews = [{ key: 'active', label: feedViews.active }, { key: 'rounds', label: feedViews.rounds }] as const;
 
 export default function Home() {
   const { record } = useProductAnalytics();
+  const unreadCount = useActivityUnreadCount();
+  const { beginInboxVisit } = useActivityRead();
+  const bellLabel = unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications';
   const router = useRouter();
+  const navigation = useNavigation();
   const styles = useStyles();
   const { view: viewParam } = useLocalSearchParams<{ view?: string }>();
   const [view, setView] = useState<HomeView>(viewParam === 'rounds' ? 'rounds' : 'active');
@@ -26,15 +34,21 @@ export default function Home() {
   const showingRounds = view === 'rounds';
   const showSearchButton = !showingRounds && (searchOpen || feed.hasMore || (feed.sections[0]?.data.length ?? 0) > 8);
   const summary = showingRounds ? roundFilterSummary(roundFilters) : '';
+  const emptyHome = feed.ready && !feed.error && !feed.sections.length && !feed.hasMore && !feed.search.trim() && !summary;
+  const friends = useDirectory('friends', '', emptyHome);
+  const noFriends = emptyHome && !friends.loading && !friends.error && !friends.items.length && !friends.hasMore;
+  const showRoundSearch = showingRounds && Boolean(summary || feed.search || feed.sections.length || feed.hasMore);
+  const filtersButton = showingRounds && <IconButton label={summary ? 'Filters applied' : 'Filters'} icon="options-outline"
+    accent={Boolean(summary)} testID={testIds.home.filters} onPress={() => setFiltersOpen(true)} />;
 
   useFocusEffect(useCallback(() => {
     if (viewParam === 'todo' || viewParam === 'history') {
-      router.setParams({ view });
+      navigation.dispatch(CommonActions.setParams({ view }));
       router.push('/activity');
     } else if (viewParam === 'active' || viewParam === 'rounds') {
       setView(viewParam);
     }
-  }, [router, view, viewParam]));
+  }, [navigation, router, view, viewParam]));
 
   useFocusEffect(useCallback(() => () => setFiltersOpen(false), []));
 
@@ -52,8 +66,15 @@ export default function Home() {
               setSearchOpen(!searchOpen);
             }} />}
           <View style={styles.bell}>
-            <IconButton label="Notifications" icon="notifications-outline" testID={testIds.home.activity}
-              onPress={() => { record('BELL_OPEN'); router.push('/activity'); }} />
+            <IconButton label={bellLabel} icon="notifications-outline" testID={testIds.home.activity}
+              onPress={() => {
+                record('BELL_OPEN');
+                router.push({ pathname: '/activity', params: { inboxVisit: beginInboxVisit() } });
+              }} />
+            {unreadCount > 0 && <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+              style={styles.bellBadge}>
+              <Text style={styles.bellBadgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
+            </View>}
           </View>
         </View>
       </View>
@@ -71,7 +92,8 @@ export default function Home() {
       ) : null}
 
       <View style={styles.feedHeader}>
-        <Segments options={homeViews} value={view} onChange={(next) => router.setParams({ view: next })} />
+        <Segments options={homeViews} value={view} onChange={(next) => navigation.dispatch(CommonActions.setParams({ view: next }))} />
+        {!showRoundSearch && filtersButton}
       </View>
     </>
   );
@@ -81,16 +103,14 @@ export default function Home() {
         header={header}
         feed={feed}
         view={view}
-        searchVisible={showingRounds || searchOpen}
+        searchVisible={showRoundSearch || (!showingRounds && searchOpen)}
         focusSearch={!showingRounds && searchOpen}
-        searchAction={showingRounds && <IconButton label={summary ? 'Filters applied' : 'Filters'} icon="options-outline"
-          accent={Boolean(summary)} testID={testIds.home.filters} onPress={() => setFiltersOpen(true)} />}
+        searchAction={showRoundSearch ? filtersButton : undefined}
         filterSummary={summary}
-        emptyAction={showingRounds ? (summary
-          ? { label: 'Clear filters', onPress: () => setRoundFilters(defaultRoundFilters) }
-          : { label: 'Start a round', onPress: () => router.push('/new-round') }) : { label: 'Add friends', onPress: () => router.push({ pathname: '/friends', params: { view: 'add' } }) }}
-        emptyTitle={showingRounds ? (summary ? 'No matching rounds' : 'No rounds yet') : 'No invites to vote on'}
-        emptyDetail={showingRounds ? (summary ? 'Try changing your filters.' : 'Start a round to ask friends what they think.') : 'Rounds your friends invite you to will appear here.'}
+        emptyContent={emptyHome ? <HomeEmpty view={view} noFriends={noFriends} /> : undefined}
+        emptyAction={summary ? { label: 'Clear filters', onPress: () => setRoundFilters(defaultRoundFilters) } : undefined}
+        emptyTitle={showingRounds ? 'No matching rounds' : 'Nothing to vote on yet'}
+        emptyDetail={summary ? 'Try changing your filters.' : undefined}
       />
 
       {filtersOpen && showingRounds ? (
@@ -103,13 +123,62 @@ export default function Home() {
   );
 }
 
+function HomeEmpty({ view, noFriends }: { view: HomeView; noFriends: boolean }) {
+  const router = useRouter();
+  const styles = useStyles();
+  const colors = useColors();
+  const voting = view === 'active';
+  const startRound = () => router.push('/new-round');
+  const addFriends = () => router.push({ pathname: '/friends', params: { view: 'add' } });
+
+  let title = 'Start a round';
+  let detail = 'Share a photo and ask friends to rate it, like “How’s this outfit?” Their ratings will show up here.';
+  if (voting) {
+    title = noFriends ? 'Add your first friend' : 'Nothing to vote on yet';
+    detail = noFriends
+      ? 'A round is a photo with questions to rate, like “How’s this outfit?” Add a friend so you can send rounds to each other.'
+      : 'When a friend sends you a round, like “How’s this outfit?”, you can rate it here.';
+  } else if (noFriends) {
+    title = 'Make a round to get feedback';
+    detail = 'Share a photo and ask a question like “How’s this outfit?” Start a draft now and send it after adding a friend.';
+  }
+
+  return (
+    <Card style={styles.emptyCard}>
+      <View style={styles.emptyIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <GalleryIcon name={voting ? (noFriends ? 'person-add-outline' : 'mail-open-outline') : 'camera-outline'}
+          size={26} color={colors.action} />
+      </View>
+      <View style={styles.emptyCopy}>
+        <Text accessibilityRole="header" style={styles.emptyTitle}>{title}</Text>
+        <Text style={styles.emptyDetail}>{detail}</Text>
+      </View>
+      <View style={styles.emptyActions}>
+        {voting ? <Button label="Add friends" variant={noFriends ? 'primary' : 'secondary'} onPress={addFriends} /> : <>
+          <Button label={noFriends ? 'Start a draft' : 'New round'} onPress={startRound} />
+          {noFriends && <Button label="Add friends" variant="ghost" onPress={addFriends} />}
+        </>}
+      </View>
+    </Card>
+  );
+}
+
 const useStyles = themedStyles((colors) => ({
   header: { minHeight: 64, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   brand: { ...typography.heading, fontSize: 25, lineHeight: 31, letterSpacing: -1.3, color: colors.ink, fontWeight: '800', flexShrink: 1 },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   bell: { backgroundColor: colors.paper, borderColor: colors.line, borderWidth: 1, borderRadius: 25 },
+  bellBadge: { position: 'absolute', top: -4, right: -4, minWidth: 19, minHeight: 19, paddingHorizontal: 4, borderRadius: 12,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: colors.action },
+  bellBadgeText: { fontSize: 11, lineHeight: 15, fontWeight: '700', color: colors.onAction },
   brandRow: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 2 },
   markTile: { borderRadius: 4, paddingHorizontal: 4, backgroundColor: colors.goldSurface },
   mark: { color: colors.onGold },
+  emptyCard: { backgroundColor: colors.paper, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md },
+  emptyIcon: { width: 52, height: 52, borderRadius: radius.surface, backgroundColor: colors.actionSoft, alignItems: 'center', justifyContent: 'center' },
+  emptyCopy: { gap: spacing.sm },
+  emptyTitle: { ...typography.heading, color: colors.ink },
+  emptyDetail: { ...typography.body, color: colors.muted },
+  emptyActions: { marginTop: spacing.xs },
   feedHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
 }));

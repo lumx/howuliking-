@@ -1,14 +1,15 @@
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Text, View } from 'react-native';
-import { Redirect, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
+import { Redirect, useRouter, useLocalSearchParams } from 'expo-router';
 import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { Bulletin, GalleryBack, IdentityPoster } from '@/components/gallery-art';
+import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
 import { exitScreen } from '@/components/done-button';
 import { api, isApiSessionCurrent, type Person } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { themedStyles, spacing, typography, useColors } from '@/theme';
 import { useSession } from '@/state';
+import { useFocusedReload } from '@/use-focused-reload';
 
 export default function FriendLink() {
   const router = useRouter();
@@ -50,10 +51,9 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);
   const [loadError, setLoadError] = useState<'missing' | 'retry'>();
-  const [retry, setRetry] = useState(0);
   const activeRead = useRef<AbortController>(undefined);
   const accepting = useRef(false);
-  useFocusEffect(useCallback(() => {
+  const retry = useFocusedReload(useCallback(() => {
     function refresh(foreground: boolean) {
       activeRead.current?.abort();
       activeRead.current = undefined;
@@ -86,7 +86,7 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
       listener.remove();
       setSender(undefined);
     };
-  }, [token, sessionId, demoMode, retry, router]));
+  }, [token, sessionId, demoMode, router]));
 
   async function accept() {
     if (demoMode) {
@@ -124,25 +124,29 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
 
   const loading = !demoMode && !sender && !loadError;
   const ownLink = Boolean(sender && sender.id === viewer);
+  const senderIdentity = sender && <View style={styles.sender}>
+    <ProfileAvatar label={sender.displayName} assetId={sender.avatarId} sessionId={sessionId} size={56} />
+    <View style={styles.identity}>
+      <Text accessibilityRole="header" style={styles.title}>{sender.displayName}</Text>
+      <Text style={styles.handle}>@{sender.username}</Text>
+    </View>
+  </View>;
   return <>
-      {!accepted && <Header title="Friend invitation" />}
+      <Header title="Friend invitation" />
       {accepted ? <>
-        <Bulletin title="You’re friends now" tone="rose" art="star" />
-        <Text style={styles.copy}>New invitations appear under To vote on Home.</Text>
-        <Button label="Back to Home" onPress={onHome} />
+        <Text accessibilityLiveRegion="polite" style={styles.copy}>
+          {sender ? `Added ${sender.displayName} to your friends.` : 'Added to your friends.'}
+        </Text>
+        {senderIdentity}
+        <Button label="View friends" onPress={() => router.dismissTo('/friends')} />
+        <Button label="Back to Home" variant="secondary" onPress={onHome} />
       </> : loadError === 'missing' ? <ErrorState message="This friend link is no longer available."
         action={{ label: 'Back to Home', onPress: onHome }} />
         : loadError === 'retry' ? <ErrorState message="Couldn’t load this friend link."
-          action={{ label: 'Try again', onPress: () => setRetry((value) => value + 1) }} />
+          action={{ label: 'Try again', onPress: retry }} />
         : loading ? <ActivityIndicator accessibilityLabel="Loading invitation" color={colors.action} /> : (
         <>
-          {sender ? <View style={styles.sender}>
-            <ProfileAvatar label={sender.displayName} assetId={sender.avatarId} sessionId={sessionId} size={56} />
-            <View style={styles.identity}>
-              <Text accessibilityRole="header" style={styles.title}>{sender.displayName}</Text>
-              <Text style={styles.handle}>@{sender.username}</Text>
-            </View>
-          </View> : <Text style={styles.title}>Someone sent you a friend link.</Text>}
+          {senderIdentity ?? <Text style={styles.title}>Someone sent you a friend link.</Text>}
           {ownLink ? <>
             <Text style={styles.copy}>Share this link with another person.</Text>
             <Button label="Back to Home" onPress={onHome} />

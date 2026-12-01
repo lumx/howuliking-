@@ -185,6 +185,22 @@ paths:
                 "$ref": "#/components/schemas/PersonLookup"
         default:
           "$ref": "#/components/responses/Problem"
+  "/v1/people/search":
+    get:
+      tags: [People]
+      operationId: searchPeople
+      description: Search visible profiles by partial username or display name, ignoring case. Exact usernames rank first. An optional leading @ is ignored.
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string, minLength: 3, maxLength: 80}}
+      responses:
+        '200':
+          description: Up to 20 matching profiles and their relationship to the signed-in account.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PersonLookup'}
+        default: {$ref: '#/components/responses/Problem'}
   "/v1/friends/page":
     get:
       tags: [People]
@@ -1354,6 +1370,12 @@ paths:
           schema:
             type: boolean
             default: true
+        - name: compactOwnBallot
+          in: query
+          description: Return the voter's scores and submission time in ownBallotDetails. Use the root summary for totals.
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: "Success"
@@ -1551,6 +1573,43 @@ paths:
                 "$ref": "#/components/schemas/ActivityPage"
         "304":
           description: "Page unchanged"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/activity/inbox/open":
+    post:
+      tags: ["Activity"]
+      operationId: "openActivityInbox"
+      responses:
+        "200":
+          description: "Marks currently visible notifications read and returns the first inbox page with the timestamp of this update."
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ActivityPage"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/activity/unread-count":
+    get:
+      tags: ["Activity"]
+      operationId: "getActivityUnreadCount"
+      responses:
+        "200":
+          description: "Unread notifications visible to the signed-in account."
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ActivityUnreadCount"
+        default:
+          "$ref": "#/components/responses/Problem"
+  "/v1/activity/{id}/read":
+    put:
+      tags: ["Activity"]
+      operationId: "markActivityRead"
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204":
+          description: "The visible notification is marked read. Already read and unavailable items need no change."
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/notification-preferences":
@@ -2515,6 +2574,19 @@ components:
         - "scores"
         - "submittedAt"
         - "summary"
+    BallotDetails:
+      type: "object"
+      properties:
+        scores:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Score"
+        submittedAt:
+          type: "string"
+          format: "date-time"
+      required:
+        - "scores"
+        - "submittedAt"
     RoundResults:
       type: "object"
       properties:
@@ -2531,7 +2603,11 @@ components:
         summary:
           "$ref": "#/components/schemas/RoundSummary"
         ownBallot:
+          description: The voter's ballot when compactOwnBallot is false.
           "$ref": "#/components/schemas/BallotReceipt"
+        ownBallotDetails:
+          description: The voter's ballot when compactOwnBallot is true.
+          "$ref": "#/components/schemas/BallotDetails"
         ballots:
           type: "array"
           items:
@@ -2651,8 +2727,16 @@ components:
             "$ref": "#/components/schemas/ActivityItem"
         nextCursor:
           type: "string"
+        markedReadAt:
+          type: "string"
+          description: "Exact timestamp shared by rows marked during this inbox opening."
       required:
         - "items"
+    ActivityUnreadCount:
+      type: "object"
+      properties:
+        unreadCount: {type: integer, format: int64, minimum: 0}
+      required: ["unreadCount"]
     ActivityItem:
       type: "object"
       properties:
@@ -2693,6 +2777,12 @@ components:
           type: "string"
           format: "date-time"
           description: "When the signed-in viewer submitted their ballot, if any."
+        unread:
+          type: "boolean"
+          description: "Whether the Activity item is unread for the signed-in recipient."
+        readAt:
+          type: "string"
+          description: "The original read timestamp, preserving PostgreSQL timestamp precision."
       required:
         - "id"
         - "kind"

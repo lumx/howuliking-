@@ -41,4 +41,5 @@ data:
   {{ base $path }}: |
 {{ tpl ($.Files.Get $path) $ | indent 4 }}
 {{- end }}
+{{- include "app.courierTemplateData" . | trim | nindent 2 }}
 {{- end }}

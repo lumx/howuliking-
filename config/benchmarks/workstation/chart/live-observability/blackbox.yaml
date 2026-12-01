@@ -1,7 +1,29 @@
 modules:
   tcp: {prober: tcp, timeout: 4s}
   http: {prober: http, timeout: 5s, http: {follow_redirects: false, valid_status_codes: [200]}}
-  https: {prober: http, timeout: 7s, http: {preferred_ip_protocol: ip4, fail_if_not_ssl: true, follow_redirects: false, valid_status_codes: [200]}}
+  https_assetlinks:
+    prober: http
+    timeout: 7s
+    http: &public_json
+      preferred_ip_protocol: ip4
+      fail_if_not_ssl: true
+      follow_redirects: false
+      valid_status_codes: [200]
+      body_size_limit: 64KiB
+      fail_if_body_json_not_matches_cel: >-
+        body.exists(s, has(s.target) && s.target.namespace == "android_app" &&
+        s.target.package_name in ["com.howuliking.app.dev", "com.howuliking.app"] &&
+        size(s.target.sha256_cert_fingerprints) > 0 &&
+        "delegate_permission/common.handle_all_urls" in s.relation)
+  https_jwks:
+    prober: http
+    timeout: 7s
+    http:
+      <<: *public_json
+      fail_if_body_json_not_matches_cel: >-
+        has(body.keys) && body.keys.all(k, ["d", "p", "q", "dp", "dq", "qi", "oth", "k"].all(field, !(field in k))) &&
+        body.keys.exists(k, k.kty == "RSA" &&
+        size(k.kid) > 0 && size(k.n) > 0 && size(k.e) > 0)
   model:
     prober: http
     timeout: 4s

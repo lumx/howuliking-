@@ -155,6 +155,9 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             sender = json.loads(read("deploy/notification-service", "-o", "json"))["spec"]["template"]["spec"]["containers"][0]
             firebase = bool(replicas) and any(e["name"] == "RATING_PUSH_WORKER_ENABLED" and e.get("value") == "true"
                                               for e in sender["env"])
+            if any("workstation_external_push_enabled" in dashboard for dashboard in config["data"].values()):
+                checks["external push mode matches the notification service"] = (
+                    f"workstation_external_push_enabled == bool {int(firebase)}")
             checks["synchronized site credentials"] = f"{synced} == bool {9 + int(media) + int(bool(replicas)) + int(firebase)}"
             pending = checks.copy()
             deadline = time.monotonic() + 120

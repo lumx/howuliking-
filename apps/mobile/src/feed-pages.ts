@@ -4,6 +4,14 @@ export function hasCurrentFeedAccess(verifiedAt: number | undefined, now = perfo
   return verifiedAt !== undefined && now - verifiedAt < privateViewTiming.maxAgeMs;
 }
 
+export function showNotificationDot(item: { unread?: boolean | null; readAt?: string | null }, markedReadAt?: string) {
+  return item.unread === true || (markedReadAt !== undefined && item.readAt === markedReadAt);
+}
+
+export function feedPollDelay(startedAt: number, now = performance.now()) {
+  return Math.max(0, startedAt + privateViewTiming.feedPollMs - now);
+}
+
 export type FeedPage<T> = { items: T[]; next?: string; tag?: string; verifiedAt?: number };
 type LoadPage<T> = (cursor?: string, tag?: string) => Promise<FeedPage<T> | undefined>;
 

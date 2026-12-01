@@ -5,8 +5,8 @@ images:
   sender: localhost/howuliking-notification-service:bench
   postgres: localhost/howuliking-postgres:17-r2
   redis: localhost/howuliking-redis:8.10.1-r1
-  kratos: localhost/howuliking-kratos:v26.2.0-r3
-  nginx: localhost/howuliking-auth-ingress:1.30.7-r1
+  kratos: localhost/howuliking-kratos:v26.2.0-r4
+  nginx: localhost/howuliking-auth-ingress:1.30.7-r2
   model: localhost/howuliking-openmoderate:1.1.6-r2
   pgdog: ghcr.io/pgdogdev/pgdog:v0.1.65
   fixture: localhost/howuliking-benchmark-fixture:1
@@ -89,10 +89,11 @@ environment: workstation
 production:
   observabilityStorageClass: ""
   runtimeAdmission: false
-  rehearsalSigningSha256: "79:88:2C:45:05:DC:71:D2:ED:79:A5:B3:02:58:77:15:FD:8C:9E:49:F1:79:26:02:A6:0E:53:68:F4:46:90:4B"
+  rehearsalSigningSha256: "8C:05:7F:61:9C:7F:8B:61:F2:3A:1F:2A:63:86:7A:63:F7:30:E0:C3:26:24:EE:9A:2B:08:F6:70:1C:F9:46:56"
   playSigningSha256: ""
   workstationMedia: false
   observability: false
+  alertmanagerRoute: dashboard  # dashboard-only by default; staffed requires alertmanager-staffed.yaml in OpenBao.
   umamiHealthURL: ""
   secretsOnly: false  # First production install, before the Flyway hook can use its credentials.
   apiReplicas: 1

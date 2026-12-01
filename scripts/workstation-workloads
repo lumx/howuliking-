@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Print Deployment names from the Helm release manifest."""
+import re
+import sys
+
+
+def deployment_name(document):
+    if not re.search(r"(?m)^kind:\s*['\"]?Deployment['\"]?\s*$", document):
+        return None
+    inline = re.search(r"(?m)^metadata:\s*\{\s*name:\s*(['\"]?)([^,'\"}\s]+)\1", document)
+    if inline:
+        return inline.group(2)
+    metadata = re.search(r"(?ms)^metadata:\s*\n(.*?)(?=^[^ \t]|\Z)", document)
+    if metadata:
+        name = re.search(r"(?m)^  name:\s*['\"]?([^'\"\s#]+)", metadata.group(1))
+        if name:
+            return name.group(1)
+    raise ValueError("Helm manifest contains a Deployment without metadata.name")
+
+
+try:
+    manifest = sys.stdin.read()
+    resolved = [name for doc in re.split(r"(?m)^---\s*$", manifest) if (name := deployment_name(doc))]
+    if not resolved:
+        raise ValueError("Helm manifest has no Deployment resources")
+except (AttributeError, TypeError, ValueError) as error:
+    sys.exit(f"Could not resolve enabled workstation Deployments: {error}")
+
+print("\n".join(resolved))

@@ -11,3 +11,4 @@ overrides:
   'minimatch@10': 11.0.9
   '@expo/fingerprint>minimatch': 11.0.9
   '@firebase/firestore>@grpc/grpc-js': 1.14.7
+  'cross-spawn@7': 7.1.0

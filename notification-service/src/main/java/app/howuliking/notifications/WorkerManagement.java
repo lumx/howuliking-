@@ -20,7 +20,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Configuration(proxyBeanMethods = false)
 class WorkerManagement {
     @Bean
-    HealthIndicator pushPrimary(JdbcClient jdbc) {
+    HealthIndicator pushPrimary(JdbcClient jdbc, @Value("${RATING_PUSH_WORKER_ENABLED:false}") boolean pushWorkerEnabled) {
         return () -> {
             try {
                 // Resolve the required schema and check the current connection can write to the primary.
@@ -29,7 +29,13 @@ class WorkerManagement {
                         and not exists(select expires_at from push_devices limit 0)
                         and not exists(select origin_trace_id, origin_span_id from push_deliveries limit 0)
                         and not exists(select origin_trace_id, origin_span_id from notification_intents limit 0)
-                        """).query(Boolean.class).single();
+                        and to_regclass('push_firebase_cooldowns') is not null
+                        and (not :pushWorkerEnabled or (
+                            has_table_privilege(current_user, to_regclass('push_firebase_cooldowns'), 'SELECT')
+                            and has_table_privilege(current_user, to_regclass('push_firebase_cooldowns'), 'INSERT')
+                            and has_table_privilege(current_user, to_regclass('push_firebase_cooldowns'), 'UPDATE')
+                        ))
+                        """).param("pushWorkerEnabled", pushWorkerEnabled).query(Boolean.class).single();
                 return writable ? Health.up().build() : Health.down().build();
             } catch (DataAccessException unavailable) {
                 return Health.down().build();

@@ -30,7 +30,9 @@ class VotingController implements VotingApi {
     }
 
     @Override
-    public ResponseEntity<RoundResults> getRoundResults(UUID id, String ifNoneMatch, Boolean includeBallots) {
-        return conditional.of(ballots.results(CurrentAccount.id(), id, !Boolean.FALSE.equals(includeBallots)));
+    public ResponseEntity<RoundResults> getRoundResults(UUID id, String ifNoneMatch, Boolean includeBallots,
+            Boolean compactOwnBallot) {
+        return conditional.of(ballots.results(CurrentAccount.id(), id, !Boolean.FALSE.equals(includeBallots),
+                Boolean.TRUE.equals(compactOwnBallot)));
     }
 }

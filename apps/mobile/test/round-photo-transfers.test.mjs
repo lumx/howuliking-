@@ -24,8 +24,8 @@ const fixture = globalThis.uploadFixture = {
   Platform: { OS: 'ios' },
   File: class {
     constructor(directory, name) { this.uri = directory + '/' + name; this.exists = true; }
-    createUploadTask(url, { signal }) {
-      return { uploadAsync: () => fixture.put(url, signal) };
+    createUploadTask(url, { signal, onProgress }) {
+      return { uploadAsync: () => fixture.put(url, signal, onProgress) };
     }
   },
 };
@@ -134,4 +134,40 @@ test('Android enqueues unique work once and leaves transient retries to WorkMana
   t.mock.timers.tick(20_000);
   assert.equal(transfers.needsReservation(first), false);
   assert.deepEqual(work, ['photo-upload-original-reservation-DETAIL', 'photo-upload-original-reservation-THUMBNAIL']);
+});
+
+const sizes = { detail: { byteLength: 900 }, thumbnail: { byteLength: 100 } };
+
+test('iOS progress combines actual bytes and counts a variant already staged on resume', async () => {
+  const put = Promise.withResolvers();
+  let report;
+  fixture.put = (_url, _signal, onProgress) => {
+    report = onProgress;
+    return put.promise;
+  };
+  const status = job([['THUMBNAIL', 'resumed-thumbnail']]);
+  const transfers = new RoundPhotoTransfers();
+  transfers.sendMissing(status, key);
+  assert.equal(await transfers.percentUploaded(status.id, sizes), 90);
+  report({ bytesSent: 45, totalBytes: 100 });
+  assert.equal(await transfers.percentUploaded(status.id, sizes), 94);
+  put.resolve({ status: 200 });
+  await setImmediate();
+  assert.equal(await transfers.percentUploaded(status.id, sizes), 100);
+});
+
+test('Android reads bytes from unique background work and older native builds can fall back to a spinner', async (t) => {
+  fixture.Platform.OS = 'android';
+  t.after(() => { fixture.Platform.OS = 'ios'; });
+  const status = job([['DETAIL', 'signed-detail'], ['THUMBNAIL', 'signed-thumb']]);
+  const names = [];
+  fixture.android = { uploadedBytes: async (name) => {
+    names.push(name);
+    return name.endsWith('DETAIL') ? 450 : 100;
+  } };
+  const transfers = new RoundPhotoTransfers();
+  assert.equal(await transfers.percentUploaded(status.id, sizes), 55);
+  assert.deepEqual(names, ['photo-upload-original-reservation-DETAIL', 'photo-upload-original-reservation-THUMBNAIL']);
+  fixture.android = {};
+  assert.equal(await transfers.percentUploaded(status.id, sizes), undefined);
 });

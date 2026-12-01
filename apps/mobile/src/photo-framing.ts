@@ -1,18 +1,23 @@
 export type PhotoShape = 'original' | 'wide' | 'square' | 'portrait';
+export type PhotoRotation = 0 | 90 | 180 | 270;
+export type PhotoSize = { width: number; height: number };
 
 export type PhotoFrame = {
   sourceRevision: string;
   shape: PhotoShape;
+  rotation?: PhotoRotation;
   zoom: number;
   x: number;
   y: number;
   thumbX: number;
   thumbY: number;
+  thumbZoom?: number;
 };
 
-export type PhotoRect = { x: number; y: number; width: number; height: number };
+export type PhotoRect = PhotoSize & { x: number; y: number };
 export type FrameTarget = 'detail' | 'thumb';
 export const HOME_POSTER_HEIGHT = 150;
+export const MAX_FRAME_ZOOM = 3;
 
 const ratios: Record<PhotoShape, number | undefined> = {
   original: undefined,
@@ -29,8 +34,21 @@ export function centeredPhotoFrame(sourceRevision: string, shape: PhotoShape = '
   return { sourceRevision, shape, zoom: 1, x: 0.5, y: 0.5, thumbX: 0.5, thumbY: 0.5 };
 }
 
-export function selectPhotoShape(frame: PhotoFrame, shape: PhotoShape): PhotoFrame {
-  return { ...frame, shape, zoom: shape === 'original' ? 1 : frame.zoom };
+const clockwiseTurns: Record<PhotoRotation, PhotoRotation> = { 0: 90, 90: 180, 180: 270, 270: 0 };
+
+export function rotatePhotoFrame(frame: PhotoFrame): PhotoFrame {
+  return {
+    ...frame, rotation: clockwiseTurns[frame.rotation ?? 0],
+    x: 1 - frame.y, y: frame.x, thumbX: 1 - frame.thumbY, thumbY: frame.thumbX,
+  };
+}
+
+export function photoSizeAfterRotation(size: PhotoSize, rotation?: PhotoRotation): PhotoSize {
+  return rotation === 90 || rotation === 270 ? { width: size.height, height: size.width } : size;
+}
+
+function isZoom(value: unknown): value is number {
+  return typeof value === 'number' && value >= 1 && value <= MAX_FRAME_ZOOM;
 }
 
 export function isPhotoFrame(value: unknown): value is PhotoFrame {
@@ -38,7 +56,8 @@ export function isPhotoFrame(value: unknown): value is PhotoFrame {
   const frame = value as Partial<PhotoFrame>;
   return typeof frame.sourceRevision === 'string' && frame.sourceRevision.length > 0
     && (frame.shape === 'original' || frame.shape === 'wide' || frame.shape === 'square' || frame.shape === 'portrait')
-    && typeof frame.zoom === 'number' && frame.zoom >= 1 && frame.zoom <= 3
+    && (frame.rotation === undefined || frame.rotation === 0 || frame.rotation === 90 || frame.rotation === 180 || frame.rotation === 270)
+    && isZoom(frame.zoom) && (frame.thumbZoom === undefined || isZoom(frame.thumbZoom))
     && [frame.x, frame.y, frame.thumbX, frame.thumbY].every((position) => typeof position === 'number' && position >= 0 && position <= 1);
 }
 
@@ -59,11 +78,12 @@ export function homePosterCrop(detail: PhotoRect, posterWidth: number): PhotoRec
   return cropInside(detail, posterWidth / HOME_POSTER_HEIGHT, 1, 0.5, 0.5);
 }
 
+/** Width, height and rectangles are measured in the rotated photo's coordinates. */
 export function frameRectangles(width: number, height: number, frame: PhotoFrame) {
   const original = { x: 0, y: 0, width, height };
   const aspect = ratios[frame.shape] ?? width / height;
-  const detail = cropInside(original, aspect, clamp(frame.zoom, 1, 3), frame.x, frame.y);
-  const thumb = cropInside(detail, 1, 1, frame.thumbX, frame.thumbY);
+  const detail = cropInside(original, aspect, clamp(frame.zoom, 1, MAX_FRAME_ZOOM), frame.x, frame.y);
+  const thumb = cropInside(detail, 1, clamp(frame.thumbZoom ?? 1, 1, MAX_FRAME_ZOOM), frame.thumbX, frame.thumbY);
   return { original, detail, thumb };
 }
 
@@ -86,7 +106,7 @@ export function integerFrameRectangles(width: number, height: number, frame: Pho
   const floating = frameRectangles(original.width, original.height, frame);
   const detail = integerCrop(floating.detail, original);
   const detailLocal = { x: 0, y: 0, width: detail.width, height: detail.height };
-  const thumbLocal = cropInside(detailLocal, 1, 1, frame.thumbX, frame.thumbY);
+  const thumbLocal = cropInside(detailLocal, 1, clamp(frame.thumbZoom ?? 1, 1, MAX_FRAME_ZOOM), frame.thumbX, frame.thumbY);
   const thumb = integerCrop({ ...thumbLocal, x: detail.x + thumbLocal.x, y: detail.y + thumbLocal.y }, detail);
   const square = Math.min(thumb.width, thumb.height);
   const squareThumb = {
@@ -96,6 +116,25 @@ export function integerFrameRectangles(width: number, height: number, frame: Pho
     height: square,
   };
   return { original, detail, thumb: squareThumb };
+}
+
+export function zoomPhotoFrame(frame: PhotoFrame, target: FrameTarget, factor: number, width: number, height: number,
+  anchor = { x: 0.5, y: 0.5 }): PhotoFrame {
+  const zoom = target === 'thumb' ? frame.thumbZoom ?? 1 : frame.zoom;
+  const nextZoom = clamp(zoom * factor, 1, MAX_FRAME_ZOOM);
+  if (nextZoom === zoom) return frame;
+  const before = frameRectangles(width, height, frame);
+  const next = target === 'thumb' ? { ...frame, thumbZoom: nextZoom } : { ...frame, zoom: nextZoom };
+  const after = frameRectangles(width, height, next)[target];
+  const crop = before[target];
+  const parent = target === 'thumb' ? before.detail : before.original;
+  const slackX = parent.width - after.width;
+  const slackY = parent.height - after.height;
+  const x = slackX > 0.5 ? clamp((crop.x - parent.x + (crop.width - after.width) * anchor.x) / slackX) : undefined;
+  const y = slackY > 0.5 ? clamp((crop.y - parent.y + (crop.height - after.height) * anchor.y) / slackY) : undefined;
+  return target === 'thumb'
+    ? { ...next, thumbX: x ?? frame.thumbX, thumbY: y ?? frame.thumbY }
+    : { ...next, x: x ?? frame.x, y: y ?? frame.y };
 }
 
 export function panFrame(frame: PhotoFrame, target: FrameTarget, dx: number, dy: number,

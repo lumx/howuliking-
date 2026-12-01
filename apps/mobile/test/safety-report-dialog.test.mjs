@@ -12,7 +12,7 @@ registerProvider('safety-report-dialog.tsx', {
   './dialog': 'export const Dialog = ({children}) => children;',
   './ui': `export const Button = props => { fixture.button = props; return null; };
     export const TextField = props => { fixture.field = props; return null; };
-    export const Notice = () => null;`,
+    export const Notice = () => null, ActionFooter = ({children}) => children;`,
 });
 
 const { SafetyReportDialog } = await import('../src/components/safety-report-dialog.tsx');
@@ -42,4 +42,22 @@ test('template and photo reports send optional details to the existing moderatio
       delete globalThis.fixture;
     }
   }
+});
+
+test('sending a report with required details empty reveals the inline error', async () => {
+  const calls = [];
+  globalThis.fixture = { send: (...args) => calls.push(args) };
+  const screen = await mountProvider(SafetyReportDialog, () => null, {
+    type: 'ACCOUNT', target: 'account', onClose() {}, onSent() {},
+  });
+  try {
+    assert.equal(fixture.button.disabled, false);
+    await act(async () => fixture.button.onPress());
+    assert.equal(fixture.field.error, 'Tell us what happened.');
+    assert.deepEqual(calls, []);
+    await act(async () => fixture.field.onChangeText('Harassment'));
+    assert.equal(fixture.field.error, undefined);
+    await act(async () => fixture.button.onPress());
+    assert.equal(calls.length, 1);
+  } finally { await screen.close(); delete globalThis.fixture; }
 });

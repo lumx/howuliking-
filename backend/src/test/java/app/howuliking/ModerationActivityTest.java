@@ -88,6 +88,90 @@ class ModerationActivityTest {
     }
 
     @Test
+    void peopleSearchRanksMatchesAndRespectsVisibility() throws Exception {
+        UUID viewer = profile(UUID.randomUUID(), "jet_viewer");
+        UUID exact = profile(UUID.randomUUID(), "jet");
+        UUID handle = profile(UUID.randomUUID(), "jet_cargo");
+        UUID name = profile(UUID.randomUUID(), "display_match");
+        UUID blocked = profile(UUID.randomUUID(), "jet_blocked");
+        UUID blocker = profile(UUID.randomUUID(), "jet_blocker");
+        UUID suspended = profile(UUID.randomUUID(), "jet_suspended");
+        jdbc.sql("update accounts set display_name = 'Jeta Example 50%!' where id = :id").param("id", name).update();
+        jdbc.sql("update accounts set suspended_at = now() where id = :id").param("id", suspended).update();
+        http.perform(put("/v1/blocks/{id}", blocked).with(as(viewer))).andExpect(status().isNoContent());
+        http.perform(put("/v1/blocks/{id}", viewer).with(as(blocker))).andExpect(status().isNoContent());
+
+        http.perform(get("/v1/people/search").param("q", "jet")).andExpect(status().isUnauthorized());
+        http.perform(get("/v1/people/search").param("q", "je").with(as(viewer))).andExpect(status().isBadRequest());
+        http.perform(get("/v1/people/search").param("q", " @JeT ").with(as(viewer))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].id").value(exact.toString()))
+                .andExpect(jsonPath("$[1].id").value(handle.toString()))
+                .andExpect(jsonPath("$[2].id").value(name.toString()));
+        http.perform(get("/v1/people/search").param("q", "TA EX").with(as(viewer))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(name.toString()));
+        http.perform(get("/v1/people/search").param("q", "je_").with(as(viewer))).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/people/search").param("q", "_CA").with(as(viewer))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(handle.toString()));
+        http.perform(get("/v1/people/search").param("q", "%et").with(as(viewer))).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/v1/people/search").param("q", "50%!").with(as(viewer))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(name.toString()));
+    }
+
+    @Test
+    void peopleSearchFillsThePageBeyondBlockedMatches() throws Exception {
+        UUID viewer = profile(UUID.randomUUID(), "bulk_viewer");
+        jdbc.sql("""
+                insert into accounts(id, auth_subject, username, display_name)
+                select gen_random_uuid(), 'fixture-bulk-' || n, 'bulk_' || lpad(n::text, 2, '0'),
+                    'Bulk ' || lpad(n::text, 2, '0')
+                from generate_series(1, 85) n
+                """).update();
+        jdbc.sql("""
+                insert into blocks(blocker_id, blocked_id)
+                select :viewer, id from accounts where username between 'bulk_01' and 'bulk_32'
+                union all
+                select id, :viewer from accounts where username between 'bulk_33' and 'bulk_64'
+                """).param("viewer", viewer).update();
+
+        http.perform(get("/v1/people/search").param("q", "bulk").with(as(viewer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(20))
+                .andExpect(jsonPath("$[0].username").value("bulk_65"))
+                .andExpect(jsonPath("$[19].username").value("bulk_84"));
+    }
+
+    @Test
+    void friendRequestAndAcceptanceQueuePushForTheOtherAccount() throws Exception {
+        UUID sender = profile(UUID.randomUUID(), "fixture_sender");
+        UUID recipient = profile(UUID.randomUUID(), "fixture_recipient");
+        var sent = http.perform(post("/v1/friend-requests").with(as(sender)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("recipientId", recipient)))).andExpect(status().isOk()).andReturn();
+        String id = json.readTree(sent.getResponse().getContentAsString()).get("id").asString();
+
+        http.perform(get("/v1/people/search").param("q", "recipient").with(as(sender))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].relationship").value("OUTGOING"))
+                .andExpect(jsonPath("$[0].pendingRequestId").value(id));
+        http.perform(get("/v1/people/search").param("q", "sender").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].relationship").value("INCOMING"))
+                .andExpect(jsonPath("$[0].pendingRequestId").value(id));
+        http.perform(post("/v1/friend-requests/{id}/decision", id).with(as(recipient)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("decision", "ACCEPT")))).andExpect(status().isOk());
+        http.perform(get("/v1/people/search").param("q", "sender").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].relationship").value("FRIENDS"))
+                .andExpect(jsonPath("$[0].pendingRequestId").doesNotExist());
+
+        assertThat(jdbc.sql("""
+                select a.kind || ':' || a.user_id
+                from notification_intents i join activity_items a on a.id = i.activity_id
+                where a.entity_id = :id
+                """).param("id", UUID.fromString(id)).query(String.class).list())
+                .containsExactlyInAnyOrder("FRIEND_REQUEST:" + recipient, "FRIEND_ACCEPTED:" + sender);
+    }
+
+    @Test
     void moderatorCanContinueAfterOneHundredReportsWithTheSameTimestamp() throws Exception {
         profile(MODERATOR, "queue_reviewer");
         jdbc.sql("""
@@ -223,6 +307,112 @@ class ModerationActivityTest {
         http.perform(get("/v1/public/templates/{share}", share).with(as(reader))).andExpect(status().isNotFound());
         http.perform(get("/v1/templates/{id}", template).with(as(reader))).andExpect(status().isNotFound());
         http.perform(post("/v1/public/templates/{share}/copy", share).with(as(reader))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void activityReadStateSyncsAcrossSessionsWithoutTouchingOtherAccountsOrHiddenItems() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "read_owner");
+        UUID recipient = profile(UUID.randomUUID(), "read_recipient");
+        UUID round = round(owner, recipient);
+        UUID hidden = round(owner, recipient);
+        activity.add(recipient, "ROUND_INVITE", round, false);
+        activity.add(recipient, "ROUND_INVITE", hidden, false);
+        activity.add(owner, "FIRST_BALLOT", round, false);
+        UUID item = jdbc.sql("select id from activity_items where user_id = :user and entity_id = :round")
+                .param("user", recipient).param("round", round).query(UUID.class).single();
+        UUID hiddenItem = jdbc.sql("select id from activity_items where user_id = :user and entity_id = :round")
+                .param("user", recipient).param("round", hidden).query(UUID.class).single();
+        UUID ownerItem = jdbc.sql("select id from activity_items where user_id = :user and entity_id = :round")
+                .param("user", owner).param("round", round).query(UUID.class).single();
+        jdbc.sql("update round_recipients set status = 'DECLINED' where round_id = :round and user_id = :user")
+                .param("round", hidden).param("user", recipient).update();
+        var firstPhone = as(recipient);
+        var secondPhone = jwt().jwt(token -> token.subject(recipient.toString()).claim("sid", UUID.randomUUID().toString()));
+        String count = "/v1/activity/unread-count";
+        String read = "/v1/activity/{id}/read";
+        String feed = "/v1/activity/feed?view=NOTIFICATIONS";
+
+        http.perform(get(count)).andExpect(status().isUnauthorized());
+        http.perform(get(count).with(secondPhone)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(1));
+        http.perform(get(feed).with(firstPhone)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].entityId").value(round.toString()))
+                .andExpect(jsonPath("$.items[0].unread").value(true));
+        http.perform(put(read, item).with(as(owner))).andExpect(status().isNoContent());
+        http.perform(put(read, ownerItem).with(firstPhone)).andExpect(status().isNoContent());
+        http.perform(get(count).with(as(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(1));
+        http.perform(put(read, hiddenItem).with(firstPhone)).andExpect(status().isNoContent());
+        http.perform(get(count).with(firstPhone)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(1));
+
+        http.perform(put(read, item).with(firstPhone)).andExpect(status().isNoContent());
+        var storedRead = jdbc.sql("select read_at from activity_items where user_id = :user and entity_id = :round")
+                .param("user", recipient).param("round", round).query(OffsetDateTime.class).single();
+        http.perform(put(read, item).with(secondPhone)).andExpect(status().isNoContent());
+        http.perform(get(count).with(secondPhone)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(0));
+        http.perform(get(feed).with(secondPhone)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].unread").value(false));
+        assertThat(jdbc.sql("select read_at from activity_items where user_id = :user and entity_id = :round")
+                .param("user", recipient).param("round", round).query(OffsetDateTime.class).single()).isEqualTo(storedRead);
+        assertThat(jdbc.sql("select read_at is null from activity_items where user_id = :user and entity_id = :round")
+                .param("user", recipient).param("round", hidden).query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
+    void openingInboxMarksAllVisiblePagesAndKeepsLaterArrivalsUnread() throws Exception {
+        UUID recipient = profile(UUID.randomUUID(), "inbox_recipient");
+        UUID other = profile(UUID.randomUUID(), "inbox_other");
+        jdbc.sql("""
+                with rounds_for_inbox as (
+                    insert into rounds(owner_id, title, status, closes_at)
+                    select :recipient, 'Inbox fixture ' || n, 'OPEN', now() + interval '1 day'
+                    from generate_series(1,105) n returning id
+                )
+                insert into activity_items(user_id, kind, entity_id)
+                select :recipient, 'FIRST_BALLOT', id from rounds_for_inbox
+                """).param("recipient", recipient).update();
+        UUID hidden = round(other, recipient);
+        activity.add(recipient, "ROUND_INVITE", hidden, false);
+        activity.add(other, "FIRST_BALLOT", hidden, false);
+        jdbc.sql("update round_recipients set status = 'DECLINED' where round_id = :round and user_id = :user")
+                .param("round", hidden).param("user", recipient).update();
+        String open = "/v1/activity/inbox/open";
+        String count = "/v1/activity/unread-count";
+        String feed = "/v1/activity/feed";
+
+        http.perform(post(open)).andExpect(status().isUnauthorized());
+        http.perform(get(feed).param("view", "NOTIFICATIONS").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].unread").value(true));
+        http.perform(get(count).with(as(recipient))).andExpect(jsonPath("$.unreadCount").value(105));
+
+        var first = http.perform(post(open).with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].unread").value(false)).andReturn();
+        var page = json.readTree(first.getResponse().getContentAsString());
+        String firstStamp = page.path("markedReadAt").asText();
+        assertThat(firstStamp).isNotBlank();
+        assertThat(page.path("items").get(0).path("readAt").asText()).isEqualTo(firstStamp);
+        http.perform(get(feed).param("view", "NOTIFICATIONS").param("cursor", page.path("nextCursor").asText())
+                .with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].readAt").value(firstStamp));
+        http.perform(get(count).with(as(recipient))).andExpect(jsonPath("$.unreadCount").value(0));
+        http.perform(get(count).with(as(other))).andExpect(jsonPath("$.unreadCount").value(1));
+        assertThat(jdbc.sql("select read_at is null from activity_items where user_id = :user and entity_id = :round")
+                .param("user", recipient).param("round", hidden).query(Boolean.class).single()).isTrue();
+
+        UUID later = round(recipient, other);
+        activity.add(recipient, "FIRST_BALLOT", later, false);
+        http.perform(get(feed).param("view", "NOTIFICATIONS").with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].entityId").value(later.toString()))
+                .andExpect(jsonPath("$.items[0].unread").value(true));
+        http.perform(get(count).with(as(recipient))).andExpect(jsonPath("$.unreadCount").value(1));
+        var second = http.perform(post(open).with(as(recipient))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].unread").value(false)).andReturn();
+        var nextPage = json.readTree(second.getResponse().getContentAsString());
+        assertThat(nextPage.path("markedReadAt").asText()).isNotBlank().isNotEqualTo(firstStamp);
+        assertThat(nextPage.path("items").get(0).path("readAt").asText()).isEqualTo(nextPage.path("markedReadAt").asText());
+        assertThat(nextPage.path("items").get(1).path("readAt").asText()).isEqualTo(firstStamp);
     }
 
     @Test

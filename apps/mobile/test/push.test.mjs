@@ -45,7 +45,7 @@ register('data:text/javascript,' + encodeURIComponent(`
     return { url: 'data:text/javascript,' + encodeURIComponent(modules[specifier]), shortCircuit: true };
   }
 `));
-const { phoneSubscription, prepareNewProfilePushOffer } = await import('../src/push.ts');
+const { phoneSubscription } = await import('../src/push.ts');
 
 test.beforeEach(() => {
   saved.clear(); devices.clear();
@@ -149,27 +149,50 @@ test('an offline withdrawal of a legacy device survives the next ownership check
   assert.equal(devices.size, 0);
 });
 
-test('after profile setup a foreground grant subscribes once, while silent refresh and unavailable builds defer the offer', async () => {
+test('a first-run offer waits for opt-in before prompting the OS or reading a token', async () => {
   let requests = 0;
   permission = prompt => {
     if (prompt) requests++;
     return requests ? 'allowed' : 'undetermined';
   };
-  const offer = () => assert.fail('OS permission was undetermined');
-  await prepareNewProfilePushOffer('owner');
+  let offers = 0;
+  const offer = () => { offers++; };
   const app = phone();
   await app.sync();
   available = false;
   await app.sync(undefined, offer);
   assert.equal(app.state, 'unavailable');
-  assert.equal(requests, 0);
+  assert.equal(offers, 0);
   available = true;
   await app.sync(undefined, offer);
+  assert.equal(app.state, 'off');
+  assert.equal(offers, 1);
+  assert.equal(requests, 0);
+  assert.equal(tokenReads, 0);
+  assert.equal(uploads, 0);
+  await app.sync(true);
   assert.equal(app.state, 'on');
+  assert.equal(requests, 1);
+  assert.equal(tokenReads, 1);
+  assert.equal(uploads, 1);
   await app.sync(false);
   await phone().sync(undefined, offer);
   assert.equal(requests, 1);
+  assert.equal(offers, 1);
   assert.equal(devices.size, 0);
+});
+
+test('keeping notifications off leaves a new installation unsubscribed across relaunch', async () => {
+  let offers = 0;
+  const offer = () => { offers++; };
+  const first = phone();
+  await first.sync(undefined, offer);
+  assert.equal(first.state, 'off');
+  first.close();
+  await phone().sync(undefined, offer);
+  assert.equal(offers, 1);
+  assert.equal(tokenReads, 0);
+  assert.equal(uploads, 0);
 });
 
 test('denial survives relaunch and a different account must confirm an existing OS grant', async () => {
@@ -182,7 +205,12 @@ test('denial survives relaunch and a different account must confirm an existing 
   const offer = () => { offers++; };
   const first = phone();
   await first.sync(undefined, offer);
+  assert.equal(first.state, 'off');
+  assert.equal(requests, 0);
+  await first.sync(true);
   assert.equal(first.state, 'blocked');
+  assert.equal(tokenReads, 0);
+  assert.equal(uploads, 0);
   first.close();
   await phone().sync(undefined, offer);
   assert.equal(requests, 1);
@@ -191,7 +219,7 @@ test('denial survives relaunch and a different account must confirm an existing 
   const second = phone('second');
   await second.sync(undefined, offer);
   await second.sync(undefined, offer);
-  assert.equal(offers, 1);
+  assert.equal(offers, 2);
   assert.equal(tokenReads, 0);
   assert.equal(second.state, 'off');
   await second.sync(true);
@@ -204,7 +232,7 @@ test('a grant returned after account switching cannot subscribe the departing ac
     current = 'second session';
     return 'allowed';
   };
-  await phone().sync(undefined, () => assert.fail());
+  await phone().sync(true);
   assert.equal(devices.size, 0);
   assert.equal(tokenReads, 0);
 });

@@ -12,7 +12,7 @@ spec:
     metadata:
       labels: {app: kratos}
       annotations:
-        checksum/config: {{ list (.Files.Get "files/kratos.yaml") (.Files.Get "files/identity.schema.json") (.Files.Get "files/claims.jsonnet") | join "" | sha256sum }}
+        checksum/config: {{ list (.Files.Get "files/kratos.yaml") (.Files.Get "files/identity.schema.json") (.Files.Get "files/claims.jsonnet") (include "app.courierTemplateData" .) | join "" | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 101}
@@ -81,7 +81,17 @@ spec:
       {{- if eq .Values.identityStore "sqlite" }}
       - {name: data, persistentVolumeClaim: {claimName: kratos}}
       {{- end }}
-      - {name: config, configMap: {name: {{ ternary "identity-config" "bench-files" $live }}}}
+      - name: config
+        configMap:
+          name: {{ ternary "identity-config" "bench-files" $live }}
+          items:
+            {{- range $file := list "kratos.yaml" "identity.schema.json" "claims.jsonnet" }}
+            - {key: {{ $file }}, path: {{ $file }}}
+            {{- end }}
+            {{- range $path, $_ := .Files.Glob "files/courier/*/*/*.gotmpl" }}
+            {{- $file := trimPrefix "files/" $path }}
+            - {key: {{ $file | replace "/" "-" }}, path: {{ $file }}}
+            {{- end }}
       - {name: signing, secret: {secretName: {{ ternary "app-signer" "bench-signer" $live }}}}
 {{- if eq .Values.identityStore "sqlite" }}
 ---

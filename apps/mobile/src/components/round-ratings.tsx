@@ -1,6 +1,7 @@
-import { Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Text, View, useWindowDimensions } from 'react-native';
 import type { Round, RoundResults } from '@howuliking/api-client';
 import { maxScore, StarPicker } from '@/components/star-score';
+import { FieldError } from '@/components/ui';
 import { testIds } from '@/test-ids';
 import { themedStyles, spacing, typography, useColors } from '@/theme';
 
@@ -8,30 +9,31 @@ const averageFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 
 type Questions = Round['questions'];
 type Summary = NonNullable<RoundResults['summary']>;
 
-export function RoundBallot({ questions, scores, reviewing, disabled, onScore }: {
+export function RoundBallot({ questions, scores, reviewing, disabled, showErrors, onScore }: {
   questions: Questions;
   scores: Record<string, number>;
   reviewing: boolean;
   disabled: boolean;
+  showErrors?: boolean;
   onScore: (id: string, score: number) => void;
 }) {
   const styles = useStyles();
-  return <View style={styles.ballotQuestions}>
+  return <View style={!reviewing && styles.ballotQuestions}>
     {questions.map(({ id, label }, index) => {
       const score = scores[id];
-      return <View key={id}>
-        {reviewing ? <RatingRow question={label} score={score} /> : (
-          <View style={styles.question}>
+      return reviewing ? <RatingRow key={id} question={label} score={score} /> : (
+        <View key={id}>
+          <View style={styles.questionControls}>
             <View style={styles.questionHeading}>
               <Text accessibilityRole="header" style={[styles.label, styles.flex]}>{label}</Text>
-              {score === undefined ? <Text style={styles.selection}>Unanswered</Text>
-                : null}
+              {score === undefined && !showErrors ? <Text style={[styles.selection, styles.selectionColumn]}>Unanswered</Text> : null}
             </View>
             <StarPicker label={label} allowZero testID={(value) => testIds.ballot.score(index + 1, value)} value={score} disabled={disabled}
               onChange={(value) => onScore(id, value)} />
           </View>
-        )}
-      </View>;
+          {showErrors && score === undefined && <FieldError message="Choose a rating." announce={false} />}
+        </View>
+      );
     })}
   </View>;
 }
@@ -56,18 +58,16 @@ function RatingValue({ score, label, average, prominent, testID }: {
   );
 }
 
-export function RatingScoreboard({ summary, isHost }: { summary: Summary; isHost: boolean }) {
+export function RatingScoreboard({ summary, isHost, closed }: { summary: Summary; isHost: boolean; closed: boolean }) {
   const styles = useStyles();
   const { width, fontScale } = useWindowDimensions();
   const stacked = (width - 4 * spacing.md) / fontScale < 288;
   const participation = summary.invitedCount === 1 ? 'invited friend voted' : 'invited friends voted';
   return (
     <View>
-      <View style={styles.rule} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <View style={styles.dashedRule} />
-      </View>
+      <View style={styles.rule} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
       <View style={[styles.scoreboard, stacked && styles.stackedScoreboard]}>
-        <View style={!stacked && styles.metric}>
+        <View style={[styles.metric, !stacked && styles.metricColumn]}>
           {summary.average != null ? <>
             <Text style={styles.metricLabel}>Overall average</Text>
             <RatingValue score={summary.average} label="Overall average" average prominent testID={testIds.results.overall} />
@@ -76,12 +76,15 @@ export function RatingScoreboard({ summary, isHost }: { summary: Summary; isHost
             <Text style={styles.summaryTitle}>Saved</Text>
           </>}
         </View>
-        <View style={!stacked && styles.metric}>
+        <View style={[styles.metric, !stacked && styles.metricColumn]}>
           <Text style={styles.metricLabel}>Participation</Text>
           <View accessible accessibilityLabel={`${summary.votedCount} of ${summary.invitedCount} ${participation}`} style={styles.participation}>
             <Text style={styles.count}>{summary.votedCount} of {summary.invitedCount}</Text>
             <Text style={styles.note}>{participation}</Text>
           </View>
+          {!isHost && summary.average == null && <Text style={styles.note}>
+            {closed ? 'Fewer than three friends voted. Group averages stay private.' : 'Group averages need three votes.'}
+          </Text>}
         </View>
       </View>
     </View>
@@ -96,10 +99,11 @@ function RatingRow({ question, score, average, testID, author }: {
   testID?: string;
 }) {
   const styles = useStyles();
-  const { fontScale } = useWindowDimensions();
-  return <View style={[styles.ratingReadRow, fontScale > 1.5 && styles.stackedRow]}>
-    <Text accessibilityRole="header" style={[styles.label, fontScale <= 1.5 && styles.flex]}>{question}</Text>
-    {score == null ? <Text style={styles.selection}>{average ? 'No average yet' : 'Unanswered'}</Text>
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = (width - 2 * spacing.md) / fontScale < 250;
+  return <View style={[styles.ratingReadRow, stacked && styles.stackedRow]}>
+    <Text accessibilityRole="header" style={[styles.label, !stacked && styles.flex]}>{question}</Text>
+    {score == null ? <Text style={[styles.selection, !stacked && styles.selectionColumn]}>{average ? 'No average yet' : 'Unanswered'}</Text>
       : <RatingValue score={score} label={average ? `Average for ${question}` : author ? `${author}’s rating for ${question}` : `Your rating for ${question}`}
           average={average} testID={testID} />}
   </View>;
@@ -108,34 +112,36 @@ function RatingRow({ question, score, average, testID, author }: {
 export function RatingSummary({ questions, summary, ownBallot, hostName, isHost, closed }: {
   questions: Questions;
   summary: Summary;
-  ownBallot: RoundResults['ownBallot'];
+  ownBallot: RoundResults['ownBallotDetails'];
   hostName: string;
   isHost: boolean;
   closed: boolean;
 }) {
   const styles = useStyles();
   const showAverages = isHost ? summary.votedCount > 0 : summary.average != null;
+  if (!showAverages && (isHost || !ownBallot)) return null;
   const averages = new Map(summary.questions?.map(({ questionId, average }) => [questionId, average]));
   const ownScores = new Map(ownBallot?.scores.map(({ questionId, score }) => [questionId, score]));
 
-  return <>
-    {!isHost && !showAverages ? <Text style={styles.threshold}>{closed
-      ? 'Group averages are private because fewer than three friends voted.'
-      : 'Group averages appear after three friends vote.'}</Text> : null}
+  return <View style={styles.summary}>
     {!isHost && ownBallot ? <View style={styles.results}>
       <Text accessibilityRole="header" style={styles.heading}>Your ratings</Text>
-      {questions.map(({ id, label }, index) => <RatingRow key={id}
-        question={label} score={ownScores.get(id)} testID={testIds.results.ownScore(index + 1)} />)}
-      <Text style={[styles.note, styles.privacy]}>{hostName} can see your name and scores.</Text>
+      <View>
+        {questions.map(({ id, label }, index) => <RatingRow key={id}
+          question={label} score={ownScores.get(id)} testID={testIds.results.ownScore(index + 1)} />)}
+      </View>
+      <Text style={styles.note}>{hostName} can see your name and scores.</Text>
     </View> : null}
     {showAverages ? <View style={styles.results}>
       <Text accessibilityRole="header" style={styles.heading}>
         {isHost ? closed ? 'Final results' : 'Live results' : 'Group averages'}
       </Text>
-      {questions.map(({ id, label }, index) => <RatingRow key={id}
-        question={label} score={averages.get(id)} average testID={testIds.results.question(index + 1)} />)}
+      <View>
+        {questions.map(({ id, label }, index) => <RatingRow key={id}
+          question={label} score={averages.get(id)} average testID={testIds.results.question(index + 1)} />)}
+      </View>
     </View> : null}
-  </>;
+  </View>;
 }
 
 export function IndividualRating({ questions, ballot }: {
@@ -148,31 +154,30 @@ export function IndividualRating({ questions, ballot }: {
 }
 
 const useStyles = themedStyles((colors) => ({
-  ballotQuestions: { marginBottom: spacing.sm },
-  question: { paddingVertical: 7, gap: 6 },
+  ballotQuestions: { gap: spacing.md },
+  questionControls: { gap: spacing.sm },
   questionHeading: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
   label: { ...typography.item, fontSize: 16, lineHeight: 20, fontWeight: '700', color: colors.ink },
-  selection: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.muted, maxWidth: '45%', textAlign: 'right' },
+  selection: { ...typography.caption, color: colors.muted },
+  selectionColumn: { maxWidth: '45%', textAlign: 'right' },
   ratingValue: { ...typography.caption, color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  rule: { height: 1, overflow: 'hidden' },
-  dashedRule: { height: 6, borderStyle: 'dashed', borderWidth: 1, borderColor: colors.line },
-  scoreboard: { paddingTop: 12, flexDirection: 'row', gap: 12 },
+  rule: { height: 1, backgroundColor: colors.line },
+  scoreboard: { paddingTop: spacing.md, flexDirection: 'row', gap: spacing.md },
   stackedScoreboard: { flexDirection: 'column' },
-  metric: { flex: 1, minWidth: 0 },
+  metric: { gap: spacing.xs },
+  metricColumn: { flex: 1, minWidth: 0 },
   overallScale: { ...typography.caption, lineHeight: undefined, color: colors.muted },
-  overallValue: { fontSize: 42, fontWeight: '800', letterSpacing: -3.5, fontVariant: ['tabular-nums'] },
+  overallValue: { fontSize: 42, fontWeight: '800', letterSpacing: Platform.OS === 'android' ? 0 : -3.5, fontVariant: ['tabular-nums'] },
   participation: { gap: spacing.xs },
-  count: { ...typography.title, color: colors.ink, fontSize: 27, lineHeight: 30, letterSpacing: -1, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  count: { ...typography.title, color: colors.ink, fontSize: 27, lineHeight: 30, letterSpacing: Platform.OS === 'android' ? 0 : -1, fontWeight: '800', fontVariant: ['tabular-nums'] },
   summaryTitle: { ...typography.item, color: colors.ink, fontWeight: '800' },
-  threshold: { ...typography.caption, color: colors.muted, marginBottom: spacing.md, padding: 12,
-    backgroundColor: colors.paper, borderRadius: 9, borderWidth: 1, borderColor: colors.line },
-  results: { marginBottom: spacing.md },
+  summary: { gap: spacing.lg },
+  results: { gap: spacing.sm },
   flex: { flex: 1 },
   note: { ...typography.caption, color: colors.muted },
-  heading: { ...typography.section, color: colors.ink, fontSize: 18, fontWeight: '700', letterSpacing: -0.65 },
-  metricLabel: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.ink, marginBottom: spacing.xs },
-  privacy: { marginTop: spacing.sm },
-  ratingReadRow: { flexDirection: 'row', alignItems: 'baseline', minHeight: 42, gap: spacing.sm,
+  heading: { ...typography.section, color: colors.ink },
+  metricLabel: { ...typography.caption, fontWeight: '700', color: colors.ink },
+  ratingReadRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm,
     paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
   stackedRow: { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.xs },
 }));

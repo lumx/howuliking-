@@ -30,15 +30,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class PeopleController implements PeopleApi, GroupsApi {
     private final PeopleService people;
+    private final ProfileDirectory profiles;
     private final AccountService accounts;
     private final LegacyDirectory legacy;
 
     @Value("${rating.public-url}")
     private String publicUrl;
 
-    public PeopleController(PeopleService people, AccountService accounts, LegacyDirectory legacy) {
+    public PeopleController(PeopleService people, ProfileDirectory profiles, AccountService accounts, LegacyDirectory legacy) {
         this.legacy = legacy;
         this.people = people;
+        this.profiles = profiles;
         this.accounts = accounts;
     }
 
@@ -79,7 +81,12 @@ public class PeopleController implements PeopleApi, GroupsApi {
 
     @Override
     public ResponseEntity<PersonLookup> lookupPerson(String username) {
-        return ResponseEntity.of(people.lookup(user(), username));
+        return ResponseEntity.of(profiles.lookup(user(), username));
+    }
+
+    @Override
+    public ResponseEntity<List<PersonLookup>> searchPeople(String q) {
+        return ResponseEntity.ok(profiles.search(accounts.requireTerms(user()), q));
     }
 
     @Override

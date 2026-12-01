@@ -127,14 +127,17 @@ class ModerationController implements ModerationApi {
                 select a.id, :type, t.id, :reason, :key
                 from accounts a cross join (%s) t
                 where a.id = :reporter and a.deleted_at is null
-                on conflict (reporter_id, submission_key) do nothing
+                on conflict (reporter_id, submission_key)
+                    where reporter_id is not null and submission_key is not null do nothing
                 """.formatted(targetQuery)).param("reporter", reporter).param("target", target)
                 .param("type", input.getTargetType().name()).param("reason", reason).param("key", idempotencyKey).update();
         if (inserted == 0) {
             // Resolve the target again under current access. Template links resolve to an internal edition ID.
             boolean matches = jdbc.sql("""
                     select r.target_type = :type and r.target_id = t.id and r.reason = :reason
-                    from reports r cross join (%s) t where r.reporter_id = :reporter and r.submission_key = :key
+                    from reports r cross join (%s) t
+                    where r.reporter_id = :reporter and r.submission_key = :key
+                        and r.reporter_id is not null and r.submission_key is not null
                     """.formatted(targetQuery)).param("reporter", reporter).param("target", target)
                     .param("type", input.getTargetType().name()).param("reason", reason).param("key", idempotencyKey)
                     .query(Boolean.class).optional().orElseThrow(() ->
@@ -190,7 +193,8 @@ class ModerationController implements ModerationApi {
         var anchor = queueAnchor(cursor);
         var results = jdbc.sql("""
                 select f.id, f.target_type, f.observed_at, f.result::text from moderation_flagged_targets f
-                where not exists (select 1 from reports r where r.observation_key=f.id and r.resolved_at is not null)
+                where not exists (select 1 from reports r where r.observation_key=f.id
+                    and r.observation_key is not null and r.resolved_at is not null)
                   and (cast(:time as timestamptz) is null or (f.observed_at,f.id) < (:time,:id))
                 order by f.observed_at desc, f.id desc limit :limit
                 """).param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
@@ -215,11 +219,11 @@ class ModerationController implements ModerationApi {
                 insert into reports(reporter_id,target_type,target_id,reason,observation_key)
                 select :owner, target_type, target_id, 'Owner review of a moderation flag', id
                 from moderation_flagged_targets where id=:id
-                on conflict (observation_key) do nothing
+                on conflict (observation_key) where observation_key is not null do nothing
                 """).param("owner", owner).param("id", id).update();
         var report = jdbc.sql("""
                 select r.id, r.target_type, r.target_id, r.reason, r.created_at from reports r
-                join moderation_flagged_targets f on f.id=r.observation_key
+                join moderation_flagged_targets f on f.id=r.observation_key and r.observation_key is not null
                 where f.id=:id and r.resolved_at is null
                 """).param("id",id).query((rs, ix) -> new QueueReport(rs.getObject(1, UUID.class),rs.getString(2),
                         rs.getObject(3, UUID.class),rs.getString(4),rs.getObject(5, OffsetDateTime.class)))

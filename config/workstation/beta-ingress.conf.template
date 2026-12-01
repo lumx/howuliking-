@@ -51,12 +51,19 @@ server {
     real_ip_header CF-Connecting-IP;
     # STORE_APP_LINKS
     # WORKSTATION_PUBLIC_MEDIA
-    location ~ ^/(v1/|[rft]/) { proxy_pass http://beta_api; }
+    location ~ ^/(v1/|[rft]/) {
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "private, no-store" always;
+        proxy_pass http://beta_api;
+    }
     location = / { proxy_pass http://beta_api; }
     location ~ ^/(child-safety|support|terms|privacy|delete-account|\.well-known/(assetlinks\.json|apple-app-site-association))$ {
         proxy_pass http://beta_api;
     }
-    location / { return 404; }
+    location / {
+        add_header Cache-Control "private, no-store" always;
+        return 404;
+    }
 }
 server {
     access_log /dev/stdout beta_status;

@@ -1,15 +1,16 @@
 import { searchDebounceMs } from '@/client-policy';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
-import type { FriendRequest, GroupSummary, Person as ApiPerson, Template as ApiTemplate } from '@howuliking/api-client';
+import type { FriendRequest, GroupSummary, Person as ApiPerson, PersonLookup, Template as ApiTemplate } from '@howuliking/api-client';
 import { api, type Template } from '@/api';
 import { useData, useSession } from '@/state';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
-import { Button, Notice } from '@/components/ui';
+import { Button, ErrorState, Notice } from '@/components/ui';
 
 type Page<T> = { items: T[]; nextCursor?: string | null };
-type Window<T> = Page<T> & { key: string; loading?: boolean; error?: string };
-type Rows = { friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
+type DirectoryErrorKind = 'initial' | 'refresh' | 'more';
+type Window<T> = Page<T> & { key: string; loading?: boolean; error?: string; errorKind?: DirectoryErrorKind };
+type Rows = { people: PersonLookup; friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
 
 export function useDirectory<K extends keyof Rows>(kind: K, search: string, enabled = true, groupId?: string,
   { membersOnly, requestId }: { membersOnly?: boolean; requestId?: string } = {}) {
@@ -23,7 +24,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   const pending = useRef<AbortController | undefined>(undefined);
   const latest = useRef<Window<Row> | undefined>(undefined);
   const demoRef = useRef(demo);
-  demoRef.current = demo;
+  useLayoutEffect(() => { demoRef.current = demo; }, [demo]);
 
   const read = useCallback(async (cursor?: string) => {
     if (!enabled || !active.current || (!sessionId && !demoMode)) return;
@@ -41,15 +42,19 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       if (demoMode) {
         const { people, groups, templates } = demoRef.current;
         const memberIds = groups.find(g => g.id === groupId)?.memberIds;
-        const items = kind === 'friends' ? people.map(p => ({ ...p, avatarId: p.avatarId ?? undefined, groupMember: Boolean(memberIds?.includes(p.id)) }))
+        const items = kind === 'people' ? people
+          .filter(person => [person.username, person.displayName].some(value => value.toLowerCase().includes(q.toLowerCase())))
+          .slice(0, 20).map(person => ({ ...person, relationship: 'FRIENDS' as const }))
+          : kind === 'friends' ? people.map(p => ({ ...p, avatarId: p.avatarId ?? undefined, groupMember: Boolean(memberIds?.includes(p.id)) }))
           .filter(person => !membersOnly || person.groupMember)
           : kind === 'groups' ? groups.map(g => ({ ...g, memberCount: g.members.length }))
           : kind === 'templates' ? templates.map(t => ({ ...t, editRevision: t.editRevision ?? 1, tagIds: new Set(t.tagIds), shareId: t.shareId ?? undefined, name: t.title, questions: t.questions.map(v => v.prompt), builtIn: t.id.startsWith('t-') }))
           : [];
-        page = { items: items.filter(item => JSON.stringify(item).toLowerCase().includes(q.toLowerCase())) };
+        page = { items: kind === 'people' ? items : items.filter(item => JSON.stringify(item).toLowerCase().includes(q.toLowerCase())) };
       } else {
         const clients = api.clients(sessionId!);
         switch (kind) {
+          case 'people': page = { items: await clients.people.searchPeople({ q }, options) }; break;
           case 'friends': page = await clients.people.pageFriends(params, options); break;
           case 'requests': page = await clients.people.pageRequests(params, options); break;
           case 'groups': page = await clients.groups.pageGroups(params, options); break;
@@ -68,7 +73,9 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       if (denied) save({ key, items: [], loading: true });
       const error = await describeApiError(failure, 'Couldn’t load this list.');
       if (request.signal.aborted) return;
-      save({ key, items: denied ? [] : cached?.items ?? [], nextCursor: denied ? undefined : cursor, error: error.message });
+      const items = denied ? [] : cached?.items ?? [];
+      const errorKind = !items.length ? 'initial' : cursor ? 'more' : 'refresh';
+      save({ key, items, nextCursor: denied ? undefined : cursor, error: error.message, errorKind });
     } finally {
       if (pending.current === request) pending.current = undefined;
     }
@@ -98,15 +105,25 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
     setWindow(next);
   };
   return { items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
-    error: current?.error, hasMore: Boolean(current?.nextCursor), more, retry: () => void read(current?.nextCursor ?? undefined),
+    error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(current?.nextCursor), more,
+    retry: () => void read(current?.nextCursor ?? undefined),
     refresh: () => read(), remove };
 }
 
-type Paging = { loading: boolean; error?: string; hasMore: boolean; more: () => void; retry: () => void };
+type Paging = { loading: boolean; error?: string; errorKind?: DirectoryErrorKind; hasMore: boolean; more: () => void; retry: () => void };
 
-export function PageControls({ page, label = 'Load more' }: { page: Paging; label?: string }) {
-  if (page.error) return <Notice message={page.error} action={{ label: 'Retry', onPress: page.retry }} />;
-  if (page.hasMore) return <Button label={label} disabled={page.loading} variant="secondary" onPress={page.more} />;
+export function PageControls({ page, label = 'Load more', placement, section }: {
+  page: Paging; label?: string; placement?: 'header' | 'footer'; section?: boolean;
+}) {
+  if (page.error) {
+    const location = page.errorKind === 'refresh' ? 'header' : 'footer';
+    if (placement && placement !== location) return null;
+    const Feedback = page.errorKind === 'initial' && !section ? ErrorState : Notice;
+    return <Feedback message={page.error} action={{ label: 'Retry', onPress: page.retry }} />;
+  }
+  if (placement !== 'header' && page.hasMore) {
+    return <Button label={label} disabled={page.loading} variant="secondary" onPress={page.more} />;
+  }
   return null;
 }
 

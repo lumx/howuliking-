@@ -24,7 +24,7 @@ RUN go get github.com/jackc/pgx/v5@v5.13.0 \
     && ! grep -F github.com/jackc/pgproto3/v2 /tmp/modules
 
 FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
     && addgroup -S -g 101 ory && adduser -S -u 10000 -G ory -h /home/ory ory \
     && install -d -m 0700 -o ory -g ory /var/lib/kratos /var/lib/sqlite
 COPY --from=build /out/kratos /usr/bin/kratos

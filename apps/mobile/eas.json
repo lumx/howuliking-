@@ -13,7 +13,7 @@
     "dev": {
       "environment": "preview",
       "distribution": "internal",
-      "env": { "APP_PROFILE": "dev", "EXPO_NO_DOTENV": "1" }
+      "env": { "APP_PROFILE": "dev", "EXPO_NO_DOTENV": "1", "MOBILE_PUSH_REQUIRED": "true" }
     },
     "workstation": {
       "extends": "dev",
@@ -29,14 +29,13 @@
       "env": {
         "EXPO_PUBLIC_API_URL": "https://howuliking-api.zhaveli.com",
         "EXPO_PUBLIC_AUTH_URL": "https://howuliking-auth.zhaveli.com",
-        "SELF_REGISTRATION_POLICY": "server",
-        "STORE_PUSH_DISABLED": "true"
+        "SELF_REGISTRATION_POLICY": "server"
       }
     },
     "prod": {
       "environment": "production",
       "distribution": "store",
-      "env": { "APP_PROFILE": "prod", "EXPO_NO_DOTENV": "1" }
+      "env": { "APP_PROFILE": "prod", "EXPO_NO_DOTENV": "1", "MOBILE_PUSH_REQUIRED": "true" }
     }
   }
 }

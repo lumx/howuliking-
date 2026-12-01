@@ -10,14 +10,14 @@ export function isNotificationId(value: unknown): value is string {
 }
 
 export function notificationDestination(data?: Record<string, unknown>) {
-  const { kind, entityId, dispatchId } = data ?? {};
+  const { kind, entityId, dispatchId, activityId } = data ?? {};
   const friend = kind === 'FRIEND_REQUEST' || kind === 'FRIEND_ACCEPTED';
   if (!friend && kind !== 'ROUND_INVITE' && kind !== 'FIRST_BALLOT' && kind !== 'ROUND_CLOSED') return;
   const destinationId = isNotificationId(entityId) ? entityId : undefined;
   if (!friend && !destinationId) return;
   const context: NotificationContext | undefined = destinationId && isNotificationId(dispatchId)
     ? { notificationKind: kind, destinationId, dispatchId } : undefined;
-  return { friend, destinationId, context };
+  return { friend, destinationId, context, ...(isNotificationId(activityId) && { activityId }) };
 }
 
 // Only a native callback can issue the short-lived route key used for invite attribution.

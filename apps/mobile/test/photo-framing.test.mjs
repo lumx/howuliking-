@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { centeredPhotoFrame, frameRectangles, homePosterCrop, HOME_POSTER_HEIGHT, integerFrameRectangles, panFrame, selectPhotoShape } from '../src/photo-framing.ts';
+import {
+  centeredPhotoFrame, frameRectangles, homePosterCrop, HOME_POSTER_HEIGHT, integerFrameRectangles,
+  isPhotoFrame, panFrame, photoSizeAfterRotation, rotatePhotoFrame, zoomPhotoFrame,
+} from '../src/photo-framing.ts';
 
 test('the default frame keeps the whole source and centers a square thumbnail inside it', () => {
   const frame = centeredPhotoFrame('source');
@@ -46,14 +49,15 @@ test('Home shows a centered 150-point cover crop of the round photo independentl
   assert.deepEqual(homePosterCrop(frameRectangles(800, 1000, { ...frame, thumbY: 1 }).detail, posterWidth), crop);
 });
 
-test('choosing Original clears old zoom and keeps the stored thumbnail position', () => {
-  const old = { ...centeredPhotoFrame('source', 'portrait'), zoom: 2.5, x: 0.2, y: 0.7, thumbX: 0.9, thumbY: 0.1 };
-  assert.equal(selectPhotoShape(old, 'wide').zoom, 2.5);
-  const frame = selectPhotoShape(old, 'original');
-  const { original, detail, thumb } = integerFrameRectangles(1200, 800, frame);
-  assert.deepEqual(detail, original);
-  assert.deepEqual(thumb, { x: 360, y: 0, width: 800, height: 800 });
-  assert.equal(frame.thumbY, old.thumbY);
+test('stored frames with no rotation or thumbnail zoom retain their geometry', () => {
+  const frame = { ...centeredPhotoFrame('source', 'portrait'), zoom: 2.5, x: 0.2, y: 0.7, thumbX: 0.9, thumbY: 0.1 };
+  assert.equal(isPhotoFrame(frame), true);
+  const { detail, thumb } = integerFrameRectangles(1200, 800, frame);
+  assert.equal(detail.height, 320);
+  assert.equal(thumb.width, detail.width);
+  assert.equal(thumb.y, detail.y + 6);
+  assert.equal(isPhotoFrame({ ...frame, rotation: 45 }), false);
+  assert.equal(isPhotoFrame({ ...frame, thumbZoom: 4 }), false);
 });
 
 test('the circular avatar preview and integer square export use the same dragged region', () => {
@@ -61,4 +65,33 @@ test('the circular avatar preview and integer square export use the same dragged
   const preview = frameRectangles(600, 800, frame).thumb;
   assert.deepEqual(preview, { x: 0, y: 200, width: 600, height: 600 });
   assert.deepEqual(integerFrameRectangles(600, 800, frame).thumb, preview);
+});
+
+test('rotation follows the framed subject and swaps width and height at quarter turns', () => {
+  const size = { width: 1200, height: 800 };
+  const frame = { ...centeredPhotoFrame('source'), zoom: 2, x: 0.25, y: 0.75, thumbZoom: 2 };
+  const originalCrop = integerFrameRectangles(size.width, size.height, frame);
+  const turned = rotatePhotoFrame(frame);
+  const rotatedSize = photoSizeAfterRotation(size, turned.rotation);
+  assert.deepEqual(rotatedSize, { width: 800, height: 1200 });
+  const rotatedCrop = integerFrameRectangles(rotatedSize.width, rotatedSize.height, turned);
+  for (const view of ['detail', 'thumb']) {
+    const { x, y, width, height } = originalCrop[view];
+    assert.deepEqual(rotatedCrop[view], { x: size.height - y - height, y: x, width: height, height: width });
+  }
+  const fullTurn = [0, 1, 2, 3].reduce(rotatePhotoFrame, frame);
+  assert.deepEqual(fullTurn, { ...frame, rotation: 0 });
+});
+
+test('thumbnail zoom keeps the pinch anchor in place without moving the round crop', () => {
+  const frame = centeredPhotoFrame('source', 'wide');
+  const before = frameRectangles(1200, 800, frame);
+  const anchor = { x: 0.25, y: 0.75 };
+  const zoomed = zoomPhotoFrame(frame, 'thumb', 2, 1200, 800, anchor);
+  const after = frameRectangles(1200, 800, zoomed);
+  assert.deepEqual(after.detail, before.detail);
+  assert.ok(Math.abs(after.thumb.x + after.thumb.width * anchor.x - before.thumb.x - before.thumb.width * anchor.x) < 1e-6);
+  assert.ok(Math.abs(after.thumb.y + after.thumb.height * anchor.y - before.thumb.y - before.thumb.height * anchor.y) < 1e-6);
+  assert.equal(zoomPhotoFrame(zoomed, 'thumb', 100, 1200, 800).thumbZoom, 3);
+  assert.equal(zoomPhotoFrame(zoomed, 'thumb', 0.01, 1200, 800).thumbZoom, 1);
 });

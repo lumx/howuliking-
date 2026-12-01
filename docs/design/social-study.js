@@ -92,7 +92,7 @@ const validDraft=v=>!!v.draftTitle.trim()&&v.draftPrompts.length>0&&v.draftPromp
 function audience(v){
  return title('Send to')+'<p class="section">Saved groups</p>'+groupsFor(v).map((g,i)=>pickRow('g'+i,g.name,g.members.length+' members',v.chosen.has('g'+i))).join('')+'<p class="section">Friends</p>'+eligiblePeople(v).map((p,i)=>pickRow('p'+i,p,'',v.chosen.has('p'+i))).join('')+'<p class="hint" aria-live="polite" data-total></p>'+button('Send round','confirm','primary',unique(v).size?'':'disabled');
 }
-function total(v){const u=unique(v).size;return 'Private · '+u+' unique '+(u===1?'friend':'friends');}
+function total(v){return 'Private · '+unique(v).size+' selected';}
 function screenContent(v,s){
  if(v.gallery){const extra=galleryScreen(v,s);if(extra!==undefined)return extra;}
  switch(s){

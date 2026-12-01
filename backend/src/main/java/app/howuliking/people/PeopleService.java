@@ -22,7 +22,6 @@ import app.howuliking.generated.model.FriendRequest;
 import app.howuliking.generated.model.GroupChanges;
 import app.howuliking.generated.model.GroupSummary;
 import app.howuliking.generated.model.Person;
-import app.howuliking.generated.model.PersonLookup;
 import app.howuliking.RelationshipLocks;
 import app.howuliking.WriteReplay;
 import app.howuliking.activity.ActivityWriter;
@@ -57,29 +56,6 @@ public class PeopleService {
         this.replay = replay;
         this.locks = locks;
         this.actionBudget = actionBudget;
-    }
-
-    public Optional<PersonLookup> lookup(UUID viewer, String username) {
-        if (username == null || username.isBlank()) return Optional.empty();
-        return jdbc.query("""
-            select a.id, a.username, a.display_name, coalesce(received.id, sent.id) as request_id,
-                   case when f.user_id is not null then 'FRIENDS'
-                        when received.id is not null then 'INCOMING'
-                        when sent.id is not null then 'OUTGOING'
-                        else 'NONE' end as relationship
-            from active_profiles a cross join (select ?::uuid as id) viewer
-            left join friendships f on f.user_id = viewer.id and f.friend_id = a.id
-            left join friend_requests received on received.sender_id = a.id
-                and received.recipient_id = viewer.id and received.status = 'PENDING'
-            left join friend_requests sent on sent.sender_id = viewer.id
-                and sent.recipient_id = a.id and sent.status = 'PENDING'
-            where lower(a.username) = lower(?) and a.id <> viewer.id
-              and not exists (select 1 from blocks b
-                  where (b.blocker_id = viewer.id and b.blocked_id = a.id)
-                     or (b.blocker_id = a.id and b.blocked_id = viewer.id))
-            """, (rs, n) -> new PersonLookup(rs.getObject("id", UUID.class), rs.getString("display_name"),
-                rs.getString("username"), PersonLookup.RelationshipEnum.fromValue(rs.getString("relationship")))
-                .pendingRequestId(rs.getObject("request_id", UUID.class)), viewer, username.trim()).stream().findFirst();
     }
 
     public List<PersonView> friends(UUID user) {

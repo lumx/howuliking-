@@ -2,9 +2,9 @@ import { useCallback, useState, type ComponentProps, type ReactNode } from 'reac
 import { AppState, Image } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
-import { useFocusEffect } from 'expo-router';
 import type { MediaVariant } from '@howuliking/api-client';
 import { fetchMedia, isApiSessionCurrent } from '@/api';
+import { useFocusedReload } from '@/use-focused-reload';
 
 type ImageProps = ComponentProps<typeof Image>;
 type ImageStatus = 'loading' | 'unavailable';
@@ -39,8 +39,7 @@ export function AuthenticatedImage(props: AuthenticatedImageProps) {
 function SessionImage({ assetId, sessionId, variant, fallback, onError, ...props }: AuthenticatedImageProps) {
   const [uri, setUri] = useState<string>();
   const [status, setStatus] = useState<ImageStatus>('loading');
-  const [attempt, setAttempt] = useState(0);
-  useFocusEffect(useCallback(() => {
+  const retry = useFocusedReload(useCallback(() => {
     if (!sessionId) return;
     let request: AbortController | undefined;
     let display: File | undefined;
@@ -84,10 +83,10 @@ function SessionImage({ assetId, sessionId, variant, fallback, onError, ...props
       listener.remove();
       clear();
     };
-  }, [assetId, sessionId, variant, attempt]));
+  }, [assetId, sessionId, variant]));
   if (!uri) {
     return typeof fallback === 'function'
-      ? fallback(sessionId ? status : 'unavailable', () => setAttempt((value) => value + 1))
+      ? fallback(sessionId ? status : 'unavailable', retry)
       : fallback ?? null;
   }
   return <Image {...props} source={{ uri }} onError={(event) => {

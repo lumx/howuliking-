@@ -1,5 +1,5 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Platform, SectionList, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Platform, SectionList, Text } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { ChoiceRow } from '@/components/action-row';
 import { ProfileAvatar } from '@/components/profile-avatar';
@@ -8,12 +8,14 @@ import { api } from '@/api';
 import type { AudiencePreview, GroupSummary, Person } from '@howuliking/api-client';
 import { useDirectory, PageControls } from '@/use-directory';
 import { useData, useSession } from '@/state';
-import { spacing, themedStyles, typography } from '@/theme';
+import { spacing, themedStyles, typography, useColors } from '@/theme';
 
 type Selection = { friendIds: string[]; groupIds: string[] };
 type Choice = Person | GroupSummary;
 type Props = Selection & {
+  intro?: ReactElement;
   header?: ReactElement;
+  footer?: ReactElement;
   expanded?: boolean;
   disabled?: boolean;
   setFriendIds: (value: string[]) => void;
@@ -37,7 +39,7 @@ export function useAudience({ friendIds, groupIds }: Selection, roundId?: string
         .catch(() => { if (!request.signal.aborted) setResult({ key, error: 'Couldn’t check your audience.' }); });
     }, 120);
     return () => { clearTimeout(timer); request.abort(); };
-  }, [key, selected, roundId, sessionId, revision, demoMode, previewEmpty]));
+  }, [key, selected, roundId, sessionId, demoMode, previewEmpty]));
   const retry = () => setRevision(v => v + 1);
   if (demoMode) {
     const ids = new Set(friendIds);
@@ -57,23 +59,25 @@ export function useAudience({ friendIds, groupIds }: Selection, roundId?: string
 export function AudienceCount({ count, remaining }: { count: number; remaining?: number }) {
   const styles = useStyles();
   const available = remaining === undefined ? undefined : remaining - count;
-  const message = `Private · ${count} unique ${count === 1 ? 'friend' : 'friends'}`
-    + (available === undefined ? '' : ` · Room for ${available} more`);
+  const capacity = available === 0 ? ' · Audience limit reached'
+    : available !== undefined && available > 0 && available <= 5 ? ` · Room for ${available} more` : '';
+  const message = `Private · ${count} selected${capacity}`;
   useEffect(() => {
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
   }, [message]);
   return <Text accessibilityLiveRegion="polite" style={styles.detail}>{message}</Text>;
 }
 
-export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds, disabled, header, expanded }: Props) {
+export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds, disabled, intro, header, footer, expanded }: Props) {
   const router = useRouter();
   const styles = useStyles();
+  const colors = useColors();
   const { sessionId } = useSession();
   const [search, setSearch] = useState('');
   const people = useDirectory('friends', search);
   const groups = useDirectory('groups', search);
-  return <View style={expanded ? styles.expanded : styles.picker}>
-    <SearchField label="Search friends and groups" value={search} onChangeText={setSearch} maxLength={120} autoCapitalize="none" editable={!disabled} />
+  const searching = Boolean(search.trim());
+  return (
     <SectionList<Choice>
       style={expanded ? styles.expanded : styles.list}
       sections={[{ title: 'Saved groups', data: groups.items }, { title: 'Friends', data: people.items }]}
@@ -81,14 +85,26 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
       stickySectionHeadersEnabled={false}
       keyboardShouldPersistTaps="handled"
       onEndReached={() => { people.more(); groups.more(); }}
-      ListHeaderComponent={header}
-      renderSectionHeader={({ section }) => section.title === 'Saved groups' && !section.data.length ? null
+      ListHeaderComponent={<>
+        {intro}
+        <SearchField label="Search friends and groups" value={search} onChangeText={setSearch} maxLength={120} autoCapitalize="none" editable={!disabled} />
+        {header}
+      </>}
+      ListFooterComponent={footer}
+      renderSectionHeader={({ section }) => section.title === 'Saved groups' && !section.data.length && !groups.error ? null
         : <Text accessibilityRole="header" style={styles.label}>{section.title}</Text>}
-      renderSectionFooter={({ section }) => section.title === 'Saved groups' ? <PageControls page={groups} label="Show more groups" /> : <>
-        <PageControls page={people} label="Show more friends" />
-        {!people.items.length && !people.loading && !people.error && <Text style={styles.detail}>{search ? 'No matching friends.' : 'No friends yet.'}</Text>}
-        {!people.items.length && !people.loading && !people.error && !search && !disabled && <Button label="Add friends" variant="secondary"
-          onPress={() => router.push({ pathname: '/friends', params: { view: 'add' } })} />}
+      renderSectionFooter={({ section }) => section.title === 'Saved groups' ? <>
+        <PageControls page={groups} label="Show more groups" section />
+        {groups.loading && !groups.items.length && !people.loading && <ActivityIndicator accessibilityLabel="Loading groups" color={colors.action} />}
+      </> : <>
+        <PageControls page={people} label="Show more friends" section />
+        {people.loading && !people.items.length ? <ActivityIndicator accessibilityLabel="Loading friends" color={colors.action} />
+          : !people.items.length && !people.error && <>
+            <Text style={styles.detail}>{searching ? 'No matching friends.' : 'No friends yet.'}</Text>
+            {searching ? <Button label="Clear search" variant="secondary" disabled={disabled} onPress={() => setSearch('')} />
+              : !disabled && <Button label="Add friends" variant="secondary"
+                onPress={() => router.push({ pathname: '/friends', params: { view: 'add' } })} />}
+          </>}
       </>}
       renderItem={({ item }) => 'username' in item ? (
         <ChoiceRow label={item.displayName} detail={`@${item.username}`}
@@ -98,7 +114,7 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
         <ChoiceRow label={item.name} detail={`${item.memberCount} ${item.memberCount === 1 ? 'member' : 'members'}`}
           checked={groupIds.includes(item.id)} disabled={disabled || !item.memberCount} onPress={() => setGroupIds(toggle(groupIds, item.id))} />
       )} />
-  </View>;
+  );
 }
 
 function toggle(ids: string[], id: string) {
@@ -107,7 +123,6 @@ function toggle(ids: string[], id: string) {
 
 const useStyles = themedStyles((colors) => ({
   expanded: { flex: 1 },
-  picker: { flexShrink: 1 },
   list: { maxHeight: 360, flexGrow: 0, flexShrink: 1 },
   label: { ...typography.item, color: colors.ink, marginTop: spacing.sm },
   detail: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },

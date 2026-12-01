@@ -5,18 +5,21 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.StatusCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Profile;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -27,14 +30,18 @@ class DispatchWorker {
     private final PushQueue queue;
     private final PushGateway gateway;
     private final PushTelemetry telemetry;
+    private final TaskScheduler scheduler;
     private final ReentrantLock activeBatch = new ReentrantLock();
+    private final AtomicBoolean continuationPending = new AtomicBoolean();
     private volatile boolean stopping;
 
-    DispatchWorker(IntentFanout fanout, PushQueue queue, PushTelemetry telemetry, PushGateway gateway) {
+    DispatchWorker(IntentFanout fanout, PushQueue queue, PushTelemetry telemetry, PushGateway gateway,
+            TaskScheduler scheduler) {
         this.fanout = fanout;
         this.queue = queue;
         this.gateway = gateway;
         this.telemetry = telemetry;
+        this.scheduler = scheduler;
     }
 
     @Scheduled(fixedDelayString = "${NOTIFICATION_POLL_MS:15000}")
@@ -42,9 +49,22 @@ class DispatchWorker {
 
     void wake(UUID batch) {
         try {
-            drain(batch);
+            if (drain(batch)) scheduleContinuation();
         } catch (RuntimeException logged) {
             // The durable lease and recovery poll handle unsuccessful attempts.
+        }
+    }
+
+    private void scheduleContinuation() {
+        if (stopping || !continuationPending.compareAndSet(false, true)) return;
+        try {
+            scheduler.schedule(() -> {
+                continuationPending.set(false);
+                recover();
+            }, scheduler.getClock().instant());
+        } catch (TaskRejectedException rejected) {
+            continuationPending.set(false);
+            if (!stopping) telemetry.failure("queue", rejected);
         }
     }
 
@@ -62,12 +82,12 @@ class DispatchWorker {
         }
     }
 
-    void drain(UUID hintedBatch) {
-        if (stopping) return;
+    boolean drain(UUID hintedBatch) {
+        if (stopping) return false;
         String source = hintedBatch == null ? "poll" : "hint";
         if (!activeBatch.tryLock()) {
             telemetry.wakeup(source, "coalesced");
-            return;
+            return false;
         }
         String result = "idle";
         boolean inDispatch = false;
@@ -75,24 +95,26 @@ class DispatchWorker {
             for (int page = 0; page < 8 && !stopping; page++) {
                 var spanStart = Instant.now();
                 long started = System.nanoTime();
-                int expanded = fanout.expand(page == 0 ? hintedBatch : null);
+                int expanded = page == 0 && hintedBatch != null
+                        ? fanout.expandHint(hintedBatch) : fanout.recover();
                 if (expanded > 0) {
                     telemetry.expanded(source, expanded);
                     result = "worked";
                 }
                 UUID claim = UUID.randomUUID();
                 int count = queue.claimDue(claim);
-                boolean retry = false;
+                boolean providerFailure = false;
                 if (count > 0) {
                     telemetry.claimed(source, count);
                     result = "worked";
                     var jobs = queue.forDispatch(claim);
                     inDispatch = true;
-                    retry = telemetry.consume(jobs, spanStart, () -> dispatch(jobs, claim, count, started));
+                    providerFailure = telemetry.consume(jobs, spanStart, () -> dispatch(jobs, claim, count, started));
                     inDispatch = false;
                 }
-                if (retry || (count < PushQueue.BATCH_SIZE && expanded < IntentFanout.PAGE_SIZE)) return;
+                if (providerFailure || (count < PushQueue.BATCH_SIZE && expanded < IntentFanout.PAGE_SIZE)) return false;
             }
+            return !stopping;
         } catch (RuntimeException failure) {
             result = "error";
             if (!inDispatch) telemetry.failure("queue", failure);
@@ -114,14 +136,17 @@ class DispatchWorker {
         var accepted = new ArrayList<PushQueue.Delivery>();
         int rejected = 0;
         var invalid = new ArrayList<PushQueue.Delivery>();
-        var retries = new ArrayList<PushQueue.Delivery>();
+        var retries = new ArrayList<PushQueue.Retry>();
         int exhausted = 0;
+        Instant cooldownUntil = null;
         if (!eligible.isEmpty()) {
             queue.prepareMeasurements(claim, eligible);
             var batch = gateway.prepare(eligible);
-            var result = telemetry.send(batch);
+            var timed = telemetry.send(batch);
+            var result = timed.result();
             var outcomes = result.outcomes();
-            providerNanos = result.waitNanos();
+            cooldownUntil = result.cooldownUntil();
+            providerNanos = timed.waitNanos();
             for (int i = 0; i < eligible.size(); i++) {
                 var job = eligible.get(i);
                 switch (outcomes.get(i)) {
@@ -136,7 +161,7 @@ class DispatchWorker {
                             completed.add(job);
                             exhausted++;
                         } else {
-                            retries.add(job);
+                            retries.add(new PushQueue.Retry(job, result.retryAfter(i)));
                         }
                     }
                 }
@@ -151,6 +176,9 @@ class DispatchWorker {
         if (rejected + retries.size() + exhausted > 0)
             Span.current().setStatus(StatusCode.ERROR);
         queue.acknowledgeAccepted(claim, accepted);
+        if (queue.extendCooldown(cooldownUntil)) {
+            log.atWarn().addKeyValue("blockedUntil", cooldownUntil).log("Firebase project cooldown extended");
+        }
         queue.completeBatch(claim, completed);
         queue.retryBatch(claim, retries);
         invalid.forEach(job -> queue.removeInvalidDevice(claim, job));
@@ -162,6 +190,6 @@ class DispatchWorker {
         telemetry.complete(count, accepted.size(), localNanos, providerNanos);
         log.debug("Notification batch claimed={} eligible={} accepted={} local_us={} provider_us={}",
                 count, eligible.size(), accepted.size(), localNanos / 1000, providerNanos / 1000);
-        return !retries.isEmpty() || exhausted > 0;
+        return cooldownUntil != null;
     }
 }

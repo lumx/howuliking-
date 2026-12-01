@@ -10,6 +10,7 @@ import android.os.SystemClock
 import androidx.work.ForegroundInfo
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -49,10 +50,27 @@ class PhotoTransferWorker(context: Context, parameters: WorkerParameters) : Work
       http.setRequestProperty("Content-Type", "image/jpeg")
       http.setRequestProperty("x-amz-checksum-sha256", checksum)
       sent = true
-      http.outputStream.use { output -> file.inputStream().use { input -> input.copyTo(output) } }
+      http.outputStream.use { output ->
+        file.inputStream().use { input ->
+          val buffer = ByteArray(64 * 1024)
+          var bytesSent = 0
+          var lastUpdate = started - 250
+          while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            bytesSent += read
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastUpdate >= 250 || bytesSent == length) {
+              setProgressAsync(workDataOf("bytesSent" to bytesSent))
+              lastUpdate = now
+            }
+          }
+        }
+      }
       status = http.responseCode
       return when (status) {
-        in 200..299 -> Result.success()
+        in 200..299 -> Result.success(workDataOf("bytesSent" to length))
         408, 429, in 500..599 -> Result.retry()
         else -> Result.failure()
       }

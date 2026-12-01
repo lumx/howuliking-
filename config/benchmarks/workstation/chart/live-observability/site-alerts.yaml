@@ -2,7 +2,10 @@ groups:
   - name: site
     rules:
       - alert: WorkstationProbeFailed
-        expr: probe_success{job="probes"} == 0 or up{job="probes"} == 0
+        expr: |
+          probe_success{job="probes"} == 0 or up{job="probes"} == 0
+          or absent(up{job="probes",service="cloudflare-api"})
+          or absent(up{job="probes",service="cloudflare-auth"})
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "Workstation service probe failed"}

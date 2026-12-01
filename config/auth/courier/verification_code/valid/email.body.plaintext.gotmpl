@@ -1,0 +1,11 @@
+Use this one-time code to confirm your email address.
+
+{{ .VerificationCode }}
+
+This code expires in {{ .ExpiresInMinutes }} minutes.
+
+{{ if .VerificationURL -}}
+You can also verify your email using this link.
+{{ .VerificationURL }}
+
+{{ end -}}If you didn’t request this code, you can ignore this email.

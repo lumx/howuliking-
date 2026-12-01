@@ -34,6 +34,13 @@
 - {name: DSN, value: "postgres://kratos:$(KRATOS_DB_PASSWORD)@postgres:5432/kratos?sslmode=disable&max_conns=8&max_idle_conns=8"}
 {{- end -}}
 
+{{- define "app.courierTemplateData" -}}
+{{- range $path, $_ := .Files.Glob "files/courier/*/*/*.gotmpl" }}
+{{ trimPrefix "files/" $path | replace "/" "-" }}: |
+{{ $.Files.Get $path | trimSuffix "\n" | indent 2 }}
+{{- end }}
+{{- end -}}
+
 {{- define "app.nginxMain" -}}
 worker_processes 2;
 events { worker_connections 4096; }

@@ -30,6 +30,8 @@ type Pending = {
 
 type Progress = {
   message: string;
+  photoStage?: 'preparing' | 'uploading' | 'checking';
+  percentUploaded?: number;
   error?: string;
   code?: string;
   terminal?: boolean;
@@ -52,9 +54,9 @@ type RoundUpload = {
 };
 
 const Context = createContext<RoundUpload | undefined>(undefined);
-const preparing = { message: 'Preparing photo…' };
-const transferring = { message: 'Uploading photo…' };
-const processing = { message: 'Processing photo and sending round…' };
+const preparing: Progress = { message: 'Preparing photo…', photoStage: 'preparing' };
+const transferring: Progress = { message: 'Uploading photo…', photoStage: 'uploading' };
+const processing: Progress = { message: 'Processing photo and sending round…', photoStage: 'checking' };
 const cancellingSend = { message: 'Cancelling send…', cancelling: true };
 
 export function RoundUploadProvider({ children }: PropsWithChildren) {
@@ -63,8 +65,9 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   const { begin } = useProductAnalytics();
   const failedUpload = useRef<{ key: string; record: ReturnType<typeof begin> }>(undefined);
   const storageKey = accountId && roundUploadStorageKey(accountId);
-  const [loading, setLoading] = useState(Boolean(storageKey));
   const [readAttempt, setReadAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{ key: string; attempt: number }>();
+  const loading = Boolean(storageKey && (loaded?.key !== storageKey || loaded.attempt !== readAttempt));
   const [revision, setRevision] = useState(0);
   const [job, setJob] = useState<Pending>();
   const current = useRef<Pending>(undefined);
@@ -78,14 +81,13 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!storageKey) return;
     let active = true;
-    setLoading(true);
     void AsyncStorage.getItem(storageKey).then((saved) => {
       if (!active) return;
       const pending: Pending | undefined = saved ? JSON.parse(saved) : undefined;
       current.current = pending;
       setJob(pending);
       setProgress(undefined);
-      setLoading(false);
+      setLoaded({ key: storageKey, attempt: readAttempt });
     }).catch(() => {
       if (active) setProgress({ message: '', error: 'Couldn’t open the saved upload.' });
     });
@@ -99,6 +101,9 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     const transfers = new RoundPhotoTransfers();
     let transferStarted = false;
     let transferInterrupted = false;
+    let byteSample: { id: string; input: MediaUploadInput } | undefined;
+    let sampling = false;
+    let progressTimer: ReturnType<typeof setInterval> | undefined;
     let delay = 1_500;
     let timer: ReturnType<typeof setTimeout>;
     const active = () => !stopped && !cancelling.current
@@ -115,6 +120,27 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       pendingWrite.current = AsyncStorage.setItem(storageKey, JSON.stringify(next));
       await pendingWrite.current;
       if (active()) current.current = next;
+    };
+
+    async function measureTransfer() {
+      const sample = byteSample;
+      if (!sample || sampling || !active() || AppState.currentState !== 'active') return;
+      sampling = true;
+      try {
+        const percent = await transfers.percentUploaded(sample.id, sample.input);
+        if (!active() || byteSample !== sample) return;
+        setProgress(previous => previous?.photoStage === 'uploading' && previous.percentUploaded !== percent
+          ? { ...previous, percentUploaded: percent } : previous);
+      } catch {
+        // Progress reporting must never interrupt the transfer or change the send outcome.
+      } finally {
+        sampling = false;
+      }
+    }
+    const stopMeasuring = () => {
+      byteSample = undefined;
+      clearInterval(progressTimer);
+      progressTimer = undefined;
     };
 
     async function reconcile() {
@@ -187,6 +213,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         if (!active()) return;
         reservationTraceId = status.reservationTraceId;
         if ((status.status === 'SUCCEEDED' && status.roundId) || pending.cancelRequested) {
+          stopMeasuring();
           if (pending.cancelRequested && uploadPending(status)) {
             await api.cancelMediaUpload(status.id, sessionId!);
           }
@@ -206,6 +233,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           return;
         }
         if (!uploadPending(status)) {
+          stopMeasuring();
           diagnostic?.finish({ outcome: 'UNEXPECTED', traceId: reservationTraceId });
           stopped = true;
           setProgress({
@@ -221,18 +249,26 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         }
 
         if (status.status === 'PROCESSING') {
+          stopMeasuring();
           setProgress(processing);
         } else if (transferInterrupted) {
+          stopMeasuring();
           if (failedUpload.current?.key !== pending.key) {
             failedUpload.current = { key: pending.key, record: begin() };
             failedUpload.current.record('UPLOAD_FAILED');
           }
           setProgress({ message: '', error: 'Photo upload interrupted.', recovery: 'resume-upload', outcome: 'rejected' });
         } else {
-          setProgress(transferring);
+          setProgress(previous => previous?.photoStage === 'uploading' ? previous : transferring);
+          if (!byteSample) {
+            byteSample = { id: status.id, input: prepared };
+            progressTimer = setInterval(() => void measureTransfer(), 250);
+            void measureTransfer();
+          }
         }
         delay = 2_500;
       } catch (cause) {
+        stopMeasuring();
         if (!active()) return;
         const problem = await describeApiError(cause, pending.cancelRequested
           ? 'Couldn’t confirm cancellation. Your draft is saved.' : 'Couldn’t prepare the saved photo. Try again.');
@@ -280,7 +316,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       clearTimeout(timer);
       if (state === 'active') void reconcile();
     });
-    return () => { stopped = true; clearTimeout(timer); listener.remove(); };
+    return () => { stopped = true; clearTimeout(timer); stopMeasuring(); listener.remove(); };
   }, [accountId, begin, job, revision, sessionId, storageKey]);
 
   async function start(draft: RoundDraft, friendIds: string[]) {

@@ -70,8 +70,8 @@ case "${1:-}" in
         ensure_image localhost/howuliking-redis:8.10.1-r1 config/images/redis
         ensure_image localhost/howuliking-postgres:17-r2 config/images/postgres
         ensure_image localhost/howuliking-s3mock:5.2.3-r2 config/images/s3mock
-        ensure_image localhost/howuliking-auth-ingress:1.30.7-r1 config/images/auth-ingress
-        ensure_image localhost/howuliking-kratos:v26.2.0-r3 config/images/kratos
+        ensure_image localhost/howuliking-auth-ingress:1.30.7-r2 config/images/auth-ingress
+        ensure_image localhost/howuliking-kratos:v26.2.0-r4 config/images/kratos
         build_apps
         if [[ "$1" == deps:up ]]; then
             bash scripts/observability app-targets host
@@ -127,7 +127,7 @@ case "${1:-}" in
         compose --profile moderation stop
         compose --profile moderation rm --force openmoderate
         ;;
-    auth:up) prepare_local; ensure_image localhost/howuliking-auth-ingress:1.30.7-r1 config/images/auth-ingress; ensure_image localhost/howuliking-kratos:v26.2.0-r3 config/images/kratos; compose up -d auth-ingress ;;
+    auth:up) prepare_local; ensure_image localhost/howuliking-auth-ingress:1.30.7-r2 config/images/auth-ingress; ensure_image localhost/howuliking-kratos:v26.2.0-r4 config/images/kratos; compose up -d auth-ingress ;;
     auth:down) compose stop auth-ingress kratos mailpit ;;
     status) load_local_env; compose ps ;;
     observability:up|observability:down|observability:status|observability:sample|observability:size)
@@ -186,6 +186,7 @@ case "${1:-}" in
         "$0" backend:verify
         python3 scripts/export-ui-icons.py --check
         pnpm typecheck
+        pnpm --filter @howuliking/mobile lint
         node --experimental-strip-types --test apps/mobile/test/*.test.mjs
         ;;
     *)

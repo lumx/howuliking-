@@ -1,18 +1,20 @@
 import { GalleryIcon } from '@/components/gallery-icon';
-import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, FlatList, Pressable, Text, View } from 'react-native';
+import { useCallback, useRef, useState, type ComponentRef } from 'react';
+import { ActivityIndicator, BackHandler, FlatList, Pressable, Text, View, type TextInput } from 'react-native';
 import { PageControls, useDirectory } from '@/use-directory';
 import type { GroupSummary } from '@howuliking/api-client';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { api, isApiSessionCurrent } from '@/api';
 import { AccountScreen } from '@/components/account-screen';
 import { ChoiceRow } from '@/components/action-row';
+import { Dialog } from '@/components/dialog';
 import { exitScreen } from '@/components/done-button';
 import { Bulletin, GalleryBack } from '@/components/gallery-art';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusedReload } from '@/use-focused-reload';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { pendingGroupAttempts, type GroupAttempt } from '@/group-attempt';
-import { Button, Header, IconButton, KeyboardLayout, Notice, Screen, SearchField, TextField } from '@/components/ui';
+import { ActionFooter, Button, ErrorState, Header, IconButton, KeyboardLayout, Notice, Screen, SearchField, TextField } from '@/components/ui';
 import { useData, useSession } from '@/state';
 import { themedStyles, spacing, typography, useColors } from '@/theme';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
@@ -41,7 +43,6 @@ function GroupDirectory() {
   const [pendingAttempt, setPendingAttempt] = useState<GroupAttempt>();
   const [pendingError, setPendingError] = useState('');
   const [checkingAttempt, setCheckingAttempt] = useState(!demoMode && Boolean(sessionAccountId));
-  const [pendingRead, setPendingRead] = useState(0);
   const pendingReadGeneration = useRef(0);
   const startingNow = useRef(false);
   const [starting, setStarting] = useState(false);
@@ -56,7 +57,7 @@ function GroupDirectory() {
     startingNow.current = false;
     setStarting(false);
   }, []));
-  useFocusEffect(useCallback(() => {
+  const retryPending = useFocusedReload(useCallback(() => {
     if (demoMode || !sessionAccountId || editing || selected) return;
     let active = true;
     const generation = pendingReadGeneration.current;
@@ -72,7 +73,7 @@ function GroupDirectory() {
       if (active && generation === pendingReadGeneration.current) setCheckingAttempt(false);
     });
     return () => { active = false; };
-  }, [demoMode, editing, selected, sessionAccountId, pendingRead]));
+  }, [demoMode, editing, selected, sessionAccountId]));
   useFocusEffect(useCallback(() => {
     if (!selected || editing) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { setSelected(undefined); return true; });
@@ -117,7 +118,7 @@ function GroupDirectory() {
       <KeyboardLayout>
         <FlatList
           data={page.items} onEndReached={page.more}
-          ListFooterComponent={<PageControls page={page} />}
+          ListFooterComponent={<PageControls page={page} placement="footer" />}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
@@ -129,13 +130,14 @@ function GroupDirectory() {
                   onPress={() => { setSearching(!searching); setSearch(''); }} />}
               </View>
               <Bulletin title="Groups" art="dice" />
-              <Notice message={pendingError} action={{ label: 'Retry', onPress: () => setPendingRead(count => count + 1) }} />
+              <Notice message={pendingError} action={{ label: 'Retry', onPress: retryPending }} />
               {pendingAttempt && <Notice message={`Unfinished group: ${pendingAttempt.name}`} tone="info" action={starting ? undefined
                 : { label: 'Resume', onPress: () => { if (!startingNow.current) setEditing({ pending: pendingAttempt }); } }} />}
               <Button label="New group" variant="secondary" busy={starting || checkingAttempt} onPress={() => {
                 void startNew().catch(() => setPendingError('Could not start a new group. Try again.'));
               }} />
               {searching && <SearchField label="Search groups" value={search} onChangeText={setSearch} maxLength={120} />}
+              <PageControls page={page} placement="header" />
             </>
           }
           renderItem={({ item, index }) => (
@@ -168,9 +170,7 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
   const [group, setGroup] = useState<GroupSummary>();
   const [error, setError] = useState('');
   const [unavailable, setUnavailable] = useState(false);
-  const [retry, setRetry] = useState(0);
-
-  useFocusEffect(useCallback(() => {
+  const retry = useFocusedReload(useCallback(() => {
     if (demoMode || !sessionId) return;
     const request = new AbortController();
     const current = () => !request.signal.aborted && isApiSessionCurrent(sessionId);
@@ -189,7 +189,7 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
       request.abort();
       setGroup(undefined);
     };
-  }, [demoMode, id, retry, sessionId]));
+  }, [demoMode, id, sessionId]));
 
   const demoGroup = demoMode ? groups.find(value => value.id === id) : undefined;
   const current = demoGroup ? { id, name: demoGroup.name, memberCount: demoGroup.members.length } : group;
@@ -200,7 +200,10 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
     <GalleryBack onPress={onClose} />
     <FlatList data={members.items} keyExtractor={person => person.id}
       onEndReached={members.more} contentContainerStyle={styles.content}
-      ListHeaderComponent={<Header title={current?.name ?? 'Group'} subtitle={count === undefined ? undefined : memberCount(count)} />}
+      ListHeaderComponent={<>
+        <Header title={current?.name ?? 'Group'} subtitle={count === undefined ? undefined : memberCount(count)} />
+        {!unavailable && !error && <PageControls page={members} placement="header" section />}
+      </>}
       renderItem={({ item }) => <View style={styles.member}>
         <ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} size={38} />
         <Text style={styles.memberName}>{item.displayName}</Text>
@@ -208,9 +211,9 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
       ListFooterComponent={<>
         {unavailable ? <Notice message="This group is no longer available." tone="info"
           action={{ label: 'Back to Groups', onPress: onClose }} />
-          : error ? <Notice message={error} action={{ label: 'Retry', onPress: () => setRetry(value => value + 1) }} />
+          : error ? <ErrorState message={error} action={{ label: 'Retry', onPress: retry }} />
           : (!current || members.loading) && <ActivityIndicator accessibilityLabel="Loading members" color={colors.action} />}
-        <PageControls page={members} label="Load more members" />
+        {!unavailable && !error && <PageControls page={members} label="Load more members" placement="footer" section />}
         {current && <Button label="Edit group" variant="secondary" onPress={() => onEdit(current)} />}
       </>}
     />
@@ -232,9 +235,17 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
   const [changes, setChanges] = useState(() => new Map((attempt?.memberIds ?? []).map(id => [id, true])));
   const [retryOriginal, setRetryOriginal] = useState(Boolean(attempt));
   const [pending, setPending] = useState<'save' | 'delete' | 'restart'>();
+  const [deleteConfirmation, setDeleteConfirmation] = useState<{ current: () => boolean }>();
   const working = useRef(false);
   const [error, setError] = useState('');
-  const { capture, invalidate } = useFocusedActionScope();
+  const [saveAttempted, setSaveAttempted] = useState(false);
+  const nameField = useRef<ComponentRef<typeof TextInput>>(null);
+  const resetActions = useCallback(() => {
+    working.current = false;
+    setPending(undefined);
+    setDeleteConfirmation(undefined);
+  }, []);
+  const { capture, invalidate } = useFocusedActionScope(undefined, resetActions);
 
   const close = useCallback(() => {
     if (working.current) return;
@@ -243,14 +254,12 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
   }, [invalidate, onClose]);
 
   useFocusEffect(useCallback(() => {
-    working.current = false;
-    setPending(undefined);
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       close();
       return true;
     });
     return () => sub.remove();
-  }, [close, sessionId]));
+  }, [close]));
 
   function toggle(id: string, member: boolean) {
     setChanges(previous => {
@@ -276,7 +285,11 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
 
   async function save() {
     const normalized = name.trim();
-    if (!normalized) return;
+    if (!normalized) {
+      setSaveAttempted(true);
+      requestAnimationFrame(() => nameField.current?.focus());
+      return;
+    }
     const current = capture();
     const finish = beginOperation('save', current);
     if (!finish) return;
@@ -319,10 +332,7 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
   function confirmDelete() {
     const current = capture();
     if (!current() || working.current) return;
-    Alert.alert('Delete group?', 'Your friends will still appear in Friends.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => { void remove(current); } },
-    ]);
+    setDeleteConfirmation({ current });
   }
 
   async function remove(current: () => boolean) {
@@ -358,8 +368,6 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
   return (
     <Screen>
       <KeyboardLayout>
-        <GalleryBack disabled={Boolean(pending)} onPress={close} />
-        <Notice message={error} />
         <FlatList
           data={people} onEndReached={page.more}
           keyExtractor={(person) => person.id}
@@ -367,11 +375,13 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <>
+              <GalleryBack disabled={Boolean(pending)} onPress={close} />
               <Header title={group ? 'Edit group' : 'New group'} />
-              <TextField label="Group name" value={name} onChangeText={setName} placeholder="Friday crew" maxLength={80}
+              <TextField ref={nameField} label="Group name" required error={saveAttempted && !name.trim() ? 'Enter a group name.' : undefined} value={name} onChangeText={setName} placeholder="Friday crew" maxLength={80}
                 editable={!pending && !retryOriginal} />
               <Text accessibilityRole="header" style={styles.members}>Members</Text>
               <SearchField label="Search friends" value={search} onChangeText={setSearch} maxLength={120} />
+              <PageControls page={page} placement="header" section />
             </>
           }
           renderItem={({ item }) => (
@@ -385,14 +395,24 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
             : <Text style={styles.empty}>{search.trim() ? 'No matching friends.' : 'Add friends before choosing group members.'}</Text>}
           ListFooterComponent={
             <>
-              <PageControls page={page} />
-              <Button label={retryOriginal ? 'Retry same group' : 'Save group'} busy={pending === 'save'} disabled={Boolean(pending) || !name.trim()} onPress={save} />
-              {!group && retryOriginal && <Button label="Start a new group" variant="ghost" busy={pending === 'restart'} disabled={Boolean(pending)} onPress={restart} />}
-              {group ? <Button label="Delete group" busy={pending === 'delete'} variant="danger" onPress={confirmDelete} disabled={Boolean(pending)} /> : null}
+              <PageControls page={page} placement="footer" section />
+              <ActionFooter>
+                <Notice message={error} />
+                <Button label={retryOriginal ? 'Retry same group' : 'Save group'} busy={pending === 'save'} disabled={Boolean(pending)} onPress={save} />
+                {!group && retryOriginal && <Button label="Start a new group" variant="ghost" busy={pending === 'restart'} disabled={Boolean(pending)} onPress={restart} />}
+                {group ? <Button label="Delete group" busy={pending === 'delete'} variant="danger" onPress={confirmDelete} disabled={Boolean(pending)} /> : null}
+              </ActionFooter>
             </>
           }
         />
       </KeyboardLayout>
+      {deleteConfirmation && <Dialog title="Delete group?" message="Your friends will still appear in Friends."
+        onClose={() => setDeleteConfirmation(undefined)}>
+        <Button label="Delete group" variant="danger" onPress={() => {
+          setDeleteConfirmation(undefined);
+          void remove(deleteConfirmation.current);
+        }} />
+      </Dialog>}
     </Screen>
   );
 }

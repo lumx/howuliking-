@@ -80,25 +80,26 @@ class PushTelemetry {
         }
     }
 
-    record ProviderResult(List<PushGateway.Outcome> outcomes, long waitNanos) {}
+    record ProviderResult(PushGateway.SendResult result, long waitNanos) {}
 
     ProviderResult send(PushGateway.PreparedBatch batch) {
         var span = tracer.spanBuilder("push.provider.send").setSpanKind(SpanKind.CLIENT).startSpan();
         String previousSpan = MDC.get("spanId");
         try (var scope = span.makeCurrent()) {
             if (span.getSpanContext().isValid()) MDC.put("spanId", span.getSpanContext().getSpanId());
-            List<PushGateway.Outcome> outcomes;
+            PushGateway.SendResult result;
             long elapsed;
             long start = System.nanoTime();
             try {
-                outcomes = batch.send();
+                result = batch.send();
             } finally {
                 elapsed = System.nanoTime() - start;
                 meters.timer("push.provider.wait").record(elapsed, TimeUnit.NANOSECONDS);
             }
-            if (outcomes.stream().anyMatch(outcome -> outcome == PushGateway.Outcome.RETRY || outcome == PushGateway.Outcome.REJECTED))
+            if (result.outcomes().stream().anyMatch(outcome -> outcome == PushGateway.Outcome.RETRY || outcome == PushGateway.Outcome.REJECTED)
+                    || result.cooldownUntil() != null)
                 span.setStatus(StatusCode.ERROR);
-            return new ProviderResult(outcomes, elapsed);
+            return new ProviderResult(result, elapsed);
         } catch (RuntimeException failure) {
             span.setStatus(StatusCode.ERROR);
             throw failure;

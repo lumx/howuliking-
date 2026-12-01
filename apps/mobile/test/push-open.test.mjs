@@ -15,6 +15,11 @@ test('recognized native payloads retain their dispatch and destination', () => {
 
 test('legacy alerts still navigate and malformed alerts cannot create measurement context', () => {
   assert.equal(notificationDestination({ kind: 'FRIEND_REQUEST' }).friend, true);
+  assert.equal(notificationDestination({ kind: 'FRIEND_REQUEST', activityId: 'invalid' }).activityId, undefined);
+  const activityId = randomUUID();
+  const tap = notificationDestination({ kind: 'FRIEND_REQUEST', entityId: randomUUID(), activityId });
+  assert.equal(tap.activityId, activityId);
+  assert.equal(tap.context, undefined);
   assert.equal(notificationDestination({ kind: 'ROUND_INVITE', entityId: randomUUID(), dispatchId: 'bad' }).context, undefined);
   assert.equal(notificationDestination({ kind: 'ROUND_INVITE', entityId: 'bad' }), undefined);
   assert.equal(notificationDestination({ kind: 'OTHER' }), undefined);

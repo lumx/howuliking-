@@ -80,6 +80,16 @@ loki.process "infrastructure" {
     stage.regex {
       expression = "(?i)\\b(?P<signal>warn(?:ing)?|err(?:or)?|fatal|panic|failed|ready|starting|started|shutdown|^completed$)\\b"
     }
+    stage.match {
+      selector = "{job=\"kratos\"}"
+      stage.json {
+        expressions = { courier_message = "msg" }
+      }
+      stage.regex {
+        source = "courier_message"
+        expression = `^(?P<signal>Unable to (?:get email template from message|get email body from template|dial SMTP connection|send email using SMTP connection)\.)$`
+      }
+    }
     stage.output {
       source = "signal"
     }

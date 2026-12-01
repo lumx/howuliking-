@@ -2,6 +2,30 @@
 
 The 21 November application review started from a clean checkout at `e0092ea`. This register follows the [first architecture review](../ARCHITECTURE_REVIEW.md). The [beta checklist](../TODO.md) tracks the wider release. Three independent GPT-6.2 Astra reviewers used extra-high reasoning for backend privacy, native privacy and release infrastructure. The coordinating review covered cross-stack behavior and integration checks. Hosted controls and device-only checks remain open until verified on their respective targets.
 
+## Linux release candidates · 1 December 2026
+
+The workstation builds require Alpine’s corrected OpenSSL libraries in the Kratos, OpenBao and nginx runtime layers. Trivy 0.76.2 scanned the Linux/amd64 images with the 1 December 19:01 UTC database. It reported zero Critical findings across the three. The table identifies the platform manifests exported after the disposable runtime checks. These are local release candidates.
+
+| Image | Linux/amd64 manifest SHA-256 | High package findings |
+| --- | --- | ---: |
+| kratos | `a1d0bde820b92c429414dd0f4db9467497e50c3abae20c81ff32cb24d0829649` | 3 |
+| openbao | `5e9850be69214e5284c21ac65952833f16eab41ff7549eecd2db08ce9d7ec2b7` | 0 |
+| nginx | `0ab713ac185cdeb6392561ac4335b232c12f18d7acaff2763f7d3bd0b514c3a5` | 0 |
+
+The three residual Kratos matches were CVE-2026-41567 and CVE-2026-42306 in the Docker module and CVE-2026-116587 in go-jose v3. A symbol check on the qualified executable found no Docker daemon symbols and no v3 JWK unmarshaller. The v4 unmarshaller was present. Keep the upstream module findings tracked on rebuilds. The scanner also reported missing advisory details for CVE-2026-140044 in its database.
+
+The packaged identity images passed synthetic Kratos email-code sign-in, API session continuity and OpenBao Raft snapshot recovery. The ingress passed nginx configuration validation. The exporter checks the archived Linux manifest or configuration against the scanned immutable identity and writes checksum-verified Helm overrides. [Qualification runner](../scripts/identity-candidates) · [Workstation image transfer](../scripts/workstation-images)
+
+The rebuilt API, migration runner and notification worker each had zero High or Critical findings across detected Ubuntu, JAR and Go packages. The current source tree and frozen pnpm lockfile, including development dependencies, also had zero High or Critical findings and zero secret detections. The private Helm render selected all 20 distinct image references from the application, monitoring and identity bundles.
+
+The SeaweedFS derivative retains the pinned 4.55 image and updates libcrypto3 and libssl3 to 3.5.10-r0. Its exact Linux/amd64 image had zero High or Critical findings. The local object write, read and volume restore passed. [Storage recipe](../config/images/storage/Dockerfile) · [Local recovery evidence](runbooks/production-secrets.md#disposable-matched-restore--1-december-2026)
+
+The CPU OCR candidate preserved both model checksums and returned identical responses to four synthetic inputs. Its updated Debian zstd library and removal of build-only pip and ensurepip cleared all previously reported High findings with a listed fix. It retained 13 distinct Debian advisories, across 53 affected package entries. The OpenModerate image matched the pinned runtime and CPU model and had the same counts, with no fixes listed for its distribution. Both scans had zero Critical findings. The CUDA OCR variant has a separate qualification path. [OCR image recipe](../config/images/ppocr/Dockerfile) · [OpenModerate image recipe](../config/openmoderate/Dockerfile)
+
+All three External Secrets controllers on the workstation reported the same upstream release index as the published v2.15.0 image. The packaged Helm settings now pin that index and the packager verifies the controller chart archive against its official SHA-256. The Linux/amd64 controller manifest `sha256:a5bd805b3679f624c87168f3d55245df5a2b44688b5c8c1d2fdbc3f321ab1924` had zero High or Critical results across its detected Debian and Go packages. [Controller settings](../config/workstation/values-external-secrets.yaml)
+
+The running workstation connector used `cloudflare/cloudflared@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6`. The same database reported zero Critical and three High Debian package matches, two in libssl3t64 (CVE-2026-107494 and CVE-2026-124709) and one in libzstd1 (CVE-2026-124851). The shipped Go executable had zero High or Critical matches. Its ELF has no dynamic section and loads none of these libraries at startup. The distribution lists libzstd1 `1.5.7+dfsg-1+deb13u1` as fixed. On 1 December the running connector reported 2026.11.2, matching the latest vendor release and the scanned digest. Track these three findings when a new upstream image is available. The connector had no published host ports. Its received configuration matched both repository hostname rules, verified each origin certificate and ended in a 404 fallback. The origin NetworkPolicy allowed the connector’s exact address on 8443 and the API pod selector on 9443. [Cloudflare release](https://github.com/cloudflare/cloudflared/releases/tag/2026.11.2) · [Tunnel configuration](../config/workstation/tunnel.json). The workstation chart installs a systemd unit for host-native deployments.
+
 ## Invited workstation infrastructure review · 28 November 2026
 
 Reviewed the persistent K3s beta, Helm release `app` revision 13 (chart 0.15.0, Flyway V49). The checks used live Kubernetes configuration, authorization decisions, PostgreSQL privilege queries, two ordinary HTTPS requests and a local scan of eight deployed Linux/amd64 images. This audit covers the deployed controls and identified packages. Cloudflare account-wide settings, full network enforcement, restore from off-host backups and code-path reachability for the CVEs require separate evidence.
@@ -17,7 +41,7 @@ Reviewed the persistent K3s beta, Helm release `app` revision 13 (chart 0.15.0, 
 
 ### Candidate worker and dependency triage · 29 November 2026
 
-Chart 0.15.3 qualified the subscriptions-only worker on the disposable stack. The installed beta still runs revision 14. [Worker acceptance](adr/done/0005-push-notification-service.md#subscriptions-only-worker-hardening)
+Chart 0.15.3 qualified the subscriptions-only worker on the disposable stack. At that check the installed beta ran revision 14. On 1 December revision 15 enabled Firebase delivery on chart 0.15.1. [Worker acceptance](adr/done/0005-push-notification-service.md#subscriptions-only-worker-hardening)
 
 The six High **package** findings from the November 28 scan remain in the pinned binaries. The following dispositions apply only to the Linux/amd64 executables from the image configuration IDs in the scan table below. Recheck them on each rebuild. The inspection used defined Go text symbols, embedded function and package names, the upstream affected paths and the stable release dependency manifests.
 
@@ -73,6 +97,65 @@ Trivy 0.76.2 used its 28 November 2026 13:03 UTC advisory database. The scan cov
 | OpenBao | CVE-2026-116587 | go-jose/v4 4.1.4 | 4.1.6 |
 
 The scanner recognized OS packages for PgDog. That result does not establish coverage of statically linked Rust dependencies. Model images, GPU runtime, monitoring stack, node OS, ESO and tunnel binaries were outside this scan. [Trivy container scanning](https://trivy.dev/docs/latest/guide/target/container_image/) · [Kubernetes restricted pod controls](https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted)
+
+### Workstation monitoring images · 1 December 2026
+
+Trivy 0.76.2 used the cached advisory database updated at 19:01 UTC on 1 December. The scan matched the Linux/amd64 image configuration ID of each of the nine monitoring workloads in `howuliking-beta`. Eight images came from node exports. The Loki export lacked a layer, so its scan used the published AMD64 manifest and verified the configuration ID against the running pod. The scanner counted one advisory occurrence per OS package or detected application package in each binary. The deployed images had **zero Critical and 13 High occurrences across seven CVEs**. The host node exporter, the node OS and Compose-only workloads require separate scans. [Workstation chart image pins](../config/benchmarks/workstation/chart/values.yaml) · [Compose image pins](../compose.observability.yaml)
+
+| Running image | AMD64 config SHA-256 prefix | Critical | High |
+| --- | --- | ---: | ---: |
+| Alertmanager 0.35.0 | `0f7fe4e2351f9f07` | 0 | 2 |
+| Alloy 1.22.0 | `cfc0490b734a80d8` | 0 | 0 |
+| Blackbox exporter 0.29.1 | `e6f02b1a6c427e2a` | 0 | 1 |
+| Grafana 13.0.13 | `74f8bb8a01db4c8e` | 0 | 6 |
+| Loki 3.6.22 | `bbcdcea9402f8617` | 0 | 0 |
+| PostgreSQL exporter 0.21.1 | `d75080f7313a9dec` | 0 | 0 |
+| Prometheus 3.16.0 | `9bd9cbec4bd4f33b` | 0 | 2 |
+| Redis exporter 1.96.0 | `4f583440fd3117f7` | 0 | 0 |
+| Tempo 2.10.10 | `7b8eb5c4235854c6` | 0 | 2 |
+
+| Workload | Finding and component fix |
+| --- | --- |
+| Prometheus, Alertmanager, Blackbox exporter and Tempo | CVE-2026-78661 in `golang.org/x/net` versions 0.60.0 or 0.61.0. The HTML parser fix is in 0.62.0. The occurrence counts for Prometheus and Alertmanager include `promtool` and `amtool` respectively. [Go advisory](https://pkg.go.dev/vuln/GO-2026-6860) |
+| Tempo | CVE-2026-116587 in `github.com/go-jose/go-jose/v4` 4.1.4. The component fix is in 4.1.6. [JOSE advisory](https://github.com/go-jose/go-jose/security/advisories/GHSA-mgcc-cww5-fp2q) |
+| Grafana | CVE-2026-124709 in `libssl3` and `libcrypto3` 3.5.9-r0. Alpine lists 3.5.9-r2 as fixed. The Grafana binary also carries OpenFGA 1.18.3 (CVE-2026-137181, fixed in 1.23.0), Prometheus 0.305.3 (CVE-2026-42151, scanner fix 0.311.3), and a Tempo pseudo-version matching CVE-2026-21728 and CVE-2026-28377. Trivy reported missing advisory metadata for CVE-2026-140044 during the Grafana scan. That advisory's classification remains open. [Alpine advisory](https://security.alpinelinux.org/vuln/CVE-2026-124709) · [OpenFGA advisory](https://github.com/openfga/openfga/security/advisories/GHSA-637h-v79h-mvqf) |
+
+Four official candidates were scanned by published AMD64 manifest digest with the same database. All returned zero Critical findings.
+
+| Candidate | AMD64 manifest SHA-256 prefix | High | Disposition |
+| --- | --- | ---: | --- |
+| Alertmanager 0.35.1 | `9c6c44a21180ab1a` | 2 | Both executables retain `x/net` 0.61.0. [Release](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1) |
+| Grafana 13.0.14 | `f53020c55c86ec22` | 6 | Retains the same six occurrences as 13.0.13. [Release](https://github.com/grafana/grafana/releases/tag/v13.0.14) |
+| Grafana 13.3.2 | `1b8b4d34bde1e7c9` | 18 | Clears the Prometheus finding. The two Alpine findings and OpenFGA finding persist. Tempo findings appear in the bundled data source, and other bundled data sources add `x/net` and Go standard-library findings. [Release](https://github.com/grafana/grafana/releases/tag/v13.3.2) |
+| Tempo 3.1.1 | `24ded48437b98234` | 2 | Retains `x/net` 0.60.0 and go-jose/v4 4.1.4. [Release](https://github.com/grafana/tempo/releases/tag/v3.1.1) |
+
+The deployed Prometheus and Blackbox versions were the latest official stable releases at review time. [Prometheus release](https://github.com/prometheus/prometheus/releases/tag/v3.16.0) · [Blackbox exporter release](https://github.com/prometheus/blackbox_exporter/releases/tag/v0.29.1)
+
+#### Grafana OpenSSL candidate
+
+The downstream image starts from the pinned Grafana 13.0.13 index. Its Alpine package install requires `libcrypto3` and `libssl3` at 3.5.9-r2 or newer and restores upstream UID 472. The qualified AMD64 image installed 3.5.10-r0 for both. In Trivy, both CVE-2026-124709 occurrences cleared and four High Go matches remained, with zero Critical findings. The exact manifest is `sha256:9b2beef560bc020b88ac86d210bc997915bf04db2aa8873c7196ba2b6d620820`. [Build recipe](../config/images/grafana/Dockerfile)
+
+The Compose service builds the derivative. `scripts/workstation-images monitoring` builds the same recipe and writes the image's pinned reference in the checksummed AMD64 monitoring bundle. Helm's default Grafana reference points to the upstream registry for standalone chart users. The workstation installer imports the bundle and applies its `images.json` overlay. The invited chart rendered with the candidate manifest. Network-disabled Docker instances of that exact image passed `/api/health` and loaded four dashboards and four data sources from Compose and six dashboards and three data sources from the rendered chart. Those checks covered startup, the runtime UID and provisioning. The live deployment retained its prior image. [Compose service](../compose.observability.yaml) · [Image bundle builder](../scripts/workstation-images) · [Workstation observability checks](runbooks/workstation-observability.md)
+
+#### Shipped Go binaries
+
+The review read defined functions and the accompanying function name table from the shipped Go binaries. Filesystem layer digests for Prometheus, Alertmanager, Blackbox and Tempo matched the prior runtime exports. The Grafana derivative added one package layer to those of the running image. This evidence applies to the scanned AMD64 binaries. Runtime invocation by configured inputs remains unverified for linked functions.
+
+| Advisory | Binary evidence and disposition |
+| --- | --- |
+| CVE-2026-78661 | The Go advisory's HTML parser entry points and parser internals had zero names in `prometheus`, `promtool`, `alertmanager`, `amtool`, `blackbox_exporter` and `tempo`. Keep the dependency updates on the vendor watch list. [Go advisory](https://pkg.go.dev/vuln/GO-2026-6860) |
+| CVE-2026-21728 and CVE-2026-28377 | Grafana carries Tempo client and protobuf code. The Tempo query frontend, application and S3 backend packages had zero function names in the Grafana binary. [Query limit advisory](https://grafana.com/security/security-advisories/cve-2026-21728/) · [S3 configuration advisory](https://grafana.com/security/security-advisories/cve-2026-28377/) |
+| CVE-2026-42151 | Grafana carries Azure AD configuration parsing and validation. The Prometheus configuration API handler had zero function names in Grafana. [Prometheus advisory](https://github.com/prometheus/prometheus/security/advisories/GHSA-wg65-39gg-5wfj) |
+| CVE-2026-137181 | Grafana links OpenFGA's local checker and `CachedCheckResolver.ResolveCheck`, a function changed by the upstream fix. The feature gate below disables their provider in this deployment. The package finding remains open for upgrade. [OpenFGA fix](https://github.com/openfga/openfga/commit/9b420733fc2ef7607e3287405ebaad144c90775e) |
+| CVE-2026-116587 | The running Tempo image links go-jose/v4's `(*JSONWebKey).UnmarshalJSON`. The configured SPIFFE gate disables its provider. The Tempo candidate below clears the package finding. [JOSE advisory](https://github.com/go-jose/go-jose/security/advisories/GHSA-mgcc-cww5-fp2q) |
+
+#### Provider configuration and Tempo candidate
+
+In Grafana 13.0.13, the default-off `zanzana` toggle controls the embedded OpenFGA server and its client. The pinned source selects no-op implementations for both when the toggle is false. Read-only inspection of the live deployment found no feature-toggle override, imported environment or custom Grafana settings mount. Compose and Helm now explicitly set `GF_FEATURE_TOGGLES_zanzana=false`. The Grafana candidate logged that setting and passed the health and provisioning checks with both configurations. The vendored OpenFGA finding remains open until an official image includes a fixed release. Recheck the disposition before enabling Zanzana. [Grafana provider source](https://github.com/grafana/grafana/blob/v13.0.13/pkg/services/authz/zanzana.go) · [Feature configuration](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/feature-toggles/)
+
+In Tempo 2.10.10, the vendored gRPC SPIFFE path takes a configured trust bundle map and passes its keys to go-jose. The gRPC TLS bundle and file-watcher builders discard that setting when `GRPC_EXPERIMENTAL_XDS_MTLS_SPIFFE` is false, its default. The live deployment uses local trace storage and plain OTLP/gRPC. Its deployment has no xDS bootstrap or feature overrides. Compose and Helm now explicitly set the SPIFFE toggle false. [Vendored gRPC toggle](https://github.com/grpc/grpc-go/blob/v1.83.2/internal/envconfig/xds.go) · [gRPC SPIFFE configuration](https://github.com/grpc/proposal/blob/master/A87-mtls-spiffe-support.md)
+
+The Tempo AMD64 candidate replaces only the vendored go-jose module with 4.1.6 and rebuilds the binary from checksummed Tempo 2.10.10 release source using Go 1.26.10, the upstream binary's Go version. The pinned runtime retains UID/GID `10001:10001` and the `/tempo` entry point. Trivy confirmed that CVE-2026-116587 cleared and returned one High package match for the x/net HTML parser and zero Critical findings. The rebuilt binary contains the HTML package initializer and zero parser names. The exact manifest is `sha256:a8f289b4da0ab08347a917e517d95d6b358be16aa44f847dd9ec4faa581def27`. Network-disabled Docker instances of that image passed readiness, synthetic OTLP/gRPC trace ingestion and trace lookup using both the Compose and rendered invited Helm configuration. Compose builds the candidate locally, and the workstation monitoring bundle uses the exact digest overlay for the two derivatives. The live site still uses the upstream images. [Tempo build recipe](../config/images/tempo/Dockerfile) · [JOSE patch release](https://github.com/go-jose/go-jose/releases/tag/v4.1.6)
 
 ## Application findings and fixes · 21 November 2026
 

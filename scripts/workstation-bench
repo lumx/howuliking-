@@ -14,14 +14,14 @@ case "$action" in
     for part in migrate api notification-service; do
       "$engine" build --target "$part" -t "localhost/howuliking-$part:bench" .
     done
-    for item in postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r3 auth-ingress:1.30.7-r1 benchmark-fixture:1; do
+    for item in postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r4 auth-ingress:1.30.7-r2 benchmark-fixture:1; do
       "$engine" build -t "localhost/howuliking-$item" "config/images/${item%%:*}"
     done
     if [[ ${BENCH_MODEL:-false} == true ]]; then
       "$engine" build -t localhost/howuliking-openmoderate:1.1.6-r2 config/openmoderate
     fi
     # A changed build must change the pod template even when the checkout revision is the same.
-    refs=(api:bench migrate:bench notification-service:bench postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r3 auth-ingress:1.30.7-r1 benchmark-fixture:1)
+    refs=(api:bench migrate:bench notification-service:bench postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r4 auth-ingress:1.30.7-r2 benchmark-fixture:1)
     [[ ${BENCH_MODEL:-false} != true ]] || refs+=(openmoderate:1.1.6-r2)
     tmp=$(mktemp "$state/.images.XXXXXX")
     trap 'rm -f "$tmp"' EXIT

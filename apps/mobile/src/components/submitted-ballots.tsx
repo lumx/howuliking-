@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, StyleSheet, View } from 'react-native';
 import type { Round, RoundResults } from '@howuliking/api-client';
 import { GalleryBack } from './gallery-art';
-import { Header, Notice, Screen, ScrollScreen } from './ui';
+import { ErrorState, Header, Notice, Screen, ScrollScreen } from './ui';
 import { ActionRow } from './action-row';
 import { IndividualRating } from './round-ratings';
 import { themedStyles, useColors } from '@/theme';
@@ -23,10 +23,11 @@ export function SubmittedBallots({ round, ballots, error, onRetry, onClose }: {
         <Screen>
           <GalleryBack label="Back to results" onPress={onClose} />
           <Header title="Submitted ballots" subtitle={round.title} />
-          {Boolean(error) && <Notice message={error} action={{ label: 'Try again', onPress: onRetry }} />}
+          {error && ballots?.length ? <Notice message={error} action={{ label: 'Retry', onPress: onRetry }} /> : null}
           <FlatList data={ballots ?? []} keyExtractor={item => item.voter.id}
-            ListEmptyComponent={!ballots && !error ? <ActivityIndicator color={colors.action} accessibilityLabel="Loading ballots" />
-              : ballots?.length === 0 ? <Notice tone="info" message="No submitted ballots." /> : undefined}
+            ListEmptyComponent={error ? <ErrorState message={error} action={{ label: 'Retry', onPress: onRetry }} />
+              : ballots ? <Notice tone="info" message="No submitted ballots." />
+              : <ActivityIndicator color={colors.action} accessibilityLabel="Loading ballots" />}
             renderItem={({ item }) => <ActionRow icon="person-outline" label={item.voter.displayName} detail="Submitted"
               onPress={() => setVoterId(item.voter.id)} />} />
         </Screen>

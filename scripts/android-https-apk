@@ -30,13 +30,20 @@ fi
 if [[ -n "${MOBILE_ANDROID_JAVA_HOME:-}" ]]; then export JAVA_HOME="$MOBILE_ANDROID_JAVA_HOME"; fi
 keystore=${ANDROID_KEYSTORE_HOW_U_LIKING_ENV:-}
 password_file=${ANDROID_KEYSTORE_PASSWORD_FILE_HOW_U_LIKING_ENV:-}
+firebase_config=${GOOGLE_SERVICES_ANDROID_DEV_HOW_U_LIKING_ENV:?Set the Android dev Firebase client file}
 unset ANDROID_KEYSTORE_HOW_U_LIKING_ENV ANDROID_KEYSTORE_PASSWORD_FILE_HOW_U_LIKING_ENV
+unset GOOGLE_SERVICES_ANDROID_DEV_HOW_U_LIKING_ENV GOOGLE_SERVICES_ANDROID GOOGLE_SERVICES_IOS
 if [[ ! -f "$keystore" || ! -r "$keystore" || ! -f "$password_file" || ! -r "$password_file" ]]; then
     echo "Set both internal keystore and password-file paths to readable files." >&2
     exit 1
 fi
+if [[ ! -f "$firebase_config" || ! -r "$firebase_config" ]]; then
+    echo "Set the Android dev Firebase client path to a readable file." >&2
+    exit 1
+fi
 keystore=$(realpath "$keystore")
 password_file=$(realpath "$password_file")
+firebase_config=$(realpath "$firebase_config")
 
 umask 077
 mkdir -p "$repo/.dev/mobile"
@@ -48,7 +55,8 @@ rsync -a --exclude=node_modules --exclude=.expo --exclude='.env*' --exclude=/and
     --exclude=build/ --exclude=.cxx/ "$repo/apps/mobile/" "$stage/apps/mobile/"
 rsync -a --exclude=node_modules "$repo/packages/" "$stage/packages/"
 cd "$stage"
-unset GOOGLE_SERVICES_IOS GOOGLE_SERVICES_ANDROID EXPO_PUBLIC_CRASH_DSN
+unset EXPO_PUBLIC_CRASH_DSN
+export MOBILE_PUSH_REQUIRED=true
 export APP_PROFILE=dev EXPO_NO_DOTENV=1 EXPO_PUBLIC_API_URL="$1" EXPO_PUBLIC_AUTH_URL="$2"
 export CRASH_REPORTS_ENABLED=false SENTRY_DISABLE_AUTO_UPLOAD=true SELF_REGISTRATION_OPEN=false
 pnpm_cli=(pnpm)
@@ -56,7 +64,7 @@ if ! command -v pnpm >/dev/null; then pnpm_cli=(corepack pnpm); fi
 "${pnpm_cli[@]}" install --frozen-lockfile --prod=false
 export NODE_ENV=production
 cd apps/mobile
-"${pnpm_cli[@]}" exec expo prebuild --platform android --no-install
+GOOGLE_SERVICES_ANDROID="$firebase_config" "${pnpm_cli[@]}" exec expo prebuild --platform android --no-install
 cd android
 ./gradlew app:assembleRelease "-PreactNativeArchitectures=${MOBILE_ANDROID_ABI:-arm64-v8a,x86_64}"
 
@@ -73,7 +81,8 @@ def https_origin(value):
     return (url.scheme, url.hostname, url.port or 443, url.path.rstrip("/"), url.query, url.fragment)
 
 if (config["android"]["package"] != "com.howuliking.app.dev" or settings["profile"] != "dev"
-        or settings["registrationOpen"] or settings["pushFixture"] or any(settings["firebasePush"].values())
+        or settings["registrationOpen"] or settings["pushFixture"]
+        or settings["firebasePush"] != {"android": True, "ios": False}
         or settings["crashReporting"].get("dsn")
         or any(https_origin(settings[key]) != https_origin(origin) for key, origin in
                zip(("apiBaseUrl", "authBaseUrl"), sys.argv[2:]))):

@@ -16,8 +16,8 @@ spec:
     metadata:
       labels:
         app: notification-service
-        {{- if and $live (not $firebase) }}
-        sender-mode: subscriptions-only
+        {{- if $live }}
+        sender-mode: {{ ternary "firebase" "subscriptions-only" $firebase | quote }}
         {{- end }}
     spec:
       {{- if .Values.monitoring.enabled }}
@@ -94,13 +94,13 @@ spec:
           volumeMounts: [{name: logs, mountPath: /notification-logs}]
       volumes: [{name: logs, persistentVolumeClaim: {claimName: sender-logs}}]
       {{- end }}
-{{- if and $live (not $firebase) }}
+{{- if $live }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: notification-subscriptions-egress}
+metadata: {name: {{ ternary "notification-firebase-egress" "notification-subscriptions-egress" $firebase }}}
 spec:
-  podSelector: {matchLabels: {app: notification-service, sender-mode: subscriptions-only}}
+  podSelector: {matchLabels: {app: notification-service, sender-mode: {{ ternary "firebase" "subscriptions-only" $firebase | quote }}}}
   policyTypes: [Egress]
   egress:
     - to:
@@ -114,6 +114,38 @@ spec:
     {{- if .Values.production.observability }}
     - to: [{podSelector: {matchLabels: {app: alloy}}}]
       ports: [{protocol: TCP, port: 4318}]
+    {{- end }}
+    {{- if $firebase }}
+    # Standard NetworkPolicy matches IPs, not hostnames. Permit HTTPS only to global destinations.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.0.2.0/24
+              - 192.88.99.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 198.51.100.0/24
+              - 203.0.113.0/24
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports: [{protocol: TCP, port: 443}]
+    - to:
+        - ipBlock:
+            cidr: 2000::/3
+            except:
+              - 2001::/23
+              - 2001:db8::/32
+              - 2002::/16
+              - 3fff::/20
+      ports: [{protocol: TCP, port: 443}]
     {{- end }}
 {{- end }}
 {{- end }}

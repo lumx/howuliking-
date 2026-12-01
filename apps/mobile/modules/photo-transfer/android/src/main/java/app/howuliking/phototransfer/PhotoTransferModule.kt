@@ -45,6 +45,16 @@ class PhotoTransferModule : Module() {
       states.isNotEmpty() && states.all { it == WorkInfo.State.FAILED || it == WorkInfo.State.CANCELLED }
     }
 
+    AsyncFunction("uploadedBytes") { name: String ->
+      val work = manager.getWorkInfosForUniqueWork(name).get()
+      val active = work.firstOrNull { !it.state.isFinished }
+      if (active != null) {
+        if (active.state == WorkInfo.State.RUNNING) active.progress.getInt("bytesSent", 0) else 0
+      } else {
+        work.firstOrNull { it.state == WorkInfo.State.SUCCEEDED }?.outputData?.getInt("bytesSent", 0) ?: 0
+      }
+    }
+
     AsyncFunction("cancel") { name: String ->
       manager.cancelUniqueWork(name).result.get()
       Unit

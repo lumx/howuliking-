@@ -8,7 +8,7 @@ site-overview:
     - {title: Probe time, expr: 'max by (service) (probe_duration_seconds{service=~"${endpoint:regex}"})', legend: '{{service}}', unit: s}
     - {title: Firing alerts, expr: 'sum by (alertname) (ALERTS{alertstate="firing"}) or on() label_replace(0 * max((time() - prometheus_rule_group_last_evaluation_timestamp_seconds{job="prometheus",rule_group="/etc/prometheus/site-alerts.yaml;site"}) < 120), "alertname", "None firing", "", "")', legend: '{{alertname}}', description: Zero means no alerts are firing and Prometheus evaluated the site rules in the last two minutes. A gap calls for checking Telemetry pipeline.}
     - {title: Application credential synchronization, expr: 'sum by (status) (externalsecret_status_condition{namespace="{{ .Release.Namespace }}",name=~"app-.*",condition="Ready"})', legend: 'Ready = {{status}}'}
-    - {title: Public certificate lifetime, expr: 'min by (service) (probe_ssl_earliest_cert_expiry{service=~"${endpoint:regex}",module="https"}) - time()', legend: '{{service}}', unit: s}
+    - {title: Public certificate lifetime, expr: 'min by (service) (probe_ssl_earliest_cert_expiry{service=~"${endpoint:regex}",module=~"https.*"}) - time()', legend: '{{service}}', unit: s}
     - {title: Umami heartbeat configured, expr: workstation_umami_probe_enabled, type: stat, description: Zero means the optional private analytics heartbeat is disabled.}
 site-api:
   folder: Application
@@ -42,7 +42,8 @@ push-delivery:
   folder: Application
   title: Push delivery
   panels:
-    - {title: Configured sender replicas, expr: workstation_sender_replicas, type: stat, description: Zero is expected when external delivery is disabled. Provider panels require sender traffic.}
+    - {title: External phone delivery enabled, expr: workstation_external_push_enabled, type: stat, description: 0 means disabled and 1 means configured for Firebase delivery.}
+    - {title: Notification service replicas, expr: workstation_sender_replicas, type: stat, description: Includes subscriptions-only replicas with delivery disabled.}
     - {title: Oldest overdue work, expr: 'max by (name) (rating_beta_kpi{job="spring",name=~"push_(intent|delivery)_overdue_seconds"})', legend: '{{name}}', unit: s}
     - {title: Device outcomes in 15 minutes, expr: 'sum by (outcome) (increase(push_devices_total{job="notifications"}[15m]))', legend: '{{outcome}}'}
     - {title: Worker failures in 15 minutes, expr: 'sum by (stage) (increase(push_worker_failures_total{job="notifications"}[15m]))', legend: '{{stage}}'}

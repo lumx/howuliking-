@@ -15,6 +15,28 @@ The November 26 review adds visible sample times in [Notifications](screen-galle
 | [Profile](screen-gallery.html#profile) · [New template](screen-gallery.html#newTemplate) | Find a past vote, save prompts with an explicit audience and reuse them. | D07 |
 | [Settings and privacy](screen-gallery.html#settings) | Review device settings, individual preferences, blocked accounts and the exit from account deletion. | D08 |
 
+## Error feedback across mobile
+
+Use the shared feedback components on every screen. Keep the error visible until the user can resolve it, and show one recovery action per failure. [Shared UI components](../../apps/mobile/src/components/ui.tsx)
+
+| Scope | Component | Recovery |
+| --- | --- | --- |
+| A field, switch, or row action | `FieldError` beside the control | Keep the input or last confirmed value. Name the affected action and let the user correct or retry it there. |
+| A section with other usable content | `Notice` in the section | Keep existing content visible. Show refresh errors above the affected list and page errors below the existing rows. |
+| A screen whose initial data is unavailable | `ErrorState` | Give the user a retry or a way back. Show empty-state copy after a successful load. |
+| A decision that must interrupt the flow | `Dialog` or `AppDialog` | Name the decision and show the available choices. |
+
+Show progress while an action is pending. On a lost response, check the saved result before offering another write. If the operation uses a saved idempotency key and retry is the recovery path, keep the same key and payload. The mobile API error formatter supplies user-facing copy and a support reference when available. Shared feedback announces changes to screen readers. [Mobile API error formatter](../../apps/mobile/src/api-errors.ts)
+
+### Verify feedback on a release candidate
+
+1. **Notification settings.** Tap the switch and its label. Reject a save and check that the prior value stays visible with an inline error. Drop a save response and check that **Check saved settings** reads the result and leaves one change on the server.
+2. **Lists.** Fail the initial load, then retry. With visible results, fail refresh and confirm that the banner leaves the list usable. Fail a later page and confirm that the footer retry continues from that page without duplicate rows.
+3. **Account and round actions.** Reject a field and verify that the answer stays in place. Drop a response after a friend request or round is committed and confirm the original result. Revoke access to a private item and verify that its content clears. Use a disposable local environment for injected failures.
+4. **Accessibility.** Repeat a field error and a banner with large text, light and dark appearance, TalkBack and VoiceOver. Verify each message is announced once and its action is reachable.
+
+The 1 December implementation passed `node --test --test-concurrency=4 apps/mobile/test/*.test.mjs`, mobile TypeScript and targeted lint checks. An isolated Android emulator build accepted direct taps on all three notification switches and their labels. The signed update and the two-platform accessibility run remain release checks. [Directory recovery tests](../../apps/mobile/test/directory-feedback.test.mjs) · [Notification recovery tests](../../apps/mobile/test/notification-preferences.test.mjs)
+
 ## Review error recovery
 
 | Start here | What to try | What to look for |
@@ -27,6 +49,69 @@ The November 26 review adds visible sample times in [Notifications](screen-galle
 | [New template](screen-gallery.html#newTemplate) | Empty the name and a question, choose **Save template**, then fill each field. | Each message names its correction. Focus lands on the first invalid field. The other questions and the sharing choice stay in place. |
 
 Use the appearance controls to repeat a case in dark mode. The [ADR message catalogue](../adr/done/0009-mobile-redesign-and-photo-framing.md#beta-message-copy) also covers connectivity, permissions, storage, photo checks, voting, settings and account recovery.
+
+## Vertical layout in the round flow
+
+The draft preview groups actions with the content they edit. **Edit photo and title** follows the photo, **Edit questions** sits with the question heading, and **Choose friends** opens the picker. The footer has a short privacy and selection status. During an unconfirmed send, **View audience** opens the locked selection and **Check delivery** reconciles the original attempt.
+
+**Send to** keeps the selection status, field error, and primary action together. It pins the footer when there’s room and lets it scroll with the picker in a short viewport. The count is the server-confirmed number of distinct friends. Show remaining capacity when five or fewer slots are available. The round results place the three-vote privacy explanation under **Participation** and use a smaller gap below the toolbar.
+
+### Feedback in the core flows
+
+| Flow | Expected behavior |
+| --- | --- |
+| Empty Home | Explain a round with an example such as “How’s this outfit?” **To vote** offers **Add friends**. **My rounds** lets someone start a draft before they have recipients. |
+| Required input | Let **Choose friends**, **Send round**, and submit actions explain missing input. Put the message beside the photo, title, question, recipient selection, verification code, required report details, or rating. Keep valid entries in place. Zero is a valid round rating. |
+| Friend lookup and requests | Search partial display names and usernames as the person types. Show the display name and @username together. After acceptance, use a short confirmation such as “Added Jeta to your friends” and show the friend in the list. |
+| Photo progress | Put the ring over the photo. Show an indeterminate indicator during preparation, fill the ring and show the percentage when upload bytes are available, and label processing and sending. |
+| Notifications | Describe the Home bell as the place for friend requests, acceptances, and round updates. **Notification settings** explains the phone’s alert status and whether the build can send phone alerts. |
+
+### Implementing vertical spacing
+
+- Use the tokens in [the mobile theme](../../apps/mobile/src/theme.ts). Keep 4 dp between a field and its hint or error, 8 dp between a label and its control, and 16 dp between fields. Use about 24 dp between major content groups. Let the component that owns the group set the gap once.
+- Use [FormField, SectionHeading, ButtonRow, and ActionFooter](../../apps/mobile/src/components/ui.tsx) for recurring relationships. Use named styles for local groups, keep tap targets at least 48 dp, and let text wrap.
+- Place one primary action at each step. Put edit actions beside the section they change. Keep validation recovery beside the selection or field it affects.
+- Use **ErrorState** for screen-level recovery. Its action fills the content width and aligns with companion actions such as **Sign out**. **Notice** centers its compact recovery action within the message. **Button** centers every line of a wrapped label. Back, row actions, and section edits use their own layout beside the content they control.
+- Use the measured width of the control and the system text size to decide when button pairs, segmented controls, and heading actions should stack. Check controls inside cards and sheets as well as full-width screens. Align persistent tab icons to the same top edge so a wrapped label keeps its neighbors in place.
+- Let long list headers, search inputs, and related messages scroll when the keyboard reduces the available height. Keep a single retry state during a failed request. Show a no-match state after a successful search and put **Clear search** beside it.
+- For a fixed footer inside **KeyboardLayout**, use **ActionFooter** with `pinned` for space below the action. Let **Screen** apply the system safe area once. Use **ActionFooter** on its own for actions that scroll with the content.
+- Update a screen’s own route parameters through its mounted navigator. On Android a display configuration change can remount the root navigator while a screen still handles a tap.
+
+### Checking the layout
+
+1. Start the local stack with `./scripts/dev up` and seed synthetic rounds with `node scripts/test-local-auth.mjs --seed-social-review`. Use the printed accounts and local Mailpit. The iPhone and Android sections below list the build and install commands.
+2. Open a populated draft preview. Check that edits sit with their content, the question order is preserved, and **Choose friends** opens **Send to**. Select a group and an overlapping friend. Confirm that the count reflects distinct recipients. Tap **Send round** with no selection to check the inline error. Leave the search keyboard open and make sure you can reach the error and action by scrolling when the screen is short.
+3. Open voter results below the three-vote threshold and after voting ends. Check the privacy explanation under **Participation**, the voter’s own ratings including a zero, and the action at the bottom. Check host results with an average and voter results at the threshold to confirm the privacy explanation clears when averages are available.
+4. Repeat with long titles and questions, standard and 160% text size, and light and dark appearance. Capture the populated screen and the keyboard-open picker. Record the platform and build used.
+5. On a disposable device, sign in with a synthetic account, disconnect its local identity endpoint, and cold-launch the app. Check **Try again** and **Sign out** share the same horizontal center. Reconnect and verify **Try again** opens Home. With the session active, interrupt a local directory request and verify its inline **Retry** stays centered inside the notice. Repeat the alignment checks at 160% text size.
+
+### Checking edge states across the app
+
+Use a narrow portrait viewport and repeat at standard and 160% text size in light and dark. Open the keyboard in each searchable list and at the bottom of longer forms. Check that the user can scroll to the related action and error, and that changing text size or dismissing the keyboard keeps entered values and selections.
+
+| Screens | Edge states to exercise |
+| --- | --- |
+| Sign in, verification, profile setup, and edit profile | Cold saved-session failure, invalid code, long status text, and field-level errors after submit. Check that retry and companion actions share a center. |
+| Home, Notifications, and Your activity | First load, empty account, no matching search, offline retry, stale rows, and failed load more. Check that a failure has one explanation and recovery action. Change Android display and text size while Home is open, then select **My rounds** and open filters. Reach both **Reset** and **Apply filters**. |
+| Friends, Groups, and Blocked accounts | Try a partial name, a long display name and handle, and an unmatched search. Check that the name stays beside its handle and that acceptance, cancellation, save, and unblock actions stay reachable. Reconnect after a directory retry to verify the list returns. |
+| Templates and shared links | Check empty search, library selection, and unavailable or offline previews. Verify that selection errors stay with **Delete selected** and that a public template retry is full width. |
+| Round composer, recipient picker, framing, voting, and results | Check a missing photo, title, question, or recipient, a failed audience check, and a long selection or question list. On a short keyboard-open screen, scroll the recipient list until **Send round** and its feedback are visible together. Confirm that upload labels and saved results still explain what happened. |
+| Settings and dialogs | Check long messages, a report with missing input, and account confirmation. Verify that dismiss and confirmation controls stay reachable with large text and that an inline retry aligns to its notice. |
+
+### Verification on 1 December 2026
+
+The source review covered account and profile, Home and activity, Friends and Groups, templates and shared links, round creation and voting, and settings and dialogs. The Android emulator walkthrough used signed-in local fixtures at standard and 160% text size, including a 320 dp wide viewport and both appearances.
+
+| Check | Result |
+| --- | --- |
+| Android layout and recovery | Filter actions aligned side by side at standard text size and shared one center when stacked. Blocked-account search cleared with the keyboard open. On the short **Send to** screen, scrolling kept **Send round** and its validation reachable above the keyboard. Home tabs responded after changing display size, text size, and appearance. |
+| Android saved session and directory failures | **Try again** and **Sign out** shared a center during a failed session restore. Reconnecting and tapping **Try again** reopened Home. In Friends, a centered inline **Retry** reloaded the directory after reconnecting. |
+| Android screen coverage | The walkthrough also opened the activity feeds, Friends, Groups, Templates, a shared template, profile and account settings. It reached saved voter ratings at 160%. At standard text size in dark appearance, the vote threshold explanation appeared under **Participation**. |
+| Automated checks | `pnpm --filter @howuliking/mobile typecheck`, `node --test apps/mobile/test/*.test.mjs`, and Android and iOS bundle exports passed. The partial people-search integration test passed against disposable PostgreSQL. |
+
+The Android follow-up used the current API with disposable PostgreSQL migrated through V51. **Add friends** matched “sey Bri” to Casey Bright at standard text size and matched “set_ar” inside the same account’s username at 160% and 320 dp wide. Both results showed the display name and @username together with the keyboard open. At 160% the request action sat below the name and handle. An unmatched query replaced the result with **No matching accounts** and **Clear search** restored the input prompt.
+
+Native iPhone layout verification remains under **M6** in the release tracker. [Release tracker](../../TODO.md)
 
 ## Android review follow-up
 

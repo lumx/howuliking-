@@ -14,6 +14,12 @@ const seedReview = seedSocial || moderationTrial || process.argv.includes('--see
 const suffix = randomUUID().slice(0, 8);
 const email = seedReview ? `review-host-${suffix}@howuliking.test` : `local-check-${randomUUID()}@howuliking.test`;
 const lastMessageByAddress = new Map();
+const mailTimings = [];
+const emailSubjects = {
+  registration: 'Your sign-up code for how u liking?',
+  login: 'Your sign-in code for how u liking?',
+  verification: 'Verify your email for how u liking?',
+};
 const profileTokens = new Map();
 const missingNoStore = new Set();
 let identity;
@@ -45,32 +51,41 @@ function verifyIssuanceCacheHeaders() {
   console.log('Credential and JWT issuance cache headers passed.');
 }
 
-async function nextCode(address = email) {
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const search = new URL('/api/v1/search', mail);
-    search.searchParams.set('query', `to:${address}`);
-    const inbox = await fetch(search).then((response) => response.json());
-    const candidates = (inbox.messages ?? []).slice(0, 1);
-    for (const message of candidates) {
-      if (message.ID === lastMessageByAddress.get(address)) continue;
-      const details = await fetch(`${mail}/api/v1/message/${message.ID}`).then((response) => response.json());
-      const body = details.Text || details.HTML;
-      const code = body.match(/\b\d{6}\b/)?.[0];
-      if (code) {
-        lastMessageByAddress.set(address, message.ID);
-        return code;
-      }
-    }
-    await delay(1_000);
-  }
-  throw new Error('Mailpit did not receive a new one-time code.');
+async function mailpitJson(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(3_000) });
+  assert.ok(response.ok, `Mailpit API returned HTTP ${response.status}.`);
+  return response.json();
 }
 
-async function completeCodeFlow(flow, payload, token, address = email) {
+async function nextCode(subject, address, requestedAt) {
+  const search = new URL('/api/v1/search', mail);
+  search.searchParams.set('query', `to:${address}`);
+  const deadline = performance.now() + 30_000;
+  while (performance.now() < deadline) {
+    const inbox = await mailpitJson(search);
+    const message = inbox.messages?.[0];
+    if (message && message.ID !== lastMessageByAddress.get(address)) {
+      const observedAt = performance.now();
+      const details = await mailpitJson(`${mail}/api/v1/message/${message.ID}`);
+      assert.ok(details.Subject === subject, 'The email uses the branded subject for this flow.');
+      const code = details.Text?.match(/\b\d{6}\b/)?.[0];
+      assert.ok(code, 'The plain-text email contains the six-digit code.');
+      assert.ok(details.HTML?.includes(code), 'The HTML email contains the same code.');
+      lastMessageByAddress.set(address, message.ID);
+      mailTimings.push(Math.round(observedAt - requestedAt));
+      return code;
+    }
+    await delay(100);
+  }
+  throw new Error(`Mailpit did not receive "${subject}" within 30 seconds.`);
+}
+
+async function completeCodeFlow(flow, payload, subject, token, address = email) {
   const options = { token, body: { method: 'code', ...payload } };
+  const requestedAt = performance.now();
   const initiated = await provider(flow, options);
   assert.equal((await initiated.json()).state, 'sent_email');
-  const code = await nextCode(address);
+  const code = await nextCode(subject, address, requestedAt);
   const confirmed = await provider(flow, { ...options, body: { ...options.body, code } });
   assert.equal(confirmed.status, 200);
   checkNoStore(confirmed, new URL(confirmed.url).pathname);
@@ -112,7 +127,8 @@ async function jsonRequest(path, jwt, expectedStatus, method, body, headers = {}
 
 async function register(address) {
   const flow = await provider('/self-service/registration/api').then((response) => response.json());
-  return completeCodeFlow(`/self-service/registration?flow=${flow.id}`, { traits: { email: address } }, undefined, address);
+  return completeCodeFlow(`/self-service/registration?flow=${flow.id}`, { traits: { email: address } },
+    emailSubjects.registration, undefined, address);
 }
 
 function revoke(sessionToken) {
@@ -369,13 +385,15 @@ try {
     console.log(`Voted round ${api}/r/${round.id}\nOpen round ${api}/r/${pending}`);
   } else {
     const login = await provider('/self-service/login/api').then((response) => response.json());
-    const signedIn = await completeCodeFlow(`/self-service/login?flow=${login.id}`, { identifier: email });
+    const signedIn = await completeCodeFlow(`/self-service/login?flow=${login.id}`, { identifier: email }, emailSubjects.login);
     assert.equal(signedIn.session.identity.id, identity);
     const freshFlow = await provider('/self-service/login/api?refresh=true', { token: signedIn.session_token })
       .then((response) => response.json());
-    const fresh = await completeCodeFlow(`/self-service/login?flow=${freshFlow.id}`, { identifier: email }, signedIn.session_token);
+    const fresh = await completeCodeFlow(`/self-service/login?flow=${freshFlow.id}`, { identifier: email },
+      emailSubjects.login, signedIn.session_token);
     let changedEmail = `local-check-${randomUUID()}@howuliking.test`;
     const settings = await provider('/self-service/settings/api', { token: fresh.session_token }).then((response) => response.json());
+    const firstChangeAt = performance.now();
     const updated = await provider(`/self-service/settings?flow=${settings.id}`, {
       token: fresh.session_token, body: { method: 'profile', traits: { email: changedEmail } },
     });
@@ -387,7 +405,7 @@ try {
       action === 'show_verification_ui' && flow.verifiable_address === changedEmail)?.flow;
     assert.ok(verification?.id, 'Settings returns the challenge already sent to the changed address.');
     const verifyPath = `/self-service/verification?flow=${verification.id}`;
-    const sentCode = await nextCode(changedEmail);
+    const sentCode = await nextCode(emailSubjects.verification, changedEmail, firstChangeAt);
     const wrong = await provider(verifyPath, {
       token: fresh.session_token, body: { method: 'code', code: sentCode === '000000' ? '111111' : '000000' },
     });
@@ -400,16 +418,17 @@ try {
     assert.equal(emailClaim(await bearer(fresh.session_token)), changedEmail);
     const firstInbox = new URL('/api/v1/search', mail);
     firstInbox.searchParams.set('query', 'to:' + changedEmail);
-    assert.equal((await (await fetch(firstInbox)).json()).messages.length, 1, 'One provider challenge for the first change');
+    assert.equal((await mailpitJson(firstInbox)).messages.length, 1, 'One provider challenge for the first change');
 
     // Simulate relaunch with only the stored session token. Recover the pending address from whoami.
     changedEmail = `local-check-${randomUUID()}@howuliking.test`;
     const edit = await provider('/self-service/settings/api', { token: fresh.session_token }).then(r => r.json());
+    const secondChangeAt = performance.now();
     const changed = await provider('/self-service/settings?flow=' + edit.id, {
       token: fresh.session_token, body: { method: 'profile', traits: { email: changedEmail } },
     }).then(r => r.json());
     const interrupted = changed.continue_with.find(c => c.action === 'show_verification_ui').flow;
-    const abandoned = await nextCode(changedEmail);
+    const abandoned = await nextCode(emailSubjects.verification, changedEmail, secondChangeAt);
     const restored = await provider('/sessions/whoami', { token: fresh.session_token }).then(r => r.json());
     assert.ok(restored.identity.verifiable_addresses.some(a => a.value === changedEmail && !a.verified));
     if (process.env.LOCAL_AUTH_CHECK_SHORT_VERIFICATION === 'true') {
@@ -428,10 +447,11 @@ try {
     }
     const retry = await provider('/self-service/verification/api', { token: fresh.session_token }).then(r => r.json());
     const retryPath = '/self-service/verification?flow=' + retry.id;
+    const resendAt = performance.now();
     const resent = await provider(retryPath, { token: fresh.session_token, body: { method: 'code', email: changedEmail } });
     assert.equal((await resent.json()).state, 'sent_email');
     const confirmed = await provider(retryPath, {
-      token: fresh.session_token, body: { method: 'code', code: await nextCode(changedEmail) },
+      token: fresh.session_token, body: { method: 'code', code: await nextCode(emailSubjects.verification, changedEmail, resendAt) },
     });
     assert.equal((await confirmed.json()).state, 'passed_challenge');
     const freshAccessToken = await bearer(fresh.session_token);
@@ -516,6 +536,7 @@ try {
     console.log('Sign-in, fresh code, session revocation and scheduled identity deletion passed.');
     verifyIssuanceCacheHeaders();
   }
+  console.log(`Mailpit observed ${mailTimings.length} authentication messages in ${Math.min(...mailTimings)}–${Math.max(...mailTimings)} ms from request to inbox observation.`);
 } finally {
   for (const id of (seeded ? [] : new Set([identity, voterIdentity, outsiderIdentity, ...profileTokens.keys()].filter(Boolean)))) {
     const token = profileTokens.get(id);

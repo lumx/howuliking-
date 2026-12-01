@@ -3,21 +3,23 @@ import { useFocusEffect, useNavigation } from 'expo-router';
 import { isApiSessionCurrent } from '@/api';
 import { useSession } from '@/state';
 
-// Capture the scope before asynchronous work or before showing a native confirmation.
-export function useFocusedActionScope(key?: string) {
+// Capture the scope before asynchronous work or before showing a confirmation.
+export function useFocusedActionScope(key?: string, enter?: () => void | (() => void)) {
   const navigation = useNavigation();
   const { demoMode, sessionId } = useSession();
-  const active = useRef<AbortController>(undefined);
+  const identity = JSON.stringify([demoMode, sessionId, key]);
+  const active = useRef<{ identity: string; controller: AbortController }>(undefined);
   useFocusEffect(useCallback(() => {
-    const scope = new AbortController();
-    active.current = scope;
-    return () => scope.abort();
-  }, [demoMode, key, sessionId]));
+    const controller = new AbortController();
+    active.current = { identity, controller };
+    const exit = enter?.();
+    return () => { controller.abort(); exit?.(); };
+  }, [enter, identity]));
   const capture = useCallback(() => {
     const scope = active.current;
-    return () => Boolean(scope && !scope.signal.aborted && navigation.isFocused()
+    return () => Boolean(scope?.identity === identity && !scope.controller.signal.aborted && navigation.isFocused()
       && (demoMode || (sessionId && isApiSessionCurrent(sessionId))));
-  }, [demoMode, navigation, sessionId]);
-  const invalidate = useCallback(() => active.current?.abort(), []);
+  }, [demoMode, identity, navigation, sessionId]);
+  const invalidate = useCallback(() => active.current?.controller.abort(), []);
   return { capture, invalidate };
 }

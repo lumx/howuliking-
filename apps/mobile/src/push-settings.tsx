@@ -18,7 +18,7 @@ export function PushSettingsProvider({ children }: PropsWithChildren) {
   const owner = profileReady || sessionError ? sessionAccountId : undefined;
   const subscription = useRef<ReturnType<typeof phoneSubscription>>(undefined);
   const [result, setResult] = useState<{ session: string; state: PhoneState }>();
-  const [offeredSession, setOfferedSession] = useState<string>();
+  const [offer, setOffer] = useState<{ session: string; enable: () => void }>();
   useEffect(() => {
     if (loading) return;
     if (!sessionId) {
@@ -32,7 +32,7 @@ export function PushSettingsProvider({ children }: PropsWithChildren) {
     let active = true;
     const phone = phoneSubscription(owner, providerSessionId, sessionId, state => setResult({ session: sessionId, state }));
     subscription.current = phone;
-    const offer = profileReady ? () => setOfferedSession(sessionId) : undefined;
+    const offer = profileReady ? () => setOffer({ session: sessionId, enable: () => void phone.sync(true) }) : undefined;
     const refresh = () => {
       if (AppState.currentState === 'active') void phone.sync(undefined, offer);
     };
@@ -55,12 +55,12 @@ export function PushSettingsProvider({ children }: PropsWithChildren) {
   const state = pushEnabled && owner && sessionId ? (result?.session === sessionId ? result.state : 'loading') : 'unavailable';
   return <Context.Provider value={{ state, sync: (enabled) => subscription.current?.sync(enabled) ?? Promise.resolve() }}>
     {children}
-    {owner && sessionId && offeredSession === sessionId &&
+    {owner && offer && offer.session === sessionId &&
       <AppDialog title="Turn on notifications for this account on this phone?" closeLabel="Keep off"
-        onClose={() => setOfferedSession(undefined)}>
+        onClose={() => setOffer(undefined)}>
         <Button label="Turn on notifications" onPress={() => {
-          setOfferedSession(undefined);
-          void subscription.current?.sync(true);
+          setOffer(undefined);
+          offer.enable();
         }} />
       </AppDialog>}
   </Context.Provider>;

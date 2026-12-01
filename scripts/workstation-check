@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import urllib.parse
@@ -13,7 +14,10 @@ import urllib.request
 API = "https://howuliking-api.zhaveli.com"
 AUTH = "https://howuliking-auth.zhaveli.com"
 PACKAGE = "com.howuliking.app.dev"
-CERT = "79:88:2C:45:05:DC:71:D2:ED:79:A5:B3:02:58:77:15:FD:8C:9E:49:F1:79:26:02:A6:0E:53:68:F4:46:90:4B"
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = SCRIPT_DIR if (SCRIPT_DIR / "config").is_dir() else SCRIPT_DIR.parent
+release_settings = runpy.run_path(str(ROOT / "scripts/workstation-release-settings.py"))
+CERT = release_settings["read_fingerprint"](ROOT)
 NS = "howuliking-live"
 
 
@@ -25,6 +29,14 @@ def require(ok, message):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
+
+
+def require_no_store(name, headers):
+    controls = {part.strip().lower() for field in headers.get_all("Cache-Control", []) for part in field.split(",")}
+    require("no-store" in controls, name + " must send no-store")
+    cache_status = headers.get("CF-Cache-Status", "").strip().upper()
+    require(cache_status not in {"HIT", "STALE", "REVALIDATED", "UPDATING"},
+            name + " was served from a shared edge cache")
 
 
 def public(admission="closed", play_cert=None, rehearsal_cert=CERT):
@@ -39,8 +51,7 @@ def public(admission="closed", play_cert=None, rehearsal_cert=CERT):
         with reply:
             require(reply.status == expected, f"{name} returned HTTP {reply.status}, expected {expected}")
             if no_store:
-                directives = reply.headers.get("Cache-Control", "").lower().split(",")
-                require(any(item.strip() == "no-store" for item in directives), name + " must send no-store")
+                require_no_store(name, reply.headers)
             if validate:
                 body = reply.read(65537)
                 require(len(body) <= 65536 and validate(json.loads(body)), f"{name} returned unexpected JSON")
@@ -62,17 +73,30 @@ def public(admission="closed", play_cert=None, rehearsal_cert=CERT):
         probe("Play app-signing association", API + "/.well-known/assetlinks.json", 200,
               lambda entries: associated(entries, "com.howuliking.app", play_cert))
     probe("Public identity signing keys", AUTH + "/.well-known/jwks.json", 200, public_keys)
-    probe("Anonymous profile denied", API + "/v1/me", 401)
+    probe("Anonymous profile denied", API + "/v1/me", 401, no_store=True)
     opened = admission == "open"
     probe("Mobile admission policy " + admission, AUTH + "/admission", 200,
           lambda body: body.get("registrationOpen") is opened, no_store=True)
     probe("Native registration " + admission, AUTH + "/self-service/registration/api", 200 if opened else 404,
-          (lambda flow: flow.get("type") == "api" and bool(flow.get("id"))) if opened else None)
+          (lambda flow: flow.get("type") == "api" and bool(flow.get("id"))) if opened else None, no_store=True)
     if not opened:
         probe("Native registration submission closed", AUTH + "/self-service/registration", 404, method="POST")
     probe("Browser registration denied", AUTH + "/self-service/registration/browser", 404)
     for base in (API, AUTH):
         probe("Admin route denied on " + base, base + "/admin/identities", 404)
+
+
+def verify_store_site(values, play_cert):
+    site = values["production"]
+    origin = site.get("origin", {})
+    require(values.get("environment") == "production" and site.get("runtimeAdmission") is True
+            and site.get("workstationMedia") is True and site.get("observability") is True
+            and not site.get("deferModeration", False)
+            and origin.get("apiHost") == urllib.parse.urlsplit(API).hostname
+            and origin.get("authHost") == urllib.parse.urlsplit(AUTH).hostname,
+            "Store release does not match the persistent workstation configuration")
+    require(site.get("senderMode") == "firebase", "Store qualification requires the Firebase delivery sender")
+    require(site.get("playSigningSha256") == play_cert, "Helm and Play app-signing fingerprints differ")
 
 
 def cluster(context, play_cert=None, expected_revision=None, namespace=NS, connector_container=None):
@@ -93,25 +117,23 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
     require(len(helm) == 1 and helm[0]["status"] == "deployed", "Helm release app is not deployed")
     if expected_revision is not None:
         require(int(helm[0]["revision"]) == expected_revision, "Helm revision changed since candidate qualification")
-    print("PASS tunnel connector and Helm revision", helm[0]["revision"], flush=True)
+    print("PASS tunnel connector and Helm revision", helm[0]["revision"], "chart", helm[0]["chart"], flush=True)
     values = json.loads(command("Could not read release values", ["helm", "get", "values", "app",
                                 "--kube-context", context, "-n", namespace, "--all", "-o", "json"]))
     site = values["production"]
     for setting in ("apiReplicas", "senderReplicas"):
         require(site[setting] == 1, f"Production requires {setting}=1")
-    firebase = site["senderMode"] == "firebase"
+    sender_mode = site["senderMode"]
+    require(sender_mode in ("firebase", "subscriptions-only"), "Unknown notification sender mode")
+    firebase = sender_mode == "firebase"
     if play_cert:
-        origin = site.get("origin", {})
-        require(values.get("environment") == "production" and site.get("runtimeAdmission") is True
-                and site.get("workstationMedia") is True and site.get("observability") is True
-                and not site.get("deferModeration", False)
-                and origin.get("apiHost") == urllib.parse.urlsplit(API).hostname
-                and origin.get("authHost") == urllib.parse.urlsplit(AUTH).hostname,
-                "Store release does not match the persistent workstation configuration")
-        require(not firebase, "End the external push rehearsal before store promotion")
-        require(site.get("playSigningSha256") == play_cert, "Helm and Play app-signing fingerprints differ")
+        verify_store_site(values, play_cert)
     secrets = ["migrations", "api", "sender", "redis", "pgdog", "identity", "origin-tls", "origin-admin", "signer"]
     monitoring = values["production"].get("observability", False)
+    alertmanager_route = site.get("alertmanagerRoute", "dashboard")
+    require(alertmanager_route in ("dashboard", "staffed"), "Unknown Alertmanager route selection")
+    require(alertmanager_route != "staffed" or monitoring,
+            "A staffed Alertmanager route requires the monitoring stack")
     media = values["production"].get("workstationMedia", False)
     if media:
         secrets.append("storage")
@@ -122,15 +144,19 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
     command("Credential synchronization incomplete", k + ["wait", "--for=condition=Ready", "--timeout=60s",
             *["externalsecret/app-" + name for name in secrets]])
     command("OpenBao pod is unready", k + ["wait", "--for=condition=Ready", "--timeout=60s", "pod/openbao-0"])
+    desired_bao = command("Cannot read the OpenBao StatefulSet revision", k + [
+        "get", "statefulset/openbao", "-o", "jsonpath={.status.updateRevision}"]).strip()
+    running_bao = command("Cannot read the running OpenBao revision", k + [
+        "get", "pod/openbao-0", "-o", "jsonpath={.metadata.labels.controller-revision-hash}"]).strip()
+    require(bool(desired_bao) and running_bao == desired_bao,
+            "OpenBao is still on a previous revision. Follow the single-member snapshot and unseal procedure.")
     print("PASS OpenBao and", len(secrets), "synchronized credentials", flush=True)
-    deployments = ["api", "kratos", "ingress", "redis", "pgdog", "notification-service"]
-    if not values["production"].get("deferModeration", False):
-        deployments.append("openmoderate")
-    if media:
-        deployments.append("storage")
-    if monitoring:
-        deployments.extend(["prometheus", "grafana", "tempo", "loki", "alloy", "alertmanager", "blackbox",
-                            "redis-exporter", "postgres-exporter"])
+    manifest = command("Could not read the deployed Helm manifest",
+                       ["helm", "get", "manifest", "app", "--kube-context", context, "-n", namespace])
+    resolver = subprocess.run([Path(__file__).with_name("workstation-workloads")], input=manifest.decode(),
+                              capture_output=True, text=True, timeout=30)
+    require(resolver.returncode == 0, "Could not derive the enabled workload set from Helm values")
+    deployments = resolver.stdout.splitlines()
     for name in deployments:
         d = json.loads(command("Cannot read deployment " + name, k + ["get", "deployment", name, "-o", "json"]))
         desired, status = d["spec"]["replicas"], d.get("status", {})
@@ -147,12 +173,25 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
                     and env.get("RATING_PUSH_WORKER_ENABLED") == str(firebase).lower()
                     and ("GOOGLE_APPLICATION_CREDENTIALS" in env) == firebase,
                     "Notification-service profile or provider differs from the release")
+        if name == "alertmanager":
+            alertmanager = next(c for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "alertmanager")
+            require("--config.file=/etc/bench/alertmanager.yaml" in alertmanager.get("args", []),
+                    "Alertmanager does not load its mounted configuration")
+            config_volume = next(v for v in d["spec"]["template"]["spec"]["volumes"] if v["name"] == "config")
+            expected_key = "alertmanager-staffed.yaml" if alertmanager_route == "staffed" else "alertmanager.yaml"
+            secret = config_volume.get("secret", {})
+            require(secret.get("secretName") == "app-observability"
+                    and any(item.get("key") == expected_key and item.get("path") == "alertmanager.yaml"
+                            for item in secret.get("items", [])),
+                    "Alertmanager Secret key does not match the selected route")
         require((desired == 1 if name in ("api", "notification-service") else desired > 0)
                 and status.get("observedGeneration") == d["metadata"]["generation"]
                 and all(status.get(key, 0) == desired for key in ("updatedReplicas", "availableReplicas", "replicas")),
                 name + " has not reached its intended replica count")
         print("PASS", name, "replicas", desired, flush=True)
+    print("PASS notification sender", sender_mode, flush=True)
     if monitoring:
+        print("PASS Alertmanager route", alertmanager_route, flush=True)
         subprocess.run([Path(__file__).with_name("workstation-grafana"), "--context", context, "--namespace", namespace], check=True)
 
 

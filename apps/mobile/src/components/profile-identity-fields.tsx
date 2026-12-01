@@ -40,10 +40,10 @@ export function ProfileIdentityFields({ identity, editable, clearNotice }: {
   identity: ReturnType<typeof useProfileIdentity>; editable: boolean; clearNotice: () => void;
 }) {
   return <>
-    <TextField label="Display name" {...identity.nameProps} onChangeText={value => { identity.nameProps.onChangeText(value); clearNotice(); }}
+    <TextField label="Display name" required {...identity.nameProps} onChangeText={value => { identity.nameProps.onChangeText(value); clearNotice(); }}
       placeholder="Jules" autoCapitalize="words" autoComplete="name" maxLength={80} returnKeyType="next"
       onSubmitEditing={() => identity.usernameProps.ref.current?.focus()} editable={editable} />
-    <TextField label="Username" hint={usernameHint} {...identity.usernameProps} onChangeText={value => { identity.usernameProps.onChangeText(value); clearNotice(); }}
+    <TextField label="Username" required hint={usernameHint} {...identity.usernameProps} onChangeText={value => { identity.usernameProps.onChangeText(value); clearNotice(); }}
       placeholder="jules" autoCapitalize="none" autoCorrect={false} autoComplete="username" maxLength={25} editable={editable} />
   </>;
 }

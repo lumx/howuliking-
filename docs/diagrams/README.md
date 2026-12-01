@@ -1,6 +1,6 @@
 # Architecture diagrams
 
-Start with the view that answers your question. The [architecture review](../../ARCHITECTURE_REVIEW.md#persistent-workstation-for-invited-and-public-releases) walks through one signed photo upload across these views.
+Start with the view that answers your question. The [architecture review](../../ARCHITECTURE_REVIEW.md#persistent-workstation-for-invited-and-public-releases) walks through one signed photo upload across these views. The deployment and capacity drawings record the measured workstation layout. For the current release, sender mode, target namespace and recovery procedure, start with the [operator flows](../runbooks/README.md).
 
 | Question | Preview | Edit this source |
 | --- | --- | --- |

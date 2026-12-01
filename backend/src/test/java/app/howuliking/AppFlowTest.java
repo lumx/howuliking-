@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -1212,6 +1213,93 @@ class AppFlowTest {
                 """).param("host", host).param("count", count).update();
     }
 
+    private UUID seedSubmittedInvite(UUID host, UUID voter, String title) {
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id, title, closes_at, status)
+                values (:host, :title, now() - interval '1 day', 'CLOSED') returning id
+                """).param("host", host).param("title", title).query(UUID.class).single();
+        jdbc.sql("insert into round_recipients(round_id, user_id) values (:round, :voter)")
+                .param("round", round).param("voter", voter).update();
+        jdbc.sql("insert into activity_items(user_id, kind, entity_id) values (:voter, 'ROUND_INVITE', :round)")
+                .param("voter", voter).param("round", round).update();
+        jdbc.sql("insert into ballots(round_id, voter_id) values (:round, :voter)")
+                .param("round", round).param("voter", voter).update();
+        return round;
+    }
+
+    @Test
+    void submittedVotesFeedPagesBySubmissionTimeAndKeepsSharedVisibility() throws Exception {
+        UUID host = profile("submittedfeedhost");
+        UUID voter = profile("submittedfeedvoter");
+        UUID blockedHost = profile("submittedfeedblocked");
+        UUID suspendedHost = profile("submittedfeedsuspended");
+
+        seedHostedRounds(host, 53);
+        jdbc.sql("update rounds set status='CLOSED' where owner_id=:host").param("host", host).update();
+        jdbc.sql("""
+                insert into round_recipients(round_id, user_id)
+                select id, :voter from rounds where owner_id=:host
+                """).param("voter", voter).param("host", host).update();
+        jdbc.sql("""
+                insert into activity_items(id, user_id, kind, entity_id, created_at)
+                select lpad(split_part(title, ' ', 2), 32, '0')::uuid, :voter, 'ROUND_INVITE', id, created_at
+                from rounds where owner_id=:host
+                """).param("voter", voter).param("host", host).update();
+        // Submission order reverses activity creation order, with a timestamp tie at the page boundary.
+        jdbc.sql("""
+                insert into ballots(round_id, voter_id, submitted_at)
+                select id, :voter, now() - (54 - greatest(split_part(title, ' ', 2)::integer, 4)) * interval '1 minute'
+                from rounds where owner_id=:host
+                """).param("voter", voter).param("host", host).update();
+
+        seedSubmittedInvite(blockedHost, voter, "Blocked submitted fixture");
+        jdbc.sql("insert into blocks(blocker_id, blocked_id) values (:voter, :host)")
+                .param("voter", voter).param("host", blockedHost).update();
+        UUID unsubmittedRound = seedSubmittedInvite(host, voter, "Unsubmitted fixture");
+        jdbc.sql("delete from ballots where round_id=:round and voter_id=:voter")
+                .param("round", unsubmittedRound).param("voter", voter).update();
+        UUID deletedRound = seedSubmittedInvite(host, voter, "Deleted submitted fixture");
+        jdbc.sql("update rounds set status='DELETED' where id=:round").param("round", deletedRound).update();
+        seedSubmittedInvite(suspendedHost, voter, "Suspended submitted fixture");
+        jdbc.sql("update accounts set suspended_at=now() where id=:host").param("host", suspendedHost).update();
+
+        var request = get("/v1/activity/feed").with(as(voter)).param("view", "SUBMITTED_VOTES");
+        var first = http.perform(request).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(50))
+                .andExpect(jsonPath("$.items[0].label").value("Fixture 53"))
+                .andExpect(jsonPath("$.items[0].pending").value(false)).andReturn();
+        String firstCursor = field(first, "nextCursor");
+        var second = http.perform(get("/v1/activity/feed").with(as(voter)).param("view", "SUBMITTED_VOTES")
+                        .param("cursor", firstCursor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.items[0].label").value("Fixture 3"))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist()).andReturn();
+        var firstIds = new HashSet<String>();
+        json.readTree(first.getResponse().getContentAsString()).get("items")
+                .forEach(item -> firstIds.add(item.get("id").asString()));
+        var secondIds = new HashSet<String>();
+        json.readTree(second.getResponse().getContentAsString()).get("items")
+                .forEach(item -> secondIds.add(item.get("id").asString()));
+        assertThat(firstIds).hasSize(50).doesNotContainAnyElementsOf(secondIds);
+        assertThat(secondIds).hasSize(3);
+
+        http.perform(get("/v1/activity/feed").with(as(voter)).param("view", "SUBMITTED_VOTES")
+                        .param("q", "fIXTURE 53"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].label").value("Fixture 53"));
+        http.perform(get("/v1/activity/feed").with(as(voter)).param("view", "SUBMITTED_VOTES").param("q", "%"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(get("/v1/activity/feed").with(as(voter)).param("view", "SUBMITTED_VOTES")
+                        .header("If-None-Match", first.getResponse().getHeader("ETag")))
+                .andExpect(status().isNotModified());
+        for (String hiddenTitle : List.of("Blocked submitted fixture", "Unsubmitted fixture",
+                "Deleted submitted fixture", "Suspended submitted fixture")) {
+            http.perform(get("/v1/activity/feed").with(as(voter)).param("view", "SUBMITTED_VOTES")
+                            .param("q", hiddenTitle))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        }
+    }
+
     @Test
     void groupsPreserveMemberOrderAndFilterIneligibleMembers() throws Exception {
         UUID owner = profile("groupowner");
@@ -1426,12 +1514,28 @@ class AppFlowTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.items[?(@.entityId == '" + round + "')]").isEmpty());
         }
-        http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().isOk())
+        var legacyResults = http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.ownBallot.scores[0].score").value(0))
+                .andExpect(jsonPath("$.ownBallot.summary.votedCount").value(1))
+                .andExpect(jsonPath("$.ownBallotDetails").doesNotExist())
                 .andExpect(jsonPath("$.summary.votedCount").value(1))
                 .andExpect(jsonPath("$.summary.average").doesNotExist())
                 .andExpect(jsonPath("$.summary.questions").isEmpty())
-                .andExpect(jsonPath("$.ballots[0]").doesNotExist());
+                .andExpect(jsonPath("$.ballots[0]").doesNotExist()).andReturn();
+        var compactResults = http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))
+                        .param("compactOwnBallot", "true").header("If-None-Match", legacyResults.getResponse().getHeader("ETag")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ownBallot").doesNotExist())
+                .andExpect(jsonPath("$.ownBallotDetails.scores[0].score").value(0))
+                .andExpect(jsonPath("$.ownBallotDetails.scores[1].score").value(5))
+                .andExpect(jsonPath("$.ownBallotDetails.summary").doesNotExist())
+                .andExpect(jsonPath("$.summary.average").doesNotExist())
+                .andExpect(jsonPath("$.summary.questions").isEmpty()).andReturn();
+        assertThat(OffsetDateTime.parse(json.readTree(compactResults.getResponse().getContentAsString())
+                .at("/ownBallotDetails/submittedAt").asString()).toInstant()).isEqualTo(storedSubmission.toInstant());
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(voter)).param("compactOwnBallot", "true")
+                        .header("If-None-Match", compactResults.getResponse().getHeader("ETag")))
+                .andExpect(status().isNotModified());
         http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].pending").value(contains(false)));
         var result = http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())

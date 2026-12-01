@@ -2,7 +2,7 @@ import { GalleryIcon } from '@/components/gallery-icon';
 import { type ReactNode, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, ToggleRow } from '@/components/ui';
+import { ActionFooter, Button, ButtonRow, ToggleRow } from '@/components/ui';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
 
@@ -90,10 +90,12 @@ export function FeedFilters({ filters, onApply, onClose }: {
               onChange={(includeHidden) => setDraft({ ...draft, includeHidden })} />
           </ScrollView>
           <View style={styles.footer}>
-            <Button label="Reset" variant="ghost" onPress={() => setDraft(defaultRoundFilters)} />
-            <View style={styles.apply}>
-              <Button testID={testIds.home.applyFilters} label="Apply filters" onPress={() => onApply(draft)} />
-            </View>
+            <ActionFooter pinned>
+              <ButtonRow>
+                <Button label="Reset" variant="ghost" onPress={() => setDraft(defaultRoundFilters)} />
+                <Button testID={testIds.home.applyFilters} label="Apply filters" onPress={() => onApply(draft)} />
+              </ButtonRow>
+            </ActionFooter>
           </View>
         </SafeAreaView>
       </View>
@@ -132,15 +134,14 @@ const useStyles = themedStyles((colors) => ({
   header: { paddingHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.xs, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { ...typography.heading, color: colors.ink, flexShrink: 1 },
   close: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: colors.canvas },
-  scroll: { flexGrow: 0 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   content: { paddingHorizontal: spacing.md, paddingVertical: spacing.md, gap: spacing.lg },
   group: { gap: spacing.sm },
   label: { ...typography.body, color: colors.ink, fontWeight: '700', flexShrink: 1 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   choice: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: spacing.xs, maxWidth: '100%', borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
-  choiceText: { ...typography.caption, color: colors.ink },
+  choiceText: { ...typography.caption, color: colors.ink, textAlign: 'center' },
   selected: { backgroundColor: colors.actionSoft, borderColor: colors.action },
   selectedText: { color: colors.action, fontWeight: '600' },
-  footer: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.line },
-  apply: { flex: 1 },
+  footer: { flexShrink: 0, marginHorizontal: spacing.md },
 }));

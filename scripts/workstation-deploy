@@ -2,21 +2,62 @@
 # Run in the extracted bundle on the single-node Fedora workstation.
 set -euo pipefail
 cd "$(dirname "$0")"
+action=${1:-}
+case "$action" in
+    bootstrap|backend|connect) ;;
+    *) echo 'Expected bootstrap, backend or connect' >&2; exit 2 ;;
+esac
+namespace=howuliking-live
+if [[ ${APP_NAMESPACE+x} && ${APP_NAMESPACE-} != "$namespace" ]]; then
+    echo "APP_NAMESPACE must be $namespace for the native workstation cluster" >&2
+    exit 2
+fi
 : "${APP_CONTEXT:?Set APP_CONTEXT to the workstation kube context}"
 : "${SITE_VALUES:?Set SITE_VALUES to the absolute path of the private site YAML}"
 [[ -f "$SITE_VALUES" && "$SITE_VALUES" = /* ]] || { echo 'Missing absolute site values path' >&2; exit 2; }
-action=${1:?Usage: workstation-deploy bootstrap|backend|connect}
-namespace=howuliking-live
 k=(kubectl --context "$APP_CONTEXT" -n "$namespace")
 chart=(./howuliking-workstation-*.tgz)
-values=(-f values-production.yaml -f values-invited.yaml -f "$SITE_VALUES")
+if [[ ${#chart[@]} -ne 1 || ! -f ${chart[0]} ]]; then
+    echo 'Expected exactly one howuliking-workstation-*.tgz app chart archive' >&2
+    exit 2
+fi
+chart_file=${chart[0]#./}
+python3 - "$chart_file" <<'PYCHART'
+from pathlib import Path
+import re
+import sys
+
+chart = sys.argv[1]
+try:
+    lines = Path("SHA256SUMS").read_text().splitlines()
+except OSError:
+    sys.exit("Missing SHA256SUMS for the app chart archive")
+app_charts = []
+for line in lines:
+    match = re.fullmatch(r"[0-9a-f]{64}  (.+)", line)
+    if match:
+        name = match.group(1)
+        if Path(name).name.startswith("howuliking-workstation-") and name.endswith(".tgz"):
+            app_charts.append(name)
+if len(app_charts) != 1 or app_charts[0] != chart:
+    sys.exit("SHA256SUMS must list exactly the selected app chart archive")
+PYCHART
+values=(-f values-production.yaml -f values-invited.yaml -f "$SITE_VALUES" -f release-values.yaml)
 sha256sum -c SHA256SUMS >/dev/null
+python3 scripts/workstation-release-settings.py validate-site "$PWD" "$SITE_VALUES"
 # Imported images and Helm releases must belong to the same K3s cluster.
 uid=(get namespace kube-system -o 'jsonpath={.metadata.uid}')
 remote_uid=$(kubectl --context "$APP_CONTEXT" "${uid[@]}")
 local_uid=$(sudo k3s kubectl "${uid[@]}")
 [[ -n "$remote_uid" && "$remote_uid" == "$local_uid" ]] || { echo 'Context differs from the local K3s cluster' >&2; exit 1; }
 storage=(./workstation-storage live --context "$APP_CONTEXT" --hdd "${WORKSTATION_LOG_MOUNT:-/srv/howuliking-hdd}" --loki-gib "${WORKSTATION_LOKI_GIB:-64}" --ssd "${WORKSTATION_SSD_MOUNT:-/srv/howuliking-ssd}")
+identity_values=()
+if [[ $action == bootstrap || $action == backend ]]; then
+    # The workstation distribution includes the images qualified against the existing identity store.
+    [[ -s ../identity-amd64/images.json ]] || { echo 'Missing qualified identity-amd64 bundle; run scripts/identity-candidates --export-directory on the build workstation.' >&2; exit 1; }
+    sudo ./workstation-images install ../identity-amd64
+    identity_values=(-f ../identity-amd64/images.json)
+fi
 case "$action" in
 bootstrap)
     : "${PKI_DIR:?Set PKI_DIR to the OpenBao bootstrap TLS directory}"
@@ -45,7 +86,7 @@ if v.get("scopedNamespace")!="howuliking-live" or v.get("scopedRBAC") is not Tru
     fi
     present=$(helm list --kube-context "$APP_CONTEXT" -n "$namespace" --filter '^app$' -q)
     if [[ -z $present ]]; then
-        helm install app "${chart[0]}" --kube-context "$APP_CONTEXT" -n "$namespace" "${values[@]}" --set production.secretsOnly=true
+        helm install app "${chart[0]}" --kube-context "$APP_CONTEXT" -n "$namespace" "${values[@]}" "${identity_values[@]}" --set production.secretsOnly=true
     fi
     "${k[@]}" get statefulset/openbao >/dev/null
     echo 'OpenBao bootstrap is present. Initialize and unseal it, then sync site credentials.'
@@ -57,28 +98,26 @@ backend)
     for name in migrations api redis pgdog identity origin-tls origin-admin signer; do names+=("externalsecret/app-$name"); done
     "${k[@]}" wait --for=condition=Ready --timeout=90s "${names[@]}"
     "${k[@]}" get configmap app-db-ca app-public-jwks >/dev/null
-    sudo ../linux-amd64/workstation-images install ../linux-amd64
-    sudo ../monitoring-amd64/workstation-images install ../monitoring-amd64
+    sudo ./workstation-images install ../linux-amd64
+    sudo ./workstation-images install ../monitoring-amd64
     # Helm waits for the pre-upgrade Flyway Job. Apply runtime grants to the
-    # committed schema before waiting for API readiness.
+    # committed schema before waiting for any replacement Deployment.
     helm upgrade app "${chart[0]}" --kube-context "$APP_CONTEXT" -n "$namespace" "${values[@]}" \
-      -f ../linux-amd64/images.json -f ../monitoring-amd64/images.json --timeout 12m
+      -f ../linux-amd64/images.json -f ../monitoring-amd64/images.json "${identity_values[@]}" --wait=false --timeout 12m
     ./workstation-db grants
+    release_values=$(helm get values app --kube-context "$APP_CONTEXT" -n "$namespace" --all -o json)
+    sender_mode=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["production"]["senderMode"])' <<<"$release_values")
+    if [[ $sender_mode == firebase ]]; then
+        # V52 exists only after the migration hook. Grant the delivery role now,
+        # before rollout status waits for the replacement sender's readiness.
+        ./workstation-db sender
+    fi
     # An upgrade from backend-only creates the storage and monitoring ExternalSecrets here.
     "${k[@]}" wait --for=condition=Ready --timeout=3m externalsecret -l app.kubernetes.io/instance=app
-    optional=$(helm get values app --kube-context "$APP_CONTEXT" -n "$namespace" -o json | python3 -c '
-import json, sys
-values = json.load(sys.stdin)
-site = values["production"]
-if values.get("ppocr", {}).get("enabled", False):
-    print("ppocr")
-if not site.get("deferModeration", False):
-    print("openmoderate")
-if site.get("workstationMedia", False):
-    print("storage")
-if site.get("observability", False):
-    print("prometheus grafana loki tempo alertmanager alloy blackbox redis-exporter postgres-exporter")')
-    for name in api notification-service kratos pgdog redis ingress $optional; do
+    release_manifest=$(helm get manifest app --kube-context "$APP_CONTEXT" -n "$namespace")
+    rollout_deployments=$(printf '%s\n' "$release_manifest" | ./workstation-workloads)
+    mapfile -t deployments <<<"$rollout_deployments"
+    for name in "${deployments[@]}"; do
         "${k[@]}" rollout status "deployment/$name" --timeout=8m
     done
     monitoring=$("${k[@]}" get externalsecret app-observability --ignore-not-found -o name)

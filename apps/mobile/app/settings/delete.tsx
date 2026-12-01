@@ -1,12 +1,14 @@
-import { type ComponentRef, useRef, useState } from 'react';
+import { type ComponentRef, useCallback, useRef, useState } from 'react';
 import { Redirect, useNavigation, useRouter } from 'expo-router';
-import { ActivityIndicator, Alert, Text, type TextInput } from 'react-native';
+import { ActivityIndicator, Keyboard, Text, type TextInput } from 'react-native';
+import { Dialog } from '@/components/dialog';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
 import { Button, ErrorState, Header, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
 import { useColors } from '@/theme';
+import { useFocusedActionScope } from '@/use-focused-action-scope';
 
 export default function DeleteAccount() {
   const router = useRouter();
@@ -19,6 +21,9 @@ export default function DeleteAccount() {
   const [deletionStarted, setDeletionStarted] = useState(false);
   const [codeAccepted, setCodeAccepted] = useState(false);
   const [codeError, setCodeError] = useState('');
+  const [confirmation, setConfirmation] = useState<{ current: () => boolean }>();
+  const clearConfirmationOnExit = useCallback(() => () => setConfirmation(undefined), []);
+  const { capture } = useFocusedActionScope(undefined, clearConfirmationOnExit);
   const codeRef = useRef<ComponentRef<typeof TextInput>>(null);
   const back = () => exitScreen(router, session.user?.username ? '/settings' : '/(auth)/profile-setup');
 
@@ -39,14 +44,21 @@ export default function DeleteAccount() {
   }
 
   function confirmDeletion() {
+    if (busy) return;
+    if (code.length !== 6) {
+      setCodeError('Enter the 6-digit code.');
+      codeRef.current?.focus();
+      return;
+    }
     if (codeAccepted) {
       deleteAccount();
       return;
     }
-    Alert.alert('Delete your account?', 'Your profile, rounds, and ballots will be removed.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete account', style: 'destructive', onPress: deleteAccount },
-    ]);
+    const current = capture();
+    if (current()) {
+      Keyboard.dismiss();
+      setConfirmation({ current });
+    }
   }
 
   return (
@@ -66,7 +78,7 @@ export default function DeleteAccount() {
                 onChangeText={(value) => { setCode(value); setCodeError(''); setError(undefined); }} editable={!busy && !codeAccepted} />
               <Notice message={error ?? ''} />
               <Button label={busy ? 'Working…' : codeAccepted ? 'Retry deletion' : 'Delete account'} variant="danger"
-                onPress={confirmDeletion} disabled={busy || code.length !== 6} />
+                onPress={confirmDeletion} disabled={busy} />
             </>
           ) : <Notice message={error ?? ''} />}
           <Button label={deletionStarted ? 'Resend code' : 'Email me a code'} variant={deletionStarted ? 'ghost' : 'primary'}
@@ -77,6 +89,13 @@ export default function DeleteAccount() {
               setDeletionStarted(true);
             }); }} />
         </>}
+      {confirmation && <Dialog title="Delete your account?" message="Your profile, rounds, and ballots will be removed."
+        onClose={() => setConfirmation(undefined)}>
+        <Button label="Delete account" variant="danger" onPress={() => {
+          setConfirmation(undefined);
+          if (confirmation.current()) deleteAccount();
+        }} />
+      </Dialog>}
     </ScrollScreen>
   );
 }

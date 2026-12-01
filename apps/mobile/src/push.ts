@@ -12,11 +12,6 @@ const accountPrefix = (account: string) => `push.device.${account}.`;
 const storageKey = (account: string, provider: string) => accountPrefix(account) + provider;
 
 const offerKey = (account: string) => accountPrefix(account) + 'permission-offer';
-const offeredOnInstallation = 'push.has-offered';
-
-export async function prepareNewProfilePushOffer(account: string) {
-  if (!await AsyncStorage.getItem(offerKey(account))) await AsyncStorage.setItem(offerKey(account), 'pending');
-}
 
 export async function clearDeletedPushDevices(account: string) {
   const keys = await AsyncStorage.getAllKeys();
@@ -100,32 +95,8 @@ export function phoneSubscription(account: string, provider: string, session: st
         }
         if (!valid()) return;
         if (!pushEnabled && !device) { show('unavailable'); return; }
-        if ((device || legacy || change !== undefined) && !await AsyncStorage.getItem(offeredOnInstallation)) {
-          await AsyncStorage.setItem(offeredOnInstallation, '1');
-        }
         if ((device || legacy) && await AsyncStorage.getItem(offerKey(account)) !== 'done') {
           await AsyncStorage.setItem(offerKey(account), 'done');
-        }
-        if (offer && change === undefined && !device && !legacy) {
-          const previous = await AsyncStorage.getItem(offerKey(account));
-          if (previous !== 'done') {
-            const status = await api.deviceStatus(probeId, session);
-            if (!valid()) return;
-            if (!status.available) { show('unavailable'); return; }
-            const permission = await pushPermission(false);
-            const knownInstallation = await AsyncStorage.getItem(offeredOnInstallation);
-            if (!valid()) return;
-            await AsyncStorage.setItem(offerKey(account), 'done');
-            await AsyncStorage.setItem(offeredOnInstallation, '1');
-            if (!valid()) return;
-            if (permission === 'undetermined') {
-              change = true;
-            } else if (permission === 'allowed' && (previous === 'pending' || knownInstallation)) {
-              show('off');
-              offer();
-              return;
-            }
-          }
         }
         const id = change === true && !device ? randomUUID() : device?.id ?? probeId;
         const permission = !pushEnabled || change === false ? 'undetermined' : await pushPermission(change === true);
@@ -164,6 +135,12 @@ export function phoneSubscription(account: string, provider: string, session: st
         if (!valid()) return;
         if (!status.available) { show('unavailable'); return; }
         if (!device || !allowed) {
+          if (offer && change === undefined && permission !== 'denied' && await AsyncStorage.getItem(offerKey(account)) !== 'done') {
+            if (!valid()) return;
+            await AsyncStorage.setItem(offerKey(account), 'done');
+            if (!valid()) return;
+            offer();
+          }
           show(permission === 'denied' ? 'blocked' : 'off');
           return;
         }

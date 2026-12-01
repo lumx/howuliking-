@@ -6,6 +6,7 @@ import { AppState, Linking, Platform, StyleSheet, useColorScheme } from 'react-n
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { isApiSessionCurrent, termsVersion } from '@/api';
 import { TermsConsent } from '@/components/terms-consent';
+import { AppDialog } from '@/components/dialog';
 import { randomUUID } from 'expo-crypto';
 import { nativeNotificationVisits, type NotificationTap } from '@/push-open';
 import { firebasePush } from '@/push-platform';
@@ -19,6 +20,7 @@ import { RoundUploadProvider } from '@/round-upload';
 import { addNetworkStateListener } from 'expo-network';
 import { readPhoneLibrary, syncReceipt } from '@/phone-templates';
 import { useColors } from '@/theme';
+import { ActivityReadProvider } from '@/activity-read';
 
 function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
   const router = useRouter();
@@ -32,9 +34,12 @@ function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
       if (!active) return;
       const target = nativeNotificationVisits.open(notification?.data, randomUUID, notification?.messageId);
       if (!target) return;
-      if (target.friend) router.navigate('/activity');
+      if (target.friend) {
+        router.navigate({ pathname: '/activity', params: { readNotificationId: target.activityId } });
+      }
       else if (target.destinationId) {
         router.push({ pathname: '/round/[id]', params: { id: target.destinationId,
+          readNotificationId: target.activityId,
           ...(target.routeKey && { pushInvite: target.routeKey }) } });
       }
       if (target.context) onTap({ ...target.context, occurredAt: new Date() });
@@ -52,7 +57,7 @@ function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
 }
 
 function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundColor: string }) {
-  const { accountBoundary, sessionAccountId, sessionId, user, demoMode } = useSession();
+  const { accountBoundary, sessionAccountId, sessionId, user, demoMode, signOutUnconfirmed, dismissSignOutWarning } = useSession();
   const [taps, setTaps] = useState<NotificationTap[]>([]);
   const previousAccount = useRef(sessionAccountId);
   const explicitLaunch = useRef<Promise<boolean>>(undefined);
@@ -125,12 +130,16 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
       <DataProvider key={accountBoundary}>
         <ProductAnalyticsProvider tap={taps[0]} consumed={consumed}>
           <RoundUploadProvider>
-            <StatusBar style={dark ? 'light' : 'dark'} />
-            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
-            {showTerms ? <TermsConsent global onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
+            <ActivityReadProvider>
+              <StatusBar style={dark ? 'light' : 'dark'} />
+              <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor } }} />
+              {showTerms ? <TermsConsent global onClose={() => setDismissedTermsFor(accountBoundary)} /> : null}
+            </ActivityReadProvider>
           </RoundUploadProvider>
         </ProductAnalyticsProvider>
       </DataProvider>
+      {signOutUnconfirmed && <AppDialog title="Signed out on this device"
+        message="We couldn’t confirm that the server ended your session." closeLabel="Done" onClose={dismissSignOutWarning} />}
     </>
   );
 }

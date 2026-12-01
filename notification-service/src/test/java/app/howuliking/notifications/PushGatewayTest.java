@@ -2,19 +2,107 @@ package app.howuliking.notifications;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import com.google.api.client.json.GenericJson;
+import com.google.api.client.json.gson.GsonFactory;
+import com.google.firebase.ErrorCode;
+import com.google.firebase.IncomingHttpResponse;
+import com.google.firebase.messaging.FirebaseMessagingException;
 import com.google.firebase.messaging.MessagingErrorCode;
+import com.google.firebase.messaging.SendResponse;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class PushGatewayTest {
     private final ApplicationContextRunner profiles = new ApplicationContextRunner()
             .withInitializer(new ConfigDataApplicationContextInitializer())
             .withUserConfiguration(FixturePushGateway.class, FirebasePushConfiguration.class, FirebasePushGateway.class);
+
+    private static final Instant NOW = Instant.parse("2026-12-01T10:00:00Z");
+
+    @Test
+    void projectOrUnspecifiedThrottlingPausesEvenWhenAnotherMessageWasAccepted() {
+        var throttled = failed(null, ErrorCode.RESOURCE_EXHAUSTED, 429, null,
+                Map.of("rEtRy-AfTeR", List.of("invalid", "180")));
+        var result = FirebasePushGateway.outcomes(List.of(accepted(), throttled), NOW);
+        assertThat(result.outcomes()).containsExactly(PushGateway.Outcome.ACCEPTED, PushGateway.Outcome.RETRY);
+        assertThat(result.cooldownUntil()).isEqualTo(NOW.plusSeconds(180));
+        assertThat(result.retryAfter(1)).isEqualTo(NOW.plusSeconds(180));
+
+        var project = failed(MessagingErrorCode.QUOTA_EXCEEDED, null, 429, quota("projects/123"),
+                Map.of("Retry-After", "bad header"));
+        assertThat(FirebasePushGateway.outcomes(List.of(project), NOW).cooldownUntil()).isEqualTo(NOW.plusSeconds(60));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"registrations/test-token", "topics/test-topic"})
+    void explicitDeviceAndTopicQuotasOnlyDelayAffectedJobs(String subject) {
+        var throttled = failed(MessagingErrorCode.QUOTA_EXCEEDED, null, 429, quota(subject),
+                Map.of("Retry-After", "Tue, 01 Dec 2026 10:04:00 GMT"));
+        var result = FirebasePushGateway.outcomes(List.of(throttled, throttled), NOW);
+        assertThat(result.cooldownUntil()).isNull();
+        assertThat(result.retryAfter(0)).isEqualTo(NOW.plusSeconds(240));
+        assertThat(result.retryAfter(1)).isEqualTo(NOW.plusSeconds(240));
+    }
+
+    @Test
+    void transientFailuresKeepPerJobDeadlinesAndWholeBatchOutagesPauseProject() {
+        var unavailable = failed(MessagingErrorCode.UNAVAILABLE, ErrorCode.UNAVAILABLE, 503, null, Map.of("Retry-After", "150"));
+        var internal = failed(MessagingErrorCode.INTERNAL, ErrorCode.INTERNAL, 500, null, Map.of());
+        var mixed = FirebasePushGateway.outcomes(List.of(unavailable, accepted()), NOW);
+        assertThat(mixed.cooldownUntil()).isNull();
+        assertThat(mixed.retryAfter(0)).isEqualTo(NOW.plusSeconds(150));
+        assertThat(mixed.retryAfter(1)).isNull();
+        var outage = FirebasePushGateway.outcomes(List.of(unavailable, internal), NOW);
+        assertThat(outage.cooldownUntil()).isEqualTo(NOW.plusSeconds(150));
+        assertThat(outage.retryAfter(1)).isEqualTo(outage.cooldownUntil());
+    }
+
+    private static String quota(String subject) {
+        return """
+                {"error":{"details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"subject":"%s"}]}]}}
+                """.formatted(subject);
+    }
+
+    private static SendResponse accepted() {
+        var response = mock(SendResponse.class);
+        when(response.isSuccessful()).thenReturn(true);
+        return response;
+    }
+
+    private static SendResponse failed(MessagingErrorCode code, ErrorCode error, int status, String body,
+            Map<String, Object> headers) {
+        var response = mock(SendResponse.class);
+        var failure = mock(FirebaseMessagingException.class);
+        var http = mock(IncomingHttpResponse.class);
+        when(response.getException()).thenReturn(failure);
+        when(failure.getMessagingErrorCode()).thenReturn(code);
+        when(failure.getErrorCode()).thenReturn(error);
+        when(failure.getHttpResponse()).thenReturn(http);
+        when(http.getStatusCode()).thenReturn(status);
+        when(http.getContent()).thenReturn(body);
+        when(http.getHeaders()).thenReturn(headers);
+        return response;
+    }
+
+    @Test
+    void distinguishesProviderErrorsFromPerTokenRetries() {
+        assertThat(FirebasePushGateway.indicatesProviderFailure(MessagingErrorCode.UNAVAILABLE, ErrorCode.UNAVAILABLE)).isTrue();
+        assertThat(FirebasePushGateway.indicatesProviderFailure(null, ErrorCode.DEADLINE_EXCEEDED)).isTrue();
+        assertThat(FirebasePushGateway.indicatesProviderFailure(MessagingErrorCode.QUOTA_EXCEEDED,
+                ErrorCode.RESOURCE_EXHAUSTED)).isFalse();
+        assertThat(FirebasePushGateway.indicatesProviderFailure(MessagingErrorCode.SENDER_ID_MISMATCH,
+                ErrorCode.PERMISSION_DENIED)).isFalse();
+    }
 
     @Test
     void subscriptionsOnlyDoesNotInstantiateFirebaseOrClaimWork() {
@@ -70,7 +158,7 @@ class PushGatewayTest {
                 fixture.prepare(List.of(job("non-fixture", 0)))).withMessageContaining("non-fixture registration");
         var batch = fixture.prepare(jobs);
         long started = System.nanoTime();
-        assertThat(batch.send()).containsExactly(PushGateway.Outcome.RETRY, PushGateway.Outcome.INVALID_DEVICE,
+        assertThat(batch.send().outcomes()).containsExactly(PushGateway.Outcome.RETRY, PushGateway.Outcome.INVALID_DEVICE,
                 PushGateway.Outcome.ACCEPTED, PushGateway.Outcome.REJECTED, PushGateway.Outcome.ACCEPTED);
         assertThat(System.nanoTime() - started).isGreaterThanOrEqualTo(20_000_000);
     }
@@ -80,9 +168,29 @@ class PushGatewayTest {
                 UUID.randomUUID(), attempts, true, Instant.now().plusSeconds(60), null, null);
     }
 
-    @Test
-    void hostedMessageBuildsWithBothPlatformConfigurations() {
-        assertThat(FirebasePushGateway.message(job("synthetic-token", 0))).isNotNull();
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            FRIEND_REQUEST | You have a friend request.
+            FRIEND_ACCEPTED | Your friend request was accepted.
+            ROUND_INVITE | You're invited to vote in a round.
+            FIRST_BALLOT | Your round has its first vote.
+            ROUND_CLOSED | Voting on your round has ended.
+            """)
+    void hostedMessageUsesTheSameCopyOnBothPlatforms(String kind, String body) throws Exception {
+        var job = new PushQueue.Delivery(UUID.randomUUID(), UUID.randomUUID(), "synthetic-token", kind,
+                UUID.randomUUID(), UUID.randomUUID(), 0, true, Instant.now().plusSeconds(60), null, null);
+        var json = GsonFactory.getDefaultInstance();
+        var payload = json.fromString(json.toString(FirebasePushGateway.message(job)), GenericJson.class);
+        var copy = Map.of("title", "how u liking?", "body", body);
+        var dispatchId = job.dispatchId().toString();
+
+        assertThat(payload.get("notification")).isEqualTo(copy);
+        assertThat(payload.get("apns")).isEqualTo(Map.of(
+                "payload", Map.of("aps", Map.of("alert", copy)),
+                "headers", Map.of("apns-collapse-id", dispatchId,
+                        "apns-expiration", Long.toString(job.expiresAt().getEpochSecond()))));
+        assertThat(payload.get("data")).isEqualTo(Map.of(
+                "dispatchId", dispatchId, "activityId", job.activityId().toString(), "kind", kind, "entityId", job.entityId().toString()));
     }
 
     @Test

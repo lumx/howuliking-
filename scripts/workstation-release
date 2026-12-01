@@ -3,18 +3,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Pass a fresh destination for each release. A failed run leaves no partial bundle.
-destination=${1:?Usage: scripts/workstation-release OUTPUT_DIRECTORY [SIGNED_WORKSTATION_APK]}
+destination=${1:?Usage: scripts/workstation-release OUTPUT_DIRECTORY [SIGNED_WORKSTATION_APK [PREVIOUS_WORKSTATION_APK]]}
 [[ ! -e "$destination" ]] || { echo "Destination already exists" >&2; exit 1; }
+rehearsal_cert=${WORKSTATION_REHEARSAL_CERT:-$(python3 scripts/workstation-release-settings.py read-cert "$PWD")}
 mkdir -p "$(dirname "$destination")"
 stage=$(mktemp -d "$(dirname "$destination")/.howuliking-package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 chart=config/benchmarks/workstation/chart
 helm package "$chart" --destination "$stage"
 cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-external-secrets.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,howuliking-visual-shadow.service,tunnel.json,photos-lifecycle.json} "$stage/"
+mkdir -p "$stage/config/workstation"
+python3 scripts/workstation-release-settings.py write-package "$PWD" "$stage" "$rehearsal_cert"
 packages=("$stage"/*.tgz)
 
 # Exercise the packaged chart. Fixture addresses and digests are never shipped as site values.
-args=(-n howuliking-live -f "$stage/values-production.yaml" -f "$stage/values-invited.yaml")
+args=(-n howuliking-live -f "$stage/values-production.yaml" -f "$stage/values-invited.yaml" -f "$stage/release-values.yaml")
 args+=(--set-string production.origin.connectorIP=10.42.0.1,production.origin.backendCIDR=10.42.0.0/24)
 helm template app "${packages[0]}" "${args[@]}" --set production.secretsOnly=true > "$stage/bootstrap.yaml"
 for image in api migrate sender nginx kratos pgdog redis model; do
@@ -32,8 +35,9 @@ rm "$stage/ocr-check.tmp"
 helm template app "${packages[0]}" "${args[@]}" --set production.senderMode=firebase > "$stage/push.yaml"
 helm template app "${packages[0]}" "${args[@]}" --set-string monitoring.umamiJournalEnvironment=beta > "$stage/journal.yaml"
 helm template app "${packages[0]}" "${args[@]}" --set-string production.playSigningSha256="$(printf 'AA:%.0s' {1..31})AA" > "$stage/store.yaml"
-python3 - "$stage" <<'PY'
+python3 - "$stage" "$rehearsal_cert" <<'PY'
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -45,9 +49,11 @@ profiles = json.loads(Path("apps/mobile/eas.json").read_text())["build"]
 store = profiles["live-store"]
 if (store["extends"] != "prod" or profiles["prod"]["distribution"] != "store"
         or store["env"]["SELF_REGISTRATION_POLICY"] != "server"
-        or store["env"]["STORE_PUSH_DISABLED"] != "true"
         or any(store["env"][key] != mobile[key] for key in ("EXPO_PUBLIC_API_URL", "EXPO_PUBLIC_AUTH_URL"))):
     sys.exit("Store candidate must use the persistent site and its runtime admission policy")
+if (profiles["workstation"]["extends"] != "dev"
+        or any(profiles[profile]["env"].get("MOBILE_PUSH_REQUIRED") != "true" for profile in ("dev", "prod"))):
+    sys.exit("The workstation and store mobile profiles must require Firebase push")
 if len(set(hosts)) != 2 or [rule.get("hostname") for rule in rules] != [*hosts, None]:
     sys.exit("Mobile and tunnel hostnames must agree")
 if rules[-1] != {"service": "http_status:404"}:
@@ -59,12 +65,22 @@ for host, rule in zip(hosts, rules):
         sys.exit("Invalid HTTPS origin for " + host)
 manifest = (stage / "rendered.yaml").read_text()
 store_render = (stage / "store.yaml").read_text()
-line = next(line for line in store_render.splitlines() if "delegate_permission/common.handle_all_urls" in line)
+association_bodies = re.findall(
+    r"(?m)^[ \t]*location\s+=\s+/\.well-known/assetlinks\.json\s*\{[^{}]*?"
+    r"\breturn\s+200\s+'([^'\n]+)';",
+    store_render,
+)
+if len(association_bodies) != 1:
+    sys.exit("Expected one rendered Nginx response for /.well-known/assetlinks.json")
+statements = json.loads(association_bodies[0])
+if not all(entry["target"]["namespace"] == "android_app"
+           and "delegate_permission/common.handle_all_urls" in entry["relation"] for entry in statements):
+    sys.exit("Invalid Android app-link statement in the store origin")
 associations = {entry["target"]["package_name"]: entry["target"]["sha256_cert_fingerprints"]
-                for entry in json.loads(line.split("'", 2)[1])}
+                for entry in statements}
 import runpy
 dev = runpy.run_path("scripts/workstation-check")
-if associations != {dev["PACKAGE"]: [dev["CERT"]], "com.howuliking.app": [":".join(["AA"] * 32)]}:
+if associations != {dev["PACKAGE"]: [sys.argv[2]], "com.howuliking.app": [":".join(["AA"] * 32)]}:
     sys.exit("Invalid Android store associations")
 for expected in ('if (!-f /run/admission/open)', 'name: app-public-registration, optional: true',
                  'SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: "true"'):
@@ -96,8 +112,9 @@ for name, enabled in (("rendered.yaml", False), ("push.yaml", True)):
         if header + "  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}" not in rendered:
             sys.exit(f"{service} requires one replica and a ready replacement during rollout in {name}")
     has_subscription_egress = "metadata: {name: notification-subscriptions-egress}" in rendered
-    if has_subscription_egress != (not enabled):
-        sys.exit("Unexpected subscriptions-only egress policy in " + name)
+    has_firebase_egress = "metadata: {name: notification-firebase-egress}" in rendered
+    if has_subscription_egress != (not enabled) or has_firebase_egress != enabled:
+        sys.exit("Unexpected sender egress policy in " + name)
     targets = {doc.split("  name: ", 1)[1].splitlines()[0] for doc in rendered.split("\n---")
                if "\nkind: ExternalSecret\n" in doc}
     optional = {"app-sender", "app-firebase"}
@@ -121,6 +138,9 @@ for expected in (f'RATING_PUBLIC_URL, value: "https://{hosts[0]}"', f'RATING_JWT
 PY
 rm "$stage/store.yaml" "$stage/bootstrap.yaml" "$stage/rendered.yaml" "$stage/push.yaml" "$stage/journal.yaml"
 helm pull external-secrets --repo https://charts.external-secrets.io --version 2.15.0 --destination "$stage"
+checksum=(shasum -a 256)
+if command -v sha256sum >/dev/null; then checksum=(sha256sum); fi
+(cd "$stage" && printf '%s  %s\n' ed94d41cc67e392ea45e370345eb491b0fdc21387f1aaaefcf8e2e6c85089e1d external-secrets-2.15.0.tgz | "${checksum[@]}" -c -)
 mkdir -p "$stage/docs/adr" "$stage/docs/runbooks" "$stage/config/pgdog"
 # The optional standalone Umami instance uses the same relative build and SQL paths as the checkout.
 mkdir -p "$stage/config/images/postgres" "$stage/config/images/umami" "$stage/config/umami" "$stage/scripts/analytics"
@@ -138,14 +158,18 @@ cp scripts/analytics/{backup,restore-choices} "$stage/scripts/analytics/"
 mkdir -p "$stage/config/workstation"
 cp config/workstation/{postgres-1g,notification-subscriptions}.sql "$stage/config/workstation/"
 cp config/pgdog/hosted.example.toml "$stage/config/pgdog/"
-cp scripts/{admit-beta-account.mjs,workstation-db,workstation-deploy,workstation-check,workstation-admission,workstation-android,workstation-fcm,workstation-grafana,workstation-storage,workstation-k3d-mounts,workstation-media,workstation-media-lifecycle} "$stage/"
-extra=()
+cp scripts/{admit-beta-account.mjs,workstation-db,workstation-deploy,workstation-check,workstation-workloads,workstation-admission,workstation-android,workstation-fcm,workstation-grafana,workstation-storage,workstation-k3d-mounts,workstation-media,workstation-media-lifecycle} "$stage/"
+cp scripts/workstation-images "$stage/"
+cp scripts/workstation-release-settings.py "$stage/scripts/"
+cp scripts/restore-push-audience.sql "$stage/scripts/"
 if [[ -n ${2:-} ]]; then
-    python3 - "$2" <<'PYAPK'
+    python3 - "$2" "$stage" "$rehearsal_cert" "${3:-}" <<'PYAPK'
+import hashlib
 import json
 import os
 import re
 from pathlib import Path
+from pathlib import PurePosixPath, PureWindowsPath
 import runpy
 import subprocess
 import sys
@@ -155,16 +179,55 @@ signers = sorted((sdk / "build-tools").glob("*/apksigner"))
 if not signers:
     sys.exit("Set ANDROID_HOME to the SDK with Android build tools")
 signer = signers[-1]
-certs = subprocess.check_output([signer, "verify", "--print-certs", sys.argv[1]], text=True)
+settings = runpy.run_path("scripts/workstation-release-settings.py")
+settings["verify_apk_signer"](signer, sys.argv[1], sys.argv[3])
+try:
+    with ZipFile(sys.argv[1]) as apk:
+        app_config_bytes = apk.read("assets/app.config")
+    app_config = json.loads(app_config_bytes)
+except (KeyError, json.JSONDecodeError):
+    sys.exit("Signed APK is missing valid compiled Expo app config")
+for platform in ("android", "ios"):
+    client_path = app_config.get(platform, {}).get("googleServicesFile")
+    if isinstance(client_path, str) and (
+            PurePosixPath(client_path).is_absolute() or PureWindowsPath(client_path).is_absolute()):
+        sys.exit("APK Expo config must not embed an absolute Firebase client path")
 expected = runpy.run_path("scripts/workstation-check")
-if expected["CERT"].replace(":", "").lower() not in certs.lower():
-    sys.exit("Unexpected workstation signing certificate")
-manifest = subprocess.check_output([signer.with_name("aapt"), "dump", "badging", sys.argv[1]], text=True)
-if not manifest.startswith("package: name='" + expected["PACKAGE"] + "'"):
+def package_metadata(apk_path):
+    output = subprocess.check_output([signer.with_name("aapt"), "dump", "badging", apk_path], text=True)
+    match = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", output, re.MULTILINE)
+    if not match:
+        sys.exit("Could not read Android package version metadata")
+    return {"package": match.group(1), "androidVersionCode": int(match.group(2)), "version": match.group(3)}
+metadata = package_metadata(sys.argv[1])
+app = json.loads(Path("apps/mobile/app.json").read_text())["expo"]
+workstation = json.loads(Path("apps/mobile/eas.json").read_text())["build"]["workstation"]
+package = app["android"]["package"] + ".dev"
+if expected["PACKAGE"] != package or workstation.get("extends") != "dev":
+    sys.exit("The workstation profile must resolve to the dev app package")
+if (metadata["package"] != package or metadata["androidVersionCode"] != app["android"]["versionCode"]
+        or metadata["version"] != app["version"]):
     sys.exit("Unexpected Android package")
+upgrade_from = None
+if sys.argv[4]:
+    settings["verify_apk_signer"](signer, sys.argv[4], sys.argv[3])
+    previous = package_metadata(sys.argv[4])
+    if previous["package"] != package:
+        sys.exit("Previous APK must have the same app package")
+    if previous["androidVersionCode"] >= metadata["androidVersionCode"]:
+        sys.exit("New APK version code must be greater than the previous signed APK")
+    upgrade_from = {
+        **previous,
+        "sha256": hashlib.sha256(Path(sys.argv[4]).read_bytes()).hexdigest(),
+        "signingCertificateSha256": sys.argv[3],
+    }
 aapt = signer.with_name("aapt")
 resources = subprocess.check_output([aapt, "dump", "--values", "resources", sys.argv[1]], text=True)
 project = runpy.run_path("scripts/workstation-fcm")["PROJECT"]
+plugin = Path("apps/mobile/plugins/release-push.cjs").read_text()
+plugin_project = re.search(r"const projectId = '([^']+)';", plugin)
+if not plugin_project or plugin_project.group(1) != project:
+    sys.exit("The native Firebase plugin and workstation sender project differ")
 def string_resource(name):
     match = re.search(r"resource \S+ \S+:string/" + name + r':[^\n]*\n\s*\(string8\) "([^"]+)"', resources)
     if not match:
@@ -177,18 +240,57 @@ xml = subprocess.check_output([aapt, "dump", "xmltree", sys.argv[1], "AndroidMan
 if ("android.permission.POST_NOTIFICATIONS" not in xml or "com.google.firebase.MESSAGING_EVENT" not in xml
         or not re.search(r'="firebase_messaging_auto_init_enabled"[^\n]*\n[^\n]*android:value\([^)]*\)=\(type 0x12\)0x0\b', xml)):
     sys.exit("Expected the Android messaging service, notification permission and disabled FCM auto-init")
+native_manifest_components = (
+    "io.invertase.firebase.app.ReactNativeFirebaseAppInitProvider",
+    "io.invertase.firebase.messaging.ReactNativeFirebaseMessagingService",
+    "com.google.firebase.messaging.FirebaseMessagingService",
+    "com.google.firebase.provider.FirebaseInitProvider",
+)
+if any(component not in xml for component in native_manifest_components):
+    sys.exit("The compiled Android manifest is missing the Firebase app provider or messaging services")
 with ZipFile(sys.argv[1]) as apk:
+    dex = b"\n".join(apk.read(name) for name in apk.namelist()
+                     if re.fullmatch(r"classes(?:\d+)?\.dex", name))
+    native_dex_markers = {
+        "firebaseInitProvider": dex.count(b"FirebaseInitProvider"),
+        "firebaseMessagingService": dex.count(b"FirebaseMessagingService"),
+        "reactNativeFirebase": dex.count(b"ReactNativeFirebase"),
+    }
+    if not all(native_dex_markers.values()):
+        sys.exit("The compiled DEX is missing Firebase initialization or RNFirebase messaging modules")
     abis = {n.split("/")[1] for n in apk.namelist() if n.startswith("lib/")}
-    config = apk.read("assets/app.config")
-    if json.loads(config)["extra"]["firebasePush"] != {"android": True, "ios": False}:
+    source_hash = settings["mobile_source_hash"](Path.cwd())
+    if (app_config["extra"]["firebasePush"] != {"android": True, "ios": False}
+            or app_config["extra"]["profile"] != "dev"):
         sys.exit("Expected the internal Android push configuration")
-    if not {"x86_64", "arm64-v8a"} <= abis or not all(host in config for host in (
-        b"https://howuliking-api.zhaveli.com", b"https://howuliking-auth.zhaveli.com"
+    if app_config["extra"].get("mobileSourceSha256") != source_hash:
+        sys.exit("APK mobile source hash does not match the source being packaged")
+    config = app_config_bytes
+    origins = workstation.get("env", {})
+    if (not {"x86_64", "arm64-v8a"} <= abis or not all(
+        origins[key].encode() in config for key in ("EXPO_PUBLIC_API_URL", "EXPO_PUBLIC_AUTH_URL")
     )):
         sys.exit("Expected the workstation APK for both release architectures")
+apk_evidence = {
+    "file": "android-workstation.apk",
+    "sha256": hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest(),
+    "package": package,
+    "version": app["version"],
+    "androidVersionCode": app["android"]["versionCode"],
+    "signingCertificateSha256": sys.argv[3],
+    "firebaseProject": project,
+    "apiOrigin": origins["EXPO_PUBLIC_API_URL"],
+    "authOrigin": origins["EXPO_PUBLIC_AUTH_URL"],
+    "mobileSourceSha256": source_hash,
+    "abis": sorted(abis),
+    "nativePush": True,
+    "nativeManifestComponents": list(native_manifest_components),
+    "nativeDexMarkers": native_dex_markers,
+    "upgradeFrom": upgrade_from,
+}
+(Path(sys.argv[2]) / "apk-evidence.json").write_text(json.dumps(apk_evidence, indent=2) + "\n")
 PYAPK
     cp "$2" "$stage/android-workstation.apk"
-    extra+=(android-workstation.apk)
 fi
 for adr_doc in docs/adr/*.md docs/adr/*/*.md; do
     mkdir -p "$stage/${adr_doc%/*}"
@@ -196,11 +298,12 @@ for adr_doc in docs/adr/*.md docs/adr/*/*.md; do
 done
 mkdir -p "$stage/docs/diagrams"
 cp docs/diagrams/{beta-capacity,beta-deployment}.{dot,svg} "$stage/docs/diagrams/"
-cp docs/runbooks/{production-secrets.md,application-chart.md,workstation-benchmarks.md,workstation-observability.md,workstation-resource-budget.md,workstation-production-tuning.md,workstation-postgres.md,umami.md,android-push-release-check.md} "$stage/docs/runbooks/"
-cp docs/runbooks/moderation-{prototype.md,paired-evaluation.md,model-selection.md,model-results.csv,visual-study.md,ocr-and-two-images.md,ocr-results.jsonl,stock-image-benchmarks.md,stock-image-results.jsonl,stock-3090-results.jsonl,workstation-image-policy.csv,independent-holdout.md,holdout-results.csv} "$stage/docs/runbooks/"
+cp docs/runbooks/README.md "$stage/docs/runbooks/"
+cp docs/runbooks/moderation-{model-results.csv,ocr-results.jsonl,stock-image-results.jsonl,stock-3090-results.jsonl,workstation-image-policy.csv,holdout-results.csv} "$stage/docs/runbooks/"
 cp docs/moderation-deep-research-brief.docx "$stage/docs/"
-checksum=(shasum -a 256)
-if command -v sha256sum >/dev/null; then checksum=(sha256sum); fi
-(cd "$stage" && "${checksum[@]}" *.tgz *.yaml *.conf *.service *.json *.mjs workstation-* ${extra[@]+"${extra[@]}"} apps/moderation/* config/pgdog/*.toml config/workstation/*.sql config/images/*/Dockerfile config/umami/*.sql scripts/umami-init scripts/analytics/* scripts/moderation-paired-prototype/*.py scripts/fixtures/*.json scripts/fixtures/*.csv docs/moderation-deep-research-brief.docx docs/adr/*.md docs/adr/*/*.md docs/runbooks/* docs/diagrams/* > SHA256SUMS)
+python3 scripts/workstation-release-settings.py write-evidence "$PWD" "$stage"
+# Include linked files in the exact working-tree version used by this package.
+python3 scripts/workstation-release-docs.py "$PWD" "$stage"
 mv "$stage" "$destination"
 echo "Verified release package in $destination"
+echo "Operator flows: $destination/docs/runbooks/README.md"

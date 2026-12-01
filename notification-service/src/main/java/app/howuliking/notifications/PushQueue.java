@@ -2,6 +2,7 @@ package app.howuliking.notifications;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -18,32 +19,48 @@ class PushQueue {
     static final int MAX_ATTEMPTS = 6;
     private final JdbcClient jdbc;
     private final boolean measure;
+    private final String firebaseProject;
 
     PushQueue(JdbcClient jdbc) {
         this(jdbc, false);
     }
 
+    PushQueue(JdbcClient jdbc, boolean measure) {
+        this(jdbc, measure, "");
+    }
+
     @Autowired
-    PushQueue(JdbcClient jdbc, @Value("${RATING_PRODUCT_ANALYTICS_ENABLED:false}") boolean measure) {
+    PushQueue(JdbcClient jdbc, @Value("${RATING_PRODUCT_ANALYTICS_ENABLED:false}") boolean measure,
+            @Value("${RATING_FIREBASE_PROJECT_ID:}") String firebaseProject) {
         this.measure = measure;
         this.jdbc = jdbc;
+        this.firebaseProject = firebaseProject;
     }
 
     int claimDue(UUID claim) {
         return jdbc.sql("""
                 with due as (
                     select activity_id, device_id from push_deliveries where next_attempt_at <= now()
+                      and not exists (select from push_firebase_cooldowns
+                          where project_id = :project and blocked_until > now())
                     order by next_attempt_at, activity_id, device_id limit :limit for update skip locked
                 )
                 update push_deliveries d set delivery_claim = :claim, next_attempt_at = now() + interval '2 minutes'
                 from due where (d.activity_id, d.device_id) = (due.activity_id, due.device_id)
-                """).param("claim", claim).param("limit", BATCH_SIZE).update();
+                """).param("claim", claim).param("limit", BATCH_SIZE).param("project", firebaseProject).update();
     }
 
     @Transactional
     List<Delivery> forDispatch(UUID claim) {
         // The committed claim releases the row locks before eligibility is checked and FCM is called.
         return jdbc.sql("""
+                with cooldown as (
+                    select blocked_until from push_firebase_cooldowns
+                    where project_id = :project and blocked_until > now()
+                ), deferred as (
+                    update push_deliveries d set delivery_claim = null, next_attempt_at = c.blocked_until
+                    from cooldown c where d.delivery_claim = :claim and d.next_attempt_at > now()
+                )
                 select d.activity_id, d.device_id, p.token, a.kind, a.entity_id, a.user_id,
                     d.attempts, v.id is not null and coalesce(case a.kind
                         when 'FRIEND_REQUEST' then v.pending and coalesce(n.friend_activity, true)
@@ -61,8 +78,9 @@ class PushQueue {
                     else a.created_at + interval '24 hours' end) as deadline) expiry
                 left join visible_activity v on v.id = a.id
                 left join notification_preferences n on n.user_id = a.user_id
-                where d.delivery_claim = :claim and d.next_attempt_at > now()
-                """).param("claim", claim).param("maxAttempts", MAX_ATTEMPTS).query((rs, row) -> new Delivery(rs.getObject(1, UUID.class),
+                where d.delivery_claim = :claim and d.next_attempt_at > now() and not exists (select from cooldown)
+                """).param("claim", claim).param("project", firebaseProject)
+                .param("maxAttempts", MAX_ATTEMPTS).query((rs, row) -> new Delivery(rs.getObject(1, UUID.class),
                         rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getObject(5, UUID.class),
                         rs.getObject(6, UUID.class), rs.getInt(7), rs.getBoolean(8), rs.getTimestamp(9).toInstant(),
                         rs.getString(10), rs.getString(11))).list();
@@ -119,16 +137,32 @@ class PushQueue {
                 .param("devices", new SqlArrayValue("uuid", jobs.stream().map(Delivery::deviceId).toArray())).update();
     }
 
-    void retryBatch(UUID claim, List<Delivery> jobs) {
-        if (jobs.isEmpty()) return;
+    boolean extendCooldown(Instant until) {
+        if (until == null || firebaseProject.isEmpty()) return false;
+        return jdbc.sql("""
+                insert into push_firebase_cooldowns(project_id, blocked_until) values (:project, :until)
+                on conflict (project_id) do update set blocked_until = excluded.blocked_until
+                where push_firebase_cooldowns.blocked_until < excluded.blocked_until
+                """).param("project", firebaseProject).param("until", until.atOffset(ZoneOffset.UTC)).update() > 0;
+    }
+
+    record Retry(Delivery job, Instant notBefore) {}
+
+    void retryBatch(UUID claim, List<Retry> retries) {
+        if (retries.isEmpty()) return;
         jdbc.sql("""
                 update push_deliveries d set attempts = d.attempts + 1, delivery_claim = null,
-                    next_attempt_at = now() + (interval '1 minute' * power(2, d.attempts) * (1 + random() * 0.25))
-                from unnest(cast(:activities as uuid[]), cast(:devices as uuid[])) j(activity, device)
+                    next_attempt_at = greatest(j.not_before,
+                        now() + (interval '1 minute' * power(2, d.attempts) * (1 + random() * 0.25)))
+                from unnest(cast(:activities as uuid[]), cast(:devices as uuid[]), cast(:notBefore as timestamptz[]))
+                    j(activity, device, not_before)
                 where d.delivery_claim=:claim and d.activity_id=j.activity and d.device_id=j.device
                 """).param("claim", claim)
-                .param("activities", new SqlArrayValue("uuid", jobs.stream().map(Delivery::activityId).toArray()))
-                .param("devices", new SqlArrayValue("uuid", jobs.stream().map(Delivery::deviceId).toArray())).update();
+                .param("activities", new SqlArrayValue("uuid", retries.stream().map(retry -> retry.job().activityId()).toArray()))
+                .param("devices", new SqlArrayValue("uuid", retries.stream().map(retry -> retry.job().deviceId()).toArray()))
+                .param("notBefore", new SqlArrayValue("timestamptz", retries.stream()
+                        .map(retry -> retry.notBefore() == null ? null : retry.notBefore().atOffset(ZoneOffset.UTC)).toArray()))
+                .update();
     }
 
     @Transactional
