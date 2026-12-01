@@ -8,7 +8,7 @@ From the repository root on the beta workstation, use the private kubeconfig and
 
 ```sh
 export KUBECONFIG="$HOME/.local/share/howuliking-beta/kubernetes/kubeconfig"
-export PATH="$PWD/.data/workstation-bench/tools:$PATH"
+export PATH="${KUBECONFIG%/*}/tools:$PATH"
 scripts/workstation-check cluster --context k3d-howuliking-beta --namespace howuliking-beta \
   --connector-container howuliking-beta-cloudflared
 ```
@@ -26,7 +26,7 @@ helm show chart "$CHART_ARCHIVE"
 helm --kube-context k3d-howuliking-beta -n howuliking-beta list --filter '^app$' -o json
 ```
 
-Use the [application chart notes](application-chart.md#checking-the-existing-fedora-private-beta) for deployment details. For public failures, follow [Cloudflare, tunnel and origin troubleshooting](../adr/done/0012-workstation-invited-release.md#cloudflare-tunnel-and-origin-troubleshooting). For firing alerts, open the [private alert inbox](workstation-observability.md#private-alert-inbox).
+For an application-only upgrade, verify a protected database backup, render the installed chart with the pinned image overrides, and confirm the intended resource diff. Run compatible Flyway migrations on the existing primary and refresh any runtime grants before starting the replacement workloads. The 2 December rollout used this sequence while preserving the existing site values. [Recorded rollout](../adr/done/workstation-release-evidence.md#android-012-and-activity-rollout-on-2-december-2026) Use the [application chart notes](application-chart.md#checking-the-existing-fedora-private-beta) for deployment details. For public failures, follow [Cloudflare, tunnel and origin troubleshooting](../adr/done/0012-workstation-invited-release.md#cloudflare-tunnel-and-origin-troubleshooting). For firing alerts, open the [private alert inbox](workstation-observability.md#private-alert-inbox).
 
 ## Fresh native K3s workstation
 

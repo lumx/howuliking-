@@ -2,6 +2,16 @@
 
 Recorded through 28 November 2026. The Mac, the disposable workstation benchmark and the persistent private installation have different credentials, workloads and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## Android 0.1.2 and Activity rollout on 2 December 2026
+
+The invited beta used source commit `47a5bd508e19938a0e8ce1af91bf6e97e081958c`. The tested application binaries passed 132 API tests and 35 sender tests. Mobile tests, TypeScript, source lint, API generation and bundle checksums passed.
+
+- The existing `howuliking-beta` database advanced from Flyway V49 to V53 after a protected PostgreSQL backup passed its archive inventory and checksum checks. The rollout verified the restricted Firebase sender grant on `push_firebase_cooldowns`. Helm revision 16 retained the installed chart and changed only the pinned API, migration and sender images. Both workloads reached 1/1 readiness.
+- Revision 17 used chart `0.15.1+public.1`. Its rollout changed the ingress route ConfigMap and reload checksum to serve the previously committed homepage and child safety pages. The homepage, child safety, support, privacy, terms and deletion pages returned HTTP 200 through Cloudflare. Registration remained invite-only. The two Activity routes returned HTTP 401 without a session.
+- The APK is `com.howuliking.app.dev` version 0.1.2, build 3, with `arm64-v8a` and `x86_64` support and the site's trusted signing certificate. Installing it over the existing build 1 beta emulator preserved the package UID and first-install time. The app launched and stayed running on Android 17. A full download through the temporary Cloudflare link matched SHA-256 `9db0133b28a45792003d13d65272428ed5415e8a7bdecaff8df78e0da81751a0`.
+
+Physical tray delivery, secure-lock arrival and two-device inbox verification remain in the [signed-device checklist](../../runbooks/android-push-release-check.md#verify-the-notification-inbox).
+
 ## Database, release and APK preparation on the Mac
 
 - [x] Built the signed dual-ABI workstation APK and launched it on a fresh arm64 emulator to the invited email field.
