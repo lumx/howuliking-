@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { act } from 'react';
+import { act, createElement, useLayoutEffect } from 'react';
 import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
 const react = JSON.stringify(import.meta.resolve('react'));
 registerProvider('template-discovery.tsx', {
   '@react-native-async-storage/async-storage': `export default {
     getItem: async key => fixture.storage?.get(key) ?? null,
-    setItem: async (key, value) => fixture.storage.set(key, value),
+    setItem: async (key, value) => {
+      if (fixture.saveFailure) throw new Error('Storage unavailable');
+      fixture.storage.set(key, value);
+    },
   };`,
   './safety-report-dialog': 'export const SafetyReportDialog = props => { fixture.reportDialog = props; return null; };',
   'expo-router': `import { useEffect } from ${react}; export const useFocusEffect = cb => useEffect(cb, [cb]); export const useRouter = () => ({});`,
@@ -19,15 +22,22 @@ registerProvider('template-discovery.tsx', {
       if (onPress) fixture.cardStyles?.set(onPress, Object.assign({}, ...[style].flat().filter(Boolean)));
       return children;
     }
-    export function Text({ accessibilityRole, children }) {
+    export function Text({ accessibilityRole, dynamicTypeRamp, children }) {
       if (typeof children === 'string') {
         fixture.text?.add(children);
         if (children.startsWith('@singer ·')) fixture.header = children;
-        if (accessibilityRole === 'header' && children !== 'Questions in this set') fixture.resultsHeading = children;
+        if (accessibilityRole === 'header' && children !== 'Questions in this set') {
+          if (dynamicTypeRamp === 'title3') fixture.resultsHeading = children;
+          fixture.headings?.add(children);
+        }
       }
       return null;
     }
     export function Pressable({ accessibilityLabel, children, onPress }) {
+      if (accessibilityLabel?.startsWith('Filter and sort')) {
+        fixture.filter = onPress;
+        return children;
+      }
       fixture.expand = onPress;
       fixture.listingLabel = accessibilityLabel;
       fixture.previews?.set(accessibilityLabel, onPress);
@@ -57,7 +67,7 @@ registerProvider('template-discovery.tsx', {
   './ui': `export const SearchField = ({ onChangeText }) => { fixture.query = onChangeText; return null; }, Divider = () => null, ErrorState = () => null;
     export const Button = props => {
       if (props.label.startsWith('Filter and sort')) fixture.filter = props.onPress;
-      if (props.label === 'Set as my default') fixture.saveDefault = props.onPress;
+      if (props.label === 'Set as my default') fixture.saveDefault = props;
       if (props.label === 'Use template') fixture.useTemplate = props.onPress;
       if (props.label === 'Report') {
         fixture.report = props;
@@ -67,18 +77,22 @@ registerProvider('template-discovery.tsx', {
     };
     export const Notice = props => { if (props.message) fixture.notice = props; return null; };
     export const ButtonRow = ({ children }) => children;
-    export const IconButton = () => null;`,
+    export const IconButton = () => null;
+    export const useSelectionColors = () => ({});`,
   '@/client-policy': 'export const searchDebounceMs = 1;',
   '@/use-focused-reload': `export * from ${JSON.stringify(import.meta.resolve('../src/use-focused-reload.ts'))};`,
-  './template-tags': 'export const TagPicker = () => null, TemplateTags = () => null, templateTagLabel = id => id;',
-  './template-art': 'export const TemplateCover = () => null, TemplateThumbnail = () => null;',
+  './template-tags': 'export const TagPicker = ({ onChange }) => { fixture.changeTags = onChange; return null; }, TemplateTags = () => null, templateTagLabel = id => id;',
+  './template-art': `export const TemplateCover = () => null, TemplateThumbnail = ({ template, preferTopic }) => {
+    fixture.thumbnails?.set(template.id, preferTopic);
+    return null;
+  };`,
   './listing-podium': `import { useLayoutEffect } from ${react};
     export const templatePositions = [1, 2, 3];
-    export function TemplateHighlight({template, position, expanded, useCount}) {
+    export function TemplateHighlight({template, position, expanded, useCount, discovery, preferTopic}) {
       useLayoutEffect(() => {
-        fixture.podium.set(template.id, {position, expanded, useCount});
+        fixture.podium.set(template.id, {position, expanded, useCount, discovery, preferTopic});
         return () => { fixture.podium.delete(template.id); };
-      }, [template.id, position, expanded, useCount]);
+      }, [template.id, position, expanded, useCount, discovery, preferTopic]);
       return null;
     }`,
   './dialog': 'export const Dialog = ({children, onClose}) => { fixture.done = onClose; return children; };',
@@ -86,7 +100,7 @@ registerProvider('template-discovery.tsx', {
   './gallery-icon': 'export const TopicIcon = () => null, GalleryIcon = () => null;',
   './star-score': 'export const StarPicker = ({ onChange }) => { fixture.rateTemplate = onChange; return null; };',
   '@/theme': `export const spacing = { sm: 8, md: 16, lg: 24 }, listRowInsets = { paddingHorizontal: spacing.sm },
-    typography = {}, useColors = () => ({}), themedStyles = factory => () => factory(useColors());`,
+    radius = { control: 10 }, typography = {}, useColors = () => ({}), themedStyles = factory => () => factory(useColors());`,
 });
 
 const { DirectoryBrowser, ListingCard } = await import('../src/components/template-discovery.tsx');
@@ -251,12 +265,12 @@ async function settleSearch() {
 
 async function chooseSort(fixture, label) {
   await act(async () => fixture.filter());
-  await act(async () => fixture.sorts.get(label)());
+  await act(async () => (fixture.sorts.get(label) ?? fixture.sorts.get(label + ' · Default'))());
   await act(async () => fixture.done());
   await settleSearch();
 }
 
-test('Discover restores an account’s saved browse sort and starts text searches with Best match', async () => {
+test('Discover defaults to Most used, restores saved browse sorts and starts text searches with Best match', async () => {
   const requests = [];
   const fixture = globalThis.fixture = {
     storage: new Map(), sorts: new Map(),
@@ -268,30 +282,127 @@ test('Discover restores an account’s saved browse sort and starts text searche
   let screen = await open('viewer');
   try {
     await settleSearch();
-    assert.equal(requests.at(-1).sort, 'newest');
+    assert.equal(requests.at(-1).sort, 'used');
+    assert.equal(fixture.storage.has('hul-discover-sort:viewer'), false);
     await act(async () => fixture.filter());
-    await act(async () => fixture.sorts.get('Most used')());
-    await act(async () => fixture.saveDefault());
+    assert.equal(fixture.saveDefault.disabled, false);
+    await act(async () => fixture.sorts.get('Newest')());
+    fixture.saveFailure = true;
+    await act(async () => fixture.saveDefault.onPress());
+    assert.match(fixture.notice.message, /Couldn’t save/);
+    assert.equal(fixture.storage.has('hul-discover-sort:viewer'), false);
+    fixture.saveFailure = false;
+    await act(async () => fixture.saveDefault.onPress());
+    assert.equal(fixture.notice.message, 'Default sort saved.');
+    assert.ok(fixture.sorts.has('Newest · Default'));
     await act(async () => fixture.done());
-    assert.equal(fixture.storage.get('hul-discover-sort:viewer'), 'used');
+    assert.equal(fixture.storage.get('hul-discover-sort:viewer'), 'newest');
     await screen.close();
     screen = await open('viewer');
     await settleSearch();
-    assert.equal(requests.at(-1).sort, 'used');
+    assert.equal(requests.at(-1).sort, 'newest');
     await act(async () => fixture.query('Games'));
     await settleSearch();
     assert.equal(requests.at(-1).sort, 'match');
+    await act(async () => fixture.filter());
+    assert.equal(fixture.saveDefault.disabled, true);
+    await act(async () => fixture.sorts.get('Newest · Default')());
+    assert.equal(fixture.saveDefault.disabled, false);
+    await act(async () => fixture.done());
     await act(async () => fixture.query(''));
     await settleSearch();
-    assert.equal(requests.at(-1).sort, 'used');
+    assert.equal(requests.at(-1).sort, 'newest');
     await chooseSort(fixture, 'Top rated');
     assert.equal(requests.at(-1).sort, 'rated');
-    assert.equal(fixture.storage.get('hul-discover-sort:viewer'), 'used');
+    assert.equal(fixture.storage.get('hul-discover-sort:viewer'), 'newest');
     await screen.close();
-    fixture.storage.set('hul-discover-sort:other', 'toString');
+    fixture.storage.set('hul-discover-sort:other', 'rated');
     screen = await open('other');
     await settleSearch();
-    assert.equal(requests.at(-1).sort, 'newest');
+    assert.equal(requests.at(-1).sort, 'rated');
+    await screen.close();
+    fixture.storage.set('hul-discover-sort:invalid', 'toString');
+    screen = await open('invalid');
+    await settleSearch();
+    assert.equal(requests.at(-1).sort, 'used');
+  } finally {
+    await screen.close();
+    delete globalThis.fixture;
+  }
+});
+
+function StarterSuggestions({ fixture }) {
+  useLayoutEffect(() => {
+    fixture.startersVisible = true;
+    return () => { fixture.startersVisible = false; };
+  }, [fixture]);
+  return null;
+}
+
+test('Discover suggests starters only after a successful unfiltered browse with no measured uses', async () => {
+  let browse = Promise.withResolvers();
+  const unusedListing = { ...listing, useCount: 0 };
+  const fixture = globalThis.fixture = {
+    podium: new Map(), previews: new Map(), sorts: new Map(),
+    search(_cursor, params) {
+      return !params.favourites && params.sort === 'used' && !params.q && !params.tags
+        ? browse.promise : { items: [unusedListing] };
+    },
+  };
+  const open = favourites => mountProvider(DirectoryBrowser, () => null, {
+    sessionId: 'session', owner: 'viewer', favourites, onUse() {},
+    starterSuggestions: createElement(StarterSuggestions, { fixture }),
+  });
+  let screen = await open(false);
+  try {
+    await settleSearch();
+    assert.ok(!fixture.startersVisible);
+
+    await act(async () => browse.resolve({ items: [unusedListing] }));
+    assert.ok(fixture.startersVisible);
+    assert.equal(fixture.resultsHeading, 'From the directory');
+    assert.deepEqual(fixture.list.data, [unusedListing]);
+    assert.equal(fixture.podium.size, 0);
+    assert.ok([...fixture.previews.keys()].every(label => !label.includes('measured')));
+
+    await chooseSort(fixture, 'Newest');
+    assert.ok(!fixture.startersVisible);
+    await chooseSort(fixture, 'Most used');
+    assert.ok(fixture.startersVisible);
+
+    await act(async () => fixture.filter());
+    await act(async () => fixture.changeTags(['games']));
+    await act(async () => fixture.done());
+    await settleSearch();
+    assert.ok(!fixture.startersVisible);
+    await act(async () => fixture.filter());
+    await act(async () => fixture.changeTags([]));
+    await act(async () => fixture.done());
+    await settleSearch();
+    assert.ok(fixture.startersVisible);
+
+    await act(async () => fixture.query('Karaoke'));
+    await settleSearch();
+    await chooseSort(fixture, 'Most used');
+    assert.ok(!fixture.startersVisible);
+    browse = Promise.withResolvers();
+    await act(async () => fixture.query(''));
+    await settleSearch();
+    assert.ok(!fixture.startersVisible);
+    await act(async () => browse.reject(new Error('Directory offline')));
+    assert.equal(fixture.list.ListEmptyComponent.props.message, 'Directory offline');
+    assert.ok(!fixture.startersVisible);
+
+    browse = { promise: Promise.resolve({ items: [] }) };
+    await act(async () => fixture.list.ListEmptyComponent.props.action.onPress());
+    await settleSearch();
+    assert.ok(fixture.startersVisible);
+    assert.equal(fixture.list.ListEmptyComponent, undefined);
+
+    await screen.close();
+    screen = await open(true);
+    await chooseSort(fixture, 'Most used');
+    assert.ok(!fixture.startersVisible);
   } finally {
     await screen.close();
     delete globalThis.fixture;
@@ -307,6 +418,7 @@ test('Discover medals follow the server order across pages and open a usable tem
   const requests = [];
   const fixture = globalThis.fixture = {
     podium: new Map(), previews: new Map(), reports: new Map(), sorts: new Map(), text: new Set(), cardStyles: new Map(),
+    headings: new Set(), thumbnails: new Map(),
     read: shareId => ({ listing: entries.find(entry => entry.shareId === shareId), questions: ['Your pick?'] }),
     savePhoneCopy: (_owner, _session, detail) => 'phone-' + detail.listing.id,
     search(cursor, params) {
@@ -318,14 +430,13 @@ test('Discover medals follow the server order across pages and open a usable tem
   const drafts = [];
   const screen = await mountProvider(DirectoryBrowser, () => null, {
     sessionId: 'session', owner: 'viewer', favourites: false, onUse: id => drafts.push(id),
+    starterSuggestions: createElement(StarterSuggestions, { fixture }),
   });
   try {
     await settleSearch();
-    assert.equal(fixture.podium.size, 0);
-    assert.equal(fixture.resultsHeading, 'From the directory');
-    await chooseSort(fixture, 'Most used');
     assert.equal(requests.at(-1).sort, 'used');
     assert.equal(fixture.resultsHeading, 'Most-used templates');
+    assert.ok(!fixture.startersVisible);
 
     const ranks = () => fixture.list.data.map(item => fixture.podium.get(item.id)?.position);
     assert.deepEqual(ranks(), [1, 2]);
@@ -333,6 +444,12 @@ test('Discover medals follow the server order across pages and open a usable tem
     assert.equal(requests.at(-1).cursor, 'next');
     assert.deepEqual(fixture.list.data.map(item => item.id), entries.map(item => item.id));
     assert.deepEqual(ranks(), [1, 2, 3, undefined, undefined]);
+    assert.deepEqual([...fixture.podium.values()].map(item => item.useCount), [9, 9, 3]);
+    assert.ok([...fixture.podium.values()].every(item => item.discovery && item.preferTopic));
+    assert.equal(fixture.thumbnails.get(fourth.id), true);
+    assert.ok(fixture.headings.has('From the directory'));
+    assert.ok(fixture.text.has('1 question · 2 measured uses'));
+    assert.ok([...fixture.previews.keys()].filter(label => label.includes('Trivia')).every(label => !label.includes('measured')));
     const horizontalInset = ({ paddingHorizontal, marginHorizontal }) => (paddingHorizontal ?? 0) + (marginHorizontal ?? 0);
     assert.equal(horizontalInset(fixture.list.contentContainerStyle), 0);
     assert.deepEqual([...fixture.previews.values()].slice(-entries.length)
@@ -385,7 +502,7 @@ test('Discover medals follow the server order across pages and open a usable tem
     await act(async () => clear.props.onPress());
     await settleSearch();
     assert.equal(requests.at(-1).q, '');
-    assert.equal(requests.at(-1).sort, 'newest');
+    assert.equal(requests.at(-1).sort, 'used');
     assert.equal(requests.at(-1).tags, '');
     assert.ok(fixture.list.data.length > 0);
   } finally {
@@ -412,6 +529,7 @@ test('Favourites highlight the first three in display order and use medals only 
     });
     try {
       await settleSearch();
+      if (!favourites) await chooseSort(fixture, 'Newest');
       assert.deepEqual([...fixture.podium.keys()], favourites ? ['0', '1', '2'] : []);
       assert.ok([...fixture.podium.values()].every(highlight => highlight.useCount === undefined));
       await chooseSort(fixture, 'Most used');

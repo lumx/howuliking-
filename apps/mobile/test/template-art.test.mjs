@@ -51,6 +51,29 @@ test('covers and thumbnails use template identity or an explicit topic across ti
   }
 });
 
+test('Discover thumbnails lead with the first topic and fall back to starter artwork', async () => {
+  const starter = { id: 't-1' };
+  const taggedStarter = { ...starter, tagIds: ['karaoke', 'friends'] };
+  const cases = [
+    [taggedStarter, true, 'karaoke'],
+    [taggedStarter, false, 'tape'],
+    [starter, true, 'tape'],
+  ];
+  try {
+    for (const [template, preferTopic, artwork] of cases) {
+      globalThis.templateArtwork = [];
+      const screen = await mountProvider(TemplateThumbnail, () => null, { template, preferTopic });
+      try {
+        assert.deepEqual(globalThis.templateArtwork, [artwork]);
+      } finally {
+        await screen.close();
+      }
+    }
+  } finally {
+    delete globalThis.templateArtwork;
+  }
+});
+
 test('only the configured built-in and its demo equivalent lead the starters', () => {
   assert.ok(isFeaturedStarter('3ab566dd-2267-4b81-8cc6-324241ac64ab'));
   assert.ok(isFeaturedStarter('t-1'));

@@ -8,7 +8,7 @@ import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy } from '@/phone-templates';
 import { templateRow } from '@/use-directory';
 import { copyOrRetryTemplate } from '@/save-template';
-import { Button, ButtonRow, Divider, ErrorState, IconButton, Notice, SearchField } from './ui';
+import { Button, ButtonRow, Divider, ErrorState, IconButton, Notice, SearchField, useSelectionColors } from './ui';
 import { searchDebounceMs } from '@/client-policy';
 import { Dialog } from './dialog';
 import { SafetyReportDialog } from './safety-report-dialog';
@@ -18,7 +18,7 @@ import { TemplateHighlight, templatePositions, type TemplatePosition } from './l
 import { StarPicker } from './star-score';
 import { TemplateCover, TemplateThumbnail } from './template-art';
 import { TagPicker, TemplateTags, templateTagLabel } from './template-tags';
-import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
+import { listRowInsets, radius, spacing, themedStyles, typography, useColors } from '@/theme';
 import { useFocusedReload } from '@/use-focused-reload';
 
 type CardProps = { sessionId: string; owner: string; onUse: (id: string) => void; onAuthor: (name: string) => void };
@@ -30,6 +30,7 @@ const sortLabels: Record<TemplateSort, string> = {
 };
 const sorts = Object.keys(sortLabels) as TemplateSort[];
 type DefaultSort = Exclude<TemplateSort, 'match'>;
+const defaultDiscoverSort: DefaultSort = 'used';
 
 function isDefaultSort(value: string | null): value is DefaultSort {
   return value !== null && value !== 'match' && Object.hasOwn(sortLabels, value);
@@ -43,8 +44,8 @@ export function publicTemplateUnavailable(status?: number) {
   return status === 400 || status === 403 || status === 404 || status === 410;
 }
 
-export function ListingCard({ summary, initial, position, podiumList = false, showUses = false, compact = false, keepActionsVisible = false, sessionId, owner, signal, onUse, onAuthor, onChange, onUnavailable, onPortfolioChanged }: CardProps & {
-  summary: Listing; initial?: PublicTemplate; position?: TemplatePosition; podiumList?: boolean; showUses?: boolean; compact?: boolean; keepActionsVisible?: boolean; signal: AbortSignal; onChange?: (row: Listing) => void; onUnavailable: () => void; onPortfolioChanged?: () => void;
+export function ListingCard({ summary, initial, position, podiumList = false, showUses = false, compact = false, discovery = false, keepActionsVisible = false, sessionId, owner, signal, onUse, onAuthor, onChange, onUnavailable, onPortfolioChanged }: CardProps & {
+  summary: Listing; initial?: PublicTemplate; position?: TemplatePosition; podiumList?: boolean; showUses?: boolean; compact?: boolean; discovery?: boolean; keepActionsVisible?: boolean; signal: AbortSignal; onChange?: (row: Listing) => void; onUnavailable: () => void; onPortfolioChanged?: () => void;
 }) {
   const router = useRouter();
   const styles = useStyles();
@@ -148,8 +149,9 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
   </View>;
   const count = `${row.questionCount} ${row.questionCount === 1 ? 'question' : 'questions'}`;
   const rating = row.listed ? ratingSummary('Template', row.starSum, row.ratingCount) : undefined;
-  const uses = `${row.useCount} measured ${row.useCount === 1 ? 'use' : 'uses'}`;
+  const uses = !discovery || row.useCount > 0 ? `${row.useCount} measured ${row.useCount === 1 ? 'use' : 'uses'}` : undefined;
   const listDetail = [count, showUses && uses, rating].filter(Boolean).join(' · ');
+  const compactDetail = podiumList ? [count, uses].filter(Boolean).join(' · ') : listDetail;
   const highlightDetail = [row.author && '@' + row.author, count, !podiumList && showUses && uses, !podiumList && rating].filter(Boolean).join(' · ');
   const label = podiumList
     ? [position && `Rank ${position}`, row.name, uses, highlightDetail].filter(Boolean).join(', ')
@@ -162,19 +164,19 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
         if (!expanded) void act(async () => { await read(); });
       }}>
       {position ? <TemplateHighlight position={position} template={row} title={row.name} useCount={podiumList ? row.useCount : undefined}
-        detail={highlightDetail} expanded={expanded}>
+        detail={highlightDetail} expanded={expanded} discovery={discovery} preferTopic={discovery}>
         {!podiumList && <TemplateTags ids={row.tagIds} />}
       </TemplateHighlight> : <>
-        {!compact && <TemplateThumbnail template={row} />}
+        {!compact && <TemplateThumbnail template={row} preferTopic={discovery} />}
         <View style={styles.fill}>
           <Text style={styles.heading}>{row.name}</Text>
-          {compact ? <Text style={styles.meta}>{podiumList ? [count, uses].join(' · ') : listDetail}</Text> : <>
+          {compact ? <Text style={styles.meta}>{compactDetail}</Text> : <>
             {row.description ? <Text style={styles.body}>{row.description}</Text> : null}
             <Text style={styles.meta}>{listDetail}</Text>
             <TemplateTags ids={row.tagIds} />
           </>}
         </View>
-        {compact && <TemplateThumbnail template={row} size={26} />}
+        {compact && <TemplateThumbnail template={row} size={26} preferTopic={discovery} />}
         <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'} size={16} color={colors.muted} />
       </>}
     </Pressable>}
@@ -200,7 +202,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
       {detail.questions.map((prompt, i) => <View key={i} style={styles.prompt} accessible accessibilityLabel={`Question ${i + 1}, ${prompt}`}>
         <Text style={[styles.body, styles.fill]}>{prompt}</Text><Text style={styles.heading}>{i + 1}</Text>
       </View>)}
-      {row.listed && <Text style={styles.meta}>{uses} · {row.favouriteCount} {row.favouriteCount === 1 ? 'favourite' : 'favourites'}</Text>}
+      {row.listed && <Text style={styles.meta}>{[uses, `${row.favouriteCount} ${row.favouriteCount === 1 ? 'favourite' : 'favourites'}`].filter(Boolean).join(' · ')}</Text>}
       {detail.sourceShareId && <Button label={'Based on ' + detail.sourceTitle} variant="ghost"
         onPress={() => router.push({ pathname: '/t/[id]', params: { id: detail.sourceShareId! } })} />}
       <ButtonRow>
@@ -237,10 +239,11 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
   </View>;
 }
 
-export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, initialAuthor }: Omit<CardProps, 'onAuthor'> & {
-  favourites: boolean; header: ReactNode; initialAuthor?: string;
+export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, initialAuthor, starterSuggestions }: Omit<CardProps, 'onAuthor'> & {
+  favourites: boolean; header: ReactNode; initialAuthor?: string; starterSuggestions?: ReactNode;
 }) {
   const styles = useStyles();
+  const selection = useSelectionColors();
   const [q, setQ] = useState(initialAuthor ? '@' + initialAuthor : '');
   const [tags, setTags] = useState<string[]>([]);
   const [browseSort, setBrowseSort] = useState<TemplateSort>();
@@ -248,6 +251,7 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   const [defaultSort, setDefaultSort] = useState<{ owner: string; sort: DefaultSort }>();
   const [savingDefault, setSavingDefault] = useState(false);
   const [defaultError, setDefaultError] = useState('');
+  const [defaultNotice, setDefaultNotice] = useState('');
   const preferenceKey = 'hul-discover-sort:' + owner;
   const hasSearch = Boolean(q.trim());
   const preferenceReady = favourites || defaultSort?.owner === owner;
@@ -261,7 +265,7 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
     if (favourites) return;
     let active = true;
     const apply = (value: string | null) => {
-      if (active) setDefaultSort({ owner, sort: isDefaultSort(value) ? value : 'newest' });
+      if (active) setDefaultSort({ owner, sort: isDefaultSort(value) ? value : defaultDiscoverSort });
     };
     void AsyncStorage.getItem(preferenceKey).then(apply, () => apply(null));
     return () => { active = false; };
@@ -269,9 +273,11 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   async function saveDefault(next: DefaultSort) {
     setSavingDefault(true);
     setDefaultError('');
+    setDefaultNotice('');
     try {
       await AsyncStorage.setItem(preferenceKey, next);
       setDefaultSort({ owner, sort: next });
+      setDefaultNotice('Default sort saved.');
     } catch {
       setDefaultError('Couldn’t save your default sort. Try again.');
     } finally {
@@ -279,6 +285,17 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
     }
   }
   const [filters, setFilters] = useState(false);
+  function openFilters() {
+    setDefaultError('');
+    setDefaultNotice('');
+    setFilters(true);
+  }
+  function selectSort(next: TemplateSort) {
+    setDefaultError('');
+    setDefaultNotice('');
+    if (hasSearch) setSearchSort(next);
+    else setBrowseSort(next);
+  }
   const queryKey = JSON.stringify([sessionId, q.trim(), tags, sort, favourites]);
   const [page, setPage] = useState<ListingPage & { queryKey: string }>();
   const [error, setError] = useState<{ message: string; cursor?: string }>();
@@ -343,40 +360,55 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
       }
     }
   }
-  const leaders = page?.queryKey === queryKey && sort === 'used' && !q.trim()
-    ? page.items.filter(row => row.useCount > 0).slice(0, templatePositions.length)
+  const currentPage = page?.queryKey === queryKey ? page : undefined;
+  const browseByUse = sort === 'used' && !hasSearch;
+  const discoverByUse = !favourites && browseByUse;
+  const leaders = currentPage && browseByUse
+    ? currentPage.items.filter(row => row.useCount > 0).slice(0, templatePositions.length)
     : [];
   const showPodium = leaders.length > 0;
-  const highlightList = showPodium || (favourites && !q.trim() && page?.queryKey === queryKey);
+  const highlightList = showPodium || (favourites && !hasSearch && Boolean(currentPage));
+  const showStarterSuggestions = Boolean(starterSuggestions && discoverByUse && !tags.length && currentPage && !error && !showPodium);
+  const directoryStart = discoverByUse && showPodium ? currentPage?.items.findIndex(row => !(row.useCount > 0)) : undefined;
+  const firstPosterId = discoverByUse && leaders.length > 1 ? leaders[0].id : undefined;
+  const separateRows = useCallback(({ leadingItem }: { leadingItem: Listing }) => leadingItem.id === firstPosterId ? null : <Divider />, [firstPosterId]);
   const signal = active.current?.signal;
-  const next = () => { if (active.current && page?.nextCursor) void read(active.current.signal, page.nextCursor); };
-  const baseSort = !favourites && !hasSearch ? defaultSort?.sort ?? 'newest' : 'match';
+  const next = () => { if (active.current && currentPage?.nextCursor) void read(active.current.signal, currentPage.nextCursor); };
+  const baseSort = !favourites && !hasSearch ? defaultSort?.sort ?? defaultDiscoverSort : 'match';
   const filtersApplied = sort !== baseSort || tags.length > 0;
-  return <FlatList data={page?.items ?? []} keyExtractor={item => item.id} ItemSeparatorComponent={Divider} contentContainerStyle={styles.content}
+  const filterLabel = 'Filter and sort' + (sort === 'match' ? '' : ' · ' + sortLabels[sort]) + (tags.length ? ' · ' + tags.map(templateTagLabel).join(', ') : '');
+  return <FlatList data={currentPage?.items ?? []} keyExtractor={item => item.id} ItemSeparatorComponent={firstPosterId ? separateRows : Divider} contentContainerStyle={styles.content}
     keyboardShouldPersistTaps="handled" onEndReached={error ? undefined : next} ListHeaderComponent={<>{header}
       <SearchField outlined label={favourites ? 'Search templates' : 'Search titles or @username'} value={q} onChangeText={changeQuery} />
-      <Button label={'Filter and sort' + (sort === 'match' ? '' : ' · ' + sortLabels[sort]) + (tags.length ? ' · ' + tags.map(templateTagLabel).join(', ') : '')}
-        variant={filtersApplied ? 'primary' : 'secondary'} onPress={() => setFilters(true)} />
+      {favourites ? <Button label={filterLabel} variant={filtersApplied ? 'primary' : 'secondary'} onPress={openFilters} />
+        : <Pressable accessibilityRole="button" accessibilityLabel={filterLabel} onPress={openFilters}
+          style={({ pressed }) => [styles.filter, filtersApplied && { backgroundColor: selection.fill, borderColor: selection.ink }, pressed && styles.pressed]}>
+          <Text style={[styles.filterLabel, filtersApplied && { color: selection.ink }]}>{filterLabel}</Text>
+        </Pressable>}
       {filters && <Dialog title="Filter and sort" closeLabel="Done" fixedHeader onClose={() => setFilters(false)}>
         <Text style={styles.heading}>Sort by</Text>
         <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
           {sorts.map(option => <ChoiceRow key={option} role="radio"
             label={!favourites && option === defaultSort?.sort ? sortLabels[option] + ' · Default' : sortLabels[option]}
-            checked={sort === option} onPress={() => hasSearch ? setSearchSort(option) : setBrowseSort(option)} />)}
+            checked={sort === option} onPress={() => selectSort(option)} />)}
         </View>
         {sort === 'rated' && <Text style={styles.meta}>Rank considers both the average and the number of ratings.</Text>}
-        {!favourites && !hasSearch && isDefaultSort(sort) && sort !== defaultSort?.sort &&
-          <Button label="Set as my default" variant="secondary" disabled={!preferenceReady || savingDefault} onPress={() => void saveDefault(sort)} />}
+        {!favourites && <Button label="Set as my default" variant="secondary" busy={savingDefault}
+          disabled={!preferenceReady || savingDefault || !isDefaultSort(sort)}
+          onPress={() => { if (isDefaultSort(sort)) void saveDefault(sort); }} />}
+        {!favourites && !isDefaultSort(sort) && <Text style={styles.meta}>Choose Newest, Top rated, or Most used to save a default.</Text>}
         {defaultError && <Notice message={defaultError} />}
+        {defaultNotice && <Notice message={defaultNotice} tone="success" />}
         <TagPicker inline sessionId={sessionId} value={tags} onChange={setTags} />
       </Dialog>}
-      {page?.authorTemplateCount !== undefined && <Text style={styles.body}>
-        {`@${q.trim().slice(1)} · ${page.authorTemplateCount} ${page.authorTemplateCount === 1 ? 'template' : 'templates'} · ${ratingSummary('Portfolio', page.authorStarSum ?? 0, page.authorRatingCount ?? 0)}`}
+      {currentPage?.authorTemplateCount !== undefined && <Text style={styles.body}>
+        {`@${q.trim().slice(1)} · ${currentPage.authorTemplateCount} ${currentPage.authorTemplateCount === 1 ? 'template' : 'templates'} · ${ratingSummary('Portfolio', currentPage.authorStarSum ?? 0, currentPage.authorRatingCount ?? 0)}`}
       </Text>}
       {portfolioError && <Notice message={portfolioError} action={{ label: 'Retry', onPress: () => {
         if (page) void refreshPortfolio(); else retry();
       } }} />}
-      {Boolean(page?.items.length) && <Text accessibilityRole="header" style={[styles.section, showPodium && styles.podiumHeading]}>
+      {showStarterSuggestions && starterSuggestions}
+      {Boolean(currentPage?.items.length) && <Text accessibilityRole="header" dynamicTypeRamp="title3" style={[styles.section, showPodium && styles.podiumHeading]}>
         {showPodium ? 'Most-used templates' : favourites ? 'Favourited listings' : 'From the directory'}
       </Text>}
     </>}
@@ -384,21 +416,24 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
       if (!signal) return null;
       const positionIndex = showPodium ? leaders.findIndex(row => row.id === item.id) : index;
       const position = highlightList ? templatePositions[positionIndex] : undefined;
-      return <ListingCard summary={item} owner={owner} sessionId={sessionId} signal={signal}
-        podiumList={showPodium} showUses={sort === 'used'} position={position} compact={highlightList && !position}
-        keepActionsVisible={favourites}
-        onUse={onUse} onAuthor={name => changeQuery('@' + name)}
-        onPortfolioChanged={() => void refreshPortfolio()}
-        onUnavailable={() => {
-          setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
-          void refreshPortfolio();
-        }}
-        onChange={row => setPage(p => p && ({ ...p,
-          items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t),
-        }))} />;
+      return <>
+        {index === directoryStart && <Text accessibilityRole="header" style={styles.section}>From the directory</Text>}
+        <ListingCard summary={item} owner={owner} sessionId={sessionId} signal={signal}
+          podiumList={showPodium} showUses={sort === 'used'} position={position} compact={highlightList && !position}
+          discovery={discoverByUse} keepActionsVisible={favourites}
+          onUse={onUse} onAuthor={name => changeQuery('@' + name)}
+          onPortfolioChanged={() => void refreshPortfolio()}
+          onUnavailable={() => {
+            setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
+            void refreshPortfolio();
+          }}
+          onChange={row => setPage(p => p && ({ ...p,
+            items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t),
+          }))} />
+      </>;
     }}
     ListEmptyComponent={error && !error.cursor ? <ErrorState message={error.message} action={{ label: 'Retry', onPress: retry }} />
-      : !error && !loading && !portfolioError && page?.queryKey === queryKey ? <View style={styles.card}>
+      : !error && !loading && !portfolioError && currentPage && !showStarterSuggestions ? <View style={styles.card}>
         <Text style={styles.body}>{favourites && !filtersApplied && !q.trim() ? 'No favourites yet.' : favourites ? 'No matching favourites.' : 'No matching templates.'}</Text>
         {(filtersApplied || Boolean(q.trim())) && <Button label="Clear search and filters" variant="secondary" onPress={() => {
           changeQuery(''); setTags([]); setBrowseSort(undefined);
@@ -407,11 +442,14 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
     ListFooterComponent={error?.cursor ? <Notice message={error.message} action={{ label: 'Retry', onPress: () => {
       if (active.current) void read(active.current.signal, error.cursor);
     } }} /> : loading ? <ActivityIndicator accessibilityLabel="Loading templates" />
-      : !error && page?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />;
+      : !error && currentPage?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />;
 }
 
 const useStyles = themedStyles(colors => ({
   content: { paddingBottom: spacing.lg },
+  filter: { minHeight: 48, borderRadius: radius.control, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper,
+    alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, marginVertical: spacing.xs },
+  filterLabel: { ...typography.button, textAlign: 'center', color: colors.action },
   card: { paddingVertical: spacing.sm, gap: spacing.xs },
   listCard: listRowInsets,
   summary: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 55 },

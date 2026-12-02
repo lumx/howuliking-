@@ -235,12 +235,13 @@ export function SearchField({ label, action, outlined, ...props }: TextInputProp
   </View>;
 }
 
-export function Segments<K extends string>({ options, value, onChange, disabled = false, minOptionWidth = 112 }: {
+export function Segments<K extends string>({ options, value, onChange, disabled = false, minOptionWidth = 112, useAccent = true }: {
   options: readonly { key: K; label: string }[];
   value: K;
   onChange: (value: K) => void;
   disabled?: boolean;
   minOptionWidth?: number;
+  useAccent?: boolean;
 }) {
   const styles = useStyles();
   const { onLayout, availableWidth, fontScale } = useContentWidth();
@@ -249,7 +250,7 @@ export function Segments<K extends string>({ options, value, onChange, disabled 
   return <View accessibilityRole="tablist" onLayout={onLayout} style={[styles.segments, stack && styles.verticalSegments]}>
     {options.map(option => {
       const selected = value === option.key;
-      const fill = selected && !disabled ? accent : undefined;
+      const fill = selected && !disabled && useAccent ? accent : undefined;
       return <Pressable key={option.key} accessibilityRole="tab" disabled={disabled}
         accessibilityState={{ selected, disabled }} onPress={() => onChange(option.key)}
         style={({ pressed }) => [styles.segment, !stack && styles.fill, selected && styles.selectedSegment,

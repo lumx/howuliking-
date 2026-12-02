@@ -48,14 +48,17 @@ export function TemplatePickerButton({ disabled = false, onPress }: { disabled?:
   </Pressable>;
 }
 
-export function TemplateThumbnail({ template, size = 51 }: { template: TemplateIdentity; size?: number }) {
+export function TemplateThumbnail({ template, size = 51, preferTopic = false }: {
+  template: TemplateIdentity; size?: number; preferTopic?: boolean;
+}) {
   const colors = useColors();
-  const art = stickerFor(template);
+  const tagId = template.tagIds?.[0];
+  const art = preferTopic && tagId ? undefined : stickerFor(template);
   return <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     style={[styles.thumbnail, { width: size, height: size, borderRadius: Math.round(size * 0.2),
       backgroundColor: art === 'pizza' ? '#FFDBAF' : colors.lavender }]}>
     {art ? <Sticker kind={art} size={Math.round(size * 0.86)} style={styles.thumbnailSticker} />
-      : <TemplateGlyph tagId={template.tagIds?.[0]} size={Math.round(size * 0.47)} />}
+      : <TemplateGlyph tagId={tagId} size={Math.round(size * 0.47)} />}
   </View>;
 }
 

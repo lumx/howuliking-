@@ -14,6 +14,7 @@ import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
 import { DirectoryBrowser } from '@/components/template-discovery';
+import { DiscoverStarters } from '@/components/discover-starters';
 import { TagPicker, TemplateTags, templateTagLabel } from '@/components/template-tags';
 import { deletePhoneTemplate, phoneTemplate, readPhoneLibrary, sameSnapshot, syncReceipt, writePhoneTemplate, type PhoneTemplate } from '@/phone-templates';
 import { readRoundDraft } from '@/round-draft';
@@ -30,7 +31,7 @@ type TemplateRow = Template & { builtIn: boolean; alsoOnline?: boolean };
 type Destination = 'PHONE' | 'PRIVATE' | 'LINK' | 'LISTED';
 type TemplateDraft = QuestionDraft & { original?: TemplateRow; title: string; description: string; tags: string[]; destination: Destination; sourceId?: string; conflictSourceId?: string };
 type PreviewState = { mode: 'library'; id: string } | {
-  mode: 'saved' | 'latest'; id: string; item?: TemplateRow; error?: string; retryable?: boolean;
+  mode: 'saved' | 'latest' | 'starter'; id: string; item?: TemplateRow; error?: string; retryable?: boolean;
 };
 const destinations = [
   { key: 'PHONE', label: 'On this phone' }, { key: 'PRIVATE', label: 'Private online' },
@@ -311,7 +312,7 @@ function Library() {
     else setPreviewState({ mode: 'saved', id: saved.id, item: saved });
   }
 
-  async function openOnlinePreview(mode: 'saved' | 'latest', id: string) {
+  async function openOnlinePreview(mode: 'saved' | 'latest' | 'starter', id: string) {
     const current = capture();
     if (!sessionId || !current()) return;
     previewRequest.current?.abort();
@@ -324,7 +325,7 @@ function Library() {
       if (!request.signal.aborted && current()) setPreviewState({ mode, id, item: mapTemplate(latest) });
     } catch (cause) {
       const denied = accessDenialStatus(cause);
-      const failure = await describeApiError(cause, mode === 'saved' ? 'Couldn’t open the saved template.' : 'Couldn’t open the latest version.');
+      const failure = await describeApiError(cause, mode === 'latest' ? 'Couldn’t open the latest version.' : 'Couldn’t open this template.');
       if (!request.signal.aborted && current()) setPreviewState({ mode, id, error: denied === 403 || denied === 404
         ? 'This template is no longer available.' : failure.message, retryable: !denied });
     }
@@ -515,11 +516,18 @@ function Library() {
   </> : <>
     {libraryHeading}
     {sessionId && owner && !demoMode && <View style={styles.segments}>
-      <Segments options={tabs} value={tab} onChange={value => { setTab(value); setManagedId(undefined); setError(undefined); }} />
+      <Segments options={tabs} value={tab} minOptionWidth={98} useAccent={tab !== 'discover'}
+        onChange={value => { setTab(value); setManagedId(undefined); setError(undefined); }} />
     </View>}
   </>;
-  if (tab !== 'mine' && sessionId && owner) return <Screen accent="templates" mainAccent={!params.picker}><DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
-    sessionId={sessionId} owner={owner} onUse={openRound} initialAuthor={params.author} /></Screen>;
+  if (tab !== 'mine' && sessionId && owner) return (
+    <Screen accent="templates" mainAccent={!params.picker}>
+      <DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
+        sessionId={sessionId} owner={owner} onUse={openRound} initialAuthor={params.author}
+        starterSuggestions={<DiscoverStarters onPreview={id => void openOnlinePreview('starter', id)} />} />
+      {previewModal}
+    </Screen>
+  );
 
   return (
     <Screen accent="templates" mainAccent={!selecting && !params.picker}>
