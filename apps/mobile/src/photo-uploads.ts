@@ -257,7 +257,7 @@ export class PhotoProcessingError extends Error {
 
 // A photo-only ROUND reservation produces a private asset. Creating the round still requires Send.
 export async function uploadDraftPhoto(key: string, detail: File, thumbnail: File, sessionId: string,
-    signal: AbortSignal, onStage: (stage: 'uploading' | 'checking') => void) {
+    signal: AbortSignal, onProgress: (stage: 'uploading' | 'checking', percent?: number) => void) {
   const active = () => !signal.aborted && isApiSessionCurrent(sessionId);
   const [detailInfo, thumbnailInfo] = await Promise.all([describe(detail), describe(thumbnail)]);
   if (!active()) return;
@@ -269,10 +269,16 @@ export async function uploadDraftPhoto(key: string, detail: File, thumbnail: Fil
   if (active() && job.status === 'UPLOADING') transfers.sendMissing(job, key, files);
   const deadline = Date.now() + 90_000;
   let previousStage: 'uploading' | 'checking' | undefined;
+  let previousPercent: number | undefined;
   while (active() && uploadPending(job) && Date.now() < deadline) {
-    const stage = job.status === 'PROCESSING' ? 'checking' : 'uploading';
-    if (stage !== previousStage) onStage(stage);
+    const percent = job.status === 'UPLOADING'
+      ? await transfers.percentUploaded(job.id, input).catch(() => undefined) : undefined;
+    if (!active()) return;
+    const stage = job.status === 'PROCESSING' || percent === 100 ? 'checking' : 'uploading';
+    const currentPercent = stage === 'uploading' ? percent : undefined;
+    if (stage !== previousStage || currentPercent !== previousPercent) onProgress(stage, currentPercent);
     previousStage = stage;
+    previousPercent = currentPercent;
     await new Promise(resolve => setTimeout(resolve, 1_500));
     if (!active()) return;
     job = await api.mediaUpload(job.id, sessionId);

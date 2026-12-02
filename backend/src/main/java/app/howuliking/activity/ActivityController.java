@@ -47,21 +47,23 @@ class ActivityController implements ActivityApi {
     }
 
     @Override
-    public ResponseEntity<List<ActivityItem>> listActivity(Boolean includeAllVotesIn) {
+    public ResponseEntity<List<ActivityItem>> listActivity(Boolean includeAllVotesIn, Boolean includeRoundDelivery) {
         UUID owner = activeUser();
         return ResponseEntity.ok(jdbc.sql("""
                 select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name, submitted_at, read_at
                 from visible_activity where user_id = :owner
                     and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
+                    and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
                 order by created_at desc, id
                 limit 100
                 """).param("owner", owner).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
+                .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery))
                 .query((result, row) -> activityItem(result)).list());
     }
 
     @Override
     public ResponseEntity<ActivityPage> listActivityFeed(ActivityFeedView view, String cursor, String q, String ifNoneMatch,
-            Boolean includeAllVotesIn) {
+            Boolean includeAllVotesIn, Boolean includeRoundDelivery) {
         UUID owner = activeUser();
         PageAnchor anchor;
         try {
@@ -70,20 +72,23 @@ class ActivityController implements ActivityApi {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the activity feed.");
         }
         return conditional.of(view == ActivityFeedView.SUBMITTED_VOTES
-                ? submittedVotes(owner, anchor, q) : feedPage(owner, view, anchor, q, Boolean.TRUE.equals(includeAllVotesIn)));
+                ? submittedVotes(owner, anchor, q) : feedPage(owner, view, anchor, q,
+                        Boolean.TRUE.equals(includeAllVotesIn), Boolean.TRUE.equals(includeRoundDelivery)));
     }
 
-    private ActivityPage feedPage(UUID owner, ActivityFeedView view, PageAnchor anchor, String q, boolean includeAllVotesIn) {
+    private ActivityPage feedPage(UUID owner, ActivityFeedView view, PageAnchor anchor, String q, boolean includeAllVotesIn, boolean includeRoundDelivery) {
         var items = jdbc.sql("""
                 with feed as (
                     select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
                         submitted_at, read_at, created_at as sort_at
                     from visible_activity where user_id = :owner
                         and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
+                        and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
                         and (:q = '' or strpos(lower(concat_ws(' ', label, round_host_name,
                             case kind when 'ROUND_INVITE' then 'Round invite'
                             when 'ROUND_CLOSED' then 'Voting ended' when 'FIRST_BALLOT' then 'Your round has its first rating'
                             when 'ALL_VOTES_IN' then 'All votes in'
+                            when 'ROUND_SENT' then 'Round sent' when 'ROUND_REMINDER' then 'Reminder to vote'
                             when 'FRIEND_REQUEST' then 'Friend request' when 'FRIEND_ACCEPTED' then 'Friend request accepted' end)),
                             lower(:q)) > 0)
                         and (:allStates or pending = :pending)
@@ -100,7 +105,7 @@ class ActivityController implements ActivityApi {
                 from page left join rounds r on :votingOnly and r.id = page.entity_id
                 order by page.sort_at desc, page.id desc
                 """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", view != ActivityFeedView.HISTORY)
-                .param("includeAllVotesIn", includeAllVotesIn)
+                .param("includeAllVotesIn", includeAllVotesIn).param("includeRoundDelivery", includeRoundDelivery)
                 .param("allStates", view == ActivityFeedView.NOTIFICATIONS)
                 .param("votingOnly", view == ActivityFeedView.ACTIVE_VOTING)
                 .param("time", anchor == null ? null : anchor.time())
@@ -157,7 +162,7 @@ class ActivityController implements ActivityApi {
 
     @Override
     @Transactional
-    public ResponseEntity<ActivityPage> openActivityInbox(Boolean includeAllVotesIn) {
+    public ResponseEntity<ActivityPage> openActivityInbox(Boolean includeAllVotesIn, Boolean includeRoundDelivery) {
         UUID owner = activeUser(true);
         boolean includeCompletion = Boolean.TRUE.equals(includeAllVotesIn);
         // Both candidate scans use the unread predicate. The write sees one statement snapshot.
@@ -168,21 +173,25 @@ class ActivityController implements ActivityApi {
                     from opening
                     where a.user_id = :owner and a.read_at is null
                         and (:includeAllVotesIn or a.kind <> 'ALL_VOTES_IN')
+                        and (:includeRoundDelivery or a.kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
                         and a.id in (select v.id from visible_activity v where v.user_id = :owner and v.read_at is null)
                 )
                 select read_at from opening
-                """).param("owner", owner).param("includeAllVotesIn", includeCompletion).query(OffsetDateTime.class).single();
+                """).param("owner", owner).param("includeAllVotesIn", includeCompletion)
+                .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery)).query(OffsetDateTime.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(feedPage(owner, ActivityFeedView.NOTIFICATIONS, null, null, includeCompletion)
+                .body(feedPage(owner, ActivityFeedView.NOTIFICATIONS, null, null, includeCompletion, Boolean.TRUE.equals(includeRoundDelivery))
                         .markedReadAt(markedAt.toString()));
     }
 
     @Override
-    public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount(Boolean includeAllVotesIn) {
+    public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount(Boolean includeAllVotesIn, Boolean includeRoundDelivery) {
         long count = jdbc.sql("""
                 select count(*) from visible_activity where user_id = :owner and read_at is null
                     and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
+                    and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
                 """).param("owner", activeUser()).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
+                .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery))
                 .query(Long.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ActivityUnreadCount(count));
     }
@@ -271,13 +280,14 @@ class ActivityController implements ActivityApi {
         jdbc.sql("delete from push_devices where token = :token and id <> :id")
                 .param("token", input.getFcmToken()).param("id", id).update();
         int registered = jdbc.sql("""
-                insert into push_devices (id, user_id, token, session_id, expires_at)
-                values (:id, :owner, :token, :session, least(:sessionEnd, now() + interval '30 days'))
+                insert into push_devices (id, user_id, token, session_id, expires_at, supports_round_delivery)
+                values (:id, :owner, :token, :session, least(:sessionEnd, now() + interval '30 days'), :roundDelivery)
                 on conflict(id) do update set user_id = excluded.user_id, token = excluded.token,
-                    session_id = excluded.session_id, expires_at = excluded.expires_at
+                    session_id = excluded.session_id, expires_at = excluded.expires_at,
+                    supports_round_delivery = excluded.supports_round_delivery
                 where push_devices.user_id = excluded.user_id or push_devices.token = excluded.token
                 """).param("id", id).param("owner", owner).param("session", session).param("token", input.getFcmToken())
-                .param("sessionEnd", sessionEnd).update();
+                .param("sessionEnd", sessionEnd).param("roundDelivery", Boolean.TRUE.equals(input.getSupportsRoundDelivery())).update();
         if (registered == 0) {
             throw new ApiFailure(HttpStatus.CONFLICT, "DEVICE_ALREADY_REGISTERED", "Register this device again.");
         }

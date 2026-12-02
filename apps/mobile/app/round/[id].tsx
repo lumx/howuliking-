@@ -38,7 +38,7 @@ import { radius, roundPhotoAspectRatio, themedStyles, spacing, typography, useCo
 const invitations = pendingInvites(AsyncStorage);
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const unknownSubmission = 'We couldn’t confirm whether your ratings were saved.';
-type Confirmation = { label: string; message: string; action: () => Promise<unknown> };
+type Confirmation = { label: string; message: string; variant?: 'primary'; action: () => Promise<unknown> };
 
 export default function RoundScreen() {
   const { id: routeId, pushInvite: routeInvite, readNotificationId } = useLocalSearchParams<{
@@ -521,6 +521,22 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
           setInviteMessage('');
           setInviting(true);
         }} />}
+      {canShareLink && <Button label="Share round link" variant="secondary" onPress={() => {
+        setDialog(undefined);
+        shareInviteLink();
+      }} />}
+      {!closed && !round?.remindedCount && <Button label="Remind friends to vote" variant="secondary"
+        onPress={() => setDialog({
+          label: 'Send reminder',
+          variant: 'primary',
+          message: 'Friends who can still vote will get one reminder. You can send one reminder per round.',
+          action: async () => {
+            const { remindedCount } = await clients.rounds.sendRoundReminder({ id });
+            setInviteMessage(remindedCount === 0 ? 'No friends are waiting to vote.'
+              : remindedCount === 1 ? 'One friend was reminded.' : `${remindedCount} friends were reminded.`);
+            retry();
+          },
+        })} />}
       {!closed && (
         <Button label="End voting" variant="danger" onPress={() => setDialog({
           label: 'End voting',
@@ -566,7 +582,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
   function shareInviteLink() {
     const url = round?.shareUrl;
     setShareError('');
-    if (url) void Share.share({ message: url }).catch(() => setShareError('Couldn’t open sharing. Try again.'));
+    if (url) void Share.share({ message: `Vote in my how u liking? round using the account I invited.\n${url}` }).catch(() => setShareError('Couldn’t open sharing. Try again.'));
   }
 
   function cancelInvites() {
@@ -705,7 +721,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
               <View style={styles.roundActions}>
                 {!isHost && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
                   disabled={busy} onPress={() => openReport('report')} />}
-                {canShareLink && <IconButton label="Share invite link" icon="share-outline" onPress={shareInviteLink} />}
+                {canShareLink && <IconButton label="Share round link" icon="share-outline" onPress={shareInviteLink} />}
                 <IconButton label="Round options" icon="ellipsis-horizontal" onPress={() => setDialog('menu')} disabled={busy} />
               </View>
             </View>
@@ -809,7 +825,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
           {!isHost && <Button label="Report this photo" variant="secondary" onPress={() => openReport('reportPhoto')} />}
         </> : dialog === 'menu' ? roundOptions() : <>
           <Text style={styles.note}>{dialog.message}</Text>
-          <Button label={dialog.label} variant="danger" onPress={() => {
+          <Button label={dialog.label} variant={dialog.variant ?? "danger"} onPress={() => {
             setDialog(undefined);
             void run(dialog.action, 'Could not update this round');
           }} />

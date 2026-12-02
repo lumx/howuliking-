@@ -42,3 +42,18 @@ test('cold and background callbacks route a dispatch once and only its native vi
   assert.ok(visits.open(legacy, randomUUID, 'legacy'));
   assert.equal(visits.open(legacy, randomUUID, 'legacy'), undefined);
 });
+
+test('send receipts and reminders open the round once without invite attribution', () => {
+  const visits = notificationVisits();
+  for (const kind of ['ROUND_SENT', 'ROUND_REMINDER']) {
+    const entityId = randomUUID(), dispatchId = randomUUID(), activityId = randomUUID();
+    const payload = { kind, entityId, dispatchId, activityId };
+    const opened = visits.open(payload, randomUUID, 'cold');
+    assert.equal(opened.destinationId, entityId);
+    assert.equal(opened.activityId, activityId);
+    assert.equal(opened.routeKey, undefined);
+    assert.equal(opened.context, undefined);
+    assert.equal(visits.open(payload, randomUUID, 'background'), undefined);
+  }
+  assert.equal(notificationDestination({ kind: 'ROUND_SENT', entityId: 'invalid' }), undefined);
+});

@@ -27,7 +27,7 @@ import { useData, useSession } from '@/state';
 import { clearRoundDraft, copyDraftPhoto, copyDraftPhotoVariant, deleteDraftPhoto, draftPhoto, readRoundDraft, saveRoundDraft, type RoundDraft } from '@/round-draft';
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, recipientsForRoundSend, requiresAudienceReview, sendRoundDraft, type RoundDeliveryOutcome, type RoundDeliveryStage } from '@/round-delivery';
 import { testIds } from '@/test-ids';
-import { useRoundUpload } from '@/round-upload';
+import { roundPhotoProgress, useRoundUpload } from '@/round-upload';
 import { centeredPhotoFrame, type PhotoFrame } from '@/photo-framing';
 import { CropPreview, PhotoFramingEditor, usePhotoSize } from '@/components/photo-framing-editor';
 import { uploadDraftPhoto, PhotoProcessingError } from '@/photo-uploads';
@@ -107,7 +107,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [uploadAttempt, setUploadAttempt] = useState(0);
   const [draftTransfer, setDraftTransfer] = useState<{
-    key: string; label: string; failed?: boolean; renew?: boolean; replace?: boolean;
+    key: string; label: string; percent?: number; failed?: boolean; renew?: boolean; replace?: boolean;
   }>();
   const [framingSteps, setFramingSteps] = useState(0);
   const [choosingPhoto, setChoosingPhoto] = useState(false);
@@ -131,7 +131,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const templateUnresolved = Boolean(templateId && (!templateSettled || templateRequest?.status === 'error'));
   const draftLoaded = Boolean(draft);
   const publishPending = Boolean(draft?.publishPending);
-  const backgroundBusy = Boolean(background.loading || background.pending || background.roundId);
+  const backgroundBusy = Boolean(background.loading || background.pending || background.showReceipt);
   const saveEdits = useCallback((next: RoundDraft) =>
     saveRoundDraft(accountId, next).then(() => setSaveFailed(false), () => setSaveFailed(true)),
   [accountId]);
@@ -229,8 +229,8 @@ function RoundComposer({ accountId }: { accountId: string }) {
       setDraftTransfer({ key, label: 'Preparing upload…' });
       try {
         if (!detail || !thumb) throw new PhotoPreparationError();
-        const assetId = await uploadDraftPhoto(key, detail, thumb, session, controller.signal, phase => {
-          if (current()) setDraftTransfer({ key, label: phase === 'uploading' ? 'Uploading photo…' : 'Checking photo…' });
+        const assetId = await uploadDraftPhoto(key, detail, thumb, session, controller.signal, (phase, percent) => {
+          if (current()) setDraftTransfer({ key, label: phase === 'uploading' ? 'Uploading photo…' : 'Checking photo…', percent });
         });
         // A crop save can change the upload key after storage confirms the write.
         while (pendingCommit.current && current()) await pendingCommit.current.catch(() => {});
@@ -521,6 +521,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
 
   async function showPublished(round: Round) {
     finished.current = true;
+    await background.rememberResult(round);
     await clearRoundDraft(accountId).catch(() => {});
     if (sessionId && isApiSessionCurrent(sessionId)) setDirectReceipt(round);
   }
@@ -657,17 +658,14 @@ function RoundComposer({ accountId }: { accountId: string }) {
     else if (sent) await showPublished(sent);
   }
 
-  const sentId = directReceipt?.id ?? background.roundId;
+  const sentId = directReceipt?.id ?? (background.showReceipt ? background.roundId : undefined);
   if (sentId) return <SentRound key={sentId} id={sentId} title={directReceipt?.title ?? background.roundTitle} sessionId={sessionId}
     onExit={() => { setDirectReceipt(undefined); background.clearResult(); }} />;
   if (background.pending) {
     const progress = background.progress;
     const reviewRequired = requiresAudienceReview(progress?.code);
     const replayRequired = progress?.code === 'IDEMPOTENCY_MISMATCH';
-    const photoProgress: PhotoProgress | undefined = progress?.photoStage && {
-      label: progress.message, percent: progress.percentUploaded,
-      stage: progress.photoStage === 'confirming' ? 'checking' : progress.photoStage,
-    };
+    const photoProgress = roundPhotoProgress(progress);
     return (
       <ScrollScreen accent="newRound">
         <GalleryBack onPress={() => exitScreen(router)} />
@@ -707,9 +705,12 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const uploadFeedback = activeTransfer?.failed ? <Notice message={activeTransfer.label}
     action={activeTransfer.replace ? { label: 'Choose a different photo', onPress: () => pickPhoto(false) }
       : { label: 'Retry upload', onPress: retryDraftPhoto }} />
-    : draft.assetId || uploadKey ? <View style={styles.photoStatus}>
-      {draft.assetId && <GalleryIcon name="checkmark-circle-outline" color={colors.scoreHigh} size={18} />}
-      <Text accessibilityLiveRegion="polite" style={styles.caption}>{draft.assetId ? 'Photo uploaded' : activeTransfer?.label ?? 'Preparing upload…'}</Text>
+    : draft.assetId ? <View style={styles.photoStatus}>
+      <GalleryIcon name="checkmark-circle-outline" color={colors.scoreHigh} size={18} />
+      <Text accessibilityLiveRegion="polite" style={styles.caption}>Photo uploaded</Text>
+    </View> : uploadKey ? <View style={styles.uploadStatus}>
+      <Text accessibilityLiveRegion="polite" style={styles.caption}>{activeTransfer?.label ?? 'Preparing upload…'}</Text>
+      <PhotoProgressBar label={activeTransfer?.label ?? 'Preparing upload…'} percent={activeTransfer?.percent} showPercent />
     </View> : null;
   const photoFeedback = preparingPhoto
     ? <Text accessibilityLiveRegion="polite" style={styles.note}>Saving photo to draft…</Text>
@@ -1029,6 +1030,7 @@ const useStyles = themedStyles((colors) => ({
   photoField: { gap: spacing.sm },
   photoHelp: { gap: spacing.xs },
   photoChoice: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  uploadStatus: { gap: spacing.xs },
   photoStatus: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   photoChoiceLabel: { flex: 1, alignItems: 'flex-start' },
   photoLabel: { ...typography.item, color: colors.ink },

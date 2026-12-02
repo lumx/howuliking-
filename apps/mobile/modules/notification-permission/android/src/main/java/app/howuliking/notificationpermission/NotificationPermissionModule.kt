@@ -19,9 +19,13 @@ class NotificationPermissionModule : Module() {
     val manager = context.getSystemService(NotificationManager::class.java)
     // Keep using Firebase's delivery channel so upgrades honor its existing system settings.
     val id = "fcm_fallback_notification_channel"
-    if (manager.getNotificationChannel(id) != null) return
-    val channel = NotificationChannel(id, "Phone alerts", NotificationManager.IMPORTANCE_DEFAULT)
-    channel.enableVibration(true)
-    manager.createNotificationChannel(channel)
+    if (manager.getNotificationChannel(id) == null) {
+      val channel = NotificationChannel(id, "Phone alerts", NotificationManager.IMPORTANCE_DEFAULT)
+      channel.enableVibration(true)
+      manager.createNotificationChannel(channel)
+    }
+    manager.createNotificationChannel(NotificationChannel(
+      "round-send-completions", "Round sent", NotificationManager.IMPORTANCE_LOW
+    ))
   }
 }

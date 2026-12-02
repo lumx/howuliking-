@@ -29,10 +29,11 @@ join accounts u on u.id = a.user_id and u.deleted_at is null and u.suspended_at 
 join push_devices d on d.user_id = a.user_id
 left join notification_preferences n on n.user_id = a.user_id
 where (d.registered_xid is null or pg_visible_in_snapshot(d.registered_xid, i.registrations))
+  and (a.kind not in ('ROUND_SENT', 'ROUND_REMINDER') or d.supports_round_delivery)
   and case
       when a.kind in ('FRIEND_REQUEST','FRIEND_ACCEPTED') then coalesce(n.friend_activity, true)
-      when a.kind = 'ROUND_INVITE' then coalesce(n.round_invites, true)
-      when a.kind in ('FIRST_BALLOT','ROUND_CLOSED') then coalesce(n.round_updates, true)
+      when a.kind in ('ROUND_INVITE','ROUND_REMINDER') then coalesce(n.round_invites, true)
+      when a.kind in ('FIRST_BALLOT','ALL_VOTES_IN','ROUND_CLOSED','ROUND_SENT') then coalesce(n.round_updates, true)
       else false end
 on conflict do nothing;
 delete from notification_intents;

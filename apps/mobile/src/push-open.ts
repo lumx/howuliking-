@@ -12,10 +12,11 @@ export function isNotificationId(value: unknown): value is string {
 export function notificationDestination(data?: Record<string, unknown>) {
   const { kind, entityId, dispatchId, activityId } = data ?? {};
   const friend = kind === 'FRIEND_REQUEST' || kind === 'FRIEND_ACCEPTED';
-  if (!friend && kind !== 'ROUND_INVITE' && kind !== 'FIRST_BALLOT' && kind !== 'ALL_VOTES_IN' && kind !== 'ROUND_CLOSED') return;
+  const delivery = kind === 'ROUND_SENT' || kind === 'ROUND_REMINDER';
+  if (!friend && !delivery && kind !== 'ROUND_INVITE' && kind !== 'FIRST_BALLOT' && kind !== 'ALL_VOTES_IN' && kind !== 'ROUND_CLOSED') return;
   const destinationId = isNotificationId(entityId) ? entityId : undefined;
   if (!friend && !destinationId) return;
-  const context: NotificationContext | undefined = destinationId && isNotificationId(dispatchId)
+  const context: NotificationContext | undefined = !delivery && destinationId && isNotificationId(dispatchId)
     ? { notificationKind: kind, destinationId, dispatchId } : undefined;
   return { friend, destinationId, context, ...(isNotificationId(activityId) && { activityId }) };
 }
@@ -27,7 +28,8 @@ export function notificationVisits() {
     open(data: Record<string, unknown> | undefined, newRouteKey: () => string, messageId?: string) {
       const target = notificationDestination(data);
       if (!target) return;
-      const id = target.context?.dispatchId ?? messageId;
+      const dispatchId = data?.dispatchId;
+      const id = isNotificationId(dispatchId) ? dispatchId : messageId;
       if (id && recent.has(id)) return;
       const routeKey = target.context?.notificationKind === 'ROUND_INVITE' ? newRouteKey() : undefined;
       if (id) {

@@ -51,7 +51,7 @@ public class ActivityWriter {
                 where :push and coalesce(
                     case
                         when :kind in ('FRIEND_REQUEST', 'FRIEND_ACCEPTED') then p.friend_activity
-                        when :kind = 'ROUND_INVITE' then p.round_invites
+                        when :kind in ('ROUND_INVITE', 'ROUND_REMINDER') then p.round_invites
                         else p.round_updates
                     end, true)
                 on conflict do nothing

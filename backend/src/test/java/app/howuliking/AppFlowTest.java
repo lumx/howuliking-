@@ -503,6 +503,9 @@ class AppFlowTest {
                 .andExpect(jsonPath("$.roundId").value(id.toString())).andExpect(jsonPath("$.transfers").isEmpty());
         assertThat(jdbc.sql("select user_id from activity_items where kind = 'ROUND_INVITE' and entity_id = :round")
                 .param("round", id).query(UUID.class).list()).containsExactly(original);
+        assertThat(jdbc.sql("select user_id from activity_items where kind = 'ROUND_SENT' and entity_id = :round")
+                .param("round", id).query(UUID.class).list()).containsExactly(host);
+
     }
 
     @Test
@@ -1394,6 +1397,13 @@ class AppFlowTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(round));
         http.perform(get("/v1/rounds/published").with(as(voter)).header("Idempotency-Key", "karaoke-once"))
                 .andExpect(status().isNotFound());
+
+        http.perform(get("/v1/activity").with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.kind == 'ROUND_SENT')]").isEmpty());
+        http.perform(get("/v1/activity").with(as(host)).param("includeRoundDelivery", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.kind == 'ROUND_SENT')].entityId").value(contains(round)));
+        http.perform(get("/v1/activity").with(as(voter)).param("includeRoundDelivery", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.kind == 'ROUND_SENT')]").isEmpty());
 
         http.perform(get("/r/{id}", round)).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))

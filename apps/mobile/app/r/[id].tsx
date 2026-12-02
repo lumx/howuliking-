@@ -21,7 +21,7 @@ export default function RoundUniversalLink() {
     <ScrollScreen>
       <GalleryBack onPress={() => exitScreen(router)} />
       <IdentityPoster />
-      <Header title="Round invitation" subtitle="Sign in to open this invitation." />
+      <Header title="Round invitation" subtitle="Sign in with the account your friend invited." />
       <Button label="Continue with email" onPress={() =>
         router.push({ pathname: '/(auth)/sign-in', params: { redirect: '/r/' + id } })} />
     </ScrollScreen>

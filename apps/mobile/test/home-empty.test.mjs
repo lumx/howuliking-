@@ -20,13 +20,16 @@ registerProvider('/(tabs)/index.tsx', {
   '@/components/gallery-art': 'export const Bulletin = ({title}) => { home.text.push(title); return null; }, IconSticker = () => null;',
   '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
   '@/components/ui': `const container = ({children}) => children;
-    export const Card = container, Screen = container, Notice = () => null, Segments = props => { home.segments = props; return null; };
+    export const Card = container, Screen = container, Notice = props => { if (props.action) home.actions.set(props.action.label, props.action.onPress); return null; }, Segments = props => { home.segments = props; return null; };
     export const Button = ({ label, onPress }) => { home.actions.set(label, onPress); return null; };
     export const IconButton = Button;`,
   '@/activity-read': `export const useActivityUnreadCount = () => home.unreadCount;
     export const useActivityRead = () => ({ beginInboxVisit: () => 'bell-visit' });`,
   '@/product-analytics': 'export const useProductAnalytics = () => ({ record() {} });',
-  '@/round-upload': 'export const useRoundUpload = () => ({});',
+  '@/round-upload': 'export const useRoundUpload = () => home.upload, roundPhotoProgress = value => value;',
+  '@/components/photo-progress-bar': 'export const PhotoProgressBar = props => { home.progress = props; return null; };',
+  '@/round-draft': 'export const readRoundDraft = async () => home.draft;',
+  '@/state': 'export const useSession = () => ({user: {id: "account"}});',
   '@/use-home-feed': `import { useState } from ${react};
     export function useHomeFeed() {
       const [feed, setFeed] = useState(home.feed);
@@ -40,10 +43,12 @@ registerProvider('/(tabs)/index.tsx', {
 
 const { default: Home } = await import('../app/(tabs)/index.tsx');
 
-async function screen({ view = 'active', feed, friends, unreadCount = 0 } = {}) {
+async function screen({ view = 'active', feed, friends, draft, upload = {}, unreadCount = 0 } = {}) {
   globalThis.home = {
     params: { view },
     unreadCount,
+    draft,
+    upload,
     feed: { ready: true, sections: [], search: '', ...feed },
     friends: { items: [], ...friends },
     actions: new Map(),
@@ -107,7 +112,7 @@ test('My rounds keeps search and filters together as the feed loads, fills, and 
     function assertToolbar() {
       assert.equal(home.list.searchVisible, true);
       assert.equal(home.list.searchAction.props.label, 'Filters');
-      assert.equal(home.list.header.props.children.at(-1).props.children.props.value, 'rounds');
+      assert.equal(home.segments.value, 'rounds');
     }
     assertToolbar();
     await act(async () => home.updateFeed({ ready: true, sections: [{ data: [{ id: 'round' }] }], search: '' }));
@@ -146,4 +151,23 @@ test('populated, searching, and failed feeds skip onboarding', async () => {
       assert.equal(home.list.emptyContent, undefined);
     } finally { await app.close(); }
   }
+});
+
+test('My rounds lets a host resume a saved draft and check an uncertain send', async () => {
+  for (const publishPending of [false, true]) {
+    const app = await screen({ view: 'rounds', draft: { publishPending } });
+    try {
+      home.actions.get(publishPending ? 'Check delivery' : 'Continue draft')();
+      assert.deepEqual(home.links, ['/new-round']);
+    } finally { await app.close(); }
+  }
+});
+
+test('My rounds shows measured transfer progress while a send is pending', async () => {
+  const app = await screen({ view: 'rounds', upload: { pending: true, progress: { percent: 42, message: 'Uploading photo…' } } });
+  try {
+    assert.equal(home.progress.percent, 42);
+    home.actions.get('Open send status')();
+    assert.deepEqual(home.links, ['/new-round']);
+  } finally { await app.close(); }
 });

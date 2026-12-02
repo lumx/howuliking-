@@ -342,7 +342,7 @@ class ModerationController implements ModerationApi {
                 case "ROUND" -> {
                     jdbc.sql("update rounds set status = 'DELETED', updated_at = now() where id = :id")
                             .param("id", target.id()).update();
-                    jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED')")
+                    jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED', 'ROUND_SENT', 'ROUND_REMINDER')")
                             .param("id", target.id()).update();
                 }
                 case "TEMPLATE" -> jdbc.sql("""

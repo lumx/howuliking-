@@ -8,7 +8,10 @@ import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type H
 import { Bulletin, IconSticker } from '@/components/gallery-art';
 import { GalleryIcon } from '@/components/gallery-icon';
 import { Button, Card, IconButton, Notice, Screen, Segments } from '@/components/ui';
-import { useRoundUpload } from '@/round-upload';
+import { roundPhotoProgress, useRoundUpload } from '@/round-upload';
+import { PhotoProgressBar } from '@/components/photo-progress-bar';
+import { readRoundDraft, type RoundDraft } from '@/round-draft';
+import { useSession } from '@/state';
 import { useHomeFeed } from '@/use-home-feed';
 import { useDirectory } from '@/use-directory';
 import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
@@ -32,6 +35,10 @@ export default function Home() {
   const [searchOpen, setSearchOpen] = useState(false);
   const feed = useHomeFeed(view, roundFilters);
   const upload = useRoundUpload();
+  const { user } = useSession();
+  const [draft, setDraft] = useState<RoundDraft>();
+  const accountId = user?.id;
+  const photoProgress = roundPhotoProgress(upload.progress);
   const showingRounds = view === 'rounds';
   const summary = showingRounds ? roundFilterSummary(roundFilters) : '';
   const emptyHome = feed.ready && !feed.error && !feed.sections.length && !feed.hasMore && !feed.search.trim() && !summary;
@@ -50,6 +57,16 @@ export default function Home() {
   }, [navigation, router, view, viewParam]));
 
   useFocusEffect(useCallback(() => () => setFiltersOpen(false), []));
+
+  useFocusEffect(useCallback(() => {
+    setDraft(undefined);
+    if (!accountId || !showingRounds || upload.pending || upload.loading) return;
+    let active = true;
+    void readRoundDraft(accountId).then(saved => {
+      if (active) setDraft(saved);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [accountId, showingRounds, upload.pending, upload.loading]));
 
   const header = (
     <>
@@ -78,21 +95,27 @@ export default function Home() {
         </View>
       </View>
 
-      {upload.roundId ? (
+      <View style={styles.feedHeader}>
+        <Segments options={homeViews} value={view} onChange={(next) => navigation.dispatch(CommonActions.setParams({ view: next }))} />
+      </View>
+
+      {showingRounds && (upload.pending || upload.progress?.error) ? <View style={styles.sendStatus}>
+        <Notice message={upload.progress?.error || upload.progress?.message || 'Checking delivery…'}
+          tone={upload.progress?.error && upload.progress.outcome !== 'unknown' ? 'error' : 'info'}
+          action={{ label: 'Open send status', onPress: () => router.push('/new-round') }} />
+        {photoProgress && <PhotoProgressBar {...photoProgress} showPercent />}
+      </View> : null}
+      {showingRounds && !upload.pending && upload.roundId ? (
         <Notice message="Round sent." tone="success" action={{ label: 'View round', onPress: () => {
           if (!upload.roundId) return;
           router.push({ pathname: '/round/[id]', params: { id: upload.roundId } });
           upload.clearResult();
         } }} />
-      ) : upload.pending || upload.progress?.error ? (
-        <Notice message={upload.progress?.error || upload.progress?.message || 'Checking upload…'}
-          tone={upload.progress?.error ? 'error' : 'info'}
-          action={{ label: 'Open upload', onPress: () => router.push('/new-round') }} />
       ) : null}
-
-      <View style={styles.feedHeader}>
-        <Segments options={homeViews} value={view} onChange={(next) => navigation.dispatch(CommonActions.setParams({ view: next }))} />
-      </View>
+      {showingRounds && draft && !upload.pending && !upload.loading ? (
+        <Notice message={draft.publishPending ? 'Delivery unconfirmed. Your draft is saved.' : 'You have a saved round draft.'}
+          action={{ label: draft.publishPending ? 'Check delivery' : 'Continue draft', onPress: () => router.push('/new-round') }} />
+      ) : null}
     </>
   );
   return (
@@ -177,5 +200,6 @@ const useStyles = themedStyles((colors) => ({
   emptyTitle: { ...typography.heading, color: colors.ink },
   emptyDetail: { ...typography.body, color: colors.muted },
   emptyActions: { marginTop: spacing.xs },
+  sendStatus: { gap: spacing.xs },
   feedHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.md },
 }));

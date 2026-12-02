@@ -35,6 +35,10 @@ const bridges = {
   '@/state': 'export const useSession = () => fixture.session, useData = () => fixture.data;',
   '@/product-analytics': 'export const useProductAnalytics = () => fixture.analytics;',
   '@/round-upload': `import { useState } from ${react};
+    export const roundPhotoProgress = progress => progress?.photoStage && ({
+      label: progress.message, percent: progress.percentUploaded,
+      stage: progress.photoStage === 'confirming' ? 'checking' : progress.photoStage,
+    });
     export function useRoundUpload() {
       const [progress, setProgress] = useState(fixture.upload.progress);
       fixture.setUploadProgress = setProgress;

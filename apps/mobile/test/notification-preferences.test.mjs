@@ -76,7 +76,7 @@ test('a rejected write keeps its saved value and shows an inline error', async (
   const mounted = await mountProvider(Notifications, () => null);
   try {
     await act(async () => fixture.toggle.onChange(false));
-    assert.equal(fixture.toggle.detail, 'When someone invites you to vote');
+    assert.equal(fixture.toggle.detail, 'Invitations and reminders to vote');
     assert.equal(fixture.toggle.busy, true);
     assert.equal(fixture.toggle.value, false);
     await act(async () => rejectWrite({ status: 422, message: 'Couldn’t save that preference. Try the switch again.' }));

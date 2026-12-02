@@ -6,7 +6,7 @@ export function RoundUnavailable() {
   const router = useRouter();
   return <ScrollScreen accent="round">
     <Header banner="round" title="Round unavailable" right={<DoneButton label="Back" />} />
-    <ErrorState message="You can’t open this invitation with this account."
+    <ErrorState message="Open the link with the account your friend invited, or ask them for a new invitation."
       action={{ label: 'Go to Home', onPress: () => router.dismissTo('/(tabs)') }} />
   </ScrollScreen>;
 }

@@ -27,6 +27,8 @@ The supervised session reuses the prepared workstation, existing devices and syn
 | U7 · Reporting and removal | Use an organizer-supplied test round, account or public template. Report the designated item. Block the synthetic peer, reopen an old invitation, then test unblock separately. Use only a designated disposable account for the deletion exercise. | The tester can find Report, Block and support. After blocking, private content between the pair is inaccessible. The moderator confirms receipt and resolution separately. Engineering checks vote removal, recalculated totals and erasure. |
 | U8 · Optional telemetry | Where the operator has enabled **synthetic** measurement, choose an option, complete one round action, then turn sharing off and use Activity again. Exercise diagnostics separately. | The app explains each choice, withdrawal is visible, and Activity still works. The operator verifies both stores and any diagnostic batches. Participation and a passing UX result never depend on opting in. |
 
+For the send-status release, repeat U4 and U5 from WhatsApp and Instagram DMs on the exact signed build. Have the host leave the app during a slow send, then reopen **My rounds**. Compare the receipt with the recipient’s **To vote** entry. Repeat with phone alerts off, after a relaunch, and after losing and restoring connectivity. Verify the optional background alert opens that round and that sending the same reminder twice creates one reminder for each eligible recipient. Time U1 and U2 without coaching and record where the host or voter needed help.
+
 ## Device checks that need a facilitator
 
 | Open check | Equipment and procedure | Evidence required to close it |

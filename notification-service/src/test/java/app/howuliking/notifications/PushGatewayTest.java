@@ -176,6 +176,8 @@ class PushGatewayTest {
             FIRST_BALLOT | Your round has its first vote.
             ALL_VOTES_IN | All votes are in for your round.
             ROUND_CLOSED | Voting on your round has ended.
+            ROUND_SENT | Your round was sent.
+            ROUND_REMINDER | You still have time to vote on a round.
             """)
     void hostedMessageUsesTheSameCopyOnBothPlatforms(String kind, String body) throws Exception {
         var job = new PushQueue.Delivery(UUID.randomUUID(), UUID.randomUUID(), "synthetic-token", kind,
@@ -186,10 +188,12 @@ class PushGatewayTest {
         var dispatchId = job.dispatchId().toString();
 
         assertThat(payload.get("notification")).isEqualTo(copy);
+        boolean completion = kind.equals("ROUND_SENT");
         assertThat((Map<?, ?>) ((Map<?, ?>) payload.get("android")).get("notification"))
-                .isEqualTo(Map.of("tag", dispatchId, "default_vibrate_timings", true));
+                .isEqualTo(completion ? Map.of("tag", dispatchId, "channel_id", "round-send-completions",
+                        "notification_priority", "PRIORITY_LOW") : Map.of("tag", dispatchId, "default_vibrate_timings", true));
         assertThat(payload.get("apns")).isEqualTo(Map.of(
-                "payload", Map.of("aps", Map.of("alert", copy, "sound", "default")),
+                "payload", Map.of("aps", completion ? Map.of("alert", copy) : Map.of("alert", copy, "sound", "default")),
                 "headers", Map.of("apns-collapse-id", dispatchId,
                         "apns-expiration", Long.toString(job.expiresAt().getEpochSecond()))));
         assertThat(payload.get("data")).isEqualTo(Map.of(

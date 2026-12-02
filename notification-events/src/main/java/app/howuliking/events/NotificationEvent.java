@@ -4,7 +4,7 @@ import java.util.UUID;
 
 /** A committed group of notification intents. PostgreSQL retains the recipient-specific work. */
 public record NotificationEvent(UUID batchId) {
-    public enum Kind { FRIEND_REQUEST, FRIEND_ACCEPTED, ROUND_INVITE, FIRST_BALLOT, ALL_VOTES_IN, ROUND_CLOSED }
+    public enum Kind { FRIEND_REQUEST, FRIEND_ACCEPTED, ROUND_INVITE, FIRST_BALLOT, ALL_VOTES_IN, ROUND_CLOSED, ROUND_SENT, ROUND_REMINDER }
 
     public static final String CHANNEL = "howuliking.notification.ready.v1";
 

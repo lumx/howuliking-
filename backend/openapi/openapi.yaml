@@ -1246,6 +1246,24 @@ paths:
           "$ref": "#/components/responses/AccountRateLimit"
         default:
           "$ref": "#/components/responses/Problem"
+  "/v1/rounds/{id}/reminder":
+    put:
+      tags: ["Rounds"]
+      operationId: "sendRoundReminder"
+      description: "Send one reminder per round to friends who can still vote. A repeat returns the original count."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: "Number of friends reminded, or zero when no votes are pending."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoundReminderResult"}
+        default:
+          "$ref": "#/components/responses/Problem"
   "/v1/rounds/{id}/close":
     post:
       tags:
@@ -1504,6 +1522,7 @@ paths:
       operationId: "listActivity"
       parameters:
         - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
+        - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Success"
@@ -1537,6 +1556,7 @@ paths:
         - $ref: "#/components/parameters/ListSearch"
         - $ref: "#/components/parameters/IfNoneMatch"
         - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
+        - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Activity page"
@@ -1557,6 +1577,7 @@ paths:
       operationId: "openActivityInbox"
       parameters:
         - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
+        - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Marks currently visible notifications read and returns the first inbox page with the timestamp of this update."
@@ -1572,6 +1593,7 @@ paths:
       operationId: "getActivityUnreadCount"
       parameters:
         - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
+        - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Unread notifications visible to the signed-in account."
@@ -2370,6 +2392,11 @@ components:
           minimum: 0
       required:
         - "addedCount"
+    RoundReminderResult:
+      type: object
+      required: [remindedCount]
+      properties:
+        remindedCount: {type: integer, format: int32, minimum: 0}
     Round:
       type: "object"
       properties:
@@ -2411,6 +2438,7 @@ components:
         closesAt:
           type: "string"
           format: "date-time"
+        remindedCount: {type: integer, format: int32, minimum: 1}
         shareUrl:
           type: "string"
           nullable: true
@@ -2766,6 +2794,8 @@ components:
             - "FIRST_BALLOT"
             - "ALL_VOTES_IN"
             - "ROUND_CLOSED"
+            - "ROUND_SENT"
+            - "ROUND_REMINDER"
             - "FRIEND_ACCEPTED"
         entityId:
           type: "string"
@@ -2843,6 +2873,9 @@ components:
           minLength: 1
           maxLength: 1024
           pattern: '^\S+$'
+        supportsRoundDelivery:
+          type: boolean
+          description: This installation can open round sent and reminder notifications.
       required:
         - "fcmToken"
     ReportInput:

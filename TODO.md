@@ -167,6 +167,8 @@ Signed-device crash symbolication, hosted storage controls, hosted trace and ale
 
 ## Product concepts
 
+- [ ] **Private browser ballot without an app account.** Measure where invited voters stop during install or sign-in. If the handoff is a recurring barrier, explore recipient-bound, expiring invitations with revocation and one ballot per invitation. Keep the existing private round and account rules for beta. [Doodle participation pattern](https://help.doodle.com/en/articles/9457279-how-do-i-participate-in-a-group-poll)
+
 - [ ] **Template thumbnail icons.** Explore using a tiny model to generate simple vector icons that distinguish templates sharing the same topic. Check whether people can tell them apart at thumbnail size. [Current icon style](docs/design/icon-taxonomy.md#template-topics)
 
 ## Previously verified

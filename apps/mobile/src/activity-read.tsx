@@ -122,7 +122,7 @@ export function useActivityUnreadCount() {
       request = controller;
       const { signal } = controller;
       try {
-        const { unreadCount } = await client.getActivityUnreadCount({ includeAllVotesIn: true }, { signal });
+        const { unreadCount } = await client.getActivityUnreadCount({ includeAllVotesIn: true, includeRoundDelivery: true }, { signal });
         if (!signal.aborted) setSnapshot({ sessionId: session, count: unreadCount });
       } catch (error) {
         if (!signal.aborted && error instanceof ResponseError && [401, 403, 404].includes(error.response.status)) {

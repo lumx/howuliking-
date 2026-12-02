@@ -376,6 +376,36 @@ class ModerationActivityTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.kind == 'ALL_VOTES_IN')]").isEmpty());
     }
 
+    @Test
+    void remindersAreHostOnlyOncePerRoundAndDisappearAfterVoting() throws Exception {
+        UUID host = profile(UUID.randomUUID(), "reminder_host");
+        UUID voted = profile(UUID.randomUUID(), "reminder_voted");
+        UUID waiting = profile(UUID.randomUUID(), "reminder_waiting");
+        UUID round = round(host, voted);
+        jdbc.sql("insert into round_recipients(round_id, user_id) values (:round, :waiting)")
+                .param("round", round).param("waiting", waiting).update();
+        activity.add(voted, "ROUND_INVITE", round, false);
+        activity.add(waiting, "ROUND_INVITE", round, false);
+        castRoundVote(voted, round, 1);
+
+        http.perform(put("/v1/rounds/{id}/reminder", round).with(as(waiting))).andExpect(status().isNotFound());
+        for (int i = 0; i < 2; i++) {
+            http.perform(put("/v1/rounds/{id}/reminder", round).with(as(host)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.remindedCount").value(1));
+        }
+        assertThat(jdbc.sql("select user_id from activity_items where entity_id=:round and kind='ROUND_REMINDER'")
+                .param("round", round).query(UUID.class).list()).containsExactly(waiting);
+        String feed = "/v1/activity/feed?view=NOTIFICATIONS";
+        http.perform(get(feed).with(as(waiting))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_REMINDER')]").isEmpty());
+        http.perform(get(feed).with(as(waiting)).param("includeRoundDelivery", "true")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_REMINDER')].pending").value(contains(true)));
+
+        castRoundVote(waiting, round, 2);
+        http.perform(get(feed).with(as(waiting)).param("includeRoundDelivery", "true")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.kind == 'ROUND_REMINDER')]").isEmpty());
+    }
+
     private void castRoundVote(UUID voter, UUID round, int expectedVotes) throws Exception {
         UUID question = jdbc.sql("select id from round_questions where round_id=:round")
                 .param("round", round).query(UUID.class).single();

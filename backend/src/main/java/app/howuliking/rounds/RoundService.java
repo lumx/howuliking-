@@ -161,6 +161,7 @@ public class RoundService {
                 """).param("id", id).param("questions", new SqlArrayValue("text", questions.toArray())).update();
         if (sourceAuthor != null) creditTemplate(owner,request,questions);
         invite(owner, id, recipients);
+        activity.add(owner, "ROUND_SENT", id);
         summaries.refresh(id);
         return readRound(owner, id);
     }
@@ -254,6 +255,25 @@ public class RoundService {
     }
 
     @Transactional
+    public int sendReminder(UUID owner, UUID id) {
+        requireProfile(owner);
+        RoundState round = locked(id, owner);
+        if (!round.host()) throw missing();
+        if (round.remindedCount() != null) return round.remindedCount();
+        ensureOpen(round);
+        List<UUID> waiting = jdbc.sql("""
+                select user_id from visible_activity where kind = 'ROUND_INVITE' and entity_id = :id and pending
+                order by user_id
+                """).param("id", id).query(UUID.class).list();
+        if (waiting.isEmpty()) return 0;
+        actionBudget.consume(owner, AccountActionBudget.Action.ROUND_INVITES, waiting.size());
+        jdbc.sql("update rounds set reminded_count = :count where id = :id")
+                .param("id", id).param("count", waiting.size()).update();
+        activity.addAll(waiting, "ROUND_REMINDER", id, true);
+        return waiting.size();
+    }
+
+    @Transactional
     public Round get(UUID viewer, UUID id) {
         beginPrimarySnapshot();
         return readRound(viewer, id);
@@ -272,7 +292,8 @@ public class RoundService {
                 state.open() ? Round.StatusEnum.OPEN : Round.StatusEnum.CLOSED,
                 state.host() ? Round.RoleEnum.HOST : Round.RoleEnum.VOTER,
                 state.voted(), state.declined(), state.host() && state.hidden(), state.openedAt(), state.closesAt())
-                .shareUrl(state.host() ? publicUrl + "/r/" + id : null);
+                .shareUrl(state.host() ? publicUrl + "/r/" + id : null)
+                .remindedCount(state.host() ? state.remindedCount() : null);
     }
 
     public RoundState view(UUID viewer, UUID id) {
@@ -350,7 +371,7 @@ public class RoundService {
         List<RankedRound> rows = jdbc.sql("""
                 with filtered as (
                 select r.id, r.title, r.asset_id, r.hidden, r.created_at, r.closes_at,
-                    r.status = 'OPEN' and r.closes_at > clock_timestamp() as open,
+                    r.status = 'OPEN' and r.closes_at > clock_timestamp() as open, r.reminded_count,
                     s.invited_count, s.voted_count, round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 average,
                     %s as sort_rank
                 from rounds r join round_summaries s on s.round_id = r.id
@@ -402,7 +423,7 @@ public class RoundService {
         requireHost(owner, id);
         jdbc.sql("update rounds set status = 'DELETED', updated_at = now() where id = :id")
                 .param("id", id).update();
-        jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED')")
+        jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED', 'ROUND_SENT', 'ROUND_REMINDER')")
                 .param("id", id).update();
     }
 
@@ -435,7 +456,7 @@ public class RoundService {
     private RoundState state(UUID id, UUID viewer, boolean lock) {
         return jdbc.sql("""
                 select r.title, r.asset_id, r.hidden, r.created_at, r.closes_at, r.owner_id, r.owner_id = :viewer as host,
-                    r.status = 'OPEN' and r.closes_at > clock_timestamp() as open,
+                    r.status = 'OPEN' and r.closes_at > clock_timestamp() as open, r.reminded_count,
                     rr.status = 'DECLINED' as declined, b.id is not null as voted,
                     a.display_name, a.username
                 from rounds r join active_profiles a on a.id = r.owner_id
@@ -454,7 +475,8 @@ public class RoundService {
                         row.getString("title"), row.getObject("asset_id", UUID.class), row.getBoolean("hidden"),
                         row.getBoolean("host"), row.getBoolean("open"), row.getBoolean("voted"),
                         row.getBoolean("declined"), row.getObject("created_at", OffsetDateTime.class),
-                        row.getObject("closes_at", OffsetDateTime.class))).optional().orElseThrow(RoundService::missing);
+                        row.getObject("closes_at", OffsetDateTime.class), row.getObject("reminded_count", Integer.class)))
+                .optional().orElseThrow(RoundService::missing);
     }
 
     private void requireHost(UUID owner, UUID id) {
@@ -563,7 +585,7 @@ public class RoundService {
     }
 
     public record RoundState(Person owner, String title, UUID asset, boolean hidden, boolean host, boolean open,
-            boolean voted, boolean declined, OffsetDateTime openedAt, OffsetDateTime closesAt) {}
+            boolean voted, boolean declined, OffsetDateTime openedAt, OffsetDateTime closesAt, Integer remindedCount) {}
 
     private record ClosedRound(UUID id, UUID owner) {}
     private record Published(UUID id, String fingerprint) {}

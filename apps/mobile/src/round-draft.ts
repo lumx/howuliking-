@@ -4,6 +4,8 @@ import type { QuestionDraft } from '@/question-draft';
 import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
 import { isPhotoFrame, type PhotoFrame } from '@/photo-framing';
 
+export const roundReceiptStorageKey = (accountId: string) => `hul-round-send-receipt-${accountId}`;
+
 export const roundUploadStorageKey = (accountId: string) => `hul-pending-round-upload-${accountId}`;
 
 // Avatar preparations have no durable job. Older versions put them beside resumable round files.

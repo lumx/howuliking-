@@ -17,7 +17,7 @@ import { roundCelebrationStoragePrefix } from '@/round-celebration';
 import { clearPendingBallots } from '@/pending-ballot';
 import { pendingGroupAttempts } from '@/group-attempt';
 import { reportStoragePrefix } from '@/report-submission';
-import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft } from '@/round-draft';
+import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft, roundReceiptStorageKey } from '@/round-draft';
 import { requestDeadlines } from '@/client-policy';
 import { createSessionStorage } from '@/session-storage';
 
@@ -922,6 +922,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             clearDeletedPushDevices(user.id),
             clearPendingRoundUpload(user.id),
             clearRoundDraft(user.id),
+            AsyncStorage.removeItem(roundReceiptStorageKey(user.id)),
             pendingGroupAttempts.clear(user.id),
             clearPhoneTemplates(user.id),
             AsyncStorage.getAllKeys().then((keys) =>

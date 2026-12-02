@@ -69,13 +69,18 @@ class PushQueue {
                         when 'FIRST_BALLOT' then coalesce(n.round_updates, true)
                         when 'ALL_VOTES_IN' then coalesce(n.round_updates, true)
                         when 'ROUND_CLOSED' then coalesce(n.round_updates, true)
+                        when 'ROUND_SENT' then p.supports_round_delivery and coalesce(n.round_updates, true)
+                        when 'ROUND_REMINDER' then p.supports_round_delivery and v.pending and coalesce(n.round_invites, true)
                         else false
                     end, false) and p.user_id = a.user_id and d.attempts < :maxAttempts
                     and expiry.deadline > now() as eligible, expiry.deadline, d.origin_trace_id, d.origin_span_id
                 from push_deliveries d join activity_items a on a.id = d.activity_id
                 join push_devices p on p.id = d.device_id
-                left join rounds r on r.id=a.entity_id and a.kind='ROUND_INVITE'
-                cross join lateral (select least(p.expires_at, case when a.kind='ROUND_INVITE' then least(r.closes_at, a.created_at + interval '7 days')
+                left join rounds r on r.id=a.entity_id and a.kind in ('ROUND_INVITE', 'ROUND_REMINDER')
+                cross join lateral (select least(p.expires_at, case
+                    when a.kind='ROUND_INVITE' then least(r.closes_at, a.created_at + interval '7 days')
+                    when a.kind='ROUND_REMINDER' then least(r.closes_at, a.created_at + interval '24 hours')
+                    when a.kind='ROUND_SENT' then a.created_at + interval '30 minutes'
                     else a.created_at + interval '24 hours' end) as deadline) expiry
                 left join visible_activity v on v.id = a.id
                 left join notification_preferences n on n.user_id = a.user_id
@@ -94,7 +99,7 @@ class PushQueue {
                 select j.dispatch,c.audience_id,a.id
                 from unnest(cast(:activities as uuid[]),cast(:devices as uuid[]),cast(:dispatches as uuid[])) j(activity,device,dispatch)
                 join push_deliveries d on d.activity_id=j.activity and d.device_id=j.device and d.delivery_claim=:claim
-                join activity_items a on a.id=d.activity_id
+                join activity_items a on a.id=d.activity_id and a.kind not in ('ROUND_SENT', 'ROUND_REMINDER')
                 join measured_accounts m on m.account_id=a.user_id and a.created_at>=m.changed_at
                 join product_consent c on c.audience_id=m.audience_id and c.enabled and c.notice_version=m.notice_version
                 order by c.account_id for share of c

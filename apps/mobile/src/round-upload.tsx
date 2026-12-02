@@ -10,7 +10,7 @@ import { describeApiError } from '@/api-errors';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepareUpload, prepareUploadFromFiles, RoundPhotoTransfers,
   stopPhotoTransfer, uploadPending } from '@/photo-uploads';
-import { clearRoundDraft, draftPhoto, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
+import { clearRoundDraft, draftPhoto, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/round-delivery';
 import type { PhotoFrame } from '@/photo-framing';
 import { useSession } from '@/state';
@@ -41,12 +41,22 @@ type Progress = {
   outcome?: RoundDeliveryOutcome;
 };
 
+type SendReceipt = { id: string; title: string };
+
+export function roundPhotoProgress(progress?: Progress) {
+  if (!progress?.photoStage) return;
+  return { label: progress.message, percent: progress.percentUploaded,
+    stage: progress.photoStage === 'confirming' ? 'checking' as const : progress.photoStage };
+}
+
 type RoundUpload = {
   loading: boolean;
   pending: boolean;
   progress?: Progress;
   roundId?: string;
   roundTitle?: string;
+  showReceipt: boolean;
+  rememberResult(receipt: SendReceipt): Promise<void>;
   start(draft: RoundDraft, friendIds: string[]): Promise<void>;
   cancel(): Promise<void>;
   retry(): void;
@@ -66,6 +76,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   const { begin } = useProductAnalytics();
   const failedUpload = useRef<{ key: string; record: ReturnType<typeof begin> }>(undefined);
   const storageKey = accountId && roundUploadStorageKey(accountId);
+  const receiptKey = accountId && roundReceiptStorageKey(accountId);
   const [readAttempt, setReadAttempt] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; attempt: number }>();
   const loading = Boolean(storageKey && (loaded?.key !== storageKey || loaded.attempt !== readAttempt));
@@ -73,27 +84,32 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   const [job, setJob] = useState<Pending>();
   const current = useRef<Pending>(undefined);
   const [progress, setProgress] = useState<Progress>();
-  const [receipt, setReceipt] = useState<{ id: string; title: string }>();
+  const [receipt, setReceipt] = useState<SendReceipt>();
+  const [showReceipt, setShowReceipt] = useState(false);
   const starting = useRef(false);
   const cancelling = useRef(false);
   const pendingWrite = useRef<Promise<void>>(undefined);
   const retryAfter = useRef(0);
 
   useEffect(() => {
-    if (!storageKey) return;
+    if (!storageKey || !receiptKey) return;
     let active = true;
-    void AsyncStorage.getItem(storageKey).then((saved) => {
+    void Promise.all([
+      AsyncStorage.getItem(storageKey),
+      AsyncStorage.getItem(receiptKey).then(value => value ? JSON.parse(value) as SendReceipt : undefined).catch(() => undefined),
+    ]).then(([saved, savedReceipt]) => {
       if (!active) return;
       const pending: Pending | undefined = saved ? JSON.parse(saved) : undefined;
       current.current = pending;
       setJob(pending);
+      setReceipt(savedReceipt);
       setProgress(undefined);
       setLoaded({ key: storageKey, attempt: readAttempt });
     }).catch(() => {
       if (active) setProgress({ message: '', error: 'Couldn’t open the saved upload.' });
     });
     return () => { active = false; };
-  }, [readAttempt, storageKey]);
+  }, [readAttempt, storageKey, receiptKey]);
 
   useEffect(() => {
     if (!accountId || !storageKey || !sessionId || !job) return;
@@ -223,7 +239,11 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
             await api.cancelMediaUpload(status.id, sessionId!);
           }
           if (!active()) return;
-          if (status.roundId) await clearRoundDraft(accountId!);
+          const sent = status.roundId ? { id: status.roundId, title: pending.round.title } : undefined;
+          if (sent) {
+            if (receiptKey) await AsyncStorage.setItem(receiptKey, JSON.stringify(sent)).catch(() => {});
+            await clearRoundDraft(accountId!);
+          }
           await AsyncStorage.removeItem(storageKey!);
           discardUploadFiles(job!.key);
           if (active()) {
@@ -232,7 +252,10 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
             setJob(undefined);
             if (status.roundId && failedUpload.current?.key === pending.key) failedUpload.current.record('RETRY_SUCCEEDED');
             failedUpload.current = undefined;
-            setReceipt(status.roundId ? { id: status.roundId, title: pending.round.title } : undefined);
+            if (sent) {
+              setReceipt(sent);
+              setShowReceipt(true);
+            }
             setProgress(undefined);
           }
           return;
@@ -322,7 +345,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       if (state === 'active') void reconcile();
     });
     return () => { stopped = true; clearTimeout(timer); stopMeasuring(); listener.remove(); };
-  }, [accountId, begin, job, revision, sessionId, storageKey]);
+  }, [accountId, begin, job, receiptKey, revision, sessionId, storageKey]);
 
   async function start(draft: RoundDraft, friendIds: string[]) {
     if (!accountId || !storageKey || !draft.photoName || starting.current || current.current) return;
@@ -342,7 +365,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       await saveRoundDraft(accountId, draft);
       await AsyncStorage.setItem(storageKey, JSON.stringify(next));
       current.current = next;
-      setReceipt(undefined);
+      setShowReceipt(false);
       setProgress(preparing);
       setJob(next);
     } finally {
@@ -382,7 +405,12 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   }
 
   return <Context.Provider value={{
-    loading, pending: Boolean(job), progress, roundId: receipt?.id, roundTitle: receipt?.title, start, cancel,
+    loading, pending: Boolean(job), progress, roundId: receipt?.id, roundTitle: receipt?.title, showReceipt, start, cancel,
+    rememberResult: async (sent) => {
+      if (!receiptKey || !sessionId || !isApiSessionCurrent(sessionId)) return;
+      setReceipt(sent);
+      await AsyncStorage.setItem(receiptKey, JSON.stringify(sent)).catch(() => {});
+    },
     retry: () => {
       if (Date.now() < retryAfter.current) return;
       if (progress?.cancelling && !job?.cancelRequested) {
@@ -393,7 +421,11 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       if (job) setProgress(job.cancelRequested ? cancellingSend : { message: 'Checking delivery…' });
       setRevision((value) => value + 1);
     },
-    clearResult: () => setReceipt(undefined),
+    clearResult: () => {
+      setReceipt(undefined);
+      setShowReceipt(false);
+      if (receiptKey) void AsyncStorage.removeItem(receiptKey).catch(() => {});
+    },
   }}>{children}</Context.Provider>;
 }
 

@@ -28,6 +28,8 @@ const activityLabels = {
   FIRST_BALLOT: { label: 'Your round has its first rating', icon: 'star-outline' },
   ALL_VOTES_IN: { label: 'All votes in', icon: 'star-outline' },
   ROUND_CLOSED: { label: 'Voting ended', icon: 'checkmark-circle-outline' },
+  ROUND_SENT: { label: 'Round sent', icon: 'checkmark-circle-outline' },
+  ROUND_REMINDER: { label: 'Reminder to vote', icon: 'mail-outline' },
 } as const satisfies Record<ActivityItem['kind'], { label: string; icon: GalleryIconName }>;
 
 export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitted' }) {
@@ -254,6 +256,7 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
   if (active) detail = host ? `${host} · Vote now` : 'Vote now';
   else if (item.submittedAt || view === 'submitted') detail = person ? `${person} · Your ratings saved` : 'Your ratings saved';
   else if (item.kind === 'ROUND_INVITE' && !item.pending) detail = 'Voting ended';
+  else if (item.kind === 'ROUND_REMINDER' && person) detail = `You still have time to vote on ${person}’s round`;
   else if (item.kind === 'ROUND_INVITE' && person) detail = `${person} invited you to vote`;
   else if (item.kind === 'FRIEND_REQUEST' && person && item.pending) detail = `${person} wants to be friends`;
   else if (item.kind === 'FRIEND_ACCEPTED' && person) detail = `${person} accepted your friend request`;

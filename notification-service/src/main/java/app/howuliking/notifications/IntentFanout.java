@@ -63,8 +63,9 @@ class IntentFanout {
                     select r.activity_id, d.id, r.origin_trace_id, r.origin_span_id from ready r join push_devices d on d.user_id=r.user_id
                     where d.id=any(:devices) and d.expires_at > now()
                       and (d.registered_xid is null or pg_visible_in_snapshot(d.registered_xid, r.registrations))
+                      and (r.kind not in ('ROUND_SENT', 'ROUND_REMINDER') or d.supports_round_delivery)
                       and (r.categories & case when r.kind in ('FRIEND_REQUEST','FRIEND_ACCEPTED') then 1
-                           when r.kind='ROUND_INVITE' then 2 else 4 end) <> 0
+                           when r.kind in ('ROUND_INVITE', 'ROUND_REMINDER') then 2 else 4 end) <> 0
                     order by d.id for share of d on conflict do nothing
                 )
                 delete from notification_intents i using ready r where i.activity_id=r.activity_id

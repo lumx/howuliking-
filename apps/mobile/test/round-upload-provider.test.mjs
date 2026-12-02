@@ -16,7 +16,7 @@ const bridges = {
   '@/prepare-photo': 'export class PhotoPreparationError extends Error {}',
   '@/round-delivery': `export * from ${JSON.stringify(import.meta.resolve('../src/round-delivery.ts'))}`,
   '@/round-draft': `
-    export const roundUploadStorageKey = () => 'job', draftPhoto = () => ({uri:'file:///source.jpg'});
+    export const roundReceiptStorageKey = () => 'receipt', roundUploadStorageKey = () => 'job', draftPhoto = () => ({uri:'file:///source.jpg'});
     export const saveRoundDraft = (id, draft) => globalThis.roundFixture.storage.setItem('draft', JSON.stringify(draft));
     export const clearRoundDraft = () => globalThis.roundFixture.storage.removeItem('draft');`,
   '@/photo-uploads': `
@@ -94,9 +94,29 @@ test('a lost status reply checks the original send and shows the receipt without
     outcome = 'SUCCEEDED';
     await act(async () => app.state.retry());
     assert.equal(app.state.roundId, 'sent-round');
+    assert.equal(app.state.showReceipt, true);
+    assert.equal(JSON.parse(saved.get('receipt')).id, 'sent-round');
     assert.equal(fixture.puts, 1);
     assert.equal(saved.has('job'), false);
   } finally { await app.close(); }
+});
+
+test('a confirmed send can be opened from My rounds after relaunch and is cleared when viewed', async () => {
+  saved.clear();
+  const app = await mount();
+  try {
+    await act(async () => app.state.rememberResult({ id: 'sent-round', title: 'Food' }));
+    assert.equal(app.state.roundId, 'sent-round');
+  } finally { await app.close(); }
+
+  const relaunched = await mount();
+  try {
+    assert.equal(relaunched.state.roundId, 'sent-round');
+    assert.equal(relaunched.state.showReceipt, false);
+    await act(async () => relaunched.state.clearResult());
+    assert.equal(relaunched.state.roundId, undefined);
+    assert.equal(saved.has('receipt'), false);
+  } finally { await relaunched.close(); }
 });
 
 test('a confirmed audience change at reservation survives relaunch until the host reviews it', async () => {

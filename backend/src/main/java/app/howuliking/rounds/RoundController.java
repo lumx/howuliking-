@@ -12,6 +12,7 @@ import app.howuliking.generated.model.PublishRoundRequest;
 import app.howuliking.generated.model.RecipientSelection;
 import app.howuliking.generated.model.Round;
 import app.howuliking.generated.model.RoundInviteResult;
+import app.howuliking.generated.model.RoundReminderResult;
 import app.howuliking.generated.model.RoundPage;
 import app.howuliking.generated.model.RoundSort;
 import org.springframework.http.ResponseEntity;
@@ -60,6 +61,12 @@ class RoundController implements RoundsApi {
     public ResponseEntity<RoundInviteResult> sendRoundInvites(UUID id, String idempotencyKey, RecipientSelection input) {
         int addedCount = rounds.sendInvites(accounts.requireTerms(CurrentAccount.id()), id, idempotencyKey, input);
         return ResponseEntity.ok(new RoundInviteResult(addedCount));
+    }
+
+    @Override
+    public ResponseEntity<RoundReminderResult> sendRoundReminder(UUID id) {
+        int count = rounds.sendReminder(accounts.requireTerms(CurrentAccount.id()), id);
+        return ResponseEntity.ok(new RoundReminderResult(count));
     }
 
     @Override

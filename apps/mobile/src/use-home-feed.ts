@@ -110,7 +110,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
         if (showingRounds) return fetchPage(() => clients.rounds.listRoundsRaw({ ...filters, q, cursor, ifNoneMatch }, { signal }));
         if (openingInbox && !cursor) {
           try {
-            const page = await clients.activity.openActivityInbox({ includeAllVotesIn: true }, { signal });
+            const page = await clients.activity.openActivityInbox({ includeAllVotesIn: true, includeRoundDelivery: true }, { signal });
             openingTimestamp = page.markedReadAt ?? undefined;
             return { items: page.items, next: page.nextCursor ?? undefined };
           } catch (error) {
@@ -119,7 +119,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
           }
         }
         return fetchPage(() => clients.activity.listActivityFeedRaw({
-          view: activityViews[view], q, cursor, ifNoneMatch, includeAllVotesIn: true,
+          view: activityViews[view], q, cursor, ifNoneMatch, includeAllVotesIn: true, includeRoundDelivery: true,
         }, { signal }));
       }, visible.current);
       if (isCurrent()) {
