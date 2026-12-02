@@ -9,7 +9,7 @@ registerProvider('template-art.tsx', {
     export const StyleSheet = { create: styles => styles };
     export const useWindowDimensions = () => ({ width: 402, fontScale: 1 });`,
   '@/components/gallery-art': `
-    export const Illustration = () => null;
+    export const PosterHalftone = () => null;
     export const Sticker = ({ kind }) => { globalThis.templateArtwork.push(kind); return null; };`,
   '@/components/gallery-icon': `
     export const GalleryIcon = ({ name }) => { globalThis.templateArtwork.push(name); return null; };
@@ -19,7 +19,7 @@ registerProvider('template-art.tsx', {
     export const useColors = () => ({ rose: '#FFC1D3', lavender: '#D8C5F9' });`,
 });
 
-const { TemplateCover, TemplateThumbnail } = await import('../src/components/template-art.tsx');
+const { TemplateCover, TemplateThumbnail, isFeaturedStarter } = await import('../src/components/template-art.tsx');
 
 test('covers and thumbnails use template identity or an explicit topic across title collisions', async () => {
   const karaoke = '3ab566dd-2267-4b81-8cc6-324241ac64ab';
@@ -30,6 +30,8 @@ test('covers and thumbnails use template identity or an explicit topic across ti
     [{ id: 'dbb933f2-8ba9-4a3b-9658-2ac04609c566' }, 'Kitchen', 'pizza'],
     [{ id: 't-2' }, 'Neighbourhood dinner', 'pizza'],
     [{ id: 'public-listing', tagIds: ['games', 'friends'] }, 'Karaoke', 'games'],
+    [{ id: 'new-tag', tagIds: ['restaurant'] }, 'Dinner', 'restaurant'],
+    [{ id: 'retired-tag', tagIds: ['legacy-song'] }, 'Old edition', 'legacy-song'],
     [{ id: 'other-template' }, 'Karaoke', 'documents-outline'],
   ];
   try {
@@ -46,5 +48,13 @@ test('covers and thumbnails use template identity or an explicit topic across ti
     }
   } finally {
     delete globalThis.templateArtwork;
+  }
+});
+
+test('only the configured built-in and its demo equivalent lead the starters', () => {
+  assert.ok(isFeaturedStarter('3ab566dd-2267-4b81-8cc6-324241ac64ab'));
+  assert.ok(isFeaturedStarter('t-1'));
+  for (const id of ['Karaoke', 'phone-copy', '6986dde7-62c6-4560-8431-67f2d9eaecf6', 't-2']) {
+    assert.equal(isFeaturedStarter(id), false);
   }
 });

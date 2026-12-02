@@ -121,15 +121,16 @@ class FirebasePushGateway implements PushGateway {
             case FRIEND_ACCEPTED -> "Your friend request was accepted.";
             case ROUND_INVITE -> "You're invited to vote in a round.";
             case FIRST_BALLOT -> "Your round has its first vote.";
+            case ALL_VOTES_IN -> "All votes are in for your round.";
             case ROUND_CLOSED -> "Voting on your round has ended.";
         };
         String dispatch = job.dispatchId().toString();
         long remaining = Math.max(0, Duration.between(Instant.now(), job.expiresAt()).toMillis());
         return Message.builder().setToken(job.token())
                 .setAndroidConfig(AndroidConfig.builder().setTtl(remaining)
-                        .setNotification(AndroidNotification.builder().setTag(dispatch).build()).build())
+                        .setNotification(AndroidNotification.builder().setTag(dispatch).setDefaultVibrateTimings(true).build()).build())
                 .setApnsConfig(ApnsConfig.builder()
-                        .setAps(Aps.builder().setAlert(ApsAlert.builder().setTitle(TITLE).setBody(text).build()).build())
+                        .setAps(Aps.builder().setAlert(ApsAlert.builder().setTitle(TITLE).setBody(text).build()).setSound("default").build())
                         .putHeader("apns-collapse-id", dispatch)
                         .putHeader("apns-expiration", Long.toString(job.expiresAt().getEpochSecond())).build())
                 .putData("dispatchId", dispatch)

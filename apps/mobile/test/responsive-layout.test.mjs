@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { act, createElement } from 'react';
+import { mountProvider, registerProvider } from './provider-fixture.mjs';
+
+registerProvider('/components/ui.tsx', {
+  '@/components/gallery-art': `export const SectionBanner = () => null;
+    export const PosterHalftone = () => null, Sticker = ({kind}) => { fixture.sticker = kind; return null; };
+    export const sectionFill = (section, main) => ({ friends: main ? '#FF8EB6' : '#FFD6E5', haptics: '#E4D9FA' })[section];`,
+  '@/components/template-art': 'export const TemplateThumbnail = () => { fixture.thumbnail = true; return null; };',
+  '@/components/ui': `export * from ${JSON.stringify(import.meta.resolve('../src/components/ui.tsx'))};`,
+  '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
+  '@/test-ids': 'export const testIds = { home: { applyFilters: "apply" } };',
+  'expo-router': 'export const useIsFocused = () => true;',
+  'react-native': `
+    export const AccessibilityInfo = {}, ActivityIndicator = () => null, KeyboardAvoidingView = ({children}) => children, Modal = ({children}) => children,
+      Platform = { OS: 'android' }, StyleSheet = { create: styles => styles, hairlineWidth: 1 },
+      Text = () => null, TextInput = () => null, Switch = () => null, useColorScheme = () => 'light',
+      useWindowDimensions = () => fixture.dimensions;
+    export function ScrollView({children}) { fixture.scrollChildren = children; return children; }
+    export function Pressable(props) {
+      const label = props.accessibilityLabel ?? props.children?.props?.children;
+      if (label !== undefined) fixture.buttons.set(label, props);
+      return props.children;
+    }
+    export function View({children, onLayout, style}) {
+      if (onLayout) fixture.layouts.set(onLayout.name, {onLayout, style: [style].flat().filter(Boolean)});
+      return children;
+    }`,
+  'react-native-safe-area-context': 'export const SafeAreaView = ({children}) => children;',
+  '@/theme': `export const bannerInk = "#211B2B", themedStyles = factory => () => factory(useColors()),
+    useColors = () => ({ goldSurface: '#FFDF28', action: '#BBC4FF', actionSoft: '#253958', onAction: '#171D44', ink: '#FBF9EE',
+      muted: '#C3C2CA', paper: '#282832', line: '#51505B', danger: '#FFADB6', dangerSoft: '#492C34' }),
+    listRowInsets = { paddingHorizontal: 8 }, radius = {control: 10}, spacing = {xs: 4, sm: 8, md: 16, lg: 24}, typography = {};`,
+});
+
+const { Button, ButtonRow, IconButton, Screen, ScrollScreen, Segments } = await import('../src/components/ui.tsx');
+registerProvider('/components/listing-podium.tsx', {});
+const { TemplateHighlight } = await import('../src/components/listing-podium.tsx');
+registerProvider('/components/feed-filters.tsx', {});
+registerProvider('/components/action-row.tsx', {});
+const { FeedFilters, defaultRoundFilters } = await import('../src/components/feed-filters.tsx');
+const { ChoiceRow } = await import('../src/components/action-row.tsx');
+const layoutEvent = (layout) => ({ nativeEvent: { layout } });
+const init = (fontScale = 1) => {
+  globalThis.fixture = { dimensions: { width: 400, fontScale }, buttons: new Map(), layouts: new Map() };
+};
+
+test('a button group uses matching columns until its measured width requires one column', async () => {
+  init(1.25);
+  const buttons = [
+    createElement(Button, { key: 'first', label: 'Choose photo', onPress() {} }),
+    false,
+    createElement(Button, { key: 'last', label: 'Take photo', onPress() {} }),
+  ];
+  const mounted = await mountProvider(() => createElement(ButtonRow, null, buttons), () => null);
+  try {
+    let layout = fixture.layouts.get('onLayout');
+    assert.equal(Object.assign({}, ...layout.style).flexDirection, 'row');
+    const buttonStyle = (label) => Object.assign({}, ...fixture.buttons.get(label).style({ pressed: false }).filter(Boolean));
+    assert.equal(buttonStyle('Choose photo').flexGrow, 1);
+    assert.equal(buttonStyle('Take photo').flexGrow, 1);
+    await act(async () => layout.onLayout(layoutEvent({ width: 320 })));
+    layout = fixture.layouts.get('onLayout');
+    assert.equal(Object.assign({}, ...layout.style).flexDirection, 'column');
+    assert.equal(buttonStyle('Choose photo').flexGrow, undefined);
+  } finally { await mounted.close(); }
+});
+
+test('a podium card adapts to its own width in a narrower container', async () => {
+  init();
+  const mounted = await mountProvider(TemplateHighlight, () => null, {
+    position: 1, template: { id: 'game-night' }, title: 'Game night', detail: '3 questions', useCount: 42, expanded: false,
+  });
+  try {
+    assert.equal(fixture.thumbnail, true);
+    assert.equal(fixture.sticker, 'gold-medal');
+    fixture.thumbnail = false;
+    const measure = width => fixture.layouts.get('onLayout').onLayout(layoutEvent({ width }));
+    await act(async () => measure(240));
+    assert.equal(fixture.thumbnail, false);
+    await act(async () => measure(320));
+    assert.equal(fixture.thumbnail, true);
+  } finally { await mounted.close(); }
+});
+
+test('a short viewport scrolls the footer and a taller viewport pins the same action', async () => {
+  init();
+  const footer = createElement(Button, { label: 'Continue', onPress() {} });
+  const mounted = await mountProvider(ScrollScreen, () => null, { footer });
+  const measure = (name, height) => fixture.layouts.get(name).onLayout(layoutEvent({ height }));
+  const footerInScroll = () => fixture.scrollChildren.some(child => child?.props?.children === footer);
+  try {
+    await act(async () => { measure('measureViewport', 280); measure('measureFooter', 100); });
+    assert.equal(footerInScroll(), false);
+    await act(async () => measure('measureViewport', 220));
+    assert.equal(footerInScroll(), true);
+    await act(async () => measure('measureFooter', 64));
+    assert.equal(footerInScroll(), false);
+  } finally { await mounted.close(); }
+});
+
+test('selected and unselected segments reserve the same border space', async () => {
+  init();
+  const opts = [{ key: 'one', label: 'One' }, { key: 'two', label: 'Two' }];
+  const mounted = await mountProvider(() => createElement(Segments, { options: opts, value: 'one', onChange() {} }), () => null);
+  try {
+    const styleFor = label => Object.assign({}, ...fixture.buttons.get(label).style({pressed: false}).filter(Boolean));
+    assert.equal(styleFor('One').borderWidth, styleFor('Two').borderWidth);
+    assert.equal(styleFor('Two').borderColor, 'transparent');
+  } finally { await mounted.close(); }
+});
+
+test('primary buttons and enabled selections use the screen fill while neutral and danger actions keep their roles', async () => {
+  const cases = [
+    { accent: 'home', fill: '#FFDF28' },
+    { accent: 'friends', mainAccent: true, fill: '#FF8EB6' },
+    { accent: 'haptics', fill: '#E4D9FA' },
+    { accent: undefined, fill: undefined },
+  ];
+  for (const { accent, mainAccent, fill } of cases) {
+    init();
+    const actions = [
+      { label: 'Primary', variant: 'primary' },
+      { label: 'Secondary', variant: 'secondary' },
+      { label: 'Danger', variant: 'danger' },
+    ];
+    const options = [{ key: 'one', label: 'One' }, { key: 'two', label: 'Two' }];
+    const mounted = await mountProvider(() => createElement(Screen, { accent, mainAccent },
+      ...actions.map(action => createElement(Button, { ...action, key: action.label, onPress() {} })),
+      createElement(Segments, { options, value: 'one', onChange() {} }),
+      createElement(Segments, { options: [{ key: 'three', label: 'Three' }], value: 'three', disabled: true, onChange() {} }),
+    ), () => null);
+    try {
+      const propsFor = label => fixture.buttons.get(label);
+      const styleFor = label => Object.assign({}, ...propsFor(label).style({ pressed: false }).filter(Boolean));
+      const textColor = label => {
+        const children = propsFor(label).children;
+        return Object.assign({}, ...(Array.isArray(children) ? children.at(-1) : children).props.style.filter(Boolean)).color;
+      };
+      assert.equal(styleFor('Primary').backgroundColor, fill ?? '#BBC4FF');
+      assert.equal(textColor('Primary'), fill ? '#211B2B' : '#171D44');
+      assert.equal(styleFor('Secondary').backgroundColor, '#282832');
+      assert.equal(textColor('Secondary'), fill ? '#FBF9EE' : '#BBC4FF');
+      assert.equal(styleFor('Danger').backgroundColor, '#492C34');
+      assert.equal(textColor('Danger'), '#FFADB6');
+      assert.equal(styleFor('One').backgroundColor, fill ?? '#282832');
+      assert.equal(textColor('One'), fill ? '#211B2B' : '#FBF9EE');
+      assert.equal(styleFor('Two').backgroundColor, undefined);
+      assert.equal(styleFor('Three').backgroundColor, '#282832');
+      assert.deepEqual(propsFor('Three').accessibilityState, { selected: true, disabled: true });
+    } finally { await mounted.close(); }
+  }
+});
+
+test('Home filter selections and the active toolbar button use gold inside the modal and on Home', async () => {
+  init();
+  const mounted = await mountProvider(() => createElement(Screen, { accent: 'home' },
+    createElement(IconButton, { label: 'Filters applied', icon: 'options-outline', accent: true, onPress() {} }),
+    createElement(IconButton, { label: 'Filters', icon: 'options-outline', onPress() {} }),
+    createElement(FeedFilters, { filters: defaultRoundFilters, onApply() {}, onClose() {} }),
+  ), () => null);
+  const propsFor = label => fixture.buttons.get(label);
+  const styleFor = label => {
+    const { style } = propsFor(label);
+    return Object.assign({}, ...(typeof style === 'function' ? style({ pressed: false }) : style).filter(Boolean));
+  };
+  try {
+    assert.equal(styleFor('Filters applied').backgroundColor, '#FFDF28');
+    assert.equal(propsFor('Filters applied').children.props.color, '#211B2B');
+    assert.equal(styleFor('Filters').backgroundColor, undefined);
+    assert.equal(styleFor('Recent').backgroundColor, '#FFDF28');
+    assert.equal(styleFor('Apply filters').backgroundColor, '#FFDF28');
+    await act(async () => propsFor('Average').onPress());
+    assert.equal(styleFor('Average').backgroundColor, '#FFDF28');
+    assert.equal(styleFor('Recent').backgroundColor, undefined);
+    assert.equal(propsFor('Average').accessibilityState.checked, true);
+  } finally { await mounted.close(); }
+});
+
+test('choice rows tint only the checked indicator and keep disabled controls legible', async () => {
+  init();
+  const mounted = await mountProvider(() => createElement(Screen, { accent: 'friends', mainAccent: true },
+    createElement(ChoiceRow, { label: 'Checked', checked: true, onPress() {} }),
+    createElement(ChoiceRow, { label: 'Unchecked', checked: false, onPress() {} }),
+    createElement(ChoiceRow, { label: 'Disabled', checked: true, disabled: true, role: 'radio', onPress() {} }),
+  ), () => null);
+  try {
+    const indicator = label => fixture.buttons.get(label).children.at(-1).props;
+    const background = label => Object.assign({}, ...indicator(label).style.filter(Boolean)).backgroundColor;
+    assert.equal(background('Checked'), '#FF8EB6');
+    assert.equal(indicator('Checked').children.props.color, '#211B2B');
+    assert.equal(background('Unchecked'), undefined);
+    assert.equal(background('Disabled'), undefined);
+    assert.equal(indicator('Disabled').children.props.name, 'radio-button-on');
+  } finally { await mounted.close(); }
+});
+
+test('an unranked template highlight shows its artwork without a medal', async () => {
+  init();
+  const mounted = await mountProvider(TemplateHighlight, () => null, {
+    position: 2, template: { id: 'dinner' }, title: 'Dinner', detail: '3 questions · On this phone',
+  });
+  try {
+    assert.equal(fixture.thumbnail, true);
+    assert.equal(fixture.sticker, undefined);
+  } finally { await mounted.close(); }
+});

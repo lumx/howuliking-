@@ -1,18 +1,18 @@
 import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
 import { hasCurrentFeedAccess, showNotificationDot } from '@/feed-pages';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, SectionList, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import type { ActivityItem, RoundCard } from '@howuliking/api-client';
 import { exitScreen } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
 import { FeaturedInvitation } from '@/components/featured-invitation';
-import { Bulletin, GalleryBack } from '@/components/gallery-art';
-import { Button, ErrorState, Divider, IconButton, Notice, Screen, SearchField, SectionHeading } from '@/components/ui';
+import { GalleryBack } from '@/components/gallery-art';
+import { Button, ErrorState, Divider, Header, IconButton, Notice, Screen, SearchField, SectionHeading } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
 import { useSession } from '@/state';
-import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
+import { listRowInsets, radius, spacing, themedStyles, typography, useColors } from '@/theme';
 import { useHomeFeed, type ActivityView } from '@/use-home-feed';
 import { useActivityRead, useMarkActivityAfterLoad } from '@/activity-read';
 import { isNotificationId } from '@/push-open';
@@ -26,6 +26,7 @@ const activityLabels = {
   FRIEND_ACCEPTED: { label: 'Friend request accepted', icon: 'people-outline' },
   ROUND_INVITE: { label: 'Round invite', icon: 'mail-outline' },
   FIRST_BALLOT: { label: 'Your round has its first rating', icon: 'star-outline' },
+  ALL_VOTES_IN: { label: 'All votes in', icon: 'star-outline' },
   ROUND_CLOSED: { label: 'Voting ended', icon: 'checkmark-circle-outline' },
 } as const satisfies Record<ActivityItem['kind'], { label: string; icon: GalleryIconName }>;
 
@@ -36,7 +37,7 @@ export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitte
   const { user, sessionId, loading, sessionError, reloadProfile } = useSession();
   const notifications = view === 'notifications';
   const title = notifications ? 'Notifications' : 'Your activity';
-  const art = notifications ? 'star' : 'tape';
+  const banner = notifications ? 'alerts' : 'activity';
   const fallback = notifications ? '/(tabs)' : '/(tabs)/profile';
   const redirect = notifications ? '/activity' : '/your-activity';
   if (!loading && !sessionError && user && !user.username) {
@@ -44,12 +45,12 @@ export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitte
   }
 
   if (user && !loading && !sessionError) {
-    return <Screen><ActivityFeed key={sessionId ?? user.id} view={view} /></Screen>;
+    return <Screen accent={banner} mainAccent><ActivityFeed key={sessionId ?? user.id} view={view} /></Screen>;
   }
   return (
-    <Screen>
+    <Screen accent={banner} mainAccent>
       <View style={styles.activityBar}><GalleryBack onPress={() => exitScreen(router, fallback)} /></View>
-      <Bulletin title={title} art={art} />
+      <Header mainBanner banner={banner} title={title} />
       {loading ? (
         <View style={styles.sessionLoading}>
           <ActivityIndicator accessible={false} color={colors.action} />
@@ -83,19 +84,18 @@ function ActivityFeed({ view }: { view: 'notifications' | 'submitted' }) {
     lastRevision.current = revision;
     void feed.refresh();
   }, [feed, notifications, revision]);
-  const showSearch = searchOpen || feed.hasMore || feed.sections.reduce((count, section) => count + section.data.length, 0) > 8;
   return (
     <>
       <View style={styles.activityBar}>
         <GalleryBack onPress={() => exitScreen(router, notifications ? '/(tabs)' : '/(tabs)/profile')} />
-        {showSearch && <IconButton label={searchOpen ? 'Close search' : notifications ? 'Search notifications' : 'Search submitted votes'}
+        <IconButton label={searchOpen ? 'Close search' : notifications ? 'Search notifications' : 'Search submitted votes'}
           icon={searchOpen ? 'close' : 'search-outline'} onPress={() => {
             if (searchOpen) feed.setSearch('');
             setSearchOpen(!searchOpen);
-          }} />}
+          }} />
       </View>
       <FeedList feed={feed} view={view} openedNotificationId={openedNotificationId}
-        header={<Bulletin title={notifications ? 'Notifications' : 'Your activity'} art={notifications ? 'star' : 'tape'} />}
+        header={<Header mainBanner banner={notifications ? 'alerts' : 'activity'} title={notifications ? 'Notifications' : 'Your activity'} />}
         searchVisible={searchOpen} focusSearch={searchOpen}
         emptyTitle={notifications ? 'No notifications yet' : 'No submitted votes yet'}
         emptyDetail={notifications ? 'Friend requests, round invites, and updates will appear here.' : undefined}
@@ -285,8 +285,8 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
           <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>
           {when && <Text style={styles.eventDetail}>{when}</Text>}
         </View>
-        {active && <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />}
-        <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />
+        {active ? <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />
+          : <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />}
       </Pressable>
       {unread && <IconButton label={`Mark ${title} as read`} icon="checkmark"
         onPress={() => markRead(item.id)} />}
@@ -330,36 +330,40 @@ function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateE
       )}
     >
       <View style={styles.roundForeground}>
+        {/* The photo and status share the row’s tap target. The menu is a separate control above it. */}
         <Pressable
-          style={({ pressed }) => [styles.row, styles.roundLink, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.roundLink, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel={`${round.title}, ${status}, ${average}, ${round.votedCount} of ${round.invitedCount} voted`}
           onPress={() => router.push({ pathname: '/round/[id]', params: { id: round.id } })}
-        >
-          <View style={styles.copy}>
-            <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.title}>{round.title}</Text>
-            <Text numberOfLines={lines} style={styles.caption}>
-              <Text style={styles.count}>{round.votedCount}</Text>
-              {' of '}
-              <Text style={styles.count}>{round.invitedCount}</Text>
-              {' voted'}
-            </Text>
-            <View style={styles.badges}>
-              <Text style={[styles.badge, !round.hidden && round.status === 'OPEN' && styles.open]}>{status}</Text>
-              {round.average != null && <Text style={styles.average}>{average}</Text>}
-            </View>
+        />
+        <View style={[styles.copy, styles.roundCopy]} pointerEvents="none"
+          accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.title}>{round.title}</Text>
+          <Text numberOfLines={lines} style={styles.caption}>
+            <Text style={styles.count}>{round.votedCount}</Text>
+            {' of '}
+            <Text style={styles.count}>{round.invitedCount}</Text>
+            {' voted'}
+          </Text>
+          {round.average != null && <Text style={styles.average}>{average}</Text>}
+        </View>
+        <View style={styles.roundControls} pointerEvents="box-none">
+          <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <Text style={[styles.badge, !round.hidden && round.status === 'OPEN' && styles.open]}>{status}</Text>
           </View>
-          <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${round.title} options`}
-          style={styles.menu}
-          disabled={updatePending}
-          onPress={() => setShowOptions(true)}
-        >
-          <GalleryIcon name="ellipsis-horizontal" size={20} color={colors.muted} />
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${round.title} options`}
+            accessibilityState={{ disabled: updatePending }}
+            style={({ pressed }) => [styles.menu, pressed && styles.pressed]}
+            disabled={updatePending}
+            onPress={() => setShowOptions(true)}
+          >
+            <GalleryIcon name="ellipsis-horizontal" size={20} color={colors.muted} />
+          </Pressable>
+        </View>
+        <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" />
       </View>
     </Swipeable>
     {updateError ? <Notice message={updateError} action={updatePending ? undefined : {
@@ -380,19 +384,18 @@ function Thumbnail({ assetId, sessionId, icon }: {
   const styles = useStyles();
   const colors = useColors();
   return (
-    <View style={styles.thumbnailSlot} accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-      <View style={styles.thumbnail}>
-        <GalleryIcon name={icon} size={18} color={colors.muted} />
-        {assetId && sessionId ? (
-          <AuthenticatedImage
-            accessible={false}
-            style={styles.photo}
-            assetId={assetId}
-            sessionId={sessionId}
-            variant="THUMBNAIL"
-          />
-        ) : null}
-      </View>
+    <View style={styles.thumbnail} pointerEvents="none"
+      accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+      <GalleryIcon name={icon} size={18} color={colors.muted} />
+      {assetId && sessionId ? (
+        <AuthenticatedImage
+          accessible={false}
+          style={styles.photo}
+          assetId={assetId}
+          sessionId={sessionId}
+          variant="THUMBNAIL"
+        />
+      ) : null}
     </View>
   );
 }
@@ -403,7 +406,7 @@ const useStyles = themedStyles((colors) => ({
   list: { flexGrow: 1, paddingBottom: spacing.md },
   summary: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
   spinner: { marginTop: spacing.xl },
-  activityBar: { minHeight: 48, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  activityBar: { minHeight: 48, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   dayHeading: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.xs },
   pageFooter: { marginTop: 14 },
   sessionLoading: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg },
@@ -412,9 +415,8 @@ const useStyles = themedStyles((colors) => ({
   emptyIcon: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.goldSurface, borderRadius: 28, marginBottom: spacing.xs },
   emptyDetail: { ...typography.body, color: colors.muted, textAlign: 'center' },
   emptyTitle: { ...typography.item, color: colors.ink, fontWeight: '600', textAlign: 'center' },
-  row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingVertical: spacing.sm, gap: spacing.md },
   eventContainer: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.line },
-  eventRow: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 68, paddingVertical: spacing.sm, gap: 10 },
+  eventRow: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 68, paddingVertical: spacing.sm, ...listRowInsets, gap: 10 },
   eventHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   unreadDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.action },
   eventAvatar: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: '#262333',
@@ -422,27 +424,28 @@ const useStyles = themedStyles((colors) => ({
   eventInitials: { fontSize: 15, color: '#211D31', fontWeight: '800' },
   eventTitle: { flexShrink: 1, fontSize: 16, lineHeight: 21, fontWeight: '700', letterSpacing: -0.45, color: colors.ink },
   eventDetail: { fontSize: 13, lineHeight: 18, color: colors.muted },
-  roundForeground: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.canvas },
-  roundLink: { flex: 1 },
-  badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginTop: spacing.xs },
+  roundForeground: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, ...listRowInsets,
+    paddingVertical: spacing.sm, backgroundColor: colors.canvas },
+  roundLink: { ...StyleSheet.absoluteFill, borderRadius: radius.control },
+  roundCopy: { alignSelf: 'flex-start' },
+  roundControls: { alignSelf: 'stretch', alignItems: 'flex-end', justifyContent: 'space-between', gap: spacing.xs },
   badge: { ...typography.caption, fontWeight: '600', color: colors.muted, backgroundColor: colors.inset,
     overflow: 'hidden', borderRadius: radius.control, paddingHorizontal: spacing.sm, paddingVertical: 2 },
   open: { color: colors.action, backgroundColor: colors.actionSoft },
   average: { ...typography.caption, color: colors.brandGold, fontWeight: '700', fontVariant: ['tabular-nums'] },
   pressed: { backgroundColor: colors.actionSoft },
-  copy: { flex: 1, gap: 2 },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
   title: { ...typography.item, color: colors.ink },
   caption: { ...typography.caption, color: colors.muted },
   count: { color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
   action: { ...typography.caption, color: colors.action, fontWeight: '600' },
-  thumbnailSlot: { width: 48, alignSelf: 'stretch', justifyContent: 'center', alignItems: 'flex-end' },
   thumbnail: {
-    height: '100%', maxHeight: 48, aspectRatio: 1, borderRadius: radius.control, backgroundColor: colors.inset, overflow: 'hidden',
+    width: 48, height: 48, borderRadius: radius.control, backgroundColor: colors.inset, overflow: 'hidden',
     justifyContent: 'center', alignItems: 'center',
   },
-  photo: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  photo: StyleSheet.absoluteFill,
   menu: {
-    width: 48, height: 48, alignItems: 'center', justifyContent: 'center',
+    width: 48, height: 48, borderRadius: radius.control, alignItems: 'flex-end', justifyContent: 'center',
   },
   swipe: { width: 84, gap: 4, alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs, backgroundColor: colors.actionSoft },
 }));

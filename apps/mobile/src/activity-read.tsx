@@ -6,6 +6,7 @@ import { ResponseError } from '@howuliking/api-client';
 import { api, isApiSessionCurrent } from '@/api';
 import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';
+import { foregroundPush } from '@/foreground-notifications';
 
 const ActivityReadContext = createContext<{
   markRead: (id: string) => void;
@@ -67,12 +68,14 @@ export function ActivityReadProvider({ children }: PropsWithChildren) {
     flush.current = () => { void send(); };
     const foreground = AppState.addEventListener('change', state => { if (state === 'active') void send(); });
     const network = addNetworkStateListener(state => { if (state.isConnected) void send(); });
+    const arrival = foregroundPush.subscribe(sessionId, () => { setRevision(value => value + 1); });
     void send();
     return () => {
       controller.abort();
       flush.current = undefined;
       foreground.remove();
       network.remove();
+      arrival();
     };
   }, [sessionId, demoMode]);
 
@@ -119,7 +122,7 @@ export function useActivityUnreadCount() {
       request = controller;
       const { signal } = controller;
       try {
-        const { unreadCount } = await client.getActivityUnreadCount({ signal });
+        const { unreadCount } = await client.getActivityUnreadCount({ includeAllVotesIn: true }, { signal });
         if (!signal.aborted) setSnapshot({ sessionId: session, count: unreadCount });
       } catch (error) {
         if (!signal.aborted && error instanceof ResponseError && [401, 403, 404].includes(error.response.status)) {

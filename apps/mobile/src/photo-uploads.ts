@@ -4,6 +4,7 @@ import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import type { MediaUploadInput, MediaUploadKind, MediaUploadStatus, MediaUploadTransfer, QueuedRoundInput } from '@howuliking/api-client';
 import { api, isApiSessionCurrent } from '@/api';
+import { playHaptic } from '@/haptics';
 import { beginDiagnostic, diagnosticEpoch } from '@/diagnostic-events';
 import { deletePhotoFile, PhotoPreparationError, preparePhoto } from '@/prepare-photo';
 import type { PhotoFrame } from '@/photo-framing';
@@ -84,11 +85,20 @@ function transferName(id: string, variant: Variant) {
 const iosTransfers = new Map<string, { controller: AbortController; completion: Promise<void>; readonly bytesSent: number }>();
 class TransientPhotoTransferError extends Error {}
 
-async function transfer(job: MediaUploadStatus, key: string, target: MediaUploadTransfer, kind: MediaUploadKind) {
+// A reservation can start two variants and be reconciled several times.
+const signalledUploads = new Set<string>();
+function signalUpload(id: string) {
+  if (signalledUploads.has(id)) return;
+  if (signalledUploads.size >= 128) signalledUploads.delete(signalledUploads.values().next().value!);
+  signalledUploads.add(id);
+  playHaptic('upload');
+}
+
+async function transfer(job: MediaUploadStatus, key: string, target: MediaUploadTransfer, kind: MediaUploadKind, source?: File) {
   const name = transferName(job.id, target.variant);
   const existing = iosTransfers.get(name);
   if (existing) return existing.completion;
-  const file = uploadFile(key, target.variant, kind);
+  const file = source ?? uploadFile(key, target.variant, kind);
   if (!file.exists) {
     if (kind === 'AVATAR') throw new PhotoPreparationError();
     throw new Error('The prepared photo is no longer on this device.');
@@ -96,12 +106,14 @@ async function transfer(job: MediaUploadStatus, key: string, target: MediaUpload
   if (Platform.OS === 'android') {
     await androidTransfers().enqueue(name, file.uri, target.url, target.headers['x-amz-checksum-sha256'],
       Number(target.headers['content-length']), job.uploadUntil.getTime(), diagnosticEpoch() ?? null);
+    signalUpload(job.id);
     return;
   }
   const controller = new AbortController();
   let bytesSent = 0;
   const completion = putPhoto(file, target, job, controller.signal, bytes => { bytesSent = bytes; })
     .finally(() => iosTransfers.delete(name));
+  signalUpload(job.id);
   iosTransfers.set(name, { controller, completion, get bytesSent() { return bytesSent; } });
   return completion;
 }
@@ -166,7 +178,7 @@ export class RoundPhotoTransfers {
     return [...this.attempts.keys()].filter((variant) => this.attempts.get(variant)?.failed);
   }
 
-  sendMissing(job: MediaUploadStatus, key: string) {
+  sendMissing(job: MediaUploadStatus, key: string, files?: Readonly<Record<Variant, File>>) {
     this.started = true;
     const expiresAt = job.uploadUntil.getTime();
     if (job.status !== 'UPLOADING' || Date.now() >= expiresAt) return;
@@ -181,7 +193,7 @@ export class RoundPhotoTransfers {
       if (previous && (previous.retryAt === undefined || Date.now() < previous.retryAt)) continue;
       const attempt: VariantAttempt = { count: (previous?.count ?? 0) + 1 };
       this.attempts.set(target.variant, attempt);
-      void transfer(job, key, target, 'ROUND').then(() => { attempt.complete = true; }).catch((failure) => {
+      void transfer(job, key, target, 'ROUND', files?.[target.variant]).then(() => { attempt.complete = true; }).catch((failure) => {
         const retryAt = Date.now() + (retryDelays[attempt.count - 1] ?? Infinity);
         if (failure instanceof TransientPhotoTransferError && retryAt < expiresAt) {
           attempt.retryAt = retryAt;
@@ -241,6 +253,45 @@ export class PhotoProcessingError extends Error {
     super(photoFailureMessages[code ?? ''] ?? 'Couldn’t finish processing this photo. Try again.');
     this.code = code;
   }
+}
+
+// A photo-only ROUND reservation produces a private asset. Creating the round still requires Send.
+export async function uploadDraftPhoto(key: string, detail: File, thumbnail: File, sessionId: string,
+    signal: AbortSignal, onStage: (stage: 'uploading' | 'checking') => void) {
+  const active = () => !signal.aborted && isApiSessionCurrent(sessionId);
+  const [detailInfo, thumbnailInfo] = await Promise.all([describe(detail), describe(thumbnail)]);
+  if (!active()) return;
+  const input: MediaUploadInput = { kind: 'ROUND', detail: detailInfo, thumbnail: thumbnailInfo };
+  const files = { DETAIL: detail, THUMBNAIL: thumbnail };
+  const transfers = new RoundPhotoTransfers();
+  const reserve = () => api.reserveMediaUpload(key, input, sessionId);
+  let job = await reserve();
+  if (active() && job.status === 'UPLOADING') transfers.sendMissing(job, key, files);
+  const deadline = Date.now() + 90_000;
+  let previousStage: 'uploading' | 'checking' | undefined;
+  while (active() && uploadPending(job) && Date.now() < deadline) {
+    const stage = job.status === 'PROCESSING' ? 'checking' : 'uploading';
+    if (stage !== previousStage) onStage(stage);
+    previousStage = stage;
+    await new Promise(resolve => setTimeout(resolve, 1_500));
+    if (!active()) return;
+    job = await api.mediaUpload(job.id, sessionId);
+    if (!active()) return;
+    if (job.status === 'UPLOADING' && (transfers.failedVariants.length || (await failedPhotoTransfers(job, true)).length)) {
+      throw new Error('Photo upload interrupted.');
+    }
+    if (active() && transfers.needsReservation(job)) {
+      job = await reserve();
+      if (active()) transfers.sendMissing(job, key, files);
+    }
+  }
+  if (!active()) return;
+  if (job.status === 'SUCCEEDED' && job.assetId) return job.assetId;
+  if (uploadPending(job)) {
+    if (job.status === 'UPLOADING') await stopPhotoTransfer(job.id).catch(() => {});
+    throw new Error('Couldn’t confirm the photo upload. Retry to check it.');
+  }
+  throw new PhotoProcessingError(job.errorCode ?? 'UPLOAD_FAILED');
 }
 
 export async function processAvatar(upload: PreparedUpload, sessionId: string) {

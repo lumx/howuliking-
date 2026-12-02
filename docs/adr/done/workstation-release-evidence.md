@@ -2,6 +2,22 @@
 
 Recorded through 28 November 2026. The Mac, the disposable workstation benchmark and the persistent private installation have different credentials, workloads and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## Android 0.1.6 and template rankings on 2 December 2026
+
+The signed Android candidate is build 7. Both Android architectures passed package verification against the signed 0.1.5 candidate. The APK digest is `4589be0c7a7bb6b310633254a637fccc5c7b23f1dc2bb3ae659a6dfc924923cf`. Mobile type checking, 39 mobile test files, 133 API tests and 37 sender tests passed.
+
+Helm revision 21 replaced the API on the existing private beta chart. The deployed image matched all 233 application classes from the tested build. No migration was required at V55. The beta API role already had SELECT on `howuliking.template_rankings` and needed MAINTAIN to run its scheduled refresh. After applying the view-specific grant to the site's runtime role, a concurrent refresh succeeded under that role and the scheduler advanced its due time. For other installations, check the deployed role against the [workstation database grants](../../../scripts/workstation-db).
+
+The signed-in emulator loaded Discover and Most used after relaunch. Both the public checks and the cluster's 27 metric and endpoint checks passed. In a separate PostgreSQL test with 100,001 synthetic listings, first-page and cursor-page selection each used the partial use-count index with zero heap fetches. This measures the ranking key lookup only.
+
+## Android 0.1.4 and round completion on 2 December 2026
+
+The signed workstation APK is `com.howuliking.app.dev` version 0.1.4, Android build 5. Its SHA-256 is `c9aaf70b0f994e91b2d8f89eedfcc1e26e01236202fe294361f39d0d3ac99679`. The release verifier checked the source hash, Firebase registration, both Android architectures and upgrade compatibility with the signed 0.1.3 APK. Installing it over 0.1.2 on the saved workstation emulator preserved the original installation time and opened the signed-in Home screen. The installed app displayed its haptic controls and loaded the expanded template tags from the live API.
+
+The application database backup passed its archive inventory and checksum checks at V53. On the existing `0.15.1+public.1` chart, revision 19 applied V54 and V55 and replaced the sender while the previous API still served requests. After the new sender became ready and the old API pods drained, revision 20 recorded the updated API. PostgreSQL reported V55 and 26 active template tags. All 27 cluster metric and endpoint checks passed, as did the public Android association, identity and closed-admission checks.
+
+Before rollout, all 39 mobile test files, 133 API tests and 37 sender tests passed. The emulator verified the UI and authenticated directory. Physical vibration strength, final-vote tray delivery on this candidate and iOS signing remain open. [Phone rehearsal](../../runbooks/extended-device-rehearsal.md#haptic-feedback-on-a-phone)
+
 ## Android 0.1.2 and Activity rollout on 2 December 2026
 
 The invited beta used source commit `47a5bd508e19938a0e8ce1af91bf6e97e081958c`. The tested application binaries passed 132 API tests and 35 sender tests. Mobile tests, TypeScript, source lint, API generation and bundle checksums passed.

@@ -1,22 +1,43 @@
 import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
+import { SectionBanner, sectionFill, type BannerSection } from '@/components/gallery-art';
 import type { ComponentProps, ComponentRef, PropsWithChildren, ReactNode, Ref } from 'react';
-import { Children, useEffect, useState } from 'react';
+import { Children, createContext, useContext, useEffect, useState } from 'react';
 import { useIsFocused } from 'expo-router';
 import {
   AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
   type LayoutChangeEvent, type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { themedStyles, useColors, radius, spacing, typography } from '@/theme';
+import { bannerInk, themedStyles, useColors, radius, spacing, typography } from '@/theme';
 
+const segmentGap = 3;
 const screenEdges = ['top', 'left', 'right', 'bottom'] as const;
 const tabEdges = ['top', 'left', 'right'] as const;
 
-type ScreenProps = PropsWithChildren<{ style?: StyleProp<ViewStyle>; tab?: boolean; bottomActions?: boolean }>;
+const ScreenAccent = createContext<string | undefined>(undefined);
 
-export function Screen({ children, style, tab, bottomActions }: ScreenProps) {
+export function useSelectionColors() {
+  const accent = useContext(ScreenAccent);
+  const colors = useColors();
+  return accent ? { fill: accent, ink: bannerInk } : { fill: colors.actionSoft, ink: colors.action };
+}
+
+type ScreenProps = PropsWithChildren<{
+  style?: StyleProp<ViewStyle>;
+  tab?: boolean;
+  bottomActions?: boolean;
+  accent?: BannerSection | 'home';
+  mainAccent?: boolean;
+}>;
+
+export function Screen({ children, style, tab, bottomActions, accent, mainAccent }: ScreenProps) {
   const styles = useStyles();
-  return <SafeAreaView edges={tab ? tabEdges : screenEdges} style={[styles.screen, bottomActions && styles.bottomActions, style]}>{children}</SafeAreaView>;
+  const colors = useColors();
+  const inheritedAccent = useContext(ScreenAccent);
+  const fill = accent === 'home' ? colors.goldSurface : accent ? sectionFill(accent, mainAccent) : inheritedAccent;
+  return <ScreenAccent.Provider value={fill}>
+    <SafeAreaView edges={tab ? tabEdges : screenEdges} style={[styles.screen, bottomActions && styles.bottomActions, style]}>{children}</SafeAreaView>
+  </ScreenAccent.Provider>;
 }
 
 export function KeyboardLayout({ children, style }: PropsWithChildren<{ style?: StyleProp<ViewStyle> }>) {
@@ -35,27 +56,46 @@ export function ScrollScreen({ children, keyboard, contentStyle, footer, scrollR
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }) {
   const styles = useStyles();
+  const { scrollFooter, measureViewport, measureFooter } = useFooterLayout();
+  const actions = footer && <View onLayout={measureFooter} style={styles.measuredFooter}>{footer}</View>;
   const content = (
-    <>
+    <View style={styles.fill} onLayout={footer ? measureViewport : undefined}>
       <ScrollView ref={scrollRef} contentContainerStyle={[styles.scrollContent, contentStyle]} keyboardShouldPersistTaps="handled">
         {children}
+        {scrollFooter ? actions : null}
       </ScrollView>
-      {footer}
-    </>
+      {scrollFooter ? null : actions}
+    </View>
   );
   return <Screen {...props} bottomActions={Boolean(footer)}>{keyboard ? <KeyboardLayout>{content}</KeyboardLayout> : content}</Screen>;
 }
 
-function useContentWidth() {
+export function useFooterLayout(minimumContentHeight = 144) {
+  const [viewportHeight, setViewportHeight] = useState<number>();
+  const [footerHeight, setFooterHeight] = useState(0);
+  return {
+    scrollFooter: viewportHeight !== undefined && viewportHeight - footerHeight < minimumContentHeight,
+    measureViewport: ({ nativeEvent }: LayoutChangeEvent) => setViewportHeight(nativeEvent.layout.height),
+    measureFooter: ({ nativeEvent }: LayoutChangeEvent) => setFooterHeight(nativeEvent.layout.height),
+  };
+}
+
+export function useContentWidth() {
   const { width, fontScale } = useWindowDimensions();
   const [laidOutWidth, setLaidOutWidth] = useState<number>();
   const onLayout = ({ nativeEvent }: LayoutChangeEvent) => setLaidOutWidth(nativeEvent.layout.width);
-  return { onLayout, textWidth: (laidOutWidth ?? width - 2 * spacing.md) / fontScale };
+  const availableWidth = Math.max(0, Math.min(laidOutWidth ?? width - 2 * spacing.md, width));
+  return { onLayout, availableWidth, textWidth: availableWidth / fontScale, fontScale };
 }
 
-export function Header({ title, subtitle, right }: { title: string; subtitle?: string; right?: ReactNode }) {
+export function Header({ title, subtitle, right, banner, mainBanner }: { title: string; subtitle?: string; right?: ReactNode; banner?: BannerSection; mainBanner?: boolean }) {
   const styles = useStyles();
   const { onLayout, textWidth } = useContentWidth();
+  if (banner) return <View style={styles.bannerHeader}>
+    {right && <View style={styles.bannerAction}>{right}</View>}
+    <SectionBanner title={title} section={banner} main={mainBanner} />
+    {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+  </View>;
   const stack = Boolean(right) && textWidth < 270;
   return <View onLayout={right ? onLayout : undefined} style={[styles.header, stack && styles.stackedHeader]}>
     <View style={!stack && styles.headerText}>
@@ -76,6 +116,8 @@ export function SectionHeading({ title, action }: { title: string; action?: Reac
   </View>;
 }
 
+const InButtonRow = createContext(false);
+
 export function Button({ label, onPress, variant = 'primary', disabled = false, busy = false, icon, testID, accessibilityLabel = label }: {
   label: string;
   accessibilityLabel?: string;
@@ -88,7 +130,11 @@ export function Button({ label, onPress, variant = 'primary', disabled = false, 
 }) {
   const styles = useStyles();
   const variants = useVariantStyles();
-  const labelStyle = variants[`${variant}Label`];
+  const accent = useContext(ScreenAccent);
+  const fill = variant === 'primary' ? accent : undefined;
+  const labelVariant = accent && variant === 'secondary' ? 'ghost' : variant;
+  const labelColor = fill ? bannerInk : variants[`${labelVariant}Label`].color;
+  const stretch = useContext(InButtonRow);
   return (
     <Pressable
       testID={testID}
@@ -97,21 +143,27 @@ export function Button({ label, onPress, variant = 'primary', disabled = false, 
       accessibilityState={{ disabled: disabled && !busy, busy }}
       disabled={disabled && !busy}
       onPress={busy ? undefined : onPress}
-      style={({ pressed }) => [styles.button, variants[variant], pressed && styles.pressed, (disabled || busy) && styles.disabled]}
+      style={({ pressed }) => [styles.button, variants[variant], fill && styles.accentOutline, fill && { backgroundColor: fill },
+        stretch && styles.rowButton, pressed && styles.pressed, (disabled || busy) && styles.disabled]}
     >
-      {busy ? <ActivityIndicator accessible={false} importantForAccessibility="no" color={labelStyle.color} size="small" />
-        : icon ? <GalleryIcon name={icon} size={20} color={labelStyle.color} /> : null}
-      <Text style={[styles.buttonLabel, labelStyle]}>{label}</Text>
+      {busy ? <ActivityIndicator accessible={false} importantForAccessibility="no" color={labelColor} size="small" />
+        : icon ? <GalleryIcon name={icon} size={20} color={labelColor} /> : null}
+      <Text style={[styles.buttonLabel, { color: labelColor }]}>{label}</Text>
     </Pressable>
   );
 }
 
 export function ButtonRow({ children }: PropsWithChildren) {
   const styles = useStyles();
-  const { onLayout, textWidth } = useContentWidth();
-  const stacked = textWidth < 280;
+  const { onLayout, availableWidth, fontScale } = useContentWidth();
+  const buttons = Children.toArray(children);
+  const minButtonWidth = buttons.length > 2 ? 104 : 136;
+  const stacked = buttons.length > 1
+    && availableWidth < buttons.length * minButtonWidth * fontScale + (buttons.length - 1) * spacing.sm;
   return <View onLayout={onLayout} style={[styles.buttonRow, stacked && styles.stackedButtonRow]}>
-    {Children.map(children, child => child ? <View style={stacked ? undefined : styles.buttonCell}>{child}</View> : null)}
+    <InButtonRow.Provider value={!stacked}>
+      {Children.map(buttons, button => <View style={stacked ? undefined : styles.buttonCell}>{button}</View>)}
+    </InButtonRow.Provider>
   </View>;
 }
 
@@ -161,10 +213,12 @@ export function IconButton({ label, icon, onPress, disabled, accent, testID }: {
 }) {
   const styles = useStyles();
   const colors = useColors();
+  const selection = useSelectionColors();
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
     disabled={disabled} testID={testID} onPress={onPress}
-    style={({ pressed }) => [styles.iconButton, accent && styles.iconAccent, pressed && styles.pressed, disabled && styles.disabled]}>
-    <GalleryIcon name={icon} size={22} color={accent ? colors.action : colors.ink} />
+    style={({ pressed }) => [styles.iconButton, accent && { backgroundColor: selection.fill, borderColor: selection.ink, borderWidth: StyleSheet.hairlineWidth },
+      pressed && styles.pressed, disabled && styles.disabled]}>
+    <GalleryIcon name={icon} size={22} color={accent ? selection.ink : colors.ink} />
   </Pressable>;
 }
 
@@ -189,14 +243,20 @@ export function Segments<K extends string>({ options, value, onChange, disabled 
   minOptionWidth?: number;
 }) {
   const styles = useStyles();
-  const { onLayout, textWidth } = useContentWidth();
-  const stack = textWidth < options.length * minOptionWidth;
+  const { onLayout, availableWidth, fontScale } = useContentWidth();
+  const accent = useContext(ScreenAccent);
+  const stack = availableWidth - (options.length + 1) * segmentGap < options.length * minOptionWidth * fontScale;
   return <View accessibilityRole="tablist" onLayout={onLayout} style={[styles.segments, stack && styles.verticalSegments]}>
-    {options.map(option => <Pressable key={option.key} accessibilityRole="tab" disabled={disabled}
-      accessibilityState={{ selected: value === option.key, disabled }} onPress={() => onChange(option.key)}
-      style={({ pressed }) => [styles.segment, !stack && styles.fill, value === option.key && styles.selectedSegment, pressed && styles.pressed]}>
-      <Text style={[styles.segmentLabel, value === option.key && styles.selectedLabel]}>{option.label}</Text>
-    </Pressable>)}
+    {options.map(option => {
+      const selected = value === option.key;
+      const fill = selected && !disabled ? accent : undefined;
+      return <Pressable key={option.key} accessibilityRole="tab" disabled={disabled}
+        accessibilityState={{ selected, disabled }} onPress={() => onChange(option.key)}
+        style={({ pressed }) => [styles.segment, !stack && styles.fill, selected && styles.selectedSegment,
+          fill && styles.accentOutline, fill && { backgroundColor: fill }, pressed && styles.pressed]}>
+        <Text style={[styles.segmentLabel, selected && styles.selectedLabel, fill && styles.filledSegmentLabel]}>{option.label}</Text>
+      </Pressable>;
+    })}
   </View>;
 }
 
@@ -210,19 +270,23 @@ export function VerificationCodeField({ onChangeText, label = 'Verification code
     onChangeText={(value) => onChangeText?.(value.replace(/\D/g, '').slice(0, 6))} {...props} />;
 }
 
-export function ToggleRow({ label, detail, value, disabled, onChange, style }: {
+export function ToggleRow({ label, detail, value, disabled, busy, onChange, style }: {
   label: string;
   detail?: string;
   value: boolean;
   disabled?: boolean;
+  busy?: boolean;
   onChange: (value: boolean) => void;
   style?: StyleProp<ViewStyle>;
 }) {
   const styles = useStyles();
   const colors = useColors();
+  const accent = useContext(ScreenAccent);
+  const checkedTrack = disabled && accent ? colors.line : accent ?? colors.action;
+  const thumb = accent && value ? (disabled ? colors.muted : bannerInk) : undefined;
   return (
     <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityHint={detail}
-      accessibilityState={{ checked: value, disabled }} disabled={disabled} onPress={() => onChange(!value)}
+      accessibilityState={{ checked: value, disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={() => onChange(!value)}
       style={[styles.toggle, style]}>
       <View style={styles.fill}>
         <Text style={styles.toggleLabel}>{label}</Text>
@@ -231,7 +295,7 @@ export function ToggleRow({ label, detail, value, disabled, onChange, style }: {
       {/* The row owns taps, including those over the native switch on Android. */}
       <View collapsable={false} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Switch value={value} disabled={disabled} ios_backgroundColor={colors.line}
-          trackColor={{ false: colors.line, true: colors.action }} />
+          thumbColor={thumb} trackColor={{ false: colors.line, true: checkedTrack }} />
       </View>
     </Pressable>
   );
@@ -306,22 +370,27 @@ const useVariantStyles = themedStyles((colors) => ({
 
 const useStyles = themedStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: spacing.md },
-  fill: { flex: 1 },
+  fill: { flex: 1, minWidth: 0 },
   bottomActions: { paddingBottom: spacing.sm },
   scrollContent: { paddingBottom: spacing.lg },
+  measuredFooter: { flexShrink: 0 },
   header: { minHeight: 48, flexDirection: 'row', gap: spacing.sm, justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
+  bannerHeader: { marginTop: spacing.sm, marginBottom: spacing.md },
+  bannerAction: { alignSelf: 'flex-end' },
   stackedHeader: { flexDirection: 'column', alignItems: 'stretch' },
-  headerText: { flex: 1 },
+  headerText: { flex: 1, minWidth: 0 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, marginBottom: spacing.xs },
-  sectionStack: { flexDirection: 'column', alignItems: 'flex-start' },
+  sectionStack: { flexDirection: 'column', alignItems: 'stretch' },
   sectionTitle: { ...typography.section, color: colors.ink },
   title: { ...typography.title, ...(Platform.OS === 'android' && { letterSpacing: 0 }), color: colors.ink },
   subtitle: { ...typography.body, color: colors.muted, marginTop: spacing.xs },
   button: { minHeight: 48, borderRadius: radius.control, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', gap: spacing.xs, alignItems: 'center', justifyContent: 'center', marginVertical: spacing.xs },
+  accentOutline: { borderWidth: StyleSheet.hairlineWidth, borderColor: bannerInk },
   buttonLabel: { ...typography.button, flexShrink: 1, textAlign: 'center' },
-  buttonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  stackedButtonRow: { flexDirection: 'column', flexWrap: 'nowrap' },
-  buttonCell: { flexGrow: 1, flexBasis: 136, justifyContent: 'center' },
+  buttonRow: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
+  stackedButtonRow: { flexDirection: 'column', gap: 0 },
+  buttonCell: { flex: 1, minWidth: 0 },
+  rowButton: { flexGrow: 1 },
   actionFooter: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: spacing.md, gap: spacing.xs },
   pinnedFooter: { paddingBottom: spacing.sm },
   pressed: { opacity: 0.72 },
@@ -335,18 +404,18 @@ const useStyles = themedStyles((colors) => ({
     backgroundColor: colors.paper, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, color: colors.ink, textAlignVertical: 'center' },
   multiline: { minHeight: 100, textAlignVertical: 'top' },
   iconButton: { width: 48, height: 48, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
-  iconAccent: { backgroundColor: colors.actionSoft },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
   search: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md,
     borderRadius: radius.control, backgroundColor: colors.inset },
   searchInput: { flex: 1, borderWidth: 0, paddingHorizontal: 0, backgroundColor: 'transparent' },
   outlinedSearch: { backgroundColor: colors.paper, borderColor: colors.line, borderWidth: 1, paddingHorizontal: spacing.sm },
-  segments: { flexDirection: 'row', flex: 1, backgroundColor: colors.inset, gap: 3, padding: 3, borderRadius: 11 },
+  segments: { flexDirection: 'row', flex: 1, minWidth: 0, backgroundColor: colors.inset, gap: segmentGap, padding: segmentGap, borderRadius: 11 },
   verticalSegments: { flexDirection: 'column' },
   segment: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs, paddingVertical: spacing.xs,
-    borderRadius: radius.control - spacing.xs },
-  selectedSegment: { backgroundColor: colors.paper, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line },
+    borderRadius: radius.control - spacing.xs, borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
+  selectedSegment: { backgroundColor: colors.paper, borderColor: colors.line },
   segmentLabel: { ...typography.button, fontSize: 13, color: colors.muted, textAlign: 'center' },
+  filledSegmentLabel: { color: bannerInk },
   selectedLabel: { color: colors.ink, fontWeight: '700' },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line },
   toggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

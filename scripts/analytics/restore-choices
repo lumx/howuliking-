@@ -38,6 +38,14 @@ insert into product_consent select c.* from choices c join accounts a on a.id=c.
 update templates set use_count=0 where use_count<>0;
 update template_stat_buckets set uses=0 where uses<>0;
 insert into template_use_contributions select u.* from uses u join measured_accounts c using(audience_id) join templates t on t.id=u.template_id where c.notice_version=3;
+do $$
+begin
+    while exists (select 1 from template_stat_buckets where uses<>0) loop
+        if compact_template_stats() = 0 then
+            raise exception 'Could not fold restored template uses. Check that destination writers are fenced.';
+        end if;
+    end loop;
+end $$;
 insert into product_events select e.* from events e join measured_accounts c using(account_id)
 where e.occurred_at>=c.changed_at and e.occurred_at>now()-interval '89 days 23 hours'
     and (e.round_id is null or exists (select 1 from rounds r where r.id=e.round_id));

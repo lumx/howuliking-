@@ -68,29 +68,38 @@ function libraryItems(v){
  const q=v.query.trim().toLowerCase();
  if(v.tab===0){
   const starters=packs.filter(p=>p.title.toLowerCase().includes(q));
-  const own=v.personalTemplate?.title.toLowerCase().includes(q)?smallPack(v.personalTemplate,'openSavedTemplate',v.personalTemplate.storage):'';
+  const personal=v.personalTemplate?.title.toLowerCase().includes(q)?v.personalTemplate:null;
+  if(v.gallery){
+   const own=personal?(q?smallPack(personal,'openSavedTemplate',personal.storage):templateHighlight(personal,1,'openSavedTemplate',personal.storage)):'';
+   const renderStarter=(p,i)=>!q&&i<3?templateHighlight(p,i+1,'pick-'+p.id):smallPack(p);
+   const starterList=starters.length?'<h3 class="section">Starter templates</h3>'+starters.map(renderStarter).join(''):'';
+   return own+starterList||notice('No matching templates.');
+  }
+  const own=personal?smallPack(personal,'openSavedTemplate',personal.storage):'';
   return own+starters.map(p=>p.id===packs[0].id&&!q?cover(p,true):smallPack(p)).join('')||notice('No matching templates.');
  }
  if(!directoryPack.title.toLowerCase().includes(q)&&!(v.tab===1&&q==='@'+directoryPack.author))return notice(v.tab===2?'No matching favourites.':'No matching templates.');
  return '<p class="section">'+(v.tab===1?'From the directory':'Favourited listings')+'</p>'+
-  smallPack(directoryPack,'toggleListing','Template rating 4.5 out of 5 (8 ratings)','aria-expanded="'+v.expandedListing+'"')+
+  (v.gallery&&v.tab===2&&!q
+    ?templateHighlight(directoryPack,1,'toggleListing','Template rating 4.5 out of 5 (8 ratings)','aria-expanded="'+v.expandedListing+'"')
+    :smallPack(directoryPack,'toggleListing','Template rating 4.5 out of 5 (8 ratings)','aria-expanded="'+v.expandedListing+'"'))+
   '<p class="sub">@'+directoryPack.author+'</p>'+(v.expandedListing?templateQuestions(directoryPack)+button('Use template','useListing'):'');
 }
 function templates(v){
  const label=v.tab===1?'Search titles or @username':'Search templates';
- return title('Templates')+switcher(['My templates','Discover','Favourites'],v.tab,'lib-')+
-  (v.gallery&&v.tab===0?button('New template','newTemplate','secondary new-template'):'')+
+ return (v.gallery?glyphBanner('Templates','sheets'):title('Templates'))+switcher(['My templates','Discover','Favourites'],v.tab,'lib-')+
+  (v.gallery&&v.tab===0?button('New template','newTemplate'):'')+
   '<input class="librarySearch" type="search" data-field="library" aria-label="'+label+'" placeholder="'+label+'" value="'+esc(v.query)+'"><div data-matches>'+libraryItems(v)+'</div>';
 }
 const templateQuestions=p=>'<h3 class="section">Questions in this set</h3>'+p.prompts.map((q,i)=>read(q,String(i+1))).join('');
 function draft(v){
- return title('New round')+'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><div><strong>Round photo</strong><p class="sub">From your sample draft</p></div></div>'+field('Round title',v.draftTitle,'draftTitle')+
+ return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><div><strong>Round photo</strong><p class="sub">From your sample draft</p></div></div>'+field('Round title',v.draftTitle,'draftTitle')+
  '<p class="section">Questions</p>'+(v.draftPrompts.length?v.draftPrompts.map((p,i)=>field('Question '+(i+1),p,'q-'+i)).join(''):'<p class="sub">Choose a set of prompts or write your own.</p>')+
  button('Use a template','templates','secondary')+button('Add a question','add','secondary',v.draftPrompts.length>=10?'disabled':'')+button('Choose friends','audience','primary',validDraft(v)?'':'disabled');
 }
 const validDraft=v=>!!v.draftTitle.trim()&&v.draftPrompts.length>0&&v.draftPrompts.every(p=>p.trim());
 function audience(v){
- return title('Send to')+'<p class="section">Saved groups</p>'+groupsFor(v).map((g,i)=>pickRow('g'+i,g.name,g.members.length+' members',v.chosen.has('g'+i))).join('')+'<p class="section">Friends</p>'+eligiblePeople(v).map((p,i)=>pickRow('p'+i,p,'',v.chosen.has('p'+i))).join('')+'<p class="hint" aria-live="polite" data-total></p>'+button('Send round','confirm','primary',unique(v).size?'':'disabled');
+ return (v.gallery?banner('Send to','group-sticker'):title('Send to'))+'<p class="section">Saved groups</p>'+groupsFor(v).map((g,i)=>pickRow('g'+i,g.name,g.members.length+' members',v.chosen.has('g'+i))).join('')+'<p class="section">Friends</p>'+eligiblePeople(v).map((p,i)=>pickRow('p'+i,p,'',v.chosen.has('p'+i))).join('')+'<p class="hint" aria-live="polite" data-total></p>'+button('Send round','confirm','primary',unique(v).size?'':'disabled');
 }
 function total(v){return 'Private · '+unique(v).size+' selected';}
 function screenContent(v,s){
@@ -110,7 +119,7 @@ function screenContent(v,s){
  case 'groups':return title('Groups')+groups.map((g,i)=>row(g.name,g.members.length+' members','group-'+i,'groups')).join('');
  case 'members':return title(groups[v.pendingGroup].name)+'<p class="sub">Members of this saved group</p>'+items(groups[v.pendingGroup].members);
  case 'settings':return title('Settings and privacy')+row('Edit profile','','edit','person')+row('Notification settings','','preferences','bell')+'<p class="section">Other account controls</p>'+['Change email','Blocked accounts','Diagnostics','Delete account'].map(t=>'<div class="readrow">'+esc(t)+'</div>').join('');
- case 'preferences':return title('Notification settings')+'<p class="section">This phone</p>'+
+ case 'preferences':return (v.gallery?banner('Notification settings','bell-sticker'):title('Notification settings'))+'<p class="section">This phone</p>'+
   '<label class="pick"><span>Push on this phone<br><small class="sub">Phone alerts are off in this version. You can still find invites and updates under the bell on Home.</small></span><input type="checkbox" role="switch" disabled></label>'+
   '<p class="section">Account categories</p><p class="hint">These choices apply to all your subscribed devices.</p>'+
   [['Friend activity','Requests and accepted friends'],['Round invites','When someone invites you to vote'],['Round updates','The first vote and the end of voting']].map(([label,detail],i)=>
@@ -122,6 +131,11 @@ function screenContent(v,s){
 }
 function render(v,focus=false){
  const s=v.stack.at(-1);
+ if(v.gallery){
+   const accent=galleryAccents[s];
+   if(accent)v.el.dataset.accent=accent;
+   else delete v.el.dataset.accent;
+ }
  v.el.innerHTML=phoneHeader(v,s)+'<div class="scroll" tabindex="-1" aria-label="Screen content">'+screenContent(v,s)+'</div>'+(['home','profile'].includes(s)?tabbar(s):'');
  if(s==='audience')v.el.querySelector('[data-total]').textContent=total(v);
  if(focus)(v.el.querySelector('[data-preview-heading]')??v.el.querySelector('.scroll')).focus({preventScroll:true});

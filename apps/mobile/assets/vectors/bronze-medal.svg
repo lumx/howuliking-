@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44">
+  <title>Third-place bronze medal</title>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path id="ribbon-cutline" d="M10 5h24l-7 15H17Z" fill="#fffcf0" stroke="#fffcf0" stroke-width="5"/>
+    <circle id="medal-cutline" cx="22" cy="27" r="14" fill="#fffcf0" stroke="#fffcf0" stroke-width="5"/>
+    <path id="ribbon" d="M10 5h24l-7 15H17Z" fill="#ec8dab" stroke="#231d37" stroke-width="2"/>
+    <path id="ribbon-fold" d="m19 5 5 11" fill="none" stroke="#231d37" stroke-width="1.5"/>
+    <circle id="rim" cx="22" cy="27" r="14" fill="#ac603d" stroke="#231d37" stroke-width="2"/>
+    <circle id="face" cx="22" cy="27" r="10.5" fill="#f4bb91"/>
+    <path id="number" d="M18.5 22.5C20 20 26 20 26 24c0 2-2 3-5 3 3 0 5 1 5 3 0 4-6 4-7.5 1.5" fill="none" stroke="#231d37" stroke-width="3"/>
+  </g>
+</svg>

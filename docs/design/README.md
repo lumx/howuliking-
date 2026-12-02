@@ -15,6 +15,54 @@ The November 26 review adds visible sample times in [Notifications](screen-galle
 | [Profile](screen-gallery.html#profile) · [New template](screen-gallery.html#newTemplate) | Find a past vote, save prompts with an explicit audience and reuse them. | D07 |
 | [Settings and privacy](screen-gallery.html#settings) | Review device settings, individual preferences, blocked accounts and the exit from account deletion. | D08 |
 
+## Banners and alignment
+
+- **Section headings.** Use `Header` with a `banner` section key. Set `mainBanner` on the destination’s main screen. Child screens use its quieter detail tint. Keep the title at the leading edge and the editable SVG at the trailing edge, centered vertically. Allow the title to wrap and drop decorative art when space is tight. Back and toolbar actions sit outside the artwork. [Banner components](../../apps/mobile/src/components/gallery-art.tsx) · [Theme colours](../../apps/mobile/src/theme.ts)
+- **Template layout.** Use a large pink poster, a shorter lavender banner, and a slim accented row for the first three items. In **My templates**, apply the layout to personal templates and **Starter templates** separately. Keep personal templates first and put the featured starter first by stable ID. In **Favourites**, use the same layout in the current sort order. Keep later rows compact. Text search and bulk selection use regular rows.
+- **Measured rankings.** In **Discover → Most used** and **Favourites → Most used**, show gold, silver, and bronze medals for up to three results with recorded uses. Use server order across pages. The preview button announces rank, title and measured uses. [Directory](../../apps/mobile/src/components/template-discovery.tsx) · [Podium](../../apps/mobile/src/components/listing-podium.tsx)
+- **Horizontal alignment.** Let `Screen` own the 16 dp side gutter. Align banner edges with full-width fields and buttons. Apply `listRowInsets` once inside list rows so labels and trailing controls line up across siblings. Let the text column flex and wrap while switches and chevrons keep their space.
+- **Vertical alignment.** Center trailing controls against the whole label-and-detail block. Use minimum heights so wrapped rows can grow. Give each gap one owner and keep touch targets at least 48 dp. Check a two-line title in light and dark at standard and 160% text size. [Spacing and footer rules](#implementing-vertical-spacing)
+
+### Control colours
+
+Use the destination’s banner fill on primary actions and active selections. Main screens use the main fill and detail screens use the detail fill. Home uses its gold brand surface. Screens without a destination accent use the shared blue primary action.
+
+| Control | Appearance on accented screens |
+| --- | --- |
+| Primary button, selected segment, selected chip, or active filter button | Use the accent fill with dark ink and a thin ink edge in both appearances. Inactive choices and filter buttons use neutral surfaces. |
+| Checkbox or radio row | Apply the accent behind the checked indicator. Keep the rest of the row neutral. |
+| Switch | Use the accent track and dark thumb when on. Use a neutral track when off. Preserve the visible state during a save. A disabled switch uses neutral colours and retains its saved thumb position. |
+| Disabled selection | Keep the current segment, radio, or checkbox state visible in neutral colours. |
+| Secondary or text action | Use theme ink on a neutral or transparent surface. **Try** and **Use a template** are examples. |
+| Destructive action, rating, or template cover | Use the danger palette for destructive actions, gold for rating stars, and the template’s own artwork palette for covers. |
+
+Set the same section key as `accent` on `Screen` or `ScrollScreen` and as `banner` on `Header`. Pair `mainAccent` with `mainBanner` on a main screen. Children and dialogs inherit the accent. Use the shared `Button`, `Segments`, `ToggleRow`, and `ChoiceRow` where they fit. Custom selection controls use `useSelectionColors`. Match the route’s palette when updating the gallery. [Shared controls](../../apps/mobile/src/components/ui.tsx) · [Choice rows](../../apps/mobile/src/components/action-row.tsx) · [Banner palette](../../apps/mobile/src/theme.ts) · [Gallery palette](screen-gallery.js)
+
+| Screen | What to check |
+| --- | --- |
+| Home → My rounds | Change the sort or date filter. The selected chips and **Apply filters** use gold. The toolbar filter button uses gold after applying changes and returns to neutral when defaults are restored. |
+| Friends | **Add friends** and the selected **Your friends** or **Requests** segment use rose. |
+| Haptic feedback | Change the selected intensity, then turn off **In-app haptics**. The saved intensity and pattern switch positions remain visible in neutral colours while disabled. |
+| Notification settings | Check the mint detail fill when a switch is on and the neutral track when it is off. |
+| Templates | The selected library tab and active **Filter and sort** button use the main sky fill. Selected tags, sort options, and save choices follow their screen’s main or detail fill. |
+| Groups and Send to | Toggle one group member and one round recipient. Their checked indicators use lavender and coral detail fills. |
+
+Run these checks in light and dark appearance, including inherited colours in sheets and dialogs. Confirm that selection has a visible cue such as an outline, check mark, or thumb position and that the screen reader announces selected, checked, and disabled states. [Control layout and selection tests](../../apps/mobile/test/responsive-layout.test.mjs) · [Switch tests](../../apps/mobile/test/toggle-row.test.mjs) · [Tag tests](../../apps/mobile/test/template-tags.test.mjs)
+
+### Haptic feedback
+
+The Settings entry and its lavender detail banner share a vibrating-phone icon. Leave 24 dp between settings groups and 8 dp between a heading and its controls. At large text sizes, stack the intensity choices when they no longer fit side by side. Give each pattern switch and its **Try** button a separate 48 dp touch target, with room above and below wrapped labels. [Settings screen](../../apps/mobile/app/settings/haptics.tsx)
+
+**Try** previews a pattern even when that category is off. Turning off **In-app haptics** silences previews and all four in-app events. The default intensity is Medium. On the host’s results screen, the **All votes in** sticker remains visible when participation is complete. Reopening completed results leaves the sticker still and quiet. [Haptic preferences](../../apps/mobile/src/haptics.ts) · [Round completion](../../apps/mobile/src/round-celebration.ts)
+
+On 2 December 2026, the Android emulator showed aligned podium cards at the 16 dp gutter, independently tappable haptic controls, and a coral results banner above the photo. The narrow dark-mode check used 160% text. Changing emulator resolution, theme and font scale together briefly clipped labels until relaunch. Changing font scale alone laid them out correctly. iOS layout and vibration strength on hardware still need verification. [Android captures](android-beta-spacing.webp) · [Phone rehearsal](../runbooks/extended-device-rehearsal.md#haptic-feedback-on-a-phone)
+
+### Independent toggle rows
+
+- Use `ToggleRow` as one accessible switch and one tap handler. Its native switch displays the controlled value. Keep the row mounted while saving so tapping the label or thumb produces one change. [Shared control](../../apps/mobile/src/components/ui.tsx)
+- Key each row by preference ID. Track the pending value, busy state and error per ID. Merge only the acknowledged key into the latest state. An uncertain write calls for a read before retrying. [Notification preference handling](../../apps/mobile/app/notifications.tsx)
+- To isolate renders, memoize the preference row and pass its ID, scalar values and a stable change handler. Bind the ID inside the row. Passing the entire settings object or a fresh callback from the parent’s loop defeats memoization. Profile one tap through save completion. Unchanged siblings should skip rendering. Also test two rapid changes with replies arriving in reverse order. [Interaction tests](../../apps/mobile/test/toggle-row.test.mjs) · [Save-order tests](../../apps/mobile/test/notification-preferences.test.mjs)
+
 ## Error feedback across mobile
 
 Use the shared feedback components on every screen. Keep the error visible until the user can resolve it, and show one recovery action per failure. [Shared UI components](../../apps/mobile/src/components/ui.tsx)
@@ -54,7 +102,7 @@ Use the appearance controls to repeat a case in dark mode. The [ADR message cata
 
 The draft preview groups actions with the content they edit. **Edit photo and title** follows the photo, **Edit questions** sits with the question heading, and **Choose friends** opens the picker. The footer has a short privacy and selection status. During an unconfirmed send, **View audience** opens the locked selection and **Check delivery** reconciles the original attempt.
 
-**Send to** keeps the selection status, field error, and primary action together. It pins the footer when there’s room and lets it scroll with the picker in a short viewport. The count is the server-confirmed number of distinct friends. Show remaining capacity when five or fewer slots are available. The round results place the three-vote privacy explanation under **Participation** and use a smaller gap below the toolbar.
+**Send to** keeps the selection status, field error, and primary action together. It pins the footer when there’s room and lets it scroll with the picker in a short viewport. The count is the server-confirmed number of distinct friends. Show remaining capacity when five or fewer slots are available. The results toolbar holds Back and round actions. The compact coral results banner sits 8 dp below it, with 16 dp before the photo card. The three-vote privacy explanation sits under **Participation**.
 
 ### Feedback in the core flows
 
@@ -63,7 +111,7 @@ The draft preview groups actions with the content they edit. **Edit photo and ti
 | Empty Home | Explain a round with an example such as “How’s this outfit?” **To vote** offers **Add friends**. **My rounds** lets someone start a draft before they have recipients. |
 | Required input | Let **Choose friends**, **Send round**, and submit actions explain missing input. Put the message beside the photo, title, question, recipient selection, verification code, required report details, or rating. Keep valid entries in place. Zero is a valid round rating. |
 | Friend lookup and requests | Search partial display names and usernames as the person types. Show the display name and @username together. After acceptance, use a short confirmation such as “Added Jeta to your friends” and show the friend in the list. |
-| Photo progress | Put the ring over the photo. Show an indeterminate indicator during preparation, fill the ring and show the percentage when upload bytes are available, and label processing and sending. |
+| Photo progress | Overlay a progress bar while framing or saving the draft photo. In the send preview, put the bar and stage label below the photo. Show a percentage when progress is measurable and respect reduced motion for indeterminate progress. [Photo progress bar](../../apps/mobile/src/components/photo-progress-bar.tsx) |
 | Notifications | Describe the Home bell as the place for friend requests, acceptances, and round updates. **Notification settings** explains the phone’s alert status and whether the build can send phone alerts. |
 
 ### Implementing vertical spacing

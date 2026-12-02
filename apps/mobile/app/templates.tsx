@@ -8,11 +8,13 @@ import { PageControls, templateRow as mapTemplate, useDirectory } from '@/use-di
 import { ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { ChoiceRow } from '@/components/action-row';
 import { TemplateCover, TemplateThumbnail, isFeaturedStarter } from '@/components/template-art';
+import { TemplateHighlight, templatePositions, type TemplatePosition } from '@/components/listing-podium';
 import { ActionFooter, Button, Divider, ErrorState, FieldError, Header, IconButton, Notice, Screen, ScrollScreen, Segments, SearchField, SectionHeading, TextField } from '@/components/ui';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
-import { DirectoryBrowser, TagPicker } from '@/components/template-discovery';
+import { DirectoryBrowser } from '@/components/template-discovery';
+import { TagPicker, TemplateTags, templateTagLabel } from '@/components/template-tags';
 import { deletePhoneTemplate, phoneTemplate, readPhoneLibrary, sameSnapshot, syncReceipt, writePhoneTemplate, type PhoneTemplate } from '@/phone-templates';
 import { readRoundDraft } from '@/round-draft';
 import { Dialog } from '@/components/dialog';
@@ -22,7 +24,7 @@ import { copyOrRetryTemplate, createOrRetryTemplate, TemplateEditConflict, type 
 import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent, type Template } from '@/api';
 import { useData, useSession } from '@/state';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
-import { themedStyles, useColors, spacing, typography } from '@/theme';
+import { listRowInsets, themedStyles, useColors, spacing, typography } from '@/theme';
 
 type TemplateRow = Template & { builtIn: boolean; alsoOnline?: boolean };
 type Destination = 'PHONE' | 'PRIVATE' | 'LINK' | 'LISTED';
@@ -52,7 +54,7 @@ function shareUrl(shareId: string) {
 export default function Templates() {
   const { user, sessionId, demoMode } = useSession();
   const { author, editPhone, fromDraft, picker } = useLocalSearchParams();
-  return <AccountScreen destination="/templates" title="Templates" signInMessage="Sign in to manage templates and save your own question sets."
+  return <AccountScreen mainBanner={!picker && !editPhone && !fromDraft} banner="templates" destination="/templates" title="Templates" signInMessage="Sign in to manage templates and save your own question sets."
     exitLabel="Back" exitFallback="/(tabs)/profile">
     <Library key={JSON.stringify([sessionId ?? user?.id ?? (demoMode ? 'demo' : 'guest'), author, editPhone, fromDraft, picker])} />
   </AccountScreen>;
@@ -450,7 +452,7 @@ function Library() {
   const closeLibrary = () => exitScreen(router, '/(tabs)/profile');
   const libraryHeading = <>
     <GalleryBack onPress={closeLibrary} />
-    <View style={styles.headingOffset}><Header title="Templates" /></View>
+    <Header mainBanner={!params.picker} banner="templates" title="Templates" />
   </>;
   const latestPreview = previewState?.mode === 'latest';
   const previewModal = previewState && (preview || previewState.mode !== 'library') && <TemplatePreview
@@ -466,14 +468,12 @@ function Library() {
     }} />;
   if (draft) {
     return (
-      <Screen>
+      <Screen accent="templates">
         <QuestionEditor ref={editorFocus} showErrors={showErrors} disabled={saving} draft={draft}
           onChange={(change) => setDraft((current) => current ? { ...current, ...change } : current)}
           header={<>
             <GalleryBack label="Cancel editing" disabled={saving} onPress={() => { setDraft(null); setError(undefined); }} />
-            <View style={styles.headingOffset}>
-              <Header title={draft.original?.borrowed ? 'Customize a copy' : draft.original ? 'Edit template' : 'New template'} />
-            </View>
+            <Header banner="templates" title={draft.original?.borrowed ? 'Customize a copy' : draft.original ? 'Edit template' : 'New template'} />
             <TextField ref={nameInput} label="Name" required editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
               placeholder="A night out" maxLength={80} error={showErrors && !draft.title.trim() ? 'Give your template a name.' : undefined} />
           </>}
@@ -488,7 +488,8 @@ function Library() {
               <TextField ref={descriptionInput} label="Short description" required={draft.destination === 'LISTED'} value={draft.description} maxLength={160} editable={!saving}
                 onChangeText={description => setDraft({ ...draft, description })}
                 error={showErrors && draft.destination === 'LISTED' && !draft.description.trim() ? 'Add a short description to list your template.' : undefined} />
-              {sessionId && <TagPicker value={draft.tags} sessionId={sessionId} onChange={tags => setDraft({ ...draft, tags })} />}
+              {sessionId && <TagPicker value={draft.tags} sessionId={sessionId} disabled={saving}
+                onChange={update => setDraft(current => current ? { ...current, tags: update(current.tags) } : current)} />}
             </>}
             <Notice message={error ?? ''} action={draft.conflictSourceId ? { label: 'Review latest version', onPress: () => {
               if (draft.conflictSourceId) void openOnlinePreview('latest', draft.conflictSourceId);
@@ -510,18 +511,18 @@ function Library() {
 
   const header = selecting ? <>
     <GalleryBack label="Cancel selection" disabled={saving} onPress={endSelection} />
-    <Header title="Select templates" />
+    <Header banner="templates" title="Select templates" />
   </> : <>
     {libraryHeading}
     {sessionId && owner && !demoMode && <View style={styles.segments}>
       <Segments options={tabs} value={tab} onChange={value => { setTab(value); setManagedId(undefined); setError(undefined); }} />
     </View>}
   </>;
-  if (tab !== 'mine' && sessionId && owner) return <Screen><DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
+  if (tab !== 'mine' && sessionId && owner) return <Screen accent="templates" mainAccent={!params.picker}><DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
     sessionId={sessionId} owner={owner} onUse={openRound} initialAuthor={params.author} /></Screen>;
 
   return (
-    <Screen>
+    <Screen accent="templates" mainAccent={!selecting && !params.picker}>
       <SectionList
         onEndReached={page.more} ListFooterComponent={<PageControls page={page} placement="footer" />}
         sections={sections}
@@ -541,7 +542,7 @@ function Library() {
               } }} />
               <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
             </>}
-            {!selecting && <Button label="New template" variant="secondary" onPress={startNew} />}
+            {!selecting && <Button label="New template" onPress={startNew} />}
             <SearchField outlined label="Search templates" value={search} onChangeText={setSearch} editable={!selecting} />
             <PageControls page={page} placement="header" />
             {!managed && <Notice message={notice ?? ''} tone="success" />}
@@ -550,11 +551,12 @@ function Library() {
         ItemSeparatorComponent={selecting ? undefined : Divider}
         renderSectionHeader={({ section }) => section.key === 'personal' && !selecting ? <View style={styles.selection}>
           <Button label="Select" variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
-        </View> : null}
-        renderItem={({ item }) => selecting ? <ChoiceRow label={item.title}
+        </View> : section.key === 'starters' ? <Text accessibilityRole="header" style={styles.startersHeading}>Starter templates</Text> : null}
+        renderItem={({ item, index }) => selecting ? <ChoiceRow label={item.title}
           detail={libraryStatus(item)} checked={selected.includes(item.id)} disabled={saving}
           onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} />
-          : <TemplateCard item={item} featured={item.builtIn && !search.trim() && isFeaturedStarter(item.id)}
+          : <TemplateCard item={item} position={search.trim() ? undefined : templatePositions[index]}
+            compact={!search.trim() && index >= templatePositions.length}
             onPreview={() => { Keyboard.dismiss(); setPreviewState({ mode: 'library', id: item.id }); }}
             onManage={() => { setError(undefined); setNotice(undefined); setLibraryDialog(undefined); setManagedId(item.id); }} />}
         ListEmptyComponent={loading ? <ActivityIndicator accessibilityLabel="Loading templates" color={colors.action} style={styles.loader} />
@@ -625,9 +627,10 @@ function SourceCredit({ sourceId, sessionId, onOpen }: { sourceId: string; sessi
   return credit ? <Button label={'Based on ' + credit.title} variant="ghost" onPress={() => onOpen(credit.shareId)} /> : null;
 }
 
-function TemplateCard({ item, featured, onPreview, onManage }: {
+function TemplateCard({ item, position, compact, onPreview, onManage }: {
   item: TemplateRow;
-  featured: boolean;
+  position?: TemplatePosition;
+  compact: boolean;
   onPreview: () => void;
   onManage: () => void;
 }) {
@@ -636,17 +639,22 @@ function TemplateCard({ item, featured, onPreview, onManage }: {
   const { builtIn, questions } = item;
   const count = `${questions.length} ${questions.length === 1 ? 'question' : 'questions'}`;
   const detail = builtIn ? count : `${count} · ${libraryStatus(item)}`;
-  if (featured) return <View style={styles.featured}><TemplateCover template={item} title={item.title} count={questions.length} onPreview={onPreview} /></View>;
   return (
-    <View style={styles.templateRow}>
-      <Pressable style={({ pressed }) => [styles.template, pressed && styles.pressed]} accessibilityRole="button"
-        accessibilityLabel={`${item.title}, ${detail}`} accessibilityHint="Preview questions" onPress={onPreview}>
-        <TemplateThumbnail template={item} />
-        <View style={styles.copyColumn}>
-          <Text style={styles.cardTitle}>{item.title}</Text>
-          <Text style={styles.count}>{detail}</Text>
-        </View>
-        <GalleryIcon name="chevron-forward" size={16} color={colors.muted} />
+    <View style={position ? styles.highlightRow : styles.templateRow}>
+      <Pressable style={({ pressed }) => [position ? styles.highlight : styles.template, compact && styles.compactTemplate, pressed && styles.pressed]}
+        accessibilityRole="button" accessibilityLabel={[item.title, detail, ...(item.tagIds ?? []).map(templateTagLabel)].join(', ')}
+        accessibilityHint="Preview questions" onPress={onPreview}>
+        {position ? <TemplateHighlight position={position} template={item} title={item.title} detail={detail}>
+          <TemplateTags ids={item.tagIds} />
+        </TemplateHighlight> : <>
+          <TemplateThumbnail template={item} size={compact ? 32 : undefined} />
+          <View style={styles.copyColumn}>
+            <Text style={styles.cardTitle}>{item.title}</Text>
+            <Text style={styles.count}>{detail}</Text>
+            <TemplateTags ids={item.tagIds} />
+          </View>
+          <GalleryIcon name="chevron-forward" size={16} color={colors.muted} />
+        </>}
       </Pressable>
       {!builtIn && <IconButton label={`Options for ${item.title}`} icon="ellipsis-horizontal" onPress={onManage} />}
     </View>
@@ -670,7 +678,7 @@ function TemplatePreview({ item, sessionId, latest, saved, error, onRetry, onUse
   return <Modal onRequestClose={onClose} onShow={() => {
     if (title.current) AccessibilityInfo.sendAccessibilityEvent(title.current, 'focus');
   }}>
-    <ScrollScreen>
+    <ScrollScreen accent="templates">
       <View accessibilityViewIsModal>
         <View style={styles.previewTop}>
           <GalleryBack label={latest ? 'Back to editing' : 'Back to Templates'} onPress={onClose} />
@@ -681,6 +689,7 @@ function TemplatePreview({ item, sessionId, latest, saved, error, onRetry, onUse
           <TemplateCover template={item} title={item.title} count={item.questions.length} />
           {!item.builtIn && <Text style={styles.previewDetails}>{libraryStatus(item)}</Text>}
           {item.description ? <Text style={styles.previewDetails}>{item.description}</Text> : null}
+          {Boolean(item.tagIds?.length) && <View style={styles.previewTags}><TemplateTags ids={item.tagIds} /></View>}
           <Text accessibilityRole="header" style={styles.questionHeader}>Questions in this set</Text>
           {item.questions.map((question, index) => <View key={question.id} style={styles.prompt}
             accessible accessibilityLabel={`Question ${index + 1}, ${question.prompt}`}>
@@ -699,21 +708,24 @@ function TemplatePreview({ item, sessionId, latest, saved, error, onRetry, onUse
 const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
   loader: { marginVertical: spacing.lg },
-  headingOffset: { marginTop: spacing.sm },
   segments: { marginBottom: spacing.md },
+  startersHeading: { ...typography.caption, color: colors.ink, fontWeight: '700', marginTop: spacing.md, marginBottom: spacing.sm },
   selection: { alignItems: 'flex-end' },
-  featured: { marginBottom: spacing.sm },
+  highlightRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: spacing.sm },
+  highlight: { flex: 1, minWidth: 0 },
+  compactTemplate: { minHeight: 48 },
   template: { flex: 1, minHeight: 72, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  templateRow: { flexDirection: 'row', alignItems: 'center' },
+  templateRow: { ...listRowInsets, flexDirection: 'row', alignItems: 'center' },
   pressed: { opacity: 0.7 },
   previewTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  previewTags: { marginTop: spacing.sm },
   previewDetails: { ...typography.caption, color: colors.muted, marginTop: spacing.sm },
   questionHeader: { ...typography.caption, color: colors.ink, fontWeight: '800', marginTop: spacing.md },
   prompt: { flexDirection: 'row', alignItems: 'baseline', minHeight: 44, gap: spacing.sm, paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   promptText: { ...typography.body, flex: 1, color: colors.ink },
   promptNumber: { ...typography.body, color: colors.ink, fontWeight: '700' },
-  copyColumn: { flex: 1, gap: 2 },
+  copyColumn: { flex: 1, minWidth: 0, gap: 2 },
   cardTitle: { color: colors.ink, ...typography.item },
   count: { ...typography.caption, color: colors.muted },
   empty: { ...typography.body, color: colors.muted, textAlign: 'center', padding: spacing.xl },

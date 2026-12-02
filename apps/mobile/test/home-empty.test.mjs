@@ -1,3 +1,5 @@
+/* global home */
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act } from 'react';
@@ -11,10 +13,11 @@ registerProvider('/(tabs)/index.tsx', {
     export const useFocusEffect = effect => useEffect(effect, [effect]);
     export const useLocalSearchParams = () => home.params, useNavigation = () => home.navigation, useRouter = () => home.router;`,
   '@/components/feed-cards': `import { createElement, Fragment } from ${react};
-    export const FeedList = props => { home.list = props; return createElement(Fragment, null, props.header, props.emptyContent); };`,
+    export const FeedList = props => { home.list = props; return createElement(Fragment, null, props.header, props.searchVisible && props.searchAction, props.emptyContent); };`,
   '@/components/feed-filters': `export const defaultRoundFilters = { includeHidden: false }, feedViews = { active: 'To vote', rounds: 'My rounds' };
     export const roundFilterSummary = filters => filters.includeHidden ? 'Includes hidden' : '';
     export const FeedFilters = props => { home.filters = props; return null; };`,
+  '@/components/gallery-art': 'export const Bulletin = ({title}) => { home.text.push(title); return null; }, IconSticker = () => null;',
   '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
   '@/components/ui': `const container = ({children}) => children;
     export const Card = container, Screen = container, Notice = () => null, Segments = props => { home.segments = props; return null; };
@@ -24,7 +27,12 @@ registerProvider('/(tabs)/index.tsx', {
     export const useActivityRead = () => ({ beginInboxVisit: () => 'bell-visit' });`,
   '@/product-analytics': 'export const useProductAnalytics = () => ({ record() {} });',
   '@/round-upload': 'export const useRoundUpload = () => ({});',
-  '@/use-home-feed': 'export const useHomeFeed = () => home.feed;',
+  '@/use-home-feed': `import { useState } from ${react};
+    export function useHomeFeed() {
+      const [feed, setFeed] = useState(home.feed);
+      home.updateFeed = setFeed;
+      return feed;
+    }`,
   '@/use-directory': 'export const useDirectory = (_kind, _search, enabled) => { home.readFriends = enabled; return home.friends; };',
   '@/theme': 'export const themedStyles = () => () => ({}), useColors = () => ({}), spacing = {}, typography = {}, radius = {};',
   '@/test-ids': 'export const testIds = {home: {}};',
@@ -81,7 +89,7 @@ test('empty My rounds can start a draft and still offers access to hidden rounds
   const app = await screen({ view: 'rounds' });
   try {
     assert.ok(home.text.includes('Make a round to get feedback'));
-    assert.equal(home.list.searchVisible, false);
+    assert.equal(home.list.searchVisible, true);
     home.actions.get('Start a draft')();
     assert.deepEqual(home.links, ['/new-round']);
     await act(async () => home.actions.get('Filters')());
@@ -90,6 +98,35 @@ test('empty My rounds can start a draft and still offers access to hidden rounds
     assert.equal(home.list.emptyContent, undefined);
     assert.equal(home.list.searchVisible, true);
     assert.equal(home.list.emptyAction.label, 'Clear filters');
+  } finally { await app.close(); }
+});
+
+test('My rounds keeps search and filters together as the feed loads, fills, and becomes empty', async () => {
+  const app = await screen({ view: 'rounds', feed: { ready: false } });
+  try {
+    function assertToolbar() {
+      assert.equal(home.list.searchVisible, true);
+      assert.equal(home.list.searchAction.props.label, 'Filters');
+      assert.equal(home.list.header.props.children.at(-1).props.children.props.value, 'rounds');
+    }
+    assertToolbar();
+    await act(async () => home.updateFeed({ ready: true, sections: [{ data: [{ id: 'round' }] }], search: '' }));
+    assertToolbar();
+    await act(async () => home.updateFeed({ ready: true, sections: [], search: '' }));
+    assertToolbar();
+  } finally { await app.close(); }
+});
+
+test('To vote keeps search available before results arrive and opens the search field on tap', async () => {
+  const app = await screen({ feed: { ready: false } });
+  try {
+    assert.equal(home.list.searchVisible, false);
+    await act(async () => home.actions.get('Search rounds')());
+    assert.equal(home.list.searchVisible, true);
+    assert.equal(home.list.focusSearch, true);
+    await act(async () => home.updateFeed({ ready: true, sections: [], search: '', setSearch() {} }));
+    await act(async () => home.actions.get('Close search')());
+    assert.equal(home.list.searchVisible, false);
   } finally { await app.close(); }
 });
 

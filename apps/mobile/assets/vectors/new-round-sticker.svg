@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <title>New round rating card</title>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path id="cutline" d="M17 11h49q8 0 8 8v29a19 19 0 1 1-13 34H18q-8 0-8-8V20q0-9 7-9Z" fill="#fffcf0" stroke="#fffcf0" stroke-width="8"/>
+    <rect id="print-shadow" x="14" y="16" width="60" height="66" rx="8" fill="#667cff" stroke="#231d37" stroke-width="3"/>
+    <rect id="card" x="10" y="11" width="60" height="66" rx="8" fill="#fff5ed" stroke="#231d37" stroke-width="3"/>
+    <rect id="rating-field" x="17" y="18" width="46" height="35" rx="5" fill="#c6a9ff" stroke="#231d37" stroke-width="2.5"/>
+    <path id="rating-star" d="m40 21 4.2 8.6 9.5 1.4-6.9 6.7 1.6 9.5-8.4-4.5-8.4 4.5 1.6-9.5-6.9-6.7 9.5-1.4Z" fill="#ffdb29" stroke="#231d37" stroke-width="2.5"/>
+    <path id="question-lines" d="M20 61h27m-27 7h17" fill="none" stroke="#231d37" stroke-width="3.5"/>
+    <circle id="add-badge" cx="70" cy="67" r="18" fill="#99edc0" stroke="#231d37" stroke-width="3.5"/>
+    <path id="plus" d="M70 58v18m-9-9h18" stroke="#231d37" stroke-width="5"/>
+  </g>
+</svg>

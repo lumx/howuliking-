@@ -73,9 +73,9 @@ export default function SignIn() {
 
   if (loading) return <AccountLoadingScreen />;
   if (sessionError) return (
-    <ScrollScreen>
+    <ScrollScreen accent="email">
       {redirect && <GalleryBack onPress={() => exitScreen(router)} />}
-      <Header title="Sign in" />
+      <Header banner="email" title="Sign in" />
       <ErrorState message={sessionError}
         action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} />
       <Button label="Sign out" variant="ghost" onPress={() => {

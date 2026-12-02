@@ -1,9 +1,9 @@
-import { GalleryIcon } from '@/components/gallery-icon';
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
+import { useState, type ReactElement } from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import illustrations from '../../assets/illustrations.json';
-import { radius, themedStyles, useColors } from '@/theme';
+import { bannerFills, bannerInk, radius, themedStyles, useColors } from '@/theme';
 
 export type StickerKind = Exclude<keyof typeof illustrations, 'poster-halftone'>;
 
@@ -19,14 +19,64 @@ export function Sticker({ kind, size, style }: { kind: StickerKind; size: number
   </View>;
 }
 
-export function Bulletin({ title, art, tone = 'lavender' }: {
-  title: string; art: StickerKind; tone?: 'rose' | 'lavender' | 'yellow';
+export function PosterHalftone() {
+  return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.halftone}>
+    <Illustration kind="poster-halftone" />
+  </View>;
+}
+
+export function IconSticker({ name, small = false }: { name: GalleryIconName; small?: boolean }) {
+  return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    style={[styles.iconSticker, small && styles.smallIconSticker]}>
+    <GalleryIcon name={name} size={small ? 24 : 38} color="#211E28" />
+  </View>;
+}
+
+type BannerTone = keyof typeof bannerFills;
+const sectionArtwork = {
+  friends: { tone: 'rose', sticker: 'friend-sticker' },
+  groups: { tone: 'lavender', sticker: 'group-sticker' },
+  alerts: { tone: 'mint', sticker: 'bell-sticker' },
+  activity: { tone: 'lavender', icon: 'time-outline' },
+  templates: { tone: 'sky', icon: 'documents-outline' },
+  settings: { tone: 'lavender', icon: 'options-outline' },
+  profile: { tone: 'profile', icon: 'person-outline' },
+  email: { tone: 'lavender', icon: 'mail-outline' },
+  blocked: { tone: 'lavender', icon: 'ban-outline' },
+  haptics: { tone: 'lavender', icon: 'vibrate' },
+  diagnostics: { tone: 'lavender', icon: 'pulse-outline' },
+  analytics: { tone: 'lavender', icon: 'bar-chart-outline' },
+  deletion: { tone: 'lavender', icon: 'trash-outline' },
+  newRound: { tone: 'newRound', sticker: 'new-round-sticker' },
+  audience: { tone: 'newRound', sticker: 'group-sticker' },
+  round: { tone: 'newRound', sticker: 'dice' },
+  results: { tone: 'newRound', sticker: 'star' },
+  ballots: { tone: 'newRound', icon: 'list-outline' },
+} as const satisfies Record<string, { tone: BannerTone } & ({ sticker: StickerKind } | { icon: GalleryIconName })>;
+
+export type BannerSection = keyof typeof sectionArtwork;
+
+export function sectionFill(section: BannerSection, main = false) {
+  return bannerFills[sectionArtwork[section].tone][main ? 'main' : 'detail'];
+}
+
+export function SectionBanner({ title, section, main = false }: { title: string; section: BannerSection; main?: boolean }) {
+  const artwork = sectionArtwork[section];
+  return <Bulletin compact inset title={title} fill={sectionFill(section, main)}
+    art={'sticker' in artwork ? artwork.sticker : <IconSticker name={artwork.icon} small />} />;
+}
+
+export function Bulletin({ title, art, tone = 'lavender', fill, inset = false, compact = false }: {
+  title: string; art: StickerKind | ReactElement; tone?: 'lavender' | 'rose' | 'yellow' | 'mint' | 'sky'; fill?: string; inset?: boolean; compact?: boolean;
 }) {
   const colors = useColors();
-  const fill = tone === 'rose' ? colors.rose : tone === 'yellow' ? colors.goldSurface : colors.lavender;
-  return <View style={[styles.bulletin, { backgroundColor: fill }]}>
-    <Text accessibilityRole="header" style={styles.bulletinTitle}>{title}</Text>
-    <Sticker kind={art} size={62} style={styles.bulletinArt} />
+  const backgroundColor = fill ?? (tone === 'yellow' ? colors.goldSurface : colors[tone]);
+  const { width, fontScale } = useWindowDimensions();
+  const showArt = !compact || (width - 32) / fontScale >= 220;
+  return <View style={[styles.bulletin, compact && styles.compactBulletin, !inset && styles.bulletinMargin, { backgroundColor }]}>
+    <PosterHalftone />
+    <Text accessibilityRole="header" style={[styles.bulletinTitle, compact && styles.compactTitle]}>{title}</Text>
+    {showArt && (typeof art === 'string' ? <Sticker kind={art} size={compact ? 50 : 62} style={styles.bulletinArt} /> : art)}
   </View>;
 }
 
@@ -50,10 +100,17 @@ export function IdentityPoster() {
 }
 
 const styles = StyleSheet.create({
-  bulletin: { minHeight: 77, paddingVertical: 16, paddingLeft: 13, paddingRight: 80, justifyContent: 'center',
-    borderRadius: 11, overflow: 'hidden', borderWidth: 1, borderColor: '#292234', marginBottom: 18 },
-  bulletinTitle: { fontSize: 34, lineHeight: 39, fontWeight: '800', letterSpacing: -2, color: '#211b2b' },
-  bulletinArt: { position: 'absolute', right: 9, bottom: -3, transform: [{ rotate: '-12deg' }] },
+  halftone: { position: 'absolute', width: '52%', height: '140%', right: '-5%', top: '-12%', transform: [{ rotate: '12deg' }] },
+  iconSticker: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFC1D3',
+    borderRadius: 14, borderWidth: 3, borderColor: '#FFFCF0', transform: [{ rotate: '7deg' }] },
+  smallIconSticker: { width: 42, height: 42, borderRadius: 10 },
+  bulletin: { minHeight: 85, paddingVertical: 12, paddingHorizontal: 15, alignItems: 'center', gap: 8, flexDirection: 'row',
+    borderRadius: 11, overflow: 'hidden', borderWidth: 1, borderColor: '#292234' },
+  compactBulletin: { minHeight: 68, paddingVertical: 8, paddingHorizontal: 13 },
+  compactTitle: { fontSize: 28, lineHeight: 32, letterSpacing: -1 },
+  bulletinMargin: { marginBottom: 18 },
+  bulletinTitle: { flex: 1, fontSize: 34, lineHeight: 39, fontWeight: '800', letterSpacing: -2, color: bannerInk },
+  bulletinArt: { transform: [{ rotate: '-12deg' }] },
   back: { minHeight: 48, width: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', borderRadius: radius.control },
   pressed: { opacity: 0.65 },
 });

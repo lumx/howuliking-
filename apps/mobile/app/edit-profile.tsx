@@ -11,7 +11,7 @@ import { useSession } from '@/state';
 export default function EditProfile() {
   const { user } = useSession();
   return (
-    <AccountScreen destination="/edit-profile" title="Edit profile" signInMessage="Sign in to edit your profile."
+    <AccountScreen banner="profile" destination="/edit-profile" title="Edit profile" signInMessage="Sign in to edit your profile."
       exitLabel="Back" exitFallback="/(tabs)/profile">
       <ProfileForm key={user?.id} />
     </AccountScreen>
@@ -54,9 +54,9 @@ function ProfileForm() {
   }
 
   return (
-    <ScrollScreen keyboard>
+    <ScrollScreen keyboard accent="profile">
       <GalleryBack label="Cancel editing" disabled={saving} onPress={() => exitScreen(router, '/(tabs)/profile')} />
-      <Header title="Edit profile" />
+      <Header banner="profile" title="Edit profile" />
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
       <ProfileIdentityFields identity={identity} editable={!saving && !photo.choosing} clearNotice={() => setError('')} />
       <Notice message={error ?? ''} />

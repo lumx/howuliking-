@@ -15,9 +15,13 @@ This is the vocabulary for the beta. A destination, an action, and a template ta
 
 | Directory group | Tag and glyph |
 | --- | --- |
-| Activity | Karaoke · microphone, Games · die, Gym · dumbbell, Cooking · saucepan, Food · fork and knife, Brunch · coffee cup |
-| Company | Friends · two people, Family · people of different heights, Couples · heart, Teammates · jersey |
-| Occasion or setting | Daytime · sun, Night · crescent, Outdoors · mountains, At home · house, Celebration · party popper |
+| Company | Friends · two people, Family · people of different heights, Couples · heart, Teammates · jersey, Coworkers · briefcase |
+| Food & drink | Brunch · cup and saucer, Coffee · takeaway cup, Cooking · saucepan, Drinks · cocktail glass, Food · fork and knife |
+| Games & entertainment | Games · die, Karaoke · microphone, Movies · clapperboard, Music · musical notes, Trivia · question bubble |
+| Occasion | Birthday · cake, Celebration · party popper, Date night · heart and sparkle |
+| Setting | At home · house, Outdoors · mountains, Restaurant · serving dome |
+| Sports & fitness | Gym · dumbbell, Sports · ball, Walking · walking figure |
+| Time of day | Daytime · sun, Night · crescent |
 
 ## Editing and delivery
 
@@ -25,8 +29,10 @@ Every app-owned graphic has an editable SVG master in [mobile assets](../../apps
 
 | Artwork | Edit here | Delivery |
 | --- | --- | --- |
-| 56 UI glyphs, including the 15 template topics | [Named glyph artboard](../../apps/mobile/assets/vectors/ui-icons.svg) | The native path registry and gallery registry use the same outlines. |
-| Poster and celebration stickers | [Star](../../apps/mobile/assets/vectors/star.svg), [cassette](../../apps/mobile/assets/vectors/tape.svg), [pizza](../../apps/mobile/assets/vectors/pizza.svg), [dice](../../apps/mobile/assets/vectors/dice.svg) | Expo draws the SVG layers at the displayed size. The gallery uses the same SVGs in its generated stylesheet. |
+| Navigation, action and template topic glyphs | [Named glyph artboard](../../apps/mobile/assets/vectors/ui-icons.svg) | The native path registry and gallery registry use the same outlines. |
+| Poster and celebration stickers | [Star](../../apps/mobile/assets/vectors/star.svg), [cassette](../../apps/mobile/assets/vectors/tape.svg), [pizza](../../apps/mobile/assets/vectors/pizza.svg), [dice](../../apps/mobile/assets/vectors/dice.svg), [New round rating card](../../apps/mobile/assets/vectors/new-round-sticker.svg) | Expo draws the SVG layers at the displayed size. The gallery uses the same SVGs in its generated stylesheet. |
+| Section banners | [Friends](../../apps/mobile/assets/vectors/friend-sticker.svg), [Groups](../../apps/mobile/assets/vectors/group-sticker.svg), [Notifications](../../apps/mobile/assets/vectors/bell-sticker.svg) | Haptic feedback uses the vibrating phone from the glyph artboard. Host and voter results use the star sticker. |
+| Template rankings | [Gold](../../apps/mobile/assets/vectors/gold-medal.svg), [silver](../../apps/mobile/assets/vectors/silver-medal.svg), [bronze](../../apps/mobile/assets/vectors/bronze-medal.svg) | Each medal carries its rank as a numeral. The row also announces the rank and measured use count. |
 | Poster texture | [Halftone dots](../../apps/mobile/assets/vectors/poster-halftone.svg) | A repeating vector dot and an opacity fade scale with the cover. |
 | App and store icon | [Question mark and star](../../apps/mobile/assets/vectors/app-mark.svg) | One master produces the four launcher and Play icon exports below. |
 | Play feature graphic | [Editable banner](../../apps/mobile/assets/vectors/google-play-feature.svg) | Run `rsvg-convert apps/mobile/assets/vectors/google-play-feature.svg -o apps/mobile/store/artwork/google-play-feature.png` for the 1024 × 500 listing. |
@@ -35,9 +41,9 @@ After editing a glyph, sticker or texture, run `python3 scripts/export-ui-icons.
 
 [Open the editable SVG artboard](../../apps/mobile/assets/vectors/ui-icons.svg). Each named group holds a 24-unit glyph. Keep the rounded caps and joins, the two-unit stroke and generous interior spaces. Reuse existing artwork for shared meanings such as Friends and At home. Device and mock choose ink, muted and action colors from the surrounding surface. The rating control adds a contrasting outline around the yellow fill. Text labels and control states supply accessible names. Decorative SVGs stay out of the accessibility tree.
 
-The [directory seed](../../db-migrations/src/main/resources/db/migration/V38__template_directory.sql) defines the initial topics. When the directory adds a tag, check the existing vocabulary before commissioning another glyph.
+The [directory seed](../../db-migrations/src/main/resources/db/migration/V38__template_directory.sql) and [beta tag expansion](../../db-migrations/src/main/resources/db/migration/V54__expand_template_tags.sql) define the topics. When the directory adds a tag, check the existing vocabulary before commissioning another glyph.
 
-On November 26 the artboard, native JSON and gallery data matched exactly across all 56 glyphs. The 15 template topics reuse that vocabulary. `GalleryIcon` accepts only the mapped `GalleryIconName` union; an isolated TypeScript check assigning `not-a-gallery-icon` to that type failed with `TS2322`, as intended. Add a name by editing the SVG source, regenerating both registries, and mapping the name before using it in a screen. [Native renderer](../../apps/mobile/src/components/gallery-icon.tsx)
+`GalleryIcon` accepts only the mapped `GalleryIconName` union; an isolated TypeScript check assigning `not-a-gallery-icon` to that type failed with `TS2322`, as intended. Add a name by editing the SVG source, regenerating both registries, and mapping the name before using it in a screen. [Native renderer](../../apps/mobile/src/components/gallery-icon.tsx)
 
 ## Launcher mark
 

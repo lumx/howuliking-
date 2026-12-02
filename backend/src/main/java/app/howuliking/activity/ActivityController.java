@@ -46,19 +46,20 @@ class ActivityController implements ActivityApi {
     }
 
     @Override
-    public ResponseEntity<List<ActivityItem>> listActivity() {
+    public ResponseEntity<List<ActivityItem>> listActivity(Boolean includeAllVotesIn) {
         UUID owner = activeUser();
         return ResponseEntity.ok(jdbc.sql("""
                 select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name, submitted_at, read_at
                 from visible_activity where user_id = :owner
+                    and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
                 order by created_at desc, id
                 limit 100
-                """).param("owner", owner)
+                """).param("owner", owner).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
                 .query((result, row) -> activityItem(result)).list());
     }
 
     @Override
-    public ResponseEntity<ActivityPage> listActivityFeed(String view, String cursor, String q, String ifNoneMatch) {
+    public ResponseEntity<ActivityPage> listActivityFeed(String view, String cursor, String q, String ifNoneMatch, Boolean includeAllVotesIn) {
         UUID owner = activeUser();
         if (!List.of("ACTIVE_VOTING", "PENDING", "HISTORY", "NOTIFICATIONS", "SUBMITTED_VOTES").contains(view)) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ACTIVITY_VIEW", "Choose an activity view.");
@@ -70,18 +71,20 @@ class ActivityController implements ActivityApi {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the activity feed.");
         }
         return conditional.of("SUBMITTED_VOTES".equals(view)
-                ? submittedVotes(owner, anchor, q) : feedPage(owner, view, anchor, q));
+                ? submittedVotes(owner, anchor, q) : feedPage(owner, view, anchor, q, Boolean.TRUE.equals(includeAllVotesIn)));
     }
 
-    private ActivityPage feedPage(UUID owner, String view, PageAnchor anchor, String q) {
+    private ActivityPage feedPage(UUID owner, String view, PageAnchor anchor, String q, boolean includeAllVotesIn) {
         var items = jdbc.sql("""
                 with feed as (
                     select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
                         submitted_at, read_at, created_at as sort_at
                     from visible_activity where user_id = :owner
+                        and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
                         and (:q = '' or strpos(lower(concat_ws(' ', label, round_host_name,
                             case kind when 'ROUND_INVITE' then 'Round invite'
                             when 'ROUND_CLOSED' then 'Voting ended' when 'FIRST_BALLOT' then 'Your round has its first rating'
+                            when 'ALL_VOTES_IN' then 'All votes in'
                             when 'FRIEND_REQUEST' then 'Friend request' when 'FRIEND_ACCEPTED' then 'Friend request accepted' end)),
                             lower(:q)) > 0)
                         and (:allStates or pending = :pending)
@@ -98,6 +101,7 @@ class ActivityController implements ActivityApi {
                 from page left join rounds r on :votingOnly and r.id = page.entity_id
                 order by page.sort_at desc, page.id desc
                 """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", !"HISTORY".equals(view))
+                .param("includeAllVotesIn", includeAllVotesIn)
                 .param("allStates", "NOTIFICATIONS".equals(view))
                 .param("votingOnly", "ACTIVE_VOTING".equals(view))
                 .param("time", anchor == null ? null : anchor.time())
@@ -154,8 +158,9 @@ class ActivityController implements ActivityApi {
 
     @Override
     @Transactional
-    public ResponseEntity<ActivityPage> openActivityInbox() {
+    public ResponseEntity<ActivityPage> openActivityInbox(Boolean includeAllVotesIn) {
         UUID owner = activeUser(true);
+        boolean includeCompletion = Boolean.TRUE.equals(includeAllVotesIn);
         // Both candidate scans use the unread predicate. The write sees one statement snapshot.
         var markedAt = jdbc.sql("""
                 with opening as (select statement_timestamp() as read_at),
@@ -163,19 +168,22 @@ class ActivityController implements ActivityApi {
                     update activity_items a set read_at = opening.read_at
                     from opening
                     where a.user_id = :owner and a.read_at is null
+                        and (:includeAllVotesIn or a.kind <> 'ALL_VOTES_IN')
                         and a.id in (select v.id from visible_activity v where v.user_id = :owner and v.read_at is null)
                 )
                 select read_at from opening
-                """).param("owner", owner).query(OffsetDateTime.class).single();
+                """).param("owner", owner).param("includeAllVotesIn", includeCompletion).query(OffsetDateTime.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(feedPage(owner, "NOTIFICATIONS", null, null).markedReadAt(markedAt.toString()));
+                .body(feedPage(owner, "NOTIFICATIONS", null, null, includeCompletion).markedReadAt(markedAt.toString()));
     }
 
     @Override
-    public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount() {
+    public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount(Boolean includeAllVotesIn) {
         long count = jdbc.sql("""
                 select count(*) from visible_activity where user_id = :owner and read_at is null
-                """).param("owner", activeUser()).query(Long.class).single();
+                    and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
+                """).param("owner", activeUser()).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
+                .query(Long.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ActivityUnreadCount(count));
     }
 

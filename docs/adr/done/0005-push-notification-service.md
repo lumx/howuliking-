@@ -72,10 +72,11 @@ Immediately before provider handoff, the primary checks the current owner, subsc
 
 ## Firebase batching, expiry and retries
 
-| Existing kind | Copy or audience | Deadline |
+| Kind | Copy or audience | Deadline |
 | --- | --- | --- |
 | `ROUND_INVITE` | Generic invite for each eligible invitee installation | Earlier of round close and seven days after creation |
-| `FIRST_BALLOT` | First vote on the host's round | 24 hours |
+| `FIRST_BALLOT` | First vote on the host's round while votes remain | 24 hours |
+| `ALL_VOTES_IN` | First committed ballot that brings the host's nonempty audience to full participation | 24 hours |
 | `ROUND_CLOSED` | Voting ended on the host's round | 24 hours |
 | `FRIEND_REQUEST`, `FRIEND_ACCEPTED` | Generic friendship update | 24 hours |
 
@@ -87,7 +88,7 @@ A retryable FCM response with `Retry-After` delays its job until at least that d
 
 Logical dispatch IDs are deterministic per Activity and installation. Duplicate hints, simultaneous claims and stale acknowledgements cannot create a second queue identity. If the worker dies after FCM accepts a message and before acknowledgement commits, the lease eventually expires and a retry can produce a second visible alert. The Android notification tag and APNs collapse identifier reuse the dispatch ID to coalesce replaceable alerts where supported. FCM acceptance and handset presentation are separate events. Provider retries and timeouts must fit the lease budget under load.
 
-The API currently emits the first ballot event. A phone observing those pushes cannot reconstruct every friend's vote count, especially after a missed push or a change in invitees. The authenticated results screen can derive completion from its latest authoritative counts using `votedCount == invitedCount`. If completion copy is wanted on a background alert in a future release, the server can select that copy from committed counts for a qualifying send. A last-vote trigger would be a product change. This rollout carries existing kinds only.
+The API inserts `ALL_VOTES_IN` in the same transaction as the qualifying ballot. The unique Activity row limits it to one per round, including after the host invites more people. A ballot that is both the first and final vote creates the completion event. Both events use the Round updates preference. The foreground app checks authenticated host results before celebrating and shares a device-local claim with the results screen. An Activity client can request the new kind with `includeAllVotesIn=true`. Older clients omit the event from the feed and unread count.
 
 ## Analytics and sender performance
 

@@ -111,7 +111,10 @@ class BallotService {
                 .param("scores", new SqlArrayValue("integer", (Object[]) orderedScores)).update();
         if (updated == 0) summaries.refresh(roundId);
         var summary = summary(roundId, false);
-        if (summary.getVotedCount() == 1) {
+        if (summary.getVotedCount() > 0 && summary.getVotedCount().equals(summary.getInvitedCount())) {
+            // Activity uniqueness keeps this milestone at one per round even if more invitations go out.
+            activity.add(round.owner().getId(), "ALL_VOTES_IN", roundId);
+        } else if (summary.getVotedCount() == 1) {
             activity.add(round.owner().getId(), "FIRST_BALLOT", roundId);
         }
         var scores = questions.stream().map(question -> new Score(question, byQuestion.get(question))).toList();

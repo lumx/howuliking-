@@ -401,7 +401,7 @@ public class RoundService {
         requireHost(owner, id);
         jdbc.sql("update rounds set status = 'DELETED', updated_at = now() where id = :id")
                 .param("id", id).update();
-        jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ROUND_CLOSED')")
+        jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED')")
                 .param("id", id).update();
     }
 

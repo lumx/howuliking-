@@ -8,7 +8,7 @@ import { type FriendDecision, type FriendRequest, type PersonLookup } from '@how
 import { Button, ButtonRow, FieldError, Header, IconButton, KeyboardLayout, Notice, Screen, ScrollScreen, SearchField, SectionHeading, Segments } from '@/components/ui';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { exitScreen } from '@/components/done-button';
-import { Bulletin, GalleryBack } from '@/components/gallery-art';
+import { GalleryBack, IconSticker } from '@/components/gallery-art';
 import { AccountScreen } from '@/components/account-screen';
 import { Dialog } from '@/components/dialog';
 import { SafetyReportDialog } from '@/components/safety-report-dialog';
@@ -16,7 +16,7 @@ import { api, type Person } from '@/api';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { isNotificationId } from '@/push-open';
 import { useSession } from '@/state';
-import { themedStyles, spacing, typography, useColors } from '@/theme';
+import { listRowInsets, themedStyles, spacing, typography, useColors } from '@/theme';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 import { useMarkActivityAfterLoad } from '@/activity-read';
 
@@ -33,7 +33,7 @@ export default function Friends() {
   const selectedRequest = requests && isNotificationId(requestId) ? requestId : undefined;
   const destination = selectedRequest ? `/friends?view=requests&requestId=${selectedRequest}` as const
     : requests ? '/friends?view=requests' : view === 'add' ? '/friends?view=add' : '/friends';
-  return <AccountScreen title="Friends" destination={destination}
+  return <AccountScreen mainBanner={view !== 'add'} banner="friends" title="Friends" destination={destination}
     signInMessage="Sign in to see your friends.">
     <FriendDirectory key={sessionAccountId} view={requests ? 'requests' : 'friends'}
       requestId={selectedRequest} openLookup={view === 'add'}
@@ -70,7 +70,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
   const requests = requestsPage.items;
   const { sessionId, user, demoMode } = useSession();
   const { width, fontScale } = useWindowDimensions();
-  const stackLookup = (width - 2 * spacing.md) / fontScale < 340;
+  const stackLookup = (width - 2 * (spacing.md + listRowInsets.paddingHorizontal)) / fontScale < 340;
   const [peopleSearch, setPeopleSearch] = useState('');
   const peopleQuery = peopleSearch.trim().replace(/^@/, '').trim();
   const canSearch = Array.from(peopleQuery).length >= 3;
@@ -324,11 +324,11 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     setAdding(true);
   }
 
-  if (adding) return <ScrollScreen keyboard>
+  if (adding) return <ScrollScreen keyboard accent="friends">
     <View style={styles.toolbar}>
       <GalleryBack onPress={closeAddFriends} />
     </View>
-    <Header title="Add friends" />
+    <Header banner="friends" title="Add friends" />
     <SearchField label="Name or username" value={peopleSearch} onChangeText={value => {
       setPeopleSearch(value);
       setRelationshipError(undefined);
@@ -364,7 +364,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
   </ScrollScreen>;
 
   return (
-    <Screen>
+    <Screen accent="friends" mainAccent>
       <KeyboardLayout>
         <SectionList<FriendItem>
           key={requestId ?? view}
@@ -379,11 +379,11 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
             <>
               <View style={styles.toolbar}>
                 <GalleryBack onPress={() => exitScreen(router, '/(tabs)/profile')} />
-                {!requestId && (searching || page.hasMore || page.items.length > 8) && <IconButton label={searching ? 'Close search' : 'Search friends and requests'}
+                {!requestId && <IconButton label={searching ? 'Close search' : 'Search friends and requests'}
                   icon={searching ? 'close-outline' : 'search-outline'} onPress={() => { setSearching(!searching); setSearch(''); }} />}
               </View>
-              <Bulletin title="Friends" tone="rose" art="star" />
-              <Button label="Add friends" variant="secondary" onPress={openAddFriends} />
+              <Header mainBanner banner="friends" title="Friends" />
+              <Button label="Add friends" onPress={openAddFriends} />
               <View style={styles.tabs}>
                 <Segments options={views} value={view} onChange={(next) => {
                   if (next === view && !requestId) return;
@@ -425,6 +425,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
             {!(view === 'friends' ? people.length : requests.length) && (page.loading
               ? <ActivityIndicator accessibilityLabel="Loading list" color={colors.action} />
               : !page.error && !requestId && <View style={styles.empty}>
+                {!search.trim() && view === 'friends' && <IconSticker name="person-add-outline" small />}
                 <Text style={styles.name}>{search.trim() ? 'No matches' : view === 'requests' ? 'No pending requests' : 'No friends yet'}</Text>
               </View>)}
             {requestId && !page.loading && !page.error && <>
@@ -513,19 +514,19 @@ function FriendRow({ displayName, username, avatarId, sessionId, showHandle }:
 const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
   tabs: { flexDirection: 'row', marginBottom: spacing.md },
-  request: { paddingVertical: spacing.md },
-  friend: { minHeight: 53, borderBottomWidth: 1, borderColor: colors.line, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  request: { ...listRowInsets, paddingVertical: spacing.md },
+  friend: { ...listRowInsets, minHeight: 53, borderBottomWidth: 1, borderColor: colors.line, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  friendCopy: { flex: 1 },
+  friendCopy: { flex: 1, minWidth: 0 },
   name: { ...typography.item, color: colors.ink },
   username: { ...typography.caption, color: colors.muted },
-  result: { paddingVertical: spacing.sm, gap: spacing.xs, borderBottomWidth: 1, borderColor: colors.line },
+  result: { ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.xs, borderBottomWidth: 1, borderColor: colors.line },
   resultRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm },
   stackedResult: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch', gap: spacing.xs },
   resultPerson: { flex: 1, flexDirection: 'row', minWidth: 140 },
   searchHint: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
   status: { ...typography.caption, color: colors.ink, marginBottom: spacing.sm },
-  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   requestActions: { marginTop: spacing.sm },
   outgoingActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginStart: 40 + spacing.sm },
   empty: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg },

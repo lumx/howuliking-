@@ -88,8 +88,8 @@ export default function Verify() {
   if (!validEmail) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect } }} />;
 
   return (
-    <ScrollScreen keyboard>
-      <Header title="Check your email" subtitle={`Enter the six-digit code sent to ${email}.`} />
+    <ScrollScreen keyboard accent="email">
+      <Header banner="email" title="Check your email" subtitle={`Enter the six-digit code sent to ${email}.`} />
       <VerificationCodeField ref={codeRef} error={fieldError} testID={testIds.auth.code} value={code} onChangeText={(value) => {
         setCode(value);
         setFieldError('');

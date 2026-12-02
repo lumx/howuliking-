@@ -15,7 +15,7 @@ export default function EmailSettings() {
   const verifyCurrent = verify === '1';
   const title = verifyCurrent ? 'Verify current email' : 'Change email';
   return (
-    <AccountScreen destination={verifyCurrent ? '/settings/email?verify=1' : '/settings/email'} title={title} signInMessage="Sign in to manage your email address."
+    <AccountScreen banner="email" destination={verifyCurrent ? '/settings/email?verify=1' : '/settings/email'} title={title} signInMessage="Sign in to manage your email address."
       exitLabel="Back" exitFallback="/settings">
       <EmailForm key={title} verifyCurrent={verifyCurrent} codeSent={sent === '1'} />
     </AccountScreen>
@@ -105,9 +105,9 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
 
   const alreadyVerified = verifyCurrent && session.email && !session.needsEmailVerification;
   return (
-    <ScrollScreen keyboard>
+    <ScrollScreen keyboard accent="email">
       <GalleryBack disabled={busy} onPress={() => exitScreen(router, '/settings')} />
-      <Header title={screenTitle} />
+      <Header banner="email" title={screenTitle} />
       {alreadyVerified ? <Notice message="Your email is verified." tone="success" />
         : !session.email ? <Notice message="There’s no email address available for this account." />
         : <>

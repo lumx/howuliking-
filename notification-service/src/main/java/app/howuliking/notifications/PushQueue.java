@@ -67,6 +67,7 @@ class PushQueue {
                         when 'FRIEND_ACCEPTED' then coalesce(n.friend_activity, true)
                         when 'ROUND_INVITE' then v.pending and coalesce(n.round_invites, true)
                         when 'FIRST_BALLOT' then coalesce(n.round_updates, true)
+                        when 'ALL_VOTES_IN' then coalesce(n.round_updates, true)
                         when 'ROUND_CLOSED' then coalesce(n.round_updates, true)
                         else false
                     end, false) and p.user_id = a.user_id and d.attempts < :maxAttempts

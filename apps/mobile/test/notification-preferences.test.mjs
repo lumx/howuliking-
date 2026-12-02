@@ -33,7 +33,7 @@ registerProvider('notifications.tsx', {
   '@/push-platform': 'export const openPushSettings = () => {}, pushEnabled = false;',
   '@/push-settings': "export const usePushSettings = () => ({state: fixture.phoneState ?? 'unavailable', sync: fixture.sync});",
   '@/state': "export const useSession = () => ({sessionId: 'session'});",
-  '@/theme': 'export const themedStyles = () => () => ({}), spacing = {}, typography = {};',
+  '@/theme': 'export const themedStyles = () => () => ({}), spacing = {}, listRowInsets = {}, typography = {};',
 });
 const { default: Notifications } = await import('../app/notifications.tsx');
 const defaults = { friendActivity: true, roundInvites: true, roundUpdates: true };
@@ -53,6 +53,7 @@ test('lost preference response reconciles with GET and an offline retry never re
     assert.match(fixture.banner.message, /couldn’t confirm/i);
     assert.equal(fixture.banner.action.label, 'Check saved settings');
     assert.equal(fixture.toggle, undefined);
+    assert.equal(fixture['Friend activity'].value, true);
     assert.equal(reads, 2);
     online = true;
     await act(async () => fixture.banner.action.onPress());
@@ -75,9 +76,9 @@ test('a rejected write keeps its saved value and shows an inline error', async (
   const mounted = await mountProvider(Notifications, () => null);
   try {
     await act(async () => fixture.toggle.onChange(false));
-    assert.equal(fixture.toggle.detail, 'Saving…');
-    assert.equal(fixture.toggle.disabled, true);
-    assert.equal(fixture.toggle.value, true);
+    assert.equal(fixture.toggle.detail, 'When someone invites you to vote');
+    assert.equal(fixture.toggle.busy, true);
+    assert.equal(fixture.toggle.value, false);
     await act(async () => rejectWrite({ status: 422, message: 'Couldn’t save that preference. Try the switch again.' }));
     assert.equal(fixture.toggle.value, true);
     assert.equal(fixture.toggle.disabled, false);
@@ -151,4 +152,41 @@ test('the beta switch explains the Home bell and permission denial offers phone 
       assert.equal(fixture.buttons.has('Open phone settings'), settingsAvailable);
     } finally { await mounted.close(); }
   }
+});
+
+test('overlapping taps move only their own switches and out-of-order replies keep both changes', async () => {
+  const requests = [];
+  let finishPhone;
+  globalThis.fixture = {
+    phoneState: 'off',
+    read: async () => ({ ...defaults }),
+    patch: (key, value) => new Promise(resolve => requests.push({ key, value, resolve })),
+    sync: () => new Promise(resolve => { finishPhone = resolve; }),
+  };
+  const mounted = await mountProvider(Notifications, () => null);
+  try {
+    await act(async () => {
+      fixture.toggle.onChange(false);
+      fixture.toggle.onChange(false);
+    });
+    assert.equal(fixture.toggle.value, false);
+    for (const row of [fixture.phone, fixture['Friend activity'], fixture['Round updates']]) {
+      assert.equal(row.busy, false);
+      assert.equal(row.disabled, false);
+    }
+    await act(async () => fixture.phone.onChange(true));
+    assert.equal(fixture.phone.value, true);
+    assert.equal(fixture.phone.busy, true);
+    assert.equal(fixture['Friend activity'].disabled, false);
+    await act(async () => fixture['Friend activity'].onChange(false));
+    assert.deepEqual(requests.map(({ key, value }) => [key, value]), [['roundInvites', false], ['friendActivity', false]]);
+    await act(async () => requests[1].resolve({ ...defaults, roundInvites: false, friendActivity: false }));
+    await act(async () => requests[0].resolve({ ...defaults, roundInvites: false }));
+    assert.equal(fixture['Friend activity'].value, false);
+    assert.equal(fixture.toggle.value, false);
+    assert.equal(fixture['Round updates'].value, true);
+    await act(async () => { fixture.phoneState = 'on'; finishPhone(); });
+    assert.equal(fixture.phone.value, true);
+    assert.equal(fixture.phone.busy, false);
+  } finally { await mounted.close(); }
 });

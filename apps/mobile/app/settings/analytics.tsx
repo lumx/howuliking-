@@ -15,11 +15,11 @@ export default function AnalyticsSettings() {
   const styles = useSettingsStyles();
   const available = analytics.choice?.available || analytics.choice?.enabled;
   return (
-    <AccountScreen title="Product analytics" destination="/settings/analytics" exitLabel="Back"
+    <AccountScreen banner="analytics" title="Product analytics" destination="/settings/analytics" exitLabel="Back"
       signInMessage="Sign in to manage analytics for your account." exitFallback="/settings">
-      <ScrollScreen>
+      <ScrollScreen accent="analytics">
         <GalleryBack onPress={() => exitScreen(router, '/settings')} />
-        <Header title="Product analytics" />
+        <Header banner="analytics" title="Product analytics" />
         <Text style={styles.detail}>{productNotice}</Text>
         {analytics.pending ? <>
           <Text accessibilityLiveRegion="polite" style={styles.detail}>Waiting to confirm withdrawal.</Text>

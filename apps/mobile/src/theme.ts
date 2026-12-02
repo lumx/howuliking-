@@ -15,6 +15,8 @@ const lightColors = {
   inset: '#EDECE6',
   rose: '#FFC1D3',
   lavender: '#D8C5F9',
+  mint: '#AFE6CC',
+  sky: '#BCDBFF',
   yellow: '#8A6300',
   fieldError: '#963346',
   danger: '#A93342',
@@ -39,6 +41,8 @@ const darkColors: typeof lightColors = {
   inset: '#30303A',
   rose: '#FFC1D3',
   lavender: '#C1ABE9',
+  mint: '#9FDCC4',
+  sky: '#A8CFF6',
   yellow: '#F7D676',
   fieldError: '#FFB2BC',
   danger: '#FFADB6',
@@ -60,7 +64,21 @@ export function themedStyles<T extends Parameters<typeof StyleSheet.create>[0]>(
   };
 }
 
+// Printed banners use dark ink on the same coloured paper in both appearances.
+export const bannerInk = '#211B2B';
+export const bannerFills = {
+  newRound: { main: '#FF8774', detail: '#FFDDD4' },
+  profile: { main: '#D491FA', detail: '#F1DDFB' },
+  rose: { main: '#FF8EB6', detail: '#FFD6E5' },
+  lavender: { main: '#B398F2', detail: '#E4D9FA' },
+  mint: { main: '#73D7AF', detail: '#CCEFDF' },
+  sky: { main: '#84BBF6', detail: '#D5E9FF' },
+  yellow: { main: '#FFDA31', detail: '#FFF0AE' },
+} as const;
+
 export const spacing = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32 } as const;
+
+export const listRowInsets = { paddingHorizontal: spacing.sm } as const;
 
 export const radius = { control: 10, surface: 12 } as const;
 export const roundPhotoAspectRatio = 1.8;

@@ -85,17 +85,18 @@ The command prints local host, voter, and outsider addresses plus links to a rou
 1. Sign in as the seeded host or voter using a fresh Mailpit code. Close and reopen each app to check session restore. As the voter, open **Karaoke playlist** in **Profile → Your activity** to see a saved ballot and **Last song of the night** in **Home → To vote** to try voting.
 2. As host, open **New round** and check that it shows **Add a question**. Choose a photo, enter a title, and add one question. Try selecting a saved or starter template and check that its questions appear in order. Send the round to the voter. Open its link as the outsider and check that it shows an unavailable screen. The seed command sets up the friendship. To test friend requests, register two new synthetic accounts.
 3. As voter, open the new round from **Home → To vote** or the **Notifications** bell, submit scores including a zero, and reopen the saved ballot from **Profile → Your activity**. Check the host's results in **Home → My rounds**. Use **Round options** to report the round and the options beside a friend’s name to report or block that account. Check that blocking revokes access to the shared round.
-4. Use a disposable account to read the terms during setup, try the public [deletion page](http://127.0.0.1:8080/delete-account), and check **Profile → Settings and privacy → Delete account** with a fresh Mailpit code.
+4. Open **Profile → Settings and privacy → Haptic feedback**. Preview the four patterns and change their intensity. Use a physical phone to judge the vibration. The [mobile design guide](docs/design/README.md#haptic-feedback) shows the Android layout, and the [device rehearsal](docs/runbooks/extended-device-rehearsal.md#haptic-feedback-on-a-phone) covers the upload and final-vote checks.
+5. Use a disposable account to read the terms during setup, try the public [deletion page](http://127.0.0.1:8080/delete-account), and check **Profile → Settings and privacy → Delete account** with a fresh Mailpit code.
 
 The migration job connects to `postgres:5432`. The API and worker connect to `pgdog:6432`. The Mac can reach the primary on loopback port 5437 and PgDog on 6432. If you change local credentials to include URL-reserved characters, set `RATING_PGDOG_UPSTREAM_URL` with those characters percent-encoded. Use `./scripts/dev status` and `./scripts/dev logs` to inspect the stack. `./scripts/dev down` stops the services and keeps the data volume. Once the development app is installed, `./scripts/dev mobile local` starts Metro.
 
 ## Photo uploads and storage
 
-The app resizes and compresses images to JPEG on the device and removes location metadata before upload. It prepares two images for a round and one for a profile picture. The minimum resolution is 80 px per edge.
+Drag a round photo to position it, pinch to resize it, or twist two fingers to rotate it. Zooming out leaves a black background around the photo. The app renders the frame and its thumbnail as JPEGs on the device and removes location metadata before upload. Small originals are accepted. Each exported image is at least 80 px per edge.
 
 | Image | Maximum dimensions | Maximum size | Used for |
 | --- | --- | --- | --- |
-| Round detail | 1440 px per edge, original aspect ratio | 600 KiB | Ballots and round details |
+| Round detail | 1440 px per edge, selected frame aspect ratio | 600 KiB | Ballots and round details |
 | Round thumbnail | 160 × 160 px | 32 KiB | Trailing image on Home, capped at 48 logical units and the height of the row text |
 | Profile picture | 256 × 256 px | 96 KiB | The owner's profile and accepted friends' views |
 

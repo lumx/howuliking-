@@ -2,7 +2,7 @@ import { GalleryIcon } from '@/components/gallery-icon';
 import { type ReactNode, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ActionFooter, Button, ButtonRow, ToggleRow } from '@/components/ui';
+import { ActionFooter, Button, ButtonRow, ToggleRow, useFooterLayout, useSelectionColors } from '@/components/ui';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
 
@@ -40,63 +40,70 @@ export function FeedFilters({ filters, onApply, onClose }: {
   const styles = useStyles();
   const colors = useColors();
   const [draft, setDraft] = useState(filters);
+  const { scrollFooter, measureViewport, measureFooter } = useFooterLayout(200);
+  const actions = (
+    <View onLayout={measureFooter} style={styles.footer}>
+      <ActionFooter pinned>
+        <ButtonRow>
+          <Button label="Reset" variant="ghost" onPress={() => setDraft(defaultRoundFilters)} />
+          <Button testID={testIds.home.applyFilters} label="Apply filters" onPress={() => onApply(draft)} />
+        </ButtonRow>
+      </ActionFooter>
+    </View>
+  );
 
   return (
     <Modal transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <Pressable style={styles.backdrop} onPress={onClose} accessible={false} />
-        <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.sheet} accessibilityViewIsModal>
+        <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.sheet} onLayout={measureViewport} accessibilityViewIsModal>
           <View style={styles.header}>
             <Text accessibilityRole="header" style={styles.title}>Round filters</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Close filters" onPress={onClose} style={styles.close}>
               <GalleryIcon name="close" size={24} color={colors.ink} />
             </Pressable>
           </View>
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.content} bounces={false}>
-            <FilterGroup label="Sort by">
-              {(Object.keys(sortOptions) as Sort[]).map((sort) => (
-                <Choice key={sort} selected={draft.sort === sort} onPress={() => setDraft({ ...draft, sort })}>
-                  {sortOptions[sort]}
-                </Choice>
-              ))}
-            </FilterGroup>
-            {draft.sort === 'DATE' ? (
-              <>
-                <FilterGroup label="Year">
-                  <Choice selected={draft.year === undefined} onPress={() => setDraft({ ...draft, year: undefined, month: undefined })}>
-                    All years
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} bounces={false}>
+            <View style={styles.content}>
+              <FilterGroup label="Sort by">
+                {(Object.keys(sortOptions) as Sort[]).map((sort) => (
+                  <Choice key={sort} selected={draft.sort === sort} onPress={() => setDraft({ ...draft, sort })}>
+                    {sortOptions[sort]}
                   </Choice>
-                  {years.map((year) => (
-                    <Choice key={year} selected={draft.year === year} onPress={() => setDraft({ ...draft, year })}>
-                      {year}
+                ))}
+              </FilterGroup>
+              {draft.sort === 'DATE' ? (
+                <>
+                  <FilterGroup label="Year">
+                    <Choice selected={draft.year === undefined} onPress={() => setDraft({ ...draft, year: undefined, month: undefined })}>
+                      All years
                     </Choice>
-                  ))}
-                </FilterGroup>
-                {draft.year !== undefined ? (
-                  <FilterGroup label="Month">
-                    <Choice selected={draft.month === undefined} onPress={() => setDraft({ ...draft, month: undefined })}>
-                      All months
-                    </Choice>
-                    {Array.from({ length: 12 }, (_, month) => (
-                      <Choice key={month} selected={draft.month === month} onPress={() => setDraft({ ...draft, month })}>
-                        {shortMonth.format(new Date(currentYear, month, 1))}
+                    {years.map((year) => (
+                      <Choice key={year} selected={draft.year === year} onPress={() => setDraft({ ...draft, year })}>
+                        {year}
                       </Choice>
                     ))}
                   </FilterGroup>
-                ) : null}
-              </>
-            ) : null}
-            <ToggleRow label="Include hidden rounds" value={draft.includeHidden}
-              onChange={(includeHidden) => setDraft({ ...draft, includeHidden })} />
+                  {draft.year !== undefined ? (
+                    <FilterGroup label="Month">
+                      <Choice selected={draft.month === undefined} onPress={() => setDraft({ ...draft, month: undefined })}>
+                        All months
+                      </Choice>
+                      {Array.from({ length: 12 }, (_, month) => (
+                        <Choice key={month} selected={draft.month === month} onPress={() => setDraft({ ...draft, month })}>
+                          {shortMonth.format(new Date(currentYear, month, 1))}
+                        </Choice>
+                      ))}
+                    </FilterGroup>
+                  ) : null}
+                </>
+              ) : null}
+              <ToggleRow label="Include hidden rounds" value={draft.includeHidden}
+                onChange={(includeHidden) => setDraft({ ...draft, includeHidden })} />
+            </View>
+            {scrollFooter ? actions : null}
           </ScrollView>
-          <View style={styles.footer}>
-            <ActionFooter pinned>
-              <ButtonRow>
-                <Button label="Reset" variant="ghost" onPress={() => setDraft(defaultRoundFilters)} />
-                <Button testID={testIds.home.applyFilters} label="Apply filters" onPress={() => onApply(draft)} />
-              </ButtonRow>
-            </ActionFooter>
-          </View>
+          {scrollFooter ? null : <View style={styles.pinnedActions}>{actions}</View>}
         </SafeAreaView>
       </View>
     </Modal>
@@ -115,14 +122,15 @@ function FilterGroup({ label, children }: { label: string; children: ReactNode }
 
 function Choice({ children, selected, onPress }: { children: ReactNode; selected: boolean; onPress: () => void }) {
   const styles = useStyles();
+  const selection = useSelectionColors();
   return (
     <Pressable
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
       onPress={onPress}
-      style={[styles.choice, selected && styles.selected]}
+      style={[styles.choice, selected && { backgroundColor: selection.fill, borderColor: selection.ink }]}
     >
-      <Text style={[styles.choiceText, selected && styles.selectedText]}>{children}</Text>
+      <Text style={[styles.choiceText, selected && { color: selection.ink, fontWeight: '600' }]}>{children}</Text>
     </Pressable>
   );
 }
@@ -131,17 +139,17 @@ const useStyles = themedStyles((colors) => ({
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.5)' },
   backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: colors.paper, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '90%' },
-  header: { paddingHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.xs, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { flexShrink: 0, gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.xs, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { ...typography.heading, color: colors.ink, flexShrink: 1 },
   close: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: colors.canvas },
   scroll: { flexGrow: 0, flexShrink: 1 },
-  content: { paddingHorizontal: spacing.md, paddingVertical: spacing.md, gap: spacing.lg },
+  scrollContent: { paddingHorizontal: spacing.md },
+  content: { paddingVertical: spacing.md, gap: spacing.lg },
   group: { gap: spacing.sm },
   label: { ...typography.body, color: colors.ink, fontWeight: '700', flexShrink: 1 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   choice: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: spacing.xs, maxWidth: '100%', borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.canvas },
   choiceText: { ...typography.caption, color: colors.ink, textAlign: 'center' },
-  selected: { backgroundColor: colors.actionSoft, borderColor: colors.action },
-  selectedText: { color: colors.action, fontWeight: '600' },
-  footer: { flexShrink: 0, marginHorizontal: spacing.md },
+  footer: { flexShrink: 0 },
+  pinnedActions: { flexShrink: 0, paddingHorizontal: spacing.md },
 }));

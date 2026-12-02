@@ -37,7 +37,7 @@ class TemplateDirectory {
             """;
     private static final String CARD_DELTAS = """
             left join lateral (select sum(b.ratings) as ratings,sum(b.stars)::bigint as stars,
-                                      sum(b.favourites) as favourites,sum(b.uses)::bigint as uses
+                                      sum(b.favourites) as favourites
                                from template_stat_buckets b where b.template_id=t.id) d on true
             """;
     private static final String PORTFOLIO = """
@@ -53,7 +53,7 @@ class TemplateDirectory {
     private static final String SUMMARY = """
             t.id,t.name,t.description,t.public_token,t.listed,coalesce(a.username,'') as username,t.question_count,
             t.rating_count+coalesce(d.ratings,0) as rating_count,t.star_sum+coalesce(d.stars,0) as star_sum,
-            t.use_count+coalesce(d.uses,0) as use_count,t.favourite_count+coalesce(d.favourites,0) as favourite_count,
+            t.use_count,t.favourite_count+coalesce(d.favourites,0) as favourite_count,
             t.owner_id=:viewer as owned,
             (select c.id from templates c where c.owner_id=:viewer and c.source_id=t.id and c.borrowed) private_copy,
             exists(select 1 from template_favourites f where f.template_id=t.id and f.account_id=:viewer) favourited,
@@ -144,8 +144,7 @@ class TemplateDirectory {
         } else {
             String after = boundary == null ? "" : boundary.predicate(key);
             boolean probe = unscoped && !order.equals("match") && (!term.isEmpty() || filters.size() > 1);
-            page = order.equals("used") ? mostUsedPage(eligibility.toString(), filter.toString(), boundary, probe)
-                    : selectPage(key, from + after, filter.toString(), probe);
+            page = selectPage(key, from + after, filter.toString(), probe);
         }
 
         String cards = "select " + SUMMARY + ",page.k from page join templates t using(id) " + AUTHORS + CARD_DELTAS;
@@ -178,26 +177,6 @@ class TemplateDirectory {
             }
             return result;
         });
-    }
-
-    private static String mostUsedPage(String eligibility, String filter, Boundary boundary, boolean probe) {
-        // Merge the indexed, unchanged editions with the editions whose sort key has moved.
-        String key = "t.use_count";
-        String after = boundary == null ? "" : boundary.predicate(key);
-        String indexedFrom = " from templates t " + eligibility + """
-                 and not exists(select from template_stat_buckets b where b.template_id=t.id and b.uses<>0)
-                """;
-        String indexed = selectPage(key, indexedFrom + after, filter, probe);
-        // Probe the edition PK once per pending ID before joining author and visibility filters.
-        String live = """
-                with changed as materialized (
-                    select t.id,t.owner_id,t.name,t.listed,t.use_count+u.uses as use_count
-                    from (select template_id,sum(uses)::bigint as uses from template_stat_buckets
-                          where uses<>0 group by template_id) u
-                    cross join lateral (select id,owner_id,name,listed,use_count from templates
-                                        where id=u.template_id and listed offset 0) t)
-                """ + selectPage(key, " from changed t " + eligibility + after, filter, false);
-        return "(" + indexed + ") union all (" + live + ") order by k desc,id desc limit 21";
     }
 
     private static String selectPage(String key, String from, String filter, boolean probe) {

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 104">
+  <title>Group of three people</title>
+  <g id="person-1" transform="translate(29 37) scale(0.84)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-25 34Q-26 15-12 9a17 17 0 1 1 24 0Q26 15 25 34Z" fill="#fffae9" stroke="#fffae9" stroke-width="10"/>
+    <path d="M-25 34Q-26 10-6 7H6Q26 10 25 34Z" fill="#7495ff" stroke="#262138" stroke-width="3"/>
+    <circle cy="-3" r="17" fill="#ffd7af" stroke="#262138" stroke-width="3"/>
+    <path d="M-7-5v2m11-2v2m-11 5q5 6 11 0" fill="none" stroke="#262138" stroke-width="2.6"/>
+  </g>
+  <g id="person-2" transform="translate(91 38) scale(0.85)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-25 34Q-26 15-12 9a17 17 0 1 1 24 0Q26 15 25 34Z" fill="#fffae9" stroke="#fffae9" stroke-width="10"/>
+    <path d="M-25 34Q-26 10-6 7H6Q26 10 25 34Z" fill="#ff91b9" stroke="#262138" stroke-width="3"/>
+    <circle cy="-3" r="17" fill="#ffc12b" stroke="#262138" stroke-width="3"/>
+    <path d="M-7-5v2m11-2v2m-11 5q5 6 11 0" fill="none" stroke="#262138" stroke-width="2.6"/>
+  </g>
+  <g id="person-3" transform="translate(59 50) scale(1.22)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-25 34Q-26 15-12 9a17 17 0 1 1 24 0Q26 15 25 34Z" fill="#fffae9" stroke="#fffae9" stroke-width="10"/>
+    <path d="M-25 34Q-26 10-6 7H6Q26 10 25 34Z" fill="#bc95f6" stroke="#262138" stroke-width="3"/>
+    <circle cy="-3" r="17" fill="#ffdea9" stroke="#262138" stroke-width="3"/>
+    <path d="M-7-5v2m11-2v2m-11 5q5 6 11 0" fill="none" stroke="#262138" stroke-width="2.6"/>
+  </g>
+</svg>

@@ -5,6 +5,7 @@ import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from '
 import { CommonActions } from 'expo-router/react-navigation';
 import { FeedList } from '@/components/feed-cards';
 import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type HomeView } from '@/components/feed-filters';
+import { Bulletin, IconSticker } from '@/components/gallery-art';
 import { GalleryIcon } from '@/components/gallery-icon';
 import { Button, Card, IconButton, Notice, Screen, Segments } from '@/components/ui';
 import { useRoundUpload } from '@/round-upload';
@@ -32,14 +33,12 @@ export default function Home() {
   const feed = useHomeFeed(view, roundFilters);
   const upload = useRoundUpload();
   const showingRounds = view === 'rounds';
-  const showSearchButton = !showingRounds && (searchOpen || feed.hasMore || (feed.sections[0]?.data.length ?? 0) > 8);
   const summary = showingRounds ? roundFilterSummary(roundFilters) : '';
   const emptyHome = feed.ready && !feed.error && !feed.sections.length && !feed.hasMore && !feed.search.trim() && !summary;
   const friends = useDirectory('friends', '', emptyHome);
   const noFriends = emptyHome && !friends.loading && !friends.error && !friends.items.length && !friends.hasMore;
-  const showRoundSearch = showingRounds && Boolean(summary || feed.search || feed.sections.length || feed.hasMore);
-  const filtersButton = showingRounds && <IconButton label={summary ? 'Filters applied' : 'Filters'} icon="options-outline"
-    accent={Boolean(summary)} testID={testIds.home.filters} onPress={() => setFiltersOpen(true)} />;
+  const filtersButton = showingRounds ? <IconButton label={summary ? 'Filters applied' : 'Filters'} icon="options-outline"
+    accent={Boolean(summary)} testID={testIds.home.filters} onPress={() => setFiltersOpen(true)} /> : undefined;
 
   useFocusEffect(useCallback(() => {
     if (viewParam === 'todo' || viewParam === 'history') {
@@ -60,7 +59,7 @@ export default function Home() {
           <View style={styles.markTile}><Text maxFontSizeMultiplier={1.35} style={[styles.brand, styles.mark]}>?</Text></View>
         </View>
         <View style={styles.headerActions}>
-          {showSearchButton && <IconButton label={searchOpen ? 'Close search' : 'Search rounds'}
+          {!showingRounds && <IconButton label={searchOpen ? 'Close search' : 'Search rounds'}
             icon={searchOpen ? 'close' : 'search-outline'} onPress={() => {
               if (searchOpen) feed.setSearch('');
               setSearchOpen(!searchOpen);
@@ -93,19 +92,18 @@ export default function Home() {
 
       <View style={styles.feedHeader}>
         <Segments options={homeViews} value={view} onChange={(next) => navigation.dispatch(CommonActions.setParams({ view: next }))} />
-        {!showRoundSearch && filtersButton}
       </View>
     </>
   );
   return (
-    <Screen tab>
+    <Screen tab accent="home">
       <FeedList
         header={header}
         feed={feed}
         view={view}
-        searchVisible={showRoundSearch || (!showingRounds && searchOpen)}
+        searchVisible={showingRounds || searchOpen}
         focusSearch={!showingRounds && searchOpen}
-        searchAction={showRoundSearch ? filtersButton : undefined}
+        searchAction={filtersButton}
         filterSummary={summary}
         emptyContent={emptyHome ? <HomeEmpty view={view} noFriends={noFriends} /> : undefined}
         emptyAction={summary ? { label: 'Clear filters', onPress: () => setRoundFilters(defaultRoundFilters) } : undefined}
@@ -145,14 +143,14 @@ function HomeEmpty({ view, noFriends }: { view: HomeView; noFriends: boolean }) 
 
   return (
     <Card style={styles.emptyCard}>
-      <View style={styles.emptyIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <GalleryIcon name={voting ? (noFriends ? 'person-add-outline' : 'mail-open-outline') : 'camera-outline'}
-          size={26} color={colors.action} />
-      </View>
-      <View style={styles.emptyCopy}>
+      {voting && noFriends ? <Bulletin title={title} fill={colors.goldSurface} inset art={<IconSticker name="person-add-outline" />} /> : <>
+        <View style={styles.emptyIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <GalleryIcon name={voting ? 'mail-open-outline' : 'camera-outline'}
+            size={26} color={colors.action} />
+        </View>
         <Text accessibilityRole="header" style={styles.emptyTitle}>{title}</Text>
-        <Text style={styles.emptyDetail}>{detail}</Text>
-      </View>
+      </>}
+      <Text style={styles.emptyDetail}>{detail}</Text>
       <View style={styles.emptyActions}>
         {voting ? <Button label="Add friends" variant={noFriends ? 'primary' : 'secondary'} onPress={addFriends} /> : <>
           <Button label={noFriends ? 'Start a draft' : 'New round'} onPress={startRound} />
@@ -176,9 +174,8 @@ const useStyles = themedStyles((colors) => ({
   mark: { color: colors.onGold },
   emptyCard: { backgroundColor: colors.paper, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md },
   emptyIcon: { width: 52, height: 52, borderRadius: radius.surface, backgroundColor: colors.actionSoft, alignItems: 'center', justifyContent: 'center' },
-  emptyCopy: { gap: spacing.sm },
   emptyTitle: { ...typography.heading, color: colors.ink },
   emptyDetail: { ...typography.body, color: colors.muted },
   emptyActions: { marginTop: spacing.xs },
-  feedHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
+  feedHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.md },
 }));

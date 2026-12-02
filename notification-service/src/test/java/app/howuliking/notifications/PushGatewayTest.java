@@ -174,6 +174,7 @@ class PushGatewayTest {
             FRIEND_ACCEPTED | Your friend request was accepted.
             ROUND_INVITE | You're invited to vote in a round.
             FIRST_BALLOT | Your round has its first vote.
+            ALL_VOTES_IN | All votes are in for your round.
             ROUND_CLOSED | Voting on your round has ended.
             """)
     void hostedMessageUsesTheSameCopyOnBothPlatforms(String kind, String body) throws Exception {
@@ -185,8 +186,10 @@ class PushGatewayTest {
         var dispatchId = job.dispatchId().toString();
 
         assertThat(payload.get("notification")).isEqualTo(copy);
+        assertThat((Map<?, ?>) ((Map<?, ?>) payload.get("android")).get("notification"))
+                .isEqualTo(Map.of("tag", dispatchId, "default_vibrate_timings", true));
         assertThat(payload.get("apns")).isEqualTo(Map.of(
-                "payload", Map.of("aps", Map.of("alert", copy)),
+                "payload", Map.of("aps", Map.of("alert", copy, "sound", "default")),
                 "headers", Map.of("apns-collapse-id", dispatchId,
                         "apns-expiration", Long.toString(job.expiresAt().getEpochSecond()))));
         assertThat(payload.get("data")).isEqualTo(Map.of(

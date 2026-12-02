@@ -1,20 +1,18 @@
 import { Platform, Text, View, useWindowDimensions } from 'react-native';
 import type { Round, RoundResults } from '@howuliking/api-client';
 import { maxScore, StarPicker } from '@/components/star-score';
-import { FieldError } from '@/components/ui';
 import { testIds } from '@/test-ids';
-import { themedStyles, spacing, typography, useColors } from '@/theme';
+import { listRowInsets, radius, themedStyles, spacing, typography, useColors } from '@/theme';
 
 const averageFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 type Questions = Round['questions'];
 type Summary = NonNullable<RoundResults['summary']>;
 
-export function RoundBallot({ questions, scores, reviewing, disabled, showErrors, onScore }: {
+export function RoundBallot({ questions, scores, reviewing, disabled, onScore }: {
   questions: Questions;
   scores: Record<string, number>;
   reviewing: boolean;
   disabled: boolean;
-  showErrors?: boolean;
   onScore: (id: string, score: number) => void;
 }) {
   const styles = useStyles();
@@ -22,16 +20,13 @@ export function RoundBallot({ questions, scores, reviewing, disabled, showErrors
     {questions.map(({ id, label }, index) => {
       const score = scores[id];
       return reviewing ? <RatingRow key={id} question={label} score={score} /> : (
-        <View key={id}>
-          <View style={styles.questionControls}>
-            <View style={styles.questionHeading}>
-              <Text accessibilityRole="header" style={[styles.label, styles.flex]}>{label}</Text>
-              {score === undefined && !showErrors ? <Text style={[styles.selection, styles.selectionColumn]}>Unanswered</Text> : null}
-            </View>
-            <StarPicker label={label} allowZero testID={(value) => testIds.ballot.score(index + 1, value)} value={score} disabled={disabled}
-              onChange={(value) => onScore(id, value)} />
+        <View key={id} style={styles.questionControls}>
+          <View style={styles.questionHeading}>
+            <Text accessibilityRole="header" style={[styles.label, styles.flex]}>{label}</Text>
+            {score === undefined ? <Text style={[styles.selection, styles.selectionColumn]}>Unanswered</Text> : null}
           </View>
-          {showErrors && score === undefined && <FieldError message="Choose a rating." announce={false} />}
+          <StarPicker label={label} allowZero testID={(value) => testIds.ballot.score(index + 1, value)} value={score} disabled={disabled}
+            onChange={(value) => onScore(id, value)} />
         </View>
       );
     })}
@@ -89,6 +84,25 @@ export function RatingScoreboard({ summary, isHost, closed }: { summary: Summary
       </View>
     </View>
   );
+}
+
+export function RoundHighlight({ questions, summary }: { questions: Questions; summary: Summary }) {
+  const styles = useStyles();
+  const values = new Map(summary.questions?.map(({ questionId, average }) => [questionId, average]));
+  const rated = questions.flatMap(({ id, label }) => {
+    const score = values.get(id);
+    return score == null ? [] : [{ id, label, score }];
+  });
+  if (!summary.votedCount || !rated.length) return null;
+  const best = Math.max(...rated.map(({ score }) => score));
+  const leaders = rated.filter(({ score }) => score === best);
+  return <View style={styles.highlight}>
+    <Text accessibilityRole="header" style={styles.metricLabel}>
+      {leaders.length === 1 ? 'Highest-rated question' : 'Tied for highest'}
+    </Text>
+    {leaders.map(({ id, label }) => <Text key={id} style={styles.label}>{label}</Text>)}
+    <RatingValue score={best} label="Highest question average" average />
+  </View>;
 }
 
 function RatingRow({ question, score, average, testID, author }: {
@@ -154,6 +168,7 @@ export function IndividualRating({ questions, ballot }: {
 }
 
 const useStyles = themedStyles((colors) => ({
+  highlight: { backgroundColor: colors.actionSoft, borderRadius: radius.surface, padding: spacing.md, gap: spacing.xs },
   ballotQuestions: { gap: spacing.md },
   questionControls: { gap: spacing.sm },
   questionHeading: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
@@ -177,7 +192,7 @@ const useStyles = themedStyles((colors) => ({
   note: { ...typography.caption, color: colors.muted },
   heading: { ...typography.section, color: colors.ink },
   metricLabel: { ...typography.caption, fontWeight: '700', color: colors.ink },
-  ratingReadRow: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm,
+  ratingReadRow: { ...listRowInsets, flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm,
     paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
   stackedRow: { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.xs },
 }));

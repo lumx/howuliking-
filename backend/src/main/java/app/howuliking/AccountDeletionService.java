@@ -107,7 +107,7 @@ public class AccountDeletionService {
         update("""
                 delete from activity_items a using rounds r
                 where r.owner_id = :account and a.entity_id = r.id
-                    and a.kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ROUND_CLOSED')
+                    and a.kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED')
                 """, account);
         update("""
                 delete from activity_items a using friend_requests f

@@ -6,7 +6,7 @@ import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-
 import { ActionFooter, Button, FieldError, FormField, Input, KeyboardLayout } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import type { Question } from '@/api';
-import { appendPendingQuestion, maxQuestionLength, maxQuestions, pendingQuestionError, type QuestionDraft } from '@/question-draft';
+import { appendPendingQuestion, maxQuestionLength, maxQuestions, pendingQuestionError, questionCountError, type QuestionDraft } from '@/question-draft';
 import { themedStyles, useColors, spacing, typography } from '@/theme';
 
 export type QuestionEditorFocus = { focusInvalid: () => void; revealHeader: () => void };
@@ -27,8 +27,8 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
   const { questions, pendingPrompt = '' } = draft;
   const pendingError = pendingQuestionError(draft);
   const [pendingSubmitted, setPendingSubmitted] = useState(false);
-  const addError = pendingError || ((pendingSubmitted || (showErrors && !questions.length)) && !pendingPrompt.trim()
-    ? 'Add a question.' : undefined);
+  const addError = (showErrors ? questionCountError(draft) : undefined) ?? pendingError
+    ?? (pendingSubmitted && !pendingPrompt.trim() ? 'Add a question.' : undefined);
   const list = useRef<FlatList<Question>>(null);
 
   const inputs = useRef(new Map<string, ComponentRef<typeof TextInput>>());

@@ -24,8 +24,8 @@ export default function ProfileSetup() {
 
   if (loading || complete) return <AccountLoadingScreen />;
   if (sessionError) return (
-    <ScrollScreen>
-      <Header title="Your profile" />
+    <ScrollScreen accent="profile">
+      <Header banner="profile" title="Your profile" />
       <ErrorState message="Couldn’t open your profile. Check your connection and try again."
         action={{ label: 'Try again', onPress: () => void reloadProfile() }} />
     </ScrollScreen>
@@ -74,8 +74,8 @@ function ProfileSetupForm({ redirect }: { redirect?: string }) {
   const next = redirect?.startsWith('/r/') || redirect?.startsWith('/f/') ? 'your invitation'
     : redirect?.startsWith('/t/') ? 'the shared template' : undefined;
   return (
-    <ScrollScreen keyboard>
-      <Header title="Set up your profile" subtitle={next ? `After setup, you’ll return to ${next}.` : 'Friends can find you by your username.'} />
+    <ScrollScreen keyboard accent="profile">
+      <Header banner="profile" title="Set up your profile" subtitle={next ? `After setup, you’ll return to ${next}.` : 'Friends can find you by your username.'} />
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
       <ProfileIdentityFields identity={identity} editable={!saving && !photo.choosing} clearNotice={() => setError('')} />
       <TermsLink />

@@ -1,26 +1,27 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { PeopleApi, ResponseError } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
-import { accessDenialStatus, writeOutcomeUncertain } from '@/api-errors';
+import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { AccountScreen } from '@/components/account-screen';
 import { Dialog } from '@/components/dialog';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { Button, Card, FieldError, Header, KeyboardLayout, Screen, SearchField } from '@/components/ui';
-import { useSettingsAction, useSettingsStyles } from '@/settings-action';
+import { useSettingsStyles } from '@/settings-action';
 import { useSession } from '@/state';
-import { spacing, themedStyles, useColors } from '@/theme';
+import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
 import { PageControls, useDirectory } from '@/use-directory';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 
 export default function BlockedAccounts() {
+  const { sessionId } = useSession();
   return (
-    <AccountScreen destination="/settings/blocked" title="Blocked accounts" signInMessage="Sign in to manage blocked accounts."
+    <AccountScreen banner="blocked" destination="/settings/blocked" title="Blocked accounts" signInMessage="Sign in to manage blocked accounts."
       exitLabel="Back" exitFallback="/settings">
-      <BlockedDirectory />
+      <BlockedDirectory key={sessionId} />
     </AccountScreen>
   );
 }
@@ -31,36 +32,61 @@ function BlockedDirectory() {
   const layout = useStyles();
   const colors = useColors();
   const { sessionId } = useSession();
-  const { busy, perform } = useSettingsAction();
   const [search, setSearch] = useState('');
-  const [unblockError, setUnblockError] = useState<{ id: string; message: string }>();
+  const [unblockErrors, setUnblockErrors] = useState<Partial<Record<string, string>>>({});
+  const active = useRef(new Set<string>());
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const checking = useRef(new Set<string>());
+  const writeVersion = useRef(0);
+  const refreshing = useRef(false);
   const [confirmation, setConfirmation] = useState<{ id: string; displayName: string; current: () => boolean }>();
   const clearConfirmationOnExit = useCallback(() => () => setConfirmation(undefined), []);
   const { capture } = useFocusedActionScope(undefined, clearConfirmationOnExit);
   const blocks = useDirectory('blocks', search);
+  const directory = useRef(blocks);
+  useLayoutEffect(() => { directory.current = blocks; }, [blocks]);
   const people = useMemo(() => new PeopleApi(createApiConfiguration({ sessionId })), [sessionId]);
 
-  function unblock(id: string) {
-    setUnblockError(undefined);
-    void perform(async () => {
+  async function unblock(id: string) {
+    if (active.current.has(id) || checking.current.has(id)) return;
+    writeVersion.current++;
+    active.current.add(id);
+    setPending(new Set([...active.current, ...checking.current]));
+    setUnblockErrors(errors => ({ ...errors, [id]: undefined }));
+    try {
       await people.unblockPerson({ id });
-      blocks.remove(id);
-    }, (message, cause) => {
-      setUnblockError({ id, message });
+      directory.current.remove(id);
+    } catch (cause) {
+      const problem = await describeApiError(cause, 'Couldn’t unblock this account. Try again.');
+      setUnblockErrors(errors => ({ ...errors, [id]: problem.message }));
       if (accessDenialStatus(cause) || writeOutcomeUncertain(
         cause instanceof ResponseError ? cause.response.status : undefined,
-      )) void blocks.refresh();
-    });
+      )) checking.current.add(id);
+    } finally {
+      active.current.delete(id);
+      setPending(new Set([...active.current, ...checking.current]));
+      // A new write can invalidate this read. Recheck once all writes settle.
+      while (active.current.size === 0 && checking.current.size && !refreshing.current) {
+        refreshing.current = true;
+        const version = writeVersion.current;
+        await directory.current.refresh();
+        refreshing.current = false;
+        if (version === writeVersion.current) {
+          checking.current.clear();
+          setPending(new Set());
+        }
+      }
+    }
   }
 
   return (
-    <Screen>
+    <Screen accent="blocked">
       <KeyboardLayout>
         <FlatList data={blocks.items} keyExtractor={person => person.id} onEndReached={blocks.more}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={<>
             <GalleryBack onPress={() => exitScreen(router, '/settings')} />
-            <Header title="Blocked accounts" />
+            <Header banner="blocked" title="Blocked accounts" />
             <SearchField label="Search blocked accounts" value={search} onChangeText={setSearch} maxLength={120} />
             <PageControls page={blocks} placement="header" />
           </>}
@@ -70,37 +96,40 @@ function BlockedDirectory() {
               <Text style={styles.detail}>No blocked accounts match your search.</Text>
               <Button label="Clear search" variant="secondary" onPress={() => setSearch('')} />
             </> : <Text style={styles.detail}>You haven’t blocked anyone.</Text>}
-          renderItem={({ item: person }) => (
-            <Card>
+          renderItem={({ item: person }) => {
+            const error = unblockErrors[person.id];
+            return <Card style={layout.blockedCard}>
               <View style={layout.blockedRow}>
                 <ProfileAvatar label={person.displayName} assetId={person.avatarId} sessionId={sessionId} size={38} />
                 <View style={layout.blockedCopy}>
                   <Text style={styles.name}>{person.displayName}</Text>
-                  <Text style={styles.detail}>@{person.username} · Blocked</Text>
+                  <Text style={layout.blockedDetail}>@{person.username} · Blocked</Text>
                 </View>
               </View>
-              {unblockError?.id === person.id ? <FieldError message={unblockError.message} /> : null}
+              {error ? <FieldError message={error} /> : null}
               <Button label="Unblock" accessibilityLabel={`Unblock ${person.displayName}`}
-                variant="secondary" disabled={busy} onPress={() => {
+                variant="secondary" busy={pending.has(person.id)} onPress={() => {
                   const current = capture();
-                  if (current()) setConfirmation({ id: person.id, displayName: person.displayName, current });
+                  if (current() && !active.current.has(person.id) && !checking.current.has(person.id)) setConfirmation({ id: person.id, displayName: person.displayName, current });
                 }} />
-            </Card>
-          )} />
+            </Card>;
+          }} />
       </KeyboardLayout>
       {confirmation && <Dialog title={`Unblock ${confirmation.displayName}?`}
         message="Either of you can send a new friend request after unblocking."
         closeLabel="Keep blocked" onClose={() => setConfirmation(undefined)}>
         <Button label="Unblock" onPress={() => {
           setConfirmation(undefined);
-          if (confirmation.current()) unblock(confirmation.id);
+          if (confirmation.current()) void unblock(confirmation.id);
         }} />
       </Dialog>}
     </Screen>
   );
 }
 
-const useStyles = themedStyles(() => ({
+const useStyles = themedStyles(colors => ({
+  blockedCard: listRowInsets,
+  blockedDetail: { ...typography.caption, color: colors.muted },
   blockedRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.xs },
-  blockedCopy: { flex: 1 },
+  blockedCopy: { flex: 1, minWidth: 0 },
 }));

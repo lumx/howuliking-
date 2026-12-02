@@ -1,12 +1,13 @@
-import { File } from 'expo-file-system';
-import { ImageManipulator, SaveFormat, type ImageRef } from 'expo-image-manipulator';
+import { randomUUID } from 'expo-crypto';
+import { File, Paths } from 'expo-file-system';
+import { ImageManipulator, type ImageRef } from 'expo-image-manipulator';
 import type { MediaUploadKind } from '@howuliking/api-client';
-import { centeredPhotoFrame, integerCrop, integerFrameRectangles, isPhotoFrame, type PhotoFrame, type PhotoRect } from '@/photo-framing';
+import { renderFramedJpeg } from '@/render-framed-jpeg';
+import { centeredPhotoFrame, exportSize, frameRectangles, isPhotoFrame, photoPlacement, photoSizeAfterRotation, type PhotoFrame, type PhotoRect } from '@/photo-framing';
 
-const minEdge = 80;
-const detail = { edge: 1440, bytes: 600 * 1024, quality: 0.88, square: false };
-const thumbnail = { edge: 160, bytes: 32 * 1024, quality: 0.82, square: true };
-const avatar = { edge: 256, bytes: 96 * 1024, quality: 0.88, square: true };
+const detail = { edge: 1440, bytes: 600 * 1024, quality: 0.88 };
+const thumbnail = { edge: 160, bytes: 32 * 1024, quality: 0.82 };
+const avatar = { edge: 256, bytes: 96 * 1024, quality: 0.88 };
 
 export class PhotoPreparationError extends Error {
   constructor() {
@@ -65,100 +66,51 @@ function removeMetadata(bytes: Uint8Array) {
   throw new PhotoPreparationError();
 }
 
-async function encode(image: ImageRef, cap: number, qualities: number[]) {
-  for (const compress of qualities) {
-    const result = await image.saveAsync({ compress, format: SaveFormat.JPEG });
-    const file = new File(result.uri);
-    let keep = false;
-    try {
-      const bytes = await file.bytes();
-      const clean = removeMetadata(bytes);
-      if (clean.length <= cap) {
-        if (clean !== bytes) file.write(clean);
-        keep = true;
-        return file;
-      }
-    } finally {
-      if (!keep) deletePhotoFile(file);
-    }
-  }
-}
-
-async function prepareVariant(source: ImageRef, limits: typeof detail, crop?: PhotoRect, parent?: PhotoRect) {
-  const sourceRect = crop && parent ? integerCrop(crop, parent) : undefined;
-  const width = sourceRect?.width ?? source.width;
-  const height = sourceRect?.height ?? source.height;
-  const shortest = Math.min(width, height);
-  if (shortest < minEdge) throw new PhotoPreparationError();
-  const context = ImageManipulator.manipulate(source);
-  try {
-    if (sourceRect) {
-      context.crop({ originX: sourceRect.x, originY: sourceRect.y, width: sourceRect.width, height: sourceRect.height });
-    } else if (limits.square && source.width !== source.height) {
-      context.crop({
-        originX: Math.floor((source.width - shortest) / 2),
-        originY: Math.floor((source.height - shortest) / 2),
-        width: shortest,
-        height: shortest,
-      });
-    }
-    if (Math.max(width, height) > limits.edge) {
-      context.resize(width >= height ? { width: limits.edge } : { height: limits.edge });
-    }
-    const image = await context.renderAsync();
-    try {
-      if (Math.min(image.width, image.height) < minEdge) throw new PhotoPreparationError();
-      const first = await encode(image, limits.bytes, [limits.quality, 0.72, 0.64]);
-      if (first) return first;
-      const smaller = ImageManipulator.manipulate(image);
+async function prepareVariant(source: ImageRef, frame: PhotoFrame, crop: PhotoRect, limits: typeof detail) {
+  let size = exportSize(crop, limits.edge);
+  for (;;) {
+    const placement = photoPlacement(source, frame, crop, size);
+    for (const quality of [limits.quality, 0.72, 0.64]) {
+      const clean = removeMetadata(await renderFramedJpeg(source, placement, quality));
+      if (clean.length > limits.bytes) continue;
+      const file = new File(Paths.cache, randomUUID() + '.jpg');
       try {
-        const factor = Math.max(0.8, minEdge / Math.min(image.width, image.height));
-        const width = Math.max(minEdge, Math.floor(image.width * factor));
-        const height = Math.max(minEdge, Math.floor(image.height * factor));
-        if (width === image.width && height === image.height) throw new PhotoPreparationError();
-        smaller.resize({ width, height });
-        const resized = await smaller.renderAsync();
-        try {
-          const result = await encode(resized, limits.bytes, [0.72, 0.64]);
-          if (result) return result;
-        } finally {
-          resized.release();
-        }
-      } finally {
-        smaller.release();
+        await file.write(clean);
+        return file;
+      } catch (error) {
+        deletePhotoFile(file);
+        throw error;
       }
-      throw new PhotoPreparationError();
-    } finally {
-      image.release();
     }
-  } finally {
-    context.release();
+    const next = exportSize(crop, Math.max(Math.ceil(80 * Math.max(crop.width, crop.height) / Math.min(crop.width, crop.height)),
+      Math.floor(Math.max(size.width, size.height) * 0.8)));
+    if (Math.max(next.width, next.height) >= Math.max(size.width, size.height)) throw new PhotoPreparationError();
+    size = next;
   }
 }
 
-export async function preparePhoto(uri: string, kind: MediaUploadKind, requestedFrame?: PhotoFrame) {
+export async function preparePhoto(uri: string, kind: MediaUploadKind, requestedFrame?: PhotoFrame, onStepComplete?: () => void) {
   const frame = requestedFrame && isPhotoFrame(requestedFrame) ? requestedFrame : centeredPhotoFrame('legacy');
   // Decode enough of a large source to keep a 3x crop useful, while bounding peak memory.
-  const bounds = kind === 'ROUND' ? Math.min(4_320, Math.ceil(detail.edge * frame.zoom)) : 1_024;
+  const bounds = kind === 'ROUND' ? Math.min(4_320, Math.ceil(detail.edge * Math.max(1, frame.zoom))) : 1_024;
   let file: File | undefined;
   let preview: File | undefined;
   try {
     const context = ImageManipulator.manipulate(uri, { maxWidth: bounds, maxHeight: bounds });
     try {
-      if (frame.rotation) context.rotate(frame.rotation);
       const source = await context.renderAsync();
       try {
-        const original = { x: 0, y: 0, width: source.width, height: source.height };
+        onStepComplete?.();
+        const size = photoSizeAfterRotation(source, frame.rotation);
+        const crops = frameRectangles(size.width, size.height, frame);
         if (kind === 'ROUND') {
-          const { detail: detailCrop, thumb: thumbCrop } = integerFrameRectangles(source.width, source.height, frame);
-          file = await prepareVariant(source, detail, detailCrop, original);
-          preview = await prepareVariant(source, thumbnail, thumbCrop, original);
+          file = await prepareVariant(source, frame, crops.detail, detail);
+          onStepComplete?.();
+          preview = await prepareVariant(source, frame, crops.thumb, thumbnail);
         } else {
-          const avatarFrame = { ...centeredPhotoFrame(frame.sourceRevision),
-            thumbX: frame.thumbX, thumbY: frame.thumbY, thumbZoom: frame.thumbZoom };
-          const avatarCrop = integerFrameRectangles(source.width, source.height, avatarFrame).thumb;
-          file = await prepareVariant(source, avatar, avatarCrop, original);
+          file = await prepareVariant(source, frame, crops.thumb, avatar);
         }
+        onStepComplete?.();
         return { file, thumbnail: preview };
       } finally {
         source.release();

@@ -13,6 +13,7 @@ type DialogProps = PropsWithChildren<{
   visible?: boolean;
   scroll?: boolean;
   closeLabel?: string;
+  fixedHeader?: boolean;
 }>;
 
 export function Dialog(props: DialogProps) {
@@ -20,7 +21,7 @@ export function Dialog(props: DialogProps) {
   return <AppDialog {...props} visible={focused && (props.visible ?? true)} onDismiss={focused ? props.onDismiss : undefined} />;
 }
 
-export function AppDialog({ title, message, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, children }: DialogProps) {
+export function AppDialog({ title, message, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, fixedHeader = false, children }: DialogProps) {
   const styles = useStyles();
   const heading = useRef<ComponentRef<typeof Text>>(null);
   const announcedTitle = useRef<string>(undefined);
@@ -32,6 +33,10 @@ export function AppDialog({ title, message, onClose, onDismiss, visible = true, 
       AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
     }
   }, [title, visible]);
+  const header = <>
+    <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>{title}</Text>
+    {message ? <Text style={styles.message} accessibilityLiveRegion={fixedHeader ? 'polite' : undefined}>{message}</Text> : null}
+  </>;
   return (
     <Modal transparent visible={visible} onRequestClose={onClose} onDismiss={onDismiss} onShow={() => {
       if (heading.current) {
@@ -42,9 +47,9 @@ export function AppDialog({ title, message, onClose, onDismiss, visible = true, 
       <SafeAreaView style={styles.overlay}>
         <KeyboardLayout style={styles.layout}>
           <View style={styles.panel} accessibilityViewIsModal>
+            {fixedHeader && header}
             <Content style={styles.scroll} {...(scroll ? { keyboardShouldPersistTaps: 'handled' as const, bounces: false } : {})}>
-              <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>{title}</Text>
-              {message ? <Text style={styles.message}>{message}</Text> : null}
+              {!fixedHeader && header}
               {children}
             </Content>
             <Button label={closeLabel} variant="ghost" onPress={onClose} />

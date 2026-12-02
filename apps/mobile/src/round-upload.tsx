@@ -30,7 +30,7 @@ type Pending = {
 
 type Progress = {
   message: string;
-  photoStage?: 'preparing' | 'uploading' | 'checking';
+  photoStage?: 'preparing' | 'uploading' | 'confirming' | 'checking';
   percentUploaded?: number;
   error?: string;
   code?: string;
@@ -56,6 +56,7 @@ type RoundUpload = {
 const Context = createContext<RoundUpload | undefined>(undefined);
 const preparing: Progress = { message: 'Preparing photo…', photoStage: 'preparing' };
 const transferring: Progress = { message: 'Uploading photo…', photoStage: 'uploading' };
+const confirming: Progress = { message: 'Waiting for upload confirmation…', photoStage: 'confirming' };
 const processing: Progress = { message: 'Processing photo and sending round…', photoStage: 'checking' };
 const cancellingSend = { message: 'Cancelling send…', cancelling: true };
 
@@ -129,8 +130,12 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       try {
         const percent = await transfers.percentUploaded(sample.id, sample.input);
         if (!active() || byteSample !== sample) return;
-        setProgress(previous => previous?.photoStage === 'uploading' && previous.percentUploaded !== percent
-          ? { ...previous, percentUploaded: percent } : previous);
+        setProgress(previous => {
+          if (previous?.photoStage !== 'uploading' && previous?.photoStage !== 'confirming') return previous;
+          if (percent === 100) return confirming;
+          if (previous.photoStage === 'uploading' && previous.percentUploaded === percent) return previous;
+          return { ...transferring, percentUploaded: percent };
+        });
       } catch {
         // Progress reporting must never interrupt the transfer or change the send outcome.
       } finally {
@@ -259,7 +264,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           }
           setProgress({ message: '', error: 'Photo upload interrupted.', recovery: 'resume-upload', outcome: 'rejected' });
         } else {
-          setProgress(previous => previous?.photoStage === 'uploading' ? previous : transferring);
+          setProgress(previous => previous?.photoStage === 'uploading' || previous?.photoStage === 'confirming' ? previous : transferring);
           if (!byteSample) {
             byteSample = { id: status.id, input: prepared };
             progressTimer = setInterval(() => void measureTransfer(), 250);

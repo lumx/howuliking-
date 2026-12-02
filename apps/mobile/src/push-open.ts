@@ -12,7 +12,7 @@ export function isNotificationId(value: unknown): value is string {
 export function notificationDestination(data?: Record<string, unknown>) {
   const { kind, entityId, dispatchId, activityId } = data ?? {};
   const friend = kind === 'FRIEND_REQUEST' || kind === 'FRIEND_ACCEPTED';
-  if (!friend && kind !== 'ROUND_INVITE' && kind !== 'FIRST_BALLOT' && kind !== 'ROUND_CLOSED') return;
+  if (!friend && kind !== 'ROUND_INVITE' && kind !== 'FIRST_BALLOT' && kind !== 'ALL_VOTES_IN' && kind !== 'ROUND_CLOSED') return;
   const destinationId = isNotificationId(entityId) ? entityId : undefined;
   if (!friend && !destinationId) return;
   const context: NotificationContext | undefined = destinationId && isNotificationId(dispatchId)

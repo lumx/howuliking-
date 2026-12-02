@@ -15,9 +15,8 @@ export default function DiagnosticSharing() {
   const { demoMode, loading, reloadProfile, sessionError, sessionId, user } = useSession();
   const styles = useSettingsStyles();
   const diagnostics = useDiagnosticSettings();
-  const { busy, perform } = useSettingsAction();
-  const [diagnosticsSaveError, setDiagnosticsSaveError] = useState<string>();
-  const [crashSaveError, setCrashSaveError] = useState<string>();
+  const diagnosticSave = useSettingsAction();
+  const crashSave = useSettingsAction();
   const appDiagnosticsAvailable = !demoMode && !loading && !sessionError && Boolean(sessionId && user);
   const [crashEnabled, setCrashEnabled] = useState<boolean>();
   const [crashLoadError, setCrashLoadError] = useState(false);
@@ -38,31 +37,27 @@ export default function DiagnosticSharing() {
   }, [crashRevision]);
 
   return (
-    <ScrollScreen>
+    <ScrollScreen accent="diagnostics">
       <GalleryBack onPress={() => exitScreen(router, sessionId || demoMode ? '/settings' : '/(auth)/sign-in')} />
-      <Header title="Diagnostic sharing" />
+      <Header banner="diagnostics" title="Diagnostic sharing" />
       {appDiagnosticsAvailable ? <Card>
-        <ToggleRow label="App diagnostics" value={diagnostics.enabled} disabled={busy || !diagnostics.ready}
+        <ToggleRow label="App diagnostics" value={diagnostics.enabled} disabled={!diagnostics.ready} busy={diagnosticSave.busy}
           detail="Share technical details about session, API, and photo transfer failures. Reports include timing, status codes, and identifiers that help us find the failure. We keep reports for up to 14 days."
-          onChange={value => { void perform(async () => {
-            setDiagnosticsSaveError(undefined);
-            await diagnostics.setEnabled(value);
-          }, setDiagnosticsSaveError); }} />
-        {diagnosticsSaveError && <FieldError message={diagnosticsSaveError} />}
+          onChange={value => { void diagnosticSave.perform(() => diagnostics.setEnabled(value)); }} />
+        {diagnosticSave.error && <FieldError message={diagnosticSave.error} />}
         {diagnostics.loadError ? <Notice message="Couldn’t check your app diagnostics preference."
           action={{ label: 'Retry', onPress: diagnostics.refresh }} />
           : !diagnostics.ready ? <ActivityIndicator accessibilityLabel="Checking app diagnostics preference" /> : null}
       </Card> : null}
       {crashReportingAvailable ? (
         <Card>
-          <ToggleRow label="Crash reports" value={crashEnabled ?? false} disabled={busy || crashEnabled === undefined}
+          <ToggleRow label="Crash reports" value={crashEnabled ?? false} disabled={crashEnabled === undefined} busy={crashSave.busy}
             detail="Automatically share the app stack, build, and operating system if the app crashes. A report can be sent when you reopen the app. We keep reports for up to 14 days."
-            onChange={value => { void perform(async () => {
-              setCrashSaveError(undefined);
+            onChange={value => { void crashSave.perform(async () => {
               await setCrashReporting(value);
               setCrashEnabled(value);
-            }, setCrashSaveError); }} />
-          {crashSaveError && <FieldError message={crashSaveError} />}
+            }); }} />
+          {crashSave.error && <FieldError message={crashSave.error} />}
           {crashLoadError ? <Notice message="Couldn’t load crash report settings."
             action={{ label: 'Retry', onPress: () => setCrashRevision((value) => value + 1) }} /> : null}
           {crashSmokeAvailable && crashEnabled ? <>

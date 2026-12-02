@@ -1518,6 +1518,8 @@ paths:
       tags:
         - "Activity"
       operationId: "listActivity"
+      parameters:
+        - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Success"
@@ -1560,6 +1562,7 @@ paths:
           in: "header"
           schema:
             type: "string"
+        - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Activity page"
@@ -1579,6 +1582,8 @@ paths:
     post:
       tags: ["Activity"]
       operationId: "openActivityInbox"
+      parameters:
+        - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Marks currently visible notifications read and returns the first inbox page with the timestamp of this update."
@@ -1592,6 +1597,8 @@ paths:
     get:
       tags: ["Activity"]
       operationId: "getActivityUnreadCount"
+      parameters:
+        - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Unread notifications visible to the signed-in account."
@@ -1805,7 +1812,7 @@ components:
         visitId: { type: string, format: uuid, description: One ballot open and its outcome }
         roundId: { type: string, format: uuid, description: Local attribution only for authorized ballot and results events }
         dispatchId: { type: string, format: uuid, description: Opaque per-device dispatch for notification events only }
-        notificationKind: { type: string, enum: [FRIEND_REQUEST, FRIEND_ACCEPTED, ROUND_INVITE, FIRST_BALLOT, ROUND_CLOSED] }
+        notificationKind: { type: string, enum: [FRIEND_REQUEST, FRIEND_ACCEPTED, ROUND_INVITE, FIRST_BALLOT, ALL_VOTES_IN, ROUND_CLOSED] }
         destinationId: { type: string, format: uuid, description: Activity destination validated on the primary and never exported }
     DiagnosticsConsent:
       type: object
@@ -2085,7 +2092,7 @@ components:
         ratingCount: {type: integer}
         starSum: {type: integer, format: int64}
         favouriteCount: {type: integer}
-        useCount: {type: integer, format: int64}
+        useCount: {type: integer, format: int64, description: Measured round uses as of the latest completed statistics batch.}
         favourited: {type: boolean}
         saved: {type: boolean}
         owned: {type: boolean}
@@ -2749,6 +2756,7 @@ components:
             - "FRIEND_REQUEST"
             - "ROUND_INVITE"
             - "FIRST_BALLOT"
+            - "ALL_VOTES_IN"
             - "ROUND_CLOSED"
             - "FRIEND_ACCEPTED"
         entityId:

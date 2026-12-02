@@ -49,7 +49,7 @@ const bridges = {
     export const isApiSessionCurrent = session => session === people.currentSession;`,
   '@/api-errors': 'export const describeApiError = async (failure, fallback) => failure?.problem ?? { message: fallback }, writeOutcomeUncertain = status => !status || status === 408 || status >= 500;',
   '@/state': 'export const useSession = () => people.session, useData = () => ({people: []});',
-  '@/theme': `export const themedStyles = () => () => ({}), useColors = () => ({}), spacing = {}, typography = {};`,
+  '@/theme': `export const themedStyles = () => () => ({}), useColors = () => ({}), spacing = {}, listRowInsets = {}, typography = {};`,
   '@/components/ui': `const container = ({ children }) => children ?? null;
     export const Button = ({ label, onPress }) => { people.buttons.set(label, onPress); return null; };
     export const ErrorState = ({ message, action }) => { people.error = { message, action }; return null; };
@@ -60,7 +60,7 @@ const bridges = {
       SearchField = props => { people.field = props; return null; }, SectionHeading = () => null, Segments = () => null;`,
   '@/components/account-screen': 'export const AccountScreen = ({ children }) => children;',
   '@/components/done-button': 'export const exitScreen = () => {};',
-  '@/components/gallery-art': 'export const Bulletin = () => null, GalleryBack = () => null, IdentityPoster = () => null;',
+  '@/components/gallery-art': 'export const IconSticker = () => null, Bulletin = () => null, GalleryBack = () => null, IdentityPoster = () => null;',
   '@/components/profile-avatar': 'export const ProfileAvatar = () => null;',
   '@/components/dialog': 'export const Dialog = ({ children, ...props }) => { people.confirmation = props; return children; };',
   '@/components/safety-report-dialog': 'export const SafetyReportDialog = () => null;',

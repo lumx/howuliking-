@@ -5,6 +5,11 @@ export type QuestionDraft = { questions: Question[]; pendingPrompt?: string };
 export const maxQuestions = 10;
 export const maxQuestionLength = 120;
 
+export function questionCountError({ questions, pendingPrompt }: QuestionDraft) {
+  if (questions.length > maxQuestions) return `Use up to ${maxQuestions} questions.`;
+  if (!questions.length && !pendingPrompt?.trim()) return 'Add a question.';
+}
+
 export function pendingQuestionError({ questions, pendingPrompt }: QuestionDraft) {
   const prompt = pendingPrompt?.trim();
   if (!prompt) return;
@@ -13,9 +18,9 @@ export function pendingQuestionError({ questions, pendingPrompt }: QuestionDraft
 }
 
 export function questionDraftError(draft: QuestionDraft) {
-  const { questions, pendingPrompt } = draft;
-  if (questions.length > maxQuestions) return `Use up to ${maxQuestions} questions.`;
-  if (!questions.length && !pendingPrompt?.trim()) return 'Add a question.';
+  const { questions } = draft;
+  const countError = questionCountError(draft);
+  if (countError) return countError;
   if (questions.some(({ prompt }) => !prompt.trim())) return 'Fill in each question or remove the empty ones.';
   if (questions.some(({ prompt }) => prompt.trim().length > maxQuestionLength)) {
     return `Keep each question to ${maxQuestionLength} characters.`;

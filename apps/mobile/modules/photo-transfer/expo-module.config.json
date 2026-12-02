@@ -1,7 +1,7 @@
 {
   "platforms": ["apple", "android"],
-  "apple": { "appDelegateSubscribers": ["PhotoStorageStartup"] },
+  "apple": { "modules": ["PhotoFrameModule"], "appDelegateSubscribers": ["PhotoStorageStartup"] },
   "android": {
-    "modules": ["app.howuliking.phototransfer.PhotoTransferModule"]
+    "modules": ["app.howuliking.phototransfer.PhotoTransferModule", "app.howuliking.phototransfer.PhotoFrameModule"]
   }
 }

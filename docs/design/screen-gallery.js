@@ -44,6 +44,21 @@ const journeys = [
     ['newTemplate','New template','Name your question set, edit its prompts and choose where to save it.'],
     ['edit','Edit profile','Update a display name or @username and return to the personal card.']]}
 ];
+const galleryAccents = {
+  home: 'home',
+  friends: 'rose', addFriend: 'rose-detail', requestDetail: 'rose-detail', linkSender: 'rose-detail', linkAccepted: 'rose-detail',
+  groups: 'lavender', activity: 'lavender', settings: 'lavender',
+  members: 'lavender-detail', newGroup: 'lavender-detail', editGroup: 'lavender-detail', verifyCode: 'lavender-detail',
+  changeEmail: 'lavender-detail', currentEmailCode: 'lavender-detail', newEmailCode: 'lavender-detail',
+  diagnostics: 'lavender-detail', blocked: 'lavender-detail', unblockConfirm: 'lavender-detail', analytics: 'lavender-detail',
+  deleteAccount: 'lavender-detail', setup: 'profile-detail', edit: 'profile-detail',
+  bell: 'mint', preferences: 'mint-detail',
+  templates: 'sky', newTemplate: 'sky-detail', preview: 'sky-detail', savedTemplate: 'sky-detail', sharedQuestions: 'sky-detail',
+  draft: 'coral', sent: 'coral',
+  audience: 'coral-detail', pendingSend: 'coral-detail', ballot: 'coral-detail', ballotreview: 'coral-detail',
+  result: 'coral-detail', hostresult: 'coral-detail', below: 'coral-detail', closed: 'coral-detail', missed: 'coral-detail',
+  unavailable: 'coral-detail', namedBallots: 'coral-detail', individual: 'coral-detail',
+};
 const queries = Array.from(document.querySelectorAll('.lanehead select'));
 const notes = Array.from(document.querySelectorAll('.lane .cap'));
 const themeButtons = Array.from(document.querySelectorAll('[data-mode]'));
@@ -66,7 +81,14 @@ const summaryCards = (v, host, state) => {
      '<h3>Your ratings</h3>'+prompts.map((q,i)=>read(q,values[i]+' / 5')).join('')+'<p class="hint">Jules can see your name and scores.</p>'+
      (visible?'<p class="section">Group averages</p>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join(''):''));
 };
-function banner(label,art,color=''){return '<div class="bulletin '+color+'">'+sticker(art)+title(label)+'</div>';}
+function banner(label,art){return '<div class="bulletin destination-banner">'+sticker(art)+title(label)+'</div>';}
+function glyphBanner(label,glyph){return '<div class="bulletin destination-banner"><span class="banner-glyph">'+icon(glyph)+'</span>'+title(label)+'</div>';}
+function templateHighlight(pack,position,action,detail,attrs=""){
+ const metadata=[questionCount(pack),detail].filter(Boolean).join(' · ');
+ return '<button class="template-highlight" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy"><strong>'+
+   esc(pack.title)+'</strong><small>'+esc(metadata)+'</small></span><span class="highlight-art" aria-hidden="true">'+
+   templateArt(pack)+'</span>'+icon('chev')+'</button>';
+}
 function eventRow(person,label,detail,action,when){
   return '<button class="eventrow" data-act="'+action+'">'+avatar(person)+'<span><strong>'+esc(label)+'</strong><small>'+esc(detail)+'</small>'+
     (when?'<small class="event-time">'+esc(when)+'</small>':'')+'</span>'+icon('chev')+'</button>';
@@ -77,7 +99,7 @@ function home(v){
   return switcher(['To vote','My rounds'],v.homeTab,'hm-')+(v.homeTab?hosted:v.submitted?notice('You’re all caught up. Find your saved ratings in Profile → Your activity.'):invite(v));
 }
 function notifications(v){
-  return banner('Notifications','star')+'<p class="section">Today</p>'+eventRow('Jules','Friday night set',v.submitted?'Jules · Ratings saved':'Jules invited you to vote',v.submitted?'result':'ballot','10:42 AM')+
+  return banner('Notifications','bell-sticker')+'<p class="section">Today</p>'+eventRow('Jules','Friday night set',v.submitted?'Jules · Ratings saved':'Jules invited you to vote',v.submitted?'result':'ballot','10:42 AM')+
    (v.request==='pending'?eventRow('River','Friend request','River wants to be friends','requestDetail','9:15 AM'):'')+
    '<div data-earlier>'+earlierNotifications(v)+'</div>';
 }
@@ -113,8 +135,8 @@ function voting(v,review){
 const identityCard=() => '<div class="joinposter"><span class="word">how u liking<b>?</b></span>'+sticker('star')+'<p>Rate things and experiences with friends.</p></div>';
 function groupDetail(v,editing){
   const g=v.savedGroups[v.pendingGroup];
-  if(!editing)return title(g.name)+'<p class="sub">'+g.members.length+' members</p>'+items(g.members)+button('Edit group','editGroup','secondary');
-  return title('Edit group')+field('Group name',v.groupName ?? g.name,'groupName')+'<p class="section">Members</p>'+eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join('')+button('Save group','saveGroup');
+  if(!editing)return banner(g.name,'group-sticker')+'<p class="sub">'+g.members.length+' members</p>'+items(g.members)+button('Edit group','editGroup','secondary');
+  return banner('Edit group','group-sticker')+field('Group name',v.groupName ?? g.name,'groupName')+'<p class="section">Members</p>'+eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join('')+button('Save group','saveGroup');
 }
 function lookupResult(v){
  if(!v.lookupDone)return '';
@@ -134,7 +156,7 @@ function requests(v){
 const storageOptions=[['On this phone','On this phone'],['Private online','Private online'],['Anyone signed in with the link','Link access'],['Public directory','Listed publicly']];
 function templateEditor(v){
  const questions=v.templateQuestions.map((q,i)=>formField(v,'Question '+(i+1),q,'templateQ-'+i)).join('');
- return title('New template')+formField(v,'Name',v.templateName,'templateName')+questions+button('Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+
+ return glyphBanner('New template','sheets')+formField(v,'Name',v.templateName,'templateName')+questions+button('Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+
   '<p class="section">Save template</p>'+storageOptions.map(([label],i)=>'<label class="pick">'+label+'<input type="radio" name="destination-'+v.key+'" data-dest="'+i+'" '+(v.templateDest===i?'checked':'')+'></label>').join('')+
   button('Save template','saveTemplate');
 }
@@ -156,17 +178,17 @@ function galleryScreen(v,s){
  case 'missed':return title('Voting ended')+notice('This round closed before you submitted a ballot.')+button('Back to Home','tab-home','secondary');
  case 'namedBallots':return title('Submitted ballots')+['Milo Park','Sam','Noor'].map((p,i)=>eventRow(p,p,'Submitted','personBallot-'+i)).join('');
  case 'individual':return title(v.selectedPerson)+'<p class="sub">Karaoke encore · Submitted ballot</p>'+prompts.map((p,i)=>read(p,v.personScores[i]+' / 5')).join('');
- case 'friends':return banner('Friends','star','rose')+button('Add friends','addFriend','secondary')+switcher(['Your friends','Requests'],v.friendsTab,'fr-')+(v.friendsTab?requests(v):items(eligiblePeople(v)));
+ case 'friends':return banner('Friends','friend-sticker')+button('Add friends','addFriend')+switcher(['Your friends','Requests'],v.friendsTab,'fr-')+(v.friendsTab?requests(v):items(eligiblePeople(v)));
  case 'requestDetail':return title('Friend request')+avatar('River')+'<h3>River</h3><p class="sub">@river</p>'+button('Accept request','resolve-accept')+button('Decline request','resolve-decline','secondary');
- case 'addFriend':return title('Add friends')+field('Exact username',v.lookup,'lookup')+button('Find account','lookupUser')+'<div data-lookup-result aria-live="polite">'+lookupResult(v)+'</div>'+
+ case 'addFriend':return banner('Add friends','friend-sticker')+field('Exact username',v.lookup,'lookup')+button('Find account','lookupUser')+'<div data-lookup-result aria-live="polite">'+lookupResult(v)+'</div>'+
     button('Share invite link','shareFriendLink','share-link')+'<div data-share-feedback role="status"></div>';
- case 'groups':return banner('Groups','dice')+button('New group','newGroup','secondary')+v.savedGroups.map((g,i)=>'<button class="groupTile" data-act="group-'+i+'"><span><strong>'+esc(g.name)+'</strong><small>'+g.members.length+' members</small></span>'+icon('chev')+'</button>').join('');
+ case 'groups':return banner('Groups','group-sticker')+button('New group','newGroup')+v.savedGroups.map((g,i)=>'<button class="groupTile" data-act="group-'+i+'"><span><strong>'+esc(g.name)+'</strong><small>'+g.members.length+' members</small></span>'+icon('chev')+'</button>').join('');
  case 'members':return groupDetail(v,false);
  case 'editGroup':return groupDetail(v,true);
- case 'newGroup':return title('New group')+field('Group name',v.groupName,'groupName')+'<p class="section">Members</p>'+eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join('')+button('Save group','saveGroup','primary',v.groupName.trim()?'':'disabled');
+ case 'newGroup':return banner('New group','group-sticker')+field('Group name',v.groupName,'groupName')+'<p class="section">Members</p>'+eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join('')+button('Save group','saveGroup','primary',v.groupName.trim()?'':'disabled');
  case 'friendLink':case 'templateLink':return linkLanding(s==='friendLink');
  case 'linkSender':return title('Friend invitation')+items(['River'])+'<p class="sub">@river</p><p class="hint">You can invite each other to rate things once you’re friends.</p>'+button('Accept friend request','acceptLink')+button('Not now','tab-home','secondary');
- case 'linkAccepted':return banner('You’re friends now','star','rose')+notice('New invitations appear under To vote on Home.')+button('Back to Home','tab-home');
+ case 'linkAccepted':return banner('You’re friends now','friend-sticker')+notice('New invitations appear under To vote on Home.')+button('Back to Home','tab-home');
  case 'newTemplate':return templateEditor(v);
  case 'savedTemplate':return savedTemplate(v);
  case 'sharedQuestions':return title('Shared template')+cover(directoryPack)+'<p class="sub">@'+directoryPack.author+'</p>'+templateQuestions(directoryPack)+button('Use template','useShared');
@@ -193,7 +215,7 @@ function galleryScreen(v,s){
  case 'diagnostics':return title('Diagnostic sharing')+['App diagnostics','Crash reports'].map((x,i)=>'<label class="pick"><span>'+x+'</span><input type="checkbox" data-localtoggle="'+i+'" '+(v.diag[i]?'checked':'')+'></label>').join('');
  case 'analytics':return title('Product analytics')+notice('Allow measurement of product use for this account. Turn it off to erase linked measurements.')+button(v.analytics?'Turn off and erase analytics':'Allow analytics','toggleAnalytics','secondary');
  case 'deleteAccount':return title('Delete account')+notice('Deleting your account removes your profile, rounds and ratings. The app asks you to verify your identity first.')+button('Keep account','settings','secondary')+'<p class="hint">Identity verification and deletion are outside this sample.</p>';
- case 'activity':return banner('Your activity','tape')+eventRow('Jules','Friday night set','Jules · Your ratings saved','result');
+ case 'activity':return glyphBanner('Your activity','time')+eventRow('Jules','Friday night set','Jules · Your ratings saved','result');
  default:return undefined;
  }
 }

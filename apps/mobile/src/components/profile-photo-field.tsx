@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Text, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams } from 'expo-router';
@@ -8,7 +9,7 @@ import { isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { CropPreview, PhotoFramingEditor, usePhotoSize } from '@/components/photo-framing-editor';
-import { Button, FieldError } from '@/components/ui';
+import { Button, ButtonRow, FieldError, useContentWidth } from '@/components/ui';
 import { spacing, themedStyles, typography } from '@/theme';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { centeredPhotoFrame, frameRectangles, photoSizeAfterRotation, type PhotoFrame } from '@/photo-framing';
@@ -170,6 +171,8 @@ export function ProfilePhotoField({ label, photo, disabled }: {
   disabled: boolean;
 }) {
   const styles = useStyles();
+  const { onLayout, availableWidth, fontScale } = useContentWidth();
+  const stack = availableWidth - 64 - spacing.sm < (photo.selection || photo.avatarId ? 280 : 136) * fontScale;
   const hasPhoto = Boolean(photo.selection || photo.avatarId);
   const { selection, framing } = photo;
   const { dimensions } = usePhotoSize(selection?.frame ? selection.uri : undefined);
@@ -179,21 +182,27 @@ export function ProfilePhotoField({ label, photo, disabled }: {
     <>
       <Text accessibilityRole="header" style={styles.label}>Profile photo</Text>
       <Text style={styles.hint}>Optional. Visible to your friends.</Text>
-      <View style={styles.photo}>
+      <View onLayout={onLayout} style={[styles.photo, stack && styles.stackedPhoto]}>
         {selection && dimensions && crop
-          ? <CropPreview uri={selection.uri} dimensions={dimensions} crop={crop} rotation={selection.frame?.rotation}
+          ? <CropPreview uri={selection.uri} dimensions={dimensions} crop={crop} frame={selection.frame}
             width={64} circle label="Selected profile photo" />
           : <ProfileAvatar label={label} assetId={photo.avatarId} sessionId={photo.sessionId}
             uri={selection?.frame ? undefined : selection?.uri} size={64} />}
-        <Button label={hasPhoto ? 'Change photo' : 'Choose photo'} variant="secondary"
-          onPress={photo.choose} disabled={disabled || photo.choosing || !photo.sessionId} />
-        {hasPhoto ? <Button label="Remove photo" variant="ghost" onPress={photo.remove}
-          disabled={disabled || photo.choosing} /> : null}
+        <View style={stack ? styles.stackedActions : styles.photoActions}>
+          <ButtonRow>
+            <Button label={hasPhoto ? 'Change photo' : 'Choose photo'} variant="secondary"
+              onPress={photo.choose} disabled={disabled || photo.choosing || !photo.sessionId} />
+            {hasPhoto ? <Button label="Remove photo" variant="ghost" onPress={photo.remove}
+              disabled={disabled || photo.choosing} /> : null}
+          </ButtonRow>
+        </View>
       </View>
       {photo.error ? <FieldError message={photo.error} /> : null}
       {framing ? <Modal onRequestClose={photo.cancelFraming}>
-        <PhotoFramingEditor key={framing.frame.sourceRevision} mode="avatar" uri={framing.uri} initialFrame={framing.frame}
-          busy={false} onCancel={photo.cancelFraming} onApply={photo.applyFraming} />
+        <GestureHandlerRootView>
+          <PhotoFramingEditor key={framing.frame.sourceRevision} mode="avatar" uri={framing.uri} initialFrame={framing.frame}
+            busy={false} onCancel={photo.cancelFraming} onApply={photo.applyFraming} />
+        </GestureHandlerRootView>
       </Modal> : null}
     </>
   );
@@ -202,5 +211,8 @@ export function ProfilePhotoField({ label, photo, disabled }: {
 const useStyles = themedStyles((colors) => ({
   label: { ...typography.item, color: colors.ink },
   hint: { ...typography.caption, color: colors.muted, marginTop: 2 },
-  photo: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.sm },
+  photo: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginVertical: spacing.sm },
+  stackedPhoto: { flexDirection: 'column', alignItems: 'flex-start' },
+  photoActions: { flex: 1, minWidth: 0 },
+  stackedActions: { alignSelf: 'stretch' },
 }));

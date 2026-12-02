@@ -5,10 +5,11 @@ import test from 'node:test';
 
 const bridges = {
   expo: 'export const requireNativeModule = () => globalThis.uploadFixture.android',
-  'expo-crypto': 'export const CryptoDigestAlgorithm = {}, digest = () => {}',
+  'expo-crypto': 'export const CryptoDigestAlgorithm = {}, digest = async () => new Uint8Array(32)',
   'expo-file-system': 'export const {File, Paths} = globalThis.uploadFixture',
   'react-native': 'export const {Platform} = globalThis.uploadFixture',
-  '@/api': 'export const api = {}, isApiSessionCurrent = () => true',
+  '@/haptics': 'export const playHaptic = kind => globalThis.uploadFixture.signal?.(kind)',
+  '@/api': 'export const api = globalThis.uploadFixture.api, isApiSessionCurrent = () => true',
   '@/diagnostic-events': 'export const beginDiagnostic = () => undefined, diagnosticEpoch = () => undefined',
   '@/prepare-photo': 'export const deletePhotoFile = () => {}, preparePhoto = () => {}; export class PhotoPreparationError extends Error {}',
 };
@@ -20,16 +21,18 @@ register('data:text/javascript,' + encodeURIComponent(`
   }`));
 
 const fixture = globalThis.uploadFixture = {
+  api: {},
   Paths: { document: 'file:///documents' },
   Platform: { OS: 'ios' },
   File: class {
     constructor(directory, name) { this.uri = directory + '/' + name; this.exists = true; }
+    async bytes() { return new Uint8Array(10); }
     createUploadTask(url, { signal, onProgress }) {
       return { uploadAsync: () => fixture.put(url, signal, onProgress) };
     }
   },
 };
-const { RoundPhotoTransfers, stopPhotoTransfer } = await import('../src/photo-uploads.ts');
+const { RoundPhotoTransfers, stopPhotoTransfer, uploadDraftPhoto } = await import('../src/photo-uploads.ts');
 const key = '00000000-0000-4000-a000-000000000001';
 const job = (urls, remaining = 60_000) => ({
   id: 'original-reservation', status: 'UPLOADING', uploadUntil: new Date(Date.now() + remaining),
@@ -170,4 +173,35 @@ test('Android reads bytes from unique background work and older native builds ca
   assert.deepEqual(names, ['photo-upload-original-reservation-DETAIL', 'photo-upload-original-reservation-THUMBNAIL']);
   fixture.android = {};
   assert.equal(await transfers.percentUploaded(status.id, sizes), undefined);
+});
+
+test('draft upload polls while native PUTs are stalled, cancels at the deadline and does not publish', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 });
+  const calls = [], effects = [], stages = [], puts = [], cancelled = [];
+  const status = { ...job([['DETAIL', 'detail'], ['THUMBNAIL', 'thumbnail']], 120_000), id: 'draft-only' };
+  fixture.api.reserveMediaUpload = async (id, input) => { calls.push([id, input]); return status; };
+  fixture.api.mediaUpload = async () => ({ ...status, transfers: undefined });
+  fixture.signal = kind => effects.push(kind);
+  fixture.put = (url, signal) => new Promise((_resolve, reject) => {
+    puts.push(url);
+    signal.addEventListener('abort', () => { cancelled.push(url); reject(Error('stopped')); });
+  });
+  const file = new fixture.File('file:///draft', 'crop.jpg');
+  try {
+    const upload = uploadDraftPhoto(key, file, file, 'session', new AbortController().signal, stage => stages.push(stage));
+    const timedOut = assert.rejects(upload, /Retry to check/);
+    await setImmediate();
+    assert.deepEqual(puts, ['detail', 'thumbnail']);
+    assert.deepEqual(effects, ['upload']);
+    assert.equal(calls[0][1].kind, 'ROUND');
+    assert.equal(calls[0][1].round, undefined);
+    t.mock.timers.tick(91_000);
+    await timedOut;
+    assert.deepEqual(cancelled, puts);
+    assert.deepEqual(stages, ['uploading']);
+    assert.equal(calls.length, 1);
+    fixture.api.reserveMediaUpload = async id => { assert.equal(id, key); return { status: 'SUCCEEDED', assetId: 'approved' }; };
+    assert.equal(await uploadDraftPhoto(key, file, file, 'session', new AbortController().signal, () => {}), 'approved');
+    assert.equal(puts.length, 2);
+  } finally { delete fixture.signal; }
 });

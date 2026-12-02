@@ -9,13 +9,15 @@ import { ActionRow } from '@/components/action-row';
 import { TermsConsent } from '@/components/terms-consent';
 import { Button, FieldError, Header, Notice, ScrollScreen } from '@/components/ui';
 import { crashReportingAvailable } from '@/crash-reporting';
+import { hapticSettingsAvailable } from '@/haptics';
 import { useProductAnalytics } from '@/product-analytics';
 import { useSession } from '@/state';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
+import { useFocusedActionScope } from '@/use-focused-action-scope';
 
 export default function Settings() {
   return (
-    <AccountScreen destination="/settings" title="Settings and privacy" signInMessage="Sign in to manage your account."
+    <AccountScreen mainBanner banner="settings" destination="/settings" title="Settings and privacy" signInMessage="Sign in to manage your account."
       exitLabel="Back" exitFallback="/(tabs)/profile">
       <SettingsContent />
     </AccountScreen>
@@ -28,9 +30,12 @@ function SettingsContent() {
   const styles = useSettingsStyles();
   const session = useSession();
   const analytics = useProductAnalytics();
-  const { busy, error: signOutError, perform } = useSettingsAction();
-  const [verificationError, setVerificationError] = useState<string>();
-  const [supportError, setSupportError] = useState<string>();
+  const verification = useSettingsAction();
+  const signOut = useSettingsAction();
+  const supportLink = useSettingsAction();
+  const privacyLink = useSettingsAction();
+  const termsLink = useSettingsAction();
+  const { capture } = useFocusedActionScope();
   const { emailStatus } = useLocalSearchParams<{ emailStatus?: string }>();
   const [showTerms, setShowTerms] = useState(false);
   const appDiagnosticsAvailable = !session.demoMode && Boolean(session.sessionId);
@@ -42,34 +47,29 @@ function SettingsContent() {
   }
 
   function verifyCurrentEmail(address: string) {
-    void perform(async () => {
-      setVerificationError(undefined);
+    const current = capture();
+    if (!current()) return;
+    void verification.perform(async () => {
       await session.resendEmailVerification(address);
-      if (navigation.isFocused()) open({ pathname: '/settings/email', params: { verify: '1', sent: '1' } });
-    }, setVerificationError);
-  }
-
-  function openSupportPage(path: '/support' | '/privacy' | '/terms') {
-    void perform(async () => {
-      setSupportError(undefined);
-      await Linking.openURL(apiBaseUrl + path);
-    }, setSupportError);
+      if (current()) open({ pathname: '/settings/email', params: { verify: '1', sent: '1' } });
+    });
   }
 
   return (
-    <ScrollScreen>
+    <ScrollScreen accent="settings" mainAccent>
       <GalleryBack onPress={() => router.dismissTo('/(tabs)/profile')} />
-      <Header title="Settings and privacy" />
+      <Header mainBanner banner="settings" title="Settings and privacy" />
       {session.email ? <Text selectable accessibilityLabel={`Signed in as ${session.email}`} style={styles.detail}>{session.email}</Text> : null}
       <Notice message={emailNotice} tone="success" />
       <Text accessibilityRole="header" style={styles.section}>Account</Text>
       <ActionRow icon="person-outline" label="Edit profile" onPress={() => open('/edit-profile')} />
       {session.email && session.needsEmailVerification
-        ? <ActionRow icon="mail-outline" label="Verify current email" disabled={busy}
+        ? <ActionRow icon="mail-outline" label="Verify current email" disabled={verification.busy || signOut.busy}
           onPress={() => verifyCurrentEmail(session.email!)} /> : null}
-      {verificationError && <FieldError message={verificationError} />}
+      {verification.error && <FieldError message={verification.error} />}
       {session.email ? <ActionRow icon="mail-outline" label="Change email" onPress={() => open('/settings/email')} /> : null}
       <ActionRow icon="notifications-outline" label="Notification settings" onPress={() => open('/notifications')} />
+      {hapticSettingsAvailable ? <ActionRow icon="vibrate" label="Haptic feedback" onPress={() => open('/settings/haptics')} /> : null}
       <Text accessibilityRole="header" style={styles.section}>Privacy</Text>
       <ActionRow icon="ban-outline" label="Blocked accounts" onPress={() => open('/settings/blocked')} />
       {appDiagnosticsAvailable || crashReportingAvailable
@@ -77,23 +77,27 @@ function SettingsContent() {
       {(analytics.choice?.available || analytics.choice?.enabled || analytics.pending || analytics.error) &&
         <ActionRow icon="bar-chart-outline" label="Product analytics" onPress={() => open('/settings/analytics')} />}
       <Text accessibilityRole="header" style={styles.section}>Support</Text>
-      <ActionRow label="Help and support" disabled={busy} onPress={() => openSupportPage('/support')} />
-      <ActionRow label="Privacy" disabled={busy} onPress={() => openSupportPage('/privacy')} />
-      <ActionRow label="Terms of Use" disabled={busy} onPress={() => {
+      <ActionRow label="Help and support" disabled={supportLink.busy}
+        onPress={() => { void supportLink.perform(() => Linking.openURL(apiBaseUrl + '/support')); }} />
+      {supportLink.error && <FieldError message={supportLink.error} />}
+      <ActionRow label="Privacy" disabled={privacyLink.busy}
+        onPress={() => { void privacyLink.perform(() => Linking.openURL(apiBaseUrl + '/privacy')); }} />
+      {privacyLink.error && <FieldError message={privacyLink.error} />}
+      <ActionRow label="Terms of Use" disabled={termsLink.busy} onPress={() => {
         if (session.demoMode || session.user?.acceptedTermsVersion === termsVersion) {
-          openSupportPage('/terms');
+          void termsLink.perform(() => Linking.openURL(apiBaseUrl + '/terms'));
         } else {
           setShowTerms(true);
         }
       }} />
+      {termsLink.error && <FieldError message={termsLink.error} />}
       {showTerms ? <TermsConsent onClose={() => setShowTerms(false)} /> : null}
-      {supportError && <Notice message={supportError} />}
-      <Button label="Sign out" variant="ghost" disabled={busy} onPress={() => { void perform(async () => {
+      <Button label="Sign out" variant="ghost" busy={signOut.busy} onPress={() => { void signOut.perform(async () => {
         await session.signOut();
         if (navigation.isFocused()) router.replace('/(auth)/sign-in');
       }); }} />
-      {signOutError && <FieldError message={signOutError} />}
-      <Button label="Delete account" variant="danger" disabled={busy} onPress={() => open('/settings/delete')} />
+      {signOut.error && <FieldError message={signOut.error} />}
+      <Button label="Delete account" variant="danger" disabled={signOut.busy} onPress={() => open('/settings/delete')} />
     </ScrollScreen>
   );
 }

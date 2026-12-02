@@ -233,3 +233,48 @@ test('a late progress sample cannot overwrite the server processing stage', asyn
     await app.close();
   }
 });
+
+test('upload bytes fill the bar and a full transfer waits for server confirmation and publication', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  saved.clear();
+  let percent = 0;
+  let status = 'UPLOADING';
+  fixture.appState = 'active';
+  fixture.percent = async () => percent;
+  fixture.api.reserveMediaUpload = async () => ({ id: 'job-id', status });
+  fixture.api.mediaUpload = async () => ({ id: 'job-id', status, roundId: status === 'SUCCEEDED' ? 'round-id' : undefined });
+  const app = await mount();
+  const report = async value => {
+    percent = value;
+    await act(async () => t.mock.timers.tick(250));
+  };
+  try {
+    await act(async () => app.state.start(draft, ['alice']));
+    assert.equal(app.state.progress.percentUploaded, 0);
+    await report(47);
+    assert.equal(app.state.progress.percentUploaded, 47);
+    await report(100);
+    assert.equal(app.state.progress.photoStage, 'confirming');
+    assert.equal(app.state.progress.percentUploaded, undefined);
+    await act(async () => fixture.reconcile('active'));
+    assert.equal(app.state.progress.photoStage, 'confirming');
+    assert.equal(app.state.roundId, undefined);
+
+    // A native retry can report fewer bytes while the same reservation is still open.
+    await report(20);
+    assert.equal(app.state.progress.photoStage, 'uploading');
+    assert.equal(app.state.progress.percentUploaded, 20);
+    await report(100);
+    status = 'PROCESSING';
+    await act(async () => fixture.reconcile('active'));
+    assert.equal(app.state.progress.photoStage, 'checking');
+    status = 'SUCCEEDED';
+    await act(async () => fixture.reconcile('active'));
+    assert.equal(app.state.roundId, 'round-id');
+    assert.equal(app.state.progress, undefined);
+  } finally {
+    fixture.appState = undefined;
+    fixture.percent = undefined;
+    await app.close();
+  }
+});

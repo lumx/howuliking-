@@ -23,10 +23,11 @@ export default function FriendLink() {
     return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: `/f/${token}` } }} />;
   }
 
-  return <ScrollScreen>
+  const banner = token && signedOut ? undefined : 'friends';
+  return <ScrollScreen accent={banner}>
     <GalleryBack onPress={() => exitScreen(router)} />
     {token && signedOut && <IdentityPoster />}
-    {!token || loading || sessionError || signedOut ? <Header title="Friend invitation" /> : null}
+    {!token || loading || sessionError || signedOut ? <Header banner={banner} title="Friend invitation" /> : null}
     {!token ? <ErrorState message="This friend link is no longer available."
       action={{ label: 'Back to Home', onPress: home }} />
       : loading ? <ActivityIndicator accessibilityLabel="Loading your account" color={colors.action} />
@@ -132,7 +133,7 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
     </View>
   </View>;
   return <>
-      <Header title="Friend invitation" />
+      <Header banner="friends" title="Friend invitation" />
       {accepted ? <>
         <Text accessibilityLiveRegion="polite" style={styles.copy}>
           {sender ? `Added ${sender.displayName} to your friends.` : 'Added to your friends.'}

@@ -4,13 +4,18 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-naviga
 import { StatusBar } from 'expo-status-bar';
 import { AppState, Linking, Platform, StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { isApiSessionCurrent, termsVersion } from '@/api';
+import { createApiConfiguration, isApiSessionCurrent, termsVersion } from '@/api';
+import { VotingApi } from '@howuliking/api-client';
 import { TermsConsent } from '@/components/terms-consent';
 import { AppDialog } from '@/components/dialog';
 import { randomUUID } from 'expo-crypto';
 import { nativeNotificationVisits, type NotificationTap } from '@/push-open';
 import { firebasePush } from '@/push-platform';
-import { PushSettingsProvider } from '@/push-settings';
+import { PushSettingsProvider, usePushSettings } from '@/push-settings';
+import { foregroundPush } from '@/foreground-notifications';
+import { playHaptic } from '@/haptics';
+import { celebrateRound, localRoundCelebrations } from '@/local-round-celebrations';
+import { confirmRoundCompletion } from '@/round-celebration';
 import { DataProvider, SessionProvider, useSession } from '@/state';
 import { restoreCrashReporting } from '@/crash-reporting';
 import { ProductAnalyticsProvider } from '@/product-analytics';
@@ -52,6 +57,43 @@ function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
     }).catch(() => {});
     return () => { active = false; unsubscribe?.(); };
   }, [navigationKey, router, onTap]);
+
+  return null;
+}
+
+function ForegroundPush() {
+  const { sessionId, user } = useSession();
+  const accountId = user?.username ? user.id : undefined;
+  const { state } = usePushSettings();
+  const phone = useRef(state);
+  useEffect(() => { phone.current = state; }, [state]);
+
+  useEffect(() => {
+    if (!firebasePush || !sessionId || !accountId) return;
+    let active = true;
+    let activation = 0;
+    let unsubscribe: (() => void) | undefined;
+    const appState = AppState.addEventListener('change', state => { if (state !== 'active') activation++; });
+    const voting = new VotingApi(createApiConfiguration({ sessionId }));
+    const current = () => active && AppState.currentState === 'active' && isApiSessionCurrent(sessionId);
+    void import('@react-native-firebase/messaging').then(({ getMessaging, onMessage }) => {
+      if (!active) return;
+      unsubscribe = onMessage(getMessaging(), async notification => {
+        if (!current()) return;
+        const received = activation;
+        const stillCurrent = () => current() && activation === received && phone.current === 'on';
+        const alert = await foregroundPush.receive(sessionId, notification.data, {
+          alreadyCelebrated: roundId => localRoundCelebrations.celebratedFirstBallot(accountId, roundId),
+          allVotesIn: async id => {
+            const summary = await confirmRoundCompletion(() => voting.getRoundResults({ id, compactOwnBallot: true }), stillCurrent);
+            if (summary) await celebrateRound(accountId, id, summary.votedCount === 1, stillCurrent);
+          },
+        });
+        if (alert && stillCurrent()) playHaptic('notification');
+      });
+    }).catch(() => {});
+    return () => { active = false; unsubscribe?.(); appState.remove(); };
+  }, [sessionId, accountId]);
 
   return null;
 }
@@ -127,6 +169,7 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
   return (
     <>
       <PushNavigation onTap={onTap} />
+      <ForegroundPush />
       <DataProvider key={accountBoundary}>
         <ProductAnalyticsProvider tap={taps[0]} consumed={consumed}>
           <RoundUploadProvider>

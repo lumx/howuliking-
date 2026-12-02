@@ -9,20 +9,20 @@ import { AccountScreen } from '@/components/account-screen';
 import { ChoiceRow } from '@/components/action-row';
 import { Dialog } from '@/components/dialog';
 import { exitScreen } from '@/components/done-button';
-import { Bulletin, GalleryBack } from '@/components/gallery-art';
+import { GalleryBack } from '@/components/gallery-art';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useFocusedReload } from '@/use-focused-reload';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { pendingGroupAttempts, type GroupAttempt } from '@/group-attempt';
 import { ActionFooter, Button, ErrorState, Header, IconButton, KeyboardLayout, Notice, Screen, SearchField, TextField } from '@/components/ui';
 import { useData, useSession } from '@/state';
-import { themedStyles, spacing, typography, useColors } from '@/theme';
+import { listRowInsets, themedStyles, spacing, typography, useColors } from '@/theme';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 
 export default function Groups() {
   const { sessionAccountId } = useSession();
   return (
-    <AccountScreen destination="/groups" title="Groups" signInMessage="Sign in to manage your groups.">
+    <AccountScreen mainBanner banner="groups" destination="/groups" title="Groups" signInMessage="Sign in to manage your groups.">
       <GroupDirectory key={sessionAccountId} />
     </AccountScreen>
   );
@@ -114,7 +114,7 @@ function GroupDirectory() {
   if (selected) return <GroupRoster key={selected} id={selected} onClose={() => setSelected(undefined)} onEdit={setEditing} />;
 
   return (
-    <Screen>
+    <Screen accent="groups" mainAccent>
       <KeyboardLayout>
         <FlatList
           data={page.items} onEndReached={page.more}
@@ -126,14 +126,14 @@ function GroupDirectory() {
             <>
               <View style={styles.toolbar}>
                 <GalleryBack onPress={() => exitScreen(router, '/(tabs)/profile')} />
-                {(searching || page.hasMore || page.items.length > 8) && <IconButton label={searching ? 'Close search' : 'Search groups'} icon={searching ? 'close-outline' : 'search-outline'}
-                  onPress={() => { setSearching(!searching); setSearch(''); }} />}
+                <IconButton label={searching ? 'Close search' : 'Search groups'} icon={searching ? 'close-outline' : 'search-outline'}
+                  onPress={() => { setSearching(!searching); setSearch(''); }} />
               </View>
-              <Bulletin title="Groups" art="dice" />
+              <Header mainBanner banner="groups" title="Groups" />
               <Notice message={pendingError} action={{ label: 'Retry', onPress: retryPending }} />
               {pendingAttempt && <Notice message={`Unfinished group: ${pendingAttempt.name}`} tone="info" action={starting ? undefined
                 : { label: 'Resume', onPress: () => { if (!startingNow.current) setEditing({ pending: pendingAttempt }); } }} />}
-              <Button label="New group" variant="secondary" busy={starting || checkingAttempt} onPress={() => {
+              <Button label="New group" busy={starting || checkingAttempt} onPress={() => {
                 void startNew().catch(() => setPendingError('Could not start a new group. Try again.'));
               }} />
               {searching && <SearchField label="Search groups" value={search} onChangeText={setSearch} maxLength={120} />}
@@ -196,12 +196,12 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
   const members = useDirectory('friends', '', Boolean(current), id, { membersOnly: true });
   const count = !current || members.loading || members.hasMore || members.error ? current?.memberCount : members.items.length;
 
-  return <Screen>
+  return <Screen accent="groups">
     <GalleryBack onPress={onClose} />
     <FlatList data={members.items} keyExtractor={person => person.id}
       onEndReached={members.more} contentContainerStyle={styles.content}
       ListHeaderComponent={<>
-        <Header title={current?.name ?? 'Group'} subtitle={count === undefined ? undefined : memberCount(count)} />
+        <Header banner="groups" title={current?.name ?? 'Group'} subtitle={count === undefined ? undefined : memberCount(count)} />
         {!unavailable && !error && <PageControls page={members} placement="header" section />}
       </>}
       renderItem={({ item }) => <View style={styles.member}>
@@ -366,7 +366,7 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
   }
 
   return (
-    <Screen>
+    <Screen accent="groups">
       <KeyboardLayout>
         <FlatList
           data={people} onEndReached={page.more}
@@ -376,7 +376,7 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
           ListHeaderComponent={
             <>
               <GalleryBack disabled={Boolean(pending)} onPress={close} />
-              <Header title={group ? 'Edit group' : 'New group'} />
+              <Header banner="groups" title={group ? 'Edit group' : 'New group'} />
               <TextField ref={nameField} label="Group name" required error={saveAttempted && !name.trim() ? 'Enter a group name.' : undefined} value={name} onChangeText={setName} placeholder="Friday crew" maxLength={80}
                 editable={!pending && !retryOriginal} />
               <Text accessibilityRole="header" style={styles.members}>Members</Text>
@@ -421,7 +421,7 @@ const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.sm },
   empty: { ...typography.body, color: colors.muted, textAlign: 'center', padding: spacing.lg },
   members: { ...typography.caption, color: colors.muted, marginBottom: spacing.xs },
-  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   tile: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, overflow: 'hidden', backgroundColor: colors.paper,
     borderWidth: 1, borderColor: colors.line, borderRadius: 10, minHeight: 72, paddingStart: 20, paddingEnd: 14, paddingVertical: 12, marginVertical: 4 },
   stripe: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 7 },
@@ -431,6 +431,6 @@ const useStyles = themedStyles((colors) => ({
   tileCopy: { flex: 1 },
   groupName: { ...typography.section, letterSpacing: -0.55, color: colors.ink },
   detail: { ...typography.caption, color: colors.muted },
-  member: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, minHeight: 53, borderBottomWidth: 1, borderColor: colors.line },
+  member: { ...listRowInsets, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, minHeight: 53, borderBottomWidth: 1, borderColor: colors.line },
   memberName: { ...typography.item, flex: 1, color: colors.ink },
 }));

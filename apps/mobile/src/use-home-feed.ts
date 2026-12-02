@@ -110,7 +110,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
         if (showingRounds) return fetchPage(() => clients.rounds.listRoundsRaw({ ...filters, q, cursor, ifNoneMatch }, { signal }));
         if (openingInbox && !cursor) {
           try {
-            const page = await clients.activity.openActivityInbox({ signal });
+            const page = await clients.activity.openActivityInbox({ includeAllVotesIn: true }, { signal });
             openingTimestamp = page.markedReadAt ?? undefined;
             return { items: page.items, next: page.nextCursor ?? undefined };
           } catch (error) {
@@ -118,7 +118,9 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
             if (!(error instanceof ResponseError) || ![404, 405].includes(error.response.status)) throw error;
           }
         }
-        return fetchPage(() => clients.activity.listActivityFeedRaw({ view: activityViews[view], q, cursor, ifNoneMatch }, { signal }));
+        return fetchPage(() => clients.activity.listActivityFeedRaw({
+          view: activityViews[view], q, cursor, ifNoneMatch, includeAllVotesIn: true,
+        }, { signal }));
       }, visible.current);
       if (isCurrent()) {
         const error = showingActivity && mode !== 'more' && current?.error?.kind === 'more'

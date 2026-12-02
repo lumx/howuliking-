@@ -20,9 +20,9 @@ export function SubmittedBallots({ round, ballots, error, onRetry, onClose }: {
       <View collapsable={false} style={[styles.fill, selected && styles.hidden]} pointerEvents={selected ? 'none' : 'auto'}
         importantForAccessibility={selected ? 'no-hide-descendants' : 'auto'}
         accessibilityElementsHidden={Boolean(selected)}>
-        <Screen>
+        <Screen accent="ballots">
           <GalleryBack label="Back to results" onPress={onClose} />
-          <Header title="Submitted ballots" subtitle={round.title} />
+          <Header banner="ballots" title="Submitted ballots" subtitle={round.title} />
           {error && ballots?.length ? <Notice message={error} action={{ label: 'Retry', onPress: onRetry }} /> : null}
           <FlatList data={ballots ?? []} keyExtractor={item => item.voter.id}
             ListEmptyComponent={error ? <ErrorState message={error} action={{ label: 'Retry', onPress: onRetry }} />
@@ -33,8 +33,8 @@ export function SubmittedBallots({ round, ballots, error, onRetry, onClose }: {
         </Screen>
       </View>
       {selected && <View style={styles.overlay} accessibilityViewIsModal>
-        <ScrollScreen><GalleryBack label="Back to submitted ballots" onPress={back} />
-          <Header title={selected.voter.displayName} subtitle={round.title + ' · Submitted ballot'} />
+        <ScrollScreen accent="ballots"><GalleryBack label="Back to submitted ballots" onPress={back} />
+          <Header banner="ballots" title={selected.voter.displayName} subtitle={round.title + ' · Submitted ballot'} />
           <IndividualRating questions={round.questions} ballot={selected} />
         </ScrollScreen>
       </View>}

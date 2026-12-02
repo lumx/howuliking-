@@ -1,6 +1,7 @@
 package app.howuliking;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -307,6 +308,81 @@ class ModerationActivityTest {
         http.perform(get("/v1/public/templates/{share}", share).with(as(reader))).andExpect(status().isNotFound());
         http.perform(get("/v1/templates/{id}", template).with(as(reader))).andExpect(status().isNotFound());
         http.perform(post("/v1/public/templates/{share}/copy", share).with(as(reader))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void committedFinalBallotsCreateOneHostUpdateAndLegacyActivityStaysCompatible() throws Exception {
+        UUID host = profile(UUID.randomUUID(), "completion_host");
+        UUID first = profile(UUID.randomUUID(), "completion_first");
+        UUID second = profile(UUID.randomUUID(), "completion_second");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :second)")
+                .param("host", host).param("second", second).update();
+        String selection = json.writeValueAsString(Map.of("friendIds", List.of(second), "groupIds", List.of()));
+
+        UUID single = round(host, first);
+        castRoundVote(first, single, 1);
+        castRoundVote(first, single, 1);
+        http.perform(post("/v1/rounds/{id}/invites", single).with(as(host)).header("Idempotency-Key", "expand-completed")
+                .contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.addedCount").value(1));
+        castRoundVote(second, single, 2);
+
+        UUID pair = round(host, first);
+        http.perform(post("/v1/rounds/{id}/invites", pair).with(as(host)).header("Idempotency-Key", "add-second")
+                .contentType(MediaType.APPLICATION_JSON).content(selection))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.addedCount").value(1));
+        castRoundVote(first, pair, 1);
+        var hostUpdates = jdbc.sql("select kind from activity_items where user_id=:host and entity_id=:round").param("host", host);
+        assertThat(hostUpdates.param("round", single).query(String.class).list()).containsExactly("ALL_VOTES_IN");
+        assertThat(hostUpdates.param("round", pair).query(String.class).list()).containsExactly("FIRST_BALLOT");
+        http.perform(put("/v1/notification-preferences").with(as(host)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"friendActivity":true,"roundInvites":true,"roundUpdates":false}
+                        """)).andExpect(status().isOk());
+        castRoundVote(second, pair, 2);
+        castRoundVote(second, pair, 2);
+        assertThat(hostUpdates.param("round", pair).query(String.class).list())
+                .containsExactlyInAnyOrder("FIRST_BALLOT", "ALL_VOTES_IN");
+        assertThat(jdbc.sql("""
+                select a.entity_id from activity_items a join notification_intents i on i.activity_id=a.id
+                where a.user_id=:host and a.kind='ALL_VOTES_IN'
+                """).param("host", host).query(UUID.class).list()).containsExactly(single);
+
+        String feed = "/v1/activity/feed?view=NOTIFICATIONS";
+        String count = "/v1/activity/unread-count";
+        String open = "/v1/activity/inbox/open";
+        http.perform(get("/v1/activity").with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].kind").value(contains("FIRST_BALLOT")));
+        http.perform(get("/v1/activity").with(as(host)).param("includeAllVotesIn", "true")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3));
+        http.perform(get(feed).with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].kind").value(contains("FIRST_BALLOT")));
+        http.perform(get(feed).with(as(host)).param("includeAllVotesIn", "true").param("q", "All votes in"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2));
+        http.perform(get(count).with(as(host))).andExpect(status().isOk()).andExpect(jsonPath("$.unreadCount").value(1));
+        http.perform(get(count).with(as(host)).param("includeAllVotesIn", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.unreadCount").value(3));
+        http.perform(post(open).with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].kind").value(contains("FIRST_BALLOT")));
+        http.perform(get(count).with(as(host)).param("includeAllVotesIn", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.unreadCount").value(2));
+        http.perform(post(open).with(as(host)).param("includeAllVotesIn", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(3));
+        http.perform(get(count).with(as(host)).param("includeAllVotesIn", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.unreadCount").value(0));
+
+        activity.add(first, "ALL_VOTES_IN", single, false);
+        http.perform(get(feed).with(as(first)).param("includeAllVotesIn", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.kind == 'ALL_VOTES_IN')]").isEmpty());
+    }
+
+    private void castRoundVote(UUID voter, UUID round, int expectedVotes) throws Exception {
+        UUID question = jdbc.sql("select id from round_questions where round_id=:round")
+                .param("round", round).query(UUID.class).single();
+        var ballot = Map.of("scores", List.of(Map.of("questionId", question, "score", 2)));
+        http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(ballot))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.votedCount").value(expectedVotes));
     }
 
     @Test
@@ -818,7 +894,7 @@ class ModerationActivityTest {
         UUID reader = profile(UUID.randomUUID(), "edition_reader");
         String body = """
                 {"name":"Karaoke night","description":"Rate the evening","questions":["Song choice","Sound"],
-                 "tagIds":["karaoke","friends","night"]}
+                 "tagIds":["karaoke","friends","music"]}
                 """;
         String id = json.readTree(http.perform(post("/v1/templates").with(as(author)).contentType(MediaType.APPLICATION_JSON)
                 .content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("id").asString();
@@ -835,7 +911,10 @@ class ModerationActivityTest {
                 .andExpect(status().isNotFound());
         http.perform(put("/v1/templates/{id}/visibility", id).with(as(author)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"visibility\":\"LISTED\"}")).andExpect(status().isOk());
-        http.perform(get(directory).with(as(reader)).param("q","karaoke ni").param("tags","friends,night"))
+        http.perform(get(directory + "/tags").with(as(reader))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == 'night')].groupName").value(contains("Time of day")))
+                .andExpect(jsonPath("$[?(@.id == 'music')].groupName").value(contains("Games & entertainment")));
+        http.perform(get(directory).with(as(reader)).param("q","karaoke ni").param("tags","friends,music"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].questionCount").value(2))
                 .andExpect(jsonPath("$.items[0].questions").doesNotExist());
         http.perform(get(directory).with(as(reader)).param("q","Song choice")).andExpect(jsonPath("$.items").isEmpty());
@@ -1139,7 +1218,7 @@ class ModerationActivityTest {
 
     @Test
     @Transactional
-    void mostUsedPagesMergeCompactedCountsWithIncreasesAndWithdrawals() throws Exception {
+    void mostUsedPagesReadCompactedCountsUntilTheNextBatch() throws Exception {
         UUID owner = profile(UUID.randomUUID(), "sort_author");
         UUID host = profile(UUID.randomUUID(), "sort_host");
         jdbc.sql("""
@@ -1159,21 +1238,30 @@ class ModerationActivityTest {
         jdbc.sql("delete from template_use_contributions where template_id=:id").param("id",new UUID(0,21)).update();
 
         String path = "/v1/template-directory";
+        String share = jdbc.sql("select public_token from templates where id=:id")
+                .param("id", new UUID(0, 21)).query(String.class).single();
         jdbc.sql("insert into template_favourites(account_id,template_id) values(:host,:id)")
                 .param("host",host).param("id",new UUID(0,1)).update();
         http.perform(get(path).with(as(host)).param("sort","used").param("author","sort_author").param("favourites","true"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].useCount").value(29)).andExpect(jsonPath("$.authorTemplateCount").value(21));
-        var first = http.perform(get(path).with(as(host)).param("sort","used").param("q","show"))
+                .andExpect(jsonPath("$.items[0].useCount").value(1)).andExpect(jsonPath("$.authorTemplateCount").value(21));
+        http.perform(get("/v1/public/templates/{share}", share).with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.listing.useCount").value(21));
+        var firstPage = get(path).with(as(host)).param("sort", "used").param("q", "show");
+        http.perform(firstPage).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].name").value("Show 21"))
+                .andExpect(jsonPath("$.items[0].useCount").value(21));
+
+        assertThat(jdbc.sql("select compact_template_stats()").query(Integer.class).single()).isEqualTo(2);
+        http.perform(get("/v1/public/templates/{share}", share).with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.listing.useCount").value(0));
+        var first = http.perform(firstPage)
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].name").value("Show 1"))
                 .andExpect(jsonPath("$.items[0].useCount").value(29)).andExpect(jsonPath("$.items[19].name").value("Show 2")).andReturn();
         String cursor = json.readTree(first.getResponse().getContentAsString()).get("nextCursor").asString();
         var tail = get(path).with(as(host)).param("sort","used").param("q","show").param("cursor",cursor);
         http.perform(tail).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].name").value("Show 21")).andExpect(jsonPath("$.items[0].useCount").value(0));
-        assertThat(jdbc.sql("select compact_template_stats()").query(Integer.class).single()).isEqualTo(2);
-        http.perform(tail).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].name").value("Show 21"));
     }
 
     @Test

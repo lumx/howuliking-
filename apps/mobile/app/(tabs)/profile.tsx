@@ -3,12 +3,11 @@ import { useRouter } from 'expo-router';
 import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { AccountLoadingScreen } from '@/components/account-loading-screen';
 import { ActionRow } from '@/components/action-row';
-import { Sticker } from '@/components/gallery-art';
+import { PosterHalftone, Sticker } from '@/components/gallery-art';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { PosterHalftone } from '@/components/template-art';
 import { ScrollScreen } from '@/components/ui';
 import { useSession } from '@/state';
-import { spacing, themedStyles, typography, useColors } from '@/theme';
+import { bannerFills, bannerInk, spacing, themedStyles, typography, useColors } from '@/theme';
 
 const shortcuts = [
   { label: 'Your activity', detail: 'Votes you cast', icon: 'time-outline', href: '/your-activity' },
@@ -18,7 +17,7 @@ const shortcuts = [
 const sections = [
   { label: 'Your people', rows: [
     { label: 'Friends', icon: 'people-outline', href: '/friends' },
-    { label: 'Groups', icon: 'folder-open-outline', href: '/groups' },
+    { label: 'Groups', icon: 'group-outline', href: '/groups' },
   ] },
   { label: 'Account', rows: [
     { label: 'Notification settings', icon: 'notifications-outline', href: '/notifications' },
@@ -94,7 +93,7 @@ const useStyles = themedStyles(colors => ({
   shadow: { position: 'absolute', top: 3, bottom: -3, left: 2, right: -2, borderRadius: 14, backgroundColor: '#262333' },
   poster: {
     minHeight: 158, paddingHorizontal: 15, paddingBottom: 18, paddingTop: 15, borderRadius: 14, overflow: 'hidden',
-    borderColor: '#252430', borderWidth: 1, backgroundColor: colors.goldSurface,
+    borderColor: '#252430', borderWidth: 1, backgroundColor: bannerFills.profile.main,
   },
   identityTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm },
   star: { position: 'absolute', right: '8%', bottom: 13, transform: [{ rotate: '11deg' }] },
@@ -104,8 +103,8 @@ const useStyles = themedStyles(colors => ({
   initials: { color: '#211D31', fontSize: 16, fontWeight: '800' },
   profileCopy: { width: '68%', marginTop: 7 },
   stackedCopy: { width: '100%' },
-  name: { color: colors.onGold, fontSize: 38, fontWeight: '900', letterSpacing: -2.5 },
-  username: { ...typography.body, color: colors.onGold },
+  name: { color: bannerInk, fontSize: 38, fontWeight: '900', letterSpacing: -2.5 },
+  username: { ...typography.body, color: bannerInk },
   editButton: { marginTop: -12, marginRight: -7, minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   edit: { ...typography.button, color: '#1E2457', fontWeight: '700' },
   pressed: { opacity: 0.72 },

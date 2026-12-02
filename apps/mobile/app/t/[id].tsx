@@ -19,10 +19,11 @@ export default function SharedTemplate() {
     return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/t/' + id } }} />;
   }
   const signedOut = !loading && !sessionError && (!user || !sessionId);
-  return <ScrollScreen>
+  const banner = signedOut ? undefined : 'templates';
+  return <ScrollScreen accent={banner}>
     <GalleryBack onPress={() => exitScreen(router)} />
     {signedOut && <IdentityPoster />}
-    <Header title="Shared template" subtitle={signedOut ? 'Sign in to see the questions and use them in a round.' : undefined} />
+    <Header banner={banner} title="Shared template" subtitle={signedOut ? 'Sign in to see the questions and use them in a round.' : undefined} />
     {loading ? <ActivityIndicator accessibilityLabel="Loading account" /> : sessionError ?
       <ErrorState message="Couldn’t load your account." action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} /> : user && sessionId ?
       <Detail key={JSON.stringify([sessionId, user.id, id])} sessionId={sessionId} owner={user.id} shareId={id} /> :

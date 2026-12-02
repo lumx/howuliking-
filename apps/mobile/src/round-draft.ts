@@ -52,6 +52,7 @@ export type RoundDraft = QuestionDraft & {
   photoDetailName?: string;
   photoThumbnailName?: string;
   photoFrame?: PhotoFrame;
+  photoUploadKey?: string;
   photoRejected?: boolean;
   textRejected?: boolean;
   assetId?: string;
@@ -142,6 +143,7 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
     if (draft.photoName !== undefined && typeof draft.photoName !== 'string') return undefined;
     if (draft.photoDetailName !== undefined && typeof draft.photoDetailName !== 'string') return undefined;
     if (draft.photoThumbnailName !== undefined && typeof draft.photoThumbnailName !== 'string') return undefined;
+    if (draft.photoUploadKey !== undefined && (typeof draft.photoUploadKey !== 'string' || !/^[a-f0-9-]{36}$/i.test(draft.photoUploadKey))) delete draft.photoUploadKey;
     if (draft.photoFrame !== undefined && !isPhotoFrame(draft.photoFrame)) return undefined;
     if (draft.publishRecipientIds !== undefined && (!Array.isArray(draft.publishRecipientIds)
       || !draft.publishRecipientIds.every((id) => typeof id === 'string'))) return undefined;

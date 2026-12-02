@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { requireNativeModule } from 'expo';
+import { requireNativeModule, requireOptionalNativeModule } from 'expo';
 import { Linking, PermissionsAndroid, Platform } from 'react-native';
 
 const config = Constants.expoConfig?.extra;
@@ -31,9 +31,21 @@ export async function pushPermission(prompt: boolean): Promise<Permission> {
 }
 
 export async function openPushSettings() {
-  if (Platform.OS !== 'ios') return Linking.openSettings();
-  const native = requireNativeModule<{ openSettings(): Promise<boolean> }>('HowULikingNotificationPermission');
-  if (!await native.openSettings()) await Linking.openSettings();
+  if (Platform.OS === 'ios') {
+    const native = requireOptionalNativeModule<{ openSettings(): Promise<boolean> }>('HowULikingNotificationPermission');
+    if (await native?.openSettings()) return;
+  } else if (Platform.OS === 'android') {
+    const packageName = Constants.expoConfig?.android?.package;
+    if (packageName) {
+      try {
+        await Linking.sendIntent('android.settings.APP_NOTIFICATION_SETTINGS', [
+          { key: 'android.provider.extra.APP_PACKAGE', value: packageName },
+        ]);
+        return;
+      } catch { /* Some Android builds only expose the general app settings page. */ }
+    }
+  }
+  await Linking.openSettings();
 }
 
 export async function invalidatePushToken() {
@@ -43,6 +55,10 @@ export async function invalidatePushToken() {
 }
 
 export async function pushToken(deviceId: string) {
+  if (Platform.OS === 'android') {
+    const native = requireOptionalNativeModule<{ prepareChannel(): Promise<void> }>('HowULikingNotificationPermission');
+    await native?.prepareChannel().catch(() => {});
+  }
   if (fixture) return `local-fixture-${deviceId}`;
   const { getMessaging, getToken, registerDeviceForRemoteMessages, isDeviceRegisteredForRemoteMessages } =
     await import('@react-native-firebase/messaging');

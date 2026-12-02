@@ -5,7 +5,7 @@ import { notificationDestination, notificationVisits } from '../src/push-open.ts
 
 test('recognized native payloads retain their dispatch and destination', () => {
   const entityId = randomUUID(), dispatchId = randomUUID();
-  for (const kind of ['FRIEND_REQUEST', 'FRIEND_ACCEPTED', 'ROUND_INVITE', 'FIRST_BALLOT', 'ROUND_CLOSED']) {
+  for (const kind of ['FRIEND_REQUEST', 'FRIEND_ACCEPTED', 'ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED']) {
     const payload = { kind, entityId, dispatchId, title: 'ignored' };
     const expected = { friend: kind.startsWith('FRIEND'), destinationId: entityId,
       context: { destinationId: entityId, dispatchId, notificationKind: kind } };

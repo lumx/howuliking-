@@ -13,6 +13,7 @@ import { api, Group, Person, Question, Template, newIdempotencyKey, setApiAuthAd
 import { clearAuthenticatedImageCache } from '@/media';
 import { clearDeletedPushDevices, unregisterPushDevice } from '@/push';
 import { inviteStoragePrefix } from '@/pending-invites';
+import { roundCelebrationStoragePrefix } from '@/round-celebration';
 import { clearPendingBallots } from '@/pending-ballot';
 import { pendingGroupAttempts } from '@/group-attempt';
 import { reportStoragePrefix } from '@/report-submission';
@@ -925,6 +926,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             clearPhoneTemplates(user.id),
             AsyncStorage.getAllKeys().then((keys) =>
               AsyncStorage.multiRemove(keys.filter((key) => key.startsWith(inviteStoragePrefix(user.id))
+                || key.startsWith(roundCelebrationStoragePrefix(user.id))
                 || key.startsWith(reportStoragePrefix(user.id))))),
           ]);
         } finally {

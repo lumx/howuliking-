@@ -21,6 +21,7 @@ registerProvider('state.tsx', {
   '@/media': 'export const clearAuthenticatedImageCache = () => {}',
   '@/push': 'export const clearDeletedPushDevices = async () => {}, unregisterPushDevice = async () => {}',
   '@/pending-invites': 'export const inviteStoragePrefix = () => ""',
+  '@/round-celebration': `export * from ${JSON.stringify(import.meta.resolve('../src/round-celebration.ts'))}`,
   '@/pending-ballot': 'export const clearPendingBallots = async () => {}',
   '@/group-attempt': 'export const pendingGroupAttempts = { clear: async () => {} }',
   '@/report-submission': 'export const reportStoragePrefix = () => ""',

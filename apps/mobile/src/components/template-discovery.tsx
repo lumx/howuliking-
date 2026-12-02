@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { DiscoveryApi, TemplatesApi, type Listing, type ListingPage, type PublicTemplate, type TemplateTag } from '@howuliking/api-client';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { DiscoveryApi, TemplatesApi, type Listing, type ListingPage, type PublicTemplate } from '@howuliking/api-client';
 import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy } from '@/phone-templates';
@@ -12,53 +13,27 @@ import { searchDebounceMs } from '@/client-policy';
 import { Dialog } from './dialog';
 import { SafetyReportDialog } from './safety-report-dialog';
 import { ChoiceRow } from './action-row';
-import { GalleryIcon, TopicIcon } from './gallery-icon';
+import { GalleryIcon } from './gallery-icon';
+import { TemplateHighlight, templatePositions, type TemplatePosition } from './listing-podium';
 import { StarPicker } from './star-score';
 import { TemplateCover, TemplateThumbnail } from './template-art';
-import { spacing, themedStyles, typography, useColors } from '@/theme';
+import { TagPicker, TemplateTags, templateTagLabel } from './template-tags';
+import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
 import { useFocusedReload } from '@/use-focused-reload';
 
-function tagLabel(id: string) {
-  const words = id.replace(/[-_]+/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-export function TagPicker({ value, onChange, sessionId, inline = false }: { inline?: boolean; value: string[]; onChange: (ids: string[]) => void; sessionId: string }) {
-  const [open, setOpen] = useState(false);
-  const [result, setResult] = useState<{ sessionId: string; tags: TemplateTag[] }>();
-  const [failure, setFailure] = useState<{ sessionId: string; retry: number }>();
-  const [retry, setRetry] = useState(0);
-  const catalog = result?.sessionId === sessionId ? result.tags : [];
-  const error = failure?.sessionId === sessionId && failure.retry === retry;
-  const styles = useStyles();
-  useEffect(() => {
-    if (!open && !inline) return;
-    const request = new AbortController();
-    new DiscoveryApi(createApiConfiguration({ sessionId })).templateTags({ signal: request.signal })
-      .then(tags => { if (!request.signal.aborted && isApiSessionCurrent(sessionId)) setResult({ sessionId, tags }); })
-      .catch(() => { if (!request.signal.aborted && isApiSessionCurrent(sessionId)) setFailure({ sessionId, retry }); });
-    return () => request.abort();
-  }, [open, inline, sessionId, retry]);
-  const colors = useColors();
-  const choices = <>
-      {error && <Notice message="Couldn’t load available tags." action={{ label: 'Retry', onPress: () => setRetry(n => n + 1) }} />}
-      {value.filter(id => !catalog.some(tag => tag.id === id)).map(id => <ChoiceRow key={id} label={tagLabel(id)} leading={<TopicIcon id={id} color={colors.muted} />} checked onPress={() => onChange(value.filter(t => t !== id))} />)}
-      {catalog.map((tag, i) => <View key={tag.id}>
-        {catalog[i - 1]?.groupName !== tag.groupName && <Text style={styles.heading}>{tag.groupName}</Text>}
-        <ChoiceRow label={tag.label} leading={<TopicIcon id={tag.id} color={colors.ink} />} checked={value.includes(tag.id)} disabled={!value.includes(tag.id) && value.length >= 3}
-          onPress={() => onChange(value.includes(tag.id) ? value.filter(t => t !== tag.id) : [...value, tag.id])} />
-      </View>)}
-  </>;
-  if (inline) return choices;
-  return <>
-    <Button label={value.length ? 'Tags · ' + value.map(id => catalog.find(tag => tag.id === id)?.label ?? tagLabel(id)).join(', ') : 'Choose tags'} variant="secondary" onPress={() => { setFailure(undefined); setOpen(true); }} />
-    {open && <Dialog title="Choose up to three tags" closeLabel="Done" onClose={() => setOpen(false)}>
-      {choices}
-    </Dialog>}
-  </>;
-}
-
 type CardProps = { sessionId: string; owner: string; onUse: (id: string) => void; onAuthor: (name: string) => void };
+const sorts = [
+  { key: 'match', label: 'Best match' },
+  { key: 'newest', label: 'Newest' },
+  { key: 'rated', label: 'Top rated' },
+  { key: 'used', label: 'Most used' },
+] as const;
+type DirectorySort = typeof sorts[number]['key'];
+type DefaultSort = Exclude<DirectorySort, 'match'>;
+
+function isDefaultSort(value: string | null): value is DefaultSort {
+  return value === 'newest' || value === 'rated' || value === 'used';
+}
 function ratingSummary(subject: 'Template' | 'Portfolio', sum: number, count: number) {
   return count ? `${subject} rating ${(sum / count).toFixed(1)} out of 5 (${count} ${count === 1 ? 'rating' : 'ratings'})`
     : `No ${subject.toLowerCase()} ratings yet`;
@@ -68,8 +43,8 @@ export function publicTemplateUnavailable(status?: number) {
   return status === 400 || status === 403 || status === 404 || status === 410;
 }
 
-export function ListingCard({ summary, initial, sessionId, owner, signal, onUse, onAuthor, onChange, onUnavailable, onPortfolioChanged }: CardProps & {
-  summary: Listing; initial?: PublicTemplate; signal: AbortSignal; onChange?: (row: Listing) => void; onUnavailable: () => void; onPortfolioChanged?: () => void;
+export function ListingCard({ summary, initial, position, podiumList = false, showUses = false, compact = false, keepActionsVisible = false, sessionId, owner, signal, onUse, onAuthor, onChange, onUnavailable, onPortfolioChanged }: CardProps & {
+  summary: Listing; initial?: PublicTemplate; position?: TemplatePosition; podiumList?: boolean; showUses?: boolean; compact?: boolean; keepActionsVisible?: boolean; signal: AbortSignal; onChange?: (row: Listing) => void; onUnavailable: () => void; onPortfolioChanged?: () => void;
 }) {
   const router = useRouter();
   const styles = useStyles();
@@ -167,33 +142,49 @@ export function ListingCard({ summary, initial, sessionId, owner, signal, onUse,
   }
   const loadError = <Notice message={error} action={error && !detail && (expanded || refreshRequired) && !working
     ? { label: 'Retry', onPress: () => void act(async () => { await read(); }) } : undefined} />;
-  if (refreshRequired) return <View style={styles.card}>
+  if (refreshRequired) return <View style={[styles.card, !initial && styles.listCard]}>
     {working && <ActivityIndicator accessibilityLabel="Loading" />}
     {loadError}
   </View>;
   const count = `${row.questionCount} ${row.questionCount === 1 ? 'question' : 'questions'}`;
   const rating = row.listed ? ratingSummary('Template', row.starSum, row.ratingCount) : undefined;
-  return <View style={styles.card}>
-    {!initial && <Pressable accessibilityRole="button" accessibilityLabel={[row.name, row.description, count, rating].filter(Boolean).join(', ')}
+  const uses = `${row.useCount} measured ${row.useCount === 1 ? 'use' : 'uses'}`;
+  const listDetail = [count, showUses && uses, rating].filter(Boolean).join(' · ');
+  const highlightDetail = [row.author && '@' + row.author, count, !podiumList && showUses && uses, !podiumList && rating].filter(Boolean).join(' · ');
+  const label = podiumList
+    ? [position && `Rank ${position}`, row.name, uses, highlightDetail].filter(Boolean).join(', ')
+    : [row.name, row.description, listDetail, ...row.tagIds.map(templateTagLabel)].filter(Boolean).join(', ');
+  return <View style={[styles.card, !initial && !position && styles.listCard]}>
+    {!initial && <Pressable accessibilityRole="button" accessibilityLabel={label}
       accessibilityHint={expanded ? 'Close preview' : 'Preview questions'} accessibilityState={{ expanded, disabled: working }}
-      disabled={working} style={({ pressed }) => [styles.summary, pressed && styles.pressed]} onPress={() => {
+      disabled={working} style={({ pressed }) => [!position && styles.summary, compact && styles.compactSummary, pressed && styles.pressed]} onPress={() => {
         setExpanded(!expanded);
         if (!expanded) void act(async () => { await read(); });
       }}>
-      <TemplateThumbnail template={row} />
-      <View style={styles.fill}>
-        <Text style={styles.heading}>{row.name}</Text>
-        {row.description ? <Text style={styles.body}>{row.description}</Text> : null}
-        <Text style={styles.meta}>{count}{rating ? ' · ' + rating : ''}</Text>
-      </View>
-      <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'} size={16} color={colors.muted} />
+      {position ? <TemplateHighlight position={position} template={row} title={row.name} useCount={podiumList ? row.useCount : undefined}
+        detail={highlightDetail} expanded={expanded}>
+        {!podiumList && <TemplateTags ids={row.tagIds} />}
+      </TemplateHighlight> : <>
+        {!compact && <TemplateThumbnail template={row} />}
+        <View style={styles.fill}>
+          <Text style={styles.heading}>{row.name}</Text>
+          {compact ? <Text style={styles.meta}>{podiumList ? [count, uses].join(' · ') : listDetail}</Text> : <>
+            {row.description ? <Text style={styles.body}>{row.description}</Text> : null}
+            <Text style={styles.meta}>{listDetail}</Text>
+            <TemplateTags ids={row.tagIds} />
+          </>}
+        </View>
+        {compact && <TemplateThumbnail template={row} size={26} />}
+        <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'} size={16} color={colors.muted} />
+      </>}
     </Pressable>}
-    {initial && <>
-      {detail && <TemplateCover template={row} title={row.name} count={detail.questions.length} />}
+    {(initial || ((podiumList || compact || position) && expanded)) && <>
+      {initial && detail && <TemplateCover template={row} title={row.name} count={detail.questions.length} />}
       {row.description ? <Text style={styles.body}>{row.description}</Text> : null}
-      {rating && <Text style={styles.meta}>{rating}</Text>}
+      {rating && (initial || podiumList) && <Text style={styles.meta}>{rating}</Text>}
+      {(!position || podiumList) && <TemplateTags ids={row.tagIds} />}
     </>}
-    <View style={styles.actions}>
+    {(!podiumList || keepActionsVisible || expanded) && <View style={styles.actions}>
       {Boolean(row.author) && <Button label={'@' + row.author} variant="ghost" onPress={() => onAuthor(row.author)} />}
       {row.listed && <IconButton label={row.favourited ? 'Remove from favourites' : 'Add to favourites'}
         icon={row.favourited ? 'heart' : 'heart-outline'} disabled={working} onPress={() => void act(async () => {
@@ -203,15 +194,13 @@ export function ListingCard({ summary, initial, sessionId, owner, signal, onUse,
         })} />}
       {!row.owned && <Button label="Report" accessibilityLabel={`Report template ${row.name}`} variant="ghost"
         disabled={working} onPress={() => { setNotice(''); setError(''); setReporting(true); }} />}
-    </View>
+    </View>}
     {expanded && detail && <>
       <Text accessibilityRole="header" style={styles.section}>Questions in this set</Text>
       {detail.questions.map((prompt, i) => <View key={i} style={styles.prompt} accessible accessibilityLabel={`Question ${i + 1}, ${prompt}`}>
         <Text style={[styles.body, styles.fill]}>{prompt}</Text><Text style={styles.heading}>{i + 1}</Text>
       </View>)}
-      {row.tagIds.length > 0 && <View style={styles.topicList}>{row.tagIds.map(id =>
-        <View key={id} style={styles.topic}><TopicIcon id={id} color={colors.muted} /><Text style={styles.meta}>{tagLabel(id)}</Text></View>)}</View>}
-      {row.listed && <Text style={styles.meta}>{row.useCount} measured {row.useCount === 1 ? 'use' : 'uses'} · {row.favouriteCount} {row.favouriteCount === 1 ? 'favourite' : 'favourites'}</Text>}
+      {row.listed && <Text style={styles.meta}>{uses} · {row.favouriteCount} {row.favouriteCount === 1 ? 'favourite' : 'favourites'}</Text>}
       {detail.sourceShareId && <Button label={'Based on ' + detail.sourceTitle} variant="ghost"
         onPress={() => router.push({ pathname: '/t/[id]', params: { id: detail.sourceShareId! } })} />}
       <ButtonRow>
@@ -254,9 +243,44 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   const styles = useStyles();
   const [q, setQ] = useState(initialAuthor ? '@' + initialAuthor : '');
   const [tags, setTags] = useState<string[]>([]);
-  const [sort, setSort] = useState('match');
+  const [browseSort, setBrowseSort] = useState<DirectorySort>();
+  const [searchSort, setSearchSort] = useState<DirectorySort>('match');
+  const [defaultSort, setDefaultSort] = useState<{ owner: string; sort: DefaultSort }>();
+  const [savingDefault, setSavingDefault] = useState(false);
+  const [defaultError, setDefaultError] = useState('');
+  const preferenceKey = 'hul-discover-sort:' + owner;
+  const hasSearch = Boolean(q.trim());
+  const preferenceReady = favourites || defaultSort?.owner === owner;
+  const canLoad = preferenceReady || hasSearch;
+  const sort = hasSearch ? searchSort : browseSort ?? (preferenceReady ? defaultSort?.sort : undefined) ?? 'match';
+  const changeQuery = (value: string) => {
+    if (!value.trim() || !hasSearch) setSearchSort('match');
+    setQ(value);
+  };
+  useEffect(() => {
+    if (favourites) return;
+    let active = true;
+    const apply = (value: string | null) => {
+      if (active) setDefaultSort({ owner, sort: isDefaultSort(value) ? value : 'newest' });
+    };
+    void AsyncStorage.getItem(preferenceKey).then(apply, () => apply(null));
+    return () => { active = false; };
+  }, [favourites, owner, preferenceKey]);
+  async function saveDefault(next: DefaultSort) {
+    setSavingDefault(true);
+    setDefaultError('');
+    try {
+      await AsyncStorage.setItem(preferenceKey, next);
+      setDefaultSort({ owner, sort: next });
+    } catch {
+      setDefaultError('Couldn’t save your default sort. Try again.');
+    } finally {
+      setSavingDefault(false);
+    }
+  }
   const [filters, setFilters] = useState(false);
-  const [page, setPage] = useState<ListingPage>();
+  const queryKey = JSON.stringify([sessionId, q.trim(), tags, sort, favourites]);
+  const [page, setPage] = useState<ListingPage & { queryKey: string }>();
   const [error, setError] = useState<{ message: string; cursor?: string }>();
   const [loading, setLoading] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -271,8 +295,8 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
     try {
       const fresh = await new DiscoveryApi(createApiConfiguration({ sessionId })).searchListings({ q: q.trim(), tags: tags.join(','), sort, favourites, cursor }, { signal });
       if (current()) setPage(previous => {
-        if (!cursor) return fresh;
-        if (!previous || previous.nextCursor !== cursor) return previous;
+        if (!cursor) return { ...fresh, queryKey };
+        if (!previous || previous.queryKey !== queryKey || previous.nextCursor !== cursor) return previous;
         const rows = new Map([...previous.items, ...fresh.items].map(item => [item.id, item]));
         return { ...previous, nextCursor: fresh.nextCursor, items: [...rows.values()] };
       });
@@ -286,13 +310,14 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
     } finally {
       if (current()) { loadingPage.current = false; setLoading(false); }
     }
-  }, [sessionId, q, tags, sort, favourites]);
+  }, [sessionId, q, tags, sort, favourites, queryKey]);
   const retry = useFocusedReload(useCallback(() => {
+    if (!canLoad) return;
     const request = new AbortController();
     active.current = request; loadingPage.current = false; setLoading(true); setPage(undefined); setError(undefined); setPortfolioError('');
     const timer = setTimeout(() => void read(request.signal), searchDebounceMs);
     return () => { request.abort(); portfolioRead.current?.abort(); clearTimeout(timer); active.current = null; setPage(undefined); };
-  }, [read]));
+  }, [read, canLoad]));
   async function refreshPortfolio() {
     const scope = active.current;
     if (!scope || scope.signal.aborted || !isApiSessionCurrent(sessionId) || !q.trim().startsWith('@')) return;
@@ -318,17 +343,31 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
       }
     }
   }
+  const leaders = page?.queryKey === queryKey && sort === 'used' && !q.trim()
+    ? page.items.filter(row => row.useCount > 0).slice(0, templatePositions.length)
+    : [];
+  const showPodium = leaders.length > 0;
+  const highlightList = showPodium || (favourites && !q.trim() && page?.queryKey === queryKey);
   const signal = active.current?.signal;
   const next = () => { if (active.current && page?.nextCursor) void read(active.current.signal, page.nextCursor); };
-  const sorts = [{ key: 'match', label: 'Best match' }, { key: 'newest', label: 'Newest' }, { key: 'rated', label: 'Top rated' }, { key: 'used', label: 'Most used' }];
+  const baseSort = !favourites && !hasSearch ? defaultSort?.sort ?? 'newest' : 'match';
+  const filtersApplied = sort !== baseSort || tags.length > 0;
   return <FlatList data={page?.items ?? []} keyExtractor={item => item.id} ItemSeparatorComponent={Divider} contentContainerStyle={styles.content}
     keyboardShouldPersistTaps="handled" onEndReached={error ? undefined : next} ListHeaderComponent={<>{header}
-      <SearchField outlined label={favourites ? 'Search templates' : 'Search titles or @username'} value={q} onChangeText={setQ} />
-      <Button label={'Filter and sort' + (sort === 'match' ? '' : ' · ' + sorts.find(s => s.key === sort)?.label) + (tags.length ? ' · ' + tags.join(', ') : '')} variant="secondary" onPress={() => setFilters(true)} />
-      {filters && <Dialog title="Filter and sort" closeLabel="Done" onClose={() => setFilters(false)}>
+      <SearchField outlined label={favourites ? 'Search templates' : 'Search titles or @username'} value={q} onChangeText={changeQuery} />
+      <Button label={'Filter and sort' + (sort === 'match' ? '' : ' · ' + sorts.find(s => s.key === sort)?.label) + (tags.length ? ' · ' + tags.map(templateTagLabel).join(', ') : '')}
+        variant={filtersApplied ? 'primary' : 'secondary'} onPress={() => setFilters(true)} />
+      {filters && <Dialog title="Filter and sort" closeLabel="Done" fixedHeader onClose={() => setFilters(false)}>
         <Text style={styles.heading}>Sort by</Text>
-        {sorts.map(s => <ChoiceRow key={s.key} label={s.label} checked={sort === s.key} onPress={() => setSort(s.key)} />)}
-        <Text style={styles.heading}>Filter by tag</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
+          {sorts.map(s => <ChoiceRow key={s.key} role="radio"
+            label={!favourites && s.key === defaultSort?.sort ? s.label + ' · Default' : s.label}
+            checked={sort === s.key} onPress={() => hasSearch ? setSearchSort(s.key) : setBrowseSort(s.key)} />)}
+        </View>
+        {sort === 'rated' && <Text style={styles.meta}>Rank considers both the average and the number of ratings.</Text>}
+        {!favourites && !hasSearch && isDefaultSort(sort) && sort !== defaultSort?.sort &&
+          <Button label="Set as my default" variant="secondary" disabled={!preferenceReady || savingDefault} onPress={() => void saveDefault(sort)} />}
+        {defaultError && <Notice message={defaultError} />}
         <TagPicker inline sessionId={sessionId} value={tags} onChange={setTags} />
       </Dialog>}
       {page?.authorTemplateCount !== undefined && <Text style={styles.body}>
@@ -337,19 +376,34 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
       {portfolioError && <Notice message={portfolioError} action={{ label: 'Retry', onPress: () => {
         if (page) void refreshPortfolio(); else retry();
       } }} />}
-      {Boolean(page?.items.length) && <Text accessibilityRole="header" style={styles.section}>{favourites ? 'Favourited listings' : 'From the directory'}</Text>}
+      {Boolean(page?.items.length) && <Text accessibilityRole="header" style={[styles.section, showPodium && styles.podiumHeading]}>
+        {showPodium ? 'Most-used templates' : favourites ? 'Favourited listings' : 'From the directory'}
+      </Text>}
     </>}
-    renderItem={({ item }) => signal ? <ListingCard summary={item} owner={owner} sessionId={sessionId} signal={signal} onUse={onUse} onAuthor={name => setQ('@' + name)}
-      onPortfolioChanged={() => void refreshPortfolio()}
-      onUnavailable={() => {
-        setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
-        void refreshPortfolio();
-      }}
-      onChange={row => setPage(p => p && ({ ...p,
-        items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t),
-      }))} /> : null}
+    renderItem={({ item, index }) => {
+      if (!signal) return null;
+      const positionIndex = showPodium ? leaders.findIndex(row => row.id === item.id) : index;
+      const position = highlightList ? templatePositions[positionIndex] : undefined;
+      return <ListingCard summary={item} owner={owner} sessionId={sessionId} signal={signal}
+        podiumList={showPodium} showUses={sort === 'used'} position={position} compact={highlightList && !position}
+        keepActionsVisible={favourites}
+        onUse={onUse} onAuthor={name => changeQuery('@' + name)}
+        onPortfolioChanged={() => void refreshPortfolio()}
+        onUnavailable={() => {
+          setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
+          void refreshPortfolio();
+        }}
+        onChange={row => setPage(p => p && ({ ...p,
+          items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t),
+        }))} />;
+    }}
     ListEmptyComponent={error && !error.cursor ? <ErrorState message={error.message} action={{ label: 'Retry', onPress: retry }} />
-      : !error && !loading && !portfolioError ? <Text style={styles.body}>{favourites ? 'No matching favourites.' : 'No matching templates.'}</Text> : undefined}
+      : !error && !loading && !portfolioError && page?.queryKey === queryKey ? <View style={styles.card}>
+        <Text style={styles.body}>{favourites && !filtersApplied && !q.trim() ? 'No favourites yet.' : favourites ? 'No matching favourites.' : 'No matching templates.'}</Text>
+        {(filtersApplied || Boolean(q.trim())) && <Button label="Clear search and filters" variant="secondary" onPress={() => {
+          changeQuery(''); setTags([]); setBrowseSort(undefined);
+        }} />}
+      </View> : undefined}
     ListFooterComponent={error?.cursor ? <Notice message={error.message} action={{ label: 'Retry', onPress: () => {
       if (active.current) void read(active.current.signal, error.cursor);
     } }} /> : loading ? <ActivityIndicator accessibilityLabel="Loading templates" />
@@ -359,14 +413,15 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
 const useStyles = themedStyles(colors => ({
   content: { paddingBottom: spacing.lg },
   card: { paddingVertical: spacing.sm, gap: spacing.xs },
+  listCard: listRowInsets,
   summary: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 55 },
+  compactSummary: { minHeight: 48, gap: spacing.sm },
   pressed: { opacity: 0.72 },
-  topicList: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  topic: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   section: { ...typography.caption, color: colors.ink, fontWeight: '800', marginTop: spacing.sm },
+  podiumHeading: { ...typography.section, marginTop: spacing.md },
   prompt: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
-  fill: { flex: 1, gap: spacing.xs }, actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
+  fill: { flex: 1, minWidth: 0, gap: spacing.xs }, actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   heading: { color: colors.ink, ...typography.item }, body: { color: colors.ink, ...typography.body },
   meta: { color: colors.muted, ...typography.caption },
 }));

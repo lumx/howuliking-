@@ -62,9 +62,9 @@ export default function DeleteAccount() {
   }
 
   return (
-    <ScrollScreen keyboard>
+    <ScrollScreen keyboard accent="deletion">
       <GalleryBack onPress={back} disabled={busy} />
-      <Header title="Delete account" />
+      <Header banner="deletion" title="Delete account" />
       {session.loading ? <ActivityIndicator color={colors.action} accessibilityLabel="Loading your account" />
         : session.sessionError ? <ErrorState message="Couldn’t load your account. Check your connection and try again."
           action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />

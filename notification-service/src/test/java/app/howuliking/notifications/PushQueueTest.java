@@ -663,6 +663,38 @@ class PushQueueTest {
     }
 
     @Test
+    void allVotesInUsesTheRoundUpdatesPreferenceAndRequiresAVisibleHostRound() {
+        UUID device = queueRequest(1);
+        UUID owner = jdbc.sql("select user_id from push_devices where id=:device")
+                .param("device", device).query(UUID.class).single();
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at) values (:owner,'Fixture',now()+interval '1 day') returning id
+                """).param("owner", owner).query(UUID.class).single();
+        UUID activity = jdbc.sql("""
+                update activity_items a set kind='ALL_VOTES_IN',entity_id=:round
+                from push_deliveries d where a.id=d.activity_id and d.device_id=:device returning a.id
+                """).param("device", device).param("round", round).query(UUID.class).single();
+        var queue = new PushQueue(jdbc);
+        UUID claim = UUID.randomUUID();
+        queue.claimDue(claim);
+        try {
+            assertThat(queue.forDispatch(claim)).filteredOn(job -> job.activityId().equals(activity))
+                    .singleElement().matches(PushQueue.Delivery::eligible);
+            jdbc.sql("insert into notification_preferences(user_id,round_updates) values (:owner,false)")
+                    .param("owner", owner).update();
+            assertThat(queue.forDispatch(claim)).filteredOn(job -> job.activityId().equals(activity))
+                    .singleElement().matches(job -> !job.eligible());
+            jdbc.sql("update notification_preferences set round_updates=true where user_id=:owner")
+                    .param("owner", owner).update();
+            jdbc.sql("update rounds set status='DELETED' where id=:round").param("round", round).update();
+            assertThat(queue.forDispatch(claim)).filteredOn(job -> job.activityId().equals(activity))
+                    .singleElement().matches(job -> !job.eligible());
+        } finally {
+            jdbc.sql("delete from activity_items where id=:id").param("id", activity).update();
+        }
+    }
+
+    @Test
     void expiringBindingCapsProviderLifetimeAndRenewalDropsItsOldClaim() {
         UUID device = queueRequest(1);
         var queue = new PushQueue(jdbc);
