@@ -1,6 +1,6 @@
 ---
 name: mobile-build
-description: Build or reuse Expo artifacts for local devices, signed rehearsals and invited-beta mobile releases.
+description: Build or reuse Expo artifacts for local devices, signed rehearsals, and invited-beta mobile releases. Publish verified Android beta APKs to Cloudflare.
 ---
 
 # Mobile build
@@ -21,6 +21,8 @@ For an installable beta on Android, the signed workstation APK includes both arm
    ```
 
    Confirm the expected screen is visible and leave the emulator open. A signature conflict or downgrade needs the matching candidate. Preserve the existing installation and session.
+
+5. Finish each successful Android beta release build by publishing the verified, versioned APK and its SHA-256 checksum to Cloudflare. Use the private R2 release bucket and the commit-and-build path in the [private beta release procedure](../../../docs/runbooks/android-push-release-check.md#private-beta-release). If the workstation uses its temporary Cloudflare share, publish the same versioned files there and record the share expiry. Download the APK through the resulting expiring link and compare its SHA-256 with the verified local APK. Include the version, build number, link, and expiry in the release handoff. If publishing or verification fails, keep the signed APK and report the blocker so the upload can be retried with the same file.
 
 ## Invited beta
 
