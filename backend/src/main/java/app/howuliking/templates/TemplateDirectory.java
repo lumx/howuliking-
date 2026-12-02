@@ -83,7 +83,7 @@ class TemplateDirectory {
                 .query((rs, n) -> new TemplateAuthorStats(rs.getInt("editions"), rs.getLong("ratings"), rs.getLong("stars"))).single();
     }
 
-    ListingPage search(UUID viewer, String q, String tags, String sort, String author, boolean favourites, String cursor) {
+    ListingPage search(UUID viewer, String q, String tags, TemplateSort sort, String author, boolean favourites, String cursor) {
         String term = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
         String handle = author == null ? "" : author.strip().toLowerCase(Locale.ROOT);
         if (term.startsWith("@")) {
@@ -94,21 +94,20 @@ class TemplateDirectory {
         List<String> filters = tags == null || tags.isBlank() ? List.of()
                 : Arrays.stream(tags.split(",")).distinct().sorted().toList();
         if (filters.size() > 3) throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TAG", "Choose up to three tags.");
-        String order = sort == null ? "match" : sort;
-        if (order.equals("match") && term.isEmpty()) order = "newest";
+        TemplateSort order = sort == null ? TemplateSort.match : sort;
+        if (order == TemplateSort.match && term.isEmpty()) order = TemplateSort.newest;
         String key = switch (order) {
-            case "rated" -> "rank.score";
-            case "used" -> "t.use_count";
-            case "newest" -> "t.first_listed_at";
-            case "match" -> "case when lower(t.name)=:term then 2 when " + TITLE_PHRASE + " then 1 else 0 end";
-            default -> throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_SORT", "Choose a directory sort.");
+            case rated -> "rank.score";
+            case used -> "t.use_count";
+            case newest -> "t.first_listed_at";
+            case match -> "case when lower(t.name)=:term then 2 when " + TITLE_PHRASE + " then 1 else 0 end";
         };
 
         var args = new HashMap<String,Object>();
         args.put("viewer", viewer);
         args.put("term", term);
         args.put("handle", handle);
-        String scope = replay.fingerprint(viewer, term, filters, order, handle, favourites);
+        String scope = replay.fingerprint(viewer, term, filters, order.getValue(), handle, favourites);
         var boundary = Boundary.decode(cursor, scope, order);
         if (boundary != null) {
             args.put("boundary", boundary.value());
@@ -117,9 +116,9 @@ class TemplateDirectory {
 
         var eligibility = new StringBuilder();
         if (handle.isEmpty()) eligibility.append(AUTHORS);
-        if (order.equals("rated")) eligibility.append(" join template_rankings rank on rank.id=t.id ");
+        if (order == TemplateSort.rated) eligibility.append(" join template_rankings rank on rank.id=t.id ");
         eligibility.append(" where t.listed and ").append(handle.isEmpty() ? VISIBLE : "t.owner_id=(select id from author)");
-        if (order.equals("rated")) eligibility.append(" and exists(select 1 from template_ratings r where r.template_id=t.id) ");
+        if (order == TemplateSort.rated) eligibility.append(" and exists(select 1 from template_ratings r where r.template_id=t.id) ");
         if (favourites) eligibility.append(" and exists(select 1 from template_favourites f where f.account_id=:viewer and f.template_id=t.id)");
 
         String from = " from templates t " + eligibility;
@@ -132,7 +131,7 @@ class TemplateDirectory {
         if (!term.isEmpty()) filter.append(" and ").append(TITLE_MATCH);
         boolean unscoped = handle.isEmpty() && !favourites;
         String page;
-        if (order.equals("match") && SIMPLE_WORD.matcher(term).matches()) {
+        if (order == TemplateSort.match && SIMPLE_WORD.matcher(term).matches()) {
             // For one word every non-exact match has rank 1. Give both tiers their own index order.
             String exact = "select t.id,2 as k" + from + " and lower(t.name)=:term" + tagFilter
                     + tierBoundary(boundary, 2) + " order by t.id desc limit 21";
@@ -143,7 +142,7 @@ class TemplateDirectory {
                     + " order by k desc,id desc limit 21";
         } else {
             String after = boundary == null ? "" : boundary.predicate(key);
-            boolean probe = unscoped && !order.equals("match") && (!term.isEmpty() || filters.size() > 1);
+            boolean probe = unscoped && order != TemplateSort.match && (!term.isEmpty() || filters.size() > 1);
             page = selectPage(key, from + after, filter.toString(), probe);
         }
 
@@ -158,7 +157,7 @@ class TemplateDirectory {
         } else {
             sql += cards + " order by page.k desc,t.id desc";
         }
-        boolean byDate = order.equals("newest");
+        boolean byDate = order == TemplateSort.newest;
         return jdbc.sql(sql).params(args).query(rs -> {
             var result = new ListingPage(new ArrayList<>());
             while (rs.next()) {
@@ -205,16 +204,16 @@ class TemplateDirectory {
             return " and (" + key + ",t.id)<(cast(:boundary as " + cast + "),:lastId)";
         }
 
-        static Boundary decode(String cursor, String scope, String order) {
+        static Boundary decode(String cursor, String scope, TemplateSort order) {
             if (cursor == null) return null;
             try {
                 String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\\|", 3);
                 if (parts.length != 3 || !scope.equals(parts[0])) throw new IllegalArgumentException();
                 String cast = switch (order) {
-                    case "newest" -> { java.time.OffsetDateTime.parse(parts[1]); yield "timestamptz"; }
-                    case "used" -> { Long.parseLong(parts[1]); yield "bigint"; }
-                    case "match" -> { Integer.parseInt(parts[1]); yield "integer"; }
-                    default -> { new java.math.BigDecimal(parts[1]); yield "numeric"; }
+                    case newest -> { java.time.OffsetDateTime.parse(parts[1]); yield "timestamptz"; }
+                    case used -> { Long.parseLong(parts[1]); yield "bigint"; }
+                    case match -> { Integer.parseInt(parts[1]); yield "integer"; }
+                    case rated -> { new java.math.BigDecimal(parts[1]); yield "numeric"; }
                 };
                 return new Boundary(parts[1], UUID.fromString(parts[2]), cast);
             } catch (IllegalArgumentException | java.time.DateTimeException invalid) {

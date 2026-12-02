@@ -33,6 +33,18 @@ maven() {
     (cd backend && ./mvnw --batch-mode --no-transfer-progress "$@")
 }
 
+api_generate() {
+    local goal=org.openapitools:openapi-generator-maven-plugin:generate
+    local executions=()
+    case "${1:-all}" in
+        all) executions=(generate-sources "$goal@generate-typescript") ;;
+        java) executions=(generate-sources) ;;
+        client) executions=("$goal@generate-typescript") ;;
+        *) echo "Usage: $0 api:generate [java|client]" >&2; return 2 ;;
+    esac
+    backend/mvnw -q -B -ntp -f backend/pom.xml "${executions[@]}"
+}
+
 backend_verify() {
     local socket
     if [[ "$(uname -s)" == Darwin && -z "${DOCKER_HOST:-}" && ! -S /var/run/docker.sock ]]; then
@@ -140,7 +152,7 @@ case "${1:-}" in
             awk 'tolower($0) ~ /(^|[^[:alpha:]])(error|fatal|panic)([^[:alpha:]]|$)/ { print; fflush() }'
         ;;
     api:generate)
-        maven generate-sources org.openapitools:openapi-generator-maven-plugin:generate@generate-typescript
+        api_generate "${2:-}"
         ;;
     backend)
         profile="${2:-${SPRING_PROFILES_ACTIVE:-local}}"
@@ -182,7 +194,7 @@ case "${1:-}" in
         fi
         ;;
     check)
-        "$0" api:generate
+        "$0" api:generate client
         "$0" backend:verify
         python3 scripts/export-ui-icons.py --check
         pnpm typecheck
@@ -191,7 +203,8 @@ case "${1:-}" in
         ;;
     *)
         cat >&2 <<EOF
-Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|api:generate|backend:verify|check}
+Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|backend:verify|check}
+       $0 api:generate [java|client]
        $0 {notifications|moderation}:{up|down}
        $0 {backend|mobile|ios|android} [local|dev|prod]
        $0 observability:{up|down|status} [metrics|infra|traces|crash|full]

@@ -136,6 +136,7 @@
                         <goals><goal>generate</goal></goals>
                         <configuration>
                             <inputSpec>${openapi.spec}</inputSpec>
+                            <cleanupOutput>true</cleanupOutput>
                             <generatorName>spring</generatorName>
                             <library>spring-boot</library>
                             <apiPackage>app.howuliking.generated.api</apiPackage>
@@ -150,6 +151,7 @@
                                 <useSpringBoot4>true</useSpringBoot4>
                                 <useJackson3>true</useJackson3>
                                 <useSpringBuiltInValidation>true</useSpringBuiltInValidation>
+                                <hideGenerationTimestamp>true</hideGenerationTimestamp>
                                 <openApiNullable>false</openApiNullable>
                                 <documentationProvider>none</documentationProvider>
                                 <annotationLibrary>none</annotationLibrary>
@@ -162,6 +164,7 @@
                         <goals><goal>generate</goal></goals>
                         <configuration>
                             <inputSpec>${openapi.spec}</inputSpec>
+                            <cleanupOutput>true</cleanupOutput>
                             <generatorName>typescript-fetch</generatorName>
                             <output>${project.basedir}/../packages/api-client/generated</output>
                             <addCompileSourceRoot>false</addCompileSourceRoot>

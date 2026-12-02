@@ -288,6 +288,7 @@ test('Discover restores an account’s saved browse sort and starts text searche
     assert.equal(requests.at(-1).sort, 'rated');
     assert.equal(fixture.storage.get('hul-discover-sort:viewer'), 'used');
     await screen.close();
+    fixture.storage.set('hul-discover-sort:other', 'toString');
     screen = await open('other');
     await settleSearch();
     assert.equal(requests.at(-1).sort, 'newest');

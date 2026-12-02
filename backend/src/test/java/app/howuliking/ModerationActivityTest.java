@@ -956,6 +956,33 @@ class ModerationActivityTest {
     }
 
     @Test
+    void paginationQueryEnumsKeepTheirWireValuesAndRejectUnknownValues() throws Exception {
+        UUID viewer = profile(UUID.randomUUID(), "list_viewer");
+        String rounds = "/v1/me/rounds";
+        String discovery = "/v1/template-directory";
+        String activity = "/v1/activity/feed";
+
+        for (String sort : List.of("DATE", "COMPLETION", "AVERAGE", "")) {
+            http.perform(get(rounds).with(as(viewer)).param("sort", sort)).andExpect(status().isOk());
+        }
+        http.perform(get(rounds).with(as(viewer))).andExpect(status().isOk());
+        http.perform(get(rounds).with(as(viewer)).param("sort", "newest")).andExpect(status().isBadRequest());
+
+        for (String sort : List.of("match", "newest", "rated", "used")) {
+            http.perform(get(discovery).with(as(viewer)).param("sort", sort)).andExpect(status().isOk());
+        }
+        http.perform(get(discovery).with(as(viewer))).andExpect(status().isOk());
+        http.perform(get(discovery).with(as(viewer)).param("sort", "RATED")).andExpect(status().isBadRequest());
+
+        for (String view : List.of("ACTIVE_VOTING", "PENDING", "HISTORY", "NOTIFICATIONS", "SUBMITTED_VOTES")) {
+            http.perform(get(activity).with(as(viewer)).param("view", view)).andExpect(status().isOk());
+        }
+        http.perform(get(activity).with(as(viewer))).andExpect(status().isBadRequest());
+        http.perform(get(activity).with(as(viewer)).param("view", "")).andExpect(status().isBadRequest());
+        http.perform(get(activity).with(as(viewer)).param("view", "all")).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void listingIsAtomicAndDirectoryCursorsBelongToOneViewerAndFilter() throws Exception {
         UUID owner = profile(UUID.randomUUID(), "atomic_author");
         UUID viewer = profile(UUID.randomUUID(), "cursor_viewer");

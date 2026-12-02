@@ -17,6 +17,7 @@ import app.howuliking.DirectoryPage;
 import app.howuliking.PageAnchor;
 import app.howuliking.PageSizes;
 import app.howuliking.generated.api.ActivityApi;
+import app.howuliking.generated.model.ActivityFeedView;
 import app.howuliking.generated.model.ActivityItem;
 import app.howuliking.generated.model.ActivityItem.KindEnum;
 import app.howuliking.generated.model.ActivityPage;
@@ -59,22 +60,20 @@ class ActivityController implements ActivityApi {
     }
 
     @Override
-    public ResponseEntity<ActivityPage> listActivityFeed(String view, String cursor, String q, String ifNoneMatch, Boolean includeAllVotesIn) {
+    public ResponseEntity<ActivityPage> listActivityFeed(ActivityFeedView view, String cursor, String q, String ifNoneMatch,
+            Boolean includeAllVotesIn) {
         UUID owner = activeUser();
-        if (!List.of("ACTIVE_VOTING", "PENDING", "HISTORY", "NOTIFICATIONS", "SUBMITTED_VOTES").contains(view)) {
-            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ACTIVITY_VIEW", "Choose an activity view.");
-        }
         PageAnchor anchor;
         try {
             anchor = cursor == null ? null : PageAnchor.parse(cursor);
         } catch (DateTimeException | IllegalArgumentException invalid) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the activity feed.");
         }
-        return conditional.of("SUBMITTED_VOTES".equals(view)
+        return conditional.of(view == ActivityFeedView.SUBMITTED_VOTES
                 ? submittedVotes(owner, anchor, q) : feedPage(owner, view, anchor, q, Boolean.TRUE.equals(includeAllVotesIn)));
     }
 
-    private ActivityPage feedPage(UUID owner, String view, PageAnchor anchor, String q, boolean includeAllVotesIn) {
+    private ActivityPage feedPage(UUID owner, ActivityFeedView view, PageAnchor anchor, String q, boolean includeAllVotesIn) {
         var items = jdbc.sql("""
                 with feed as (
                     select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
@@ -100,10 +99,10 @@ class ActivityController implements ActivityApi {
                     end as round_question_count
                 from page left join rounds r on :votingOnly and r.id = page.entity_id
                 order by page.sort_at desc, page.id desc
-                """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", !"HISTORY".equals(view))
+                """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", view != ActivityFeedView.HISTORY)
                 .param("includeAllVotesIn", includeAllVotesIn)
-                .param("allStates", "NOTIFICATIONS".equals(view))
-                .param("votingOnly", "ACTIVE_VOTING".equals(view))
+                .param("allStates", view == ActivityFeedView.NOTIFICATIONS)
+                .param("votingOnly", view == ActivityFeedView.ACTIVE_VOTING)
                 .param("time", anchor == null ? null : anchor.time())
                 .param("id", anchor == null ? null : anchor.id()).param("limit", PageSizes.ACTIVITY + 1)
                 .query((result, row) -> activityItem(result)
@@ -174,7 +173,8 @@ class ActivityController implements ActivityApi {
                 select read_at from opening
                 """).param("owner", owner).param("includeAllVotesIn", includeCompletion).query(OffsetDateTime.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(feedPage(owner, "NOTIFICATIONS", null, null, includeCompletion).markedReadAt(markedAt.toString()));
+                .body(feedPage(owner, ActivityFeedView.NOTIFICATIONS, null, null, includeCompletion)
+                        .markedReadAt(markedAt.toString()));
     }
 
     @Override

@@ -18,6 +18,7 @@ fi
 keystore=$(realpath "$keystore")
 password_file=$(realpath "$password_file")
 firebase_config=$(realpath "$firebase_config")
+"$repo/scripts/dev" api:generate client
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export JAVA_HOME="${MOBILE_ANDROID_JAVA_HOME:-$(/usr/libexec/java_home -F -v 17)}"
 export APP_PROFILE=dev EXPO_NO_DOTENV=1 NODE_ENV=production MOBILE_PUSH_REQUIRED=true MOBILE_FIREBASE_ANDROID_ENABLED=true
@@ -44,10 +45,6 @@ esac
 # Expo prebuild and native modules write into the source and dependency trees.
 # Isolate them from simulator builds, including their generated local-profile code.
 client_package="$repo/packages/api-client"
-if [[ ! -f "$client_package/generated/index.ts" ]]; then
-    echo "Generate the mobile client first with ./scripts/dev api:generate." >&2
-    exit 1
-fi
 umask 077
 mkdir -p "$repo/.dev/mobile"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/howuliking-android.XXXXXXXX")

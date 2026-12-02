@@ -206,8 +206,8 @@ paths:
       tags: [People]
       operationId: pageFriends
       parameters:
-        - {name: q, in: query, schema: {type: string, maxLength: 120}}
-        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+        - $ref: "#/components/parameters/ListSearch"
+        - $ref: "#/components/parameters/ListCursor"
         - {name: groupId, in: query, schema: {type: string, format: uuid}}
         - {name: membersOnly, in: query, description: Return only members of the specified group., schema: {type: boolean}}
       responses:
@@ -222,8 +222,8 @@ paths:
       tags: [People]
       operationId: pageRequests
       parameters:
-        - {name: q, in: query, schema: {type: string, maxLength: 120}}
-        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+        - $ref: "#/components/parameters/ListSearch"
+        - $ref: "#/components/parameters/ListCursor"
         - {name: requestId, in: query, description: Match one visible pending request by ID., schema: {type: string, format: uuid}}
       responses:
         '200':
@@ -237,8 +237,8 @@ paths:
       tags: [People]
       operationId: pageBlocks
       parameters:
-        - {name: q, in: query, schema: {type: string, maxLength: 120}}
-        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+        - $ref: "#/components/parameters/ListSearch"
+        - $ref: "#/components/parameters/ListCursor"
       responses:
         '200':
           description: Success
@@ -251,8 +251,8 @@ paths:
       tags: [Groups]
       operationId: pageGroups
       parameters:
-        - {name: q, in: query, schema: {type: string, maxLength: 120}}
-        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+        - $ref: "#/components/parameters/ListSearch"
+        - $ref: "#/components/parameters/ListCursor"
       responses:
         '200':
           description: Success
@@ -279,8 +279,8 @@ paths:
       tags: [Templates]
       operationId: pageTemplates
       parameters:
-        - {name: q, in: query, schema: {type: string, maxLength: 120}}
-        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+        - $ref: "#/components/parameters/ListSearch"
+        - $ref: "#/components/parameters/ListCursor"
       responses:
         '200':
           description: Success
@@ -312,7 +312,7 @@ paths:
       operationId: pageModerationFlags
       description: Pending private-beta observations on currently published items, newest first. Owner access only.
       parameters:
-        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+        - $ref: "#/components/parameters/ListCursor"
       responses:
         '200':
           description: Stored model or rule outcomes without original content
@@ -380,7 +380,7 @@ paths:
       tags: [Moderation]
       operationId: pageReports
       parameters:
-        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+        - $ref: "#/components/parameters/ListCursor"
       responses:
         '200':
           description: Success
@@ -833,12 +833,12 @@ paths:
       operationId: searchListings
       description: Title keywords match across punctuation. An author search includes current portfolio totals on its first page, including when filters match no editions.
       parameters:
-        - {name: q, in: query, schema: {type: string, maxLength: 120}}
+        - $ref: "#/components/parameters/ListSearch"
         - {name: tags, in: query, schema: {type: string, maxLength: 120}}
-        - {name: sort, in: query, schema: {type: string, pattern: "^(match|newest|rated|used)$"}}
+        - {name: sort, in: query, schema: {$ref: "#/components/schemas/TemplateSort"}}
         - {name: author, in: query, schema: {type: string, maxLength: 120}}
         - {name: favourites, in: query, schema: {type: boolean}}
-        - {name: cursor, in: query, schema: {type: string, maxLength: 256}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 256}, description: Use the previous page cursor with the same search and sort.}
       responses:
         '200':
           description: Success
@@ -1139,11 +1139,7 @@ paths:
           in: "query"
           required: false
           schema:
-            type: "string"
-            enum:
-              - "DATE"
-              - "COMPLETION"
-              - "AVERAGE"
+            "$ref": "#/components/schemas/RoundSort"
         -
           name: "includeHidden"
           in: "query"
@@ -1182,17 +1178,12 @@ paths:
           name: "cursor"
           in: "query"
           required: false
-          description: "Cursor from the previous page with the same filters."
+          description: "Use the previous page cursor with the same filters and sort."
           schema:
             type: "string"
             maxLength: 160
-        - {name: q, in: query, schema: {type: string, maxLength: 120}}
-        -
-          name: "If-None-Match"
-          in: "header"
-          required: false
-          schema:
-            type: "string"
+        - $ref: "#/components/parameters/ListSearch"
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
           description: "Success"
@@ -1202,8 +1193,7 @@ paths:
                 "$ref": "#/components/schemas/RoundPage"
           headers:
             ETag:
-              schema:
-                type: "string"
+              "$ref": "#/components/headers/EntityTag"
         "304":
           description: "Not modified"
         default:
@@ -1358,12 +1348,7 @@ paths:
           schema:
             type: "string"
             format: "uuid"
-        -
-          name: "If-None-Match"
-          in: "header"
-          required: false
-          schema:
-            type: "string"
+        - $ref: "#/components/parameters/IfNoneMatch"
         - name: includeBallots
           in: query
           description: Include individual ballots for the host. Set to false for summary refreshes.
@@ -1385,8 +1370,7 @@ paths:
                 "$ref": "#/components/schemas/RoundResults"
           headers:
             ETag:
-              schema:
-                type: "string"
+              "$ref": "#/components/headers/EntityTag"
         "304":
           description: "Not modified"
         default:
@@ -1542,34 +1526,23 @@ paths:
           in: "query"
           required: true
           schema:
-            type: "string"
-            enum:
-              - "ACTIVE_VOTING"
-              - "PENDING"
-              - "HISTORY"
-              - "NOTIFICATIONS"
-              - "SUBMITTED_VOTES"
+            "$ref": "#/components/schemas/ActivityFeedView"
         -
           name: "cursor"
           in: "query"
-          description: "Cursor from the previous page of this view."
+          description: "Use the previous page cursor with the same view and search."
           schema:
             type: "string"
             maxLength: 128
-        - {name: q, in: query, schema: {type: string, maxLength: 120}}
-        -
-          name: "If-None-Match"
-          in: "header"
-          schema:
-            type: "string"
+        - $ref: "#/components/parameters/ListSearch"
+        - $ref: "#/components/parameters/IfNoneMatch"
         - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Activity page"
           headers:
             ETag:
-              schema:
-                type: "string"
+              "$ref": "#/components/headers/EntityTag"
           content:
             "application/json":
               schema:
@@ -1778,7 +1751,41 @@ paths:
         default:
           "$ref": "#/components/responses/Problem"
 components:
+  headers:
+    EntityTag:
+      description: Validator for the current authorized representation.
+      schema: {type: string}
+  parameters:
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: Entity tag from a previous response for the same request.
+      schema: {type: string}
+    ListSearch:
+      name: q
+      in: query
+      schema: {type: string, maxLength: 120}
+    ListCursor:
+      name: cursor
+      in: query
+      description: Pass the previous page cursor unchanged with the same filters.
+      schema: {type: string, maxLength: 512}
   schemas:
+    NextCursor:
+      type: string
+      description: Opaque cursor for the next page. Absence indicates the final page.
+    RoundSort:
+      type: string
+      description: Hosted round order. Defaults to DATE when omitted.
+      enum: [DATE, COMPLETION, AVERAGE]
+    TemplateSort:
+      type: string
+      description: Discover order. Omission selects best match for a title search and newest otherwise.
+      enum: [match, newest, rated, used]
+      x-enum-varnames: [match, newest, rated, used]
+    ActivityFeedView:
+      type: string
+      enum: [ACTIVE_VOTING, PENDING, HISTORY, NOTIFICATIONS, SUBMITTED_VOTES]
     ProductChoice:
       type: object
       required: [available, decided, enabled, noticeVersion]
@@ -2112,7 +2119,7 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Listing'}}
-        nextCursor: {type: string}
+        nextCursor: {$ref: "#/components/schemas/NextCursor"}
         authorTemplateCount: {type: integer}
         authorRatingCount: {type: integer, format: int64}
         authorStarSum: {type: integer, format: int64}
@@ -2206,31 +2213,31 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Person'}}
-        nextCursor: {type: string}
+        nextCursor: {$ref: "#/components/schemas/NextCursor"}
     RequestPage:
       type: object
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/FriendRequest'}}
-        nextCursor: {type: string}
+        nextCursor: {$ref: "#/components/schemas/NextCursor"}
     GroupPage:
       type: object
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/GroupSummary'}}
-        nextCursor: {type: string}
+        nextCursor: {$ref: "#/components/schemas/NextCursor"}
     TemplatePage:
       type: object
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Template'}}
-        nextCursor: {type: string}
+        nextCursor: {$ref: "#/components/schemas/NextCursor"}
     ModerationFlagPage:
       type: object
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/ModerationFlag'}}
-        nextCursor: {type: string}
+        nextCursor: {$ref: "#/components/schemas/NextCursor"}
     ModerationFlag:
       type: object
       required: [id, targetType, observedAt, result]
@@ -2248,7 +2255,7 @@ components:
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/QueueReport'}}
         modelFlagsEnabled: {type: boolean, description: The reviewer can open recorded private-beta model flags.}
-        nextCursor: {type: string}
+        nextCursor: {$ref: "#/components/schemas/NextCursor"}
     GroupSummary:
       type: object
       required: [id, name, memberCount]
@@ -2475,6 +2482,7 @@ components:
         nextCursor:
           type: "string"
           nullable: true
+          description: Opaque cursor for the next page. Absence or null indicates the final page.
       required:
         - "items"
     HiddenInput:
@@ -2733,7 +2741,7 @@ components:
           items:
             "$ref": "#/components/schemas/ActivityItem"
         nextCursor:
-          type: "string"
+          "$ref": "#/components/schemas/NextCursor"
         markedReadAt:
           type: "string"
           description: "Exact timestamp shared by rows marked during this inbox opening."

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, FlatList, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { DiscoveryApi, TemplatesApi, type Listing, type ListingPage, type PublicTemplate } from '@howuliking/api-client';
+import { DiscoveryApi, TemplatesApi, type Listing, type ListingPage, type PublicTemplate, type TemplateSort } from '@howuliking/api-client';
 import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy } from '@/phone-templates';
@@ -22,17 +22,17 @@ import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/t
 import { useFocusedReload } from '@/use-focused-reload';
 
 type CardProps = { sessionId: string; owner: string; onUse: (id: string) => void; onAuthor: (name: string) => void };
-const sorts = [
-  { key: 'match', label: 'Best match' },
-  { key: 'newest', label: 'Newest' },
-  { key: 'rated', label: 'Top rated' },
-  { key: 'used', label: 'Most used' },
-] as const;
-type DirectorySort = typeof sorts[number]['key'];
-type DefaultSort = Exclude<DirectorySort, 'match'>;
+const sortLabels: Record<TemplateSort, string> = {
+  match: 'Best match',
+  newest: 'Newest',
+  rated: 'Top rated',
+  used: 'Most used',
+};
+const sorts = Object.keys(sortLabels) as TemplateSort[];
+type DefaultSort = Exclude<TemplateSort, 'match'>;
 
 function isDefaultSort(value: string | null): value is DefaultSort {
-  return value === 'newest' || value === 'rated' || value === 'used';
+  return value !== null && value !== 'match' && Object.hasOwn(sortLabels, value);
 }
 function ratingSummary(subject: 'Template' | 'Portfolio', sum: number, count: number) {
   return count ? `${subject} rating ${(sum / count).toFixed(1)} out of 5 (${count} ${count === 1 ? 'rating' : 'ratings'})`
@@ -243,8 +243,8 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   const styles = useStyles();
   const [q, setQ] = useState(initialAuthor ? '@' + initialAuthor : '');
   const [tags, setTags] = useState<string[]>([]);
-  const [browseSort, setBrowseSort] = useState<DirectorySort>();
-  const [searchSort, setSearchSort] = useState<DirectorySort>('match');
+  const [browseSort, setBrowseSort] = useState<TemplateSort>();
+  const [searchSort, setSearchSort] = useState<TemplateSort>('match');
   const [defaultSort, setDefaultSort] = useState<{ owner: string; sort: DefaultSort }>();
   const [savingDefault, setSavingDefault] = useState(false);
   const [defaultError, setDefaultError] = useState('');
@@ -355,14 +355,14 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   return <FlatList data={page?.items ?? []} keyExtractor={item => item.id} ItemSeparatorComponent={Divider} contentContainerStyle={styles.content}
     keyboardShouldPersistTaps="handled" onEndReached={error ? undefined : next} ListHeaderComponent={<>{header}
       <SearchField outlined label={favourites ? 'Search templates' : 'Search titles or @username'} value={q} onChangeText={changeQuery} />
-      <Button label={'Filter and sort' + (sort === 'match' ? '' : ' · ' + sorts.find(s => s.key === sort)?.label) + (tags.length ? ' · ' + tags.map(templateTagLabel).join(', ') : '')}
+      <Button label={'Filter and sort' + (sort === 'match' ? '' : ' · ' + sortLabels[sort]) + (tags.length ? ' · ' + tags.map(templateTagLabel).join(', ') : '')}
         variant={filtersApplied ? 'primary' : 'secondary'} onPress={() => setFilters(true)} />
       {filters && <Dialog title="Filter and sort" closeLabel="Done" fixedHeader onClose={() => setFilters(false)}>
         <Text style={styles.heading}>Sort by</Text>
         <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
-          {sorts.map(s => <ChoiceRow key={s.key} role="radio"
-            label={!favourites && s.key === defaultSort?.sort ? s.label + ' · Default' : s.label}
-            checked={sort === s.key} onPress={() => hasSearch ? setSearchSort(s.key) : setBrowseSort(s.key)} />)}
+          {sorts.map(option => <ChoiceRow key={option} role="radio"
+            label={!favourites && option === defaultSort?.sort ? sortLabels[option] + ' · Default' : sortLabels[option]}
+            checked={sort === option} onPress={() => hasSearch ? setSearchSort(option) : setBrowseSort(option)} />)}
         </View>
         {sort === 'rated' && <Text style={styles.meta}>Rank considers both the average and the number of ratings.</Text>}
         {!favourites && !hasSearch && isDefaultSort(sort) && sort !== defaultSort?.sort &&

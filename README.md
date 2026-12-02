@@ -172,7 +172,15 @@ For local Compose runs without a sender, leave `NOTIFICATION_METRICS_TARGETS` em
 
 This regenerates the API client, runs Spring integration tests against disposable PostgreSQL and S3Mock containers, and runs the Expo type check and mobile unit tests. On macOS, start the Podman machine before running checks. The launcher uses `/var/run/docker.sock` when present and discovers the Podman machine socket when the standard socket is absent. An explicit `DOCKER_HOST` takes precedence.
 
-Edit [`backend/openapi/openapi.yaml`](backend/openapi/openapi.yaml) to change mobile endpoints. Maven generates Java interfaces and DTOs during the backend build. `./scripts/dev api:generate` also generates the TypeScript Fetch client consumed by `apps/mobile`. Flyway migrations live under `db-migrations/src/main/resources/db/migration`.
+### API contract and code generation
+
+Edit [the OpenAPI contract](backend/openapi/openapi.yaml) first when changing a mobile endpoint. Run `./scripts/dev api:generate` to regenerate the Spring interfaces and DTOs and the TypeScript Fetch client. Use `api:generate java` or `api:generate client` when you only need one output. Generation uses the pinned Maven plugin and clears its output folders so removed operations and models disappear. It runs with the JDK and Maven dependencies available. Maven regenerates Java during the backend build, and the signed APK and EAS build regenerate the mobile client during their build. The generated outputs are ignored by Git.
+
+- Define API enum values once under `components.schemas` and reference the named type from query parameters and DTOs. Import the generated types in controllers and mobile. Keep UI labels, display order and preferences beside the controls. Preserve shipped wire values. Discover uses `x-enum-varnames` so Spring's query binding accepts the existing lowercase values.
+- Reuse parameter, response and header components when their constraints agree. A paginated response has typed `items` and a continuation cursor. Pass the cursor unchanged with the same filters and sort. Keep each endpoint's cursor limit and end-of-list behavior compatible with installed apps.
+- For future changes, reuse the template visibility enum across inputs and the problem response shape for new documented errors. Check whether each idempotency key is required and which limits apply before sharing its parameter definition. Keep signed uploads, session refresh and authorization in the existing transport and service layers.
+
+Run `./scripts/dev check` after contract changes. For an enum or parameter migration, verify the existing wire values and the server's rejection of unsupported values through Spring MVC. Flyway migrations live under `db-migrations/src/main/resources/db/migration`.
 
 With local Kratos, Mailpit, and Spring running on the default ports, run `node scripts/test-local-auth.mjs` to exercise real email codes, verified address changes, signed-token validation, protected round images and profile pictures, upload retries, session revocation, and deletion using synthetic accounts.
 

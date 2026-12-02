@@ -26,8 +26,10 @@ class DiscoveryController implements DiscoveryApi {
         return accounts.requireTerms(CurrentUser.accountId(SecurityContextHolder.getContext().getAuthentication(),accounts));
     }
 
-    public ResponseEntity<ListingPage> searchListings(String q,String tags,String sort,String author,Boolean favourites,String cursor) {
-        return ResponseEntity.ok(directory.search(viewer(),q,tags,sort,author,Boolean.TRUE.equals(favourites),cursor));
+    @Override
+    public ResponseEntity<ListingPage> searchListings(String q, String tags, TemplateSort sort, String author,
+            Boolean favourites, String cursor) {
+        return ResponseEntity.ok(directory.search(viewer(), q, tags, sort, author, Boolean.TRUE.equals(favourites), cursor));
     }
 
     @Override

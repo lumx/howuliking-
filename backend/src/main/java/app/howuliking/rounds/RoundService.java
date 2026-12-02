@@ -27,6 +27,7 @@ import app.howuliking.generated.model.RecipientSelection;
 import app.howuliking.generated.model.Round;
 import app.howuliking.generated.model.RoundCard;
 import app.howuliking.generated.model.RoundPage;
+import app.howuliking.generated.model.RoundSort;
 import app.howuliking.media.ContentScreeningService;
 import app.howuliking.media.ContentScreeningService.TextSurface;
 import app.howuliking.media.MediaService;
@@ -308,21 +309,21 @@ public class RoundService {
         }
     }
 
-    public RoundPage list(UUID owner, String sort, boolean includeHidden, boolean openOnly, String month, Integer year,
+    public RoundPage list(UUID owner, RoundSort sort, boolean includeHidden, boolean openOnly, String month, Integer year,
             String timeZone, String cursor, String q) {
         OffsetDateTime start = null;
         OffsetDateTime end = null;
         int legacyOffset = 0;
         PageAnchor anchor = null;
         BigDecimal rank = null;
-        String sortOrder = sort == null ? "DATE" : sort;
+        RoundSort sortOrder = sort == null ? RoundSort.DATE : sort;
         try {
             if (cursor != null) {
                 if (cursor.matches("[0-9]{1,10}")) {
                     legacyOffset = Integer.parseInt(cursor);
                 } else {
                     var fields = cursor.split("~", 3);
-                    if (fields.length != 3 || !sortOrder.equals(fields[0])) {
+                    if (fields.length != 3 || !sortOrder.getValue().equals(fields[0])) {
                         throw new IllegalArgumentException("Invalid round cursor");
                     }
                     rank = new BigDecimal(fields[1]);
@@ -342,9 +343,9 @@ public class RoundService {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ROUND_FILTER", "Choose a valid month and date range.");
         }
         String order = switch (sortOrder) {
-            case "COMPLETION" -> "coalesce(s.voted_count::numeric / nullif(s.invited_count, 0), -1)";
-            case "AVERAGE" -> "coalesce(round(s.score_total::numeric / nullif(s.score_count, 0), 1), -1)";
-            default -> "0::numeric";
+            case COMPLETION -> "coalesce(s.voted_count::numeric / nullif(s.invited_count, 0), -1)";
+            case AVERAGE -> "coalesce(round(s.score_total::numeric / nullif(s.score_count, 0), 1), -1)";
+            case DATE -> "0::numeric";
         };
         List<RankedRound> rows = jdbc.sql("""
                 with filtered as (
@@ -375,7 +376,7 @@ public class RoundService {
         if (rows.size() > PageSizes.ROUNDS) {
             var last = rows.get(PageSizes.ROUNDS - 1);
             var position = new PageAnchor(last.card().getOpenedAt(), last.card().getId());
-            page.nextCursor(sortOrder + "~" + last.rank().toPlainString() + "~" + position.encode());
+            page.nextCursor(sortOrder.getValue() + "~" + last.rank().toPlainString() + "~" + position.encode());
         }
         return page;
     }

@@ -977,9 +977,10 @@ class AppFlowTest {
     void hostedRoundCursorKeepsItsBoundaryWhenAnotherRoundAppearsAtTheTop() throws Exception {
         UUID host = profile("cursorhost");
         seedHostedRounds(host, 101);
-        var first = http.perform(get("/v1/me/rounds").with(as(host)).param("sort", "DATE"))
+        var first = http.perform(get("/v1/me/rounds").with(as(host)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(100)).andReturn();
         String cursor = field(first, "nextCursor");
+        assertThat(cursor).startsWith("DATE~");
         seedHostedRounds(host, 1);
         http.perform(get("/v1/me/rounds").with(as(host)).param("sort", "DATE").param("cursor", cursor))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))

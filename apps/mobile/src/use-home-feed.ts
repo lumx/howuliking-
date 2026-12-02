@@ -4,8 +4,8 @@ import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { getNetworkStateAsync } from 'expo-network';
 import {
-  ActivityApi, FetchError, ResponseError, RoundsApi, type ActivityItem, type ListActivityFeedViewEnum, type ListRoundsRequest,
-  type RoundCard,
+  ActivityApi, FetchError, ResponseError, RoundsApi, type ActivityFeedView, type ActivityItem, type ActivityPage,
+  type ApiResponse, type ListRoundsRequest, type RoundCard, type RoundPage,
 } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
@@ -35,7 +35,7 @@ type FeedWindow = {
 type FeedWindows = Partial<Record<FeedView, FeedWindow>>;
 type FeedSection = { title: string; data: FeedItem[] };
 
-const activityViews: Record<ActivityView, ListActivityFeedViewEnum> = {
+const activityViews: Record<ActivityView, ActivityFeedView> = {
   active: 'ACTIVE_VOTING',
   notifications: 'NOTIFICATIONS',
   submitted: 'SUBMITTED_VOTES',
@@ -330,9 +330,9 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
   };
 }
 
-async function fetchPage<T>(
-  request: () => Promise<{ raw: Response; value(): Promise<{ items: T[]; nextCursor?: string | null }> }>,
-): Promise<FeedPage<T> | undefined> {
+async function fetchPage(
+  request: () => Promise<ApiResponse<RoundPage | ActivityPage>>,
+): Promise<FeedPage<FeedItem> | undefined> {
   try {
     const response = await request();
     const page = await response.value();

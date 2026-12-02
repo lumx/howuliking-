@@ -1,3 +1,4 @@
+import type { RoundSort } from '@howuliking/api-client';
 import { GalleryIcon } from '@/components/gallery-icon';
 import { type ReactNode, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
@@ -12,10 +13,9 @@ export const feedViews = {
 } as const;
 export type HomeView = keyof typeof feedViews;
 
-const sortOptions = { DATE: 'Recent', COMPLETION: 'Completion', AVERAGE: 'Average' } as const;
-type Sort = keyof typeof sortOptions;
+const sortOptions: Record<RoundSort, string> = { DATE: 'Recent', COMPLETION: 'Completion', AVERAGE: 'Average' };
 
-export type RoundFilters = { sort: Sort; includeHidden: boolean; year?: number; month?: number };
+export type RoundFilters = { sort: RoundSort; includeHidden: boolean; year?: number; month?: number };
 export const defaultRoundFilters: RoundFilters = { sort: 'DATE', includeHidden: false };
 
 const currentYear = new Date().getFullYear();
@@ -66,7 +66,7 @@ export function FeedFilters({ filters, onApply, onClose }: {
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} bounces={false}>
             <View style={styles.content}>
               <FilterGroup label="Sort by">
-                {(Object.keys(sortOptions) as Sort[]).map((sort) => (
+                {(Object.keys(sortOptions) as RoundSort[]).map((sort) => (
                   <Choice key={sort} selected={draft.sort === sort} onPress={() => setDraft({ ...draft, sort })}>
                     {sortOptions[sort]}
                   </Choice>
