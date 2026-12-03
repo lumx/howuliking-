@@ -4,6 +4,7 @@ import type { QuestionDraft } from '@/question-draft';
 import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
 import { isPhotoFrame, type PhotoFrame } from '@/photo-framing';
 import { isPhotoOverlay, maxPhotoOverlays, type PhotoOverlay } from '@/photo-overlays';
+import { isVotingDurationMinutes } from '@/round-deadline';
 
 export const roundReceiptStorageKey = (accountId: string) => `hul-round-send-receipt-${accountId}`;
 
@@ -52,12 +53,12 @@ export async function clearPendingRoundUpload(accountId: string) {
 export type RoundDraft = QuestionDraft & {
   title: string;
   closesAt?: string;
+  votingDurationMinutes?: number;
   photoName?: string;
   photoDetailName?: string;
   photoThumbnailName?: string;
   photoFrame?: PhotoFrame;
   photoOverlays?: PhotoOverlay[];
-  photoUploadKey?: string;
   photoRejected?: boolean;
   textRejected?: boolean;
   assetId?: string;
@@ -111,18 +112,6 @@ export async function copyDraftPhoto(accountId: string, uri: string, id: string)
   }
 }
 
-export async function copyDraftPhotoVariant(accountId: string, uri: string, id: string, variant: 'detail' | 'thumbnail') {
-  const source = new File(uri);
-  const photo = new File(Paths.document, `${draftPhotoPrefix(accountId)}prepared-${id}-${variant}.jpg`);
-  try {
-    await source.copy(photo);
-    return photo;
-  } catch (error) {
-    deleteDraftPhoto(photo);
-    throw error;
-  }
-}
-
 export function deleteDraftPhoto(photo?: File) {
   try {
     if (photo?.exists) photo.delete();
@@ -149,9 +138,9 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
     if (draft.closesAt !== undefined && (typeof draft.closesAt !== 'string' || !Number.isFinite(Date.parse(draft.closesAt)))) {
       delete draft.closesAt;
     }
+    if (draft.closesAt || !isVotingDurationMinutes(draft.votingDurationMinutes)) delete draft.votingDurationMinutes;
     if (draft.photoDetailName !== undefined && typeof draft.photoDetailName !== 'string') return undefined;
     if (draft.photoThumbnailName !== undefined && typeof draft.photoThumbnailName !== 'string') return undefined;
-    if (draft.photoUploadKey !== undefined && (typeof draft.photoUploadKey !== 'string' || !/^[a-f0-9-]{36}$/i.test(draft.photoUploadKey))) delete draft.photoUploadKey;
     if (draft.photoFrame !== undefined && !isPhotoFrame(draft.photoFrame)) return undefined;
     if (draft.photoOverlays !== undefined && (!Array.isArray(draft.photoOverlays)
       || draft.photoOverlays.length > maxPhotoOverlays || !draft.photoOverlays.every(isPhotoOverlay))) {

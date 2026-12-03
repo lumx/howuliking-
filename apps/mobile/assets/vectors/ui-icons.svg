@@ -143,4 +143,6 @@
   <text x="16" y="833" font-family="sans-serif" font-size="10">warning</text>
   <g id="info" transform="translate(96 792)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M12 7.5h.01 M12 11v5"/></g>
   <text x="96" y="833" font-family="sans-serif" font-size="10">info</text>
+  <g id="reorder" transform="translate(176 792)" fill="none" stroke="#201f28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18 M7 8l5-5 5 5 M7 16l5 5 5-5"/></g>
+  <text x="176" y="833" font-family="sans-serif" font-size="10">reorder</text>
 </svg>

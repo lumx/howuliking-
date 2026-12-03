@@ -6,7 +6,8 @@ import { registerProvider, mountProvider } from './provider-fixture.mjs';
 const react = JSON.stringify(import.meta.resolve('react'));
 registerProvider('notifications.tsx', {
   'expo-router': `import { useEffect } from ${react}; export const useFocusEffect = fn => useEffect(fn, [fn]), useRouter = () => ({});`,
-  'react-native': 'export const Text = ({children}) => { fixture.text?.push(children); return null; }, View = ({children}) => children;',
+  'react-native': `export const Text = ({children}) => { fixture.text?.push(children); return null; },
+    View = ({children}) => children, StyleSheet = { hairlineWidth: 1 };`,
   '@/components/account-screen': 'export const AccountScreen = ({children}) => children;',
   '@/components/done-button': 'export const exitScreen = () => {};',
   '@/components/gallery-art': 'export const GalleryBack = () => null;',

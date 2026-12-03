@@ -56,6 +56,7 @@ export type Template = { id: string; title: string; questions: Question[]; isPub
   description?: string; tagIds?: string[]; borrowed?: boolean; sourceId?: string; sourceShareId?: string;
   listed?: boolean; everListed?: boolean; editRevision?: number; phone?: boolean };
 type CreateRoundInput = {
+  votingDurationMinutes?: number;
   sourceEditionId?: string; measurementRevision?: string;
   audienceConfirmed?: boolean;
   closesAt?: string;
@@ -139,6 +140,7 @@ export const api = {
         title: body.title,
         audienceConfirmed: body.audienceConfirmed,
         closesAt: body.closesAt ? new Date(body.closesAt) : undefined,
+        votingDurationMinutes: body.votingDurationMinutes,
         assetId: body.assetId, sourceEditionId: body.measurementRevision ? body.sourceEditionId : undefined, measurementRevision: body.measurementRevision,
         questions: body.questions.map((item) => item.prompt),
         recipients: { friendIds: body.friendIds, groupIds: body.groupIds },

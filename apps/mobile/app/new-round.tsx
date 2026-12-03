@@ -24,24 +24,22 @@ import { AudienceCount, RecipientPicker, useAudience } from '@/components/recipi
 import { RoundSendFooter } from '@/components/round-send-footer';
 import { bannerFills, themedStyles, radius, roundPhotoAspectRatio, spacing, typography } from '@/theme';
 import { useData, useSession } from '@/state';
-import { clearRoundDraft, copyDraftPhoto, copyDraftPhotoVariant, deleteDraftPhoto, draftPhoto, readRoundDraft, saveRoundDraft, type RoundDraft } from '@/round-draft';
+import { clearRoundDraft, copyDraftPhoto, deleteDraftPhoto, draftPhoto, readRoundDraft, saveRoundDraft, type RoundDraft } from '@/round-draft';
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, recipientsForRoundSend, requiresAudienceReview, sendRoundDraft, type RoundDeliveryOutcome, type RoundDeliveryStage } from '@/round-delivery';
 import { testIds } from '@/test-ids';
 import { roundPhotoProgress, useRoundUpload } from '@/round-upload';
-import { centeredPhotoFrame, type PhotoFrame } from '@/photo-framing';
+import { centeredPhotoFrame, frameRectangles, photoSizeAfterRotation, type PhotoFrame } from '@/photo-framing';
 import { CropPreview, PhotoFramingEditor, usePhotoSize } from '@/components/photo-framing-editor';
-import { uploadDraftPhoto, PhotoProcessingError } from '@/photo-uploads';
-import { deletePhotoFile, PhotoPreparationError, preparePhoto } from '@/prepare-photo';
-import { PhotoProgressBar, PhotoProgressSummary, PhotoUploadedStatus, type PhotoProgress } from '@/components/photo-progress-bar';
+import { PhotoProgressBar, PhotoProgressSummary, RoundProgressRing, type PhotoProgress, type RoundPhotoProgress } from '@/components/photo-progress-bar';
 import { RoundDeadlineField } from '@/components/round-deadline-field';
 import { deadlineIssue, deadlineLabel, deadlinePassedMessage } from '@/round-deadline';
 import type { PhotoOverlay } from '@/photo-overlays';
 
 const noRecipients: string[] = [];
-const framingStepCount = 6; // Decode, encode both sizes, copy both files, then save the draft.
 type SendError = { message: string; next: 'upload' | 'replace' | 'send'; outcome?: RoundDeliveryOutcome };
 type PhotoError = { message: string; next?: 'retry' | 'settings' };
-type FramingPhoto = { uri: string; name: string; temporary: boolean; frame: PhotoFrame; overlays?: PhotoOverlay[] };
+type FramedPhoto = { uri: string; frame?: PhotoFrame; overlays?: PhotoOverlay[] };
+type FramingPhoto = FramedPhoto & { name: string; temporary: boolean; frame: PhotoFrame };
 type TemplateRequest = { id: string; revision: number; status: 'resolved' | 'error' };
 const rejectedTextMessage = 'Edit the title or questions to focus on things and experiences.';
 const sentStar = new Keyframe({
@@ -51,11 +49,6 @@ const sentStar = new Keyframe({
 
 function samePrompts(left: Question[], right: Question[]) {
   return left.length === right.length && left.every(({ prompt }, index) => prompt === right[index].prompt);
-}
-
-function sameDraftPhoto(left: RoundDraft, right: RoundDraft) {
-  return left.idempotencyKey === right.idempotencyKey && left.photoName === right.photoName
-    && left.photoUploadKey === right.photoUploadKey;
 }
 
 function blankDraft(): RoundDraft {
@@ -105,11 +98,6 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const [unsavedPhoto, setUnsavedPhoto] = useState<string>();
   const [framingPhoto, setFramingPhoto] = useState<FramingPhoto>();
   const [preparingPhoto, setPreparingPhoto] = useState(false);
-  const [uploadAttempt, setUploadAttempt] = useState(0);
-  const [draftTransfer, setDraftTransfer] = useState<{
-    key: string; label: string; percent?: number; failed?: boolean; renew?: boolean; replace?: boolean;
-  }>();
-  const [framingSteps, setFramingSteps] = useState(0);
   const [choosingPhoto, setChoosingPhoto] = useState(false);
   const [handledPicker, setHandledPicker] = useState<string>();
   const [dialog, setDialog] = useState<Template>();
@@ -117,7 +105,6 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const [templateRevision, setTemplateRevision] = useState(0);
 
   const currentDraft = useRef<RoundDraft>(undefined);
-  const pendingCommit = useRef<Promise<void>>(undefined);
   const finished = useRef(false);
   const publishingNow = useRef(false);
   const pickingPhoto = useRef(false);
@@ -155,7 +142,9 @@ function RoundComposer({ accountId }: { accountId: string }) {
 
   useEffect(() => () => {
     const pending = framingPhotoRef.current;
-    if (pending?.temporary && pending.name !== currentDraft.current?.photoName) deleteDraftPhoto(draftPhoto(accountId, pending.name));
+    if (!applyingFrame.current && pending?.temporary && pending.name !== currentDraft.current?.photoName) {
+      deleteDraftPhoto(draftPhoto(accountId, pending.name));
+    }
   }, [accountId]);
 
   useFocusEffect(useCallback(() => {
@@ -189,15 +178,10 @@ function RoundComposer({ accountId }: { accountId: string }) {
     setDraft(next);
   }, []);
 
-  const commitDraft = useCallback((next: RoundDraft) => {
-    const saved = saveRoundDraft(accountId, next).then(() => {
-      showDraft(next);
-      setSaveFailed(false);
-    });
-    pendingCommit.current = saved;
-    return saved.finally(() => {
-      if (pendingCommit.current === saved) pendingCommit.current = undefined;
-    });
+  const commitDraft = useCallback(async (next: RoundDraft) => {
+    await saveRoundDraft(accountId, next);
+    showDraft(next);
+    setSaveFailed(false);
   }, [accountId, showDraft]);
 
   const update = useCallback((change: Partial<RoundDraft>) => {
@@ -214,53 +198,6 @@ function RoundComposer({ accountId }: { accountId: string }) {
     showDraft(next);
     void saveEdits(next);
   }, [restoringPhoto, saveEdits, showDraft]);
-
-  const uploadKey = !demoMode && !backgroundBusy && !draft?.assetId && !publishPending ? draft?.photoUploadKey : undefined;
-  const detailName = draft?.photoDetailName;
-  const thumbnailName = draft?.photoThumbnailName;
-  useEffect(() => {
-    if (!uploadKey || !sessionId) return;
-    const controller = new AbortController();
-    const current = () => !controller.signal.aborted && isApiSessionCurrent(sessionId)
-      && currentDraft.current?.photoUploadKey === uploadKey;
-    async function run(key: string, session: string) {
-      const detail = draftPhoto(accountId, detailName);
-      const thumb = draftPhoto(accountId, thumbnailName);
-      setDraftTransfer({ key, label: 'Preparing upload…' });
-      try {
-        if (!detail || !thumb) throw new PhotoPreparationError();
-        const assetId = await uploadDraftPhoto(key, detail, thumb, session, controller.signal, (phase, percent) => {
-          if (current()) setDraftTransfer({ key, label: phase === 'uploading' ? 'Uploading photo…' : 'Checking photo…', percent });
-        });
-        // A crop save can change the upload key after storage confirms the write.
-        while (pendingCommit.current && current()) await pendingCommit.current.catch(() => {});
-        if (!current() || finished.current || publishingNow.current) return;
-        if (!assetId) {
-          setDraftTransfer({ key, label: 'Couldn’t confirm the photo upload. Retry to check it.', failed: true });
-          return;
-        }
-        // The host may have edited the questions or title during the transfer.
-        const next = { ...currentDraft.current!, assetId };
-        showDraft(next);
-        await saveEdits(next);
-      } catch (cause) {
-        const processing = cause instanceof PhotoProcessingError;
-        const problem = await describeApiError(cause, processing ? cause.message : 'Photo upload interrupted. Your draft is saved.');
-        const code = processing ? cause.code : problem.code;
-        const photoTextBlocked = code === 'TEXT_FLAGGED' || code === 'CONTENT_MODERATION_BLOCKED';
-        if (current()) setDraftTransfer({
-          key, label: photoTextBlocked ? 'This photo couldn’t be used. Your title and questions are saved.'
-            : !processing && !problem.status && !(cause instanceof PhotoPreparationError)
-              ? 'Couldn’t upload the photo. Check your connection.' : problem.message,
-          failed: true, renew: processing,
-          replace: cause instanceof PhotoPreparationError || photoTextBlocked
-            || code === 'PHOTO_FLAGGED' || code === 'INVALID_PHOTO' || code === 'IMAGE_TOO_LARGE',
-        });
-      }
-    }
-    void run(uploadKey, sessionId);
-    return () => controller.abort();
-  }, [accountId, detailName, saveEdits, sessionId, showDraft, thumbnailName, uploadAttempt, uploadKey]);
 
   const chooseTemplate = useCallback((template: Template) => {
     const current = currentDraft.current;
@@ -312,29 +249,11 @@ function RoundComposer({ accountId }: { accountId: string }) {
     if (!current || !pending || !visit || current.publishPending || publishingNow.current || finished.current
       || applyingFrame.current || !isPhotoSessionCurrent()) return;
     applyingFrame.current = true;
-    setFramingSteps(0);
-    const advance = () => setFramingSteps(completed => completed + 1);
     setPreparingPhoto(true);
-    let prepared: Awaited<ReturnType<typeof preparePhoto>> | undefined;
-    let detailPhoto: ReturnType<typeof draftPhoto>;
-    let thumbnailPhoto: ReturnType<typeof draftPhoto>;
     try {
-      prepared = await preparePhoto(pending.uri, 'ROUND', frame, advance, overlays);
-      detailPhoto = await copyDraftPhotoVariant(accountId, prepared.file.uri, randomUUID(), 'detail');
-      advance();
-      thumbnailPhoto = await copyDraftPhotoVariant(accountId, prepared.thumbnail!.uri, randomUUID(), 'thumbnail');
-      advance();
-      const latest = currentDraft.current;
-      if (editorVisit.current !== visit || framingPhotoRef.current !== pending || !isPhotoSessionCurrent()
-        || !latest || !sameDraftPhoto(latest, current) || latest.publishPending || finished.current) {
-        deleteDraftPhoto(detailPhoto);
-        deleteDraftPhoto(thumbnailPhoto);
-        return;
-      }
-      await commitDraft({ ...latest, photoName: pending.name, photoDetailName: detailPhoto.name,
-        photoThumbnailName: thumbnailPhoto.name, photoFrame: frame, photoOverlays: overlays?.length ? overlays : undefined,
-        photoUploadKey: randomUUID(), assetId: undefined, photoRejected: false });
-      advance();
+      await commitDraft({ ...current, photoName: pending.name, photoDetailName: undefined,
+        photoThumbnailName: undefined, photoFrame: frame, photoOverlays: overlays?.length ? overlays : undefined,
+        assetId: undefined, photoRejected: false });
       if (pending.temporary && pending.name !== current.photoName) deleteDraftPhoto(draftPhoto(accountId, current.photoName));
       deleteDraftPhoto(draftPhoto(accountId, current.photoDetailName));
       deleteDraftPhoto(draftPhoto(accountId, current.photoThumbnailName));
@@ -342,15 +261,10 @@ function RoundComposer({ accountId }: { accountId: string }) {
       setUnsavedPhoto(undefined);
       setSendError(undefined);
       setPhotoError(undefined);
-    } catch (cause) {
-      deleteDraftPhoto(detailPhoto);
-      deleteDraftPhoto(thumbnailPhoto);
-      if (editorVisit.current === visit) setPhotoError({ message: cause instanceof PhotoPreparationError
-        ? cause.message
-        : 'Couldn’t save this frame on your device. Free some space and try again.' });
+    } catch {
+      if (editorVisit.current === visit) setPhotoError({ message: 'Couldn’t save this frame on your device. Free some space and try again.' });
+      else if (pending.temporary) deleteDraftPhoto(draftPhoto(accountId, pending.name));
     } finally {
-      deletePhotoFile(prepared?.file);
-      deletePhotoFile(prepared?.thumbnail);
       applyingFrame.current = false;
       setPreparingPhoto(false);
     }
@@ -375,7 +289,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
     const stillEditing = () => editorVisit.current === visit && isPhotoSessionCurrent();
     const canSave = () => {
       const latest = currentDraft.current;
-      return stillEditing() && latest && sameDraftPhoto(latest, current) && !latest.publishPending && !finished.current;
+      return stillEditing() && latest === current && !finished.current;
     };
     let selected = retryUri;
     try {
@@ -462,20 +376,26 @@ function RoundComposer({ accountId }: { accountId: string }) {
   }
 
   const { title, photoName, photoDetailName, questions, friendIds, groupIds, step } = draft;
-  const sourceImage = draftPhoto(accountId, photoName)?.uri;
-  const image = draftPhoto(accountId, photoDetailName)?.uri ?? sourceImage;
-  const thumbnail = draftPhoto(accountId, draft.photoThumbnailName)?.uri ?? image;
+  const source = draftPhoto(accountId, photoName);
+  const sourcePhoto = source && { uri: source.uri, frame: draft.photoFrame ?? centeredPhotoFrame('legacy'), overlays: draft.photoOverlays };
+  const detail = draftPhoto(accountId, photoDetailName);
+  const thumb = draftPhoto(accountId, draft.photoThumbnailName);
+  const image = detail ? { uri: detail.uri } : sourcePhoto;
+  const thumbnail = thumb ? { uri: thumb.uri } : sourcePhoto ?? image;
+  const displayedPhoto = preparingPhoto && unsavedPhoto ? { uri: unsavedPhoto } : image;
+  const displayedThumb = preparingPhoto && unsavedPhoto ? { uri: unsavedPhoto } : thumbnail;
+  const canSendPhoto = Boolean(draft.assetId || sourcePhoto || (detail && thumb));
   const questionIssue = questionDraftError(draft);
   const pendingIssue = pendingQuestionError(draft);
-  const missingSavedPhoto = Boolean(photoName && !image && !draft.assetId);
+  const missingSavedPhoto = Boolean(photoName && !canSendPhoto);
   const photoIssue = draft.photoRejected ? 'Choose a different photo.' : missingSavedPhoto ? 'Choose your photo again to continue.'
-    : image || draft.assetId ? undefined : 'Choose or take a photo.';
+    : canSendPhoto ? undefined : 'Choose or take a photo.';
   const titleIssue = title.trim() ? undefined : 'Enter a round title.';
   const closingIssue = draft.publishPending ? undefined : deadlineIssue(draft.closesAt);
   const momentIssue = photoIssue ?? titleIssue ?? closingIssue;
   const canPreview = !momentIssue;
   const busy = stage !== undefined || photoBusy;
-  const replacePhoto = !draft.publishPending && (draft.photoRejected || sendError?.next === 'replace' || (!image && !draft.assetId));
+  const replacePhoto = !draft.publishPending && (draft.photoRejected || sendError?.next === 'replace' || !canSendPhoto);
   const retryUpload = sendError?.next === 'upload';
   const hasRecipients = Boolean(audience?.length);
 
@@ -539,7 +459,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
 
   async function publish(reviewedAudience = false) {
     const attempt = currentDraft.current && { ...currentDraft.current };
-    if (!sessionId || !attempt || (uploadKey && !attempt.assetId) || attempt.textRejected || photoBusy || pickingPhoto.current || publishingNow.current || finished.current) return;
+    if (!sessionId || !attempt || background.pending || attempt.textRejected || photoBusy || pickingPhoto.current || publishingNow.current || finished.current) return;
     if (attempt.audienceReviewRequired && !attempt.publishPending && !reviewedAudience) {
       openAudience();
       return;
@@ -576,6 +496,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
           publishRecipientIds: attempt.publishPending ? attempt.publishRecipientIds : recipients.friendIds }),
         publish: (assetId) => api.createRound({
           title: attempt.title.trim(), assetId, questions: attempt.questions, closesAt: attempt.closesAt,
+          votingDurationMinutes: attempt.votingDurationMinutes,
           sourceEditionId: attempt.sourceEditionId, measurementRevision: attempt.measurementRevision,
           audienceConfirmed: recipients.groupIds.length === 0 ? true : undefined,
           ...recipients, idempotencyKey: attempt.idempotencyKey,
@@ -624,10 +545,10 @@ function RoundComposer({ accountId }: { accountId: string }) {
     }
 
     if (phase === 'sending' && problem.code === 'PHOTO_NOT_FOUND') {
-      const next = { ...current, assetId: undefined, photoUploadKey: current.photoUploadKey ? randomUUID() : undefined, publishPending: false, publishRecipientIds: undefined };
+      const next = { ...current, assetId: undefined, publishPending: false, publishRecipientIds: undefined };
       showDraft(next);
       await saveEdits(next);
-      const stillAvailable = Boolean(draftPhoto(accountId, next.photoName));
+      const stillAvailable = Boolean(sourcePhoto || (detail && thumb));
       setSendError({
         message: stillAvailable ? 'The upload expired. Retry using the saved photo.'
           : 'The upload expired and the photo is no longer on this device. Choose a replacement below.',
@@ -693,7 +614,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
         <GalleryBack onPress={() => exitScreen(router)} />
         <Header title={title || 'Sending round'} />
         <MomentPreview title={title} image={image} questions={questions} closesAt={draft.closesAt}
-          uploaded={false} progress={photoProgress} />
+          votingDurationMinutes={draft.votingDurationMinutes} sendProgress={photoProgress} />
         {progress?.error ? <Notice persistent transient tone={progress.outcome === 'unknown' ? 'info' : 'error'} message={progress.error} /> : null}
         {!photoProgress && progress?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{progress.message}</Text> : null}
         {sendError?.message ? <Notice tone="error" message={sendError.message} /> : null}
@@ -721,21 +642,9 @@ function RoundComposer({ accountId }: { accountId: string }) {
         setPhotoError({ message: 'Couldn’t open Settings. Open your device settings or choose a photo from your library.', next: 'settings' });
       });
     } } : undefined;
-  const activeTransfer = uploadKey && draftTransfer?.key === uploadKey ? draftTransfer : undefined;
-  const retryDraftPhoto = () => {
-    if (activeTransfer?.renew) update({ photoUploadKey: randomUUID() });
-    else setUploadAttempt(previous => previous + 1);
-  };
-  const uploadFeedback = activeTransfer?.failed ? <Notice message={activeTransfer.label}
-    action={activeTransfer.replace ? { label: 'Choose a different photo', onPress: () => pickPhoto(false) }
-      : { label: 'Retry upload', onPress: retryDraftPhoto }} />
-    : draft.assetId ? <PhotoUploadedStatus /> : uploadKey ? <View style={styles.uploadStatus}>
-      <Text accessibilityLiveRegion="polite" style={styles.caption}>{activeTransfer?.label ?? 'Preparing upload…'}</Text>
-      <PhotoProgressBar label={activeTransfer?.label ?? 'Preparing upload…'} percent={activeTransfer?.percent} showPercent />
-    </View> : null;
   const photoFeedback = preparingPhoto
     ? <Text accessibilityLiveRegion="polite" style={styles.note}>Saving photo to draft…</Text>
-    : photoError ? <Notice message={photoError.message} action={photoNoticeAction} /> : uploadFeedback;
+    : photoError ? <Notice message={photoError.message} action={photoNoticeAction} /> : null;
   const saveWarning = saveFailed ? <Notice message="Couldn’t save your latest edits. Keep this screen open and try again."
     action={busy ? undefined : { label: 'Retry saving draft', onPress: () => {
       if (currentDraft.current) void saveEdits(currentDraft.current);
@@ -760,7 +669,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
   </> : <Text accessibilityLiveRegion="polite" style={styles.note}>Loading template…</Text> : null;
 
   if (framingPhoto) return <PhotoFramingEditor uri={framingPhoto.uri} initialFrame={framingPhoto.frame} initialOverlays={framingPhoto.overlays}
-    busy={preparingPhoto} percentPrepared={Math.floor(framingSteps * 100 / framingStepCount)} error={photoError?.message} onCancel={cancelFraming} onApply={applyFraming} />;
+    busy={preparingPhoto} error={photoError?.message} onCancel={cancelFraming} onApply={applyFraming} />;
 
   if (step === 'questions') {
     return <Screen accent="newRound">
@@ -768,10 +677,12 @@ function RoundComposer({ accountId }: { accountId: string }) {
         header={<>
           {header}
           {saveWarning}
-          <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
-          {draft.textRejected ? <Notice message={rejectedTextMessage} /> : null}
-          {templateStatus}
-          <TemplatePickerButton disabled={busy} onPress={() => router.push({ pathname: '/templates', params: { picker: '1' } })} />
+          <View style={styles.questionsSection}>
+            <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
+            {draft.textRejected ? <Notice message={rejectedTextMessage} /> : null}
+            {templateStatus}
+            <TemplatePickerButton disabled={busy} onPress={() => router.push({ pathname: '/templates', params: { picker: '1' } })} />
+          </View>
         </>}
         footer={<>
           {canPreview
@@ -823,23 +734,28 @@ function RoundComposer({ accountId }: { accountId: string }) {
           {header}
           {saveWarning}
           {templateStatus}
-          <MomentFields title={title} image={preparingPhoto ? unsavedPhoto ?? thumbnail : thumbnail}
-            uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback} preparing={preparingPhoto}
-            titleRef={titleField} photoRequiredError={!preparingPhoto && !photoError && (showMomentErrors || missingSavedPhoto)
-              ? photoIssue : undefined}
-            titleFeedback={draft.textRejected ? rejectedTextMessage : showMomentErrors ? titleIssue : undefined} busy={busy}
-            setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} onAdjust={editCurrentPhoto} />
-          <RoundDeadlineField value={draft.closesAt} error={deadlineError ?? (showMomentErrors ? closingIssue : undefined)}
-            disabled={busy || publishPending} onChange={(closesAt) => {
-              setDeadlineError(undefined);
-              update({ closesAt });
-            }} />
-          <View style={styles.questionsHeading}>
-            <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
-            {!questions.length && !draft.pendingPrompt && <Text style={styles.caption}>Choose a set of prompts or write your own.</Text>}
+          <View style={styles.momentSections}>
+            <MomentFields title={title} image={displayedThumb} editablePhoto={Boolean(sourcePhoto)}
+              uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback} preparing={preparingPhoto}
+              titleRef={titleField} photoRequiredError={!preparingPhoto && !photoError && (showMomentErrors || missingSavedPhoto)
+                ? photoIssue : undefined}
+              titleFeedback={draft.textRejected ? rejectedTextMessage : showMomentErrors ? titleIssue : undefined} busy={busy}
+              setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} onAdjust={editCurrentPhoto} />
+            <RoundDeadlineField value={draft.closesAt} durationMinutes={draft.votingDurationMinutes}
+              error={deadlineError ?? (showMomentErrors ? closingIssue : undefined)}
+              disabled={busy || publishPending} onChange={(closesAt, votingDurationMinutes) => {
+                setDeadlineError(undefined);
+                update({ closesAt, votingDurationMinutes });
+              }} />
+            <View style={styles.questionsSection}>
+              <View style={styles.questionsHeading}>
+                <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
+                {!questions.length && !draft.pendingPrompt && <Text style={styles.caption}>Choose a set of prompts or write your own.</Text>}
+              </View>
+              <TemplatePickerButton disabled={busy || publishPending}
+                onPress={() => router.push({ pathname: '/templates', params: { picker: '1' } })} />
+            </View>
           </View>
-          <TemplatePickerButton disabled={busy || publishPending}
-            onPress={() => router.push({ pathname: '/templates', params: { picker: '1' } })} />
         </>}
         footer={<>
           <Button label="Choose friends" testID={testIds.draft.continue} disabled={busy || templateUnresolved}
@@ -863,9 +779,8 @@ function RoundComposer({ accountId }: { accountId: string }) {
           {audience ? <AudienceCount count={audience.length} remaining={remaining} /> : audienceState === 'checking'
             ? <Text accessibilityLiveRegion="polite" style={styles.caption}>Checking audience…</Text> : null}
           {showAudienceError && !audienceIssue && !hasRecipients && <FieldError message="Choose at least one friend." />}
-          {uploadKey ? uploadFeedback : null}
           <Button label={draft.publishPending ? 'Back to delivery' : 'Send round'} testID={testIds.draft.send}
-            disabled={busy || Boolean(uploadKey) || (!draft.publishPending && (audienceState === 'checking' || templateUnresolved || draft.textRejected))}
+            disabled={busy || (!draft.publishPending && (audienceState === 'checking' || templateUnresolved || draft.textRejected))}
             onPress={() => {
               if (!draft.publishPending) {
                 if (audienceIssue || !hasRecipients) { setShowAudienceError(true); return; }
@@ -907,11 +822,12 @@ function RoundComposer({ accountId }: { accountId: string }) {
       {header}
       {saveWarning}
       {templateStatus}
-      <MomentPreview title={title} image={preparingPhoto ? unsavedPhoto ?? image : image} questions={questions}
-        closesAt={draft.closesAt}
+      <MomentPreview title={title} image={displayedPhoto} questions={questions}
+        closesAt={draft.closesAt} votingDurationMinutes={draft.votingDurationMinutes}
         uploaded={Boolean(draft.assetId)} progress={preparingPhoto ? { label: 'Saving photo to draft…' } : undefined}
+        sendProgress={stage && stage !== 'saving' ? { label: stage === 'checking' ? 'Checking delivery…' : 'Sending round…',
+          stage: 'sending', ringPercent: 95 } : undefined}
         momentActions={<View style={styles.previewMediaActions}>
-          {uploadFeedback}
           {!draft.textRejected ? <Button testID={testIds.draft.editMoment} label="Edit round details" icon="pencil-outline" variant="ghost"
             onPress={() => update({ step: 'moment' })} disabled={busy || draft.publishPending} /> : null}
           {canReplacePhoto ? <Button label="Replace photo" variant="secondary" onPress={() => pickPhoto(false)} /> : null}
@@ -953,9 +869,10 @@ function SentRound({ id, title, sessionId, onExit }: { id: string; title?: strin
   </ScrollScreen>;
 }
 
-function MomentFields({ title, image, uploaded, photoFeedback, photoRequiredError, titleFeedback, titleRef, busy, preparing, setTitle, pickPhoto, onAdjust }: {
+function MomentFields({ title, image, editablePhoto, uploaded, photoFeedback, photoRequiredError, titleFeedback, titleRef, busy, preparing, setTitle, pickPhoto, onAdjust }: {
   title: string;
-  image?: string;
+  image?: FramedPhoto;
+  editablePhoto: boolean;
   uploaded: boolean;
   photoFeedback: ReactNode;
   photoRequiredError?: string;
@@ -969,13 +886,13 @@ function MomentFields({ title, image, uploaded, photoFeedback, photoRequiredErro
 }) {
   const styles = useStyles();
   return (
-    <View style={styles.momentFields}>
+    <>
       <View style={styles.photoField}>
         {image ? <View style={styles.photoChoice}>
-          <DraftPhotoPreview uri={image} label="Selected round photo" compact
+          <DraftPhotoPreview photo={image} label="Selected round photo" compact
             progress={preparing ? { label: 'Saving photo to draft…' } : undefined} />
           <View style={styles.photoChoiceLabel}><Text style={styles.photoLabel}>Round photo</Text>
-            <Button label="Edit photo" icon="crop-outline" variant="ghost" disabled={busy} onPress={onAdjust} />
+            {editablePhoto && <Button label="Edit photo" icon="crop-outline" variant="ghost" disabled={busy} onPress={onAdjust} />}
           </View>
         </View> : <Text style={styles.photoLabel}>Round photo (required)</Text>}
         {photoFeedback}
@@ -990,37 +907,45 @@ function MomentFields({ title, image, uploaded, photoFeedback, photoRequiredErro
         </View>
       </View>
       <TextField ref={titleRef} testID={testIds.draft.title} label="Round title" required value={title} onChangeText={setTitle}
-        placeholder="Friday pizza night" maxLength={80} editable={!busy} error={titleFeedback} />
-    </View>
+        placeholder="Friday pizza night" maxLength={80} editable={!busy} error={titleFeedback} spaceAfter={false} />
+    </>
   );
 }
 
-function DraftPhotoPreview({ uri, label, compact = false, progress }: {
-  uri: string; label: string; compact?: boolean; progress?: PhotoProgress;
+function DraftPhotoPreview({ photo: { uri, frame, overlays }, label, compact = false, progress, sendProgress }: {
+  photo: FramedPhoto; label: string; compact?: boolean; progress?: PhotoProgress; sendProgress?: RoundPhotoProgress;
 }) {
   const styles = useStyles();
   const { dimensions } = usePhotoSize(uri);
   const [availableWidth, setAvailableWidth] = useState(0);
   const aspect = compact ? 1 : roundPhotoAspectRatio;
-  const width = dimensions && Math.min(availableWidth, availableWidth / aspect * dimensions.width / dimensions.height);
+  const oriented = dimensions && frame && photoSizeAfterRotation(dimensions, frame.rotation);
+  const crops = oriented && frame && frameRectangles(oriented.width, oriented.height, frame);
+  const crop = crops ? (compact ? crops.thumb : crops.detail) : dimensions && { x: 0, y: 0, ...dimensions };
+  const width = crop && Math.min(availableWidth, availableWidth / aspect * crop.width / crop.height);
   return <View style={compact ? styles.selectedPhoto : styles.previewPhoto}
     onLayout={event => setAvailableWidth(event.nativeEvent.layout.width)}>
-    {dimensions && width ? <CropPreview uri={uri} dimensions={dimensions} crop={{ x: 0, y: 0, ...dimensions }}
-      width={width} cornerRadius={compact ? radius.control : radius.surface} label={label} />
+    {dimensions && crop && width ? <CropPreview uri={uri} dimensions={dimensions} crop={crop} detail={crops?.detail}
+      frame={frame} overlays={overlays} width={width} cornerRadius={compact ? radius.control : radius.surface} label={label} />
       : <Image source={{ uri }} accessible accessibilityLabel={label} resizeMode="contain" style={styles.loadingPhoto} />}
     {progress && <View pointerEvents="none" style={styles.photoProgressOverlay}>
       <PhotoProgressBar {...progress} overlay />
     </View>}
+    {sendProgress && <View pointerEvents="none" style={styles.photoProgressOverlay}>
+      <RoundProgressRing {...sendProgress} overlay />
+    </View>}
   </View>;
 }
 
-function MomentPreview({ title, image, questions, closesAt, uploaded, progress, momentActions, questionsAction }: {
+function MomentPreview({ title, image, questions, closesAt, votingDurationMinutes, uploaded, progress, sendProgress, momentActions, questionsAction }: {
   title: string;
-  image?: string;
+  image?: FramedPhoto;
   questions: Question[];
   closesAt?: string;
-  uploaded: boolean;
+  votingDurationMinutes?: number;
+  uploaded?: boolean;
   progress?: PhotoProgress;
+  sendProgress?: RoundPhotoProgress;
   momentActions?: ReactNode;
   questionsAction?: ReactNode;
 }) {
@@ -1028,10 +953,12 @@ function MomentPreview({ title, image, questions, closesAt, uploaded, progress, 
   return (
     <View style={styles.previewSections}>
       <View style={styles.previewMedia}>
-        {image ? <DraftPhotoPreview uri={image} label={`Photo for ${title}`} />
-          : !progress && <Text style={styles.caption}>{uploaded ? 'Photo is ready to send.' : 'Choose your photo again to send this round.'}</Text>}
+        {image ? <DraftPhotoPreview photo={image} label={`Photo for ${title}`} sendProgress={sendProgress} />
+          : sendProgress ? <RoundProgressRing {...sendProgress} />
+            : !progress && <Text style={styles.caption}>{uploaded ? 'Photo is ready to send.' : 'Choose your photo again to send this round.'}</Text>}
+        {sendProgress && <PhotoProgressSummary {...sendProgress} />}
         {progress && <PhotoProgressSummary {...progress} />}
-        <Text style={styles.note}>Voting closes {closesAt ? `on ${deadlineLabel(closesAt)}` : deadlineLabel()}</Text>
+        <Text style={styles.note}>Voting closes {closesAt ? 'on ' : ''}{deadlineLabel(closesAt, votingDurationMinutes)}</Text>
         {momentActions}
       </View>
       <View style={styles.previewQuestions}>
@@ -1050,16 +977,16 @@ const useStyles = themedStyles((colors) => ({
   photoProgressOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
   loadingPhoto: { width: '100%', height: '100%', borderRadius: radius.surface },
   previewPhoto: { width: '100%', aspectRatio: roundPhotoAspectRatio, alignItems: 'center', justifyContent: 'center' },
-  momentFields: { gap: spacing.md, marginBottom: spacing.sm },
+  momentSections: { gap: spacing.md },
   photoField: { gap: spacing.sm },
   photoHelp: { gap: spacing.xs },
   photoChoice: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  uploadStatus: { gap: spacing.xs },
   photoChoiceLabel: { flex: 1, alignItems: 'flex-start' },
   photoLabel: { ...typography.item, color: colors.ink },
   selectedPhoto: { width: 76, height: 76, borderRadius: radius.control, overflow: 'hidden', backgroundColor: colors.inset, alignItems: 'center', justifyContent: 'center' },
-  heading: { ...typography.heading, color: colors.ink, marginBottom: spacing.xs },
-  questionsHeading: { gap: spacing.xs, marginBottom: spacing.sm },
+  heading: { ...typography.heading, color: colors.ink },
+  questionsSection: { gap: spacing.sm },
+  questionsHeading: { gap: spacing.xs },
   audienceLayout: { flex: 1 },
   measuredFooter: { flexShrink: 0 },
   audienceHeading: { ...typography.body, color: colors.ink, marginTop: spacing.sm },

@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Canvas, Picture } from '@shopify/react-native-skia';
 import { randomUUID } from 'expo-crypto';
 import {
-  GestureDetector, ScrollView, usePanGesture, usePinchGesture, useRotationGesture, useSimultaneousGestures, useTapGesture,
+  GestureDetector, ScrollView, useExclusiveGestures, usePanGesture, usePinchGesture, useRotationGesture, useSimultaneousGestures, useTapGesture,
 } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { ActionFooter, Button, ButtonRow, Header, Notice, Screen, Segments, useContentWidth, useFooterLayout } from '@/components/ui';
-import { GalleryBack, Sticker } from '@/components/gallery-art';
+import { ActionFooter, Button, ButtonRow, Header, Notice, Screen, Segments, useContentWidth, useFooterLayout, useSelectionColors } from '@/components/ui';
+import { GalleryBack } from '@/components/gallery-art';
 import { Dialog, DialogPrompt } from '@/components/dialog';
 import { ChoiceRow } from '@/components/action-row';
 import { PhotoProgressBar } from '@/components/photo-progress-bar';
@@ -17,8 +17,11 @@ import {
   photoSizeAfterRotation, transformPhotoFrame, type PhotoFrame, type PhotoRect, type PhotoSize,
 } from '@/photo-framing';
 import { radius, spacing, themedStyles, typography } from '@/theme';
-import { adjustPhotoOverlay, maxOverlayText, maxPhotoOverlays, photoStickers, type PhotoOverlay } from '@/photo-overlays';
-import { photoOverlayPicture } from '@/render-photo-overlays';
+import {
+  adjustPhotoOverlay, maxOverlayText, maxPhotoOverlays, photoEmojis, photoStickers, photoTextLooks,
+  type PhotoOverlay, type PhotoOverlayContent, type PhotoTextAppearance,
+} from '@/photo-overlays';
+import { photoOverlayAt, photoOverlayPicture } from '@/render-photo-overlays';
 
 const roundViews = [
   { key: 'detail', label: 'Round photo' },
@@ -34,6 +37,11 @@ const previewLabels: Record<RoundView, string> = {
 };
 
 const zoomStep = 1.25;
+const textColors = [{ key: 'cream', label: 'Cream' }, { key: 'gold', label: 'Gold' }, { key: 'rose', label: 'Rose' }] as const;
+const textLooks = [{ key: 'label', label: photoTextLooks.label }, { key: 'shadow', label: photoTextLooks.shadow },
+  { key: 'italic', label: photoTextLooks.italic }] as const;
+type EditorContent = Exclude<PhotoOverlayContent, { kind: 'sticker' }>;
+type DialogState = { kind: 'text' | 'emoji'; layerId?: string } | { kind: 'layers' };
 
 export function PhotoFramingEditor({ uri, initialFrame, initialOverlays, mode = 'round', busy, percentPrepared, error, onCancel, onApply }: {
   uri: string; initialFrame: PhotoFrame; initialOverlays?: PhotoOverlay[]; mode?: 'round' | 'avatar'; busy: boolean;
@@ -48,8 +56,10 @@ export function PhotoFramingEditor({ uri, initialFrame, initialOverlays, mode = 
   const [frame, setFrame] = useState(initialFrame);
   const [layers, setLayers] = useState(initialOverlays ?? []);
   const [selectedId, setSelectedId] = useState<string>();
-  const [dialog, setDialog] = useState<'text' | 'edit' | 'stickers' | 'layers'>();
+  const [dialog, setDialog] = useState<DialogState>();
+  const [showTextStyle, setShowTextStyle] = useState(false);
   const selected = layers.find(layer => layer.id === selectedId);
+  const editing = dialog && 'layerId' in dialog ? layers.find(layer => layer.id === dialog.layerId) : undefined;
   const latestFrame = useRef(initialFrame);
   const redraw = useRef<number | undefined>(undefined);
   useEffect(() => () => {
@@ -91,8 +101,10 @@ export function PhotoFramingEditor({ uri, initialFrame, initialOverlays, mode = 
   const editingLayer = Boolean(selected && !isAvatar && view === 'detail');
   const canPanX = editable && (target === 'detail' || Boolean(parent && editorCrop && parent.width - editorCrop.width > 0.5));
   const canPanY = editable && (target === 'detail' || Boolean(parent && editorCrop && parent.height - editorCrop.height > 0.5));
+  const movementTarget = editingLayer ? 'item' : 'photo';
   const zoom = target === 'thumb' ? frame.thumbZoom ?? 1 : frame.zoom;
-  const hint = editingLayer ? 'Drag, pinch, or twist to adjust the selected item. Tap the photo to return to framing.'
+  const hint = editingLayer ? selected?.kind === 'text' ? 'Tap the selected text to edit it. Drag, pinch, or twist to adjust it.'
+    : 'Drag, pinch, or twist to adjust the selection. Tap the photo outside it to return to framing.'
     : target ? 'Drag to move. Pinch to resize. Twist with two fingers to rotate.'
     : preview === 'thumb' ? 'The feed thumbnail shows the outlined area.'
       : 'The Home poster shows the outlined area.';
@@ -134,12 +146,30 @@ export function PhotoFramingEditor({ uri, initialFrame, initialOverlays, mode = 
       ? adjustPhotoOverlay(layer, dx / opening.width, dy / opening.height, scale, rotation) : layer));
   }
 
-  function addLayer(content: { kind: 'text'; text: string } | { kind: 'sticker'; sticker: keyof typeof photoStickers }) {
-    const id = randomUUID();
-    const offset = (layers.length % 4) * 0.06;
-    setLayers([...layers, { ...content, id, x: 0.5 + offset, y: 0.5 - offset, scale: 1, rotation: 0 }]);
+  function selectLayer(id?: string) {
     setSelectedId(id);
+    setShowTextStyle(false);
+  }
+
+  function editLayer(layer: PhotoOverlay) {
+    setDialog({ kind: layer.kind === 'text' ? 'text' : 'emoji', layerId: layer.id });
+  }
+
+  function saveLayer(content: EditorContent) {
+    if (editing) {
+      const { id, x, y, scale, rotation } = editing;
+      setLayers(previous => previous.map(layer => layer.id === id ? { id, x, y, scale, rotation, ...content } : layer));
+    } else if (layers.length < maxPhotoOverlays) {
+      const id = randomUUID();
+      const offset = (layers.length % 4) * 0.06;
+      setLayers(previous => [...previous, { ...content, id, x: 0.5 + offset, y: 0.5 - offset, scale: 1, rotation: 0 }]);
+      selectLayer(id);
+    }
     setDialog(undefined);
+  }
+
+  function updateTextStyle(appearance: PhotoTextAppearance) {
+    setLayers(previous => previous.map(layer => layer.kind === 'text' && layer.id === selectedId ? { ...layer, ...appearance } : layer));
   }
 
   // Native recognizers supply deltas. Apply them to the same frame used by the buttons and JPEG exporter.
@@ -160,25 +190,14 @@ export function PhotoFramingEditor({ uri, initialFrame, initialOverlays, mode = 
   const tap = useTapGesture({
     enabled: editable && !isAvatar && layers.length > 0, disableReanimated: true, maxDistance: 8,
     onActivate: event => {
-      const point = anchor(event.x, event.y);
-      if (point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) {
-        setSelectedId(undefined);
-        return;
-      }
-      const unit = Math.min(opening.width, opening.height);
-      const match = layers.findLast(layer => {
-        const x = (point.x - layer.x) * opening.width;
-        const y = (point.y - layer.y) * opening.height;
-        const angle = layer.rotation * Math.PI / 180;
-        const halfWidth = layer.kind === 'sticker' ? 0.17 : Math.min(0.44, 0.035 * layer.text.length + 0.04);
-        const halfHeight = layer.kind === 'sticker' ? 0.17 : layer.text.length > 18 ? 0.16 : 0.085;
-        return Math.abs(x * Math.cos(angle) + y * Math.sin(angle)) <= unit * layer.scale * halfWidth
-          && Math.abs(y * Math.cos(angle) - x * Math.sin(angle)) <= unit * layer.scale * halfHeight;
-      });
-      setSelectedId(match?.id);
+      if (!parent) return;
+      const match = photoOverlayAt(layers, parent, anchor(event.x, event.y), 8 / previewScale);
+      if (match && match.id === selectedId) editLayer(match);
+      else selectLayer(match?.id);
     },
   });
-  const gestures = useSimultaneousGestures(drag, pinch, twist, tap);
+  const transforms = useSimultaneousGestures(drag, pinch, twist);
+  const gestures = useExclusiveGestures(transforms, tap);
 
   const actions = (
     <View onLayout={measureFooter} style={styles.footer}>
@@ -198,21 +217,6 @@ export function PhotoFramingEditor({ uri, initialFrame, initialOverlays, mode = 
       <GalleryBack label="Cancel framing" disabled={busy} onPress={onCancel} />
       <Header title={isAvatar ? 'Frame your profile photo' : 'Frame your photo'} />
       {!isAvatar && !imageError ? <Segments options={roundViews} value={view} onChange={next => { showFrame(latestFrame.current); setView(next); }} disabled={busy} minOptionWidth={96} /> : null}
-      {!isAvatar && view === 'detail' && dimensions && <View style={styles.layerTools}>
-        <ButtonRow>
-          <Button label="Text" variant="secondary" disabled={busy || layers.length >= maxPhotoOverlays} onPress={() => setDialog('text')} />
-          <Button label="Stickers" variant="secondary" disabled={busy || layers.length >= maxPhotoOverlays} onPress={() => setDialog('stickers')} />
-        </ButtonRow>
-        {layers.length > 0 && <ButtonRow>
-          <Button label={selected ? 'Frame photo' : 'Select layer'} variant="ghost" disabled={busy}
-            onPress={() => selected ? setSelectedId(undefined) : setDialog('layers')} />
-          {selected?.kind === 'text' && <Button label="Edit text" variant="ghost" disabled={busy} onPress={() => setDialog('edit')} />}
-          {selected && <Button label="Remove layer" variant="ghost" disabled={busy} onPress={() => {
-            setLayers(layers.filter(layer => layer.id !== selectedId));
-            setSelectedId(undefined);
-          }} />}
-        </ButtonRow>}
-      </View>}
       {imageError ? <Notice message="Couldn’t open this photo. Choose a different photo."
         action={{ label: 'Back to photos', onPress: onCancel }} /> :
         <GestureDetector gesture={gestures} touchAction={editable ? 'none' : 'auto'}>
@@ -220,13 +224,18 @@ export function PhotoFramingEditor({ uri, initialFrame, initialOverlays, mode = 
             accessibilityLabel={editingLayer && selected ? layerLabel(selected) : isAvatar ? 'Profile photo preview' : previewLabels[preview]}
             accessibilityHint={hint}
             accessibilityActions={[
-              ...(canPanX ? [{ name: 'left', label: 'Move photo left' }, { name: 'right', label: 'Move photo right' }] : []),
-              ...(canPanY ? [{ name: 'up', label: 'Move photo up' }, { name: 'down', label: 'Move photo down' }] : []),
+              ...(canPanX ? [{ name: 'left', label: `Move ${movementTarget} left` }, { name: 'right', label: `Move ${movementTarget} right` }] : []),
+              ...(canPanY ? [{ name: 'up', label: `Move ${movementTarget} up` }, { name: 'down', label: `Move ${movementTarget} down` }] : []),
               ...(editable && (editingLayer || zoom < MAX_FRAME_ZOOM) ? [{ name: 'zoomIn', label: 'Zoom in' }] : []),
               ...(editable && (editingLayer || zoom > (target === 'detail' ? MIN_FRAME_ZOOM : 1)) ? [{ name: 'zoomOut', label: 'Zoom out' }] : []),
               ...(editable ? [{ name: 'rotate', label: 'Rotate clockwise' }] : []),
+              ...(editable && editingLayer ? [{ name: 'editLayer', label: selected?.kind === 'text' ? 'Edit text' : 'Change emoji' },
+                { name: 'framePhoto', label: 'Frame photo' }] : []),
             ]}
             onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+              if (!editable) return;
+              if (actionName === 'editLayer' && selected) { editLayer(selected); return; }
+              if (actionName === 'framePhoto') { selectLayer(); return; }
               const x = actionName === 'left' ? -opening.width / 8 : actionName === 'right' ? opening.width / 8 : 0;
               const y = actionName === 'up' ? -opening.height / 8 : actionName === 'down' ? opening.height / 8 : 0;
               const factor = actionName === 'zoomIn' ? zoomStep : actionName === 'zoomOut' ? 1 / zoomStep : 1;
@@ -242,43 +251,75 @@ export function PhotoFramingEditor({ uri, initialFrame, initialOverlays, mode = 
                   crop={editorCrop} opening={opening} selected={editingLayer ? selectedId : undefined} />}
                 <CropOverlay stage={stage} opening={guide} circle={isAvatar} />
               </View> : <Text style={styles.onStage}>Opening photo…</Text>}
-            {busy && <PhotoProgressBar label="Preparing photo" percent={percentPrepared} overlay />}
+            {busy && isAvatar && <PhotoProgressBar label="Preparing photo" percent={percentPrepared} overlay />}
           </View>
         </GestureDetector>}
-      {busy ? <Text accessibilityLiveRegion="polite" style={styles.hint}>Preparing photo…</Text>
+      {!isAvatar && view === 'detail' && dimensions && <View style={styles.layerTools}>
+        <ButtonRow minButtonWidth={88}>
+          <Button label="Text" accessibilityLabel="Add text" variant="secondary" disabled={busy || layers.length >= maxPhotoOverlays}
+            onPress={() => setDialog({ kind: 'text' })} />
+          <Button label="Emoji" accessibilityLabel="Add emoji" variant="secondary" disabled={busy || layers.length >= maxPhotoOverlays}
+            onPress={() => setDialog({ kind: 'emoji' })} />
+          <Button label="Layers" accessibilityLabel="Select a photo layer" variant="secondary" disabled={busy || !layers.length}
+            onPress={() => setDialog({ kind: 'layers' })} />
+        </ButtonRow>
+        {selected && <ButtonRow minButtonWidth={88}>
+          <Button label={selected.kind === 'text' ? 'Edit text' : selected.kind === 'emoji' ? 'Change emoji' : 'Replace sticker'}
+            variant="ghost" disabled={busy} onPress={() => editLayer(selected)} />
+          {selected.kind === 'text' && <Button label={showTextStyle ? 'Hide style' : 'Style'} accessibilityLabel={showTextStyle ? 'Hide text style' : 'Show text style'}
+            variant="ghost" disabled={busy} onPress={() => setShowTextStyle(!showTextStyle)} />}
+          <Button label="Remove" accessibilityLabel={`Remove ${selected.kind}`} variant="ghost" disabled={busy} onPress={() => {
+            setLayers(previous => previous.filter(layer => layer.id !== selectedId));
+            selectLayer();
+          }} />
+        </ButtonRow>}
+        {showTextStyle && selected?.kind === 'text' && <View style={styles.textStyle}>
+          <Segments options={textLooks} value={selected.look ?? 'label'} onChange={look => updateTextStyle({ look })} disabled={busy} minOptionWidth={72} />
+          <Segments options={textColors} value={selected.color ?? 'cream'} onChange={color => updateTextStyle({ color })} disabled={busy} minOptionWidth={72} />
+        </View>}
+      </View>}
+      {busy ? <Text accessibilityLiveRegion="polite" style={styles.hint}>{isAvatar ? 'Preparing photo…' : 'Saving photo edits…'}</Text>
         : dimensions ? <Text style={styles.hint}>{hint}</Text> : null}
       {scrollFooter ? actions : null}
     </ScrollView>
     {scrollFooter ? null : actions}
-    {(dialog === 'text' || dialog === 'edit') && <Dialog title={dialog === 'edit' ? 'Edit photo text' : 'Add photo text'}
+    {dialog?.kind === 'text' && <Dialog title={editing ? 'Edit photo text' : 'Add photo text'}
       onClose={() => setDialog(undefined)}>
-      <DialogPrompt label="Text" submitLabel={dialog === 'edit' ? 'Save text' : 'Add text'} maxLength={maxOverlayText} multiline
-        initialValue={dialog === 'edit' && selected?.kind === 'text' ? selected.text : undefined}
-        onSubmit={text => {
-          if (dialog === 'edit') {
-            setLayers(layers.map(layer => layer.id === selectedId && layer.kind === 'text' ? { ...layer, text } : layer));
-            setDialog(undefined);
-          } else addLayer({ kind: 'text', text });
-        }} />
+      <DialogPrompt label="Text" submitLabel={editing ? 'Save text' : 'Add text'} maxLength={maxOverlayText} multiline autoFocus
+        initialValue={editing?.kind === 'text' ? editing.text : undefined}
+        onSubmit={text => saveLayer({ kind: 'text', text, color: editing?.kind === 'text' ? editing.color : undefined,
+          look: editing?.kind === 'text' ? editing.look : undefined })} />
     </Dialog>}
-    {dialog === 'stickers' && <Dialog title="Choose a sticker" onClose={() => setDialog(undefined)}>
-      {(Object.keys(photoStickers) as (keyof typeof photoStickers)[]).map(sticker =>
-        <ChoiceRow key={sticker} label={photoStickers[sticker]} leading={<Sticker kind={sticker} size={36} />} role="radio" checked={false}
-          onPress={() => addLayer({ kind: 'sticker', sticker })} />)}
+    {dialog?.kind === 'emoji' && <Dialog title="Choose an emoji" onClose={() => setDialog(undefined)}>
+      <EmojiPicker selected={editing?.kind === 'emoji' ? editing.emoji : undefined} onChange={emoji => saveLayer({ kind: 'emoji', emoji })} />
     </Dialog>}
-    {dialog === 'layers' && <Dialog title="Select a layer" onClose={() => setDialog(undefined)}>
+    {dialog?.kind === 'layers' && <Dialog title="Select a layer" onClose={() => setDialog(undefined)}>
+      <ChoiceRow label="Frame photo" checked={!selected} role="radio" onPress={() => { selectLayer(); setDialog(undefined); }} />
       {layers.map(layer => <ChoiceRow key={layer.id} label={layerLabel(layer)} checked={layer.id === selectedId}
-        role="radio" onPress={() => { setSelectedId(layer.id); setDialog(undefined); }} />)}
+        role="radio" onPress={() => { selectLayer(layer.id); setDialog(undefined); }} />)}
     </Dialog>}
   </View></Screen>;
 }
 
 function layerLabel(layer: PhotoOverlay) {
-  return layer.kind === 'text' ? layer.text : photoStickers[layer.sticker];
+  return layer.kind === 'text' ? layer.text : layer.kind === 'emoji' ? photoEmojis[layer.emoji] : photoStickers[layer.sticker];
+}
+
+function EmojiPicker({ selected, onChange }: { selected?: keyof typeof photoEmojis; onChange: (emoji: keyof typeof photoEmojis) => void }) {
+  const styles = useStyles();
+  const selection = useSelectionColors();
+  return <View style={styles.emojiGrid}>
+    {(Object.keys(photoEmojis) as (keyof typeof photoEmojis)[]).map(emoji =>
+      <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={photoEmojis[emoji]}
+        accessibilityState={{ selected: emoji === selected }} onPress={() => onChange(emoji)}
+        style={({ pressed }) => [styles.emojiButton, emoji === selected && { backgroundColor: selection.fill }, pressed && styles.pressed]}>
+        <Text style={styles.emoji}>{emoji}</Text>
+      </Pressable>)}
+  </View>;
 }
 
 function OverlayPreview({ layers, detail, crop, opening, selected }: {
-  layers: PhotoOverlay[]; detail: PhotoRect; crop: PhotoRect; opening: PhotoRect; selected?: string;
+  layers: readonly PhotoOverlay[]; detail: PhotoRect; crop: PhotoRect; opening: PhotoRect; selected?: string;
 }) {
   const { x, y, width, height } = opening;
   // Use only the crop geometry as dependencies so gestures do not recreate static artwork on every render.
@@ -329,19 +370,26 @@ function PhotoLayer({ uri, dimensions, crop, opening, frame = {} }: {
   }} />;
 }
 
-export function CropPreview({ uri, dimensions, crop, width, label, circle = false, cornerRadius = radius.surface, frame }: {
+export function CropPreview({ uri, dimensions, crop, width, label, circle = false, cornerRadius = radius.surface, frame, overlays, detail = crop }: {
   uri: string; dimensions: PhotoSize; crop: PhotoRect; width: number; label?: string; circle?: boolean; cornerRadius?: number;
-  frame?: PhotoFrame;
+  frame?: PhotoFrame; overlays?: readonly PhotoOverlay[]; detail?: PhotoRect;
 }) {
   const height = crop.height * width / crop.width;
+  const opening = { x: 0, y: 0, width, height };
   return <View accessible={Boolean(label)} accessibilityRole={label ? 'image' : undefined} accessibilityLabel={label}
     style={{ width, height, backgroundColor: '#000', borderRadius: circle ? width / 2 : cornerRadius, overflow: 'hidden' }}>
-    <PhotoLayer uri={uri} dimensions={dimensions} crop={crop} frame={frame} opening={{ x: 0, y: 0, width, height }} />
+    <PhotoLayer uri={uri} dimensions={dimensions} crop={crop} frame={frame} opening={opening} />
+    {overlays && overlays.length > 0 && <OverlayPreview layers={overlays} detail={detail} crop={crop} opening={opening} />}
   </View>;
 }
 
 const useStyles = themedStyles(colors => ({
   layerTools: { gap: spacing.xs },
+  textStyle: { gap: spacing.sm },
+  emojiGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.xs },
+  emojiButton: { width: 56, minHeight: 56, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.inset },
+  emoji: { fontSize: 28 },
+  pressed: { opacity: 0.72 },
   layout: { flex: 1 },
   footer: { flexShrink: 0 },
   content: { gap: spacing.sm, paddingBottom: spacing.md },

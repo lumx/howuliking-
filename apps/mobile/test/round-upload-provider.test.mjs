@@ -16,13 +16,15 @@ const bridges = {
   '@/prepare-photo': 'export class PhotoPreparationError extends Error {}',
   '@/round-delivery': `export * from ${JSON.stringify(import.meta.resolve('../src/round-delivery.ts'))}`,
   '@/round-draft': `
-    export const roundReceiptStorageKey = () => 'receipt', roundUploadStorageKey = () => 'job', draftPhoto = () => ({uri:'file:///source.jpg'});
+    export const roundReceiptStorageKey = () => 'receipt', roundUploadStorageKey = () => 'job';
+    export const draftPhoto = (id, name) => name && ({uri:'file:///' + name});
     export const saveRoundDraft = (id, draft) => globalThis.roundFixture.storage.setItem('draft', JSON.stringify(draft));
     export const clearRoundDraft = () => globalThis.roundFixture.storage.removeItem('draft');`,
   '@/photo-uploads': `
-    export const discardUploadFiles = () => {}, failedPhotoTransfers = async () => globalThis.roundFixture.failedVariants, stopPhotoTransfer = async () => {};
-    export const prepareUpload = async (uri, key, round) => ({input:{kind:'ROUND', round}});
-    export const prepareUploadFromFiles = async (detail, thumbnail, key, round) => ({input:{kind:'ROUND', round}});
+    export const discardUploadFiles = (key) => globalThis.roundFixture.discarded.push(key);
+    export const failedPhotoTransfers = async () => globalThis.roundFixture.failedVariants, stopPhotoTransfer = async () => {};
+    export const prepareUpload = (...args) => globalThis.roundFixture.prepareUpload(...args);
+    export const prepareUploadFromFiles = (...args) => globalThis.roundFixture.prepareUploadFromFiles(...args);
     export const uploadPending = ({status}) => ['UPLOADING','PROCESSING'].includes(status);
     export class PhotoProcessingError extends Error {}
     export class RoundPhotoTransfers {
@@ -37,18 +39,145 @@ registerProvider('/round-upload.tsx', bridges);
 
 const saved = new Map();
 const fixture = globalThis.roundFixture = {
-  api: {}, puts: 0, events: [], failedVariants: [],
+  api: { reserveMediaUpload: async () => ({ id: 'job-id', status: 'UPLOADING' }) },
+  puts: 0, events: [], failedVariants: [], discarded: [],
+  prepareUpload: async (uri, key, round) => ({ input: { kind: 'ROUND', round } }),
+  prepareUploadFromFiles: async (detail, thumbnail, key, round) => ({ input: { kind: 'ROUND', round } }),
   storage: {
     getItem: async (key) => saved.get(key),
     setItem: async (key, value) => { saved.set(key, value); },
     removeItem: async (key) => { saved.delete(key); },
   },
 };
-const { RoundUploadProvider, useRoundUpload } = await import('../src/round-upload.tsx');
+const { RoundUploadProvider, roundPhotoProgress, useRoundUpload } = await import('../src/round-upload.tsx');
 const mount = () => mountProvider(RoundUploadProvider, useRoundUpload);
 
 const draft = { photoName: 'source.jpg', title: 'Food', questions: [{ prompt: 'Taste' }],
   friendIds: [], groupIds: ['group'], idempotencyKey: 'publish-key' };
+
+test('Send saves the photo edits and voting duration before preparing, then reserves the prepared round', async t => {
+  saved.clear();
+  fixture.puts = 0;
+  const photoFrame = { sourceRevision: 'photo', shape: 'wide', zoom: 1.5, rotation: 90, x: 0.3, y: 0.5,
+    thumbX: 0.7, thumbY: 0.4 };
+  const photoOverlays = [{ id: 'label', kind: 'text', text: 'Dinner', color: 'gold', x: 0.4, y: 0.6, scale: 1, rotation: 10 }];
+  const edited = { ...draft, photoFrame, photoOverlays, votingDurationMinutes: 45 };
+  const round = { publishKey: draft.idempotencyKey, title: draft.title, votingDurationMinutes: 45,
+    audienceConfirmed: true, questions: ['Taste'], recipients: { friendIds: ['alice'], groupIds: [] } };
+  const preparation = Promise.withResolvers();
+  const reservation = Promise.withResolvers();
+  let savedDraftAtPreparation;
+  let savedJobAtPreparation;
+  let savedJobAtReservation;
+  const prepare = t.mock.method(fixture, 'prepareUpload', (uri, key, queuedRound) => {
+    savedDraftAtPreparation = saved.get('draft');
+    savedJobAtPreparation = saved.get('job');
+    return preparation.promise.then(() => ({ input: { kind: 'ROUND', round: queuedRound } }));
+  });
+  const reserve = t.mock.method(fixture.api, 'reserveMediaUpload', () => {
+    savedJobAtReservation = saved.get('job');
+    return reservation.promise;
+  });
+  const app = await mount();
+  try {
+    assert.equal(prepare.mock.callCount(), 0);
+    await act(async () => app.state.start(edited, ['alice']));
+    assert.equal(prepare.mock.callCount(), 1);
+    const [uri, key, queuedRound, frame, overlays, advance] = prepare.mock.calls[0].arguments;
+    assert.equal(uri, 'file:///source.jpg');
+    assert.deepEqual(frame, photoFrame);
+    assert.deepEqual(overlays, photoOverlays);
+    assert.equal(queuedRound.votingDurationMinutes, round.votingDurationMinutes);
+    assert.deepEqual(JSON.parse(savedDraftAtPreparation), edited);
+    assert.deepEqual(JSON.parse(savedJobAtPreparation), { key, photoName: edited.photoName, photoFrame, photoOverlays, round });
+    assert.deepEqual(roundPhotoProgress(app.state.progress), {
+      label: 'Preparing photo…', stage: 'preparing', percent: 0, ringPercent: 0,
+    });
+
+    for (const percent of [25, 50, 75, 100]) {
+      await act(async () => advance());
+      assert.deepEqual(roundPhotoProgress(app.state.progress), {
+        label: 'Preparing photo…', stage: 'preparing', percent, ringPercent: percent / 2,
+      });
+    }
+    assert.equal(reserve.mock.callCount(), 0);
+    assert.equal(fixture.puts, 0);
+    await act(async () => preparation.resolve());
+    assert.equal(reserve.mock.callCount(), 1);
+    const [reservedKey, input] = reserve.mock.calls[0].arguments;
+    assert.equal(reservedKey, key);
+    assert.deepEqual(JSON.parse(JSON.stringify(input)), { kind: 'ROUND', round });
+    assert.deepEqual(JSON.parse(savedJobAtReservation).prepared, { kind: 'ROUND', round });
+    assert.deepEqual(roundPhotoProgress(app.state.progress), {
+      label: 'Uploading photo…', stage: 'sending', percent: undefined, ringPercent: 50,
+    });
+    await act(async () => reservation.resolve({ id: 'job-id', status: 'UPLOADING' }));
+    assert.equal(fixture.puts, 1);
+  } finally { await app.close(); }
+});
+
+test('cancelling while preparing keeps the edited draft and discards late outputs without reserving', async t => {
+  saved.clear();
+  fixture.puts = 0;
+  fixture.discarded.length = 0;
+  const preparation = Promise.withResolvers();
+  const prepare = t.mock.method(fixture, 'prepareUpload', () => preparation.promise);
+  const reserve = t.mock.method(fixture.api, 'reserveMediaUpload', async () => ({ id: 'job-id', status: 'UPLOADING' }));
+  const edited = { ...draft, votingDurationMinutes: 45 };
+  const app = await mount();
+  try {
+    await act(async () => app.state.start(edited, ['alice']));
+    const [, key, round, , , advance] = prepare.mock.calls[0].arguments;
+    await act(async () => advance());
+    assert.equal(app.state.progress.percentPrepared, 25);
+    await act(async () => app.state.cancel());
+    const discardsBeforeCompletion = fixture.discarded.length;
+    assert.equal(app.state.pending, false);
+
+    await act(async () => {
+      advance();
+      preparation.resolve({ input: { kind: 'ROUND', round } });
+    });
+    assert.deepEqual(fixture.discarded.slice(discardsBeforeCompletion), [key]);
+    assert.equal(app.state.progress, undefined);
+    assert.equal(saved.has('job'), false);
+    assert.deepEqual(JSON.parse(saved.get('draft')), edited);
+    assert.equal(reserve.mock.callCount(), 0);
+    assert.equal(fixture.puts, 0);
+  } finally { await app.close(); }
+});
+
+test('a draft with only saved derivatives sends and resumes the same prepared job after relaunch', async t => {
+  saved.clear();
+  fixture.puts = 0;
+  const legacy = { ...draft, photoName: undefined, photoDetailName: 'detail.jpg', photoThumbnailName: 'thumb.jpg',
+    closesAt: '2027-01-01T10:00:00.000Z' };
+  const prepareSource = t.mock.method(fixture, 'prepareUpload');
+  const prepareFiles = t.mock.method(fixture, 'prepareUploadFromFiles');
+  const reserve = t.mock.method(fixture.api, 'reserveMediaUpload', async () => ({ id: 'job-id', status: 'UPLOADING' }));
+  fixture.api.mediaUpload = async () => ({ id: 'job-id', status: 'PROCESSING' });
+  const first = await mount();
+  try {
+    await act(async () => first.state.start(legacy, ['alice']));
+    assert.equal(prepareSource.mock.callCount(), 0);
+    assert.equal(prepareFiles.mock.callCount(), 1);
+    const [detail, thumbnail, key, round] = prepareFiles.mock.calls[0].arguments;
+    assert.equal(detail, 'file:///detail.jpg');
+    assert.equal(thumbnail, 'file:///thumb.jpg');
+    assert.equal(round.closesAt.toISOString(), legacy.closesAt);
+    assert.equal(JSON.parse(saved.get('job')).key, key);
+  } finally { await first.close(); }
+
+  const relaunched = await mount();
+  try {
+    assert.equal(relaunched.state.progress.photoStage, 'checking');
+    assert.equal(prepareSource.mock.callCount(), 0);
+    assert.equal(prepareFiles.mock.callCount(), 1);
+    assert.equal(reserve.mock.callCount(), 1);
+    assert.equal(fixture.puts, 1);
+  } finally { await relaunched.close(); }
+});
+
 test('first reservation freezes reviewed friends, and returning after TERMS_REQUIRED preserves editable group choices', async () => {
   saved.clear();
   let reservations = 0;

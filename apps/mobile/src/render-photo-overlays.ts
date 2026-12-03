@@ -1,11 +1,10 @@
-import { ClipOp, PaintStyle, Skia, TextAlign, type SkCanvas, type SkSVG } from '@shopify/react-native-skia';
+import { ClipOp, FontSlant, PaintStyle, Skia, TextAlign, type SkCanvas, type SkRect, type SkSVG } from '@shopify/react-native-skia';
 import type { PhotoRect, PhotoSize } from '@/photo-framing';
-import type { PhotoOverlay } from '@/photo-overlays';
+import { photoTextColors, type PhotoOverlay } from '@/photo-overlays';
 import illustrations from '../assets/illustrations.json';
 
 const stickerArt = new Map<string, SkSVG>();
-const textInk = () => Skia.Color('#fffaf0');
-const textBackground = () => Skia.Color('#211b2b');
+type Artwork = { box: SkRect; draw: (canvas: SkCanvas) => void; dispose?: () => void };
 
 // Each layer uses the same detail-crop coordinates in the editor and every export.
 export function photoOverlayPicture(layers: readonly PhotoOverlay[], detail: PhotoRect, crop: PhotoRect,
@@ -22,55 +21,95 @@ export function photoOverlayPicture(layers: readonly PhotoOverlay[], detail: Pho
     canvas.translate(layer.x * detail.width, layer.y * detail.height);
     canvas.rotate(layer.rotation, 0, 0);
     canvas.scale(unit * layer.scale / 1000, unit * layer.scale / 1000);
-    const box = layer.kind === 'text' ? drawCaption(canvas, layer.text, Math.min(1000, detail.width / unit * 760))
-      : drawSticker(canvas, layer.sticker);
-    if (layer.id === selected) {
-      const paint = Skia.Paint();
-      paint.setColor(Skia.Color('#ffdf28'));
-      paint.setStyle(PaintStyle.Stroke);
-      paint.setStrokeWidth(1000 / (unit * layer.scale) * crop.width / size.width * 2);
-      canvas.drawRRect(Skia.RRectXY(box, 24, 24), paint);
-      paint.dispose();
+    const artwork = overlayArtwork(layer, detail.width / unit);
+    try {
+      artwork.draw(canvas);
+      if (layer.id === selected) {
+        const paint = Skia.Paint();
+        paint.setColor(Skia.Color('#ffdf28'));
+        paint.setStyle(PaintStyle.Stroke);
+        paint.setStrokeWidth(1000 / (unit * layer.scale) * crop.width / size.width * 2);
+        canvas.drawRRect(Skia.RRectXY(artwork.box, 24, 24), paint);
+        paint.dispose();
+      }
+    } finally {
+      artwork.dispose?.();
+      canvas.restore();
     }
-    canvas.restore();
   }
   const picture = recorder.finishRecordingAsPicture();
   recorder.dispose();
   return picture;
 }
 
-function drawCaption(canvas: SkCanvas, text: string, width: number) {
-  const builder = Skia.ParagraphBuilder.Make({ textAlign: TextAlign.Center, maxLines: 3, ellipsis: '…' });
-  builder.pushStyle({ color: textInk(), fontSize: 94, fontStyle: { weight: 700 } });
-  builder.addText(text);
-  const paragraph = builder.build();
-  paragraph.layout(width);
-  const halfWidth = Math.min(width, paragraph.getLongestLine()) / 2 + 34;
-  const halfHeight = paragraph.getHeight() / 2 + 16;
-  const box = Skia.XYWHRect(-halfWidth, -halfHeight, halfWidth * 2, halfHeight * 2);
-  const paint = Skia.Paint();
-  paint.setColor(textBackground());
-  canvas.drawRRect(Skia.RRectXY(box, 24, 24), paint);
-  paragraph.paint(canvas, -width / 2, -paragraph.getHeight() / 2);
-  paragraph.dispose();
-  paint.dispose();
-  return box;
+export function photoOverlayAt(layers: readonly PhotoOverlay[], detail: PhotoRect, point: { x: number; y: number }, slop: number) {
+  if (point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) return undefined;
+  const unit = Math.min(detail.width, detail.height);
+  return layers.findLast(layer => {
+    const x = (point.x - layer.x) * detail.width;
+    const y = (point.y - layer.y) * detail.height;
+    const angle = layer.rotation * Math.PI / 180;
+    const scale = 1000 / (unit * layer.scale);
+    const hitX = (x * Math.cos(angle) + y * Math.sin(angle)) * scale;
+    const hitY = (y * Math.cos(angle) - x * Math.sin(angle)) * scale;
+    const artwork = overlayArtwork(layer, detail.width / unit);
+    const { box } = artwork;
+    artwork.dispose?.();
+    const margin = slop * scale;
+    return hitX >= box.x - margin && hitX <= box.x + box.width + margin
+      && hitY >= box.y - margin && hitY <= box.y + box.height + margin;
+  });
 }
 
-function drawSticker(canvas: SkCanvas, sticker: Extract<PhotoOverlay, { kind: 'sticker' }>['sticker']) {
-  let art = stickerArt.get(sticker);
-  if (!art) {
-    art = Skia.SVG.MakeFromString(illustrations[sticker]) ?? undefined;
-    if (!art) throw new Error('Couldn’t open the sticker.');
-    stickerArt.set(sticker, art);
+function overlayArtwork(layer: PhotoOverlay, aspect: number): Artwork {
+  if (layer.kind === 'sticker') {
+    const edge = 340;
+    const center = -edge / 2;
+    return { box: Skia.XYWHRect(center, center, edge, edge), draw: canvas => {
+      let art = stickerArt.get(layer.sticker);
+      if (!art) {
+        art = Skia.SVG.MakeFromString(illustrations[layer.sticker]) ?? undefined;
+        if (!art) throw new Error('Couldn’t open the sticker.');
+        stickerArt.set(layer.sticker, art);
+      }
+      canvas.translate(center, center);
+      canvas.drawSvg(art, edge, edge);
+      canvas.translate(-center, -center);
+    } };
   }
-  const edge = 340;
-  const center = -edge / 2;
-  canvas.save();
-  canvas.translate(center, center);
-  canvas.drawSvg(art, edge, edge);
-  canvas.restore();
-  return Skia.XYWHRect(center, center, edge, edge);
+
+  const emoji = layer.kind === 'emoji';
+  const label = !emoji && (layer.look ?? 'label') === 'label';
+  const width = emoji ? 500 : Math.min(1000, aspect * 760);
+  const backdrop = Skia.Color('#211b2b');
+  const builder = Skia.ParagraphBuilder.Make({ textAlign: TextAlign.Center, maxLines: emoji ? 1 : 3, ellipsis: '…' });
+  builder.pushStyle(emoji ? { fontSize: 280, fontFamilies: ['Apple Color Emoji', 'Noto Color Emoji'] } : {
+    color: Skia.Color(photoTextColors[layer.color ?? 'cream']),
+    fontSize: 94,
+    fontStyle: { weight: 700, slant: layer.look === 'italic' ? FontSlant.Italic : undefined },
+    shadows: label ? undefined : [{ color: backdrop, blurRadius: 10, offset: { x: 0, y: 5 } }],
+  });
+  builder.addText(emoji ? layer.emoji : layer.text);
+  const paragraph = builder.build();
+  // The native paragraph builder is garbage-collected and only the web implementation exposes dispose.
+  builder.dispose?.();
+  paragraph.layout(width);
+  const halfWidth = Math.min(width, paragraph.getLongestLine()) / 2 + (label ? 34 : 12);
+  const halfHeight = paragraph.getHeight() / 2 + 16;
+  const box = Skia.XYWHRect(-halfWidth, -halfHeight, halfWidth * 2, halfHeight * 2);
+  return {
+    box,
+    draw: canvas => {
+      if (label) {
+        const paint = Skia.Paint();
+        paint.setColor(backdrop);
+        canvas.drawRRect(Skia.RRectXY(box, 24, 24), paint);
+        paint.dispose();
+      }
+      paragraph.paint(canvas, -width / 2, -paragraph.getHeight() / 2);
+    },
+    dispose: () => paragraph.dispose(),
+  };
 }
 
 export function composeDecoratedPhoto(jpeg: Uint8Array, layers: readonly PhotoOverlay[], detail: PhotoRect,

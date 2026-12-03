@@ -45,7 +45,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class RoundService {
     private static final int AUDIENCE_LIMIT = 100;
-    private static final long DEFAULT_VOTING_HOURS = 14 * 24;
+    private static final int DEFAULT_VOTING_MINUTES = 14 * 24 * 60;
     private final TransactionTemplate transactions;
     private final JdbcClient jdbc;
     private final MediaService media;
@@ -115,8 +115,11 @@ public class RoundService {
         if (request.getSourceEditionId()!=null || request.getMeasurementRevision()!=null)
             fingerprint=replay.fingerprint(fingerprint,request.getSourceEditionId(),request.getMeasurementRevision());
         var requestedClose = request.getClosesAt();
+        var votingDurationMinutes = request.getVotingDurationMinutes();
         if (requestedClose != null)
             fingerprint = replay.fingerprint(fingerprint, requestedClose.toInstant().toString());
+        if (votingDurationMinutes != null)
+            fingerprint = replay.fingerprint(fingerprint, "votingDurationMinutes", votingDurationMinutes);
         boolean textFlagged = screening.checkText(TextSurface.ROUND, title, String.join(" ", questions));
         var existing = published(owner, key);
         if (existing.isPresent()) {
@@ -148,8 +151,9 @@ public class RoundService {
         List<UUID> recipients = eligible(owner, audience, null, lockedCandidates);
         requirePublicationAudience(recipients, selectedAtSend);
         var publishedAt = jdbc.sql("select clock_timestamp()").query(OffsetDateTime.class).single();
-        validateDeadline(requestedClose, publishedAt.toInstant());
-        var closesAt = requestedClose == null ? publishedAt.plusHours(DEFAULT_VOTING_HOURS) : requestedClose;
+        validateDeadline(requestedClose, votingDurationMinutes, publishedAt.toInstant());
+        var closesAt = requestedClose != null ? requestedClose
+                : publishedAt.plusMinutes(votingDurationMinutes == null ? DEFAULT_VOTING_MINUTES : votingDurationMinutes);
         var created = jdbc.sql("""
                 insert into rounds (owner_id, title, asset_id, created_at, closes_at, publish_key, publish_fingerprint, collection_enabled)
                 values (:owner, :title, :asset, :publishedAt, :closesAt, :key, :fingerprint, :measure)
@@ -337,7 +341,17 @@ public class RoundService {
         }
     }
 
-    public static void validateDeadline(OffsetDateTime deadline, Instant now) {
+    public static void validateDeadline(OffsetDateTime deadline, Integer durationMinutes, Instant now) {
+        if (durationMinutes != null) {
+            if (deadline != null) {
+                throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "ROUND_DEADLINE_INVALID",
+                        "Choose either a voting timer or a closing date and time.");
+            }
+            if (durationMinutes < 1 || durationMinutes > DEFAULT_VOTING_MINUTES) {
+                throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "ROUND_DEADLINE_INVALID",
+                        "Set a voting timer between 1 minute and 14 days.");
+            }
+        }
         if (deadline != null && !deadline.toInstant().isAfter(now)) {
             throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "ROUND_DEADLINE_PASSED",
                     "Choose a closing date and time in the future.");

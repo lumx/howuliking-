@@ -1,18 +1,17 @@
 import { useEffect } from 'react';
-import { Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
-import { GalleryIcon } from '@/components/gallery-icon';
-import { IconLabel } from '@/components/icon-label';
+import Svg, { Circle } from 'react-native-svg';
 import { StepList } from '@/components/step-list';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 
 const sendStages = [
   { id: 'preparing', label: 'Prepare photo' },
-  { id: 'uploading', label: 'Upload photo' },
-  { id: 'checking', label: 'Confirm and send' },
+  { id: 'sending', label: 'Upload and send round' },
 ] as const;
 type SendStage = typeof sendStages[number]['id'];
 export type PhotoProgress = { label: string; percent?: number; stage?: SendStage };
+export type RoundPhotoProgress = PhotoProgress & { stage: SendStage; ringPercent: number };
 
 export function PhotoProgressBar({ label, percent, stage, overlay, showPercent }: PhotoProgress & {
   overlay?: boolean; showPercent?: boolean;
@@ -42,11 +41,24 @@ export function PhotoProgressSummary({ label, percent, stage }: PhotoProgress) {
   </View>;
 }
 
-export function PhotoUploadedStatus() {
+export function RoundProgressRing({ label, percent, ringPercent, overlay }: RoundPhotoProgress & { overlay?: boolean }) {
   const styles = useStyles();
   const colors = useColors();
-  return <IconLabel label="Photo uploaded" icon={<GalleryIcon name="checkmark-circle-outline" color={colors.scoreHigh} size={18} />}
-    lineHeight={typography.caption.lineHeight} iconSize={18} labelStyle={styles.percent} accessibilityLiveRegion="polite" compact />;
+  const reducedMotion = useReducedMotion();
+  const stroke = overlay ? '#FFF' : colors.action;
+  const track = overlay ? '#FFFFFF59' : colors.line;
+  const circumference = 2 * Math.PI * 20;
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    style={[styles.roundIndicator, overlay && styles.roundIndicatorOverlay]}>
+    <Svg width={48} height={48} viewBox="0 0 48 48">
+      <Circle cx={24} cy={24} r={20} stroke={track} strokeWidth={3} fill="none" />
+      {ringPercent > 0 && <Circle cx={24} cy={24} r={20} fill="none" stroke={stroke} strokeWidth={3}
+        strokeDasharray={circumference} strokeDashoffset={circumference * (1 - ringPercent / 100)}
+        strokeLinecap="round" rotation={-90} originX={24} originY={24} />}
+    </Svg>
+    {percent === undefined && !reducedMotion && <ActivityIndicator accessibilityLabel={label} color={stroke} size="small"
+      style={styles.ringActivity} />}
+  </View>;
 }
 
 function ProgressSegment({ percent, overlay }: { percent?: number; overlay?: boolean }) {
@@ -82,4 +94,7 @@ const useStyles = themedStyles(colors => ({
   fill: { position: 'absolute', top: 0, bottom: 0, borderRadius: 3, backgroundColor: colors.action },
   overlayTrack: { backgroundColor: '#FFFFFF59' },
   overlayFill: { backgroundColor: '#FFF' },
+  roundIndicator: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
+  roundIndicatorOverlay: { backgroundColor: '#17171CE0' },
+  ringActivity: { position: 'absolute' },
 }));

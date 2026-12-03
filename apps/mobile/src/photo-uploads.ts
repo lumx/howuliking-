@@ -41,14 +41,15 @@ async function describe(file: File) {
 }
 
 export async function prepareUpload(uri: string, key: string, round?: QueuedRoundInput, frame?: PhotoFrame,
-  overlays?: Parameters<typeof preparePhoto>[4]): Promise<PreparedUpload> {
+  overlays?: Parameters<typeof preparePhoto>[4], onStepComplete?: () => void): Promise<PreparedUpload> {
   const kind = round ? 'ROUND' : 'AVATAR';
-  const { file, thumbnail } = await preparePhoto(uri, kind, frame, undefined, overlays);
+  const { file, thumbnail } = await preparePhoto(uri, kind, frame, onStepComplete, overlays);
   try {
     const detail = await describe(file);
     const preview = thumbnail && await describe(thumbnail);
     await file.copy(uploadFile(key, 'DETAIL', kind));
     if (thumbnail) await thumbnail.copy(uploadFile(key, 'THUMBNAIL', kind));
+    onStepComplete?.();
     return { key, input: { kind, detail, thumbnail: preview, round } };
   } catch (failure) {
     discardUploadFiles(key, kind);
@@ -95,11 +96,11 @@ function signalUpload(id: string) {
   playHaptic('upload');
 }
 
-async function transfer(job: MediaUploadStatus, key: string, target: MediaUploadTransfer, kind: MediaUploadKind, source?: File) {
+async function transfer(job: MediaUploadStatus, key: string, target: MediaUploadTransfer, kind: MediaUploadKind) {
   const name = transferName(job.id, target.variant);
   const existing = iosTransfers.get(name);
   if (existing) return existing.completion;
-  const file = source ?? uploadFile(key, target.variant, kind);
+  const file = uploadFile(key, target.variant, kind);
   if (!file.exists) {
     if (kind === 'AVATAR') throw new PhotoPreparationError();
     throw new Error('The prepared photo is no longer on this device.');
@@ -179,7 +180,7 @@ export class RoundPhotoTransfers {
     return [...this.attempts.keys()].filter((variant) => this.attempts.get(variant)?.failed);
   }
 
-  sendMissing(job: MediaUploadStatus, key: string, files?: Readonly<Record<Variant, File>>) {
+  sendMissing(job: MediaUploadStatus, key: string) {
     this.started = true;
     const expiresAt = job.uploadUntil.getTime();
     if (job.status !== 'UPLOADING' || Date.now() >= expiresAt) return;
@@ -194,7 +195,7 @@ export class RoundPhotoTransfers {
       if (previous && (previous.retryAt === undefined || Date.now() < previous.retryAt)) continue;
       const attempt: VariantAttempt = { count: (previous?.count ?? 0) + 1 };
       this.attempts.set(target.variant, attempt);
-      void transfer(job, key, target, 'ROUND', files?.[target.variant]).then(() => { attempt.complete = true; }).catch((failure) => {
+      void transfer(job, key, target, 'ROUND').then(() => { attempt.complete = true; }).catch((failure) => {
         const retryAt = Date.now() + (retryDelays[attempt.count - 1] ?? Infinity);
         if (failure instanceof TransientPhotoTransferError && retryAt < expiresAt) {
           attempt.retryAt = retryAt;
@@ -255,51 +256,6 @@ export class PhotoProcessingError extends Error {
     super(photoFailureMessages[code ?? ''] ?? 'Couldn’t finish processing this photo. Try again.');
     this.code = code;
   }
-}
-
-// A photo-only ROUND reservation produces a private asset. Creating the round still requires Send.
-export async function uploadDraftPhoto(key: string, detail: File, thumbnail: File, sessionId: string,
-    signal: AbortSignal, onProgress: (stage: 'uploading' | 'checking', percent?: number) => void) {
-  const active = () => !signal.aborted && isApiSessionCurrent(sessionId);
-  const [detailInfo, thumbnailInfo] = await Promise.all([describe(detail), describe(thumbnail)]);
-  if (!active()) return;
-  const input: MediaUploadInput = { kind: 'ROUND', detail: detailInfo, thumbnail: thumbnailInfo };
-  const files = { DETAIL: detail, THUMBNAIL: thumbnail };
-  const transfers = new RoundPhotoTransfers();
-  const reserve = () => api.reserveMediaUpload(key, input, sessionId);
-  let job = await reserve();
-  if (active() && job.status === 'UPLOADING') transfers.sendMissing(job, key, files);
-  const deadline = Date.now() + 90_000;
-  let previousStage: 'uploading' | 'checking' | undefined;
-  let previousPercent: number | undefined;
-  while (active() && uploadPending(job) && Date.now() < deadline) {
-    const percent = job.status === 'UPLOADING'
-      ? await transfers.percentUploaded(job.id, input).catch(() => undefined) : undefined;
-    if (!active()) return;
-    const stage = job.status === 'PROCESSING' || percent === 100 ? 'checking' : 'uploading';
-    const currentPercent = stage === 'uploading' ? percent : undefined;
-    if (stage !== previousStage || currentPercent !== previousPercent) onProgress(stage, currentPercent);
-    previousStage = stage;
-    previousPercent = currentPercent;
-    await new Promise(resolve => setTimeout(resolve, 1_500));
-    if (!active()) return;
-    job = await api.mediaUpload(job.id, sessionId);
-    if (!active()) return;
-    if (job.status === 'UPLOADING' && (transfers.failedVariants.length || (await failedPhotoTransfers(job, true)).length)) {
-      throw new Error('Photo upload interrupted.');
-    }
-    if (active() && transfers.needsReservation(job)) {
-      job = await reserve();
-      if (active()) transfers.sendMissing(job, key, files);
-    }
-  }
-  if (!active()) return;
-  if (job.status === 'SUCCEEDED' && job.assetId) return job.assetId;
-  if (uploadPending(job)) {
-    if (job.status === 'UPLOADING') await stopPhotoTransfer(job.id).catch(() => {});
-    throw new Error('Couldn’t confirm the photo upload. Retry to check it.');
-  }
-  throw new PhotoProcessingError(job.errorCode ?? 'UPLOAD_FAILED');
 }
 
 export async function processAvatar(upload: PreparedUpload, sessionId: string) {

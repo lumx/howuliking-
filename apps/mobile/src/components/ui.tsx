@@ -125,6 +125,15 @@ export function SectionHeading({ title, action }: { title: string; action?: Reac
   </View>;
 }
 
+export function FormSection({ title, divided = true, children }: PropsWithChildren<{ title?: string; divided?: boolean }>) {
+  const styles = useStyles();
+  return <View style={styles.formSection}>
+    {divided && <Divider />}
+    {title && <Text accessibilityRole="header" dynamicTypeRamp="title3" style={styles.sectionTitle}>{title}</Text>}
+    {children}
+  </View>;
+}
+
 const InButtonRow = createContext(false);
 
 export function Button(props: ButtonProps) {
@@ -133,13 +142,13 @@ export function Button(props: ButtonProps) {
   return <ButtonControl {...props} accent={accent} stretch={stretch} />;
 }
 
-export function ButtonRow({ children }: PropsWithChildren) {
+export function ButtonRow({ children, minButtonWidth }: PropsWithChildren<{ minButtonWidth?: number }>) {
   const styles = useStyles();
   const { onLayout, availableWidth, fontScale } = useContentWidth();
   const buttons = Children.toArray(children);
-  const minButtonWidth = buttons.length > 2 ? 104 : 136;
+  const minWidth = minButtonWidth ?? (buttons.length > 2 ? 104 : 136);
   const stacked = buttons.length > 1
-    && availableWidth < buttons.length * minButtonWidth * fontScale + (buttons.length - 1) * spacing.sm;
+    && availableWidth < buttons.length * minWidth * fontScale + (buttons.length - 1) * spacing.sm;
   return <View onLayout={onLayout} style={[styles.buttonRow, stacked && styles.stackedButtonRow]}>
     <InButtonRow.Provider value={!stacked}>
       {Children.map(buttons, button => <View style={stacked ? undefined : styles.buttonCell}>{button}</View>)}
@@ -163,12 +172,12 @@ export function Input({ style, multiline, invalid, ...props }: NativeInputProps 
     style={[styles.input, multiline && styles.multiline, style, invalid && styles.invalidInput]} {...props} />;
 }
 
-type FieldProps = { label: string; hint?: string; required?: boolean; error?: string };
+type FieldProps = { label: string; hint?: string; required?: boolean; error?: string; spaceAfter?: boolean };
 
-export function FormField({ label, required, hint, error, children }: PropsWithChildren<FieldProps>) {
+export function FormField({ label, required, hint, error, spaceAfter = true, children }: PropsWithChildren<FieldProps>) {
   const styles = useStyles();
   return (
-    <View style={styles.field}>
+    <View style={spaceAfter ? styles.field : undefined}>
       <Text style={styles.fieldLabel}>{label}{required ? ' (required)' : ''}</Text>
       {children}
       {error ? <FieldError message={error} /> : hint ? <Text style={styles.fieldHint}>{hint}</Text> : null}
@@ -176,29 +185,34 @@ export function FormField({ label, required, hint, error, children }: PropsWithC
   );
 }
 
-export function TextField({ label, hint, required, error, ...props }: NativeInputProps & FieldProps) {
-  return <FormField label={label} hint={hint} required={required} error={error}>
+export function TextField({ label, hint, required, error, spaceAfter, ...props }: NativeInputProps & FieldProps) {
+  return <FormField label={label} hint={hint} required={required} error={error} spaceAfter={spaceAfter}>
     <Input accessibilityLabel={required ? `${label} (required)` : label} accessibilityHint={error || hint}
       invalid={Boolean(error)} {...props} />
   </FormField>;
 }
 
-export function IconButton({ label, icon, onPress, disabled, accent, testID }: {
+export function IconButton({ label, icon, iconSize = 22, onPress, onLongPress, accessibilityHint, disabled, accent, color, testID, ref }: {
   label: string;
   icon: GalleryIconName;
+  iconSize?: number;
   onPress: () => void;
+  onLongPress?: () => void;
+  accessibilityHint?: string;
   disabled?: boolean;
   accent?: boolean;
+  color?: string;
   testID?: string;
+  ref?: Ref<ComponentRef<typeof Pressable>>;
 }) {
   const styles = useStyles();
   const colors = useColors();
   const selection = useSelectionColors();
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
-    disabled={disabled} testID={testID} onPress={onPress}
+  return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={accessibilityHint}
+    accessibilityState={{ disabled }} disabled={disabled} testID={testID} onPress={onPress} onLongPress={onLongPress}
     style={({ pressed }) => [styles.iconButton, accent && { backgroundColor: selection.fill, borderColor: selection.ink, borderWidth: StyleSheet.hairlineWidth },
       pressed && styles.pressed, disabled && styles.disabled]}>
-    <GalleryIcon name={icon} size={22} color={accent ? selection.ink : colors.ink} />
+    <GalleryIcon name={icon} size={iconSize} color={accent ? selection.ink : color ?? colors.ink} />
   </Pressable>;
 }
 
@@ -369,6 +383,7 @@ const useStyles = themedStyles((colors) => ({
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm, marginBottom: spacing.xs },
   sectionStack: { flexDirection: 'column', alignItems: 'stretch' },
   sectionTitle: { ...typography.section, color: colors.ink },
+  formSection: { gap: spacing.md },
   title: { ...typography.title, ...(Platform.OS === 'android' && { letterSpacing: 0 }), color: colors.ink },
   subtitle: { ...typography.body, color: colors.muted, marginTop: spacing.xs },
   accentOutline: { borderWidth: StyleSheet.hairlineWidth, borderColor: bannerInk },

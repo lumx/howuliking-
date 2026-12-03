@@ -14,11 +14,12 @@ import { clearRoundDraft, draftPhoto, roundReceiptStorageKey, roundUploadStorage
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/round-delivery';
 import type { PhotoFrame } from '@/photo-framing';
 import type { PhotoOverlay } from '@/photo-overlays';
+import type { RoundPhotoProgress } from '@/components/photo-progress-bar';
 import { useSession } from '@/state';
 
 type Pending = {
   key: string;
-  photoName: string;
+  photoName?: string;
   photoDetailName?: string;
   photoThumbnailName?: string;
   photoFrame?: PhotoFrame;
@@ -34,6 +35,7 @@ type Progress = {
   message: string;
   photoStage?: 'preparing' | 'uploading' | 'confirming' | 'checking';
   percentUploaded?: number;
+  percentPrepared?: number;
   error?: string;
   code?: string;
   terminal?: boolean;
@@ -45,10 +47,12 @@ type Progress = {
 
 type SendReceipt = { id: string; title: string };
 
-export function roundPhotoProgress(progress?: Progress) {
+export function roundPhotoProgress(progress?: Progress): RoundPhotoProgress | undefined {
   if (!progress?.photoStage) return;
-  return { label: progress.message, percent: progress.percentUploaded,
-    stage: progress.photoStage === 'confirming' ? 'checking' as const : progress.photoStage };
+  const { message: label, photoStage, percentPrepared, percentUploaded } = progress;
+  if (photoStage === 'preparing') return { label, stage: 'preparing', percent: percentPrepared, ringPercent: (percentPrepared ?? 0) / 2 };
+  return { label, stage: 'sending', percent: percentUploaded,
+    ringPercent: photoStage === 'uploading' ? 50 + (percentUploaded ?? 0) * 0.45 : 95 };
 }
 
 type RoundUpload = {
@@ -66,7 +70,7 @@ type RoundUpload = {
 };
 
 const Context = createContext<RoundUpload | undefined>(undefined);
-const preparing: Progress = { message: 'Preparing photo…', photoStage: 'preparing' };
+const preparing: Progress = { message: 'Preparing photo…', photoStage: 'preparing', percentPrepared: 0 };
 const transferring: Progress = { message: 'Uploading photo…', photoStage: 'uploading' };
 const confirming: Progress = { message: 'Waiting for upload confirmation…', photoStage: 'confirming' };
 const processing: Progress = { message: 'Processing photo and sending round…', photoStage: 'checking' };
@@ -200,9 +204,13 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           const detail = pending.photoDetailName && draftPhoto(accountId!, pending.photoDetailName);
           const thumbnail = pending.photoThumbnailName && draftPhoto(accountId!, pending.photoThumbnailName);
           if (!photo && !(detail && thumbnail)) throw new PhotoPreparationError();
+          let preparationSteps = 0;
           const prepared = detail && thumbnail
             ? await prepareUploadFromFiles(detail.uri, thumbnail.uri, pending.key, pending.round)
-            : await prepareUpload(photo!.uri, pending.key, pending.round, pending.photoFrame, pending.photoOverlays);
+            : await prepareUpload(photo!.uri, pending.key, pending.round, pending.photoFrame, pending.photoOverlays, () => {
+              preparationSteps++;
+              if (active()) setProgress({ ...preparing, percentPrepared: preparationSteps * 25 });
+            });
           if (!active()) {
             if (current.current?.key !== pending.key || cancelling.current) discardUploadFiles(pending.key);
             return;
@@ -211,6 +219,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           await save(pending);
         }
         if (!active()) return;
+        if (!pending.cancelRequested) setProgress(previous => previous?.photoStage === 'preparing' ? transferring : previous);
         const prepared = pending.prepared!;
         checkingRemote = true;
         let status = pending.id ? await api.mediaUpload(pending.id, sessionId!) : undefined;
@@ -354,7 +363,8 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   }, [accountId, begin, job, receiptKey, revision, sessionId, storageKey]);
 
   async function start(draft: RoundDraft, friendIds: string[]) {
-    if (!accountId || !storageKey || !draft.photoName || starting.current || current.current) return;
+    if (!accountId || !storageKey || (!draft.photoName && !(draft.photoDetailName && draft.photoThumbnailName))
+      || starting.current || current.current) return;
     starting.current = true;
     try {
       const next: Pending = {
@@ -363,6 +373,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         round: {
           publishKey: draft.idempotencyKey, title: draft.title.trim(),
           closesAt: draft.closesAt ? new Date(draft.closesAt) : undefined,
+          votingDurationMinutes: draft.votingDurationMinutes,
           audienceConfirmed: true,
           sourceEditionId: draft.measurementRevision ? draft.sourceEditionId : undefined, measurementRevision: draft.measurementRevision,
           questions: draft.questions.map(({ prompt }) => prompt.trim()),

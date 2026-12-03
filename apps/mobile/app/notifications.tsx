@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { AccountScreen } from '@/components/account-screen';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
@@ -182,11 +182,11 @@ function NotificationPreferences() {
         void openPushSettings().catch(() => setPhoneError('Open Settings on your phone to allow notifications.'));
       }} /> : null}
       {phoneError ? <Notice message={phoneError} /> : null}
-      <Text accessibilityRole="header" style={styles.section}>Which alerts to send to your phones</Text>
+      <Text accessibilityRole="header" style={[styles.section, styles.categoriesHeading]}>Which alerts to send to your phones</Text>
       <Text style={styles.note}>These choices apply to every phone where you turn on alerts for this account.</Text>
-      {preferences ? choices.map(({ key, label, detail }) => (
-        <View key={key}>
-          {preferences[key] === undefined ? <Text style={styles.section}>{label}</Text> : (
+      {preferences ? choices.map(({ key, label, detail }, index) => (
+        <View key={key} style={index < choices.length - 1 ? styles.rowDivider : undefined}>
+          {preferences[key] === undefined ? <Text style={styles.unavailableCategory}>{label}</Text> : (
             <ToggleRow label={label} detail={detail} value={saving[key] ?? preferences[key]} busy={saving[key] !== undefined}
               disabled={loadState !== 'ready'} onChange={(value) => { void toggle(key, value); }} style={styles.row} />
           )}
@@ -201,8 +201,11 @@ function NotificationPreferences() {
 }
 
 const useStyles = themedStyles((colors) => ({
-  section: { ...typography.caption, fontWeight: '700', color: colors.ink, marginTop: spacing.md, marginBottom: spacing.xs },
-  row: { ...listRowInsets, minHeight: 56, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
-  intro: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
-  note: { ...typography.caption, color: colors.muted, marginTop: spacing.lg, marginBottom: spacing.sm },
+  section: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.sm },
+  categoriesHeading: { marginTop: spacing.lg },
+  row: { ...listRowInsets, minHeight: 56, paddingVertical: spacing.sm },
+  rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  unavailableCategory: { ...typography.body, ...listRowInsets, color: colors.muted, paddingVertical: spacing.sm },
+  intro: { ...typography.caption, color: colors.muted, marginBottom: spacing.lg },
+  note: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
 }));

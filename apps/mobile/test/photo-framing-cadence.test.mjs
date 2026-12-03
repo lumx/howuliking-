@@ -7,6 +7,7 @@ import { mountProvider, registerProvider } from './provider-fixture.mjs';
 registerProvider('/photo-framing-editor.tsx', {
   'react-native': `
     export const View = ({children}) => children, Text = () => null, StyleSheet = {},
+      Pressable = props => { fixture.emojiButtons.set(props.accessibilityLabel, props); return null; },
       useWindowDimensions = () => ({width: 390, height: 840});
     export function Image({style}) {
       if (style?.transform) { fixture.transform = style.transform; fixture.photoStyle = style; }
@@ -19,6 +20,7 @@ registerProvider('/photo-framing-editor.tsx', {
       usePinchGesture = ({onUpdate}) => { fixture.pinch = onUpdate; },
       useRotationGesture = ({onUpdate}) => { fixture.twist = onUpdate; },
       useTapGesture = ({onActivate}) => { fixture.tap = onActivate; },
+      useExclusiveGestures = () => ({}),
       useSimultaneousGestures = () => ({});`,
   'react-native-safe-area-context': 'export const useSafeAreaInsets = () => ({left: 0, right: 0});',
   'react-native-svg': `
@@ -27,8 +29,9 @@ registerProvider('/photo-framing-editor.tsx', {
   '@/components/ui': `
     export const Screen = ({children}) => children, ActionFooter = Screen, ButtonRow = Screen,
       Header = () => null, Notice = () => null,
-      Segments = ({onChange}) => { fixture.selectView = onChange; return null; },
-      useContentWidth = () => ({availableWidth: 358}), useFooterLayout = () => ({scrollFooter: false});
+      Segments = ({options, onChange}) => { fixture.segments.set(options[0].key, onChange); return null; },
+      useContentWidth = () => ({availableWidth: 358}), useFooterLayout = () => ({scrollFooter: false}),
+      useSelectionColors = () => ({fill: '#FFF'});
     export const Button = props => { fixture.buttons.set(props.label, props); return null; };`,
   '@shopify/react-native-skia': 'export const Canvas = ({children}) => children, Picture = () => null;',
   'expo-crypto': 'export const randomUUID = () => "layer";',
@@ -36,7 +39,8 @@ registerProvider('/photo-framing-editor.tsx', {
   '@/components/dialog': 'export const Dialog = ({children}) => children, DialogPrompt = props => { fixture.prompt = props; return null; };',
   '@/components/gallery-art': 'export const GalleryBack = () => null, Sticker = () => null;',
   '@/photo-overlays': `export * from ${JSON.stringify(import.meta.resolve('../src/photo-overlays.ts'))};`,
-  '@/render-photo-overlays': 'export const photoOverlayPicture = () => ({dispose() {}});',
+  '@/render-photo-overlays': `export const photoOverlayPicture = () => ({dispose() {}});
+    export const photoOverlayAt = (layers, _, point) => layers.find(l => Math.hypot(l.x - point.x, l.y - point.y) < 0.02);`,
   '@/components/photo-progress-bar': 'export const PhotoProgressBar = () => null;',
   '@/photo-framing': `export * from ${JSON.stringify(import.meta.resolve('../src/photo-framing.ts'))};`,
   '@/theme': 'export const themedStyles = () => () => ({}), radius = {}, spacing = {md: 16}, typography = {};',
@@ -48,8 +52,8 @@ const twist = Math.PI / 18;
 globalThis.requestAnimationFrame = () => { throw new Error('Expected the test frame scheduler'); };
 globalThis.cancelAnimationFrame = () => { throw new Error('Expected the test frame scheduler'); };
 
-async function openEditor(t) {
-  globalThis.fixture = { buttons: new Map() };
+async function openEditor(t, initialOverlays) {
+  globalThis.fixture = { buttons: new Map(), emojiButtons: new Map(), segments: new Map() };
   const callbacks = new Map();
   let next = 0;
   t.mock.method(globalThis, 'requestAnimationFrame', callback => {
@@ -61,10 +65,12 @@ async function openEditor(t) {
   const mounted = await mountProvider(PhotoFramingEditor, () => null, {
     uri: 'file:///fixture.jpg',
     initialFrame,
+    initialOverlays,
     busy: false,
     onCancel() {},
     onApply: (frame, layers) => { fixture.applied = frame; fixture.layers = layers; },
   });
+  fixture.selectView = view => fixture.segments.get('detail')(view);
   return { mounted, callbacks };
 }
 
@@ -95,18 +101,44 @@ test('photo framing batches gestures by display frame and applies input before a
   } finally { await mounted.close(); }
 });
 
-test('text layers move independently of the photo crop and save with the frame', async (t) => {
+test('text can be styled, moved and reopened for editing without changing the photo crop', async (t) => {
   const { mounted } = await openEditor(t);
   try {
     assert.equal(fixture.buttons.has('Zoom out'), false);
     await act(async () => fixture.buttons.get('Text').onPress());
     await act(async () => fixture.prompt.onSubmit('Pizza night'));
+    await act(async () => fixture.tap({ x: 179, y: 168 }));
+    assert.equal(fixture.prompt.initialValue, 'Pizza night');
+    assert.equal(fixture.prompt.autoFocus, true);
+    await act(async () => fixture.prompt.onSubmit('Movie night'));
+    await act(async () => fixture.buttons.get('Style').onPress());
+    await act(async () => {
+      fixture.segments.get('label')('italic');
+      fixture.segments.get('cream')('rose');
+    });
+    await act(async () => fixture.buttons.get('Edit text').onPress());
+    assert.equal(fixture.prompt.initialValue, 'Movie night');
+    await act(async () => fixture.prompt.onSubmit('Movie night!'));
     await act(async () => fixture.pan({ changeX: 18, changeY: -10 }));
     await act(async () => fixture.buttons.get('Use this frame').onPress());
     assert.deepEqual(fixture.applied, initialFrame);
-    assert.equal(fixture.layers[0].text, 'Pizza night');
+    assert.equal(fixture.layers[0].text, 'Movie night!');
+    assert.equal(fixture.layers[0].look, 'italic');
+    assert.equal(fixture.layers[0].color, 'rose');
     assert.ok(fixture.layers[0].x > 0.5);
     assert.ok(fixture.layers[0].y < 0.5);
+  } finally { await mounted.close(); }
+});
+
+test('a saved sticker can be replaced with an emoji in the same position', async (t) => {
+  const placement = { id: 'legacy', x: 0.5, y: 0.5, scale: 1.4, rotation: 20 };
+  const { mounted } = await openEditor(t, [{ ...placement, kind: 'sticker', sticker: 'star' }]);
+  try {
+    await act(async () => fixture.tap({ x: 179, y: 168 }));
+    await act(async () => fixture.buttons.get('Replace sticker').onPress());
+    await act(async () => fixture.emojiButtons.get('Fire').onPress());
+    await act(async () => fixture.buttons.get('Use this frame').onPress());
+    assert.deepEqual(fixture.layers, [{ ...placement, kind: 'emoji', emoji: '🔥' }]);
   } finally { await mounted.close(); }
 });
 

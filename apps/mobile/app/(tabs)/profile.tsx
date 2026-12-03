@@ -119,6 +119,6 @@ const useStyles = themedStyles(colors => ({
   shortcutDetail: { ...typography.caption, color: colors.muted, marginTop: 2 },
   historyTitle: { color: '#22202A' },
   historyDetail: { color: '#433A50' },
-  section: { marginTop: 14 },
-  sectionTitle: { ...typography.caption, color: colors.ink, fontWeight: '800', marginBottom: spacing.xs },
+  section: { marginTop: spacing.lg },
+  sectionTitle: { ...typography.caption, color: colors.ink, fontWeight: '800', marginBottom: spacing.sm },
 }));

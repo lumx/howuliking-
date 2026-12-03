@@ -52,7 +52,8 @@ export default function RoundScreen() {
   if (!id) return <RoundUnavailable fromNotification={fromNotification} />;
   const pushInvite = nativeNotificationVisits.invite(routeInvite, id);
   if (loading) return <LoadingRound />;
-  if (!sessionId && !sessionError && !demoMode) return <Redirect href={roundReturnPath(id, fromNotification)} />;
+  if (!sessionId && !sessionError && !demoMode) return <Redirect href={{ pathname: '/r/[id]',
+    params: { id, source: fromNotification ? 'notification' : undefined } }} />;
   if (sessionError || !user?.username) return <Redirect href={{ pathname: '/(auth)/profile-setup',
     params: { redirect: roundReturnPath(id, fromNotification) } }} />;
   return <RoundDetail key={sessionId + ':' + id + ':' + (pushInvite ?? '')} id={id} pushInvite={pushInvite}

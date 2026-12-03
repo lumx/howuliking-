@@ -19,8 +19,12 @@ registerProvider('/components/ui.tsx', {
   'react-native': `
     export const AccessibilityInfo = {}, ActivityIndicator = () => null, KeyboardAvoidingView = ({children}) => children, Modal = ({children}) => children,
       Platform = { OS: 'android' }, StyleSheet = { create: styles => styles, hairlineWidth: 1 },
-      Text = () => null, TextInput = () => null, Switch = () => null, useColorScheme = () => 'light',
+      TextInput = () => null, Switch = () => null, useColorScheme = () => 'light',
       useWindowDimensions = () => fixture.dimensions;
+    export function Text({children}) {
+      fixture.copy?.add(Array.isArray(children) ? children.join('') : children);
+      return null;
+    }
     export function ScrollView({children}) { fixture.scrollChildren = children; return children; }
     export function Pressable(props) {
       const label = props.accessibilityLabel ?? props.children?.props?.children;
@@ -89,6 +93,21 @@ test('a podium card adapts to its own width in a narrower container', async () =
     await act(async () => measure(320));
     assert.equal(fixture.thumbnail, true);
   } finally { await mounted.close(); }
+});
+
+test('Discover podium cards show their ordinal and measured use count at large text sizes', async () => {
+  for (const [position, count, label] of [[1, 42, '1st · 42 measured uses'], [2, 28, '2nd · 28 measured uses'], [3, 1, '3rd · 1 measured use']]) {
+    init(1.6);
+    fixture.copy = new Set();
+    const mounted = await mountProvider(TemplateHighlight, () => null, {
+      position, template: { id: 'template' }, title: 'Game night', detail: '3 questions', useCount: count, discovery: true,
+    });
+    try {
+      assert.ok(fixture.copy.has(label));
+      assert.equal(fixture.sticker, undefined);
+      assert.equal(fixture.thumbnail, undefined);
+    } finally { await mounted.close(); }
+  }
 });
 
 test('a short viewport scrolls the footer and a taller viewport pins the same action', async () => {

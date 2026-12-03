@@ -9,7 +9,7 @@ const glyphByName = {
   'mail-outline': 'mail', 'mail-open-outline': 'mail-open', 'person-add-outline': 'add-friend', 'checkmark-circle-outline': 'complete',
   'eye-outline': 'visible', 'eye-off-outline': 'hidden', 'image-outline': 'photo', 'images-outline': 'photos', 'camera-outline': 'camera',
   'crop-outline': 'crop', 'pencil-outline': 'edit', 'share-outline': 'share', 'trash-outline': 'delete', 'ban-outline': 'blocked',
-  'bar-chart-outline': 'analytics', 'pulse-outline': 'diagnostics', 'list-outline': 'list', 'arrow-up-outline': 'move-up',
+  'bar-chart-outline': 'analytics', 'pulse-outline': 'diagnostics', 'list-outline': 'list', 'swap-vertical-outline': 'reorder', 'arrow-up-outline': 'move-up',
   'arrow-down-outline': 'move-down', 'square-outline': 'square', checkbox: 'checked', 'radio-button-on': 'radio-on',
   'radio-button-off': 'radio', 'heart-outline': 'couples', heart: 'couples',
   'person-outline': 'person', person: 'person', 'time-outline': 'time', 'documents-outline': 'sheets',

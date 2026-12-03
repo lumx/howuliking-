@@ -2351,7 +2351,13 @@ components:
         closesAt:
           type: string
           format: date-time
-          description: "Future voting deadline. Omit to close voting 14 days after publication."
+          description: "Future voting deadline. Specify either this field or votingDurationMinutes. Omit both to close voting 14 days after publication."
+        votingDurationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 20160
+          description: "Voting duration in whole minutes starting when the round publishes."
         title:
           type: "string"
           minLength: 1
@@ -2706,7 +2712,13 @@ components:
         closesAt:
           type: string
           format: date-time
-          description: "Future voting deadline, checked again when the round publishes. Omit to close voting 14 days after publication."
+          description: "Future voting deadline, checked again when the round publishes. Specify either this field or votingDurationMinutes. Omit both to close voting 14 days after publication."
+        votingDurationMinutes:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 20160
+          description: "Voting duration in whole minutes starting when the round publishes after the photo is ready."
         publishKey:
           type: "string"
           minLength: 1

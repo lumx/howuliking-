@@ -9,12 +9,13 @@ type IconLabelProps = Pick<TextProps, 'accessibilityLiveRegion' | 'accessibility
   lineHeight: number;
   detail?: string;
   compact?: boolean;
+  fillCopy?: boolean;
   style?: StyleProp<ViewStyle>;
   labelStyle?: StyleProp<TextStyle>;
   detailStyle?: StyleProp<TextStyle>;
 };
 
-export function IconLabel({ icon, iconSize = 0, label, lineHeight, detail, compact, style, labelStyle, detailStyle,
+export function IconLabel({ icon, iconSize = 0, label, lineHeight, detail, compact, fillCopy, style, labelStyle, detailStyle,
   accessibilityLiveRegion, accessibilityRole }: IconLabelProps) {
   const { fontScale } = useWindowDimensions();
   const firstLineHeight = lineHeight * fontScale;
@@ -24,7 +25,7 @@ export function IconLabel({ icon, iconSize = 0, label, lineHeight, detail, compa
   return <View style={[styles.row, compact && styles.compact, style]}>
     {icon && <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
       style={[styles.icon, iconFrame]}>{icon}</View>}
-    <View style={[styles.copy, copyInset]}>
+    <View style={[styles.copy, fillCopy && styles.fillCopy, copyInset]}>
       <Text accessibilityLiveRegion={accessibilityLiveRegion} accessibilityRole={accessibilityRole}
         style={[labelStyle, styles.label]}>{label}</Text>
       {detail ? <Text style={detailStyle}>{detail}</Text> : null}
@@ -37,5 +38,6 @@ const styles = StyleSheet.create({
   compact: { gap: spacing.xs },
   icon: { justifyContent: 'center' },
   copy: { minWidth: 0, flexShrink: 1 },
+  fillCopy: { flex: 1 },
   label: { includeFontPadding: false },
 });

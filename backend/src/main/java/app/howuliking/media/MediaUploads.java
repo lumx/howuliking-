@@ -76,6 +76,7 @@ class MediaUploads {
             if (input.getRound().getSourceEditionId() == null) roundNode.remove("sourceEditionId");
             if (input.getRound().getMeasurementRevision() == null) roundNode.remove("measurementRevision");
             if (input.getRound().getClosesAt() == null) roundNode.remove("closesAt");
+            if (input.getRound().getVotingDurationMinutes() == null) roundNode.remove("votingDurationMinutes");
             roundNode.remove("audienceConfirmed");
         }
         String fingerprint = replay.fingerprint(fingerprintInput);
@@ -128,7 +129,9 @@ class MediaUploads {
                     .param("span", context.isValid() ? context.getSpanId() : null).update();
             if (inserted == 1) {
                 var roundInput = input.getRound();
-                if (roundInput != null) RoundService.validateDeadline(roundInput.getClosesAt(), clock.instant());
+                if (roundInput != null) {
+                    RoundService.validateDeadline(roundInput.getClosesAt(), roundInput.getVotingDurationMinutes(), clock.instant());
+                }
                 var audience = roundInput == null ? Set.<UUID>of()
                         : Set.copyOf(rounds.queuedAudience(owner, roundInput.getTitle(), roundInput.getQuestions(),
                                 roundInput.getRecipients(), roundInput.getAudienceConfirmed()));
@@ -263,7 +266,8 @@ class MediaUploads {
             if (intention != null) {
                 var request = new PublishRoundRequest(intention.getTitle(), claim.token(),
                         intention.getQuestions(), intention.getRecipients()).sourceEditionId(intention.getSourceEditionId())
-                        .measurementRevision(intention.getMeasurementRevision()).closesAt(intention.getClosesAt());
+                        .measurementRevision(intention.getMeasurementRevision()).closesAt(intention.getClosesAt())
+                        .votingDurationMinutes(intention.getVotingDurationMinutes());
                 var round = rounds.publishQueued(claim.owner(), intention.getPublishKey(), request, payload.audience());
                 if (!claim.token().equals(round.getAssetId())) {
                     throw new ApiFailure(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH", "This round was already sent.");

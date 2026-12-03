@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
 import { CommonActions } from 'expo-router/react-navigation';
-import { Linking, Text } from 'react-native';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 import { apiBaseUrl, termsVersion } from '@/api';
 import { AccountScreen } from '@/components/account-screen';
 import { GalleryBack } from '@/components/gallery-art';
@@ -13,6 +13,7 @@ import { hapticSettingsAvailable } from '@/haptics';
 import { useProductAnalytics } from '@/product-analytics';
 import { useSession } from '@/state';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
+import { spacing } from '@/theme';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 
 export default function Settings() {
@@ -59,9 +60,9 @@ function SettingsContent() {
     <ScrollScreen accent="settings" mainAccent>
       <GalleryBack onPress={() => router.dismissTo('/(tabs)/profile')} />
       <Header mainBanner banner="settings" title="Settings and privacy" />
-      {session.email ? <Text selectable accessibilityLabel={`Signed in as ${session.email}`} style={styles.detail}>{session.email}</Text> : null}
+      {session.email ? <Text selectable accessibilityLabel={`Signed in as ${session.email}`} style={[styles.detail, layout.signedInEmail]}>{session.email}</Text> : null}
       <Notice message={emailNotice} tone="success" />
-      <Text accessibilityRole="header" style={styles.section}>Account</Text>
+      <Text accessibilityRole="header" style={[styles.section, layout.heading, layout.firstHeading]}>Account</Text>
       <ActionRow icon="person-outline" label="Edit profile" onPress={() => open('/edit-profile')} />
       {session.email && session.needsEmailVerification
         ? <ActionRow icon="mail-outline" label="Verify current email" disabled={verification.busy || signOut.busy}
@@ -70,13 +71,13 @@ function SettingsContent() {
       {session.email ? <ActionRow icon="mail-outline" label="Change email" onPress={() => open('/settings/email')} /> : null}
       <ActionRow icon="notifications-outline" label="Notification settings" onPress={() => open('/notifications')} />
       {hapticSettingsAvailable ? <ActionRow icon="vibrate" label="Haptic feedback" onPress={() => open('/settings/haptics')} /> : null}
-      <Text accessibilityRole="header" style={styles.section}>Privacy</Text>
+      <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Privacy</Text>
       <ActionRow icon="ban-outline" label="Blocked accounts" onPress={() => open('/settings/blocked')} />
       {appDiagnosticsAvailable || crashReportingAvailable
         ? <ActionRow icon="pulse-outline" label="Diagnostic sharing" onPress={() => open('/settings/diagnostics')} /> : null}
       {(analytics.choice?.available || analytics.choice?.enabled || analytics.pending || analytics.error) &&
         <ActionRow icon="bar-chart-outline" label="Product analytics" onPress={() => open('/settings/analytics')} />}
-      <Text accessibilityRole="header" style={styles.section}>Support</Text>
+      <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Support</Text>
       <ActionRow label="Help and support" disabled={supportLink.busy}
         onPress={() => { void supportLink.perform(() => Linking.openURL(apiBaseUrl + '/support')); }} />
       {supportLink.error && <Notice message={supportLink.error} />}
@@ -92,12 +93,21 @@ function SettingsContent() {
       }} />
       {termsLink.error && <Notice message={termsLink.error} />}
       {showTerms ? <TermsConsent onClose={() => setShowTerms(false)} /> : null}
-      <Button label="Sign out" variant="ghost" busy={signOut.busy} onPress={() => { void signOut.perform(async () => {
-        await session.signOut();
-        if (navigation.isFocused()) router.replace('/(auth)/sign-in');
-      }); }} />
-      {signOut.error && <Notice message={signOut.error} />}
-      <Button label="Delete account" variant="danger" disabled={signOut.busy} onPress={() => open('/settings/delete')} />
+      <View style={layout.accountActions}>
+        <Button label="Sign out" variant="ghost" busy={signOut.busy} onPress={() => { void signOut.perform(async () => {
+          await session.signOut();
+          if (navigation.isFocused()) router.replace('/(auth)/sign-in');
+        }); }} />
+        {signOut.error && <Notice message={signOut.error} />}
+        <Button label="Delete account" variant="danger" disabled={signOut.busy} onPress={() => open('/settings/delete')} />
+      </View>
     </ScrollScreen>
   );
 }
+
+const layout = StyleSheet.create({
+  signedInEmail: { marginBottom: spacing.lg },
+  heading: { marginTop: spacing.lg, marginBottom: spacing.sm },
+  firstHeading: { marginTop: 0 },
+  accountActions: { marginTop: spacing.md },
+});

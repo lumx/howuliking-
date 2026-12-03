@@ -1,6 +1,6 @@
 import { GalleryIcon } from '@/components/gallery-icon';
 import { useCallback, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Pressable, Text, View, type TextInput } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, Pressable, StyleSheet, Text, View, type TextInput } from 'react-native';
 import { PageControls, useDirectory } from '@/use-directory';
 import type { GroupSummary } from '@howuliking/api-client';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
@@ -204,7 +204,7 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
         <Header banner="groups" title={current?.name ?? 'Group'} subtitle={count === undefined ? undefined : memberCount(count)} />
         {!unavailable && !error && <PageControls page={members} placement="header" section />}
       </>}
-      renderItem={({ item }) => <View style={styles.member}>
+      renderItem={({ item, index }) => <View style={[styles.member, index < members.items.length - 1 && styles.memberDivider]}>
         <ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} size={38} />
         <Text style={styles.memberName}>{item.displayName}</Text>
       </View>}
@@ -214,7 +214,7 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
           : error ? <ErrorState message={error} action={{ label: 'Retry', onPress: retry }} />
           : (!current || members.loading) && <ActivityIndicator accessibilityLabel="Loading members" color={colors.action} />}
         {!unavailable && !error && <PageControls page={members} label="Load more members" placement="footer" section />}
-        {current && <Button label="Edit group" variant="secondary" onPress={() => onEdit(current)} />}
+        {current && <View style={styles.actions}><Button label="Edit group" variant="secondary" onPress={() => onEdit(current)} /></View>}
       </>}
     />
   </Screen>;
@@ -384,10 +384,11 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
               <PageControls page={page} placement="header" section />
             </>
           }
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <ChoiceRow label={item.displayName} detail={`@${item.username}`} checked={changes.get(item.id) ?? Boolean(item.groupMember)}
               leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
-              disabled={Boolean(pending) || retryOriginal} onPress={() => toggle(item.id, Boolean(item.groupMember))} />
+              showDivider={index < people.length - 1} disabled={Boolean(pending) || retryOriginal}
+              onPress={() => toggle(item.id, Boolean(item.groupMember))} />
           )}
           ListEmptyComponent={page.loading
             ? <ActivityIndicator accessibilityLabel="Loading friends" color={colors.action} style={styles.empty} />
@@ -396,12 +397,14 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
           ListFooterComponent={
             <>
               <PageControls page={page} placement="footer" section />
-              <ActionFooter>
-                <Notice message={error} />
-                <Button label={retryOriginal ? 'Retry same group' : 'Save group'} busy={pending === 'save'} disabled={Boolean(pending)} onPress={save} />
-                {!group && retryOriginal && <Button label="Start a new group" variant="ghost" busy={pending === 'restart'} disabled={Boolean(pending)} onPress={restart} />}
-                {group ? <Button label="Delete group" busy={pending === 'delete'} variant="danger" onPress={confirmDelete} disabled={Boolean(pending)} /> : null}
-              </ActionFooter>
+              <View style={styles.actions}>
+                <ActionFooter>
+                  <Notice message={error} />
+                  <Button label={retryOriginal ? 'Retry same group' : 'Save group'} busy={pending === 'save'} disabled={Boolean(pending)} onPress={save} />
+                  {!group && retryOriginal && <Button label="Start a new group" variant="ghost" busy={pending === 'restart'} disabled={Boolean(pending)} onPress={restart} />}
+                  {group ? <Button label="Delete group" busy={pending === 'delete'} variant="danger" onPress={confirmDelete} disabled={Boolean(pending)} /> : null}
+                </ActionFooter>
+              </View>
             </>
           }
         />
@@ -420,7 +423,8 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
 const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.sm },
   empty: { ...typography.body, color: colors.muted, textAlign: 'center', padding: spacing.lg },
-  members: { ...typography.caption, color: colors.muted, marginBottom: spacing.xs },
+  members: { ...typography.caption, fontWeight: '700', color: colors.ink, marginTop: spacing.sm, marginBottom: spacing.sm },
+  actions: { marginTop: spacing.md },
   toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   tile: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, overflow: 'hidden', backgroundColor: colors.paper,
     borderWidth: 1, borderColor: colors.line, borderRadius: 10, minHeight: 72, paddingStart: 20, paddingEnd: 14, paddingVertical: 12, marginVertical: 4 },
@@ -431,6 +435,7 @@ const useStyles = themedStyles((colors) => ({
   tileCopy: { flex: 1 },
   groupName: { ...typography.section, letterSpacing: -0.55, color: colors.ink },
   detail: { ...typography.caption, color: colors.muted },
-  member: { ...listRowInsets, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, minHeight: 53, borderBottomWidth: 1, borderColor: colors.line },
+  member: { ...listRowInsets, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, minHeight: 53 },
+  memberDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   memberName: { ...typography.item, flex: 1, color: colors.ink },
 }));

@@ -23,7 +23,7 @@ const phoneHeader=(v,screen)=>{
  const titles={profile:'Profile',edit:'Edit profile',activity:'Your activity',result:'Round results',hostresult:'Host results',templates:'Templates',preview:'Template preview',savedTemplate:'Template preview',home:'Home',draft:'New round',audience:'Send to',sent:'Round sent',friends:'Friends',groups:'Groups',members:'Group members',settings:'Settings and privacy',preferences:'Notification settings',bell:'Notifications',requests:'Friend requests'};
  const entryParent=root&&['templates','result'].includes(screen)?(screen==='templates'?'profile':'activity'):null;
  const templatePreview=['preview','savedTemplate'].includes(screen);
- const backLabel=templatePreview?'Back to Templates':screen==='newTemplate'?'Cancel editing':'Back';
+ const backLabel=templatePreview?'Back to Templates':['newTemplate','editTemplate'].includes(screen)?'Cancel editing':'Back';
  const left=entryParent?button(icon('back'),'entry-'+entryParent,'back','aria-label="Back to '+(entryParent==='profile'?'Profile':'Your activity')+'"'):root?'':button(icon('back'),'back','back','aria-label="'+backLabel+'"');
  const right=screen==='home'?button(icon('bell'),'bell','smallbtn','aria-label="Notifications"'):'';
  const named=templatePreview||['profile','result','hostresult','members'].includes(screen);
@@ -33,6 +33,9 @@ const phoneHeader=(v,screen)=>{
 const tabbar=(screen)=>'<nav class="tabbar" aria-label="App navigation">'+[['home','home','Home'],['draft','plus','New round'],['profile','person','Profile']].map(([a,i,l])=>'<button data-act="tab-'+a+'" '+(screen===a?'aria-current="page"':'')+'><span class="tabicon">'+icon(i)+'</span>'+l+'</button>').join('')+'</nav>';
 const switcher=(items,selected,act)=>'<div class="switch">'+items.map((s,i)=>button(esc(s),act+i,'','aria-pressed="'+(i===selected)+'"')).join('')+'</div>';
 const notice=t=>'<div class="note">'+esc(t)+'</div>';
+const contentGroup=(heading,content)=>'<section class="content-group"><h3 class="section">'+heading+'</h3>'+content+'</section>';
+const favouriteButton=(active,action)=>button(icon('couples'),action,'template-heart'+(active?' is-favourite':''),
+ 'aria-label="'+(active?'Remove from favourites':'Add to favourites')+'"');
 const questionCount=p=>p.prompts.length+(p.prompts.length===1?' question':' questions');
 const templateArt=p=>p.art?sticker(p.art):icon(p.topic??'sheets');
 const cover=(p,interactive=false)=>'<'+(interactive?'button data-act="pick-'+p.id+'"':'div')+' class="cover '+(p.color??'plain')+'">'+
@@ -43,10 +46,21 @@ function profile(v){
  if(v.baseline)return '<div class="current"><div class="identity">'+avatar(v.name)+'<div><strong>'+esc(v.name)+'</strong><p class="sub">@'+esc(v.username)+'</p></div><span class="space"></span>'+button('Edit','edit','smallbtn')+'</div>'+menu.map(([l,a,i])=>row(l,'',a,i)).join('')+'</div>';
  return '<div class="poster">'+avatar(v.name)+button('Edit','edit','edit','aria-label="Edit profile"')+'<span class="name">'+esc(v.name)+'</span><span>@'+esc(v.username)+'</span>'+sticker('star')+'</div>'+
   '<div class="quick">'+[['Your activity','Votes you cast','time','activity'],['Templates','Saved questions','sheets','templates']].map(([l,s,i,a])=>button(icon(i)+'<span><strong>'+l+'</strong><small>'+s+'</small></span>',a,'')).join('')+'</div>'+
-  '<p class="section">Your people</p>'+row('Friends','','friends','friends')+row('Groups','','groups','groups')+
-  '<p class="section">Account</p>'+row('Notification settings','','preferences','bell')+row('Settings and privacy','','settings','settings');
+  contentGroup('Your people',row('Friends','','friends','friends')+row('Groups','','groups','groups'))+
+  contentGroup('Account',row('Notification settings','','preferences','bell')+row('Settings and privacy','','settings','settings'));
 }
 const field=(label,value,key)=>'<label class="field">'+esc(label)+'<input data-field="'+key+'" value="'+esc(value)+'" maxlength="120"></label>';
+function questionFields(v, prefix, questions){
+ return questions.map((prompt,i)=>{
+  const key=prefix+'-'+i, id=v.key+'-'+key, label='Question '+(i+1), error=v.fieldErrors?.[key];
+  const move=(text,operation,glyph)=>button(icon(glyph)+text,'question-'+operation+'-'+key,'secondary');
+  const handle=questions.length>1?'<details class="question-menu" name="'+v.key+'-questions"><summary aria-label="Reorder '+label.toLowerCase()+'">'+icon('reorder')+'</summary><div>'+
+   (i>0?move('Move question up','up','move-up'):'')+(i+1<questions.length?move('Move question down','down','move-down'):'')+'</div></details>':'';
+  return '<div class="question-field"><label class="question-label" for="'+id+'">'+label+'</label><div class="question-input-row">'+handle+
+   '<textarea id="'+id+'" data-field="'+key+'" maxlength="120" rows="1"'+(error?' aria-invalid="true" aria-describedby="'+id+'-error"':'')+'>'+esc(prompt)+'</textarea></div>'+
+   (error?'<div class="field-error">'+warningCopy(error,'id="'+id+'-error"')+'</div>':'')+'</div>';
+ }).join('');
+}
 const read=(label,value)=>'<div class="scorerow"><span>'+esc(label)+'</span><strong>'+esc(value)+'</strong></div>';
 const items=(arr)=>arr.map(x=>'<div class="readrow">'+avatar(x)+'<strong>'+esc(x)+'</strong></div>').join('');
 const eligiblePeople=v=>v.request==='accepted'?[...people,'River']:people;
@@ -70,32 +84,40 @@ function libraryItems(v){
   const starters=packs.filter(p=>p.title.toLowerCase().includes(q));
   const personal=v.personalTemplate?.title.toLowerCase().includes(q)?v.personalTemplate:null;
   if(v.gallery){
-   const own=personal?(q?smallPack(personal,'openSavedTemplate',personal.storage):templateHighlight(personal,1,'openSavedTemplate',personal.storage)):'';
+   const own=personal?'<div class="template-listing">'+(q?smallPack(personal,'openSavedTemplate',personal.storage):templateHighlight(personal,1,'openSavedTemplate',personal.storage))+
+    button(icon('down'),'openTemplateOptions','template-heart','aria-label="Options for '+esc(personal.title)+'"')+'</div>':'';
    const renderStarter=(p,i)=>!q&&i<3?templateHighlight(p,i+1,'pick-'+p.id):smallPack(p);
    const starterList=starters.length?'<h3 class="section">Starter templates</h3>'+starters.map(renderStarter).join(''):'';
-   return own+starterList||notice('No matching templates.');
+   const saved=directoryExamples.filter(p=>v.directorySaves.has(p.id)&&p.title.toLowerCase().includes(q))
+    .map(p=>smallPack(p,'openDirectoryCopy-'+p.id,'Saved copy')).join('');
+   return own+saved+starterList||notice('No matching templates.');
   }
   const own=personal?smallPack(personal,'openSavedTemplate',personal.storage):'';
   return own+starters.map(p=>p.id===packs[0].id&&!q?cover(p,true):smallPack(p)).join('')||notice('No matching templates.');
  }
- if(!directoryPack.title.toLowerCase().includes(q)&&!(v.tab===1&&q==='@'+directoryPack.author))return notice(v.tab===2?'No matching favourites.':'No matching templates.');
- return '<p class="section">'+(v.tab===1?'From the directory':'Favourited listings')+'</p>'+
+ if(v.gallery)return galleryDirectory(v,q);
+ if((v.tab===2&&v.directoryFavourite===false)||(!directoryPack.title.toLowerCase().includes(q)&&!(v.tab===1&&q==='@'+directoryPack.author)))return notice(v.tab===2?'No matching favourites.':'No matching templates.');
+ return '<p class="section">'+(v.tab===1?'From the directory':'Favourited listings')+'</p><div class="template-listing">'+
   (v.gallery&&v.tab===2&&!q
     ?templateHighlight(directoryPack,1,'toggleListing','Template rating 4.5 out of 5 (8 ratings)','aria-expanded="'+v.expandedListing+'"')
     :smallPack(directoryPack,'toggleListing','Template rating 4.5 out of 5 (8 ratings)','aria-expanded="'+v.expandedListing+'"'))+
+  favouriteButton(v.directoryFavourite!==false,'toggleDirectoryFavourite')+'</div>'+
   '<p class="sub">@'+directoryPack.author+'</p>'+(v.expandedListing?templateQuestions(directoryPack)+button('Use template','useListing'):'');
 }
 function templates(v){
  const label=v.tab===1?'Search titles or @username':'Search templates';
  return (v.gallery?glyphBanner('Templates','sheets'):title('Templates'))+switcher(['My templates','Discover','Favourites'],v.tab,'lib-')+
   (v.gallery&&v.tab===0?button('New template','newTemplate'):'')+
-  '<input class="librarySearch" type="search" data-field="library" aria-label="'+label+'" placeholder="'+label+'" value="'+esc(v.query)+'"><div data-matches>'+libraryItems(v)+'</div>';
+  '<input class="librarySearch" type="search" data-field="library" aria-label="'+label+'" placeholder="'+label+'" value="'+esc(v.query)+'">'+
+  '<div data-matches>'+libraryItems(v)+'</div>';
 }
-const templateQuestions=p=>'<h3 class="section">Questions in this set</h3>'+p.prompts.map((q,i)=>read(q,String(i+1))).join('');
+const templateQuestions=p=>'<section class="template-form-section"><h3>Questions in this set</h3><div>'+p.prompts.map((q,i)=>read(q,String(i+1))).join('')+'</div></section>';
 function draft(v){
  return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><div><strong>Round photo</strong><p class="sub">From your sample draft</p></div></div>'+field('Round title',v.draftTitle,'draftTitle')+
- '<p class="section">Questions</p>'+(v.draftPrompts.length?v.draftPrompts.map((p,i)=>field('Question '+(i+1),p,'q-'+i)).join(''):'<p class="sub">Choose a set of prompts or write your own.</p>')+
- button('Use a template','templates','secondary')+button('Add a question','add','secondary',v.draftPrompts.length>=10?'disabled':'')+button('Choose friends','audience','primary',validDraft(v)?'':'disabled');
+ (v.gallery?'<p class="section">Voting closes</p>'+button(icon('time')+esc(closingLabel(v)),'openClosing','secondary closing-trigger'):'')+
+ '<p class="section">Questions</p>'+(!v.draftPrompts.length?'<p class="sub">Choose a set of prompts or write your own.</p>':'')+
+ button('Use a template','templates','secondary question-intro')+questionFields(v,'q',v.draftPrompts)+
+ button('Add a question','add','secondary',v.draftPrompts.length>=10?'disabled':'')+button('Choose friends','audience','primary',validDraft(v)?'':'disabled');
 }
 const validDraft=v=>!!v.draftTitle.trim()&&v.draftPrompts.length>0&&v.draftPrompts.every(p=>p.trim());
 function audience(v){
@@ -119,11 +141,11 @@ function screenContent(v,s){
  case 'groups':return title('Groups')+groups.map((g,i)=>row(g.name,g.members.length+' members','group-'+i,'groups')).join('');
  case 'members':return title(groups[v.pendingGroup].name)+'<p class="sub">Members of this saved group</p>'+items(groups[v.pendingGroup].members);
  case 'settings':return title('Settings and privacy')+row('Edit profile','','edit','person')+row('Notification settings','','preferences','bell')+'<p class="section">Other account controls</p>'+['Change email','Blocked accounts','Diagnostics','Delete account'].map(t=>'<div class="readrow">'+esc(t)+'</div>').join('');
- case 'preferences':return (v.gallery?banner('Notification settings','bell-sticker'):title('Notification settings'))+'<p class="section">This phone</p>'+
-  '<label class="pick"><span>Push on this phone<br><small class="sub">Phone alerts are off in this version. You can still find invites and updates under the bell on Home.</small></span><input type="checkbox" role="switch" disabled></label>'+
-  '<p class="section">Account categories</p><p class="hint">These choices apply to all your subscribed devices.</p>'+
+ case 'preferences':return (v.gallery?banner('Notification settings','bell-sticker'):title('Notification settings'))+contentGroup('This phone',
+  '<label class="pick"><span>Push on this phone<br><small class="sub">Phone alerts are off in this version. You can still find invites and updates under the bell on Home.</small></span><input type="checkbox" role="switch" disabled></label>')+
+  contentGroup('Account categories','<p class="hint">These choices apply to all your subscribed devices.</p>'+
   [['Friend activity','Requests and accepted friends'],['Round invites','When someone invites you to vote'],['Round updates','The first vote and the end of voting']].map(([label,detail],i)=>
-   '<label class="pick"><span>'+label+'<br><small class="sub">'+detail+'</small></span><input data-pref="'+i+'" type="checkbox" role="switch" '+(v.pref[i]?'checked':'')+'></label>').join('');
+   '<label class="pick"><span>'+label+'<br><small class="sub">'+detail+'</small></span><input data-pref="'+i+'" type="checkbox" role="switch" '+(v.pref[i]?'checked':'')+'></label>').join(''));
  case 'home':return title('Home')+switcher(['To vote','My rounds'],v.homeTab,'hm-')+(v.homeTab?(v.committed?row(v.committed.title,'No ratings yet · 0 of '+v.committed.to.length+' voted','hostresult','time'):row('Friday night set','Hosted by you · 3 of 5 voted','hostresult','time')):notice('You’re all caught up. New invitations from your friends will appear here.'));
  case 'bell':return title('Notifications')+(v.request==='pending'?row('Friend request','River wants to be friends','requests','friends'):notice('You’re up to date.'));
  default:return '';
@@ -136,7 +158,9 @@ function render(v,focus=false){
    if(accent)v.el.dataset.accent=accent;
    else delete v.el.dataset.accent;
  }
- v.el.innerHTML=phoneHeader(v,s)+'<div class="scroll" tabindex="-1" aria-label="Screen content">'+screenContent(v,s)+'</div>'+(['home','profile'].includes(s)?tabbar(s):'');
+ v.el.innerHTML=phoneHeader(v,s)+'<div class="scroll" tabindex="-1" aria-label="Screen content">'+screenContent(v,s)+'</div>'+(['home','profile'].includes(s)?tabbar(s):'')+
+   (v.gallery&&s==='draft'&&v.closingChoice?closingDialog(v):'')+
+   (v.gallery&&s==='templates'?(v.templateOptions?templateOptions(v):v.templateSortOpen?templateSortDialog(v):''):'');
  if(s==='audience')v.el.querySelector('[data-total]').textContent=total(v);
  if(focus)(v.el.querySelector('[data-preview-heading]')??v.el.querySelector('.scroll')).focus({preventScroll:true});
 }
@@ -148,14 +172,32 @@ function importPrompts(v,p){
  if(idx>=0)v.stack=v.stack.slice(0,idx+1);return go(v,'draft');
 }
 function handle(v,a){
+ if(a.startsWith('question-')){
+  const [,operation,prefix,number]=a.split('-');
+  const questions=prefix==='q'?v.draftPrompts:v.templateQuestions;
+  const index=Number(number), next=index+(operation==='up'?-1:1);
+  if(operation==='remove')questions.splice(index,1);
+  else questions.splice(next,0,...questions.splice(index,1));
+  if(v.fieldErrors){
+   const invalidQuestions=Object.keys(v.fieldErrors).filter(key=>key.startsWith(prefix+'-'));
+   if(invalidQuestions.length){
+    invalidQuestions.forEach(key=>delete v.fieldErrors[key]);
+    questions.forEach((value,i)=>{if(!value.trim())v.fieldErrors[prefix+'-'+i]='Enter a question.';});
+   }
+  }
+  render(v);
+  const field=v.el.querySelector('[data-field="'+prefix+'-'+(operation==='remove'?Math.min(index,questions.length-1):next)+'"]');
+  return (operation==='remove'?field??v.el.querySelector('[data-act="'+(prefix==='q'?'add':'addTemplateQ')+'"]'):field.closest('.question-field').querySelector('summary'))?.focus();
+ }
  if(v.gallery&&galleryAction(v,a))return;
  if(a==='accept'||a==='decline'){v.request=a==='accept'?'accepted':'declined';return render(v,true);}
  if(a==='back'){if(v.stack.length>1)v.stack.pop();return render(v,true);}
  if(a.startsWith('entry-')){v.stack=a==='entry-profile'?['profile']:['profile','activity'];return render(v,true);}
  if(a.startsWith('tab-')){v.stack=[a.slice(4)];return render(v,true);}
  if(a.startsWith('pick-')){v.pack=packs.find(p=>p.id===a.slice(5));return go(v,'preview');}
- if(a.startsWith('lib-')){v.tab=Number(a.slice(4));v.query='';v.expandedListing=false;}
+ if(a.startsWith('lib-')){v.tab=Number(a.slice(4));v.query='';v.expandedListing=false;v.searchSort=undefined;v.directoryPreview=null;v.directoryTags=[];}
  else if(a==='toggleListing')v.expandedListing=!v.expandedListing;
+ else if(a==='toggleDirectoryFavourite')v.directoryFavourite=v.directoryFavourite===false;
  else if(a==='useListing')return importPrompts(v,directoryPack);
  else if(a.startsWith('fr-'))v.friendsTab=Number(a.slice(3));
  else if(a.startsWith('hm-'))v.homeTab=Number(a.slice(3));
@@ -175,12 +217,18 @@ for(const v of views){
  v.el.addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(b&&!b.disabled)handle(v,b.dataset.act);});
  v.el.addEventListener('input',e=>{const {field,pick,pref}=e.target.dataset;
   if(v.gallery&&galleryInput(v,e.target))return;
-  if(field==='library'){v.query=e.target.value;v.expandedListing=false;v.el.querySelector('[data-matches]').innerHTML=libraryItems(v);return;}
+  if(field==='library'){v.query=e.target.value;v.expandedListing=false;v.searchSort=undefined;v.directoryPreview=null;v.el.querySelector('[data-matches]').innerHTML=libraryItems(v);return;}
   if(pick){e.target.checked?v.chosen.add(pick):v.chosen.delete(pick);v.el.querySelector('[data-total]').textContent=total(v);v.el.querySelector('[data-act="confirm"]').disabled=!unique(v).size;}
   if(pref!==undefined)v.pref[Number(pref)]=e.target.checked;
   if(field==='editName'||field==='editUsername'){v.el.querySelector('[data-act="save-name"]').disabled=!v.el.querySelector('[data-field="editName"]').value.trim()||!/^@?\w{3,24}$/.test(v.el.querySelector('[data-field="editUsername"]').value.trim());return;}
   if(field==='draftTitle')v.draftTitle=e.target.value;
-  if(field?.startsWith('q-'))v.draftPrompts[Number(field.slice(2))]=e.target.value;
+  if(field?.startsWith('q-')||field?.startsWith('templateQ-')){
+   const [prefix,number]=field.split('-'), index=Number(number);
+   const questions=prefix==='q'?v.draftPrompts:v.templateQuestions;
+   const hadText=Boolean(questions[index].trim()), value=e.target.value;
+   questions[index]=value;
+   if(hadText&&!value.trim()&&window.confirm('Remove question '+(index+1)+'?'))return handle(v,'question-remove-'+field);
+  }
   if(field&&v.el.querySelector('[data-act="audience"]'))v.el.querySelector('[data-act="audience"]').disabled=!validDraft(v);
  });render(v);
 }

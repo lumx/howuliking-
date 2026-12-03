@@ -13,6 +13,7 @@ const journeys = [
     ['draft','New round','Edit a prepared photo round, borrow questions or write your own.'],
     ['preview','Template preview','Read the prompts in order and return to an editable draft.'],
     ['audience','Private audience','Select a saved group and one of its members. Count the unique friends before sending.'],
+    ['sending','Sending round','Compare the photo progress ring with the two send steps.'],
     ['pendingSend','Uncertain send','Check the existing attempt to recover its confirmed result.'],
     ['sent','Round sent','The confirmation names the invited people. Reopen the round from My rounds.']]},
   {name:'Friends & groups',start:['friends','groups','addFriend'],screens:[
@@ -40,8 +41,11 @@ const journeys = [
   {name:'Profile & templates',start:['profile','templates','activity'],screens:[
     ['profile','Profile','Find a vote you cast or reopen a set of prompts.'],
     ['templates','Templates','Use an illustrated starter, preview a directory listing or create a question set.'],
+    ['discover','Discover templates','Open a template, save it and try the stars below the questions.'],
     ['activity','Your activity','Open your private saved ballot, then return to the history list.'],
     ['newTemplate','New template','Name your question set, edit its prompts and choose where to save it.'],
+    ['templateOptions','Template options','Favourite a listed template or open the editor from its management buttons.'],
+    ['editTemplate','Edit template','Check the dividers between questions, save location, and description and tags.'],
     ['edit','Edit profile','Update a display name or @username and return to the personal card.']]}
 ];
 const galleryAccents = {
@@ -53,9 +57,9 @@ const galleryAccents = {
   diagnostics: 'lavender-detail', blocked: 'lavender-detail', unblockConfirm: 'lavender-detail', analytics: 'lavender-detail',
   deleteAccount: 'lavender-detail', setup: 'profile-detail', edit: 'profile-detail',
   bell: 'mint', preferences: 'mint-detail',
-  templates: 'sky', newTemplate: 'sky-detail', preview: 'sky-detail', savedTemplate: 'sky-detail', sharedQuestions: 'sky-detail',
+  templates: 'sky', newTemplate: 'sky-detail', editTemplate: 'sky-detail', preview: 'sky-detail', savedTemplate: 'sky-detail', sharedQuestions: 'sky-detail',
   draft: 'coral', sent: 'coral',
-  audience: 'coral-detail', pendingSend: 'coral-detail', ballot: 'coral-detail', ballotreview: 'coral-detail',
+  audience: 'coral-detail', sending: 'coral-detail', pendingSend: 'coral-detail', ballot: 'coral-detail', ballotreview: 'coral-detail',
   result: 'coral-detail', hostresult: 'coral-detail', below: 'coral-detail', closed: 'coral-detail', missed: 'coral-detail',
   unavailable: 'coral-detail', namedBallots: 'coral-detail', individual: 'coral-detail',
 };
@@ -83,11 +87,83 @@ const summaryCards = (v, host, state) => {
 };
 function banner(label,art){return '<div class="bulletin destination-banner">'+sticker(art)+title(label)+'</div>';}
 function glyphBanner(label,glyph){return '<div class="bulletin destination-banner"><span class="banner-glyph">'+icon(glyph)+'</span>'+title(label)+'</div>';}
-function templateHighlight(pack,position,action,detail,attrs=""){
- const metadata=[questionCount(pack),detail].filter(Boolean).join(' · ');
- return '<button class="template-highlight" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy"><strong>'+
-   esc(pack.title)+'</strong><small>'+esc(metadata)+'</small></span><span class="highlight-art" aria-hidden="true">'+
-   templateArt(pack)+'</span>'+icon('chev')+'</button>';
+function templateHighlight(pack,position,action,detail,attrs="",ranking){
+ const rank=ranking?.label;
+ const metadata=rank?[detail,questionCount(pack)].filter(Boolean).join(' · '):[questionCount(pack),detail].filter(Boolean).join(' · ');
+ return '<button class="template-highlight" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy">'+
+   (rank?'<small class="highlight-rank">'+esc(rank)+'</small>':'')+'<strong>'+esc(pack.title)+'</strong><small>'+esc(metadata)+'</small>'+
+   (ranking?.rating??'')+'</span><span class="highlight-art" aria-hidden="true">'+templateArt(pack)+'</span>'+
+   (ranking?.edgeChevron?'<span class="directory-chevron">'+icon(ranking.expanded?'up':'chev')+'</span>':icon('chev'))+'</button>';
+}
+const directoryExamples=[
+ {...directoryPack,author:'mika',art:'dice',uses:42,score:4.3,ratingCount:4,tags:['Games','Friends']},
+ {...packs[1],id:'kitchen',title:'Kitchen experiment',author:'lou',uses:28,score:4.8,ratingCount:5,tags:['Cooking','Food']},
+ {...packs[0],id:'karaoke',title:'Karaoke',author:'jo',uses:13,score:4.5,ratingCount:2,tags:['Friends']},
+ {id:'brunch',title:'Sunday brunch',topic:'brunch',prompts:packs[1].prompts,uses:5,tags:['Brunch','Food']},
+ {id:'impressions',title:'First impressions',topic:'friends',prompts:packs[2].prompts,uses:0,tags:['Friends']},
+];
+const directorySorts=['Best match','Newest','Top rated','Most used'];
+const currentTemplateSort=v=>v.query.trim()?(v.searchSort??(v.query.trim().startsWith('@')?1:0)):v.tab===2?v.favouriteSort:(v.discoverSort??v.defaultDirectorySort);
+const directoryTagGroups=[['Activity',['Brunch','Cooking','Food','Games']],['Company',['Friends']]];
+function directoryRating(v,p){
+ const mine=v.directoryRatings.get(p.id), count=(p.ratingCount??0)+Number(Boolean(mine));
+ const sum=Math.round((p.score??0)*(p.ratingCount??0))+(mine??0);
+ return count?icon('star')+(sum/count).toFixed(1)+'/5 · '+count+' '+(count===1?'rating':'ratings'):'No ratings yet';
+}
+function directoryRatingSection(v,p){
+ if(p.id===v.personalTemplate?.id)return '';
+ const stars=v.directoryRatings.get(p.id);
+ return templateGroup('Your rating',v.directorySaves.has(p.id)?
+  '<div class="scale template-rating-stars">'+[1,2,3,4,5].map(n=>button(icon('star'),'rateDirectory-'+p.id+':'+n,n<=stars?'filled':'',
+   'aria-label="'+n+' out of 5" aria-pressed="'+(n===stars)+'"')).join('')+'</div>'+
+  (stars?button('Remove rating','removeDirectoryRating-'+p.id,'ghost'):''):
+  '<p class="sub">Save this template to leave a rating.</p>');
+}
+function directoryPreviewActions(p){
+ return button('Use template','useDirectory-'+p.id)+button('Save to phone','saveDirectory-'+p.id,'secondary');
+}
+function galleryDirectory(v,q){
+ const favourites=v.tab===2,sort=currentTemplateSort(v);
+ let entries=directoryExamples.filter(p=>(!favourites||v.directoryFavourites.has(p.id))&&
+  (q.startsWith('@')?p.author===q.slice(1):p.title.toLowerCase().includes(q))&&v.directoryTags.every(tag=>p.tags.includes(tag)));
+ if(favourites&&v.ownFavourite&&v.personalTemplate?.title.toLowerCase().includes(q)&&
+  v.directoryTags.every(tag=>v.personalTemplate.tags?.includes(tag.toLowerCase())))entries=[{...v.personalTemplate,uses:0},...entries];
+ if(sort===1)entries.reverse();
+ if(sort===2)entries=entries.filter(item=>item.score).sort((a,b)=>b.score-a.score);
+ const results=entries.map((p,i)=>{
+  const rank=i<3&&(!favourites||(!q&&sort===3&&p.uses>0))?i+1:undefined, uses=p.uses+' measured '+(p.uses===1?'use':'uses');
+  const open=v.directoryPreview===p.id, attrs='aria-expanded="'+open+'"', action='previewDirectory-'+p.id;
+  const heart=favouriteButton(p.id===v.personalTemplate?.id?v.ownFavourite:v.directoryFavourites.has(p.id),
+   p.id===v.personalTemplate?.id?'toggleOwnFavourite':'favouriteDirectory-'+p.id);
+  const rating='<small class="directory-rating">'+directoryRating(v,p)+'</small>';
+  const compact='<button class="directory-compact" data-act="'+action+'" '+attrs+'><span><strong>'+esc(p.title)+'</strong><small>'+
+   questionCount(p)+' · '+uses+'</small>'+rating+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
+  const chevron=favourites||rank?'':button(icon(open?'up':'chev'),action,'directory-chevron','tabindex="-1" aria-hidden="true"');
+  return '<article class="directory-card"><div class="template-listing" '+(rank?'data-rank="'+rank+'"':'')+'>'+
+   (rank?templateHighlight(p,rank,action,p.author?'@'+p.author:'',attrs,{
+    label:['1st','2nd','3rd'][i]+' · '+uses,rating:favourites?'':rating,edgeChevron:true,expanded:open
+   }):favourites?smallPack(p,action,sort===3?uses:p.score?'Template rating '+p.score+' out of 5':'',attrs):compact)+heart+chevron+'</div>'+
+   (open?templateQuestions(p)+directoryRatingSection(v,p)+directoryPreviewActions(p):'')+'</article>';
+ }).join('');
+ return button(['Filter and sort',directorySorts[sort],...v.directoryTags].join(' · '),'openDirectorySort','secondary')+
+  (results?'<p class="section">'+(favourites?'Favourited listings':'From the directory')+'</p>'+results:notice(favourites?'No matching favourites.':'No matching templates.'));
+}
+function templateSortDialog(v){
+ const sort=currentTemplateSort(v),descriptions=['Exact title matches come first. Available only for title searches.','Shows the most recently listed templates first.',
+  'Ranks rated templates by their average and number of ratings.','Shows templates with the most measured round uses first.'];
+ return '<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Filter and sort">'+
+  '<header><h3>Filter and sort</h3></header><h4>Sort by</h4><div class="choice-list">'+directorySorts.map((label,i)=>
+   '<label class="pick"><span>'+label+(v.tab!==2&&i===v.defaultDirectorySort?' · Default':'')+
+   (i===0?'<small class="sub">Available for title searches.</small>':'')+'</span><input type="radio" name="directory-sort-'+v.key+'" data-template-sort="'+i+'" '+
+   (sort===i?'checked ':'')+(!i&&(!v.query.trim()||v.query.trim().startsWith('@'))?'disabled':'')+'></label>').join('')+'</div>'+
+  '<p class="sub directory-sort-description">'+descriptions[sort]+'</p>'+
+  (v.tab===2?'':button('Set as my default','saveDirectoryDefault','secondary',sort?'':'disabled'))+
+  '<section class="directory-tag-section"><div class="spaced"><h4>Filter by tag</h4><span class="sub">'+v.directoryTags.length+' of 3 selected</span></div>'+
+  directoryTagGroups.map(([group,tags])=>'<p class="sub">'+group+'</p><div class="mock-tags">'+tags.map(tag=>{
+   const active=v.directoryTags.includes(tag);
+   return button(icon(tag.toLowerCase())+tag,'directoryTag-'+tag,'secondary','aria-pressed="'+active+'"'+
+    (!active&&v.directoryTags.length===3?' disabled':''));
+  }).join('')+'</div>').join('')+'</section>'+button('Done','closeDirectorySort','ghost')+'</div></div>';
 }
 function eventRow(person,label,detail,action,when){
   return '<button class="eventrow" data-act="'+action+'">'+avatar(person)+'<span><strong>'+esc(label)+'</strong><small>'+esc(detail)+'</small>'+
@@ -124,7 +200,8 @@ function earlierNotifications(v){
 }
 function formField(v,label,value,key){
  const error=v.fieldErrors[key],id=v.key+'-'+key+'-error';
- const attributes=(key==='sampleCode'||key==='addressCode')?'inputmode="numeric" autocomplete="one-time-code" maxlength="6"':'maxlength="120"';
+ const attributes=(key==='sampleCode'||key==='addressCode')?'inputmode="numeric" autocomplete="one-time-code" maxlength="6"':
+  key==='templateDescription'?'maxlength="160"':'maxlength="120"';
  return '<label class="field">'+esc(label)+'<input data-field="'+key+'" value="'+esc(value)+'" '+attributes+
    (error?' aria-invalid="true" aria-describedby="'+id+'"':'')+'></label>'+
    (error?'<div class="field-error">'+warningCopy(error,'id="'+id+'"')+'</div>':'');
@@ -147,8 +224,14 @@ function voting(v,review){
 const identityCard=() => '<div class="joinposter"><span class="word">how u liking<b>?</b></span>'+sticker('star')+'<p>Rate things and experiences with friends.</p></div>';
 function groupDetail(v,editing){
   const g=v.savedGroups[v.pendingGroup];
-  if(!editing)return banner(g.name,'group-sticker')+'<p class="sub">'+g.members.length+' members</p>'+items(g.members)+button('Edit group','editGroup','secondary');
-  return banner('Edit group','group-sticker')+field('Group name',v.groupName ?? g.name,'groupName')+'<p class="section">Members</p>'+eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join('')+button('Save group','saveGroup');
+  if(!editing)return banner(g.name,'group-sticker')+contentGroup(g.members.length+' members',items(g.members))+
+    '<div class="group-detail-actions">'+button('Edit group','editGroup','secondary')+'</div>';
+  return groupEditor(v,'Edit group',v.groupName ?? g.name);
+}
+function groupEditor(v,label,name){
+ return banner(label,'group-sticker')+field('Group name',name,'groupName')+contentGroup('Members',
+  eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join(''))+
+  '<div class="form-actions">'+button('Save group','saveGroup','primary',name.trim()?'':'disabled')+'</div>';
 }
 function lookupResult(v){
  if(!v.lookupDone)return '';
@@ -166,18 +249,75 @@ function requests(v){
  return '<p class="section">Received</p>'+received+sent;
 }
 const storageOptions=[['On this phone','On this phone'],['Private online','Private online'],['Anyone signed in with the link','Link access'],['Public directory','Listed publicly']];
+const sampleEditTemplate={id:'personal-template',title:'Dinner with friends',prompts:['Flavor','Would order again'],
+ storage:'Listed publicly',description:'Questions for a meal with friends.',tags:['food','friends']};
+const templateGroup=(label,content)=>'<section class="template-form-section"><h3>'+label+'</h3>'+content+'</section>';
+function loadTemplateDraft(v,original){
+ v.templateName=original?.title??'';v.templateQuestions=original?[...original.prompts]:[''];v.templateDest=original?storageOptions.findIndex(([,storage])=>storage===original.storage):0;
+ v.templateDescription=original?.description??'';v.templateTags=[...(original?.tags??[])];
+ v.showTemplateDetails=Boolean(v.templateDescription||v.templateTags.length);v.templateTagsOpen=false;v.fieldErrors={};
+}
 function templateEditor(v){
- const questions=v.templateQuestions.map((q,i)=>formField(v,'Question '+(i+1),q,'templateQ-'+i)).join('');
- return glyphBanner('New template','sheets')+formField(v,'Name',v.templateName,'templateName')+questions+button('Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+
-  '<p class="section">Save template</p>'+storageOptions.map(([label],i)=>'<label class="pick">'+label+'<input type="radio" name="destination-'+v.key+'" data-dest="'+i+'" '+(v.templateDest===i?'checked':'')+'></label>').join('')+
-  button('Save template','saveTemplate');
+ const editing=v.stack.at(-1)==='editTemplate', listed=v.templateDest===3;
+ const rows=storageOptions.map(([label],i)=>'<label class="pick">'+(i===0&&editing?'Save a separate phone copy':label)+
+  '<input type="radio" name="destination-'+v.key+'" data-dest="'+i+'" '+(v.templateDest===i?'checked':'')+'></label>').join('');
+ const detailFields=formField(v,'Short description'+(listed?' (required)':''),v.templateDescription,'templateDescription')+
+  button(v.templateTags.length?'Edit tags':'Choose tags','editTemplateTags','secondary')+
+  (v.templateTagsOpen?'<div class="mock-tags">'+['food','friends','cooking'].map(tag=>button(tag,'templateTag-'+tag,'secondary',
+   'aria-pressed="'+v.templateTags.includes(tag)+'"')).join('')+'</div>':v.templateTags.length?'<p class="sub">'+v.templateTags.map(esc).join(' · ')+'</p>':'');
+ return glyphBanner(editing?'Edit template':'New template','sheets')+'<div class="template-form">'+formField(v,'Name (required)',v.templateName,'templateName')+
+  templateGroup('Questions','<div>'+questionFields(v,'templateQ',v.templateQuestions)+button(icon('plus')+'Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+'</div>')+
+  templateGroup('Save location','<div class="choice-list">'+rows+'</div>'+(editing&&v.personalTemplate.storage==='Listed publicly'?'<p class="sub">Changing the questions creates a new edition with its own ratings.</p>':''))+
+  templateGroup('Description and tags',((listed||v.showTemplateDetails)?'<div class="template-metadata">'+detailFields+'</div>':'')+
+   (listed?'':button(v.showTemplateDetails?'Hide description and tags':icon('plus')+'Add description or tags','toggleTemplateDetails',v.showTemplateDetails?'ghost':'secondary')))+
+  '<div class="form-actions">'+button(icon('check')+'Save template','saveTemplate')+'</div></div>';
 }
 function savedTemplate(v){
- const t=v.personalTemplate;
- return (v.justSavedTemplate?notice('Template saved.'):'')+cover(t)+'<p class="sub">'+t.storage+'</p>'+templateQuestions(t)+button('Use '+questionCount(t),'useSaved');
+ const t=v.savedDirectoryCopy??v.personalTemplate;
+ if(v.savedDirectoryCopy)return cover(t)+'<p class="sub">Saved copy</p>'+templateQuestions(t)+
+  templateGroup('Rating','<p class="sub">Original template · '+esc(t.title)+'</p>'+
+   button(icon('star')+'Rate original template','rateOriginalDirectory','secondary'))+
+  button('Use '+questionCount(t),'useSaved');
+ return (v.justSavedTemplate?notice('Template saved.'):'')+cover(t)+'<div class="template-listing"><p class="sub">'+t.storage+'</p>'+
+  (t.storage==='Listed publicly'?favouriteButton(Boolean(v.ownFavourite),'toggleOwnFavourite'):'')+'</div>'+templateQuestions(t)+
+  button('Use '+questionCount(t),'useSaved')+button(icon('edit')+'Edit template','editSavedTemplate','secondary');
+}
+function templateOptions(v){
+ const t=v.personalTemplate, confirmation=v.templateOptions==='delete';
+ return '<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Template options">'+
+  '<header><h3>'+esc(confirmation?'Delete template?':t.title)+'</h3>'+
+  (!confirmation&&t.storage==='Listed publicly'?favouriteButton(Boolean(v.ownFavourite),'toggleOwnFavourite'):'')+'</header>'+
+  (confirmation?'<p class="sub">“'+esc(t.title)+'” will be removed from your templates.</p>':
+   button(icon('edit')+'Edit template','editSavedTemplate')+
+   (t.storage==='Listed publicly'||t.storage==='Link access'?button(icon('share')+'Share link','shareTemplate','secondary')+
+    button(icon('hidden')+'Unpublish template','unpublishTemplate','secondary'):'')+
+   (v.templateFeedback?'<p class="sub">'+esc(v.templateFeedback)+'</p>':''))+
+  '<div class="template-dialog-danger">'+button(icon('delete')+'Delete template',confirmation?'deleteTemplate':'confirmTemplateDelete','secondary danger')+'</div>'+
+  button(confirmation?'Cancel':'Close options',confirmation?'openTemplateOptions':'closeTemplateOptions','ghost')+'</div></div>';
 }
 function linkLanding(isFriend){
  return identityCard()+title(isFriend?'Friend invitation':'Shared template')+notice(isFriend?'Sign in to open this friend invitation.':'Sign in to see the questions and use them in a round.')+button('Continue with email','signIn');
+}
+const defaultClosingMinutes=14*24*60;
+const closingParts=minutes=>[Math.floor(minutes/1440),Math.floor(minutes%1440/60),minutes%60];
+const closingDateInput=date=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+const closingShortcut=minutes=>closingDateInput(new Date(Math.ceil((Date.now()+Math.max(1,minutes*60000))/60000)*60000));
+function closingLabel(v){
+ if(v.roundDeadline)return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(v.roundDeadline));
+ const duration=closingParts(v.roundTimer);
+ return duration.map((value,i)=>value?value+' '+['day','hour','minute'][i]+(value===1?'':'s'):'').filter(Boolean).join(' ')+' after publication';
+}
+function closingDialog(v){
+ const date=v.closingChoice==='date';
+ return '<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Voting closes">'+
+  '<header><h3>Voting closes</h3></header>'+switcher(['Timer','Date and time'],Number(date),'closingMode-')+
+  (date?'<label class="field">Local date and time<input type="datetime-local" data-closing-date value="'+esc(v.closingDate)+'" min="'+closingShortcut(0)+'" required></label>'+
+   '<p class="sub">Close in</p><div class="closing-shortcuts date-shortcuts">'+[5,10,15].map(n=>button(n+' min','closingShortcut-'+n,'secondary')).join('')+'</div>':
+   '<p class="sub">The timer starts when the round publishes.</p><div class="closing-shortcuts">'+
+   [[15,'15 min'],[60,'1 hour'],[1440,'1 day'],[defaultClosingMinutes,'14 days']].map(([n,label])=>button(label,'closingPreset-'+n,'secondary')).join('')+
+   '</div><div class="closing-fields">'+v.closingParts.map((n,i)=>'<label class="field">'+['Days','Hours','Minutes'][i]+
+    '<input type="number" min="0" max="'+[14,23,59][i]+'" step="1" value="'+esc(n)+'" data-closing-part="'+i+'"></label>').join('')+'</div>')+
+  '<p class="sub" data-closing-error></p>'+button(date?'Set closing time':'Set timer','saveClosing')+button('Cancel','cancelClosing','ghost')+'</div></div>';
 }
 function galleryScreen(v,s){
  switch(s){
@@ -197,14 +337,21 @@ function galleryScreen(v,s){
  case 'groups':return banner('Groups','group-sticker')+button('New group','newGroup')+v.savedGroups.map((g,i)=>'<button class="groupTile" data-act="group-'+i+'"><span><strong>'+esc(g.name)+'</strong><small>'+g.members.length+' members</small></span>'+icon('chev')+'</button>').join('');
  case 'members':return groupDetail(v,false);
  case 'editGroup':return groupDetail(v,true);
- case 'newGroup':return banner('New group','group-sticker')+field('Group name',v.groupName,'groupName')+'<p class="section">Members</p>'+eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join('')+button('Save group','saveGroup','primary',v.groupName.trim()?'':'disabled');
+ case 'newGroup':return groupEditor(v,'New group',v.groupName);
  case 'friendLink':case 'templateLink':return linkLanding(s==='friendLink');
  case 'linkSender':return title('Friend invitation')+items(['River'])+'<p class="sub">@river</p><p class="hint">You can invite each other to rate things once you’re friends.</p>'+button('Accept friend request','acceptLink')+button('Not now','tab-home','secondary');
  case 'linkAccepted':return banner('You’re friends now','friend-sticker')+notice('New invitations appear under To vote on Home.')+button('Back to Home','tab-home');
- case 'newTemplate':return templateEditor(v);
+ case 'newTemplate':case 'editTemplate':return templateEditor(v);
  case 'savedTemplate':return savedTemplate(v);
- case 'sharedQuestions':return title('Shared template')+cover(directoryPack)+'<p class="sub">@'+directoryPack.author+'</p>'+templateQuestions(directoryPack)+button('Use template','useShared');
+ case 'sharedQuestions':{
+  const p=v.sharedDirectoryTemplate??directoryExamples[0];
+  return title('Shared template')+cover(p)+(p.author?'<p class="sub">@'+esc(p.author)+'</p>':'')+
+   '<p class="sub directory-rating">'+directoryRating(v,p)+'</p>'+templateQuestions(p)+directoryRatingSection(v,p)+directoryPreviewActions(p);
+ }
  case 'pendingSend':return title('Delivery unconfirmed')+'<img class="photo" src="'+photo+'" alt="Photo from the pending round"><h3>Friday night set</h3>'+notice('We couldn’t confirm whether your round was sent.')+button('Check delivery','checkSend');
+ case 'sending':return title('Sending round')+'<div class="sending-photo"><img class="photo" src="'+photo+'" alt="Round photo">'+
+  '<div class="sending-ring" role="progressbar" aria-label="Round progress" aria-valuenow="65"></div></div>'+
+  stepList([{label:'Prepare photo'},{label:'Upload and send round',detail:'Uploading photo'}],1);
  case 'landing':return identityCard()+title('Round invitation')+'<p class="sub">Sign in to open this invitation.</p>'+button('Continue with email','signIn');
  case 'signIn':return identityCard()+title('Sign in')+field('Email address',v.email,'sampleEmail')+button('Email me a code','requestSampleCode');
  case 'verifyCode':return title('Check your email')+'<p class="sub">Enter the six-digit code for '+esc(v.email)+'.</p>'+formField(v,'Verification code',v.code,'sampleCode')+button('Verify email','verifySample')+button('Use a different email','signIn','secondary');
@@ -212,7 +359,10 @@ function galleryScreen(v,s){
  case 'unavailable':return title('Round unavailable')+'<div class="error-recovery">'+
    warningCopy('Open the link with the account your friend invited, or ask them for a new invitation.')+
    button('Go to Home','tab-home','secondary')+'</div>';
- case 'settings':return title('Settings and privacy')+(v.emailChanged?notice('Email changed.'):'')+'<p class="section">Account</p>'+row('Edit profile','','edit','person')+row('Change email','','changeEmail')+row('Notification settings','','preferences','bell')+'<p class="section">Privacy</p>'+row('Blocked accounts','','blocked')+row('Diagnostic sharing','','diagnostics')+row('Product analytics','','analytics')+button('Delete account','deleteAccount','warnBtn','data-danger');
+ case 'settings':return title('Settings and privacy')+(v.emailChanged?notice('Email changed.'):'')+
+  contentGroup('Account',row('Edit profile','','edit','person')+row('Change email','','changeEmail')+row('Notification settings','','preferences','bell'))+
+  contentGroup('Privacy',row('Blocked accounts','','blocked')+row('Diagnostic sharing','','diagnostics')+row('Product analytics','','analytics'))+
+  '<div class="form-actions">'+button('Delete account','deleteAccount','warnBtn','data-danger')+'</div>';
  case 'blocked':return title('Blocked accounts')+(v.unblocked?notice('No blocked accounts.'):eventRow('Kai','Kai','@kai · Blocked','unblockConfirm'));
  case 'unblockConfirm':return title('Unblock Kai?')+notice('Either of you can send a new friend request after unblocking.')+button('Unblock','unblockSample')+button('Keep blocked','back','secondary');
  case 'changeEmail':return title('Change email')+formField(v,'New email address',v.nextEmail,'nextEmail')+button('Send verification codes','changeCodes');
@@ -233,6 +383,30 @@ function galleryScreen(v,s){
  }
 }
 function galleryAction(v,action){
+ if(action==='openClosing'||action==='cancelClosing'||action.startsWith('closingMode-')){
+   if(action==='openClosing'){
+     v.closingChoice=v.roundDeadline?'date':'timer';v.closingParts=closingParts(v.roundTimer);
+     v.closingDate=v.roundDeadline??closingShortcut(defaultClosingMinutes);
+   }else if(action==='cancelClosing')v.closingChoice=undefined;
+   else v.closingChoice=action==='closingMode-1'?'date':'timer';
+   render(v);return true;
+ }
+ if(action.startsWith('closingPreset-')||action.startsWith('closingShortcut-')){
+   const [kind,minutes]=action.split('-');
+   if(kind==='closingPreset')v.closingParts=closingParts(Number(minutes));
+   else v.closingDate=closingShortcut(Number(minutes));
+   render(v);return true;
+ }
+ if(action==='saveClosing'){
+   const timer=v.closingParts[0]*1440+v.closingParts[1]*60+Number(v.closingParts[2]);
+   const error=v.closingChoice==='date'?(!(Date.parse(v.closingDate)>Date.now())?'Choose a closing date and time in the future.':''):
+    (timer<1||timer>defaultClosingMinutes||[...v.el.querySelectorAll('[data-closing-part]')].some(input=>!input.validity.valid)?
+     'Set a voting timer between 1 minute and 14 days.':'');
+   if(error){v.el.querySelector('[data-closing-error]').textContent=error;return true;}
+   if(v.closingChoice==='date')v.roundDeadline=v.closingDate;
+   else{v.roundTimer=timer;v.roundDeadline=undefined;}
+   v.closingChoice=undefined;render(v);return true;
+ }
  if(action==='shareFriendLink'){
    v.el.querySelector('[data-share-feedback]').textContent='On your phone, this opens the share sheet.';
    return true;
@@ -266,7 +440,24 @@ function galleryAction(v,action){
  if(action==='acceptLink'){v.request='accepted';v.stack=['linkAccepted'];render(v,true);return true;}
  if(action==='newGroup'){v.groupName='';v.groupEdits=new Set();go(v,'newGroup');return true;}
  if(action==='newTemplate'){
-   v.templateName='';v.templateQuestions=[''];v.templateDest=0;v.fieldErrors={};go(v,'newTemplate');return true;
+   loadTemplateDraft(v);go(v,'newTemplate');return true;
+ }
+ if(action==='editSavedTemplate'){v.templateOptions=false;loadTemplateDraft(v,v.personalTemplate);go(v,'editTemplate');return true;}
+ if(action==='openTemplateOptions'||action==='closeTemplateOptions'){v.templateOptions=action==='openTemplateOptions';v.templateFeedback='';render(v);return true;}
+ if(action==='shareTemplate'){v.templateFeedback='Opens the system share sheet.';render(v);return true;}
+ if(action==='unpublishTemplate'){
+   v.personalTemplate={...v.personalTemplate,storage:'Private online'};v.ownFavourite=false;
+   v.templateFeedback='Template is private online.';render(v);return true;
+ }
+ if(action==='confirmTemplateDelete'){v.templateOptions='delete';render(v);return true;}
+ if(action==='deleteTemplate'){v.templateOptions=false;v.personalTemplate=null;v.ownFavourite=false;render(v);return true;}
+ if(action==='toggleOwnFavourite'){v.ownFavourite=!v.ownFavourite;render(v);return true;}
+ if(action==='toggleTemplateDetails'){v.showTemplateDetails=!v.showTemplateDetails;render(v);return true;}
+ if(action==='editTemplateTags'){v.templateTagsOpen=!v.templateTagsOpen;render(v);return true;}
+ if(action.startsWith('templateTag-')){
+   const tag=action.slice('templateTag-'.length);
+   v.templateTags=v.templateTags.includes(tag)?v.templateTags.filter(id=>id!==tag):[...v.templateTags,tag];
+   render(v);return true;
  }
  if(action==='addTemplateQ'){
    if(v.templateQuestions.length<10)v.templateQuestions.push('');
@@ -276,13 +467,65 @@ function galleryAction(v,action){
    const name=v.templateName.trim(), questions=v.templateQuestions.map(q=>q.trim());
    const errors={};
    if(!name)errors.templateName='Give your template a name.';
+   if(!questions.length){v.templateQuestions=[''];errors['templateQ-0']='Enter a question.';}
    questions.forEach((q,i)=>{if(!q)errors['templateQ-'+i]='Enter a question.';});
+   if(v.templateDest===3&&!v.templateDescription.trim())errors.templateDescription='Add a short description to list your template.';
    if(Object.keys(errors).length)return showFieldErrors(v,errors);
-   v.personalTemplate={id:'personal-template',title:name,prompts:questions,storage:storageOptions[v.templateDest][1]};
-   v.justSavedTemplate=true;v.tab=0;v.query='';v.stack.pop();go(v,'savedTemplate');return true;
+   v.personalTemplate={id:'personal-template',title:name,prompts:questions,storage:storageOptions[v.templateDest][1],
+     description:v.templateDescription.trim(),tags:[...v.templateTags]};
+   v.justSavedTemplate=true;v.savedDirectoryCopy=undefined;v.tab=0;v.query='';v.stack=[...v.stack.slice(0,v.stack.lastIndexOf('templates')+1)];
+   go(v,'savedTemplate');return true;
  }
- if(action==='openSavedTemplate'){v.justSavedTemplate=false;go(v,'savedTemplate');return true;}
- if(action==='useShared'||action==='useSaved'){importPrompts(v,action==='useShared'?directoryPack:v.personalTemplate);return true;}
+ if(action==='openSavedTemplate'){v.justSavedTemplate=false;v.savedDirectoryCopy=undefined;go(v,'savedTemplate');return true;}
+ if(action.startsWith('openDirectoryCopy-')){
+   v.savedDirectoryCopy=directoryExamples.find(p=>p.id===action.slice('openDirectoryCopy-'.length));
+   go(v,'savedTemplate');return true;
+ }
+ if(action==='rateOriginalDirectory'){
+   v.sharedDirectoryTemplate=v.savedDirectoryCopy;go(v,'sharedQuestions');return true;
+ }
+ if(action.startsWith('saveDirectory-')||action.startsWith('rateDirectory-')||action.startsWith('removeDirectoryRating-')){
+   const [operation,target]=action.split(/-(.+)/);
+   const [id,score]=target.split(':');
+   let confirmation;
+   if(operation==='saveDirectory')v.directorySaves.add(id);
+   else if(operation==='rateDirectory'&&v.directorySaves.has(id)){
+     v.directoryRatings.set(id,Number(score));confirmation='Rating submitted.';
+   }else if(operation==='removeDirectoryRating'&&v.directoryRatings.delete(id)){
+     confirmation='Rating removed.';
+   }
+   const top=v.el.querySelector('.scroll').scrollTop;
+   render(v);v.el.querySelector('.scroll').scrollTop=top;
+   if(confirmation){
+     const banner=document.createElement('div');
+     banner.className='template-rating-notice';banner.role='status';
+     banner.append(confirmation);
+     v.el.append(banner);
+     setTimeout(()=>banner.remove(),3600);
+   }
+   return true;
+ }
+ if(action==='openDirectorySort'||action==='closeDirectorySort'){v.templateSortOpen=action==='openDirectorySort';render(v);return true;}
+ if(action==='saveDirectoryDefault'){v.defaultDirectorySort=currentTemplateSort(v);v.discoverSort=undefined;render(v);return true;}
+ if(action.startsWith('directoryTag-')){
+   const tag=action.slice('directoryTag-'.length);
+   v.directoryTags=v.directoryTags.includes(tag)?v.directoryTags.filter(value=>value!==tag):[...v.directoryTags,tag];
+   render(v);return true;
+ }
+ if(action.startsWith('favouriteDirectory-')){
+   const id=action.slice('favouriteDirectory-'.length);
+   if(v.directoryFavourites.has(id))v.directoryFavourites.delete(id);else v.directoryFavourites.add(id);
+   render(v);return true;
+ }
+ if(action.startsWith('previewDirectory-')){
+   const id=action.slice('previewDirectory-'.length);
+   v.directoryPreview=v.directoryPreview===id?null:id;render(v);return true;
+ }
+ if(action.startsWith('useDirectory-')){
+   const id=action.slice('useDirectory-'.length);
+   importPrompts(v,directoryExamples.find(p=>p.id===id)??v.personalTemplate);return true;
+ }
+ if(action==='useSaved'){importPrompts(v,v.savedDirectoryCopy??v.personalTemplate);return true;}
  if(action==='editGroup'){
    const g=v.savedGroups[v.pendingGroup];v.groupName=g.name;v.groupEdits=new Set(g.members);go(v,'editGroup');return true;
  }
@@ -340,6 +583,8 @@ function galleryAction(v,action){
 }
 function galleryInput(v,target){
  const {field,pick,localtoggle}=target.dataset;
+ if(target.dataset.closingPart!==undefined){v.closingParts[Number(target.dataset.closingPart)]=target.value;return true;}
+ if(target.dataset.closingDate!==undefined){v.closingDate=target.value;return true;}
  if(field && v.fieldErrors[field]){
    delete v.fieldErrors[field];
    document.getElementById(target.getAttribute('aria-describedby')).remove();
@@ -347,10 +592,16 @@ function galleryInput(v,target){
    target.removeAttribute('aria-describedby');
  }
  if(pick?.startsWith('member-')){const name=pick.slice(7);if(target.checked)v.groupEdits.add(name);else v.groupEdits.delete(name);return true;}
- if(target.dataset.dest!==undefined){v.templateDest=Number(target.dataset.dest);return true;}
- if(field?.startsWith('templateQ-')){v.templateQuestions[Number(field.split('-')[1])]=target.value;return true;}
+ if(target.dataset.dest!==undefined){v.templateDest=Number(target.dataset.dest);render(v);return true;}
+ if(target.dataset.templateSort!==undefined){
+   const sort=Number(target.dataset.templateSort);
+   if(v.query.trim())v.searchSort=sort;
+   else if(v.tab===2)v.favouriteSort=sort;
+   else v.discoverSort=sort;
+   render(v);return true;
+ }
  if(localtoggle!==undefined){v.diag[Number(localtoggle)]=target.checked;return true;}
- const fieldKeys={lookup:'lookup',groupName:'groupName',sampleEmail:'email',sampleCode:'code',setupName:'name',setupHandle:'username',nextEmail:'nextEmail',addressCode:'addressCode',templateName:'templateName'};
+ const fieldKeys={lookup:'lookup',groupName:'groupName',sampleEmail:'email',sampleCode:'code',setupName:'name',setupHandle:'username',nextEmail:'nextEmail',addressCode:'addressCode',templateName:'templateName',templateDescription:'templateDescription'};
  if(fieldKeys[field]){
    v[fieldKeys[field]]=target.value;
    if(field==='lookup'){v.lookupDone=false;v.el.querySelector('[data-lookup-result]').replaceChildren();}
@@ -366,18 +617,27 @@ function setScreen(index,key){
    lookup:'@casey',lookupDone:false,sentRequest:false,fieldErrors:{},earlierPage:'idle',unblocked:false,analytics:false,email:'milo@example.test',code:'',name:'Milo Park',username:'milopark',
    nextEmail:'milo.new@example.test',addressCode:'',emailChanged:false,resentEmailCode:false,diag:[false,false],savedGroups:groups.map(g=>({name:g.name,members:[...g.members]})),
    returnTo:key==='friendLink'||key==='templateLink'?key:'landing',personalTemplate:null,justSavedTemplate:false,
-   templateName:'Coffee run',templateQuestions:['Flavor','Would order again'],templateDest:0,
+   templateName:'Coffee run',templateQuestions:['Flavor','Would order again'],templateDest:0,templateDescription:'',templateTags:[],
+   templateTagsOpen:false,showTemplateDetails:false,ownFavourite:false,templateOptions:false,templateFeedback:'',
+   directoryFavourites:new Set(),directoryPreview:null,directoryTags:[],defaultDirectorySort:3,discoverSort:undefined,
+   directorySaves:new Set(),directoryRatings:new Map(),savedDirectoryCopy:undefined,sharedDirectoryTemplate:undefined,
+   favouriteSort:1,searchSort:undefined,templateSortOpen:false,
+   roundTimer:defaultClosingMinutes,roundDeadline:undefined,closingChoice:undefined,
    groupName:key==='newGroup'?'':groups[0].name,groupEdits:new Set(key==='newGroup'?[]:groups[0].members),draftPrompts:[...prompts],
    committed:key==='sent'?{title:'Friday night set',to:['Jules','Sam']}:null
  });
+ if(key==='editTemplate'){v.personalTemplate=sampleEditTemplate;loadTemplateDraft(v,v.personalTemplate);}
+ if(key==='templateOptions'){v.personalTemplate=sampleEditTemplate;v.templateOptions=true;}
+ if(key==='discover')v.tab=1;
  if(key==='below'||key==='closed')v.count=2;
  // Give every starting screen a way back into its app flow.
  const parents={bell:'home',result:'activity',hostresult:'home',below:'activity',closed:'activity',missed:'home',
-   ballot:'home',ballotreview:'ballot',draft:'home',preview:'templates',audience:'draft',friends:'profile',groups:'profile',
-   members:'groups',newGroup:'groups',newTemplate:'templates',editGroup:'members',addFriend:'friends',settings:'profile',preferences:'settings',diagnostics:'settings',
+   ballot:'home',ballotreview:'ballot',draft:'home',preview:'templates',audience:'draft',sending:'audience',friends:'profile',groups:'profile',
+   members:'groups',newGroup:'groups',newTemplate:'templates',editTemplate:'templates',editGroup:'members',addFriend:'friends',settings:'profile',preferences:'settings',diagnostics:'settings',
    changeEmail:'settings',blocked:'settings',deleteAccount:'settings',templates:'profile',activity:'profile',edit:'profile',
    verifyCode:'signIn',setup:'verifyCode',signIn:'landing'};
- const stack=[key];let parent=parents[key];while(parent){stack.unshift(parent);parent=parents[parent];}v.stack=stack;
+ const start=['templateOptions','discover'].includes(key)?'templates':key;
+ const stack=[start];let parent=parents[start];while(parent){stack.unshift(parent);parent=parents[parent];}v.stack=stack;
  queries[index].value=key;notes[index].textContent=demo.screens.find(([id])=>id===key)[2];render(v);
 }
 function applyAppearance(next){

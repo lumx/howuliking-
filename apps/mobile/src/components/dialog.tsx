@@ -1,4 +1,4 @@
-import { type ComponentRef, type PropsWithChildren, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, type PropsWithChildren, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useIsFocused } from 'expo-router';
 import { AccessibilityInfo, Modal, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import { radius, spacing, themedStyles, typography } from '@/theme';
 
 type DialogProps = PropsWithChildren<{
   title: string;
+  titleAction?: ReactNode;
   message?: string;
   onClose: () => void;
   onDismiss?: () => void;
@@ -22,7 +23,7 @@ export function Dialog(props: DialogProps) {
   return <AppDialog {...props} visible={focused && (props.visible ?? true)} onDismiss={focused ? props.onDismiss : undefined} />;
 }
 
-export function AppDialog({ title, message, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, fixedHeader = false, children }: DialogProps) {
+export function AppDialog({ title, titleAction, message, onClose, onDismiss, visible = true, closeLabel = 'Cancel', scroll = true, fixedHeader = false, children }: DialogProps) {
   const styles = useStyles();
   const heading = useRef<ComponentRef<typeof Text>>(null);
   const announcedTitle = useRef<string>(undefined);
@@ -35,7 +36,10 @@ export function AppDialog({ title, message, onClose, onDismiss, visible = true, 
     }
   }, [title, visible]);
   const header = <>
-    <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>{title}</Text>
+    <View style={styles.titleRow}>
+      <Text ref={heading} accessible accessibilityRole="header" style={styles.title}>{title}</Text>
+      {titleAction}
+    </View>
     {message ? <Text style={styles.message} accessibilityLiveRegion={fixedHeader ? 'polite' : undefined}>{message}</Text> : null}
   </>;
   return (
@@ -65,13 +69,14 @@ export function AppDialog({ title, message, onClose, onDismiss, visible = true, 
   );
 }
 
-export function DialogPrompt({ label, submitLabel, maxLength, multiline, initialValue = '', onSubmit, disabled }: {
+export function DialogPrompt({ label, submitLabel, maxLength, multiline, initialValue = '', onSubmit, disabled, autoFocus }: {
   label: string;
   submitLabel: string;
   maxLength: number;
   multiline?: boolean;
   initialValue?: string;
   disabled?: boolean;
+  autoFocus?: boolean;
   onSubmit: (value: string) => void;
 }) {
   const [value, setValue] = useState(initialValue);
@@ -80,7 +85,7 @@ export function DialogPrompt({ label, submitLabel, maxLength, multiline, initial
     if (trimmed && !disabled) onSubmit(trimmed);
   };
   return <>
-    <TextField label={label} value={value} onChangeText={setValue} maxLength={maxLength} editable={!disabled}
+    <TextField label={label} autoFocus={autoFocus} value={value} onChangeText={setValue} maxLength={maxLength} editable={!disabled}
       multiline={multiline} onSubmitEditing={multiline ? undefined : submit} returnKeyType={multiline ? undefined : 'done'} />
     <Button label={submitLabel} onPress={submit} disabled={disabled || !trimmed} />
   </>;
@@ -91,7 +96,8 @@ const useStyles = themedStyles((colors) => ({
   safeContent: { flex: 1 },
   layout: { justifyContent: 'center', padding: spacing.md },
   panel: { backgroundColor: colors.canvas, borderRadius: radius.surface, padding: spacing.md, maxHeight: '95%' },
-  title: { ...typography.heading, color: colors.ink, marginBottom: spacing.md },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
+  title: { ...typography.heading, color: colors.ink, flex: 1, minWidth: 0 },
   message: { ...typography.body, color: colors.muted, marginBottom: spacing.md },
   scroll: { flexGrow: 0, flexShrink: 1 },
 }));

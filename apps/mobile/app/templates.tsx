@@ -9,12 +9,12 @@ import { ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { ChoiceRow } from '@/components/action-row';
 import { TemplateCover, TemplateThumbnail, isFeaturedStarter } from '@/components/template-art';
 import { TemplateHighlight, templatePositions, type TemplatePosition } from '@/components/listing-podium';
-import { ActionFooter, Button, Divider, ErrorState, FieldError, Header, iconButtonSize, Notice, OptionsButton, Screen, ScrollScreen, Segments, SearchField, SectionHeading, TextField } from '@/components/ui';
+import { ActionFooter, Button, Divider, ErrorState, FieldError, FormSection, Header, iconButtonSize, Notice, OptionsButton, Screen, ScrollScreen, Segments, SearchField, TextField } from '@/components/ui';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
 import { DirectoryBrowser } from '@/components/template-discovery';
-import { DiscoverStarters } from '@/components/discover-starters';
+import { OwnedTemplateFavourite } from '@/components/template-favourite';
 import { TagPicker, TemplateTags, templateTagLabel } from '@/components/template-tags';
 import { deletePhoneTemplate, phoneTemplate, readPhoneLibrary, sameSnapshot, syncReceipt, writePhoneTemplate, type PhoneTemplate } from '@/phone-templates';
 import { readRoundDraft } from '@/round-draft';
@@ -31,7 +31,7 @@ type TemplateRow = Template & { builtIn: boolean; alsoOnline?: boolean };
 type Destination = 'PHONE' | 'PRIVATE' | 'LINK' | 'LISTED';
 type TemplateDraft = QuestionDraft & { original?: TemplateRow; title: string; description: string; tags: string[]; destination: Destination; sourceId?: string; conflictSourceId?: string };
 type PreviewState = { mode: 'library'; id: string } | {
-  mode: 'saved' | 'latest' | 'starter'; id: string; item?: TemplateRow; error?: string; retryable?: boolean;
+  mode: 'saved' | 'latest'; id: string; item?: TemplateRow; error?: string; retryable?: boolean;
 };
 const destinations = [
   { key: 'PHONE', label: 'On this phone' }, { key: 'PRIVATE', label: 'Private online' },
@@ -313,7 +313,7 @@ function Library() {
     else setPreviewState({ mode: 'saved', id: saved.id, item: saved });
   }
 
-  async function openOnlinePreview(mode: 'saved' | 'latest' | 'starter', id: string) {
+  async function openOnlinePreview(mode: 'saved' | 'latest', id: string) {
     const current = capture();
     if (!sessionId || !current()) return;
     previewRequest.current?.abort();
@@ -470,6 +470,7 @@ function Library() {
       else if (preview) { closePreview(); openRound(preview.id); }
     }} />;
   if (draft) {
+    const showTemplateDetails = draft.destination === 'LISTED' || showDetails;
     return (
       <Screen accent="templates">
         <QuestionEditor ref={editorFocus} showErrors={showErrors} disabled={saving} draft={draft}
@@ -477,23 +478,35 @@ function Library() {
           header={<>
             <GalleryBack label="Cancel editing" disabled={saving} onPress={() => { setDraft(null); setError(undefined); }} />
             <Header banner="templates" title={draft.original?.borrowed ? 'Customize a copy' : draft.original ? 'Edit template' : 'New template'} />
-            <TextField ref={nameInput} label="Name" required editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
-              placeholder="A night out" maxLength={80} error={showErrors && !draft.title.trim() ? 'Give your template a name.' : undefined} />
+            <View style={styles.editorIntro}>
+              <TextField ref={nameInput} label="Name" required spaceAfter={false} editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
+                placeholder="A night out" maxLength={80} error={showErrors && !draft.title.trim() ? 'Give your template a name.' : undefined} />
+              <FormSection title="Questions" />
+            </View>
+          </>}
+          afterQuestions={!demoMode && <>
+            <FormSection title="Save location">
+              <View>{destinations.map((d, index) =>
+                <ChoiceRow role="radio" key={d.key} label={d.key === 'PHONE' && draft.original && !draft.original.phone ? 'Save a separate phone copy' : d.label}
+                  checked={draft.destination === d.key} disabled={saving} showDivider={index < destinations.length - 1}
+                  onPress={() => setDraft({ ...draft, destination: d.key })} />)}</View>
+              {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
+            </FormSection>
+            <FormSection title="Description and tags">
+              {showTemplateDetails && <>
+                <TextField ref={descriptionInput} label="Short description" required={draft.destination === 'LISTED'} value={draft.description} maxLength={160} editable={!saving}
+                  spaceAfter={false}
+                  onChangeText={description => setDraft({ ...draft, description })}
+                  error={showErrors && draft.destination === 'LISTED' && !draft.description.trim() ? 'Add a short description to list your template.' : undefined} />
+                {sessionId && <TagPicker value={draft.tags} sessionId={sessionId} disabled={saving}
+                  onChange={update => setDraft(current => current ? { ...current, tags: update(current.tags) } : current)} />}
+              </>}
+              {draft.destination !== 'LISTED' && <Button label={showDetails ? 'Hide description and tags' : 'Add description or tags'}
+                icon={showDetails ? 'chevron-up' : 'add-outline'} variant={showDetails ? 'ghost' : 'secondary'}
+                disabled={saving} onPress={() => setShowDetails(!showDetails)} />}
+            </FormSection>
           </>}
           footer={<>
-            {!demoMode && <><SectionHeading title="Save template" />
-              {destinations.map(d =>
-                <ChoiceRow role="radio" key={d.key} label={d.key === 'PHONE' && draft.original && !draft.original.phone ? 'Save a separate phone copy' : d.label}
-                  checked={draft.destination === d.key} disabled={saving} onPress={() => setDraft({ ...draft, destination: d.key })} />)}
-              {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
-            </>}
-            {!demoMode && (draft.destination === 'LISTED' || showDetails) && <>
-              <TextField ref={descriptionInput} label="Short description" required={draft.destination === 'LISTED'} value={draft.description} maxLength={160} editable={!saving}
-                onChangeText={description => setDraft({ ...draft, description })}
-                error={showErrors && draft.destination === 'LISTED' && !draft.description.trim() ? 'Add a short description to list your template.' : undefined} />
-              {sessionId && <TagPicker value={draft.tags} sessionId={sessionId} disabled={saving}
-                onChange={update => setDraft(current => current ? { ...current, tags: update(current.tags) } : current)} />}
-            </>}
             <Notice transient message={error ?? ''} action={draft.conflictSourceId ? { label: 'Review latest version', onPress: () => {
               if (draft.conflictSourceId) void openOnlinePreview('latest', draft.conflictSourceId);
             } } : undefined} />
@@ -502,9 +515,8 @@ function Library() {
               setDraft({ ...draft, original: undefined, sourceId: draft.conflictSourceId, conflictSourceId: undefined });
               setError(undefined);
             }} />}
-            <Button label={saving ? 'Saving…' : 'Save template'} onPress={saveDraft} disabled={saving || Boolean(draft.conflictSourceId)} />
-            {!demoMode && draft.destination !== 'LISTED' && <Button label={showDetails ? 'Hide description and tags' : 'Add description or tags'}
-              variant="ghost" disabled={saving} onPress={() => setShowDetails(!showDetails)} />}
+            <Button label={saving ? 'Saving…' : 'Save template'} icon="checkmark" busy={saving}
+              onPress={saveDraft} disabled={saving || Boolean(draft.conflictSourceId)} />
           </>}
         />
         {previewModal}
@@ -525,8 +537,7 @@ function Library() {
   if (tab !== 'mine' && sessionId && owner) return (
     <Screen accent="templates" mainAccent={!params.picker}>
       <DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
-        sessionId={sessionId} owner={owner} onUse={openRound} initialAuthor={params.author}
-        starterSuggestions={<DiscoverStarters onPreview={id => void openOnlinePreview('starter', id)} />} />
+        sessionId={sessionId} owner={owner} onUse={openRound} initialAuthor={params.author} />
       {previewModal}
     </Screen>
   );
@@ -599,6 +610,8 @@ function Library() {
       </Dialog>}
       {managed ? (
         <Dialog title={deleteItem ? `${deleteLabel}?` : managed.title}
+          titleAction={!deleteItem && sessionId && managed.listed && managed.shareId ? <OwnedTemplateFavourite
+            key={managed.shareId} shareId={managed.shareId} sessionId={sessionId} disabled={saving} /> : undefined}
           message={deleteItem ? managed.alsoOnline ? 'Your private online copy will still be in My templates.'
             : `“${managed.title}” will be removed from your templates.` : undefined}
           closeLabel={deleteItem ? 'Cancel' : 'Close options'} onClose={() => {
@@ -616,16 +629,19 @@ function Library() {
             setLibraryDialog(undefined);
             if (deleteItem.current()) void manage(managed, 'delete');
           }} /> : <>
-            <Button label="Edit template" onPress={() => { setManagedId(undefined); startEdit(managed); }} disabled={saving} />
+            <Button label="Edit template" icon="pencil-outline" onPress={() => { setManagedId(undefined); startEdit(managed); }} disabled={saving} />
             {managed.phone && managed.borrowed && managed.sourceShareId && !managed.alsoOnline && <Button label="Save privately online" variant="secondary"
               disabled={saving} onPress={() => void manage(managed, 'online')} />}
             {managed.sourceId && sessionId && <SourceCredit key={`${sessionId}:${managed.sourceId}`} sourceId={managed.sourceId} sessionId={sessionId}
               onOpen={id => { setManagedId(undefined); router.push({ pathname: '/t/[id]', params: { id } }); }} />}
             {managed.isPublic && <>
-              <Button label="Share link" onPress={() => void manage(managed, 'share')} variant="secondary" disabled={saving} />
-              <Button label="Unpublish template" onPress={() => void manage(managed, 'unpublish')} variant="ghost" disabled={saving} />
+              <Button label="Share link" icon="share-outline" onPress={() => void manage(managed, 'share')} variant="secondary" disabled={saving} />
+              <Button label="Unpublish template" icon="eye-off-outline" onPress={() => void manage(managed, 'unpublish')} variant="secondary" disabled={saving} />
             </>}
-            <Button label={deleteLabel} onPress={confirmDelete} variant="danger" disabled={saving} />
+            <View style={styles.manageDanger}>
+              <Divider />
+              <Button label={deleteLabel} icon="trash-outline" onPress={confirmDelete} variant="danger" disabled={saving} />
+            </View>
           </>}
         </Dialog>
       ) : null}
@@ -633,7 +649,10 @@ function Library() {
   );
 }
 
-function SourceCredit({ sourceId, sessionId, onOpen }: { sourceId: string; sessionId: string; onOpen: (shareId: string) => void }) {
+function SourceCredit({ sourceId, sessionId, onOpen, rateOriginal = false }: {
+  sourceId: string; sessionId: string; onOpen: (shareId: string) => void; rateOriginal?: boolean;
+}) {
+  const styles = useStyles();
   const [credit, setCredit] = useState<{ title: string; shareId: string }>();
   useEffect(() => {
     const request = new AbortController();
@@ -644,7 +663,12 @@ function SourceCredit({ sourceId, sessionId, onOpen }: { sourceId: string; sessi
     }).catch(() => {});
     return () => request.abort();
   }, [sourceId, sessionId]);
-  return credit ? <Button label={'Based on ' + credit.title} variant="ghost" onPress={() => onOpen(credit.shareId)} /> : null;
+  if (!credit) return null;
+  if (rateOriginal) return <FormSection title="Rating">
+    <Text style={styles.previewDetails}>{'Original template · ' + credit.title}</Text>
+    <Button label="Rate original template" icon="star-outline" variant="secondary" onPress={() => onOpen(credit.shareId)} />
+  </FormSection>;
+  return <Button label={'Based on ' + credit.title} variant="ghost" onPress={() => onOpen(credit.shareId)} />;
 }
 
 function TemplateCard({ item, position, compact, onPreview, onManage }: {
@@ -709,23 +733,29 @@ function TemplatePreview({ item, sessionId, latest, saved, error, onRetry, onUse
     setShown(true);
   }}>
     <ScrollScreen accent="templates" accessibilityViewIsModal>
-      <View>
+      <View style={styles.previewContent}>
         <View style={styles.previewTop}>
           <GalleryBack label={latest ? 'Back to editing' : 'Back to Templates'} onPress={onClose} />
-          <Text ref={title} accessible accessibilityRole="header" style={styles.cardTitle}>{latest ? 'Latest version' : 'Template preview'}</Text>
+          <Text ref={title} accessible accessibilityRole="header" style={[styles.cardTitle, styles.previewHeading]}>{latest ? 'Latest version' : 'Template preview'}</Text>
+          {!latest && sessionId && item?.listed && item.shareId && <OwnedTemplateFavourite key={item.shareId}
+            shareId={item.shareId} sessionId={sessionId} />}
         </View>
         {saved && shown && <Notice tone="success" message="Template saved." />}
         {item ? <>
-          <TemplateCover template={item} title={item.title} count={item.questions.length} />
-          {!item.builtIn && <Text style={styles.previewDetails}>{libraryStatus(item)}</Text>}
-          {item.description ? <Text style={styles.previewDetails}>{item.description}</Text> : null}
-          {Boolean(item.tagIds?.length) && <View style={styles.previewTags}><TemplateTags ids={item.tagIds} /></View>}
-          <Text accessibilityRole="header" style={styles.questionHeader}>Questions in this set</Text>
-          {item.questions.map((question, index) => <View key={question.id} style={styles.prompt}
-            accessible accessibilityLabel={`Question ${index + 1}, ${question.prompt}`}>
-            <Text style={styles.promptText}>{question.prompt}</Text><Text style={styles.promptNumber}>{index + 1}</Text>
-          </View>)}
-          {item.sourceId && sessionId && <SourceCredit key={`${sessionId}:${item.sourceId}`} sourceId={item.sourceId} sessionId={sessionId} onOpen={onSource} />}
+          <View style={styles.previewMetadata}>
+            <TemplateCover template={item} title={item.title} count={item.questions.length} />
+            {!item.builtIn && <Text style={styles.previewDetails}>{libraryStatus(item)}</Text>}
+            {item.description ? <Text style={styles.previewDetails}>{item.description}</Text> : null}
+            <TemplateTags ids={item.tagIds} />
+          </View>
+          <FormSection title="Questions in this set"><View>
+            {item.questions.map((question, index) => <View key={question.id} style={[styles.prompt, index < item.questions.length - 1 && styles.promptDivider]}
+              accessible accessibilityLabel={`Question ${index + 1}, ${question.prompt}`}>
+              <Text style={styles.promptText}>{question.prompt}</Text><Text style={styles.promptNumber}>{index + 1}</Text>
+            </View>)}
+          </View></FormSection>
+          {item.sourceId && sessionId && <SourceCredit key={`${sessionId}:${item.sourceId}`} sourceId={item.sourceId} sessionId={sessionId}
+            rateOriginal={!latest && item.borrowed} onOpen={onSource} />}
           <Button label={latest ? 'Apply my edits to this version'
             : `Use ${item.questions.length} ${item.questions.length === 1 ? 'question' : 'questions'}`} onPress={onUse} />
         </> : error ? <ErrorState message={error} action={onRetry ? { label: 'Retry', onPress: onRetry } : undefined} />
@@ -748,12 +778,15 @@ const useStyles = themedStyles((colors) => ({
   previewIndicator: { width: iconButtonSize, alignItems: 'center' },
   templateRow: { ...listRowInsets, flexDirection: 'row', alignItems: 'center' },
   pressed: { opacity: 0.7 },
+  editorIntro: { gap: spacing.md },
+  manageDanger: { marginTop: spacing.sm, gap: spacing.sm },
+  previewContent: { gap: spacing.lg },
   previewTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  previewTags: { marginTop: spacing.sm },
-  previewDetails: { ...typography.caption, color: colors.muted, marginTop: spacing.sm },
-  questionHeader: { ...typography.caption, color: colors.ink, fontWeight: '800', marginTop: spacing.md },
-  prompt: { flexDirection: 'row', alignItems: 'baseline', minHeight: 44, gap: spacing.sm, paddingVertical: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  previewHeading: { flex: 1, minWidth: 0 },
+  previewMetadata: { gap: spacing.sm },
+  previewDetails: { ...typography.caption, color: colors.muted },
+  prompt: { flexDirection: 'row', alignItems: 'baseline', minHeight: 44, gap: spacing.sm, paddingVertical: spacing.sm },
+  promptDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   promptText: { ...typography.body, flex: 1, color: colors.ink },
   promptNumber: { ...typography.body, color: colors.ink, fontWeight: '700' },
   copyColumn: { flex: 1, minWidth: 0, gap: 2 },

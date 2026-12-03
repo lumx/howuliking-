@@ -20,17 +20,18 @@ export function ActionRow({ label, detail, icon, onPress, disabled }: RowProps &
   );
 }
 
-export function ChoiceRow({ label, detail, onPress, checked, disabled, leading, role = 'checkbox' }: RowProps & {
+export function ChoiceRow({ label, detail, onPress, checked, disabled, leading, role = 'checkbox', showDivider = true }: RowProps & {
   checked: boolean;
   leading?: ReactNode;
   role?: 'checkbox' | 'radio';
+  showDivider?: boolean;
 }) {
   const styles = useStyles();
   const colors = useColors();
   const selection = useSelectionColors();
   const active = checked && !disabled;
   return (
-    <View style={styles.choiceDivider}>
+    <View style={showDivider ? styles.choiceDivider : undefined}>
       <Pressable accessibilityRole={role} accessibilityLabel={detail ? `${label}, ${detail}` : label}
         accessibilityState={{ checked, disabled }} disabled={disabled} onPress={onPress}
         style={({ pressed }) => [styles.choice, role === 'radio' && styles.radio,
@@ -49,7 +50,7 @@ export function ChoiceRow({ label, detail, onPress, checked, disabled, leading, 
 function RowLabel({ label, detail, icon }: Pick<RowProps, 'label' | 'detail'> & { icon?: GalleryIconName }) {
   const styles = useStyles();
   const colors = useColors();
-  return <IconLabel label={label} detail={detail} labelStyle={styles.label} detailStyle={styles.detail}
+  return <IconLabel fillCopy label={label} detail={detail} labelStyle={styles.label} detailStyle={styles.detail}
     style={styles.copy} lineHeight={typography.item.lineHeight} iconSize={icon ? 22 : undefined}
     icon={icon ? <GalleryIcon name={icon} size={22} color={colors.ink} /> : undefined} />;
 }

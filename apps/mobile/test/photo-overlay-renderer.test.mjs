@@ -4,8 +4,9 @@ import { registerProvider } from './provider-fixture.mjs';
 
 registerProvider('/render-photo-overlays.ts', {
   '../assets/illustrations.json': 'export default { star: "<svg/>" };',
+  '@/photo-overlays': `export * from ${JSON.stringify(import.meta.resolve('../src/photo-overlays.ts'))};`,
   '@shopify/react-native-skia': `
-    export const ClipOp = { Intersect: 0 }, PaintStyle = { Stroke: 1 }, TextAlign = { Center: 2 };
+    export const ClipOp = { Intersect: 0 }, PaintStyle = { Stroke: 1 }, TextAlign = { Center: 2 }, FontSlant = { Italic: 1 };
     const record = (name, ...values) => fixture.operations.push([name, ...values]);
     const canvas = new Proxy({}, { get: (_, name) => (...values) => record(name, ...values) });
     const image = { dispose() {} }, picture = { dispose() {} };
@@ -16,7 +17,7 @@ registerProvider('/render-photo-overlays.ts', {
       Paint: () => ({ setColor() {}, setStyle() {}, setStrokeWidth() {}, dispose() {} }),
       PictureRecorder: () => ({ beginRecording: () => canvas, finishRecordingAsPicture: () => picture, dispose() {} }),
       ParagraphBuilder: { Make: () => ({
-        pushStyle() {},
+        pushStyle: style => record('style', style),
         addText: text => record('text', text),
         build: () => ({
           layout() {}, getHeight: () => 100, getLongestLine: () => 200,
@@ -32,19 +33,41 @@ registerProvider('/render-photo-overlays.ts', {
     };`,
 });
 
-const { photoOverlayPicture, composeDecoratedPhoto } = await import('../src/render-photo-overlays.ts');
+const { photoOverlayAt, photoOverlayPicture, composeDecoratedPhoto } = await import('../src/render-photo-overlays.ts');
+const { isPhotoOverlay } = await import('../src/photo-overlays.ts');
 const detail = { x: 0, y: 0, width: 800, height: 400 };
 const layers = [
   { id: 'caption', kind: 'text', text: 'Pizza night', scale: 1, x: 0.5, y: 0.5, rotation: 0 },
   { id: 'sticker', kind: 'sticker', sticker: 'star', scale: 1, x: 0.75, y: 0.25, rotation: 30 },
+  { id: 'emoji', kind: 'emoji', emoji: '🍕', scale: 1, x: 0.3, y: 0.2, rotation: 0 },
 ];
 
-test('the preview paints captions with the native builder and draws the sticker', () => {
+test('the preview paints native captions and emoji and draws saved stickers', () => {
   globalThis.fixture = { operations: [] };
   photoOverlayPicture(layers, detail, detail, detail);
   assert.ok(fixture.operations.some(([name, value]) => name === 'text' && value === 'Pizza night'));
+  assert.ok(fixture.operations.some(([name, value]) => name === 'text' && value === '🍕'));
   assert.ok(fixture.operations.some(([name]) => name === 'caption'));
   assert.ok(fixture.operations.some(([name]) => name === 'drawSvg'));
+});
+
+test('styled text and emoji are accepted alongside older drafts', () => {
+  globalThis.fixture = { operations: [] };
+  const styled = { ...layers[0], color: 'rose', look: 'italic' };
+  assert.ok([...layers, styled].every(isPhotoOverlay));
+  assert.equal(isPhotoOverlay({ ...styled, color: 'transparent' }), false);
+  assert.equal(isPhotoOverlay({ ...layers[2], emoji: 'not an emoji' }), false);
+  photoOverlayPicture([styled], detail, detail, detail);
+  assert.ok(fixture.operations.some(([name, style]) => name === 'style' && style.color === '#ffc1d3' && style.fontStyle.slant === 1));
+  assert.ok(!fixture.operations.some(([name]) => name === 'drawRRect'));
+});
+
+test('hit testing uses the visible rotated caption bounds and prefers the top layer', () => {
+  globalThis.fixture = { operations: [] };
+  const captions = [layers[0], { ...layers[0], id: 'rotated', rotation: 90 }];
+  assert.equal(photoOverlayAt(captions, detail, { x: 0.5, y: 0.5 }, 0)?.id, 'rotated');
+  assert.equal(photoOverlayAt(captions, detail, { x: 0.55, y: 0.5 }, 0)?.id, 'caption');
+  assert.equal(photoOverlayAt(captions, detail, { x: 0.5, y: 0.6 }, 0)?.id, 'rotated');
 });
 
 test('thumbnail export projects the same detail layers onto the crop', () => {

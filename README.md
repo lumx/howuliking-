@@ -92,7 +92,7 @@ The migration job connects to `postgres:5432`. The API and worker connect to `pg
 
 ## Photo uploads and storage
 
-Drag a round photo to position it, pinch to resize it, or twist two fingers to rotate it. Zooming out leaves a black background around the photo. The app renders the frame and its thumbnail as JPEGs on the device and removes location metadata before upload. Small originals are accepted. Each exported image is at least 80 px per edge.
+Drag a round photo to position it, pinch to resize it, or twist two fingers to rotate it. Zooming out leaves a black background around the photo. Use **Text**, **Emoji**, and **Layers** below the photo to add and edit overlays. Framing and overlays stay in the local draft. When you tap **Send round**, the app renders both JPEGs on the device and removes location metadata before upload. Small originals are accepted. Each exported image is at least 80 px per edge.
 
 | Image | Maximum dimensions | Maximum size | Used for |
 | --- | --- | --- | --- |
@@ -100,7 +100,7 @@ Drag a round photo to position it, pinch to resize it, or twist two fingers to r
 | Round thumbnail | 160 × 160 px | 32 KiB | Trailing image on Home, capped at 48 logical units and the height of the row text |
 | Profile picture | 256 × 256 px | 96 KiB | The owner's profile and accepted friends' views |
 
-Send saves the draft and prepared photos on the device. The app reserves an upload with the photos' exact lengths and SHA-256 checksums, then transfers the files directly to private staging with signed PUTs. iOS uses file-backed background transfers and Android uses WorkManager. Relaunch checks the original job and resumes missing transfers. Once both files arrive, a backend worker screens the bytes and publishes the round, including invitations and Activity, without waiting for the app. Progress and retries stay with the draft. [Upload API](backend/openapi/openapi.yaml)
+The send screen shows **Prepare photo** and **Upload and send round**, with progress on the photo and recovery beside the steps. The app reserves an upload with the photos' exact lengths and SHA-256 checksums, then transfers the files directly to private staging with signed PUTs. iOS uses file-backed background transfers and Android uses WorkManager. Relaunch checks the original job and resumes missing transfers. Once both files arrive, a backend worker screens the bytes and publishes the round, including invitations and Activity. The voting timer starts at publication. An exact closing date and time stays fixed and must still be in the future when the round publishes. [Upload API](backend/openapi/openapi.yaml)
 
 The backend stores approved detail images and thumbnails together for authenticated delivery. Older rounds with one stored image use that image for both views. Profile photo processing uses the same queue. The current avatar is replaced only when the user saves the profile with an approved photo.
 

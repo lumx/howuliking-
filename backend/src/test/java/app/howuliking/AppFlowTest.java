@@ -2,6 +2,7 @@ package app.howuliking;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -567,6 +568,56 @@ class AppFlowTest {
         assertThat(jdbc.sql("""
                 select count(*) from activity_items where user_id = :host and entity_id = :id and kind = 'ROUND_CLOSED'
                 """).param("host", host).param("id", roundId).query(Integer.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void votingTimersStartAtPublicationAndKeepTheirDeadlineOnRetry() throws Exception {
+        UUID host = profile("timerhost");
+        UUID voter = profile("timervoter");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :voter)")
+                .param("host", host).param("voter", voter).update();
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        UUID upload = UUID.randomUUID();
+        var intention = new HashMap<>(queuedRound("timer-queued", List.of(voter), List.of()));
+        intention.put("votingDurationMinutes", 1);
+        intention.put("closesAt", OffsetDateTime.now(ZoneOffset.UTC).plusDays(1).toString());
+        http.perform(reserveUpload(host, upload, "ROUND", detail, thumbnail, intention))
+                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("ROUND_DEADLINE_INVALID"));
+        intention.remove("closesAt");
+        var pending = parseUpload(http.perform(reserveUpload(host, upload, "ROUND", detail, thumbnail, intention))
+                .andExpect(status().isAccepted()).andReturn());
+        jdbc.sql("update media_uploads set reserved_at = clock_timestamp() - interval '2 minutes' where id = :id")
+                .param("id", pending.getId()).update();
+        transfer(pending, detail, thumbnail);
+        var published = awaitUpload(host, pending.getId());
+        assertThat(published.getRoundId()).isNotNull();
+        assertVotingWindow(published.getRoundId(), 1);
+        http.perform(reserveUpload(host, upload, "ROUND", detail, thumbnail, intention)).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.roundId").value(published.getRoundId().toString()));
+        intention.put("votingDurationMinutes", 2);
+        http.perform(reserveUpload(host, upload, "ROUND", detail, thumbnail, intention)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
+
+        UUID asset = transferAndAwait(host, UUID.randomUUID(), "ROUND", detail, thumbnail).getAssetId();
+        var direct = new HashMap<>(intention);
+        direct.remove("publishKey");
+        direct.put("assetId", asset);
+        direct.put("votingDurationMinutes", 90);
+        var send = post("/v1/rounds").with(as(host)).header("Idempotency-Key", "timer-direct")
+                .contentType(MediaType.APPLICATION_JSON);
+        var original = http.perform(send.content(json.writeValueAsString(direct))).andExpect(status().isOk()).andReturn();
+        assertVotingWindow(UUID.fromString(field(original, "id")), 90);
+        http.perform(send.content(json.writeValueAsString(direct))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.closesAt").value(field(original, "closesAt")));
+        direct.put("votingDurationMinutes", 91);
+        http.perform(send.content(json.writeValueAsString(direct))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
+    }
+
+    private void assertVotingWindow(UUID roundId, int minutes) {
+        assertThat(jdbc.sql("select extract(epoch from (closes_at - created_at)) from rounds where id = :id")
+                .param("id", roundId).query(BigDecimal.class).single()).isEqualByComparingTo(BigDecimal.valueOf(minutes * 60L));
     }
 
     @Test
