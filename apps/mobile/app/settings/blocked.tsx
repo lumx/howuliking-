@@ -9,7 +9,7 @@ import { Dialog } from '@/components/dialog';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { Button, Card, FieldError, Header, KeyboardLayout, Screen, SearchField } from '@/components/ui';
+import { Button, Card, Header, KeyboardLayout, Notice, Screen, SearchField } from '@/components/ui';
 import { useSettingsStyles } from '@/settings-action';
 import { useSession } from '@/state';
 import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
@@ -106,7 +106,7 @@ function BlockedDirectory() {
                   <Text style={layout.blockedDetail}>@{person.username} · Blocked</Text>
                 </View>
               </View>
-              {error ? <FieldError message={error} /> : null}
+              {error ? <Notice message={error} /> : null}
               <Button label="Unblock" accessibilityLabel={`Unblock ${person.displayName}`}
                 variant="secondary" busy={pending.has(person.id)} onPress={() => {
                   const current = capture();

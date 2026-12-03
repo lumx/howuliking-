@@ -16,11 +16,13 @@ registerProvider('template-tags.tsx', {
     }`,
   '@howuliking/api-client': 'export class DiscoveryApi { templateTags() { return fixture.load(); } }',
   '@/api': 'export const createApiConfiguration = () => ({}), isApiSessionCurrent = () => true;',
-  '@/theme': 'export const themedStyles = factory => () => factory({}), useColors = () => ({}), spacing = {}, typography = {};',
+  '@/theme': 'export const themedStyles = factory => () => factory({}), useColors = () => ({}), spacing = {}, typography = { caption: { lineHeight: 19 } };',
   './dialog': 'export const Dialog = props => { fixture.dialog = props; return props.children; };',
   './gallery-icon': 'export const GalleryIcon = () => null, TopicIcon = () => null;',
+  './icon-label': 'export const IconLabel = () => null;',
   './ui': `
     export const useSelectionColors = () => ({ fill: '#D5E9FF', ink: '#211B2B' });
+    export const Divider = () => null;
     export const Button = props => { fixture.open = props.onPress; return null; };
     export const Notice = props => { fixture.retry = props.action.onPress; return null; };`,
 });

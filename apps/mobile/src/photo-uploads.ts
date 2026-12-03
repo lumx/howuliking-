@@ -40,9 +40,10 @@ async function describe(file: File) {
   return { byteLength: bytes.byteLength, sha256: btoa(String.fromCharCode(...new Uint8Array(checksum))) };
 }
 
-export async function prepareUpload(uri: string, key: string, round?: QueuedRoundInput, frame?: PhotoFrame): Promise<PreparedUpload> {
+export async function prepareUpload(uri: string, key: string, round?: QueuedRoundInput, frame?: PhotoFrame,
+  overlays?: Parameters<typeof preparePhoto>[4]): Promise<PreparedUpload> {
   const kind = round ? 'ROUND' : 'AVATAR';
-  const { file, thumbnail } = await preparePhoto(uri, kind, frame);
+  const { file, thumbnail } = await preparePhoto(uri, kind, frame, undefined, overlays);
   try {
     const detail = await describe(file);
     const preview = thumbnail && await describe(thumbnail);
@@ -245,6 +246,7 @@ const photoFailureMessages: Record<string, string> = {
   TERMS_REQUIRED: 'Accept the current Terms of Use to send this round.',
   ROUND_INVITE_RATE_LIMIT: 'You reached the invitation limit. Your draft is saved. Try sending again later.',
   UPLOAD_EXPIRED: 'The upload expired. Try again using your saved photo.',
+  ROUND_DEADLINE_PASSED: 'The closing time passed while sending. Choose a new time in your draft.',
 };
 
 export class PhotoProcessingError extends Error {

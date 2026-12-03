@@ -7,7 +7,7 @@ import { describeApiError } from '@/api-errors';
 import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
 import { exitScreen } from '@/components/done-button';
 import { ListingCard, publicTemplateUnavailable } from '@/components/template-discovery';
-import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
+import { Button, ErrorState, Header, ScrollScreen } from '@/components/ui';
 import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';
 
@@ -54,7 +54,7 @@ function Detail({ shareId, sessionId, owner }: { shareId: string; sessionId: str
       });
     return () => { request.abort(); setDetail(undefined); };
   }, [shareId, sessionId]));
-  if (unavailable) return <Notice tone="info" message="This template is no longer available to this account."
+  if (unavailable) return <ErrorState message="This template is no longer available to this account."
     action={{ label: 'Go to Templates', onPress: () => router.replace('/templates') }} />;
   if (error) return <ErrorState message={error} action={{ label: 'Retry', onPress: retry }} />;
   if (!detail?.template.listing) return <ActivityIndicator accessibilityLabel="Loading template" />;

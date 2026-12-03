@@ -1,7 +1,8 @@
 import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
+import { IconLabel } from '@/components/icon-label';
 import { useSelectionColors } from '@/components/ui';
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
 
 type RowProps = { label: string; detail?: string; onPress: () => void; disabled?: boolean };
@@ -13,8 +14,7 @@ export function ActionRow({ label, detail, icon, onPress, disabled }: RowProps &
     <Pressable accessibilityRole="button" accessibilityLabel={detail ? `${label}, ${detail}` : label}
       onPress={onPress} disabled={disabled} accessibilityState={{ disabled }}
       style={({ pressed }) => [styles.action, pressed && styles.selected, disabled && styles.disabled]}>
-      {icon ? <GalleryIcon name={icon} size={22} color={colors.ink} /> : null}
-      <RowLabel label={label} detail={detail} />
+      <RowLabel label={label} detail={detail} icon={icon} />
       <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />
     </Pressable>
   );
@@ -46,18 +46,16 @@ export function ChoiceRow({ label, detail, onPress, checked, disabled, leading, 
   );
 }
 
-function RowLabel({ label, detail }: Pick<RowProps, 'label' | 'detail'>) {
+function RowLabel({ label, detail, icon }: Pick<RowProps, 'label' | 'detail'> & { icon?: GalleryIconName }) {
   const styles = useStyles();
-  return (
-    <View style={styles.copy}>
-      <Text style={styles.label}>{label}</Text>
-      {detail ? <Text style={styles.detail}>{detail}</Text> : null}
-    </View>
-  );
+  const colors = useColors();
+  return <IconLabel label={label} detail={detail} labelStyle={styles.label} detailStyle={styles.detail}
+    style={styles.copy} lineHeight={typography.item.lineHeight} iconSize={icon ? 22 : undefined}
+    icon={icon ? <GalleryIcon name={icon} size={22} color={colors.ink} /> : undefined} />;
 }
 
 const useStyles = themedStyles((colors) => ({
-  action: { flexDirection: 'row', alignItems: 'center', minHeight: 48, ...listRowInsets, paddingVertical: 7, gap: 10,
+  action: { flexDirection: 'row', alignItems: 'center', minHeight: 48, ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   choiceDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   choice: { flexDirection: 'row', alignItems: 'center', minHeight: 48, ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.sm },

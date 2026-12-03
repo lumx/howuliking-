@@ -8,7 +8,7 @@ import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy } from '@/phone-templates';
 import { templateRow } from '@/use-directory';
 import { copyOrRetryTemplate } from '@/save-template';
-import { Button, ButtonRow, Divider, ErrorState, IconButton, Notice, SearchField, useSelectionColors } from './ui';
+import { Button, ButtonRow, Divider, ErrorState, IconButton, Notice, SearchField } from './ui';
 import { searchDebounceMs } from '@/client-policy';
 import { Dialog } from './dialog';
 import { SafetyReportDialog } from './safety-report-dialog';
@@ -18,7 +18,7 @@ import { TemplateHighlight, templatePositions, type TemplatePosition } from './l
 import { StarPicker } from './star-score';
 import { TemplateCover, TemplateThumbnail } from './template-art';
 import { TagPicker, TemplateTags, templateTagLabel } from './template-tags';
-import { listRowInsets, radius, spacing, themedStyles, typography, useColors } from '@/theme';
+import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
 import { useFocusedReload } from '@/use-focused-reload';
 
 type CardProps = { sessionId: string; owner: string; onUse: (id: string) => void; onAuthor: (name: string) => void };
@@ -164,10 +164,10 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
         if (!expanded) void act(async () => { await read(); });
       }}>
       {position ? <TemplateHighlight position={position} template={row} title={row.name} useCount={podiumList ? row.useCount : undefined}
-        detail={highlightDetail} expanded={expanded} discovery={discovery} preferTopic={discovery}>
+        detail={highlightDetail} expanded={expanded} discovery={discovery}>
         {!podiumList && <TemplateTags ids={row.tagIds} />}
       </TemplateHighlight> : <>
-        {!compact && <TemplateThumbnail template={row} preferTopic={discovery} />}
+        {!compact && <TemplateThumbnail template={row} />}
         <View style={styles.fill}>
           <Text style={styles.heading}>{row.name}</Text>
           {compact ? <Text style={styles.meta}>{compactDetail}</Text> : <>
@@ -176,7 +176,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
             <TemplateTags ids={row.tagIds} />
           </>}
         </View>
-        {compact && <TemplateThumbnail template={row} size={26} preferTopic={discovery} />}
+        {compact && <TemplateThumbnail template={row} size={26} />}
         <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'} size={16} color={colors.muted} />
       </>}
     </Pressable>}
@@ -243,7 +243,6 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   favourites: boolean; header: ReactNode; initialAuthor?: string; starterSuggestions?: ReactNode;
 }) {
   const styles = useStyles();
-  const selection = useSelectionColors();
   const [q, setQ] = useState(initialAuthor ? '@' + initialAuthor : '');
   const [tags, setTags] = useState<string[]>([]);
   const [browseSort, setBrowseSort] = useState<TemplateSort>();
@@ -380,13 +379,11 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   return <FlatList data={currentPage?.items ?? []} keyExtractor={item => item.id} ItemSeparatorComponent={firstPosterId ? separateRows : Divider} contentContainerStyle={styles.content}
     keyboardShouldPersistTaps="handled" onEndReached={error ? undefined : next} ListHeaderComponent={<>{header}
       <SearchField outlined label={favourites ? 'Search templates' : 'Search titles or @username'} value={q} onChangeText={changeQuery} />
-      {favourites ? <Button label={filterLabel} variant={filtersApplied ? 'primary' : 'secondary'} onPress={openFilters} />
-        : <Pressable accessibilityRole="button" accessibilityLabel={filterLabel} onPress={openFilters}
-          style={({ pressed }) => [styles.filter, filtersApplied && { backgroundColor: selection.fill, borderColor: selection.ink }, pressed && styles.pressed]}>
-          <Text style={[styles.filterLabel, filtersApplied && { color: selection.ink }]}>{filterLabel}</Text>
-        </Pressable>}
+      <View style={styles.filterBar}>
+        <Button label={filterLabel} variant={filtersApplied ? 'primary' : 'secondary'} onPress={openFilters} />
+      </View>
       {filters && <Dialog title="Filter and sort" closeLabel="Done" fixedHeader onClose={() => setFilters(false)}>
-        <Text style={styles.heading}>Sort by</Text>
+        <Text accessibilityRole="header" style={styles.heading}>Sort by</Text>
         <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
           {sorts.map(option => <ChoiceRow key={option} role="radio"
             label={!favourites && option === defaultSort?.sort ? sortLabels[option] + ' · Default' : sortLabels[option]}
@@ -397,7 +394,7 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
           disabled={!preferenceReady || savingDefault || !isDefaultSort(sort)}
           onPress={() => { if (isDefaultSort(sort)) void saveDefault(sort); }} />}
         {!favourites && !isDefaultSort(sort) && <Text style={styles.meta}>Choose Newest, Top rated, or Most used to save a default.</Text>}
-        {defaultError && <Notice message={defaultError} />}
+        {defaultError && <Notice transient message={defaultError} />}
         {defaultNotice && <Notice message={defaultNotice} tone="success" />}
         <TagPicker inline sessionId={sessionId} value={tags} onChange={setTags} />
       </Dialog>}
@@ -447,9 +444,7 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
 
 const useStyles = themedStyles(colors => ({
   content: { paddingBottom: spacing.lg },
-  filter: { minHeight: 48, borderRadius: radius.control, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper,
-    alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, marginVertical: spacing.xs },
-  filterLabel: { ...typography.button, textAlign: 'center', color: colors.action },
+  filterBar: { marginVertical: spacing.xs },
   card: { paddingVertical: spacing.sm, gap: spacing.xs },
   listCard: listRowInsets,
   summary: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 55 },

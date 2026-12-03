@@ -2,7 +2,7 @@ import { GalleryIcon } from '@/components/gallery-icon';
 import { isNotificationId, nativeNotificationVisits } from '@/push-open';
 import { useProductAnalytics } from '@/product-analytics';
 import { randomUUID as analyticsVisitId } from 'expo-crypto';
-import { privateViewTiming } from '@/client-policy';
+import { privateViewTiming, writeOutcomeUncertain } from '@/client-policy';
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Platform, ScrollView, Pressable, Share, Text, View, useWindowDimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -13,7 +13,7 @@ import { useFocusedReload } from '@/use-focused-reload';
 import { ResponseError, RoundsApi, VotingApi, type Round, type RoundResults, type Score } from '@howuliking/api-client';
 import { api, createApiConfiguration, isApiSessionCurrent, newIdempotencyKey } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
-import { RoundAccess, roundRouteId } from '@/round-access';
+import { RoundAccess, roundReturnPath, roundRouteId } from '@/round-access';
 import { AuthenticatedImage } from '@/media';
 import { clearPendingBallot, readPendingBallot, savePendingBallot } from '@/pending-ballot';
 import { DoneButton, exitScreen } from '@/components/done-button';
@@ -22,7 +22,7 @@ import { SubmittedBallots } from '@/components/submitted-ballots';
 import { RatingScoreboard, RatingSummary, RoundBallot, RoundHighlight } from '@/components/round-ratings';
 import { AllVotesSticker } from '@/components/all-votes-sticker';
 import { RoundUnavailable } from '@/components/round-unavailable';
-import { ActionFooter, Button, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, Screen, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScrollScreen } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import { SafetyReportDialog } from '@/components/safety-report-dialog';
 import { AudienceCount, RecipientPicker, useAudience } from '@/components/recipient-picker';
@@ -38,22 +38,26 @@ import { radius, roundPhotoAspectRatio, themedStyles, spacing, typography, useCo
 const invitations = pendingInvites(AsyncStorage);
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const unknownSubmission = 'We couldn’t confirm whether your ratings were saved.';
-type Confirmation = { label: string; message: string; variant?: 'primary'; action: () => Promise<unknown> };
+type Confirmation = {
+  label: string; message: string; variant?: 'primary'; action: () => Promise<unknown>; reminder?: boolean;
+};
 
 export default function RoundScreen() {
-  const { id: routeId, pushInvite: routeInvite, readNotificationId } = useLocalSearchParams<{
-    id: string; pushInvite?: string; readNotificationId?: string;
+  const { id: routeId, pushInvite: routeInvite, readNotificationId, source } = useLocalSearchParams<{
+    id: string; pushInvite?: string; readNotificationId?: string; source?: string;
   }>();
   const id = roundRouteId(routeId);
   const { user, loading, sessionId, sessionError, demoMode } = useSession();
-  if (!id) return <RoundUnavailable />;
+  const fromNotification = source === 'notification';
+  if (!id) return <RoundUnavailable fromNotification={fromNotification} />;
   const pushInvite = nativeNotificationVisits.invite(routeInvite, id);
   if (loading) return <LoadingRound />;
-  if (!sessionId && !sessionError && !demoMode) return <Redirect href={{ pathname: '/r/[id]', params: { id } }} />;
-  if (sessionError || !user?.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/r/' + id } }} />;
+  if (!sessionId && !sessionError && !demoMode) return <Redirect href={roundReturnPath(id, fromNotification)} />;
+  if (sessionError || !user?.username) return <Redirect href={{ pathname: '/(auth)/profile-setup',
+    params: { redirect: roundReturnPath(id, fromNotification) } }} />;
   return <RoundDetail key={sessionId + ':' + id + ':' + (pushInvite ?? '')} id={id} pushInvite={pushInvite}
     readNotificationId={isNotificationId(readNotificationId) ? readNotificationId : undefined}
-    sessionId={sessionId} accountId={user.id} />;
+    sessionId={sessionId} accountId={user.id} fromNotification={fromNotification} />;
 }
 
 function LoadingRound() {
@@ -64,8 +68,8 @@ function LoadingRound() {
   </ScrollScreen>;
 }
 
-function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId }: {
-  id: string; pushInvite?: string; sessionId?: string; accountId: string; readNotificationId?: string;
+function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId, fromNotification }: {
+  id: string; pushInvite?: string; sessionId?: string; accountId: string; readNotificationId?: string; fromNotification: boolean;
 }) {
   const router = useRouter();
   const styles = useStyles();
@@ -453,6 +457,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
   async function run(
     action: () => Promise<unknown>, failure: string,
     onFailure?: (problem: Awaited<ReturnType<typeof describeApiError>>) => string | void,
+    verifyReminder = false,
   ) {
     if (busyNow.current) return;
     busyNow.current = true;
@@ -462,6 +467,10 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
       await action();
     } catch (cause) {
       const denial = accessDenialStatus(cause);
+      if (verifyReminder) {
+        await reconcileReminder(cause, denial);
+        return;
+      }
       if (denial) {
         currentRead.current?.abort();
         denyAccess(denial);
@@ -482,14 +491,54 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
     }
   }
 
-  if (unavailable) return <RoundUnavailable />;
+  function showReminderResult(remindedCount: number) {
+    setInviteMessage(remindedCount === 0 ? 'No friends are waiting to vote.'
+      : remindedCount === 1 ? 'One friend was reminded.' : `${remindedCount} friends were reminded.`);
+    retry();
+  }
+
+  async function reconcileReminder(cause: unknown, denial?: number) {
+    const problem = await describeApiError(cause, 'Couldn’t send the reminder.');
+    if (!sessionId || !isApiSessionCurrent(sessionId)) return;
+    if (denial || writeOutcomeUncertain(problem.status)) {
+      try {
+        const latest = await clients.rounds.getRound({ id });
+        if (!isApiSessionCurrent(sessionId)) return;
+        if (latest.role !== 'HOST') {
+          currentRead.current?.abort();
+          denyAccess(404);
+          return;
+        }
+        if (latest.remindedCount != null && writeOutcomeUncertain(problem.status)) {
+          showReminderResult(latest.remindedCount);
+          return;
+        }
+        retry();
+      } catch (checkFailure) {
+        if (!isApiSessionCurrent(sessionId)) return;
+        const verifiedDenial = accessDenialStatus(checkFailure);
+        if (verifiedDenial) {
+          currentRead.current?.abort();
+          denyAccess(verifiedDenial);
+          return;
+        }
+      }
+    } else if (problem.status === 409) retry();
+    const summary = writeOutcomeUncertain(problem.status)
+      ? 'Couldn’t confirm the reminder. You can try again from Round options.'
+      : denial && (!problem.code || problem.code === 'ROUND_UNAVAILABLE')
+        ? 'Couldn’t send the reminder. Try again from Round options.' : problem.message;
+    setActionError(summary);
+  }
+
+  if (unavailable) return <RoundUnavailable fromNotification={fromNotification} />;
 
   if (!round || round.id !== id || !access.valid) {
     return (
       <ScrollScreen accent="round">
         <Header banner="round" title="Round" right={<DoneButton label="Back" />} />
         {signInRequired ? <ErrorState message="Sign in again to continue." action={{ label: 'Sign in', onPress: () => {
-          router.replace({ pathname: '/(auth)/sign-in', params: { redirect: `/r/${id}` } });
+          router.replace({ pathname: '/(auth)/sign-in', params: { redirect: roundReturnPath(id, fromNotification) } });
         } }} /> : error ? <ErrorState message={offline ? 'You’re offline. Reconnect to load this round.' : error}
           action={{ label: 'Try again', onPress: retry }} />
           : <Text accessibilityLiveRegion="polite" style={styles.note}>Loading round…</Text>}
@@ -529,12 +578,12 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
         onPress={() => setDialog({
           label: 'Send reminder',
           variant: 'primary',
+          reminder: true,
           message: 'Friends who can still vote will get one reminder. You can send one reminder per round.',
           action: async () => {
+            setInviteMessage('');
             const { remindedCount } = await clients.rounds.sendRoundReminder({ id });
-            setInviteMessage(remindedCount === 0 ? 'No friends are waiting to vote.'
-              : remindedCount === 1 ? 'One friend was reminded.' : `${remindedCount} friends were reminded.`);
-            retry();
+            if (sessionId && isApiSessionCurrent(sessionId)) showReminderResult(remindedCount);
           },
         })} />}
       {!closed && (
@@ -722,11 +771,11 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
                 {!isHost && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
                   disabled={busy} onPress={() => openReport('report')} />}
                 {canShareLink && <IconButton label="Share round link" icon="share-outline" onPress={shareInviteLink} />}
-                <IconButton label="Round options" icon="ellipsis-horizontal" onPress={() => setDialog('menu')} disabled={busy} />
+                <OptionsButton label="Round options" onPress={() => setDialog('menu')} disabled={busy} />
               </View>
             </View>
             {canSeeResults && <Header banner="results" title={isHost ? 'Host results' : 'Round results'} />}
-            {canShareLink && <Notice message={shareError} />}
+            {canShareLink && <Notice transient message={shareError} />}
             {canVote ? <View style={styles.ballotIntro}>
               <Text ref={ballotHeading} accessible accessibilityRole="header" dynamicTypeRamp="title1" style={styles.title}>
                 {reviewing ? 'Review your ratings' : round.title}
@@ -785,7 +834,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
           </ActionFooter> : null}
           {canVote ? (
             <ActionFooter>
-              {reviewing && submissionPending ? <Notice tone="info" message={resubmitReady
+              {reviewing && submissionPending ? <Notice persistent transient tone="info" message={resubmitReady
                 ? 'No saved ratings were found. You can submit the same ratings again.' : unknownSubmission} /> : null}
               {reviewing && actionError && actionError !== unknownSubmission ? <Notice message={actionError} /> : null}
               {showRatingErrors && !reviewing && !answered && <FieldError
@@ -827,7 +876,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId 
           <Text style={styles.note}>{dialog.message}</Text>
           <Button label={dialog.label} variant={dialog.variant ?? "danger"} onPress={() => {
             setDialog(undefined);
-            void run(dialog.action, 'Could not update this round');
+            void run(dialog.action, 'Could not update this round', undefined, dialog.reminder);
           }} />
         </>}
       </Dialog>}

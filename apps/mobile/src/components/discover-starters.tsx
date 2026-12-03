@@ -25,12 +25,12 @@ export function DiscoverStarters({ onPreview }: { onPreview: (id: string) => voi
       return <Pressable key={id} accessibilityRole="button" accessibilityLabel={`${title}, ${detail}`}
         accessibilityHint="Opens template preview" onPress={() => onPreview(id)}
         style={({ pressed }) => [!position && styles.compact, pressed && styles.pressed]}>
-        {position ? <TemplateHighlight position={position} template={template} title={title} detail={detail} discovery preferTopic /> : <>
+        {position ? <TemplateHighlight position={position} template={template} title={title} detail={detail} discovery /> : <>
           <View style={styles.copy}>
             <Text style={styles.title}>{title}</Text>
             <Text style={styles.detail}>{detail}</Text>
           </View>
-          <TemplateThumbnail template={template} size={26} preferTopic />
+          <TemplateThumbnail template={template} size={26} />
           <GalleryIcon name="chevron-forward" size={16} color={colors.muted} />
         </>}
       </Pressable>;

@@ -93,6 +93,15 @@ function eventRow(person,label,detail,action,when){
   return '<button class="eventrow" data-act="'+action+'">'+avatar(person)+'<span><strong>'+esc(label)+'</strong><small>'+esc(detail)+'</small>'+
     (when?'<small class="event-time">'+esc(when)+'</small>':'')+'</span>'+icon('chev')+'</button>';
 }
+function stepList(steps,active){
+  return '<ol class="step-list">'+steps.map(({label,detail},index)=>{
+    const state=index===active?'current':index<active?'complete':'waiting';
+    const glyph=state==='current'?'radio-on':state==='complete'?'complete':'radio';
+    return '<li class="step-'+state+'"'+(state==='current'?' aria-current="step"':'')+'>'+icon(glyph)+
+      '<span>'+esc(label)+(state==='current'?'':'<span class="visually-hidden">. '+(state==='complete'?'Complete':'Waiting')+'.</span>')+
+      (detail?'<small>'+esc(detail)+'</small>':'')+'</span></li>';
+  }).join('')+'</ol>';
+}
 function invite(v){return '<article class="photo-poster"><img src="'+photo+'" alt="A microphone on the karaoke stage">'+sticker('tape')+'<div class="poster-copy"><p class="meta">Jules invited you</p><h3>Friday night set</h3><p class="sub">3 questions · Closes Friday at 10 pm</p>'+button('Vote now','ballot')+'</div></article>';}
 function home(v){
   const hosted=v.committed?row(v.committed.title,'No ratings yet · 0 of '+v.committed.to.length+' voted','hostresult','time'):row('Karaoke encore','3 of 5 invited friends voted','hostresult','time');
@@ -103,10 +112,13 @@ function notifications(v){
    (v.request==='pending'?eventRow('River','Friend request','River wants to be friends','requestDetail','9:15 AM'):'')+
    '<div data-earlier>'+earlierNotifications(v)+'</div>';
 }
+function warningCopy(message,attributes=''){
+ return '<p class="error-copy" '+attributes+'><span class="warning-badge">'+icon('warning')+'</span><span>'+esc(message)+'</span></p>';
+}
 function earlierNotifications(v){
  const messageId=v.key+'-earlier-error';
  if(v.earlierPage==='loaded')return '<p class="section">Earlier</p>'+eventRow('Sam','Karaoke encore','Your round · A friend voted','hostresult','Nov 18');
- if(v.earlierPage==='failed')return '<p class="error-copy" id="'+messageId+'">Couldn’t load earlier notifications.</p>'+
+ if(v.earlierPage==='failed')return warningCopy('Couldn’t load earlier notifications.','id="'+messageId+'"')+
    button('Try again','loadEarlier','secondary','aria-describedby="'+messageId+'"');
  return button('Load earlier notifications','loadEarlier','secondary');
 }
@@ -115,7 +127,7 @@ function formField(v,label,value,key){
  const attributes=(key==='sampleCode'||key==='addressCode')?'inputmode="numeric" autocomplete="one-time-code" maxlength="6"':'maxlength="120"';
  return '<label class="field">'+esc(label)+'<input data-field="'+key+'" value="'+esc(value)+'" '+attributes+
    (error?' aria-invalid="true" aria-describedby="'+id+'"':'')+'></label>'+
-   (error?'<p class="field-error error-copy" id="'+id+'">'+esc(error)+'</p>':'');
+   (error?'<div class="field-error">'+warningCopy(error,'id="'+id+'"')+'</div>':'');
 }
 function showFieldErrors(v,errors){
  v.fieldErrors=errors;
@@ -197,7 +209,9 @@ function galleryScreen(v,s){
  case 'signIn':return identityCard()+title('Sign in')+field('Email address',v.email,'sampleEmail')+button('Email me a code','requestSampleCode');
  case 'verifyCode':return title('Check your email')+'<p class="sub">Enter the six-digit code for '+esc(v.email)+'.</p>'+formField(v,'Verification code',v.code,'sampleCode')+button('Verify email','verifySample')+button('Use a different email','signIn','secondary');
  case 'setup':return title('Set up your profile')+avatar(v.name)+'<p class="hint">A profile photo is optional.</p>'+formField(v,'Display name',v.name,'setupName')+formField(v,'Username',v.username,'setupHandle')+button('Continue to invitation','finishSetup');
- case 'unavailable':return title('Round unavailable')+notice('You can’t open this invitation with this account.')+button('Go to Home','tab-home','secondary');
+ case 'unavailable':return title('Round unavailable')+'<div class="error-recovery">'+
+   warningCopy('Open the link with the account your friend invited, or ask them for a new invitation.')+
+   button('Go to Home','tab-home','secondary')+'</div>';
  case 'settings':return title('Settings and privacy')+(v.emailChanged?notice('Email changed.'):'')+'<p class="section">Account</p>'+row('Edit profile','','edit','person')+row('Change email','','changeEmail')+row('Notification settings','','preferences','bell')+'<p class="section">Privacy</p>'+row('Blocked accounts','','blocked')+row('Diagnostic sharing','','diagnostics')+row('Product analytics','','analytics')+button('Delete account','deleteAccount','warnBtn','data-danger');
  case 'blocked':return title('Blocked accounts')+(v.unblocked?notice('No blocked accounts.'):eventRow('Kai','Kai','@kai · Blocked','unblockConfirm'));
  case 'unblockConfirm':return title('Unblock Kai?')+notice('Either of you can send a new friend request after unblocking.')+button('Unblock','unblockSample')+button('Keep blocked','back','secondary');
@@ -205,8 +219,7 @@ function galleryScreen(v,s){
  case 'currentEmailCode':
  case 'newEmailCode':{
    const current=s==='currentEmailCode';
-   return title(current?'1 of 2 · Current email':'2 of 2 · New email')+
-     (current?'':'<p class="sub">Verified · '+esc(v.email)+'</p>')+
+   return title('Change email')+stepList([{label:'Verify current email',detail:current?'':v.email},{label:'Verify new email'}],current?0:1)+
      '<p class="sub">Enter the code sent to '+esc(current?v.email:v.nextEmail)+'.</p>'+
      formField(v,current?'Code for current email':'Code for new email',v.addressCode,'addressCode')+
      (v.resentEmailCode?notice('A new code is on its way.'):'')+

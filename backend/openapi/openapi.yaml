@@ -2348,6 +2348,10 @@ components:
           description: "When true, friendIds is the entire confirmed audience and groupIds must be empty. Every confirmed friend must remain eligible before publication."
         sourceEditionId: {type: string, format: uuid}
         measurementRevision: {type: string, format: uuid}
+        closesAt:
+          type: string
+          format: date-time
+          description: "Future voting deadline. Omit to close voting 14 days after publication."
         title:
           type: "string"
           minLength: 1
@@ -2699,6 +2703,10 @@ components:
           description: "When true, friendIds is the entire confirmed audience and groupIds must be empty. Every confirmed friend must remain eligible at reservation and publication."
         sourceEditionId: {type: string, format: uuid}
         measurementRevision: {type: string, format: uuid}
+        closesAt:
+          type: string
+          format: date-time
+          description: "Future voting deadline, checked again when the round publishes. Omit to close voting 14 days after publication."
         publishKey:
           type: "string"
           minLength: 1

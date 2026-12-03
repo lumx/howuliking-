@@ -23,7 +23,10 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export JAVA_HOME="${MOBILE_ANDROID_JAVA_HOME:-$(/usr/libexec/java_home -F -v 17)}"
 export APP_PROFILE=dev EXPO_NO_DOTENV=1 NODE_ENV=production MOBILE_PUSH_REQUIRED=true MOBILE_FIREBASE_ANDROID_ENABLED=true
 export MOBILE_SOURCE_SHA256="$(python3 "$repo/scripts/workstation-release-settings.py" hash-mobile "$repo")"
-case "${1:-usb}" in
+profile=${1:-usb}
+output_dir="$repo/.dev/mobile"
+stage_root=${TMPDIR:-/tmp}
+case "$profile" in
     usb)
         : "${MAC_DEVICE_TLS_DIR_HOW_U_LIKING_ENV:?Set the MacBook TLS directory}"
         export EXPO_PUBLIC_API_URL=https://localhost:18443 EXPO_PUBLIC_AUTH_URL=https://localhost:18444
@@ -38,16 +41,17 @@ case "${1:-usb}" in
         export EXPO_PUBLIC_API_URL EXPO_PUBLIC_AUTH_URL
         architectures=arm64-v8a,x86_64
         filename=android-workstation.apk
+        stage_root=${TMPDIR:-"$output_dir"}
         ;;
     *) echo "Usage: scripts/android-device-apk [usb|workstation]" >&2; exit 2 ;;
 esac
 
 # Expo prebuild and native modules write into the source and dependency trees.
-# Isolate them from simulator builds, including their generated local-profile code.
+# Isolate them from simulator builds. Stage the dual-ABI build on the checkout volume by default.
 client_package="$repo/packages/api-client"
 umask 077
-mkdir -p "$repo/.dev/mobile"
-stage=$(mktemp -d "${TMPDIR:-/tmp}/howuliking-android.XXXXXXXX")
+mkdir -p "$output_dir"
+stage=$(mktemp -d "$stage_root/howuliking-android.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 cp "$repo"/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml} "$stage/"
 mkdir -p "$stage/apps/mobile" "$stage/packages/api-client"
@@ -67,7 +71,7 @@ pnpm install --frozen-lockfile --prod=false --prefer-offline
 cd apps/mobile
 GOOGLE_SERVICES_ANDROID="$firebase_config" pnpm exec expo prebuild --platform android --no-install
 cd android
-if [[ ${1:-usb} == usb ]]; then
+if [[ "$profile" == usb ]]; then
     install -d app/src/main/res/{raw,xml}
     cp "$MAC_DEVICE_TLS_DIR_HOW_U_LIKING_ENV/ca.pem" app/src/main/res/raw/mac_rehearsal_ca.pem
     cat >app/src/main/res/xml/mac_rehearsal_network.xml <<'XML'
@@ -86,6 +90,24 @@ if manifest.count('<application ') != 1 or 'android:networkSecurityConfig=' in m
     raise SystemExit('Check the generated application network security configuration.')
 p.write_text(manifest.replace('<application ', '<application android:networkSecurityConfig="@xml/mac_rehearsal_network" ', 1))
 PY
+else
+    # Give R8 room for both native targets and bound the build's memory use.
+    gradle_heap=5120m
+    gradle_processors=8
+    gradle_workers=4
+    gradle_parallel=false
+    if [[ ${MOBILE_ANDROID_FAST_BUILD:-false} == true ]]; then
+        gradle_heap=6144m
+        gradle_processors=16
+        gradle_workers=8
+        gradle_parallel=true
+    fi
+    cat >>gradle.properties <<PROPERTIES
+
+org.gradle.jvmargs=-Xmx${gradle_heap} -XX:MaxMetaspaceSize=1536m -XX:ActiveProcessorCount=${gradle_processors}
+org.gradle.workers.max=${gradle_workers}
+org.gradle.parallel=${gradle_parallel}
+PROPERTIES
 fi
 ./gradlew app:assembleRelease "-PreactNativeArchitectures=$architectures"
 signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -r | head -1)
@@ -94,5 +116,5 @@ apk="$stage/$filename"
   --ks-pass "file:$password_file" --out "$apk" \
   app/build/outputs/apk/release/app-release.apk
 "$signer" verify "$apk"
-mv "$apk" "$repo/.dev/mobile/$filename"
-echo "Signed APK: $repo/.dev/mobile/$filename"
+mv "$apk" "$output_dir/$filename"
+echo "Signed APK: $output_dir/$filename"

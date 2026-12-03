@@ -29,6 +29,7 @@ const messages: Record<string, string> = {
   TEMPLATE_MODERATION_REMOVED: 'This template was removed from sharing.',
   TEMPLATE_UNAVAILABLE: 'This template is no longer available.',
   ROUND_UNAVAILABLE: 'This round is no longer available.',
+  ROUND_DEADLINE_PASSED: 'Choose a closing date and time in the future.',
   USERNAME_TAKEN: 'That username is taken. Choose a different one.',
   VOTING_ENDED: 'Voting has ended for this round.',
 };

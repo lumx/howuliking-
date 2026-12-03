@@ -19,8 +19,10 @@ The November 26 review adds visible sample times in [Notifications](screen-galle
 
 - **Section headings.** Use `Header` with a `banner` section key. Set `mainBanner` on the destination’s main screen. Child screens use its quieter detail tint. Keep the title at the leading edge and the editable SVG at the trailing edge, centered vertically. Allow the title to wrap and drop decorative art when space is tight. Back and toolbar actions sit outside the artwork. [Banner components](../../apps/mobile/src/components/gallery-art.tsx) · [Theme colours](../../apps/mobile/src/theme.ts)
 - **Template layout.** Use a large pink poster, a shorter lavender banner, and a slim accented row for the first three items. In **My templates**, apply the layout to personal templates and **Starter templates** separately. Keep personal templates first and put the featured starter first by stable ID. In **Favourites**, use the same layout in the current sort order. Keep later rows compact. Text search and bulk selection use regular rows.
+- **Template stickers.** Use the same sticker in library rows, discovery results, and previews. Built-in artwork follows the starter ID. A custom template’s first tag supplies the illustration or topic seal. Untagged copies can inherit starter artwork, and other untagged sets use the question-card sticker. [Template artwork](../../apps/mobile/src/components/template-art.tsx)
 - **Measured rankings.** In **Discover → Most used** and **Favourites → Most used**, show gold, silver, and bronze medals for up to three results with recorded uses. Use server order across pages. The preview button announces rank, title and measured uses. [Directory](../../apps/mobile/src/components/template-discovery.tsx) · [Podium](../../apps/mobile/src/components/listing-podium.tsx)
 - **Horizontal alignment.** Let `Screen` own the 16 dp side gutter. Align banner edges with full-width fields and buttons. Apply `listRowInsets` once inside list rows so labels and trailing controls line up across siblings. Let the text column flex and wrap while switches and chevrons keep their space.
+- Use the shared `OptionsButton` for menus. When a trailing control changes with row state, give both states the same space so titles and artwork stay aligned. A destination row can keep its smaller navigation chevron when that is its only control. [Shared controls](../../apps/mobile/src/components/ui.tsx)
 - **Vertical alignment.** Center trailing controls against the whole label-and-detail block. Use minimum heights so wrapped rows can grow. Give each gap one owner and keep touch targets at least 48 dp. Check a two-line title in light and dark at standard and 160% text size. [Spacing and footer rules](#implementing-vertical-spacing)
 
 ### Control colours
@@ -59,28 +61,41 @@ On 2 December 2026, the Android emulator showed aligned podium cards at the 16 d
 
 ### Independent toggle rows
 
-- Use `ToggleRow` as one accessible switch and one tap handler. Its native switch displays the controlled value. Keep the row mounted while saving so tapping the label or thumb produces one change. [Shared control](../../apps/mobile/src/components/ui.tsx)
+- Use `ToggleRow` as one accessible switch and one tap handler. Its outlined track and thumb display the controlled value in both appearances. Keep the row mounted while saving so tapping the label or thumb produces one change. [Shared control](../../apps/mobile/src/components/ui.tsx)
 - Key each row by preference ID. Track the pending value, busy state and error per ID. Merge only the acknowledged key into the latest state. An uncertain write calls for a read before retrying. [Notification preference handling](../../apps/mobile/app/notifications.tsx)
 - To isolate renders, memoize the preference row and pass its ID, scalar values and a stable change handler. Bind the ID inside the row. Passing the entire settings object or a fresh callback from the parent’s loop defeats memoization. Profile one tap through save completion. Unchanged siblings should skip rendering. Also test two rapid changes with replies arriving in reverse order. [Interaction tests](../../apps/mobile/test/toggle-row.test.mjs) · [Save-order tests](../../apps/mobile/test/notification-preferences.test.mjs)
 
 ## Error feedback across mobile
 
-Use the shared feedback components on every screen. Keep the error visible until the user can resolve it, and show one recovery action per failure. [Shared UI components](../../apps/mobile/src/components/ui.tsx)
+Use the shared feedback components on every screen. Float action failures and recoverable loading errors at the top, within the safe area and below the screen toolbar. Keep the content and its controls in place. [Shared UI components](../../apps/mobile/src/components/ui.tsx)
+
+Use a gold warning badge across error treatments. Floating warnings use a pale gold surface, field corrections use theme ink and a gold input outline, and screen recovery uses a neutral outlined card with the same badge and rounded corners. Reserve the danger palette for destructive controls. [Feedback styles](../../apps/mobile/src/components/feedback.tsx)
 
 | Scope | Component | Recovery |
 | --- | --- | --- |
-| A field, switch, or row action | `FieldError` beside the control | Keep the input or last confirmed value. Name the affected action and let the user correct or retry it there. |
-| A section with other usable content | `Notice` in the section | Keep existing content visible. Show refresh errors above the affected list and page errors below the existing rows. |
+| An upload, action, refresh, or later page fails | Floating `Notice` | Show the error and its retry or recovery together. Keep the bubble visible while it carries a recovery action. Brief messages dismiss themselves when the original control is available for retry. |
+| A confirmation | Floating `Notice` | Show a brief mint bubble for completed actions. |
+| An input needs correction | `FieldError` beside the input | Name the correction and keep valid entries in place. |
 | A screen whose initial data is unavailable | `ErrorState` | Give the user a retry or a way back. Show empty-state copy after a successful load. |
 | A decision that must interrupt the flow | `Dialog` or `AppDialog` | Name the decision and show the available choices. |
 
-Show progress while an action is pending. On a lost response, check the saved result before offering another write. If the operation uses a saved idempotency key and retry is the recovery path, keep the same key and payload. The mobile API error formatter supplies user-facing copy and a support reference when available. Shared feedback announces changes to screen readers. [Mobile API error formatter](../../apps/mobile/src/api-errors.ts)
+Show progress while an action is pending. On a lost response, check the saved result before offering another write. If the operation uses a saved idempotency key and retry is the recovery path, keep the same key and payload. The mobile API error formatter supplies user-facing copy and a support reference when available. Shared feedback announces changes to screen readers. Floating notices follow the system’s motion preference and Android’s accessibility timeout. [Mobile API error formatter](../../apps/mobile/src/api-errors.ts) · [Feedback bubbles](../../apps/mobile/src/components/feedback.tsx)
+
+### Shared button, icon, and step layouts
+
+| Pattern | Where to use it |
+| --- | --- |
+| `Button` and `ButtonRow` | Use for labeled actions on screens and in dialogs. Shared buttons scale their icon and padding with text size, keep a 48 dp minimum touch target, and center wrapped labels. Inline and floating feedback actions use the same button implementation. `ButtonRow` stacks when its measured width and the current text size require it. [Controls](../../apps/mobile/src/components/ui.tsx) · [Button styles](../../apps/mobile/src/components/button.tsx) |
+| `IconLabel` | Use for a leading glyph that belongs to a label, status, or message. It aligns the glyph to the first line and gives wrapped text a consistent inset. Settings and Profile actions, template tags, notice types, and step markers use this component. Use `ActionRow`, `ChoiceRow` or `ToggleRow` for the whole interactive row so navigation, selection and switch behavior stay consistent. Photos, avatars and icon-only controls use their own alignment and sizes. [Icon and text](../../apps/mobile/src/components/icon-label.tsx) · [Shared rows](../../apps/mobile/src/components/action-row.tsx) |
+| `StepList` | Use on a dedicated screen with a meaningful sequence and known states. Provide an ordered list and the current step. The component presents completed, current, and waiting steps visually and to screen readers. **Change email** shows both addresses’ verification steps. **Sending round** shows photo preparation, upload, and confirmation with a percentage while bytes are measurable. Use the compact `PhotoProgressBar` on Home and over photo previews. Use the shared busy button for a short action such as saving a draft or verifying a code. [Step list](../../apps/mobile/src/components/step-list.tsx) · [Photo progress](../../apps/mobile/src/components/photo-progress-bar.tsx) |
+
+Pass state, labels, icons and callbacks from routes. Put reusable insets, gaps, wrapping and alignment in the owning component's named styles. Calculate only values that depend on runtime inputs such as font scale or the active palette inside the component. Reuse an existing variant when it fits. Add a shared variant when several screens need the same treatment.
 
 ### Verify feedback on a release candidate
 
-1. **Notification settings.** Tap the switch and its label. Reject a save and check that the prior value stays visible with an inline error. Drop a save response and check that **Check saved settings** reads the result and leaves one change on the server.
-2. **Lists.** Fail the initial load, then retry. With visible results, fail refresh and confirm that the banner leaves the list usable. Fail a later page and confirm that the footer retry continues from that page without duplicate rows.
-3. **Account and round actions.** Reject a field and verify that the answer stays in place. Drop a response after a friend request or round is committed and confirm the original result. Revoke access to a private item and verify that its content clears. Use a disposable local environment for injected failures.
+1. **Notification settings.** Tap the switch and its label. Reject a save and check that the prior value stays visible with a bubble above the settings. Drop a save response and check that **Check saved settings** reads the result and leaves one change on the server.
+2. **Lists.** Fail the initial load, then retry. With visible results, fail refresh and confirm that the bubble leaves the list usable. Fail a later page and confirm that retry continues from that page without duplicate rows.
+3. **Account and round actions.** Fail a photo upload and check that **Retry upload** floats above the composer while the form keeps its position. Reject a field and verify that the answer stays in place. Drop a response after a friend request or round is committed and confirm the original result. Revoke access to a private item and verify that its content clears. Use a disposable local environment for injected failures.
 4. **Accessibility.** Repeat a field error and a banner with large text, light and dark appearance, TalkBack and VoiceOver. Verify each message is announced once and its action is reachable.
 
 The 1 December implementation passed `node --test --test-concurrency=4 apps/mobile/test/*.test.mjs`, mobile TypeScript and targeted lint checks. An isolated Android emulator build accepted direct taps on all three notification switches and their labels. The signed update and the two-platform accessibility run remain release checks. [Directory recovery tests](../../apps/mobile/test/directory-feedback.test.mjs) · [Notification recovery tests](../../apps/mobile/test/notification-preferences.test.mjs)
@@ -90,8 +105,8 @@ The 1 December implementation passed `node --test --test-concurrency=4 apps/mobi
 | Start here | What to try | What to look for |
 | --- | --- | --- |
 | [Verification code](screen-gallery.html#verifyCode) | Enter **000000** and choose **Verify email**. Correct it to **246810**. | The message appears under the code and focus returns there. Editing clears that message. Verification opens profile setup. |
-| [Change email](screen-gallery.html#changeEmail) | Try the existing address, then a new one. Enter **246810** for the current address, then the new address. Try a wrong code on either step. | Only the current address shows **Verified** during the second step. A rejected code keeps focus on its field. Completing both steps returns to Settings with **Email changed**. |
-| [Notifications](screen-gallery.html#bell) | Choose **Load earlier notifications**. This sample fails the first request. Select **Try again**. | Today’s invitations stay usable. The error and retry sit where the next page belongs. Recovery adds the earlier item once. |
+| [Change email](screen-gallery.html#changeEmail) | Try the existing address, then a new one. Enter **246810** for the current address, then the new address. Try a wrong code on either step. | The checklist marks the current address complete and shows it below the step while the new address is active. A rejected code keeps focus on its field and leaves the same step active. Completing both steps returns to Settings with **Email changed**. |
+| Notifications in the test app | Interrupt the connection and choose **Load earlier notifications**. Reconnect and select **Try again**. | Today’s invitations stay usable. The error and retry appear as a top bubble. Recovery adds earlier items once. |
 | [Unconfirmed send](screen-gallery.html#pendingSend) | Choose **Check delivery**, then **Go to My rounds**. | The sample confirms the original round. The list contains one copy. |
 | [Unavailable invitation](screen-gallery.html#unavailable) | Read the message, then choose **Go to Home**. | The landing screen reveals no private photo, title or sender and has a visible way out. |
 | [New template](screen-gallery.html#newTemplate) | Empty the name and a question, choose **Save template**, then fill each field. | Each message names its correction. Focus lands on the first invalid field. The other questions and the sharing choice stay in place. |
@@ -100,7 +115,7 @@ Use the appearance controls to repeat a case in dark mode. The [ADR message cata
 
 ## Vertical layout in the round flow
 
-The draft preview groups actions with the content they edit. **Edit photo and title** follows the photo, **Edit questions** sits with the question heading, and **Choose friends** opens the picker. The footer has a short privacy and selection status. During an unconfirmed send, **View audience** opens the locked selection and **Check delivery** reconciles the original attempt.
+The draft preview groups actions with the content they edit. **Edit round details** follows the photo and closing time. **Edit questions** sits with the question heading. In the editor, **Use a template** precedes the question list and **Add a question** follows it. **Choose friends** opens the picker. The footer has a short privacy and selection status. During an unconfirmed send, **View audience** opens the locked selection and **Check delivery** reconciles the original attempt.
 
 **Send to** keeps the selection status, field error, and primary action together. It pins the footer when there’s room and lets it scroll with the picker in a short viewport. The count is the server-confirmed number of distinct friends. Show remaining capacity when five or fewer slots are available. The results toolbar holds Back and round actions. The compact coral results banner sits 8 dp below it, with 16 dp before the photo card. The three-vote privacy explanation sits under **Participation**.
 
@@ -111,7 +126,7 @@ The draft preview groups actions with the content they edit. **Edit photo and ti
 | Empty Home | Explain a round with an example such as “How’s this outfit?” **To vote** offers **Add friends**. **My rounds** lets someone start a draft before they have recipients. |
 | Required input | Let **Choose friends**, **Send round**, and submit actions explain missing input. Put the message beside the photo, title, question, recipient selection, verification code, required report details, or rating. Keep valid entries in place. Zero is a valid round rating. |
 | Friend lookup and requests | Search partial display names and usernames as the person types. Show the display name and @username together. After acceptance, use a short confirmation such as “Added Jeta to your friends” and show the friend in the list. |
-| Photo progress | Overlay a progress bar while framing or saving the draft photo. In the send preview, put the bar and stage label below the photo. Show a percentage when progress is measurable and respect reduced motion for indeterminate progress. [Photo progress bar](../../apps/mobile/src/components/photo-progress-bar.tsx) |
+| Photo progress | Overlay a compact bar while framing or saving the draft photo. On the dedicated send screen, put the shared step list below the photo. Show a percentage when progress is measurable and respect reduced motion for indeterminate bars. [Photo progress](../../apps/mobile/src/components/photo-progress-bar.tsx) |
 | Notifications | Describe the Home bell as the place for friend requests, acceptances, and round updates. **Notification settings** explains the phone’s alert status and whether the build can send phone alerts. |
 
 ### Implementing vertical spacing
@@ -119,7 +134,7 @@ The draft preview groups actions with the content they edit. **Edit photo and ti
 - Use the tokens in [the mobile theme](../../apps/mobile/src/theme.ts). Keep 4 dp between a field and its hint or error, 8 dp between a label and its control, and 16 dp between fields. Use about 24 dp between major content groups. Let the component that owns the group set the gap once.
 - Use [FormField, SectionHeading, ButtonRow, and ActionFooter](../../apps/mobile/src/components/ui.tsx) for recurring relationships. Use named styles for local groups, keep tap targets at least 48 dp, and let text wrap.
 - Place one primary action at each step. Put edit actions beside the section they change. Keep validation recovery beside the selection or field it affects.
-- Use **ErrorState** for screen-level recovery. Its action fills the content width and aligns with companion actions such as **Sign out**. **Notice** centers its compact recovery action within the message. **Button** centers every line of a wrapped label. Back, row actions, and section edits use their own layout beside the content they control.
+- Use **ErrorState** for screen-level recovery. Its action aligns with the leading edge inside the recovery card. **Notice** centers its compact recovery action within the message. **Button** centers every line of a wrapped label. Back, row actions, and section edits use their own layout beside the content they control.
 - Use the measured width of the control and the system text size to decide when button pairs, segmented controls, and heading actions should stack. Check controls inside cards and sheets as well as full-width screens. Align persistent tab icons to the same top edge so a wrapped label keeps its neighbors in place.
 - Let long list headers, search inputs, and related messages scroll when the keyboard reduces the available height. Keep a single retry state during a failed request. Show a no-match state after a successful search and put **Clear search** beside it.
 - For a fixed footer inside **KeyboardLayout**, use **ActionFooter** with `pinned` for space below the action. Let **Screen** apply the system safe area once. Use **ActionFooter** on its own for actions that scroll with the content.
@@ -145,6 +160,7 @@ Use a narrow portrait viewport and repeat at standard and 160% text size in ligh
 | Templates and shared links | Check empty search, library selection, and unavailable or offline previews. Verify that selection errors stay with **Delete selected** and that a public template retry is full width. |
 | Round composer, recipient picker, framing, voting, and results | Check a missing photo, title, question, or recipient, a failed audience check, and a long selection or question list. On a short keyboard-open screen, scroll the recipient list until **Send round** and its feedback are visible together. Confirm that upload labels and saved results still explain what happened. |
 | Settings and dialogs | Check long messages, a report with missing input, and account confirmation. Verify that dismiss and confirmation controls stay reachable with large text and that an inline retry aligns to its notice. |
+| Change email and round sending | Verify the current email, then check that it is marked complete while the new email is current. Enter an invalid code and confirm the current step stays selected. Check round sending at preparation, 0% and partway through upload, and confirmation. With narrow or large text, verify the markers align with the first line and the waiting state remains distinct. |
 
 ### Verification on 1 December 2026
 

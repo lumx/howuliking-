@@ -7,6 +7,7 @@ import { FeedList } from '@/components/feed-cards';
 import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type HomeView } from '@/components/feed-filters';
 import { Bulletin, IconSticker } from '@/components/gallery-art';
 import { GalleryIcon } from '@/components/gallery-icon';
+import { ActionRow } from '@/components/action-row';
 import { Button, Card, IconButton, Notice, Screen, Segments } from '@/components/ui';
 import { roundPhotoProgress, useRoundUpload } from '@/round-upload';
 import { PhotoProgressBar } from '@/components/photo-progress-bar';
@@ -100,7 +101,7 @@ export default function Home() {
       </View>
 
       {showingRounds && (upload.pending || upload.progress?.error) ? <View style={styles.sendStatus}>
-        <Notice message={upload.progress?.error || upload.progress?.message || 'Checking delivery…'}
+        <Notice transient={Boolean(upload.progress?.error)} message={upload.progress?.error || upload.progress?.message || 'Checking delivery…'}
           tone={upload.progress?.error && upload.progress.outcome !== 'unknown' ? 'error' : 'info'}
           action={{ label: 'Open send status', onPress: () => router.push('/new-round') }} />
         {photoProgress && <PhotoProgressBar {...photoProgress} showPercent />}
@@ -111,10 +112,6 @@ export default function Home() {
           router.push({ pathname: '/round/[id]', params: { id: upload.roundId } });
           upload.clearResult();
         } }} />
-      ) : null}
-      {showingRounds && draft && !upload.pending && !upload.loading ? (
-        <Notice message={draft.publishPending ? 'Delivery unconfirmed. Your draft is saved.' : 'You have a saved round draft.'}
-          action={{ label: draft.publishPending ? 'Check delivery' : 'Continue draft', onPress: () => router.push('/new-round') }} />
       ) : null}
     </>
   );
@@ -127,6 +124,12 @@ export default function Home() {
         searchVisible={showingRounds || searchOpen}
         focusSearch={!showingRounds && searchOpen}
         searchAction={filtersButton}
+        afterSearch={showingRounds && draft && !upload.pending && !upload.loading ? (
+          <ActionRow icon={draft.publishPending ? 'time-outline' : 'pencil-outline'}
+            label={draft.publishPending ? 'Check delivery' : 'Continue draft'}
+            detail={draft.publishPending ? 'Delivery unconfirmed' : draft.title.trim() || undefined}
+            onPress={() => router.push('/new-round')} />
+        ) : undefined}
         filterSummary={summary}
         emptyContent={emptyHome ? <HomeEmpty view={view} noFriends={noFriends} /> : undefined}
         emptyAction={summary ? { label: 'Clear filters', onPress: () => setRoundFilters(defaultRoundFilters) } : undefined}

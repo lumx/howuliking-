@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Mountains, pine and sun sticker</title>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path id="cutline" d="M10 100 48 32q5-9 11 0l17 25 12-18a15 15 0 1 1 18 0l16 61q2 8-7 8H15q-9 0-5-8Z" fill="#fffbef" stroke="#fffbef" stroke-width="10"/>
+    <circle id="sun" cx="98" cy="25" r="14" fill="#ffcf4f" stroke="#211d35" stroke-width="3"/>
+    <path id="far-peak" d="m55 104 33-61q3-5 7 0l25 61Z" fill="#b3a5f2" stroke="#211d35" stroke-width="3"/>
+    <path id="mountain" d="m10 104 39-71q4-7 10 0l43 71Z" fill="#66cda4" stroke="#211d35" stroke-width="3"/>
+    <path id="snow" d="m39 51 10-18q4-7 10 0l11 18-9 8-8-7-8 5Z" fill="#fffbef" stroke="#211d35" stroke-width="2.5"/>
+    <path id="ridge" d="m54 60 14 29-8 15H27" fill="#3ba885" stroke="#211d35" stroke-width="2.5"/>
+    <path id="pine" d="M90 105v-8H78l7-10h-4l11-19 11 19h-4l7 10H94v8Z" fill="#247a63" stroke="#211d35" stroke-width="2.5"/>
+  </g>
+</svg>

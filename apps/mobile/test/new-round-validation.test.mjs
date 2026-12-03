@@ -5,14 +5,18 @@ import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
 const react = JSON.stringify(import.meta.resolve('react'));
 const bridges = {
-  'react-native': `export const Text = ({children}) => { fixture.text.push([children].flat().filter(Boolean).join("")); return null; }, Image = () => null, View = ({children, onLayout}) => {
+  'react-native': `export const Text = ({children}) => { fixture.text.push([children].flat().filter(Boolean).join("")); return null; }, Image = () => null, View = ({children, onLayout, accessibilityLabel, accessibilityValue}) => {
       if (onLayout?.name === 'measureViewport') fixture.audienceLayout = onLayout;
       if (onLayout?.name === 'measureFooter') fixture.audienceFooter = onLayout;
+      if (accessibilityLabel) fixture.steps.set(accessibilityLabel, accessibilityValue);
       return children;
     }, Pressable = View, ScrollView = View;
-    export const AccessibilityInfo = {}, Linking = {}, Keyboard = { dismiss() {} }, BackHandler = {addEventListener: () => ({remove(){}})};
+    export const AccessibilityInfo = {}, Linking = {}, Keyboard = { dismiss() {} }, BackHandler = {addEventListener: () => ({remove(){}})},
+      StyleSheet = { create: styles => styles };
     export const useWindowDimensions = () => ({fontScale:1});`,
-  'react-native-reanimated': 'export default {}; export const Easing = {ease:{},out:()=>{}}, ReduceMotion={}; export class Keyframe {duration(){return this;} reduceMotion(){return this;}}',
+  'react-native-reanimated': `export default {}; export const Easing = {ease:{},out:()=>{}}, ReduceMotion={};
+    export const cancelAnimation = null, useAnimatedStyle = null, useReducedMotion = null, useSharedValue = null, withRepeat = null, withTiming = null;
+    export class Keyframe {duration(){return this;} reduceMotion(){return this;}}`,
   'expo-router': `import { useEffect } from ${react};
     const router = {};
     export const useRouter = () => router, useLocalSearchParams = () => fixture.params ?? {}, Redirect = () => null;
@@ -69,7 +73,10 @@ const bridges = {
   '@/components/dialog': 'export const Dialog = () => null;',
   '@/components/photo-framing-editor': `export const CropPreview = () => null, usePhotoSize = () => ({});
     export const PhotoFramingEditor = props => { fixture.framing = props; return null; };`,
-  '@/components/photo-progress-bar': 'export const PhotoProgressBar = props => { fixture.bar = props; return null; };',
+  '@/components/photo-progress-bar': `export const PhotoProgressBar = () => null;
+    export { PhotoProgressSummary, PhotoUploadedStatus } from ${JSON.stringify(import.meta.resolve('../src/components/photo-progress-bar.tsx'))};`,
+  '@/components/icon-label': `export * from ${JSON.stringify(import.meta.resolve('../src/components/icon-label.tsx'))};`,
+  '@/components/step-list': `export * from ${JSON.stringify(import.meta.resolve('../src/components/step-list.tsx'))};`,
   '@/components/question-editor': `export * from ${JSON.stringify(import.meta.resolve('../src/components/question-editor.tsx'))};`,
   '@/components/recipient-picker': `import { createElement, Fragment } from ${react};
     export const AudienceCount = () => null, RecipientPicker = props => { fixture.picker = props; return createElement(Fragment, null, props.intro, props.footer); };
@@ -89,7 +96,7 @@ const bridges = {
     }
     export const ScrollScreen = ({children, footer}) => createElement(Fragment, null, children, footer);
     export const SectionHeading = ({action}) => action ?? null;
-    export const Input = () => null;
+    export const iconButtonSize = 48, Input = () => null, OptionsButton = () => null;
     export const FormField = ({children, error}) => createElement(Fragment, null, children, error && createElement(FieldError, {message:error}));
     export const TextField = props => {
       fixture.fields.set(props.label,props);
@@ -97,11 +104,16 @@ const bridges = {
     };
     export const FieldError = ({message}) => { fixture.errors.push(message); return null; };
     export const Button = props => { fixture.buttons.set(props.label,props); return null; };`,
-  '@/theme': 'export const bannerFills = {newRound:{main:"coral"}}, themedStyles = () => () => ({}), useColors = () => ({}), spacing = {}, typography = {}, radius = {}, roundPhotoAspectRatio = 1.8;',
+  '@/theme': 'export const bannerFills = {newRound:{main:"coral"}}, themedStyles = () => () => ({}), useColors = () => ({}), spacing = {}, typography = { body: { lineHeight: 22 }, caption: { lineHeight: 19 } }, radius = {}, roundPhotoAspectRatio = 1.8;',
   '@/test-ids': 'export const testIds = {draft:{}};',
+  '@/components/round-deadline-field': 'export const RoundDeadlineField = props => { fixture.deadline = props; return null; };',
+  '@/round-deadline': `export * from ${JSON.stringify(import.meta.resolve('../src/round-deadline.ts'))};`,
 };
 registerProvider('/question-editor.tsx', bridges);
 registerProvider('/new-round.tsx', bridges);
+registerProvider('/photo-progress-bar.tsx', {});
+registerProvider('/icon-label.tsx', {});
+registerProvider('/step-list.tsx', {});
 
 const { default: NewRound } = await import('../app/new-round.tsx');
 const { PhotoProcessingError } = await import('@/photo-uploads');
@@ -116,6 +128,7 @@ async function openDraft(draft = {}, upload = {}, overrides = {}) {
     uploads: [],
     errors: [],
     text: [],
+    steps: new Map(),
     fields: new Map(),
     buttons: new Map(),
     ...overrides,
@@ -214,12 +227,26 @@ test('the draft preview shows one next step and opens the picker with the draft 
     assert.ok(fixture.text.includes('Private · No friends selected'));
     assert.equal(fixture.footer.action.label, 'Choose friends');
     assert.equal(fixture.footer.hint, undefined);
-    assert.ok(fixture.buttons.has('Edit photo and title'));
+    assert.ok(fixture.buttons.has('Edit round details'));
     assert.ok(fixture.buttons.has('Edit questions'));
     await act(async () => fixture.footer.action.onPress());
     assert.deepEqual(fixture.picker.friendIds, []);
     assert.deepEqual(fixture.saved?.questions ?? fixture.draft.questions, [question]);
     assert.equal(fixture.uploads.length, 0);
+  } finally { await app.close(); }
+});
+
+test('a closing time in the past stays editable in the saved draft', async () => {
+  const closesAt = '2000-01-01T12:00:00.000Z';
+  const app = await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', closesAt,
+    questions: [{ id: 'one', prompt: 'How does it look?' }] });
+  try {
+    await act(async () => fixture.buttons.get('Choose friends').onPress());
+    assert.equal(fixture.deadline.value, closesAt);
+    assert.equal(fixture.deadline.error, 'Choose a closing date and time in the future.');
+    assert.equal(fixture.uploads.length, 0);
+    await act(async () => fixture.deadline.onChange(undefined));
+    assert.equal(fixture.deadline.error, undefined);
   } finally { await app.close(); }
 });
 
@@ -253,18 +280,24 @@ test('a failed cancellation is shown once by the upload provider', async () => {
   } finally { await app.close(); }
 });
 
-test('the send preview displays measured upload progress and labels processing', async () => {
-  for (const [progress, label] of [
-    [{ photoStage: 'uploading', message: 'Uploading photo…', percentUploaded: 0 }, 'Uploading photo… 0%'],
-    [{ photoStage: 'uploading', message: 'Uploading photo…', percentUploaded: 42 }, 'Uploading photo… 42%'],
-    [{ photoStage: 'confirming', message: 'Waiting for upload confirmation…' }, 'Waiting for upload confirmation…'],
-    [{ photoStage: 'checking', message: 'Processing photo and sending round…' }, 'Processing photo and sending round…'],
+test('the send preview shows the current step, earlier steps, and measured upload progress', async () => {
+  for (const [progress, step, otherSteps] of [
+    [{ photoStage: 'preparing', message: 'Preparing photo…' }, 1, ['Upload photo. Waiting.', 'Confirm and send. Waiting.']],
+    [{ photoStage: 'uploading', message: 'Uploading photo…', percentUploaded: 0 }, 2, ['Prepare photo. Complete.', 'Confirm and send. Waiting.']],
+    [{ photoStage: 'uploading', message: 'Uploading photo…', percentUploaded: 42 }, 2, ['Prepare photo. Complete.', 'Confirm and send. Waiting.']],
+    [{ photoStage: 'confirming', message: 'Waiting for upload confirmation…' }, 3, ['Prepare photo. Complete.', 'Upload photo. Complete.']],
+    [{ photoStage: 'checking', message: 'Processing photo and sending round…' }, 3, ['Prepare photo. Complete.', 'Upload photo. Complete.']],
   ]) {
     const app = await openDraft({ title: 'Pizza', photoName: 'pizza.jpg' }, { pending: true, progress });
     try {
+      const { message, percentUploaded } = progress;
+      const label = percentUploaded === undefined ? message : `${message} ${percentUploaded}%`;
+      const currentLabel = `Step ${step} of 3. ${message}`;
       assert.ok(fixture.text.includes(label));
-      assert.equal(fixture.bar.percent, progress.percentUploaded);
-      assert.equal(fixture.bar.stage, progress.photoStage === 'confirming' ? 'checking' : progress.photoStage);
+      assert.equal(fixture.steps.size, 3);
+      assert.ok(fixture.steps.has(currentLabel));
+      for (const other of otherSteps) assert.ok(fixture.steps.has(other));
+      assert.deepEqual(fixture.steps.get(currentLabel), percentUploaded === undefined ? undefined : { min: 0, max: 100, now: percentUploaded });
     } finally { await app.close(); }
   }
 });
@@ -346,7 +379,7 @@ test('retrying an uncertain draft upload reuses its reservation and keeps the se
     },
   });
   try {
-    assert.ok(fixture.errors.includes('Connection lost'));
+    assert.ok(fixture.errors.includes('Couldn’t upload the photo. Check your connection.'));
     // Notice owns this inline recovery action.
     await act(async () => fixture.noticeAction.onPress());
     assert.deepEqual(attempts, ['key', 'key']);

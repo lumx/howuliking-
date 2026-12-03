@@ -35,6 +35,8 @@ export function profileReturnPath(path: unknown) {
     path === '/profile' || path === '/edit-profile' || path === '/settings' || path === '/settings/blocked' || path === '/settings/analytics' ||
     path === '/settings/email' || path === '/settings/email?verify=1') return path;
   if (typeof path === 'string' && /^\/(r|f|t)\/[\w-]{1,100}$/.test(path)) return path;
+  if (typeof path === 'string' && path.startsWith('/r/') && path.endsWith('?source=notification')
+    && isNotificationId(path.slice(3, -'?source=notification'.length))) return path;
 }
 
 export function hasExplicitLaunchPath(url: string | null | undefined) {

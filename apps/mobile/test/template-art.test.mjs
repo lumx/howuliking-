@@ -24,15 +24,17 @@ const { TemplateCover, TemplateThumbnail, isFeaturedStarter } = await import('..
 test('covers and thumbnails use template identity or an explicit topic across title collisions', async () => {
   const karaoke = '3ab566dd-2267-4b81-8cc6-324241ac64ab';
   const samples = [
-    [{ id: karaoke }, 'Renamed starter', 'tape'],
-    [{ id: 'phone-copy', sourceId: karaoke }, 'Personal edition', 'tape'],
-    [{ id: '6986dde7-62c6-4560-8431-67f2d9eaecf6' }, 'Board games', 'dice'],
-    [{ id: 'dbb933f2-8ba9-4a3b-9658-2ac04609c566' }, 'Kitchen', 'pizza'],
-    [{ id: 't-2' }, 'Neighbourhood dinner', 'pizza'],
-    [{ id: 'public-listing', tagIds: ['games', 'friends'] }, 'Karaoke', 'games'],
-    [{ id: 'new-tag', tagIds: ['restaurant'] }, 'Dinner', 'restaurant'],
-    [{ id: 'retired-tag', tagIds: ['legacy-song'] }, 'Old edition', 'legacy-song'],
-    [{ id: 'other-template' }, 'Karaoke', 'documents-outline'],
+    [{ id: karaoke, tagIds: ['friends'] }, 'Renamed starter', ['tape']],
+    [{ id: 'phone-copy', sourceId: karaoke }, 'Personal edition', ['tape']],
+    [{ id: 'tagged-copy', sourceId: karaoke, tagIds: ['outdoors'] }, 'Walk', ['outdoors-sticker']],
+    [{ id: '6986dde7-62c6-4560-8431-67f2d9eaecf6' }, 'Board games', ['dice']],
+    [{ id: 'dbb933f2-8ba9-4a3b-9658-2ac04609c566' }, 'Kitchen', ['pizza']],
+    [{ id: 'b3020e5b-1262-4105-b1f0-2a75ec4b6b3d' }, 'Sunday brunch', ['brunch-sticker']],
+    [{ id: 't-2' }, 'Neighbourhood dinner', ['pizza']],
+    [{ id: 'public-listing', tagIds: ['games', 'friends'] }, 'Karaoke', ['dice']],
+    [{ id: 'new-tag', tagIds: ['restaurant'] }, 'Dinner', ['topic-sticker', 'restaurant']],
+    [{ id: 'retired-tag', tagIds: ['legacy-song'] }, 'Old edition', ['topic-sticker', 'legacy-song']],
+    [{ id: 'other-template' }, 'Karaoke', ['question-cards']],
   ];
   try {
     for (const Component of [TemplateCover, TemplateThumbnail]) {
@@ -40,33 +42,10 @@ test('covers and thumbnails use template identity or an explicit topic across ti
         globalThis.templateArtwork = [];
         const screen = await mountProvider(Component, () => null, { template, title, count: 1 });
         try {
-          assert.deepEqual(globalThis.templateArtwork, [artwork], `${Component.name}: ${title}`);
+          assert.deepEqual(globalThis.templateArtwork, artwork, `${Component.name}: ${title}`);
         } finally {
           await screen.close();
         }
-      }
-    }
-  } finally {
-    delete globalThis.templateArtwork;
-  }
-});
-
-test('Discover thumbnails lead with the first topic and fall back to starter artwork', async () => {
-  const starter = { id: 't-1' };
-  const taggedStarter = { ...starter, tagIds: ['karaoke', 'friends'] };
-  const cases = [
-    [taggedStarter, true, 'karaoke'],
-    [taggedStarter, false, 'tape'],
-    [starter, true, 'tape'],
-  ];
-  try {
-    for (const [template, preferTopic, artwork] of cases) {
-      globalThis.templateArtwork = [];
-      const screen = await mountProvider(TemplateThumbnail, () => null, { template, preferTopic });
-      try {
-        assert.deepEqual(globalThis.templateArtwork, [artwork]);
-      } finally {
-        await screen.close();
       }
     }
   } finally {

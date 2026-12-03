@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Fried egg and toast sticker</title>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path id="cutline" d="M15 50C2 44 6 24 23 19 37 12 62 12 87 18c20 4 29 15 24 28-2 6-7 10-12 11l-2 40c-1 9-6 15-15 16l-46 2c-9 0-15-6-16-15Z" fill="#fffbef" stroke="#fffbef" stroke-width="10"/>
+    <g transform="rotate(-10 63 65)" stroke="#211d35">
+      <path id="crust" d="M22 49c-12-5-13-20 1-27 19-9 54-9 75 0 13 6 13 21 1 27v45c0 11-6 16-16 16H37c-10 0-15-6-15-16Z" fill="#d7763b" stroke-width="3"/>
+      <path id="toast" d="M29 45c-10-2-12-11-3-16 16-8 50-8 68 0 9 5 7 14-3 16v48c0 6-3 9-9 9H38c-6 0-9-3-9-9Z" fill="#ffc773" stroke-width="2.5"/>
+      <path id="egg-white" d="M44 51c4-5 5-13 14-14 10-2 13 6 18 10 6 5 15 4 16 15 1 12-9 13-14 18-5 4-4 12-14 15-10 2-14-6-20-10-5-4-14-4-15-14-1-11 9-13 15-20Z" fill="#fffbef" stroke-width="2.5"/>
+      <circle id="yolk" cx="60" cy="65" r="14" fill="#ffb629" stroke-width="2.5"/>
+      <path d="M52 62q2-6 8-6" fill="none" stroke="#fff1a7" stroke-width="3"/>
+      <path id="herbs" d="m45 77 3 2m25 5 3-2m3-27 3 2" stroke="#538c60" stroke-width="2.5"/>
+    </g>
+  </g>
+</svg>

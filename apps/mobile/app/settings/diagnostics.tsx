@@ -3,7 +3,7 @@ import { useRouter } from 'expo-router';
 import { ActivityIndicator, Text } from 'react-native';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
-import { Button, Card, FieldError, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
+import { Button, Card, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
 import { crashReportingAvailable, crashReportSmokeTest, crashSmokeAvailable,
   restoreCrashReporting, setCrashReporting } from '@/crash-reporting';
 import { useDiagnosticSettings } from '@/diagnostics-settings';
@@ -44,7 +44,7 @@ export default function DiagnosticSharing() {
         <ToggleRow label="App diagnostics" value={diagnostics.enabled} disabled={!diagnostics.ready} busy={diagnosticSave.busy}
           detail="Share technical details about session, API, and photo transfer failures. Reports include timing, status codes, and identifiers that help us find the failure. We keep reports for up to 14 days."
           onChange={value => { void diagnosticSave.perform(() => diagnostics.setEnabled(value)); }} />
-        {diagnosticSave.error && <FieldError message={diagnosticSave.error} />}
+        {diagnosticSave.error && <Notice message={diagnosticSave.error} />}
         {diagnostics.loadError ? <Notice message="Couldn’t check your app diagnostics preference."
           action={{ label: 'Retry', onPress: diagnostics.refresh }} />
           : !diagnostics.ready ? <ActivityIndicator accessibilityLabel="Checking app diagnostics preference" /> : null}
@@ -57,7 +57,7 @@ export default function DiagnosticSharing() {
               await setCrashReporting(value);
               setCrashEnabled(value);
             }); }} />
-          {crashSave.error && <FieldError message={crashSave.error} />}
+          {crashSave.error && <Notice message={crashSave.error} />}
           {crashLoadError ? <Notice message="Couldn’t load crash report settings."
             action={{ label: 'Retry', onPress: () => setCrashRevision((value) => value + 1) }} /> : null}
           {crashSmokeAvailable && crashEnabled ? <>

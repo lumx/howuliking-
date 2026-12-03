@@ -6,6 +6,10 @@ export function roundRouteId(value: unknown) {
   return typeof value === 'string' && roundIdPattern.test(value) ? value.toLowerCase() : undefined;
 }
 
+export function roundReturnPath(id: string, fromNotification: boolean) {
+  return `/r/${id}${fromNotification ? '?source=notification' : ''}`;
+}
+
 // A delayed response has already consumed part of its visibility window.
 export class RoundAccess {
   private deadline = 0;

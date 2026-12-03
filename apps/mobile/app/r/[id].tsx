@@ -4,18 +4,19 @@ import { exitScreen } from '@/components/done-button';
 import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
 import { RoundUnavailable } from '@/components/round-unavailable';
 import { Button, Header, ScrollScreen } from '@/components/ui';
-import { roundRouteId } from '@/round-access';
+import { roundReturnPath, roundRouteId } from '@/round-access';
 import { useSession } from '@/state';
 
 export default function RoundUniversalLink() {
-  const { id: routeId } = useLocalSearchParams<{ id: string }>();
+  const { id: routeId, source } = useLocalSearchParams<{ id: string; source?: string }>();
   const id = roundRouteId(routeId);
   const { loading, sessionId, sessionError, demoMode } = useSession();
   const router = useRouter();
-  if (!id) return <RoundUnavailable />;
+  const fromNotification = source === 'notification';
+  if (!id) return <RoundUnavailable fromNotification={fromNotification} />;
   if (loading) return <AccountLoadingScreen message="Loading invitation…" />;
   if (sessionId || sessionError || demoMode) {
-    return <Redirect href={{ pathname: '/round/[id]', params: { id } }} />;
+    return <Redirect href={{ pathname: '/round/[id]', params: { id, ...(fromNotification && { source }) } }} />;
   }
   return (
     <ScrollScreen>
@@ -23,7 +24,7 @@ export default function RoundUniversalLink() {
       <IdentityPoster />
       <Header title="Round invitation" subtitle="Sign in with the account your friend invited." />
       <Button label="Continue with email" onPress={() =>
-        router.push({ pathname: '/(auth)/sign-in', params: { redirect: '/r/' + id } })} />
+        router.push({ pathname: '/(auth)/sign-in', params: { redirect: roundReturnPath(id, fromNotification) } })} />
     </ScrollScreen>
   );
 }

@@ -9,7 +9,11 @@ registerProvider('/components/ui.tsx', {
     export const sectionFill = (section, main) => ({ friends: main ? '#FF8EB6' : '#FFD6E5', haptics: '#E4D9FA' })[section];`,
   '@/components/template-art': 'export const TemplateThumbnail = () => { fixture.thumbnail = true; return null; };',
   '@/components/ui': `export * from ${JSON.stringify(import.meta.resolve('../src/components/ui.tsx'))};`,
+  '@/components/button': `export * from ${JSON.stringify(import.meta.resolve('../src/components/button.tsx'))};`,
+  '@/components/icon-label': `export * from ${JSON.stringify(import.meta.resolve('../src/components/icon-label.tsx'))};`,
+  '@/components/action-row': `export * from ${JSON.stringify(import.meta.resolve('../src/components/action-row.tsx'))};`,
   '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
+  '@/components/feedback': 'export const FeedbackScope = ({ children }) => children, FeedbackMessage = () => null, useFloatingFeedback = () => false;',
   '@/test-ids': 'export const testIds = { home: { applyFilters: "apply" } };',
   'expo-router': 'export const useIsFocused = () => true;',
   'react-native': `
@@ -31,10 +35,13 @@ registerProvider('/components/ui.tsx', {
   '@/theme': `export const bannerInk = "#211B2B", themedStyles = factory => () => factory(useColors()),
     useColors = () => ({ goldSurface: '#FFDF28', action: '#BBC4FF', actionSoft: '#253958', onAction: '#171D44', ink: '#FBF9EE',
       muted: '#C3C2CA', paper: '#282832', line: '#51505B', danger: '#FFADB6', dangerSoft: '#492C34' }),
-    listRowInsets = { paddingHorizontal: 8 }, radius = {control: 10}, spacing = {xs: 4, sm: 8, md: 16, lg: 24}, typography = {};`,
+    listRowInsets = { paddingHorizontal: 8 }, radius = {control: 10}, spacing = {xs: 4, sm: 8, md: 16, lg: 24},
+    typography = { button: { fontSize: 15, lineHeight: 20 }, item: { lineHeight: 22 } };`,
 });
+registerProvider('/components/button.tsx', {});
+registerProvider('/components/icon-label.tsx', {});
 
-const { Button, ButtonRow, IconButton, Screen, ScrollScreen, Segments } = await import('../src/components/ui.tsx');
+const { Button, ButtonRow, IconButton, OptionsButton, Screen, ScrollScreen, Segments } = await import('../src/components/ui.tsx');
 registerProvider('/components/listing-podium.tsx', {});
 const { TemplateHighlight } = await import('../src/components/listing-podium.tsx');
 registerProvider('/components/feed-filters.tsx', {});
@@ -165,15 +172,16 @@ test('Home filter selections and the active toolbar button use gold inside the m
     const { style } = propsFor(label);
     return Object.assign({}, ...(typeof style === 'function' ? style({ pressed: false }) : style).filter(Boolean));
   };
+  const sortIndicator = label => Object.assign({}, ...propsFor(label).children.at(-1).props.style.filter(Boolean));
   try {
     assert.equal(styleFor('Filters applied').backgroundColor, '#FFDF28');
     assert.equal(propsFor('Filters applied').children.props.color, '#211B2B');
     assert.equal(styleFor('Filters').backgroundColor, undefined);
-    assert.equal(styleFor('Recent').backgroundColor, '#FFDF28');
+    assert.equal(sortIndicator('Recent').backgroundColor, '#FFDF28');
     assert.equal(styleFor('Apply filters').backgroundColor, '#FFDF28');
     await act(async () => propsFor('Average').onPress());
-    assert.equal(styleFor('Average').backgroundColor, '#FFDF28');
-    assert.equal(styleFor('Recent').backgroundColor, undefined);
+    assert.equal(sortIndicator('Average').backgroundColor, '#FFDF28');
+    assert.equal(sortIndicator('Recent').backgroundColor, undefined);
     assert.equal(propsFor('Average').accessibilityState.checked, true);
   } finally { await mounted.close(); }
 });
@@ -204,5 +212,59 @@ test('an unranked template highlight shows its artwork without a medal', async (
   try {
     assert.equal(fixture.thumbnail, true);
     assert.equal(fixture.sticker, undefined);
+  } finally { await mounted.close(); }
+});
+
+test('a personal template keeps separate preview and options targets at large text sizes', async () => {
+  init(1.6);
+  const presses = [];
+  const mounted = await mountProvider(TemplateHighlight, () => null, {
+    position: 1, template: { id: 'dinner' }, title: 'Dinner', detail: '3 questions · On this phone',
+    preview: {
+      label: 'Dinner, 3 questions, On this phone', onPress: () => presses.push('preview'),
+      options: { label: 'Options for Dinner', onPress: () => presses.push('options') },
+    },
+  });
+  try {
+    const preview = fixture.buttons.get('Dinner, 3 questions, On this phone');
+    const options = fixture.buttons.get('Options for Dinner');
+    await act(async () => fixture.layouts.get('onLayout').onLayout(layoutEvent({ width: 235 })));
+    assert.equal(fixture.thumbnail, undefined);
+    const style = Object.assign({}, ...options.style({ pressed: false }).filter(Boolean));
+    assert.equal(style.width, 48);
+    assert.equal(style.height, 48);
+    const icon = options.children.at(-1).props.children.props;
+    assert.equal(icon.color, '#211E28');
+    await act(async () => options.onPress());
+    assert.deepEqual(presses, ['options']);
+    await act(async () => preview.onPress());
+    assert.deepEqual(presses, ['options', 'preview']);
+  } finally { await mounted.close(); }
+});
+
+test('the options button uses a chevron and keeps distinct tap and long-press actions', async () => {
+  init();
+  const presses = [];
+  const mounted = await mountProvider(() => createElement(OptionsButton, {
+    label: 'Options for question 2',
+    accessibilityHint: 'Move or remove this question.',
+    onPress: () => presses.push('options'),
+    onLongPress: () => presses.push('reorder'),
+  }), () => null);
+  try {
+    const options = fixture.buttons.get('Options for question 2');
+    const [target, icon] = [
+      options.style({ pressed: false })[0],
+      options.children.at(-1).props.children.props,
+    ];
+    assert.equal(target.width, 48);
+    assert.equal(target.height, 48);
+    assert.equal(icon.name, 'chevron-down');
+    assert.equal(icon.color, '#C3C2CA');
+    assert.equal(options.accessibilityHint, 'Move or remove this question.');
+    await act(async () => options.onLongPress());
+    assert.deepEqual(presses, ['reorder']);
+    await act(async () => options.onPress());
+    assert.deepEqual(presses, ['reorder', 'options']);
   } finally { await mounted.close(); }
 });

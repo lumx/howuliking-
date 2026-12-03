@@ -7,6 +7,7 @@ const bridges = {
   '@react-native-async-storage/async-storage': 'export default globalThis.photoFixture.storage',
   '@/photo-uploads': 'export const discardUploadFiles = () => {}, stopPhotoTransfer = () => {}',
   '@/photo-framing': 'export const isPhotoFrame = value => Boolean(value && typeof value.sourceRevision === "string" && typeof value.shape === "string")',
+  '@/photo-overlays': `export * from ${JSON.stringify(import.meta.resolve('../src/photo-overlays.ts'))};`,
 };
 register('data:text/javascript,' + encodeURIComponent(`
   const bridges = ${JSON.stringify(bridges)};

@@ -13,7 +13,8 @@ registerProvider('/(tabs)/index.tsx', {
     export const useFocusEffect = effect => useEffect(effect, [effect]);
     export const useLocalSearchParams = () => home.params, useNavigation = () => home.navigation, useRouter = () => home.router;`,
   '@/components/feed-cards': `import { createElement, Fragment } from ${react};
-    export const FeedList = props => { home.list = props; return createElement(Fragment, null, props.header, props.searchVisible && props.searchAction, props.emptyContent); };`,
+    export const FeedList = props => { home.list = props; return createElement(Fragment, null, props.header, props.searchVisible && props.searchAction, props.afterSearch, props.emptyContent); };`,
+  '@/components/action-row': 'export const ActionRow = ({ label, onPress }) => { home.actions.set(label, onPress); return null; };',
   '@/components/feed-filters': `export const defaultRoundFilters = { includeHidden: false }, feedViews = { active: 'To vote', rounds: 'My rounds' };
     export const roundFilterSummary = filters => filters.includeHidden ? 'Includes hidden' : '';
     export const FeedFilters = props => { home.filters = props; return null; };`,
@@ -155,8 +156,9 @@ test('populated, searching, and failed feeds skip onboarding', async () => {
 
 test('My rounds lets a host resume a saved draft and check an uncertain send', async () => {
   for (const publishPending of [false, true]) {
-    const app = await screen({ view: 'rounds', draft: { publishPending } });
+    const app = await screen({ view: 'rounds', draft: { title: 'Pizza night', publishPending } });
     try {
+      assert.equal(home.list.afterSearch.props.label, publishPending ? 'Check delivery' : 'Continue draft');
       home.actions.get(publishPending ? 'Check delivery' : 'Continue draft')();
       assert.deepEqual(home.links, ['/new-round']);
     } finally { await app.close(); }

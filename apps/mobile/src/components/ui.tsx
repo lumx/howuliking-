@@ -1,16 +1,19 @@
 import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
 import { SectionBanner, sectionFill, type BannerSection } from '@/components/gallery-art';
+import { FeedbackMessage, FeedbackScope, useFloatingFeedback, type FeedbackAction, type FeedbackTone } from '@/components/feedback';
+import { ButtonControl, type ButtonProps } from '@/components/button';
 import type { ComponentProps, ComponentRef, PropsWithChildren, ReactNode, Ref } from 'react';
 import { Children, createContext, useContext, useEffect, useState } from 'react';
 import { useIsFocused } from 'expo-router';
 import {
-  AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme, useWindowDimensions,
+  AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions,
   type LayoutChangeEvent, type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { bannerInk, themedStyles, useColors, radius, spacing, typography } from '@/theme';
 
 const segmentGap = 3;
+export const iconButtonSize = 48;
 const screenEdges = ['top', 'left', 'right', 'bottom'] as const;
 const tabEdges = ['top', 'left', 'right'] as const;
 
@@ -28,15 +31,21 @@ type ScreenProps = PropsWithChildren<{
   bottomActions?: boolean;
   accent?: BannerSection | 'home';
   mainAccent?: boolean;
+  accessibilityViewIsModal?: boolean;
 }>;
 
-export function Screen({ children, style, tab, bottomActions, accent, mainAccent }: ScreenProps) {
+export function Screen({ children, style, tab, bottomActions, accent, mainAccent, accessibilityViewIsModal }: ScreenProps) {
   const styles = useStyles();
   const colors = useColors();
   const inheritedAccent = useContext(ScreenAccent);
   const fill = accent === 'home' ? colors.goldSurface : accent ? sectionFill(accent, mainAccent) : inheritedAccent;
   return <ScreenAccent.Provider value={fill}>
-    <SafeAreaView edges={tab ? tabEdges : screenEdges} style={[styles.screen, bottomActions && styles.bottomActions, style]}>{children}</SafeAreaView>
+    <SafeAreaView edges={tab ? tabEdges : screenEdges} accessibilityViewIsModal={accessibilityViewIsModal}
+      style={[styles.screen, bottomActions && styles.bottomActions, style]}>
+      <View style={styles.fill}>
+        <FeedbackScope>{children}</FeedbackScope>
+      </View>
+    </SafeAreaView>
   </ScreenAccent.Provider>;
 }
 
@@ -118,39 +127,10 @@ export function SectionHeading({ title, action }: { title: string; action?: Reac
 
 const InButtonRow = createContext(false);
 
-export function Button({ label, onPress, variant = 'primary', disabled = false, busy = false, icon, testID, accessibilityLabel = label }: {
-  label: string;
-  accessibilityLabel?: string;
-  onPress: () => void;
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
-  disabled?: boolean;
-  busy?: boolean;
-  icon?: GalleryIconName;
-  testID?: string;
-}) {
-  const styles = useStyles();
-  const variants = useVariantStyles();
+export function Button(props: ButtonProps) {
   const accent = useContext(ScreenAccent);
-  const fill = variant === 'primary' ? accent : undefined;
-  const labelVariant = accent && variant === 'secondary' ? 'ghost' : variant;
-  const labelColor = fill ? bannerInk : variants[`${labelVariant}Label`].color;
   const stretch = useContext(InButtonRow);
-  return (
-    <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: disabled && !busy, busy }}
-      disabled={disabled && !busy}
-      onPress={busy ? undefined : onPress}
-      style={({ pressed }) => [styles.button, variants[variant], fill && styles.accentOutline, fill && { backgroundColor: fill },
-        stretch && styles.rowButton, pressed && styles.pressed, (disabled || busy) && styles.disabled]}
-    >
-      {busy ? <ActivityIndicator accessible={false} importantForAccessibility="no" color={labelColor} size="small" />
-        : icon ? <GalleryIcon name={icon} size={20} color={labelColor} /> : null}
-      <Text style={[styles.buttonLabel, { color: labelColor }]}>{label}</Text>
-    </Pressable>
-  );
+  return <ButtonControl {...props} accent={accent} stretch={stretch} />;
 }
 
 export function ButtonRow({ children }: PropsWithChildren) {
@@ -222,6 +202,29 @@ export function IconButton({ label, icon, onPress, disabled, accent, testID }: {
   </Pressable>;
 }
 
+export function OptionsButton({ label, accessibilityHint, onPress, onLongPress, disabled, color, ref, children }: PropsWithChildren<{
+  label: string;
+  accessibilityHint?: string;
+  onPress: () => void;
+  onLongPress?: () => void;
+  disabled?: boolean;
+  color?: string;
+  ref?: Ref<ComponentRef<typeof Pressable>>;
+}>) {
+  const styles = useStyles();
+  const colors = useColors();
+  return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={accessibilityHint}
+    accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} onLongPress={onLongPress}
+    style={({ pressed }) => [children ? styles.optionsRow : styles.iconButton, pressed && styles.pressed, disabled && styles.disabled]}>
+    {children && <View style={styles.fill} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {children}
+    </View>}
+    <View pointerEvents="none" style={styles.iconButton}>
+      <GalleryIcon name="chevron-down" size={22} color={color ?? colors.muted} />
+    </View>
+  </Pressable>;
+}
+
 export function SearchField({ label, action, outlined, ...props }: TextInputProps & { label: string; action?: ReactNode; outlined?: boolean }) {
   const styles = useStyles();
   const colors = useColors();
@@ -283,8 +286,9 @@ export function ToggleRow({ label, detail, value, disabled, busy, onChange, styl
   const styles = useStyles();
   const colors = useColors();
   const accent = useContext(ScreenAccent);
-  const checkedTrack = disabled && accent ? colors.line : accent ?? colors.action;
-  const thumb = accent && value ? (disabled ? colors.muted : bannerInk) : undefined;
+  const checked = value && !disabled;
+  const track = checked ? accent ?? colors.action : disabled ? colors.inset : colors.paper;
+  const thumb = checked ? (accent ? bannerInk : colors.onAction) : colors.muted;
   return (
     <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityHint={detail}
       accessibilityState={{ checked: value, disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={() => onChange(!value)}
@@ -293,16 +297,14 @@ export function ToggleRow({ label, detail, value, disabled, busy, onChange, styl
         <Text style={styles.toggleLabel}>{label}</Text>
         {detail ? <Text style={styles.toggleDetail}>{detail}</Text> : null}
       </View>
-      {/* The row owns taps, including those over the native switch on Android. */}
-      <View collapsable={false} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Switch value={value} disabled={disabled} ios_backgroundColor={colors.line}
-          thumbColor={thumb} trackColor={{ false: colors.line, true: checkedTrack }} />
+      <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        style={[styles.toggleTrack, value && styles.toggleTrackOn,
+          { backgroundColor: track, borderColor: checked ? thumb : colors.muted }]}>
+        <View style={[styles.toggleThumb, { backgroundColor: thumb }]} />
       </View>
     </Pressable>
   );
 }
-
-type NoticeAction = { label: string; onPress: () => void; disabled?: boolean };
 
 function useNoticeAnnouncement(message: string, urgent: boolean) {
   const focused = useIsFocused();
@@ -314,41 +316,36 @@ function useNoticeAnnouncement(message: string, urgent: boolean) {
 }
 
 export function FieldError({ message, announce = true }: { message: string; announce?: boolean }) {
-  const styles = useStyles();
   useNoticeAnnouncement(announce ? message : '', false);
-  return <Text accessibilityLiveRegion={announce ? 'polite' : undefined} style={styles.fieldError}>{message}</Text>;
+  return <FeedbackMessage message={message} tone="error" variant="field" announce={announce} />;
 }
 
-export function Notice({ message, tone = 'error', action }: {
+export function Notice({ message, tone = 'error', action, transient, persistent }: {
   message: string;
-  tone?: 'error' | 'info' | 'success';
-  action?: NoticeAction;
+  tone?: FeedbackTone;
+  action?: FeedbackAction;
+  transient?: boolean;
+  persistent?: boolean;
 }) {
   const styles = useStyles();
-  useNoticeAnnouncement(message, tone === 'error');
-  if (!message) return null;
+  const shouldFloat = transient ?? (tone === 'error' || (tone === 'success' && !action));
+  const floating = useFloatingFeedback(message, tone, shouldFloat, action, persistent);
+  useNoticeAnnouncement(floating ? '' : message, tone === 'error');
+  if (!message || floating) return null;
   return (
-    <View style={[styles.notice, tone === 'error' ? styles.errorNotice : styles.infoNotice]}>
-      <Text
-        accessibilityRole={Platform.OS === 'ios' && tone === 'error' ? 'alert' : undefined}
-        accessibilityLiveRegion={tone === 'error' ? 'assertive' : 'polite'}
-        style={[styles.noticeText, tone === 'error' && styles.noticeErrorText]}
-      >{message}</Text>
-      {action ? <View style={styles.noticeAction}>
-        <Button {...action} variant="ghost" />
-      </View> : null}
+    <View style={styles.notice}>
+      <FeedbackMessage message={message} tone={tone} action={action} />
     </View>
   );
 }
 
-export function ErrorState({ message, action }: { message: string; action?: NoticeAction }) {
+export function ErrorState({ message, action }: { message: string; action?: FeedbackAction }) {
   const styles = useStyles();
+  const accent = useContext(ScreenAccent);
   useNoticeAnnouncement(message, true);
   return (
     <View style={styles.errorState}>
-      <Text accessibilityRole={Platform.OS === 'ios' ? 'alert' : undefined} accessibilityLiveRegion="assertive"
-        style={styles.noticeText}>{message}</Text>
-      {action ? <Button {...action} variant="secondary" /> : null}
+      <FeedbackMessage message={message} tone="error" variant="recovery" action={action} actionAccent={accent} />
     </View>
   );
 }
@@ -357,17 +354,6 @@ export function Card({ children, style }: PropsWithChildren<{ style?: StyleProp<
   const styles = useStyles();
   return <View style={[styles.card, style]}>{children}</View>;
 }
-
-const useVariantStyles = themedStyles((colors) => ({
-  primary: { backgroundColor: colors.action },
-  secondary: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper },
-  ghost: { backgroundColor: 'transparent' },
-  danger: { backgroundColor: colors.dangerSoft },
-  primaryLabel: { color: colors.onAction },
-  secondaryLabel: { color: colors.action },
-  ghostLabel: { color: colors.ink },
-  dangerLabel: { color: colors.danger },
-}));
 
 const useStyles = themedStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: spacing.md },
@@ -385,26 +371,23 @@ const useStyles = themedStyles((colors) => ({
   sectionTitle: { ...typography.section, color: colors.ink },
   title: { ...typography.title, ...(Platform.OS === 'android' && { letterSpacing: 0 }), color: colors.ink },
   subtitle: { ...typography.body, color: colors.muted, marginTop: spacing.xs },
-  button: { minHeight: 48, borderRadius: radius.control, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', gap: spacing.xs, alignItems: 'center', justifyContent: 'center', marginVertical: spacing.xs },
   accentOutline: { borderWidth: StyleSheet.hairlineWidth, borderColor: bannerInk },
-  buttonLabel: { ...typography.button, flexShrink: 1, textAlign: 'center' },
   buttonRow: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
   stackedButtonRow: { flexDirection: 'column', gap: 0 },
   buttonCell: { flex: 1, minWidth: 0 },
-  rowButton: { flexGrow: 1 },
   actionFooter: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: spacing.md, gap: spacing.xs },
   pinnedFooter: { paddingBottom: spacing.sm },
   pressed: { opacity: 0.72 },
   disabled: { opacity: 0.4 },
   field: { marginBottom: spacing.md },
-  invalidInput: { borderColor: colors.fieldError },
-  fieldError: { fontSize: 15, lineHeight: 21, fontWeight: '600', color: colors.fieldError, marginTop: spacing.xs },
+  invalidInput: { borderColor: colors.yellow },
   fieldHint: { ...typography.caption, color: colors.muted, marginTop: spacing.xs },
   fieldLabel: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.sm },
   input: { ...typography.body, minHeight: 48, borderRadius: radius.control, borderWidth: 1, borderColor: colors.line,
     backgroundColor: colors.paper, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, color: colors.ink, textAlignVertical: 'center' },
   multiline: { minHeight: 100, textAlignVertical: 'top' },
-  iconButton: { width: 48, height: 48, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  iconButton: { width: iconButtonSize, height: iconButtonSize, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  optionsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
   search: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md,
     borderRadius: radius.control, backgroundColor: colors.inset },
@@ -420,14 +403,13 @@ const useStyles = themedStyles((colors) => ({
   selectedLabel: { color: colors.ink, fontWeight: '700' },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line },
   toggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  toggleTrack: { width: 48, height: 28, borderRadius: 14, borderWidth: 1, paddingHorizontal: 3,
+    justifyContent: 'center', alignItems: 'flex-start' },
+  toggleTrackOn: { alignItems: 'flex-end' },
+  toggleThumb: { width: 20, height: 20, borderRadius: 10 },
   toggleLabel: { ...typography.body, color: colors.ink, fontWeight: '700' },
   toggleDetail: { ...typography.caption, color: colors.muted },
-  notice: { borderLeftWidth: 2, marginVertical: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm },
-  noticeAction: { alignSelf: 'center', maxWidth: '100%' },
-  errorNotice: { borderLeftColor: colors.danger, backgroundColor: colors.dangerSoft },
-  infoNotice: { borderLeftColor: colors.action, backgroundColor: colors.actionSoft },
-  noticeText: { ...typography.body, color: colors.ink },
-  noticeErrorText: { color: colors.danger },
-  errorState: { gap: spacing.sm, paddingVertical: spacing.md },
+  notice: { marginVertical: spacing.xs },
+  errorState: { marginVertical: spacing.sm },
   card: { paddingVertical: spacing.sm, marginBottom: spacing.sm },
 }));

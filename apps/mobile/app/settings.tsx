@@ -7,7 +7,7 @@ import { AccountScreen } from '@/components/account-screen';
 import { GalleryBack } from '@/components/gallery-art';
 import { ActionRow } from '@/components/action-row';
 import { TermsConsent } from '@/components/terms-consent';
-import { Button, FieldError, Header, Notice, ScrollScreen } from '@/components/ui';
+import { Button, Header, Notice, ScrollScreen } from '@/components/ui';
 import { crashReportingAvailable } from '@/crash-reporting';
 import { hapticSettingsAvailable } from '@/haptics';
 import { useProductAnalytics } from '@/product-analytics';
@@ -66,7 +66,7 @@ function SettingsContent() {
       {session.email && session.needsEmailVerification
         ? <ActionRow icon="mail-outline" label="Verify current email" disabled={verification.busy || signOut.busy}
           onPress={() => verifyCurrentEmail(session.email!)} /> : null}
-      {verification.error && <FieldError message={verification.error} />}
+      {verification.error && <Notice message={verification.error} />}
       {session.email ? <ActionRow icon="mail-outline" label="Change email" onPress={() => open('/settings/email')} /> : null}
       <ActionRow icon="notifications-outline" label="Notification settings" onPress={() => open('/notifications')} />
       {hapticSettingsAvailable ? <ActionRow icon="vibrate" label="Haptic feedback" onPress={() => open('/settings/haptics')} /> : null}
@@ -79,10 +79,10 @@ function SettingsContent() {
       <Text accessibilityRole="header" style={styles.section}>Support</Text>
       <ActionRow label="Help and support" disabled={supportLink.busy}
         onPress={() => { void supportLink.perform(() => Linking.openURL(apiBaseUrl + '/support')); }} />
-      {supportLink.error && <FieldError message={supportLink.error} />}
+      {supportLink.error && <Notice message={supportLink.error} />}
       <ActionRow label="Privacy" disabled={privacyLink.busy}
         onPress={() => { void privacyLink.perform(() => Linking.openURL(apiBaseUrl + '/privacy')); }} />
-      {privacyLink.error && <FieldError message={privacyLink.error} />}
+      {privacyLink.error && <Notice message={privacyLink.error} />}
       <ActionRow label="Terms of Use" disabled={termsLink.busy} onPress={() => {
         if (session.demoMode || session.user?.acceptedTermsVersion === termsVersion) {
           void termsLink.perform(() => Linking.openURL(apiBaseUrl + '/terms'));
@@ -90,13 +90,13 @@ function SettingsContent() {
           setShowTerms(true);
         }
       }} />
-      {termsLink.error && <FieldError message={termsLink.error} />}
+      {termsLink.error && <Notice message={termsLink.error} />}
       {showTerms ? <TermsConsent onClose={() => setShowTerms(false)} /> : null}
       <Button label="Sign out" variant="ghost" busy={signOut.busy} onPress={() => { void signOut.perform(async () => {
         await session.signOut();
         if (navigation.isFocused()) router.replace('/(auth)/sign-in');
       }); }} />
-      {signOut.error && <FieldError message={signOut.error} />}
+      {signOut.error && <Notice message={signOut.error} />}
       <Button label="Delete account" variant="danger" disabled={signOut.busy} onPress={() => open('/settings/delete')} />
     </ScrollScreen>
   );

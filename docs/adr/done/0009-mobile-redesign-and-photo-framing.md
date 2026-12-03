@@ -29,6 +29,8 @@ Use system type, 16-point side insets, scalable text and 48-unit primary touch t
 
 ## Error presentation and recovery
 
+Shared components own labeled button insets, first-line icon alignment, and step status indicators. The dedicated round-send view and **Change email** use the same step list. Compact progress in the Home feed and photo preview uses a bar. Routes supply the current state and actions. Verify the shared layouts in both appearances with wrapped labels, large text, and assistive technology. [Shared mobile layouts](../../design/README.md#shared-button-icon-and-step-layouts)
+
 Someone who hits an error should be able to tell what happened, whether their work is safe, and what to do next. The following copy and button labels are the beta design target. Each slice owns the messages along its route.
 
 ### Where the message goes

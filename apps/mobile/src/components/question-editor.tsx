@@ -1,13 +1,12 @@
-import { GalleryIcon } from '@/components/gallery-icon';
 import { type ComponentRef, type ReactElement, type Ref, useImperativeHandle, useRef, useState } from 'react';
-import { AccessibilityInfo, type FlatList, Pressable, Text, type TextInput, View } from 'react-native';
+import { AccessibilityInfo, type FlatList, type Pressable, Text, type TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
-import { ActionFooter, Button, FieldError, FormField, Input, KeyboardLayout } from '@/components/ui';
+import { ActionFooter, Button, FieldError, FormField, iconButtonSize, Input, KeyboardLayout, OptionsButton } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import type { Question } from '@/api';
 import { appendPendingQuestion, maxQuestionLength, maxQuestions, pendingQuestionError, questionCountError, type QuestionDraft } from '@/question-draft';
-import { themedStyles, useColors, spacing, typography } from '@/theme';
+import { themedStyles, spacing, typography } from '@/theme';
 
 export type QuestionEditorFocus = { focusInvalid: () => void; revealHeader: () => void };
 
@@ -18,11 +17,10 @@ type Props = {
   disabled?: boolean;
   onChange: (change: Partial<QuestionDraft>) => void;
   header: ReactElement;
-  beforeAdd?: ReactElement;
   footer: ReactElement;
 };
 
-export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, beforeAdd, footer, disabled = false }: Props) {
+export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, footer, disabled = false }: Props) {
   const styles = useStyles();
   const { questions, pendingPrompt = '' } = draft;
   const pendingError = pendingQuestionError(draft);
@@ -92,7 +90,6 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
         ListHeaderComponent={header}
         ListFooterComponent={<View style={styles.footer}>
           <View style={styles.addControls}>
-            {beforeAdd}
             {editingPending || pendingPrompt ? <>
               <FormField label="New question" error={addError}>
                 <Input
@@ -158,7 +155,6 @@ function QuestionRow({ inputRef, showErrors, question, index, count, move, revea
   remove: () => void;
 }) {
   const styles = useStyles();
-  const colors = useColors();
   const drag = useReorderableDrag();
   const length = question.prompt.trim().length;
   const error = showErrors ? (!length ? 'Enter a question.' : length > maxQuestionLength
@@ -180,7 +176,7 @@ function QuestionRow({ inputRef, showErrors, question, index, count, move, revea
   return (
     <>
       <FormField label={`Question ${index + 1}`} error={error}>
-        <View style={styles.row}>
+        <View>
           <Input
             ref={inputRef}
             accessibilityLabel={`Question ${index + 1}`} accessibilityHint={error} invalid={Boolean(error)}
@@ -193,21 +189,17 @@ function QuestionRow({ inputRef, showErrors, question, index, count, move, revea
             placeholder="Question"
             maxLength={maxQuestionLength}
           />
-          {count > 1 && <Pressable
-            ref={optionsButton}
-            disabled={disabled}
-            accessibilityLabel={`Options for question ${index + 1}, ${question.prompt}`}
-            accessibilityRole="button"
-            accessibilityHint="Move or remove this question."
-            onPress={() => {
-              moved.current = false;
-              setOptionsOpen(true);
-            }}
-            onLongPress={drag}
-            style={styles.handle}
-          >
-            <GalleryIcon name="ellipsis-horizontal" size={22} color={colors.ink} />
-          </Pressable>}
+          {count > 1 && <View style={styles.options}>
+            <OptionsButton ref={optionsButton} disabled={disabled}
+              label={`Options for question ${index + 1}, ${question.prompt}`}
+              accessibilityHint="Move or remove this question."
+              onPress={() => {
+                moved.current = false;
+                setOptionsOpen(true);
+              }}
+              onLongPress={drag}
+            />
+          </View>}
         </View>
       </FormField>
       {count > 1 && <Dialog title={`Question ${index + 1}`} visible={optionsOpen && !disabled} onClose={() => setOptionsOpen(false)}
@@ -233,9 +225,8 @@ function QuestionRow({ inputRef, showErrors, question, index, count, move, revea
 
 const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.md },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
-  handle: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  input: { flex: 1, minHeight: 48 },
+  input: { minHeight: 48, paddingEnd: iconButtonSize },
+  options: { position: 'absolute', top: 0, end: 0 },
   prompt: { ...typography.body, color: colors.ink, marginBottom: spacing.sm },
   limit: { ...typography.caption, color: colors.muted },
   footer: { gap: spacing.sm },

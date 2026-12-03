@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Paper seal with pink and yellow sparks</title>
+  <g stroke-linejoin="round">
+    <path id="cutline" d="M46 15 60 18 74 13 86 23 102 26 107 41 117 54 113 68 118 85 105 93 98 110 81 110 68 119 54 113 37 116 29 103 13 97 14 79 7 66 15 53 17 36 34 30Z" fill="#fffbef" stroke="#fffbef" stroke-width="7"/>
+    <path id="seal" d="M45 20 60 23 73 18 84 27 99 30 103 44 112 56 108 69 113 83 101 91 95 105 80 105 68 114 54 108 39 111 31 99 18 94 19 78 12 66 20 54 22 40 37 34Z" fill="#fff0b4" stroke="#211d35" stroke-width="2.8"/>
+    <path id="sparkles" d="M97 29q2 11 12 13-10 2-12 12-2-10-12-12 10-2 12-13ZM30 79q2 8 9 10-7 2-9 9-2-7-9-9 7-2 9-10Z" fill="#f973a8" stroke="#211d35" stroke-width="2"/>
+    <circle cx="93" cy="89" r="2.4" fill="#211d35"/>
+    <circle cx="35" cy="40" r="2.4" fill="#211d35"/>
+  </g>
+</svg>

@@ -45,6 +45,7 @@ function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
       else if (target.destinationId) {
         router.push({ pathname: '/round/[id]', params: { id: target.destinationId,
           readNotificationId: target.activityId,
+          source: 'notification',
           ...(target.routeKey && { pushInvite: target.routeKey }) } });
       }
       if (target.context) onTap({ ...target.context, occurredAt: new Date() });

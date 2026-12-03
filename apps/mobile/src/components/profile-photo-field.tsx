@@ -9,7 +9,7 @@ import { isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { CropPreview, PhotoFramingEditor, usePhotoSize } from '@/components/photo-framing-editor';
-import { Button, ButtonRow, FieldError, useContentWidth } from '@/components/ui';
+import { Button, ButtonRow, Notice, useContentWidth } from '@/components/ui';
 import { spacing, themedStyles, typography } from '@/theme';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { centeredPhotoFrame, frameRectangles, photoSizeAfterRotation, type PhotoFrame } from '@/photo-framing';
@@ -197,7 +197,7 @@ export function ProfilePhotoField({ label, photo, disabled }: {
           </ButtonRow>
         </View>
       </View>
-      {photo.error ? <FieldError message={photo.error} /> : null}
+      {photo.error ? <Notice message={photo.error} /> : null}
       {framing ? <Modal onRequestClose={photo.cancelFraming}>
         <GestureHandlerRootView>
           <PhotoFramingEditor key={framing.frame.sourceRevision} mode="avatar" uri={framing.uri} initialFrame={framing.frame}

@@ -3,7 +3,7 @@ import { Linking, Text } from 'react-native';
 import { describeApiError } from '@/api-errors';
 import { apiBaseUrl } from '@/api';
 import { AppDialog, Dialog } from '@/components/dialog';
-import { Button, FieldError } from '@/components/ui';
+import { Button, Notice } from '@/components/ui';
 import { useSession } from '@/state';
 import { spacing, themedStyles, typography } from '@/theme';
 
@@ -14,7 +14,7 @@ export function TermsLink() {
       setError('');
       void Linking.openURL(`${apiBaseUrl}/terms`).catch(() => setError('Couldn’t open the Terms of Use. Try again.'));
     }} />
-    {error && <FieldError message={error} />}
+    {error && <Notice message={error} />}
   </>;
 }
 
@@ -43,7 +43,7 @@ export function TermsConsent({ onClose, global }: { onClose: () => void; global?
   return <ConsentDialog title="Terms of Use" onClose={onClose}>
     <Text style={styles.copy}>Agree to the Terms of Use before you post, upload photos, or edit your profile.</Text>
     <TermsLink />
-    {error && <FieldError message={error} />}
+    {error && <Notice message={error} />}
     <Button label={busy ? 'Saving…' : 'Agree to the Terms of Use'} disabled={busy} onPress={agree} />
   </ConsentDialog>;
 }

@@ -65,7 +65,7 @@ test('lost preference response reconciles with GET and an offline retry never re
   } finally { await mounted.close(); }
 });
 
-test('a rejected write keeps its saved value and shows an inline error', async () => {
+test('a rejected write keeps its saved value and shows a notice', async () => {
   let rejectWrite;
   let reads = 0;
   let writes = 0;
@@ -82,8 +82,7 @@ test('a rejected write keeps its saved value and shows an inline error', async (
     await act(async () => rejectWrite({ status: 422, message: 'Couldn’t save that preference. Try the switch again.' }));
     assert.equal(fixture.toggle.value, true);
     assert.equal(fixture.toggle.disabled, false);
-    assert.match(fixture.inline.message, /couldn’t save/i);
-    assert.equal(fixture.banner, undefined);
+    assert.match(fixture.banner.message, /couldn’t save/i);
     assert.equal(reads, 1);
     assert.equal(writes, 1);
   } finally { await mounted.close(); }
@@ -101,8 +100,7 @@ test('a successful status check shows when an uncertain change is still unset', 
     assert.equal(writes, 1);
     assert.equal(fixture.toggle.value, true);
     assert.equal(fixture.toggle.disabled, false);
-    assert.match(fixture.inline.message, /still on/);
-    assert.equal(fixture.banner, undefined);
+    assert.match(fixture.banner.message, /still on/);
   } finally { await mounted.close(); }
 });
 
@@ -122,7 +120,7 @@ test('a failed initial load offers a screen-level retry', async () => {
   } finally { await mounted.close(); }
 });
 
-test('a phone-alert error stays next to the phone switch', async () => {
+test('a phone-alert error shows a notice and restores the switch state', async () => {
   globalThis.fixture = {
     phoneState: 'off',
     read: async () => ({ ...defaults }),
@@ -133,8 +131,7 @@ test('a phone-alert error stays next to the phone switch', async () => {
     await act(async () => fixture.phone.onChange(true));
     assert.equal(fixture.phone.value, false);
     assert.equal(fixture.phone.disabled, false);
-    assert.match(fixture.inline.message, /couldn’t check phone alerts/i);
-    assert.equal(fixture.banner, undefined);
+    assert.match(fixture.banner.message, /couldn’t check phone alerts/i);
   } finally { await mounted.close(); }
 });
 

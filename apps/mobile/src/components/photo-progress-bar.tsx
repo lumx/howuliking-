@@ -1,17 +1,25 @@
 import { useEffect } from 'react';
 import { Text, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
-import { spacing, themedStyles, typography } from '@/theme';
+import { GalleryIcon } from '@/components/gallery-icon';
+import { IconLabel } from '@/components/icon-label';
+import { StepList } from '@/components/step-list';
+import { spacing, themedStyles, typography, useColors } from '@/theme';
 
-const sendStages = ['preparing', 'uploading', 'checking'] as const;
-export type PhotoProgress = { label: string; percent?: number; stage?: typeof sendStages[number] };
+const sendStages = [
+  { id: 'preparing', label: 'Prepare photo' },
+  { id: 'uploading', label: 'Upload photo' },
+  { id: 'checking', label: 'Confirm and send' },
+] as const;
+type SendStage = typeof sendStages[number]['id'];
+export type PhotoProgress = { label: string; percent?: number; stage?: SendStage };
 
 export function PhotoProgressBar({ label, percent, stage, overlay, showPercent }: PhotoProgress & {
   overlay?: boolean; showPercent?: boolean;
 }) {
   const styles = useStyles();
-  const segments = stage ? sendStages : ['local'];
-  const active = stage ? sendStages.indexOf(stage) : 0;
+  const segments = stage ? sendStages.map(step => step.id) : ['local'];
+  const active = stage ? segments.indexOf(stage) : 0;
   return <View accessible accessibilityRole="progressbar" accessibilityLabel={label}
     accessibilityValue={percent === undefined ? undefined : { min: 0, max: 100, now: percent }}
     pointerEvents="none" style={[styles.row, overlay && styles.overlay]}>
@@ -21,6 +29,24 @@ export function PhotoProgressBar({ label, percent, stage, overlay, showPercent }
     </View>
     {showPercent && percent !== undefined && <Text accessible={false} style={styles.percent}>{percent}%</Text>}
   </View>;
+}
+
+export function PhotoProgressSummary({ label, percent, stage }: PhotoProgress) {
+  const styles = useStyles();
+  if (stage) return <StepList steps={sendStages} current={stage} currentLabel={label} percent={percent} progress />;
+  return <View style={styles.summary}>
+    <PhotoProgressBar label={label} percent={percent} />
+    <Text accessibilityLiveRegion={percent === undefined ? 'polite' : 'none'} style={styles.percent}>
+      {label}{percent !== undefined && ` ${percent}%`}
+    </Text>
+  </View>;
+}
+
+export function PhotoUploadedStatus() {
+  const styles = useStyles();
+  const colors = useColors();
+  return <IconLabel label="Photo uploaded" icon={<GalleryIcon name="checkmark-circle-outline" color={colors.scoreHigh} size={18} />}
+    lineHeight={typography.caption.lineHeight} iconSize={18} labelStyle={styles.percent} accessibilityLiveRegion="polite" compact />;
 }
 
 function ProgressSegment({ percent, overlay }: { percent?: number; overlay?: boolean }) {
@@ -47,6 +73,7 @@ function ProgressSegment({ percent, overlay }: { percent?: number; overlay?: boo
 }
 
 const useStyles = themedStyles(colors => ({
+  summary: { gap: spacing.sm },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   bar: { flex: 1, flexDirection: 'row', gap: spacing.xs },
   percent: { ...typography.caption, color: colors.muted },

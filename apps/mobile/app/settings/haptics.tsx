@@ -4,7 +4,7 @@ import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-nativ
 import { ActionRow } from '@/components/action-row';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
-import { Button, FieldError, Header, Notice, ScrollScreen, Segments, ToggleRow } from '@/components/ui';
+import { Button, Header, Notice, ScrollScreen, Segments, ToggleRow } from '@/components/ui';
 import {
   hapticSettingsAvailable, loadHapticPreferences, previewHaptic, saveHapticPreference, useHapticPreferences,
   type HapticKind, type HapticStrength,
@@ -65,7 +65,7 @@ export default function HapticSettings() {
                 </View>
               ))}
             </View>
-            {error ? <FieldError message={error} /> : null}
+            {error ? <Notice message={error} /> : null}
           </View>
         </> : !hapticSettingsAvailable ? <Text style={styles.detail}>Haptic feedback is unavailable on this device.</Text>
           : error ? <Notice message={error} action={{ label: 'Retry', onPress: () => { void loadHapticPreferences(); } }} />
@@ -75,7 +75,7 @@ export default function HapticSettings() {
             setPhoneError(false);
             void openPushSettings().catch(() => setPhoneError(true));
           }} />
-          {phoneError ? <FieldError message="Couldn’t open system notification settings." /> : null}
+          {phoneError ? <Notice message="Couldn’t open system notification settings." /> : null}
         </View> : null}
       </View>
     </ScrollScreen>

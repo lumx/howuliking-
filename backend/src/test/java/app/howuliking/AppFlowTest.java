@@ -480,7 +480,9 @@ class AppFlowTest {
         UUID key = UUID.randomUUID();
         byte[] detail = jpeg(200, 120);
         byte[] thumbnail = jpeg(96, 96);
-        var round = queuedRound("queued-round", List.of(), List.of(group));
+        var closesAt = OffsetDateTime.now(ZoneOffset.UTC).plusDays(3).withNano(0);
+        var round = new HashMap<>(queuedRound("queued-round", List.of(), List.of(group)));
+        round.put("closesAt", closesAt.toString());
         MediaUploadStatus job = parseUpload(http.perform(reserveUpload(host, key, "ROUND", detail, thumbnail, round))
                 .andExpect(status().isAccepted()).andReturn());
         transfer(job, detail, null);
@@ -497,7 +499,8 @@ class AppFlowTest {
         assertThat(id).isNotNull();
         http.perform(get("/v1/rounds/published").with(as(host)).header("Idempotency-Key", "queued-round"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id.toString()));
-        http.perform(get("/v1/rounds/{id}", id).with(as(original))).andExpect(status().isOk());
+        var invited = http.perform(get("/v1/rounds/{id}", id).with(as(original))).andExpect(status().isOk()).andReturn();
+        assertThat(OffsetDateTime.parse(field(invited, "closesAt")).toInstant()).isEqualTo(closesAt.toInstant());
         http.perform(get("/v1/rounds/{id}", id).with(as(added))).andExpect(status().isNotFound());
         http.perform(reserveUpload(host, key, "ROUND", detail, thumbnail, round)).andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.roundId").value(id.toString())).andExpect(jsonPath("$.transfers").isEmpty());
@@ -506,6 +509,64 @@ class AppFlowTest {
         assertThat(jdbc.sql("select user_id from activity_items where kind = 'ROUND_SENT' and entity_id = :round")
                 .param("round", id).query(UUID.class).list()).containsExactly(host);
 
+    }
+
+    @Test
+    void expiredRoundDeadlinesRequireEditingAndCustomPublicationReplaysTheSameDeadline() throws Exception {
+        UUID host = profile("deadlinehost");
+        UUID voter = profile("deadlinevoter");
+        jdbc.sql("insert into friendships(user_id, friend_id) values (:host, :voter)")
+                .param("host", host).param("voter", voter).update();
+        byte[] detail = jpeg(200, 120);
+        byte[] thumbnail = jpeg(96, 96);
+        UUID upload = UUID.randomUUID();
+        var intention = new HashMap<>(queuedRound("deadline-queued", List.of(voter), List.of()));
+        intention.put("closesAt", "2000-01-01T12:00:00Z");
+        http.perform(reserveUpload(host, upload, "ROUND", detail, thumbnail, intention))
+                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("ROUND_DEADLINE_PASSED"));
+
+        var deadline = OffsetDateTime.now(ZoneOffset.UTC).plusDays(1).withNano(0);
+        intention.put("closesAt", deadline.toString());
+        var pending = parseUpload(http.perform(reserveUpload(host, upload, "ROUND", detail, thumbnail, intention))
+                .andExpect(status().isAccepted()).andReturn());
+        jdbc.sql("""
+                update media_uploads set payload = jsonb_set(payload, '{input,round,closesAt}', to_jsonb(cast(:deadline as text)))
+                where id = :id
+                """).param("id", pending.getId()).param("deadline", "2000-01-01T12:00:00Z").update();
+        transfer(pending, detail, thumbnail);
+        var expired = awaitUpload(host, pending.getId());
+        assertThat(expired.getErrorCode()).isEqualTo("ROUND_DEADLINE_PASSED");
+        assertThat(expired.getRoundId()).isNull();
+
+        UUID asset = transferAndAwait(host, UUID.randomUUID(), "ROUND", detail, thumbnail).getAssetId();
+        var draft = new HashMap<>(intention);
+        draft.remove("publishKey");
+        draft.put("assetId", asset);
+        draft.put("closesAt", "2000-01-01T12:00:00Z");
+        var send = post("/v1/rounds").with(as(host)).header("Idempotency-Key", "deadline-direct")
+                .contentType(MediaType.APPLICATION_JSON);
+        http.perform(send.content(json.writeValueAsString(draft))).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("ROUND_DEADLINE_PASSED"));
+        draft.put("closesAt", deadline.toString());
+        var original = http.perform(send.content(json.writeValueAsString(draft))).andExpect(status().isOk()).andReturn();
+        assertThat(OffsetDateTime.parse(field(original, "closesAt")).toInstant()).isEqualTo(deadline.toInstant());
+        draft.put("closesAt", deadline.withOffsetSameInstant(ZoneOffset.ofHours(2)).toString());
+        http.perform(send.content(json.writeValueAsString(draft))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(field(original, "id")));
+        draft.put("closesAt", deadline.plusMinutes(1).toString());
+        http.perform(send.content(json.writeValueAsString(draft))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
+
+        UUID roundId = UUID.fromString(field(original, "id"));
+        jdbc.sql("update rounds set closes_at = now() - interval '1 minute' where id = :id").param("id", roundId).update();
+        http.perform(get("/v1/rounds/{id}", roundId).with(as(voter))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
+        var rounds = context.getBean(app.howuliking.rounds.RoundService.class);
+        rounds.closeExpired();
+        rounds.closeExpired();
+        assertThat(jdbc.sql("""
+                select count(*) from activity_items where user_id = :host and entity_id = :id and kind = 'ROUND_CLOSED'
+                """).param("host", host).param("id", roundId).query(Integer.class).single()).isEqualTo(1);
     }
 
     @Test
@@ -1387,6 +1448,8 @@ class AppFlowTest {
                 .contentType(MediaType.APPLICATION_JSON).content(draft))
                 .andExpect(status().isOk()).andReturn();
         String round = field(published, "id");
+        assertThat(OffsetDateTime.parse(field(published, "closesAt")).toInstant())
+                .isEqualTo(OffsetDateTime.parse(field(published, "openedAt")).toInstant().plusSeconds(14 * 24 * 3600));
         http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "karaoke-once")
                 .contentType(MediaType.APPLICATION_JSON).content(draft))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(round));

@@ -3,6 +3,7 @@ import { File, Paths } from 'expo-file-system';
 import type { QuestionDraft } from '@/question-draft';
 import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
 import { isPhotoFrame, type PhotoFrame } from '@/photo-framing';
+import { isPhotoOverlay, maxPhotoOverlays, type PhotoOverlay } from '@/photo-overlays';
 
 export const roundReceiptStorageKey = (accountId: string) => `hul-round-send-receipt-${accountId}`;
 
@@ -50,10 +51,12 @@ export async function clearPendingRoundUpload(accountId: string) {
 
 export type RoundDraft = QuestionDraft & {
   title: string;
+  closesAt?: string;
   photoName?: string;
   photoDetailName?: string;
   photoThumbnailName?: string;
   photoFrame?: PhotoFrame;
+  photoOverlays?: PhotoOverlay[];
   photoUploadKey?: string;
   photoRejected?: boolean;
   textRejected?: boolean;
@@ -143,10 +146,17 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
       || !Array.isArray(draft.groupIds) || !draft.groupIds.every((id) => typeof id === 'string')
       || !['moment', 'questions', 'send'].includes(draft.step)) return undefined;
     if (draft.photoName !== undefined && typeof draft.photoName !== 'string') return undefined;
+    if (draft.closesAt !== undefined && (typeof draft.closesAt !== 'string' || !Number.isFinite(Date.parse(draft.closesAt)))) {
+      delete draft.closesAt;
+    }
     if (draft.photoDetailName !== undefined && typeof draft.photoDetailName !== 'string') return undefined;
     if (draft.photoThumbnailName !== undefined && typeof draft.photoThumbnailName !== 'string') return undefined;
     if (draft.photoUploadKey !== undefined && (typeof draft.photoUploadKey !== 'string' || !/^[a-f0-9-]{36}$/i.test(draft.photoUploadKey))) delete draft.photoUploadKey;
     if (draft.photoFrame !== undefined && !isPhotoFrame(draft.photoFrame)) return undefined;
+    if (draft.photoOverlays !== undefined && (!Array.isArray(draft.photoOverlays)
+      || draft.photoOverlays.length > maxPhotoOverlays || !draft.photoOverlays.every(isPhotoOverlay))) {
+      delete draft.photoOverlays;
+    }
     if (draft.publishRecipientIds !== undefined && (!Array.isArray(draft.publishRecipientIds)
       || !draft.publishRecipientIds.every((id) => typeof id === 'string'))) return undefined;
     if (draft.pendingPrompt !== undefined && typeof draft.pendingPrompt !== 'string') return undefined;

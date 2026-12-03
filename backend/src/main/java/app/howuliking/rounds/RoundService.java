@@ -2,6 +2,7 @@ package app.howuliking.rounds;
 
 import java.math.BigDecimal;
 import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
@@ -44,6 +45,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class RoundService {
     private static final int AUDIENCE_LIMIT = 100;
+    private static final long DEFAULT_VOTING_HOURS = 14 * 24;
     private final TransactionTemplate transactions;
     private final JdbcClient jdbc;
     private final MediaService media;
@@ -112,6 +114,9 @@ public class RoundService {
                 sortedIds(selection.getGroupIds()));
         if (request.getSourceEditionId()!=null || request.getMeasurementRevision()!=null)
             fingerprint=replay.fingerprint(fingerprint,request.getSourceEditionId(),request.getMeasurementRevision());
+        var requestedClose = request.getClosesAt();
+        if (requestedClose != null)
+            fingerprint = replay.fingerprint(fingerprint, requestedClose.toInstant().toString());
         boolean textFlagged = screening.checkText(TextSurface.ROUND, title, String.join(" ", questions));
         var existing = published(owner, key);
         if (existing.isPresent()) {
@@ -137,18 +142,20 @@ public class RoundService {
                     .param("edition", request.getSourceEditionId()).query(UUID.class).optional().orElse(null);
         locks.lockAll(owner, selectedAtSend == null ? candidates : selectedAtSend, sourceAuthor);
         // A replay can arrive while the original transaction still holds these locks.
-        if (selectedAtSend != null) {
-            existing = published(owner, key);
-            if (existing.isPresent()) return replayRound(owner, existing.get(), fingerprint);
-        }
+        existing = published(owner, key);
+        if (existing.isPresent()) return replayRound(owner, existing.get(), fingerprint);
         Set<UUID> lockedCandidates = Set.copyOf(candidates);
         List<UUID> recipients = eligible(owner, audience, null, lockedCandidates);
         requirePublicationAudience(recipients, selectedAtSend);
+        var publishedAt = jdbc.sql("select clock_timestamp()").query(OffsetDateTime.class).single();
+        validateDeadline(requestedClose, publishedAt.toInstant());
+        var closesAt = requestedClose == null ? publishedAt.plusHours(DEFAULT_VOTING_HOURS) : requestedClose;
         var created = jdbc.sql("""
-                insert into rounds (owner_id, title, asset_id, closes_at, publish_key, publish_fingerprint, collection_enabled)
-                values (:owner, :title, :asset, now() + interval '24 hours', :key, :fingerprint, :measure)
+                insert into rounds (owner_id, title, asset_id, created_at, closes_at, publish_key, publish_fingerprint, collection_enabled)
+                values (:owner, :title, :asset, :publishedAt, :closesAt, :key, :fingerprint, :measure)
                 on conflict (owner_id, publish_key) do nothing returning id
                 """).param("owner", owner).param("title", title).param("asset", request.getAssetId()).param("key", key)
+                .param("publishedAt", publishedAt).param("closesAt", closesAt)
                 .param("measure", measure).param("fingerprint", fingerprint).query(UUID.class).optional();
         if (created.isEmpty()) {
             return replayRound(owner, published(owner, key).orElseThrow(), fingerprint);
@@ -327,6 +334,13 @@ public class RoundService {
     public static void ensureOpen(RoundState round) {
         if (!round.open()) {
             throw new ApiFailure(HttpStatus.CONFLICT, "VOTING_ENDED", "Voting has ended.");
+        }
+    }
+
+    public static void validateDeadline(OffsetDateTime deadline, Instant now) {
+        if (deadline != null && !deadline.toInstant().isAfter(now)) {
+            throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "ROUND_DEADLINE_PASSED",
+                    "Choose a closing date and time in the future.");
         }
     }
 

@@ -9,7 +9,7 @@ import { exitScreen } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
 import { FeaturedInvitation } from '@/components/featured-invitation';
 import { GalleryBack } from '@/components/gallery-art';
-import { Button, ErrorState, Divider, Header, IconButton, Notice, Screen, SearchField, SectionHeading } from '@/components/ui';
+import { Button, ErrorState, Divider, Header, IconButton, iconButtonSize, Notice, OptionsButton, Screen, SearchField, SectionHeading } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
 import { useSession } from '@/state';
 import { listRowInsets, radius, spacing, themedStyles, typography, useColors } from '@/theme';
@@ -20,6 +20,7 @@ import { isNotificationId } from '@/push-open';
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const inboxTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 const inboxDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const eventRowGap = 10;
 
 const activityLabels = {
   FRIEND_REQUEST: { label: 'Friend request', icon: 'person-add-outline' },
@@ -121,7 +122,7 @@ function notificationSections(feed: ReturnType<typeof useHomeFeed>) {
   return sections;
 }
 
-export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDetail, emptyAction, searchVisible, focusSearch, searchAction, filterSummary, openedNotificationId }: {
+export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDetail, emptyAction, searchVisible, focusSearch, searchAction, afterSearch, filterSummary, openedNotificationId }: {
   feed: ReturnType<typeof useHomeFeed>;
   view: ActivityView | 'rounds';
   header?: ReactNode;
@@ -132,6 +133,7 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
   searchVisible: boolean;
   focusSearch?: boolean;
   searchAction?: ReactNode;
+  afterSearch?: ReactNode;
   filterSummary?: string;
   openedNotificationId?: string;
 }) {
@@ -182,8 +184,9 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
           {header}
           {searchVisible && <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
             value={feed.search} onChangeText={feed.setSearch} autoFocus={focusSearch} action={searchAction} />}
+          {afterSearch}
           {filterSummary ? <Text style={styles.summary}>{filterSummary}</Text> : null}
-          {showHeaderError && feed.error ? <Notice message={feed.error}
+          {showHeaderError && feed.error ? <Notice transient message={feed.error}
             tone={isActivity && feed.errorKind === 'refresh' ? 'info' : 'error'} action={retry} /> : null}
         </>}
         ListEmptyComponent={!feed.ready ? (
@@ -199,6 +202,7 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
             <Text style={styles.emptyTitle}>{searching ? 'No matching results.' : emptyTitle}</Text>
             {emptyDetail && !searching ? <Text style={styles.emptyDetail}>{emptyDetail}</Text> : null}
             {emptyStateAction ? <Button {...emptyStateAction} variant="secondary" /> : null}
+            {searching && emptyAction ? <Button {...emptyAction} variant="ghost" /> : null}
           </View>
         )}
         ListFooterComponent={pageError && feed.error ? (
@@ -248,8 +252,9 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
   const person = friend ? item.label : item.roundHostName;
   const initials = person?.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toLocaleUpperCase();
   const active = view === 'active';
-  const unread = view === 'notifications' && item.unread === true;
-  const showDot = view === 'notifications' && showNotificationDot(item, markedReadAt);
+  const inbox = view === 'notifications';
+  const unread = inbox && item.unread === true;
+  const showDot = inbox && showNotificationDot(item, markedReadAt);
   const { markRead } = useActivityRead();
   const readNotificationId = unread ? item.id : undefined;
   let detail: string;
@@ -267,13 +272,14 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${unread ? 'Unread, ' : showDot ? 'New, ' : ''}${title}, ${detail}, ${dateTime.format(timestamp)}`}
-        style={({ pressed }) => [styles.eventRow, pressed && styles.pressed]}
+        style={({ pressed }) => [styles.eventRow, unread && styles.eventRowWithAction, pressed && styles.pressed]}
         onPress={() => {
           if (item.kind === 'FRIEND_REQUEST') router.push({ pathname: '/friends', params: {
             view: 'requests', requestId: item.entityId, readNotificationId,
           } });
           else if (friend) router.push({ pathname: '/friends', params: { readNotificationId } });
-          else router.push({ pathname: '/round/[id]', params: { id: item.entityId, readNotificationId } });
+          else router.push({ pathname: '/round/[id]', params: { id: item.entityId, readNotificationId,
+            ...(inbox && { source: 'notification' }) } });
         }}
       >
         {!active && <View style={styles.eventAvatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -283,16 +289,19 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
         <View style={styles.copy}>
           <View style={styles.eventHeading}>
             <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventTitle}>{title}</Text>
-            {showDot && <View style={styles.unreadDot} />}
+            {inbox && <View style={[styles.unreadDot, showDot && styles.visibleDot]} />}
           </View>
           <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>
           {when && <Text style={styles.eventDetail}>{when}</Text>}
         </View>
         {active ? <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />
-          : <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />}
+          : !unread && <View pointerEvents="none" style={inbox && styles.eventIndicator}>
+            <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />
+          </View>}
       </Pressable>
-      {unread && <IconButton label={`Mark ${title} as read`} icon="checkmark"
-        onPress={() => markRead(item.id)} />}
+      {unread && <View style={styles.eventAction}>
+        <IconButton label={`Mark ${title} as read`} icon="checkmark" onPress={() => markRead(item.id)} />
+      </View>}
     </View>
   );
 }
@@ -355,16 +364,7 @@ function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateE
           <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             <Text style={[styles.badge, !round.hidden && round.status === 'OPEN' && styles.open]}>{status}</Text>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${round.title} options`}
-            accessibilityState={{ disabled: updatePending }}
-            style={({ pressed }) => [styles.menu, pressed && styles.pressed]}
-            disabled={updatePending}
-            onPress={() => setShowOptions(true)}
-          >
-            <GalleryIcon name="ellipsis-horizontal" size={20} color={colors.muted} />
-          </Pressable>
+          <OptionsButton label={`Options for ${round.title}`} disabled={updatePending} onPress={() => setShowOptions(true)} />
         </View>
         <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" />
       </View>
@@ -419,9 +419,13 @@ const useStyles = themedStyles((colors) => ({
   emptyDetail: { ...typography.body, color: colors.muted, textAlign: 'center' },
   emptyTitle: { ...typography.item, color: colors.ink, fontWeight: '600', textAlign: 'center' },
   eventContainer: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.line },
-  eventRow: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 68, paddingVertical: spacing.sm, ...listRowInsets, gap: 10 },
+  eventRow: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 68, paddingVertical: spacing.sm, ...listRowInsets, gap: eventRowGap },
+  eventRowWithAction: { paddingEnd: eventRowGap },
+  eventIndicator: { width: iconButtonSize, alignItems: 'center' },
+  eventAction: { marginEnd: listRowInsets.paddingHorizontal },
   eventHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  unreadDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.action },
+  unreadDot: { width: 7, height: 7, borderRadius: 4 },
+  visibleDot: { backgroundColor: colors.action },
   eventAvatar: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: '#262333',
     backgroundColor: '#D7BDF7', alignItems: 'center', justifyContent: 'center' },
   eventInitials: { fontSize: 15, color: '#211D31', fontWeight: '800' },
@@ -447,8 +451,5 @@ const useStyles = themedStyles((colors) => ({
     justifyContent: 'center', alignItems: 'center',
   },
   photo: StyleSheet.absoluteFill,
-  menu: {
-    width: 48, height: 48, borderRadius: radius.control, alignItems: 'flex-end', justifyContent: 'center',
-  },
   swipe: { width: 84, gap: 4, alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs, backgroundColor: colors.actionSoft },
 }));

@@ -82,17 +82,17 @@ registerProvider('template-discovery.tsx', {
   '@/client-policy': 'export const searchDebounceMs = 1;',
   '@/use-focused-reload': `export * from ${JSON.stringify(import.meta.resolve('../src/use-focused-reload.ts'))};`,
   './template-tags': 'export const TagPicker = ({ onChange }) => { fixture.changeTags = onChange; return null; }, TemplateTags = () => null, templateTagLabel = id => id;',
-  './template-art': `export const TemplateCover = () => null, TemplateThumbnail = ({ template, preferTopic }) => {
-    fixture.thumbnails?.set(template.id, preferTopic);
+  './template-art': `export const TemplateCover = () => null, TemplateThumbnail = ({ template }) => {
+    fixture.thumbnails?.add(template.id);
     return null;
   };`,
   './listing-podium': `import { useLayoutEffect } from ${react};
     export const templatePositions = [1, 2, 3];
-    export function TemplateHighlight({template, position, expanded, useCount, discovery, preferTopic}) {
+    export function TemplateHighlight({template, position, expanded, useCount, discovery}) {
       useLayoutEffect(() => {
-        fixture.podium.set(template.id, {position, expanded, useCount, discovery, preferTopic});
+        fixture.podium.set(template.id, {position, expanded, useCount, discovery});
         return () => { fixture.podium.delete(template.id); };
-      }, [template.id, position, expanded, useCount, discovery, preferTopic]);
+      }, [template.id, position, expanded, useCount, discovery]);
       return null;
     }`,
   './dialog': 'export const Dialog = ({children, onClose}) => { fixture.done = onClose; return children; };',
@@ -418,7 +418,7 @@ test('Discover medals follow the server order across pages and open a usable tem
   const requests = [];
   const fixture = globalThis.fixture = {
     podium: new Map(), previews: new Map(), reports: new Map(), sorts: new Map(), text: new Set(), cardStyles: new Map(),
-    headings: new Set(), thumbnails: new Map(),
+    headings: new Set(), thumbnails: new Set(),
     read: shareId => ({ listing: entries.find(entry => entry.shareId === shareId), questions: ['Your pick?'] }),
     savePhoneCopy: (_owner, _session, detail) => 'phone-' + detail.listing.id,
     search(cursor, params) {
@@ -445,8 +445,8 @@ test('Discover medals follow the server order across pages and open a usable tem
     assert.deepEqual(fixture.list.data.map(item => item.id), entries.map(item => item.id));
     assert.deepEqual(ranks(), [1, 2, 3, undefined, undefined]);
     assert.deepEqual([...fixture.podium.values()].map(item => item.useCount), [9, 9, 3]);
-    assert.ok([...fixture.podium.values()].every(item => item.discovery && item.preferTopic));
-    assert.equal(fixture.thumbnails.get(fourth.id), true);
+    assert.ok([...fixture.podium.values()].every(item => item.discovery));
+    assert.ok(fixture.thumbnails.has(fourth.id));
     assert.ok(fixture.headings.has('From the directory'));
     assert.ok(fixture.text.has('1 question · 2 measured uses'));
     assert.ok([...fixture.previews.keys()].filter(label => label.includes('Trivia')).every(label => !label.includes('measured')));

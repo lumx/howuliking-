@@ -36,6 +36,7 @@ const bridges = {
   '@/use-directory': `export const PageControls = () => null;
     export const useDirectory = (kind, search, enabled) => ({
       items: kind === 'requests' && enabled && people.request ? [people.request]
+        : kind === 'friends' && enabled ? (people.friends ?? [])
         : kind === 'people' && enabled ? (people.matches?.[search] ?? []) : [],
       refresh: async () => { ++people.refreshes; if (kind === 'people' && people.afterRefresh) people.matches = people.afterRefresh; },
       remove: () => { people.request = undefined; }
@@ -55,6 +56,7 @@ const bridges = {
     export const ErrorState = ({ message, action }) => { people.error = { message, action }; return null; };
     export const ButtonRow = container, KeyboardLayout = container, Screen = container, ScrollScreen = container;
     export const Header = () => null, IconButton = () => null,
+      OptionsButton = ({ label, onPress, children }) => { people.buttons.set(label, onPress); return children; },
       Notice = props => { people.notices.push(props); return null; },
       FieldError = ({ message }) => { people.inline.push(message); return null; },
       SearchField = props => { people.field = props; return null; }, SectionHeading = () => null, Segments = () => null;`,
@@ -94,6 +96,20 @@ function screen() {
   };
   return link.resolve;
 }
+
+test('the friend row opens its actions from the shared options control', async () => {
+  screen();
+  people.params.view = 'friends';
+  people.friends = [{ id: 'friend', displayName: 'Sam', username: 'sam' }];
+  const app = await mountProvider(Friends, () => {});
+  try {
+    await act(async () => people.buttons.get('Options for Sam')());
+    assert.equal(people.confirmation.title, 'Sam');
+    assert.ok(people.buttons.get('Remove friend'));
+    assert.ok(people.buttons.get('Block'));
+    assert.ok(people.buttons.get('Report'));
+  } finally { await app.close(); }
+});
 
 test('Back closes lookup and suppresses a friend link that arrives later', async () => {
   const finish = screen();
@@ -151,14 +167,14 @@ test('no search results and share failures are shown independently', async () =>
     assert.ok(people.text.includes('No matching accounts.'));
     await act(async () => people.buttons.get('Share invite link')());
     assert.equal(people.field.value, 'missing');
-    assert.ok(people.inline.includes('Sharing is unavailable.'));
+    assert.ok(people.notices.some(({ message }) => message === 'Sharing is unavailable.'));
     assert.equal(people.keyboardDismissed, 0);
   } finally {
     await app.close();
   }
 });
 
-test('an uncertain friend request stays beside the match and refreshes its status', async () => {
+test('an uncertain friend request reports the failure and refreshes its status', async () => {
   screen();
   people.matches = { riv: [{ id: 'target', username: 'river', displayName: 'River', relationship: 'NONE' }] };
   people.relationshipFailure = { problem: { message: 'Couldn’t send the friend request.', status: 500 } };
@@ -168,7 +184,7 @@ test('an uncertain friend request stays beside the match and refreshes its statu
     assert.ok(people.text.includes('River'));
     await act(async () => people.buttons.get('Send request')());
     assert.equal(people.field.value, '@riv');
-    assert.ok(people.inline.some(message => /couldn’t confirm the request/i.test(message)));
+    assert.ok(people.notices.some(({ message }) => /couldn’t confirm the request/i.test(message)));
     assert.equal(people.refreshes, 1);
   } finally {
     await app.close();
@@ -187,7 +203,7 @@ test('a refreshed lookup that confirms a sent request clears the uncertain messa
     await act(async () => people.buttons.get('Send request')());
     assert.equal(people.refreshes, 1);
     assert.ok(people.buttons.has('Request sent'));
-    assert.equal(people.inline.some(message => /couldn’t confirm the request/i.test(message)), false);
+    assert.equal(people.notices.some(({ message }) => /couldn’t confirm the request/i.test(message)), false);
   } finally { await app.close(); }
 });
 

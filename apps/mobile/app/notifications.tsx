@@ -4,7 +4,7 @@ import { Text, View } from 'react-native';
 import { AccountScreen } from '@/components/account-screen';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
-import { Button, FieldError, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
+import { Button, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
 import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { api } from '@/api';
 import { openPushSettings, pushEnabled } from '@/push-platform';
@@ -181,7 +181,7 @@ function NotificationPreferences() {
         setPhoneError(undefined);
         void openPushSettings().catch(() => setPhoneError('Open Settings on your phone to allow notifications.'));
       }} /> : null}
-      {phoneError ? <FieldError message={phoneError} /> : null}
+      {phoneError ? <Notice message={phoneError} /> : null}
       <Text accessibilityRole="header" style={styles.section}>Which alerts to send to your phones</Text>
       <Text style={styles.note}>These choices apply to every phone where you turn on alerts for this account.</Text>
       {preferences ? choices.map(({ key, label, detail }) => (
@@ -190,7 +190,7 @@ function NotificationPreferences() {
             <ToggleRow label={label} detail={detail} value={saving[key] ?? preferences[key]} busy={saving[key] !== undefined}
               disabled={loadState !== 'ready'} onChange={(value) => { void toggle(key, value); }} style={styles.row} />
           )}
-          {preferenceErrors[key] ? <FieldError message={preferenceErrors[key]} /> : null}
+          {preferenceErrors[key] ? <Notice message={preferenceErrors[key]} /> : null}
         </View>
       )) : loadState === 'loading' && (sessionId || demoMode) ? (
         <Text accessibilityLiveRegion="polite" style={styles.note}>Loading preferences…</Text>

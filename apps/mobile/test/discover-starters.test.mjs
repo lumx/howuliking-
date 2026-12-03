@@ -34,13 +34,13 @@ test('starter cards preview the built-in sets in order with topics and no measur
       ['button', 'Karaoke, how u liking? · 3 questions'],
       ['button', 'Sunday brunch, 3 questions'],
     ]);
-    assert.deepEqual(fixture.highlights.map(({ position, template, discovery, preferTopic, useCount }) =>
-      [position, template.tagIds[0], discovery, preferTopic, useCount]), [
-      [1, 'games', true, true, undefined],
-      [2, 'cooking', true, true, undefined],
-      [3, 'karaoke', true, true, undefined],
+    assert.deepEqual(fixture.highlights.map(({ position, template, discovery, useCount }) =>
+      [position, template.tagIds[0], discovery, useCount]), [
+      [1, 'games', true, undefined],
+      [2, 'cooking', true, undefined],
+      [3, 'karaoke', true, undefined],
     ]);
-    assert.deepEqual(fixture.thumbnails.map(({ template, preferTopic }) => [template.tagIds[0], preferTopic]), [['brunch', true]]);
+    assert.deepEqual(fixture.thumbnails.map(({ template }) => template.tagIds[0]), ['brunch']);
     for (const { onPress } of fixture.buttons) onPress();
     assert.deepEqual(opened, [
       '6986dde7-62c6-4560-8431-67f2d9eaecf6',

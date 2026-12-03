@@ -37,7 +37,7 @@ registerProvider('profile-photo-field.tsx', {
   '@/api-errors': 'export const describeApiError = async (cause) => cause',
   '@/components/profile-avatar': 'export const ProfileAvatar = null',
   '@/components/photo-framing-editor': 'export const CropPreview = null, PhotoFramingEditor = null, usePhotoSize = null',
-  '@/components/ui': 'export const Button = null, ButtonRow = null, FieldError = null, useContentWidth = () => ({})',
+  '@/components/ui': 'export const Button = null, ButtonRow = null, Notice = null, useContentWidth = () => ({})',
   '@/theme': 'export const themedStyles = () => {}, typography = {}, spacing = {}',
   '@/prepare-photo': 'export class PhotoPreparationError extends Error {}',
   '@/photo-framing': `export * from ${JSON.stringify(import.meta.resolve('../src/photo-framing.ts'))}`,

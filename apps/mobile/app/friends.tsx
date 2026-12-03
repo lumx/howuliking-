@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, AppState, BackHandler, Keyboard, Platform, Pressable, SectionList, Share, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, BackHandler, Keyboard, Platform, SectionList, Share, Text, View, useWindowDimensions } from 'react-native';
 import { PageControls, useDirectory } from '@/use-directory';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { CommonActions } from 'expo-router/react-navigation';
 import { createURL } from 'expo-linking';
 import { type FriendDecision, type FriendRequest, type PersonLookup } from '@howuliking/api-client';
-import { Button, ButtonRow, FieldError, Header, IconButton, KeyboardLayout, Notice, Screen, ScrollScreen, SearchField, SectionHeading, Segments } from '@/components/ui';
+import { Button, ButtonRow, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScrollScreen, SearchField, SectionHeading, Segments } from '@/components/ui';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack, IconSticker } from '@/components/gallery-art';
@@ -354,13 +354,11 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
                 : `Send friend request to ${person.displayName}`}
               disabled={Boolean(pending) || matches.loading || Boolean(matches.error)} onPress={() => void updateRelationship(person)} />}
       </View>
-      {visibleRelationshipError?.id === person.id && <FieldError message={visibleRelationshipError.message} />}
     </View>)}
-    {visibleRelationshipError && !matches.items.some(person => person.id === visibleRelationshipError.id) &&
-      <Notice message={visibleRelationshipError.message} />}
+    {visibleRelationshipError && <Notice message={visibleRelationshipError.message} />}
     <PageControls page={matches} section />
     <Button label="Share invite link" variant="ghost" busy={sharing} disabled={sharing || working} onPress={shareFriendLink} />
-    {shareError ? <FieldError message={shareError} /> : null}
+    {shareError ? <Notice message={shareError} /> : null}
   </ScrollScreen>;
 
   return (
@@ -411,15 +409,17 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
               error={requestError?.id === item.request.id ? requestError.message : undefined}
               working={working} onDecision={(decision) => chooseDecision(item.request.id, decision)} />
           ) : (
-            <Pressable style={styles.friend} disabled={!sessionId || working} accessibilityRole="button"
-              accessibilityLabel={item.person.id === recentFriend?.id
-                ? `${item.person.displayName}, @${item.person.username}` : item.person.displayName}
-              accessibilityHint="Opens friend options" onPress={() => {
-                setFriendError('');
-                setFriendDialog({ person: item.person, action: 'options', current: capture() });
-              }}>
-              <FriendRow {...item.person} sessionId={sessionId} showHandle={item.person.id === recentFriend?.id} />
-            </Pressable>
+            <View style={styles.friend}>
+              <OptionsButton disabled={!sessionId || working} label={item.person.id === recentFriend?.id
+                ? `Options for ${item.person.displayName}, @${item.person.username}` : `Options for ${item.person.displayName}`}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setFriendError('');
+                  setFriendDialog({ person: item.person, action: 'options', current: capture() });
+                }}>
+                <FriendRow {...item.person} sessionId={sessionId} showHandle={item.person.id === recentFriend?.id} />
+              </OptionsButton>
+            </View>
           )}
           ListFooterComponent={<>
             {!(view === 'friends' ? people.length : requests.length) && (page.loading
@@ -483,7 +483,7 @@ function FriendRequestCard({ request, incoming, working, onDecision, error }: {
   return (
     <View style={styles.request}>
       <FriendRow {...(incoming ? request.sender : request.recipient)} showHandle />
-      {error ? <FieldError message={error} /> : null}
+      {error ? <Notice message={error} /> : null}
       <View style={styles.requestActions}>
         {incoming ? <ButtonRow>
           <Button label="Decline" variant="ghost" onPress={() => onDecision('DECLINE')} disabled={working} />
@@ -515,7 +515,7 @@ const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
   tabs: { flexDirection: 'row', marginBottom: spacing.md },
   request: { ...listRowInsets, paddingVertical: spacing.md },
-  friend: { ...listRowInsets, minHeight: 53, borderBottomWidth: 1, borderColor: colors.line, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  friend: { ...listRowInsets, minHeight: 53, borderBottomWidth: 1, borderColor: colors.line, paddingVertical: 2, justifyContent: 'center' },
   person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
   friendCopy: { flex: 1, minWidth: 0 },
   name: { ...typography.item, color: colors.ink },

@@ -4,6 +4,7 @@ import { Text, TextInput } from 'react-native';
 import { AccountScreen } from '@/components/account-screen';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
+import { StepList } from '@/components/step-list';
 import { Button, Header, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
@@ -38,7 +39,13 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
   const [needsCode, setNeedsCode] = useState(verifyCurrent && !codeSent);
   const [resent, setResent] = useState(false);
   const verificationAddress = verifyCurrent ? session.email : step === 'currentCode' ? previousEmail : nextEmail;
-  const screenTitle = verifyCurrent ? 'Verify current email' : step === 'address' ? 'Change email' : step === 'currentCode' ? '1 of 2 · Current email' : '2 of 2 · New email';
+  const verificationHelp = needsCode ? `Request a verification code for ${verificationAddress}.`
+    : `Enter the code sent to ${verificationAddress}.`;
+  const screenTitle = verifyCurrent ? 'Verify current email' : 'Change email';
+  const verificationSteps = [
+    { id: 'currentCode', label: 'Verify current email', detail: step === 'newCode' ? previousEmail : undefined },
+    { id: 'newCode', label: 'Verify new email' },
+  ];
 
   function showFieldError(message: string) {
     setFieldError(message);
@@ -108,7 +115,7 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
     <ScrollScreen keyboard accent="email">
       <GalleryBack disabled={busy} onPress={() => exitScreen(router, '/settings')} />
       <Header banner="email" title={screenTitle} />
-      {alreadyVerified ? <Notice message="Your email is verified." tone="success" />
+      {alreadyVerified ? <Notice message="Your email is verified." tone="success" transient={false} />
         : !session.email ? <Notice message="There’s no email address available for this account." />
         : <>
           {step === 'address' ? (
@@ -117,9 +124,8 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
               autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" editable={!busy} />
           ) : (
             <>
-              {!verifyCurrent && step === 'newCode' && previousEmail && <Text style={styles.detail}>Verified · {previousEmail}</Text>}
-              <Text style={styles.detail}>{needsCode ? `Request a verification code for ${verificationAddress}.`
-                : `Enter the code sent to ${verificationAddress}.`}</Text>
+              {verifyCurrent ? <Text style={styles.detail}>{verificationHelp}</Text>
+                : <StepList steps={verificationSteps} current={step} description={verificationHelp} />}
               {!needsCode ? <VerificationCodeField key={step} ref={fieldRef} autoFocus error={fieldError}
                 label={verifyCurrent || step === 'currentCode' ? 'Code for current email' : 'Code for new email'}
                 value={code} onChangeText={value => { setCode(value); setError(undefined); setFieldError(''); }}

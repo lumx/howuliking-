@@ -3,6 +3,7 @@ import { useIsFocused } from 'expo-router';
 import { AccessibilityInfo, Modal, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, KeyboardLayout, TextField } from '@/components/ui';
+import { FeedbackScope } from '@/components/feedback';
 import { radius, spacing, themedStyles, typography } from '@/theme';
 
 type DialogProps = PropsWithChildren<{
@@ -45,30 +46,35 @@ export function AppDialog({ title, message, onClose, onDismiss, visible = true, 
       }
     }}>
       <SafeAreaView style={styles.overlay}>
-        <KeyboardLayout style={styles.layout}>
-          <View style={styles.panel} accessibilityViewIsModal>
-            {fixedHeader && header}
-            <Content style={styles.scroll} {...(scroll ? { keyboardShouldPersistTaps: 'handled' as const, bounces: false } : {})}>
-              {!fixedHeader && header}
-              {children}
-            </Content>
-            <Button label={closeLabel} variant="ghost" onPress={onClose} />
-          </View>
-        </KeyboardLayout>
+        <View style={styles.safeContent} accessibilityViewIsModal>
+          <FeedbackScope modal>
+            <KeyboardLayout style={styles.layout}>
+              <View style={styles.panel}>
+                {fixedHeader && header}
+                <Content style={styles.scroll} {...(scroll ? { keyboardShouldPersistTaps: 'handled' as const, bounces: false } : {})}>
+                  {!fixedHeader && header}
+                  {children}
+                </Content>
+                <Button label={closeLabel} variant="ghost" onPress={onClose} />
+              </View>
+            </KeyboardLayout>
+          </FeedbackScope>
+        </View>
       </SafeAreaView>
     </Modal>
   );
 }
 
-export function DialogPrompt({ label, submitLabel, maxLength, multiline, onSubmit, disabled }: {
+export function DialogPrompt({ label, submitLabel, maxLength, multiline, initialValue = '', onSubmit, disabled }: {
   label: string;
   submitLabel: string;
   maxLength: number;
   multiline?: boolean;
+  initialValue?: string;
   disabled?: boolean;
   onSubmit: (value: string) => void;
 }) {
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(initialValue);
   const trimmed = value.trim();
   const submit = () => {
     if (trimmed && !disabled) onSubmit(trimmed);
@@ -82,6 +88,7 @@ export function DialogPrompt({ label, submitLabel, maxLength, multiline, onSubmi
 
 const useStyles = themedStyles((colors) => ({
   overlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.55)' },
+  safeContent: { flex: 1 },
   layout: { justifyContent: 'center', padding: spacing.md },
   panel: { backgroundColor: colors.canvas, borderRadius: radius.surface, padding: spacing.md, maxHeight: '95%' },
   title: { ...typography.heading, color: colors.ink, marginBottom: spacing.md },

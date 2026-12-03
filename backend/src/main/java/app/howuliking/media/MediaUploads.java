@@ -3,6 +3,7 @@ package app.howuliking.media;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -74,6 +75,7 @@ class MediaUploads {
         if (fingerprintInput.get("round") instanceof tools.jackson.databind.node.ObjectNode roundNode) {
             if (input.getRound().getSourceEditionId() == null) roundNode.remove("sourceEditionId");
             if (input.getRound().getMeasurementRevision() == null) roundNode.remove("measurementRevision");
+            if (input.getRound().getClosesAt() == null) roundNode.remove("closesAt");
             roundNode.remove("audienceConfirmed");
         }
         String fingerprint = replay.fingerprint(fingerprintInput);
@@ -126,6 +128,7 @@ class MediaUploads {
                     .param("span", context.isValid() ? context.getSpanId() : null).update();
             if (inserted == 1) {
                 var roundInput = input.getRound();
+                if (roundInput != null) RoundService.validateDeadline(roundInput.getClosesAt(), clock.instant());
                 var audience = roundInput == null ? Set.<UUID>of()
                         : Set.copyOf(rounds.queuedAudience(owner, roundInput.getTitle(), roundInput.getQuestions(),
                                 roundInput.getRecipients(), roundInput.getAudienceConfirmed()));
@@ -144,6 +147,7 @@ class MediaUploads {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ROUND", "Check your questions and audience.");
         }
         var text = new RoundText(round.getTitle(), round.getQuestions());
+        if (round.getClosesAt() != null) round.setClosesAt(round.getClosesAt().withOffsetSameInstant(ZoneOffset.UTC));
         round.setTitle(text.title());
         round.setQuestions(text.questions());
         round.setRecipients(new RecipientSelection(selection.getFriendIds().stream().distinct().sorted().toList(),
@@ -259,7 +263,7 @@ class MediaUploads {
             if (intention != null) {
                 var request = new PublishRoundRequest(intention.getTitle(), claim.token(),
                         intention.getQuestions(), intention.getRecipients()).sourceEditionId(intention.getSourceEditionId())
-                        .measurementRevision(intention.getMeasurementRevision());
+                        .measurementRevision(intention.getMeasurementRevision()).closesAt(intention.getClosesAt());
                 var round = rounds.publishQueued(claim.owner(), intention.getPublishKey(), request, payload.audience());
                 if (!claim.token().equals(round.getAssetId())) {
                     throw new ApiFailure(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH", "This round was already sent.");

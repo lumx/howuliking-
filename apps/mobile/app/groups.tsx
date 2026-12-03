@@ -209,7 +209,7 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
         <Text style={styles.memberName}>{item.displayName}</Text>
       </View>}
       ListFooterComponent={<>
-        {unavailable ? <Notice message="This group is no longer available." tone="info"
+        {unavailable ? <ErrorState message="This group is no longer available."
           action={{ label: 'Back to Groups', onPress: onClose }} />
           : error ? <ErrorState message={error} action={{ label: 'Retry', onPress: retry }} />
           : (!current || members.loading) && <ActivityIndicator accessibilityLabel="Loading members" color={colors.action} />}

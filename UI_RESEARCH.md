@@ -2,6 +2,10 @@
 
 [Review the screen gallery](docs/design/screen-gallery.html) · [Full-app flow and Profile redesign](#full-app-flow-and-profile-redesign) · [Try the social screens](docs/design/social-flow-study.html) · [Earlier Home and ballot study](#visual-direction-for-the-first-private-beta)
 
+## Shared layouts for actions and status
+
+At larger text sizes, an icon beside the first line still points to the right label when the copy wraps. Shared button pairs stack when the measured width is too narrow. The full step list fits **Sending round** and **Change email**, where knowing what has already finished helps the person choose what to do next. Home uses a compact bar to leave room for rounds. The Android emulator component review covered standard text in light appearance and 160% text in dark appearance. iOS visual and screen-reader checks are still open. [Design rules and verification](docs/design/README.md#shared-button-icon-and-step-layouts) · [Change email demo](docs/design/screen-gallery.html#changeEmail)
+
 ## Notifications, feedback, friends and the launcher
 
 November 26, 2026. We compared the populated gallery, the Expo screens and the launcher mark at 48 and 24 pixels. The Android walkthrough records how the implementation behaves. Unaided discovery and comprehension still need beta participants. [Android verification](docs/adr/done/mobile-rehearsal-evidence.md#android-presentation-review--november-26-2026) · [Beta session tasks](docs/adr/todo/0008-beta-user-testing-and-release-evidence.md#a-session-a-tester-can-run)

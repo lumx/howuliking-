@@ -58,6 +58,7 @@ export type Template = { id: string; title: string; questions: Question[]; isPub
 type CreateRoundInput = {
   sourceEditionId?: string; measurementRevision?: string;
   audienceConfirmed?: boolean;
+  closesAt?: string;
   title: string;
   assetId: string;
   questions: Question[];
@@ -137,6 +138,7 @@ export const api = {
       publishRoundRequest: {
         title: body.title,
         audienceConfirmed: body.audienceConfirmed,
+        closesAt: body.closesAt ? new Date(body.closesAt) : undefined,
         assetId: body.assetId, sourceEditionId: body.measurementRevision ? body.sourceEditionId : undefined, measurementRevision: body.measurementRevision,
         questions: body.questions.map((item) => item.prompt),
         recipients: { friendIds: body.friendIds, groupIds: body.groupIds },

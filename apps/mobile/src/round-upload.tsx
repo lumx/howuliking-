@@ -13,6 +13,7 @@ import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepare
 import { clearRoundDraft, draftPhoto, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/round-delivery';
 import type { PhotoFrame } from '@/photo-framing';
+import type { PhotoOverlay } from '@/photo-overlays';
 import { useSession } from '@/state';
 
 type Pending = {
@@ -21,6 +22,7 @@ type Pending = {
   photoDetailName?: string;
   photoThumbnailName?: string;
   photoFrame?: PhotoFrame;
+  photoOverlays?: PhotoOverlay[];
   round: QueuedRoundInput;
   prepared?: MediaUploadInput;
   id?: string;
@@ -100,6 +102,10 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     ]).then(([saved, savedReceipt]) => {
       if (!active) return;
       const pending: Pending | undefined = saved ? JSON.parse(saved) : undefined;
+      if (pending?.round.closesAt) {
+        pending.round.closesAt = new Date(pending.round.closesAt);
+        if (pending.prepared?.round) pending.prepared.round.closesAt = pending.round.closesAt;
+      }
       current.current = pending;
       setJob(pending);
       setReceipt(savedReceipt);
@@ -196,7 +202,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           if (!photo && !(detail && thumbnail)) throw new PhotoPreparationError();
           const prepared = detail && thumbnail
             ? await prepareUploadFromFiles(detail.uri, thumbnail.uri, pending.key, pending.round)
-            : await prepareUpload(photo!.uri, pending.key, pending.round, pending.photoFrame);
+            : await prepareUpload(photo!.uri, pending.key, pending.round, pending.photoFrame, pending.photoOverlays);
           if (!active()) {
             if (current.current?.key !== pending.key || cancelling.current) discardUploadFiles(pending.key);
             return;
@@ -353,9 +359,10 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     try {
       const next: Pending = {
         key: randomUUID(), photoName: draft.photoName, photoDetailName: draft.photoDetailName,
-        photoThumbnailName: draft.photoThumbnailName, photoFrame: draft.photoFrame,
+        photoThumbnailName: draft.photoThumbnailName, photoFrame: draft.photoFrame, photoOverlays: draft.photoOverlays,
         round: {
           publishKey: draft.idempotencyKey, title: draft.title.trim(),
+          closesAt: draft.closesAt ? new Date(draft.closesAt) : undefined,
           audienceConfirmed: true,
           sourceEditionId: draft.measurementRevision ? draft.sourceEditionId : undefined, measurementRevision: draft.measurementRevision,
           questions: draft.questions.map(({ prompt }) => prompt.trim()),

@@ -18,6 +18,7 @@ registerProvider('/photo-framing-editor.tsx', {
       usePanGesture = ({enabled, onUpdate}) => { fixture.panEnabled = enabled; fixture.pan = onUpdate; },
       usePinchGesture = ({onUpdate}) => { fixture.pinch = onUpdate; },
       useRotationGesture = ({onUpdate}) => { fixture.twist = onUpdate; },
+      useTapGesture = ({onActivate}) => { fixture.tap = onActivate; },
       useSimultaneousGestures = () => ({});`,
   'react-native-safe-area-context': 'export const useSafeAreaInsets = () => ({left: 0, right: 0});',
   'react-native-svg': `
@@ -29,7 +30,13 @@ registerProvider('/photo-framing-editor.tsx', {
       Segments = ({onChange}) => { fixture.selectView = onChange; return null; },
       useContentWidth = () => ({availableWidth: 358}), useFooterLayout = () => ({scrollFooter: false});
     export const Button = props => { fixture.buttons.set(props.label, props); return null; };`,
-  '@/components/gallery-art': 'export const GalleryBack = () => null;',
+  '@shopify/react-native-skia': 'export const Canvas = ({children}) => children, Picture = () => null;',
+  'expo-crypto': 'export const randomUUID = () => "layer";',
+  '@/components/action-row': 'export const ChoiceRow = () => null;',
+  '@/components/dialog': 'export const Dialog = ({children}) => children, DialogPrompt = props => { fixture.prompt = props; return null; };',
+  '@/components/gallery-art': 'export const GalleryBack = () => null, Sticker = () => null;',
+  '@/photo-overlays': `export * from ${JSON.stringify(import.meta.resolve('../src/photo-overlays.ts'))};`,
+  '@/render-photo-overlays': 'export const photoOverlayPicture = () => ({dispose() {}});',
   '@/components/photo-progress-bar': 'export const PhotoProgressBar = () => null;',
   '@/photo-framing': `export * from ${JSON.stringify(import.meta.resolve('../src/photo-framing.ts'))};`,
   '@/theme': 'export const themedStyles = () => () => ({}), radius = {}, spacing = {md: 16}, typography = {};',
@@ -56,7 +63,7 @@ async function openEditor(t) {
     initialFrame,
     busy: false,
     onCancel() {},
-    onApply: frame => { fixture.applied = frame; },
+    onApply: (frame, layers) => { fixture.applied = frame; fixture.layers = layers; },
   });
   return { mounted, callbacks };
 }
@@ -85,6 +92,21 @@ test('photo framing batches gestures by display frame and applies input before a
     assert.equal(fixture.applied.tilt, 40);
     assert.equal(fixture.applied.zoom, initialFrame.zoom * 1.2);
     assert.deepEqual(fixture.transform, [{ rotate: '40deg' }]);
+  } finally { await mounted.close(); }
+});
+
+test('text layers move independently of the photo crop and save with the frame', async (t) => {
+  const { mounted } = await openEditor(t);
+  try {
+    assert.equal(fixture.buttons.has('Zoom out'), false);
+    await act(async () => fixture.buttons.get('Text').onPress());
+    await act(async () => fixture.prompt.onSubmit('Pizza night'));
+    await act(async () => fixture.pan({ changeX: 18, changeY: -10 }));
+    await act(async () => fixture.buttons.get('Use this frame').onPress());
+    assert.deepEqual(fixture.applied, initialFrame);
+    assert.equal(fixture.layers[0].text, 'Pizza night');
+    assert.ok(fixture.layers[0].x > 0.5);
+    assert.ok(fixture.layers[0].y < 0.5);
   } finally { await mounted.close(); }
 });
 

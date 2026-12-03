@@ -84,10 +84,10 @@ private enum class Strength(val amplitude: Float, val durationScale: Float) {
 private data class Tap(val time: Long, val duration: Long, val amplitude: Float)
 
 private enum class Pattern(private vararg val taps: Tap) {
-  UPLOAD(Tap(0, 500, 1f)),
-  VOTE(Tap(0, 38, 1f)),
-  NOTIFICATION(Tap(0, 65, 0.92f), Tap(155, 85, 1f)),
-  CELEBRATION(Tap(0, 32, 0.76f), Tap(88, 36, 0.91f), Tap(226, 66, 1f));
+  UPLOAD(Tap(0, 600, 1f)),
+  VOTE(Tap(0, 85, 1f)),
+  NOTIFICATION(Tap(0, 80, 0.92f), Tap(170, 110, 1f)),
+  CELEBRATION(Tap(0, 55, 0.76f), Tap(105, 65, 0.91f), Tap(245, 110, 1f));
 
   fun timings(strength: Strength): LongArray {
     val durations = LongArray(taps.size * 2)
@@ -105,11 +105,11 @@ private enum class Pattern(private vararg val taps: Tap) {
   fun effect(vibrator: Vibrator, strength: Strength, timings: LongArray): VibrationEffect {
     val scale = strength.amplitude
     if (this == UPLOAD && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && vibrator.areEnvelopeEffectsSupported()) {
-      uploadEnvelope(scale, taps[0].duration)?.let { return it }
+      uploadEnvelope(scale, timings[1])?.let { return it }
     }
     // On/off motors still play the same rhythm, with strength expressed through pulse length.
     if (!vibrator.hasAmplitudeControl()) return VibrationEffect.createWaveform(timings, -1)
-    if (this == UPLOAD) return uploadWaveform(scale, taps[0].duration)
+    if (this == UPLOAD) return uploadWaveform(scale, timings[1])
 
     val amplitudes = IntArray(timings.size)
     taps.forEachIndexed { index, tap ->

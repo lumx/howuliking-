@@ -13,6 +13,7 @@ const glyphByName = {
   'arrow-down-outline': 'move-down', 'square-outline': 'square', checkbox: 'checked', 'radio-button-on': 'radio-on',
   'radio-button-off': 'radio', 'heart-outline': 'couples', heart: 'couples',
   'person-outline': 'person', person: 'person', 'time-outline': 'time', 'documents-outline': 'sheets',
+  'warning-outline': 'warning', 'information-outline': 'info',
   'people-outline': 'friends', 'group-outline': 'groups', 'notifications-outline': 'bell',
   'vibrate': 'haptics', 'options-outline': 'settings', 'lock-closed-outline': 'lock', checkmark: 'check', star: 'star', 'star-outline': 'star',
 } as const satisfies Record<string, Glyph>;
