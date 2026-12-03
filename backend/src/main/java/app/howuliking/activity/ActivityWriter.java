@@ -1,5 +1,6 @@
 package app.howuliking.activity;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -36,14 +37,28 @@ public class ActivityWriter {
 
     @Transactional
     public void addAll(List<UUID> users, String kind, UUID entityId, boolean push) {
-        if (users.isEmpty()) return;
+        writeBatch(kind, users.toArray(), Collections.nCopies(users.size(), entityId).toArray(), push);
+    }
+
+    public record Target(UUID userId, UUID entityId) {}
+
+    @Transactional
+    public void addBatch(String kind, List<Target> targets) {
+        writeBatch(kind, targets.stream().map(Target::userId).toArray(),
+                targets.stream().map(Target::entityId).toArray(), true);
+    }
+
+    private void writeBatch(String kind, Object[] users, Object[] entities, boolean push) {
+        if (users.length == 0) return;
         UUID batch = UUID.randomUUID();
         var origin = Span.current().getSpanContext();
         int enqueued = jdbc.sql("""
                 with created as (
                     insert into activity_items (user_id, kind, entity_id)
-                    select id, :kind, :entity from accounts where id = any(:users) and deleted_at is null
-                    order by id on conflict do nothing returning id, user_id
+                    select a.id, :kind, target.entity_id
+                    from unnest(cast(:users as uuid[]), cast(:entities as uuid[])) as target(user_id, entity_id)
+                    join accounts a on a.id = target.user_id and a.deleted_at is null
+                    order by a.id, target.entity_id on conflict do nothing returning id, user_id
                 )
                 insert into notification_intents (activity_id, batch_id, origin_trace_id, origin_span_id)
                 select c.id, :batch, :trace, :span from created c
@@ -55,8 +70,9 @@ public class ActivityWriter {
                         else p.round_updates
                     end, true)
                 on conflict do nothing
-                """).param("users", new SqlArrayValue("uuid", users.toArray()))
-                .param("kind", NotificationEvent.Kind.valueOf(kind).name()).param("entity", entityId)
+                """).param("users", new SqlArrayValue("uuid", users))
+                .param("entities", new SqlArrayValue("uuid", entities))
+                .param("kind", NotificationEvent.Kind.valueOf(kind).name())
                 .param("trace", origin.isValid() ? origin.getTraceId() : null)
                 .param("span", origin.isValid() ? origin.getSpanId() : null)
                 .param("push", pushEnabled && push).param("batch", batch).update();

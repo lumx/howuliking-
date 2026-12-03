@@ -476,9 +476,10 @@ public class RoundService {
                 update rounds set status = 'CLOSED', updated_at = now()
                 where id in (select id from rounds where status = 'OPEN' and closes_at <= now()
                     order by closes_at limit 100 for update skip locked)
-                returning id, owner_id
-                """).query((row, index) -> new ClosedRound(row.getObject(1, UUID.class), row.getObject(2, UUID.class))).list();
-        closed.forEach(round -> activity.add(round.owner(), "ROUND_CLOSED", round.id()));
+                returning owner_id, id
+                """).query((row, index) -> new ActivityWriter.Target(
+                        row.getObject("owner_id", UUID.class), row.getObject("id", UUID.class))).list();
+        activity.addBatch("ROUND_CLOSED", closed);
     }
 
     private RoundState state(UUID id, UUID viewer, boolean lock) {
@@ -615,7 +616,6 @@ public class RoundService {
     public record RoundState(Person owner, String title, UUID asset, boolean hidden, boolean host, boolean open,
             boolean voted, boolean declined, OffsetDateTime openedAt, OffsetDateTime closesAt, Integer remindedCount) {}
 
-    private record ClosedRound(UUID id, UUID owner) {}
     private record Published(UUID id, String fingerprint) {}
     private record RankedRound(RoundCard card, BigDecimal rank) {}
 }

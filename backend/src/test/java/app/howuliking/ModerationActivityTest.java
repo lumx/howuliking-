@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 
 import app.howuliking.activity.ActivityWriter;
+import app.howuliking.rounds.RoundService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +42,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -170,6 +172,38 @@ class ModerationActivityTest {
                 where a.entity_id = :id
                 """).param("id", UUID.fromString(id)).query(String.class).list())
                 .containsExactlyInAnyOrder("FRIEND_REQUEST:" + recipient, "FRIEND_ACCEPTED:" + sender);
+    }
+
+    @Test
+    void expiredRoundsShareOnePushBatchAndRespectOwnerPreferences() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "expiry_owner");
+        UUID muted = profile(UUID.randomUUID(), "expiry_muted");
+        UUID voter = profile(UUID.randomUUID(), "expiry_voter");
+        jdbc.sql("insert into notification_preferences(user_id, round_updates) values (:muted, false)")
+                .param("muted", muted).update();
+        UUID first = round(owner, voter);
+        UUID second = round(owner, voter);
+        UUID silent = round(muted, voter);
+        UUID future = round(owner, voter);
+
+        RoundService rounds = context.getBean(RoundService.class);
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            jdbc.sql("update rounds set closes_at = now() - interval '1 minute' where id in (:due)")
+                    .param("due", List.of(first, second, silent)).update();
+            rounds.closeExpired();
+        });
+        rounds.closeExpired();
+
+        assertThat(jdbc.sql("select id from rounds where status = 'OPEN'").query(UUID.class).list())
+                .containsExactly(future);
+        assertThat(jdbc.sql("select user_id || ':' || entity_id from activity_items where kind = 'ROUND_CLOSED'")
+                .query(String.class).list())
+                .containsExactlyInAnyOrder(owner + ":" + first, owner + ":" + second, muted + ":" + silent);
+        assertThat(jdbc.sql("""
+                select a.entity_id from notification_intents i join activity_items a on a.id = i.activity_id
+                where a.kind = 'ROUND_CLOSED'
+                """).query(UUID.class).list()).containsExactlyInAnyOrder(first, second);
+        assertThat(jdbc.sql("select distinct batch_id from notification_intents").query(UUID.class).list()).hasSize(1);
     }
 
     @Test
