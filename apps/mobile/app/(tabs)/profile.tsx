@@ -5,7 +5,7 @@ import { AccountLoadingScreen } from '@/components/account-loading-screen';
 import { ActionRow } from '@/components/action-row';
 import { PosterHalftone, Sticker } from '@/components/gallery-art';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { ScrollScreen } from '@/components/ui';
+import { RowGroup, ScrollScreen } from '@/components/ui';
 import { useSession } from '@/state';
 import { bannerFills, bannerInk, spacing, themedStyles, typography, useColors } from '@/theme';
 
@@ -80,7 +80,9 @@ export default function Profile() {
       {sections.map(({ label, rows }) => (
         <View key={label} style={styles.section}>
           <Text accessibilityRole="header" style={styles.sectionTitle}>{label}</Text>
-          {rows.map(row => <ActionRow key={row.href} label={row.label} icon={row.icon} onPress={() => router.push(row.href)} />)}
+          <RowGroup>
+            {rows.map(row => <ActionRow key={row.href} label={row.label} icon={row.icon} onPress={() => router.push(row.href)} />)}
+          </RowGroup>
         </View>
       ))}
     </ScrollScreen>

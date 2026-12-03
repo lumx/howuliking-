@@ -1,6 +1,7 @@
 import { Platform, Text, View, useWindowDimensions } from 'react-native';
 import type { Round, RoundResults } from '@howuliking/api-client';
 import { maxScore, StarPicker } from '@/components/star-score';
+import { Divider, RowGroup } from '@/components/ui';
 import { testIds } from '@/test-ids';
 import { listRowInsets, radius, themedStyles, spacing, typography, useColors } from '@/theme';
 
@@ -16,10 +17,13 @@ export function RoundBallot({ questions, scores, reviewing, disabled, onScore }:
   onScore: (id: string, score: number) => void;
 }) {
   const styles = useStyles();
-  return <View style={!reviewing && styles.ballotQuestions}>
+  if (reviewing) return <RowGroup>
+    {questions.map(({ id, label }) => <RatingRow key={id} question={label} score={scores[id]} />)}
+  </RowGroup>;
+  return <View style={styles.ballotQuestions}>
     {questions.map(({ id, label }, index) => {
       const score = scores[id];
-      return reviewing ? <RatingRow key={id} question={label} score={score} /> : (
+      return (
         <View key={id} style={styles.questionControls}>
           <View style={styles.questionHeading}>
             <Text accessibilityRole="header" style={[styles.label, styles.flex]}>{label}</Text>
@@ -60,7 +64,7 @@ export function RatingScoreboard({ summary, isHost, closed }: { summary: Summary
   const participation = summary.invitedCount === 1 ? 'invited friend voted' : 'invited friends voted';
   return (
     <View>
-      <View style={styles.rule} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+      <Divider />
       <View style={[styles.scoreboard, stacked && styles.stackedScoreboard]}>
         <View style={[styles.metric, !stacked && styles.metricColumn]}>
           {summary.average != null ? <>
@@ -140,20 +144,20 @@ export function RatingSummary({ questions, summary, ownBallot, hostName, isHost,
   return <View style={styles.summary}>
     {!isHost && ownBallot ? <View style={styles.results}>
       <Text accessibilityRole="header" style={styles.heading}>Your ratings</Text>
-      <View>
+      <RowGroup>
         {questions.map(({ id, label }, index) => <RatingRow key={id}
           question={label} score={ownScores.get(id)} testID={testIds.results.ownScore(index + 1)} />)}
-      </View>
+      </RowGroup>
       <Text style={styles.note}>{hostName} can see your name and scores.</Text>
     </View> : null}
     {showAverages ? <View style={styles.results}>
       <Text accessibilityRole="header" style={styles.heading}>
         {isHost ? closed ? 'Final results' : 'Live results' : 'Group averages'}
       </Text>
-      <View>
+      <RowGroup>
         {questions.map(({ id, label }, index) => <RatingRow key={id}
           question={label} score={averages.get(id)} average testID={testIds.results.question(index + 1)} />)}
-      </View>
+      </RowGroup>
     </View> : null}
   </View>;
 }
@@ -163,8 +167,8 @@ export function IndividualRating({ questions, ballot }: {
   ballot: NonNullable<RoundResults['ballots']>[number];
 }) {
   const byQuestion = new Map(ballot.scores.map(({ questionId, score }) => [questionId, score]));
-  return <View>{questions.map(({ id, label }) =>
-    <RatingRow key={id} question={label} score={byQuestion.get(id)} author={ballot.voter.displayName} />)}</View>;
+  return <RowGroup>{questions.map(({ id, label }) =>
+    <RatingRow key={id} question={label} score={byQuestion.get(id)} author={ballot.voter.displayName} />)}</RowGroup>;
 }
 
 const useStyles = themedStyles((colors) => ({
@@ -176,7 +180,6 @@ const useStyles = themedStyles((colors) => ({
   selection: { ...typography.caption, color: colors.muted },
   selectionColumn: { maxWidth: '45%', textAlign: 'right' },
   ratingValue: { ...typography.caption, color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  rule: { height: 1, backgroundColor: colors.line },
   scoreboard: { paddingTop: spacing.md, flexDirection: 'row', gap: spacing.md },
   stackedScoreboard: { flexDirection: 'column' },
   metric: { gap: spacing.xs },
@@ -193,6 +196,6 @@ const useStyles = themedStyles((colors) => ({
   heading: { ...typography.section, color: colors.ink },
   metricLabel: { ...typography.caption, fontWeight: '700', color: colors.ink },
   ratingReadRow: { ...listRowInsets, flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm,
-    paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.line },
+    paddingVertical: spacing.sm },
   stackedRow: { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.xs },
 }));

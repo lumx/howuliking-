@@ -3,7 +3,7 @@ import { AccessibilityInfo, ActivityIndicator, Platform, SectionList, Text } fro
 import { useFocusEffect, useRouter } from 'expo-router';
 import { ChoiceRow } from '@/components/action-row';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { Button, SearchField } from '@/components/ui';
+import { Button, Divider, SearchEmpty, SearchField } from '@/components/ui';
 import { api } from '@/api';
 import type { AudiencePreview, GroupSummary, Person } from '@howuliking/api-client';
 import { useDirectory, PageControls } from '@/use-directory';
@@ -77,10 +77,13 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
   const people = useDirectory('friends', search);
   const groups = useDirectory('groups', search);
   const searching = Boolean(search.trim());
+  const noFriends = !people.loading && !people.error && !people.items.length && !people.hasMore;
+  const noGroups = !groups.loading && !groups.error && !groups.items.length && !groups.hasMore;
   return (
     <SectionList<Choice>
       style={expanded ? styles.expanded : styles.list}
       sections={[{ title: 'Saved groups', data: groups.items }, { title: 'Friends', data: people.items }]}
+      ItemSeparatorComponent={Divider}
       keyExtractor={item => item.id}
       stickySectionHeadersEnabled={false}
       keyboardShouldPersistTaps="handled"
@@ -90,8 +93,14 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
         <SearchField label="Search friends and groups" value={search} onChangeText={setSearch} maxLength={120} autoCapitalize="none" editable={!disabled} />
         {header}
       </>}
-      ListFooterComponent={footer}
-      renderSectionHeader={({ section }) => section.title === 'Saved groups' && !section.data.length && !groups.error ? null
+      ListFooterComponent={<>
+        {searching && noFriends && noGroups && <SearchEmpty message="No matching friends or groups."
+          disabled={disabled} onClear={() => setSearch('')} />}
+        {footer}
+      </>}
+      ListFooterComponentStyle={footer ? styles.footerSpacing : undefined}
+      renderSectionHeader={({ section }) => (section.title === 'Saved groups' && !section.data.length && !groups.error)
+        || (section.title === 'Friends' && searching && noFriends) ? null
         : <Text accessibilityRole="header" style={styles.label}>{section.title}</Text>}
       renderSectionFooter={({ section }) => section.title === 'Saved groups' ? <>
         <PageControls page={groups} label="Show more groups" section />
@@ -99,21 +108,20 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
       </> : <>
         <PageControls page={people} label="Show more friends" section />
         {people.loading && !people.items.length ? <ActivityIndicator accessibilityLabel="Loading friends" color={colors.action} />
-          : !people.items.length && !people.error && <>
-            <Text style={styles.detail}>{searching ? 'No matching friends.' : 'No friends yet.'}</Text>
-            {searching ? <Button label="Clear search" variant="secondary" disabled={disabled} onPress={() => setSearch('')} />
-              : !disabled && <Button label="Add friends" variant="secondary"
-                onPress={() => router.push({ pathname: '/friends', params: { view: 'add' } })} />}
+          : !searching && noFriends && <>
+            <Text style={styles.detail}>No friends yet.</Text>
+            {!disabled && <Button label="Add friends" variant="secondary"
+              onPress={() => router.push({ pathname: '/friends', params: { view: 'add' } })} />}
           </>}
       </>}
-      renderItem={({ item }) => 'username' in item ? (
-        <ChoiceRow label={item.displayName} detail={`@${item.username}`}
+      renderItem={({ item }) => {
+        if ('username' in item) return <ChoiceRow label={item.displayName} detail={`@${item.username}`}
           leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
-          checked={friendIds.includes(item.id)} disabled={disabled} onPress={() => setFriendIds(toggle(friendIds, item.id))} />
-      ) : (
-        <ChoiceRow label={item.name} detail={`${item.memberCount} ${item.memberCount === 1 ? 'member' : 'members'}`}
-          checked={groupIds.includes(item.id)} disabled={disabled || !item.memberCount} onPress={() => setGroupIds(toggle(groupIds, item.id))} />
-      )} />
+          checked={friendIds.includes(item.id)} disabled={disabled} onPress={() => setFriendIds(toggle(friendIds, item.id))} />;
+        const checked = groupIds.includes(item.id);
+        return <ChoiceRow label={item.name} detail={`${item.memberCount} ${item.memberCount === 1 ? 'member' : 'members'}`}
+          checked={checked} disabled={disabled || (!checked && item.memberCount === 0)} onPress={() => setGroupIds(toggle(groupIds, item.id))} />;
+      }} />
   );
 }
 
@@ -124,6 +132,7 @@ function toggle(ids: string[], id: string) {
 const useStyles = themedStyles((colors) => ({
   expanded: { flex: 1 },
   list: { maxHeight: 360, flexGrow: 0, flexShrink: 1 },
+  footerSpacing: { paddingBottom: spacing.md },
   label: { ...typography.item, color: colors.ink, marginTop: spacing.sm },
   detail: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
 }));

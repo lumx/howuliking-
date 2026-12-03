@@ -13,7 +13,9 @@ type Window<T> = Page<T> & { key: string; loading?: boolean; error?: string; err
 type Rows = { people: PersonLookup; friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
 
 export function useDirectory<K extends keyof Rows>(kind: K, search: string, enabled = true, groupId?: string,
-  { membersOnly, requestId }: { membersOnly?: boolean; requestId?: string } = {}) {
+  { membersOnly, requestId, onRefresh }: {
+    membersOnly?: boolean; requestId?: string; onRefresh?: (committed: Promise<boolean>) => void;
+  } = {}) {
   const { sessionId, demoMode } = useSession();
   const demo = useData();
   const q = kind === 'templates' || kind === 'groups' ? search.trim() : search.trim().replace(/^@(?=.)/, '');
@@ -27,8 +29,8 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   useLayoutEffect(() => { demoRef.current = demo; }, [demo]);
 
   const read = useCallback(async (cursor?: string) => {
-    if (!enabled || !active.current || (!sessionId && !demoMode)) return;
-    if (cursor && pending.current) return;
+    if (!enabled || !active.current || (!sessionId && !demoMode)) return false;
+    if (cursor && pending.current) return false;
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
@@ -63,34 +65,42 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
           default: throw new Error('Unknown directory');
         }
       }
-      if (request.signal.aborted) return;
+      if (request.signal.aborted) return false;
       const rows = new Map((cursor ? cached?.items ?? [] : []).map(row => [row.id, row]));
       for (const row of page.items) rows.set(row.id, row as Row);
       save({ key, items: [...rows.values()], nextCursor: page.nextCursor });
+      return true;
     } catch (failure) {
-      if (request.signal.aborted) return;
+      if (request.signal.aborted) return false;
       const denied = accessDenialStatus(failure);
       if (denied) save({ key, items: [], loading: true });
       const error = await describeApiError(failure, 'Couldn’t load this list.');
-      if (request.signal.aborted) return;
+      if (request.signal.aborted) return false;
       const items = denied ? [] : cached?.items ?? [];
       const errorKind = !items.length ? 'initial' : cursor ? 'more' : 'refresh';
       save({ key, items, nextCursor: denied ? undefined : cursor, error: error.message, errorKind });
+      return false;
     } finally {
       if (pending.current === request) pending.current = undefined;
     }
   }, [enabled, sessionId, demoMode, kind, key, q, groupId, membersOnly, requestId]);
 
+  const refresh = useCallback(() => {
+    const committed = read();
+    onRefresh?.(committed);
+    return committed;
+  }, [onRefresh, read]);
+
   useFocusEffect(useCallback(() => {
     active.current = new AbortController();
-    const timer = setTimeout(() => void read(), q ? searchDebounceMs : 0);
+    const timer = setTimeout(() => void refresh(), q ? searchDebounceMs : 0);
     return () => {
       clearTimeout(timer);
       active.current = undefined;
       pending.current?.abort();
       pending.current = undefined;
     };
-  }, [read, q]));
+  }, [q, refresh]));
 
   const current = window?.key === key && enabled ? window : undefined;
   const more = () => {
@@ -106,8 +116,8 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   };
   return { items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
     error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(current?.nextCursor), more,
-    retry: () => void read(current?.nextCursor ?? undefined),
-    refresh: () => read(), remove };
+    retry: () => { if (current?.nextCursor) void read(current.nextCursor); else void refresh(); },
+    refresh, remove };
 }
 
 type Paging = { loading: boolean; error?: string; errorKind?: DirectoryErrorKind; hasMore: boolean; more: () => void; retry: () => void };

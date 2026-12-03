@@ -27,7 +27,7 @@ registerProvider('/photo-framing-editor.tsx', {
     export default ({children}) => children;
     export const Path = ({d, stroke}) => { if (stroke) fixture.outline = d; return null; };`,
   '@/components/ui': `
-    export const Screen = ({children}) => children, ActionFooter = Screen, ButtonRow = Screen,
+    export const Screen = ({children}) => children, ActionFooter = Screen, ButtonRow = Screen, RowGroup = Screen,
       Header = () => null, Notice = () => null,
       Segments = ({options, onChange}) => { fixture.segments.set(options[0].key, onChange); return null; },
       useContentWidth = () => ({availableWidth: 358}), useFooterLayout = () => ({scrollFooter: false}),

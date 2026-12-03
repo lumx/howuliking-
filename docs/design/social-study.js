@@ -32,6 +32,8 @@ const phoneHeader=(v,screen)=>{
 };
 const tabbar=(screen)=>'<nav class="tabbar" aria-label="App navigation">'+[['home','home','Home'],['draft','plus','New round'],['profile','person','Profile']].map(([a,i,l])=>'<button data-act="tab-'+a+'" '+(screen===a?'aria-current="page"':'')+'><span class="tabicon">'+icon(i)+'</span>'+l+'</button>').join('')+'</nav>';
 const switcher=(items,selected,act)=>'<div class="switch">'+items.map((s,i)=>button(esc(s),act+i,'','aria-pressed="'+(i===selected)+'"')).join('')+'</div>';
+const searchControls=(label,field,value,action='',summary='')=>'<div class="search-controls"><div class="search-row"><label class="search-field">'+icon('search')+
+ '<input type="search" data-field="'+field+'" aria-label="'+label+'" placeholder="'+label+'" value="'+esc(value)+'"></label>'+action+'</div>'+summary+'</div>';
 const notice=t=>'<div class="note">'+esc(t)+'</div>';
 const contentGroup=(heading,content)=>'<section class="content-group"><h3 class="section">'+heading+'</h3>'+content+'</section>';
 const favouriteButton=(active,action)=>button(icon('couples'),action,'template-heart'+(active?' is-favourite':''),
@@ -90,7 +92,7 @@ function libraryItems(v){
    const starterList=starters.length?'<h3 class="section">Starter templates</h3>'+starters.map(renderStarter).join(''):'';
    const saved=directoryExamples.filter(p=>v.directorySaves.has(p.id)&&p.title.toLowerCase().includes(q))
     .map(p=>smallPack(p,'openDirectoryCopy-'+p.id,'Saved copy')).join('');
-   return own+saved+starterList||notice('No matching templates.');
+   return own+saved+starterList||'<p class="sub">No matching templates.</p>'+button('Clear search','clearLibrarySearch','secondary');
   }
   const own=personal?smallPack(personal,'openSavedTemplate',personal.storage):'';
   return own+starters.map(p=>p.id===packs[0].id&&!q?cover(p,true):smallPack(p)).join('')||notice('No matching templates.');
@@ -106,14 +108,23 @@ function libraryItems(v){
 }
 function templates(v){
  const label=v.tab===1?'Search titles or @username':'Search templates';
+ const filter=v.gallery&&v.tab!==0;
  return (v.gallery?glyphBanner('Templates','sheets'):title('Templates'))+switcher(['My templates','Discover','Favourites'],v.tab,'lib-')+
-  (v.gallery&&v.tab===0?button('New template','newTemplate'):'')+
-  '<input class="librarySearch" type="search" data-field="library" aria-label="'+label+'" placeholder="'+label+'" value="'+esc(v.query)+'">'+
+  searchControls(label,'library',v.query,
+   filter?button(icon('settings'),'openDirectorySort','search-filter','aria-label="Filter and sort" aria-pressed="'+directoryFilterActive(v)+'"'):'',
+   filter?'<p class="search-summary" data-filter-summary>'+esc(directoryFilterSummary(v))+'</p>':'')+
+  (v.gallery&&v.tab===0?button('New template','newTemplate','primary new-template'):'')+
   '<div data-matches>'+libraryItems(v)+'</div>';
 }
 const templateQuestions=p=>'<section class="template-form-section"><h3>Questions in this set</h3><div>'+p.prompts.map((q,i)=>read(q,String(i+1))).join('')+'</div></section>';
 function draft(v){
- return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><div><strong>Round photo</strong><p class="sub">From your sample draft</p></div></div>'+field('Round title',v.draftTitle,'draftTitle')+
+ const photoSection=v.gallery?'<section class="draft-canvas-reference"><div class="hrow draft-canvas-toolbar"><strong>Round photo</strong><span>Text · Draw</span></div>'+
+  '<img src="'+photo+'" class="draft-canvas-photo" alt="Selected karaoke microphone photo">'+
+  '<p class="hint">Drag to move · Pinch to zoom</p>'+
+  '<div class="draft-canvas-previews">'+[['Thumbnail','square'],['Home poster','wide']].map(([label,shape])=>
+   '<figure><img src="'+photo+'" class="'+shape+'" alt=""><figcaption>'+label+'</figcaption></figure>').join('')+'</div></section>'
+  :'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><strong>Round photo</strong></div>';
+ return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+photoSection+field('Round title',v.draftTitle,'draftTitle')+
  (v.gallery?'<p class="section">Voting closes</p>'+button(icon('time')+esc(closingLabel(v)),'openClosing','secondary closing-trigger'):'')+
  '<p class="section">Questions</p>'+(!v.draftPrompts.length?'<p class="sub">Choose a set of prompts or write your own.</p>':'')+
  button('Use a template','templates','secondary question-intro')+questionFields(v,'q',v.draftPrompts)+
@@ -217,7 +228,16 @@ for(const v of views){
  v.el.addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(b&&!b.disabled)handle(v,b.dataset.act);});
  v.el.addEventListener('input',e=>{const {field,pick,pref}=e.target.dataset;
   if(v.gallery&&galleryInput(v,e.target))return;
-  if(field==='library'){v.query=e.target.value;v.expandedListing=false;v.searchSort=undefined;v.directoryPreview=null;v.el.querySelector('[data-matches]').innerHTML=libraryItems(v);return;}
+  if(field==='library'){
+   v.query=e.target.value;v.expandedListing=false;v.searchSort=undefined;v.directoryPreview=null;
+   v.el.querySelector('[data-matches]').innerHTML=libraryItems(v);
+   const summary=v.el.querySelector('[data-filter-summary]');
+   if(summary){
+    summary.textContent=directoryFilterSummary(v);
+    v.el.querySelector('[data-act="openDirectorySort"]').setAttribute('aria-pressed',directoryFilterActive(v));
+   }
+   return;
+  }
   if(pick){e.target.checked?v.chosen.add(pick):v.chosen.delete(pick);v.el.querySelector('[data-total]').textContent=total(v);v.el.querySelector('[data-act="confirm"]').disabled=!unique(v).size;}
   if(pref!==undefined)v.pref[Number(pref)]=e.target.checked;
   if(field==='editName'||field==='editUsername'){v.el.querySelector('[data-act="save-name"]').disabled=!v.el.querySelector('[data-field="editName"]').value.trim()||!/^@?\w{3,24}$/.test(v.el.querySelector('[data-field="editUsername"]').value.trim());return;}

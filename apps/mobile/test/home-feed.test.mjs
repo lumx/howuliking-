@@ -11,11 +11,18 @@ const bridges = {
   'react-native': 'export const AppState = { currentState: "active", addEventListener: () => ({ remove() {} }) }',
   'expo-router': `import { useEffect } from ${JSON.stringify(import.meta.resolve('react'))};
     export const useFocusEffect = effect => useEffect(effect, [effect]);`,
-  'expo-network': 'export const getNetworkStateAsync = async () => ({ isConnected: true });',
+  'expo-network': `export const getNetworkStateAsync = async () => ({ isConnected: globalThis.homeFeedFixture.connected });
+    export const addNetworkStateListener = listener => {
+      globalThis.homeFeedFixture.network = listener;
+      return { remove() { globalThis.homeFeedFixture.network = undefined; } };
+    };`,
   '@howuliking/api-client': `export class ResponseError extends Error { constructor(response) { super(); this.response = response; } }
     export class FetchError extends Error {}
     export class RoundsApi {}
-    export class ActivityApi { listActivityFeedRaw({ ifNoneMatch }) { return globalThis.homeFeedFixture.read(ifNoneMatch); } }`,
+    export class ActivityApi {
+      listActivityFeedRaw({ ifNoneMatch }) { return globalThis.homeFeedFixture.read(ifNoneMatch); }
+      openActivityInbox() { return globalThis.homeFeedFixture.openInbox(); }
+    }`,
   '@/api': 'export const createApiConfiguration = () => ({});',
   '@/api-errors': `export const accessDenialStatus = cause => cause.response?.status === 403 ? 403 : undefined;
     export const describeApiError = (...args) => globalThis.homeFeedFixture.describe(...args);`,
@@ -40,16 +47,21 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function openFeed(t, read) {
+async function openFeed(t, read, { connected = true, openInbox, claimInboxOpening } = {}) {
   let now = 0;
   t.mock.method(performance, 'now', () => now);
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   fixture.read = read;
-  fixture.describe = async (_cause, fallback) => ({ message: fallback });
-  const app = await mountProvider(({ children }) => children, () => useHomeFeed('notifications'));
+  fixture.openInbox = openInbox;
+  fixture.connected = connected;
+  fixture.describe = async (cause, fallback) => ({
+    message: fallback, status: cause.response?.status, retryAfterSeconds: Number(cause.response?.headers.get('Retry-After')) || undefined,
+  });
+  const app = await mountProvider(({ children }) => children, () => useHomeFeed('notifications', undefined, claimInboxOpening));
   t.after(() => app.close());
   return {
     get state() { return app.state; },
+    connect: () => act(async () => { fixture.connected = true; fixture.network?.({ isConnected: true }); }),
     visible: () => app.state.sections.flatMap(section => section.data)
       .filter(({ id }) => hasCurrentFeedAccess(app.state.verified.get(id))).map(({ id }) => id),
     advance: at => act(async () => {
@@ -57,6 +69,15 @@ async function openFeed(t, read) {
       now = at;
       t.mock.timers.tick(elapsed);
     }),
+  };
+}
+
+function inboxVisit() {
+  let claimed = false;
+  return () => {
+    if (claimed) return;
+    claimed = true;
+    return () => { claimed = false; };
   };
 }
 
@@ -107,4 +128,52 @@ test('an unfinished refresh cannot extend the 30-second access window', async t 
   assert.deepEqual(feed.visible(), ['invite']);
   await feed.advance(30_000);
   assert.deepEqual(feed.visible(), []);
+});
+
+test('opening the inbox offline defers the mark-read write until reconnect, once per visit', async t => {
+  let openings = 0;
+  const feed = await openFeed(t, async () => page(), {
+    connected: false,
+    claimInboxOpening: inboxVisit(),
+    openInbox: async () => { openings++; return { items: [{ id: 'invite' }], markedReadAt: 'opened' }; },
+  });
+  await feed.advance(0);
+  assert.equal(openings, 0);
+  await feed.connect();
+  assert.equal(openings, 1);
+  assert.equal(feed.state.markedReadAt, 'opened');
+  await act(async () => feed.state.refresh());
+  assert.equal(openings, 1);
+});
+
+test('a bulk opening response lost after sending never triggers a second write for that visit', async t => {
+  let openings = 0;
+  let reads = 0;
+  const feed = await openFeed(t, async () => { reads++; return page(); }, {
+    claimInboxOpening: inboxVisit(),
+    openInbox: async () => { openings++; throw new TypeError('Connection lost'); },
+  });
+  await feed.advance(0);
+  assert.equal(feed.state.errorKind, 'initial');
+  await act(async () => feed.state.refresh());
+  assert.equal(openings, 1);
+  assert.equal(reads, 1);
+});
+
+test('a rejected inbox opening can retry after the rate limit expires', async t => {
+  let openings = 0;
+  const feed = await openFeed(t, async () => page(), {
+    claimInboxOpening: inboxVisit(),
+    openInbox: async () => {
+      if (++openings === 1) throw new ResponseError(new Response(null, { status: 429, headers: { 'Retry-After': '2' } }));
+      return { items: [{ id: 'invite' }], markedReadAt: 'opened' };
+    },
+  });
+  await feed.advance(0);
+  await act(async () => feed.state.refresh());
+  assert.equal(openings, 1);
+  await feed.advance(2_000);
+  await act(async () => feed.state.refresh());
+  assert.equal(openings, 2);
+  assert.equal(feed.state.markedReadAt, 'opened');
 });

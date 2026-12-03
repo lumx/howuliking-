@@ -4,9 +4,10 @@ import { createElement } from 'react';
 import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
 registerProvider('/components/ui.tsx', {
-  '@/components/gallery-art': 'export const SectionBanner = () => null, sectionFill = () => "#E4D9FA";',
+  '@/use-keyboard-visible': 'export const useKeyboardVisible = () => false;',
+  '@/components/gallery-art': 'export const GalleryBack = () => null, SectionBanner = () => null, sectionFill = () => "#E4D9FA";',
   '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
-  '@/components/feedback': 'export const FeedbackScope = ({ children }) => children, FeedbackMessage = () => null, useFloatingFeedback = () => false;',
+  '@/components/feedback': 'export const FeedbackScope = ({ children }) => children, FeedbackMessage = () => null, Notice = () => null, useNoticeAnnouncement = () => {};',
   '@/components/button': 'export const ButtonControl = () => null;',
   'expo-router': 'export const useIsFocused = () => true;',
   'react-native': `

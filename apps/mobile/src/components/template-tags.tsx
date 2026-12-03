@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { DiscoveryApi, type TemplateTag } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { Dialog } from './dialog';
+import { FilterChip } from '@/components/filter-chip';
 import { GalleryIcon, TopicIcon } from './gallery-icon';
 import { IconLabel } from './icon-label';
-import { Button, Divider, Notice, useSelectionColors } from './ui';
+import { Button, Divider, Notice } from './ui';
 
 const maxTags = 3;
 
@@ -39,7 +40,6 @@ export function TagPicker({ value, onChange, sessionId, inline = false, disabled
   const [retry, setRetry] = useState(0);
   const styles = useStyles();
   const colors = useColors();
-  const selection = useSelectionColors();
   useEffect(() => {
     if (!open && !inline) return;
     const request = new AbortController();
@@ -71,22 +71,13 @@ export function TagPicker({ value, onChange, sessionId, inline = false, disabled
   function choice(id: string, label: string) {
     const checked = value.includes(id);
     const unavailable = disabled || (!checked && value.length >= maxTags);
-    const active = checked && !unavailable;
-    const iconColor = active ? selection.ink : unavailable ? colors.muted : colors.ink;
-    const activeStyle = { backgroundColor: selection.fill, borderColor: selection.ink };
-    const labelInk = { color: iconColor };
-    const icon = checked ? <GalleryIcon name="checkmark" size={18} color={iconColor} /> : <TopicIcon id={id} size={18} color={iconColor} />;
-    return <Pressable key={id} accessibilityRole="checkbox" accessibilityLabel={label}
-      accessibilityState={{ checked, disabled: unavailable }} disabled={unavailable}
+    return <FilterChip key={id} label={label} role="checkbox" checked={checked} disabled={unavailable}
       onPress={() => onChange(current => {
         if (current.includes(id)) return current.filter(tag => tag !== id);
         return current.length < maxTags ? [...current, id] : current;
       })}
-      style={({ pressed }) => [styles.choice, active && activeStyle,
-        unavailable && styles.disabled, pressed && styles.pressed]}>
-      <IconLabel label={label} icon={icon} iconSize={18} lineHeight={typography.caption.lineHeight}
-        labelStyle={[styles.choiceLabel, labelInk]} compact />
-    </Pressable>;
+      icon={(size, color) => checked ? <GalleryIcon name="checkmark" size={size} color={color} />
+        : <TopicIcon id={id} size={size} color={color} />} />;
   }
 
   const choices = <View style={[styles.groups, inline && styles.inline]}>
@@ -102,8 +93,7 @@ export function TagPicker({ value, onChange, sessionId, inline = false, disabled
       <Text accessibilityRole="header" style={styles.groupLabel}>{catalog ? 'Previously added' : 'Selected tags'}</Text>
       <View style={styles.choices}>{otherTags.map(id => choice(id, templateTagLabel(id)))}</View>
     </View>}
-    {[...groups].map(([groupName, tags], index) => <View key={groupName} style={styles.group}>
-      {(index > 0 || otherTags.length > 0) && <Divider />}
+    {[...groups].map(([groupName, tags]) => <View key={groupName} style={styles.group}>
       <Text accessibilityRole="header" style={styles.groupLabel}>{groupName}</Text>
       <View style={styles.choices}>{tags.map(tag => choice(tag.id, tag.label))}</View>
     </View>)}
@@ -128,12 +118,6 @@ const useStyles = themedStyles(colors => ({
   groupLabel: { ...typography.item, color: colors.ink },
   count: { ...typography.caption, color: colors.muted },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  choice: { minHeight: 48, maxWidth: '100%', justifyContent: 'center',
-    paddingHorizontal: 10, paddingVertical: spacing.xs, borderWidth: 1, borderColor: colors.line,
-    borderRadius: 16, backgroundColor: colors.paper },
-  choiceLabel: { ...typography.caption, fontWeight: '600' },
-  disabled: { backgroundColor: colors.canvas },
-  pressed: { opacity: 0.72 },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   badge: { maxWidth: '100%',
     paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: 8, backgroundColor: colors.inset },

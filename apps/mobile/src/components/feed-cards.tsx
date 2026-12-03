@@ -8,14 +8,15 @@ import type { ActivityItem, RoundCard } from '@howuliking/api-client';
 import { exitScreen } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
 import { FeaturedInvitation } from '@/components/featured-invitation';
-import { GalleryBack } from '@/components/gallery-art';
-import { Button, ErrorState, Divider, Header, IconButton, iconButtonSize, Notice, OptionsButton, Screen, SearchField, SectionHeading } from '@/components/ui';
+import { Button, ErrorState, Divider, IconButton, iconButtonSize, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, SearchField, SearchToggleButton, SectionHeading, type SearchFilter } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
+import { votingTimeLeft } from '@/round-deadline';
 import { useSession } from '@/state';
 import { listRowInsets, radius, spacing, themedStyles, typography, useColors } from '@/theme';
 import { useHomeFeed, type ActivityView } from '@/use-home-feed';
 import { useActivityRead, useMarkActivityAfterLoad } from '@/activity-read';
 import { isNotificationId } from '@/push-open';
+import { activityReturnPath } from '@/auth-return';
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const inboxTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
@@ -38,11 +39,12 @@ export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitte
   const styles = useStyles();
   const colors = useColors();
   const { user, sessionId, loading, sessionError, reloadProfile } = useSession();
+  const { readNotificationId } = useLocalSearchParams<{ readNotificationId?: string }>();
   const notifications = view === 'notifications';
   const title = notifications ? 'Notifications' : 'Your activity';
   const banner = notifications ? 'alerts' : 'activity';
   const fallback = notifications ? '/(tabs)' : '/(tabs)/profile';
-  const redirect = notifications ? '/activity' : '/your-activity';
+  const redirect = notifications ? activityReturnPath(readNotificationId) : '/your-activity';
   if (!loading && !sessionError && user && !user.username) {
     return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
   }
@@ -52,8 +54,7 @@ export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitte
   }
   return (
     <Screen accent={banner} mainAccent>
-      <View style={styles.activityBar}><GalleryBack onPress={() => exitScreen(router, fallback)} /></View>
-      <Header mainBanner banner={banner} title={title} />
+      <ScreenHeader mainBanner banner={banner} title={title} back={{ onPress: () => exitScreen(router, fallback) }} />
       {loading ? (
         <View style={styles.sessionLoading}>
           <ActivityIndicator accessible={false} color={colors.action} />
@@ -72,14 +73,14 @@ export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitte
 
 function ActivityFeed({ view }: { view: 'notifications' | 'submitted' }) {
   const router = useRouter();
-  const styles = useStyles();
   const [searchOpen, setSearchOpen] = useState(false);
   const notifications = view === 'notifications';
   const { readNotificationId, inboxVisit } = useLocalSearchParams<{ readNotificationId?: string; inboxVisit?: string }>();
   const { revision, claimInboxVisit } = useActivityRead();
-  const claimInboxOpening = useCallback(() => notifications && !readNotificationId
-    && typeof inboxVisit === 'string' && claimInboxVisit(inboxVisit), [notifications, readNotificationId, inboxVisit, claimInboxVisit]);
-  const feed = useHomeFeed(view, undefined, claimInboxOpening);
+  const canClaimInbox = notifications && !readNotificationId && typeof inboxVisit === 'string';
+  const claimInboxOpening = useCallback(() => typeof inboxVisit === 'string' ? claimInboxVisit(inboxVisit) : undefined,
+    [inboxVisit, claimInboxVisit]);
+  const feed = useHomeFeed(view, undefined, canClaimInbox ? claimInboxOpening : undefined);
   const openedNotificationId = notifications && isNotificationId(readNotificationId) ? readNotificationId : undefined;
   const lastRevision = useRef(revision);
   useEffect(() => {
@@ -88,22 +89,17 @@ function ActivityFeed({ view }: { view: 'notifications' | 'submitted' }) {
     void feed.refresh();
   }, [feed, notifications, revision]);
   return (
-    <>
-      <View style={styles.activityBar}>
-        <GalleryBack onPress={() => exitScreen(router, notifications ? '/(tabs)' : '/(tabs)/profile')} />
-        <IconButton label={searchOpen ? 'Close search' : notifications ? 'Search notifications' : 'Search submitted votes'}
-          icon={searchOpen ? 'close' : 'search-outline'} onPress={() => {
-            if (searchOpen) feed.setSearch('');
-            setSearchOpen(!searchOpen);
-          }} />
-      </View>
-      <FeedList feed={feed} view={view} openedNotificationId={openedNotificationId}
-        header={<Header mainBanner banner={notifications ? 'alerts' : 'activity'} title={notifications ? 'Notifications' : 'Your activity'} />}
-        searchVisible={searchOpen} focusSearch={searchOpen}
-        emptyTitle={notifications ? 'No notifications yet' : 'No submitted votes yet'}
-        emptyDetail={notifications ? 'Friend requests, round invites, and updates will appear here.' : undefined}
-      />
-    </>
+    <FeedList feed={feed} view={view} openedNotificationId={openedNotificationId}
+      header={<ScreenHeader mainBanner banner={notifications ? 'alerts' : 'activity'} title={notifications ? 'Notifications' : 'Your activity'}
+        back={{ onPress: () => exitScreen(router, notifications ? '/(tabs)' : '/(tabs)/profile') }}
+        actions={<SearchToggleButton label={notifications ? 'Search notifications' : 'Search submitted votes'} open={searchOpen} onPress={() => {
+          if (searchOpen) feed.setSearch('');
+          setSearchOpen(!searchOpen);
+        }} />} />}
+      searchVisible={searchOpen} focusSearch={searchOpen}
+      emptyTitle={notifications ? 'No notifications yet' : 'No submitted votes yet'}
+      emptyDetail={notifications ? 'Friend requests, round invites, and updates will appear here.' : undefined}
+    />
   );
 }
 
@@ -122,7 +118,7 @@ function notificationSections(feed: ReturnType<typeof useHomeFeed>) {
   return sections;
 }
 
-export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDetail, emptyAction, searchVisible, focusSearch, searchAction, afterSearch, filterSummary, openedNotificationId }: {
+export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDetail, emptyAction, searchVisible, focusSearch, searchFilter, afterSearch, openedNotificationId }: {
   feed: ReturnType<typeof useHomeFeed>;
   view: ActivityView | 'rounds';
   header?: ReactNode;
@@ -132,9 +128,8 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
   emptyAction?: { label: string; onPress: () => void };
   searchVisible: boolean;
   focusSearch?: boolean;
-  searchAction?: ReactNode;
+  searchFilter?: SearchFilter;
   afterSearch?: ReactNode;
-  filterSummary?: string;
   openedNotificationId?: string;
 }) {
   const styles = useStyles();
@@ -152,6 +147,8 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
   const featuredId = view === 'active' && !feed.search.trim()
     ? feed.sections.flatMap(section => section.data).find(item => 'kind' in item && item.kind === 'ROUND_INVITE')?.id
     : undefined;
+  const activeSeparator = useCallback(({ leadingItem }: { leadingItem?: ActivityItem }) =>
+    leadingItem?.id === featuredId ? null : <Divider />, [featuredId]);
   const [visibleIds, setVisibleIds] = useState<Set<string>>(() => new Set());
   const openedRowVisible = Boolean(openedNotificationId && visibleIds.has(openedNotificationId)
     && hasCurrentFeedAccess(feed.verified.get(openedNotificationId)));
@@ -164,14 +161,14 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
     latestViewChanged.current(ids);
   }, []);
   return (
-    <View style={styles.feed}>
+    <KeyboardLayout>
       <SectionList
         onEndReached={isActivity ? undefined : () => { if (feed.hasMore && !feed.pending && !feed.error) feed.loadMore(); }}
         onViewableItemsChanged={onVisible}
         key={view}
         sections={view === 'notifications' ? notificationSections(feed) : feed.sections}
         keyExtractor={(item) => `${'kind' in item ? 'activity' : 'round'}:${item.id}`}
-        ItemSeparatorComponent={isActivity || view === 'active' ? undefined : Divider}
+        ItemSeparatorComponent={view === 'active' ? activeSeparator : Divider}
         stickySectionHeadersEnabled={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}
@@ -183,9 +180,8 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
         ListHeaderComponent={<>
           {header}
           {searchVisible && <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
-            value={feed.search} onChangeText={feed.setSearch} autoFocus={focusSearch} action={searchAction} />}
-          {afterSearch}
-          {filterSummary ? <Text style={styles.summary}>{filterSummary}</Text> : null}
+            value={feed.search} onChangeText={feed.setSearch} autoFocus={focusSearch} filter={searchFilter} />}
+          {afterSearch ? <View style={styles.afterSearch}>{afterSearch}</View> : null}
           {showHeaderError && feed.error ? <Notice transient message={feed.error}
             tone={isActivity && feed.errorKind === 'refresh' ? 'info' : 'error'} action={retry} /> : null}
         </>}
@@ -206,9 +202,11 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
           </View>
         )}
         ListFooterComponent={pageError && feed.error ? (
-          <Notice message={feed.error} action={retry && { ...retry, disabled: feed.pending }} />
+          <View style={styles.pageFooter}>
+            <Notice message={feed.error} action={retry && { ...retry, disabled: feed.pending }} />
+          </View>
         ) : feed.hasMore ? (
-          <View style={isActivity ? styles.pageFooter : undefined}>
+          <View style={styles.pageFooter}>
             <Button label={moreLabel} variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
           </View>
         ) : undefined}
@@ -232,7 +230,7 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
             when={when} markedReadAt={feed.markedReadAt} />;
         }}
       />
-    </View>
+    </KeyboardLayout>
   );
 }
 
@@ -255,7 +253,9 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
   const inbox = view === 'notifications';
   const unread = inbox && item.unread === true;
   const showDot = inbox && showNotificationDot(item, markedReadAt);
-  const { markRead } = useActivityRead();
+  const { markRead, readStatuses } = useActivityRead();
+  const readStatus = unread ? readStatuses?.[item.id] : undefined;
+  const readMessage = readStatus === 'pending' ? 'Marking as read…' : readStatus === 'failed' ? 'Couldn’t mark as read.' : undefined;
   const readNotificationId = unread ? item.id : undefined;
   let detail: string;
   if (active) detail = host ? `${host} · Vote now` : 'Vote now';
@@ -271,7 +271,7 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
     <View style={styles.eventContainer}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${unread ? 'Unread, ' : showDot ? 'New, ' : ''}${title}, ${detail}, ${dateTime.format(timestamp)}`}
+        accessibilityLabel={`${unread ? 'Unread, ' : showDot ? 'New, ' : ''}${title}, ${detail}, ${dateTime.format(timestamp)}${readMessage ? `, ${readMessage}` : ''}`}
         style={({ pressed }) => [styles.eventRow, unread && styles.eventRowWithAction, pressed && styles.pressed]}
         onPress={() => {
           if (item.kind === 'FRIEND_REQUEST') router.push({ pathname: '/friends', params: {
@@ -293,6 +293,7 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
           </View>
           <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>
           {when && <Text style={styles.eventDetail}>{when}</Text>}
+          {readMessage && <Text accessibilityLiveRegion="polite" style={styles.eventDetail}>{readMessage}</Text>}
         </View>
         {active ? <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />
           : !unread && <View pointerEvents="none" style={inbox && styles.eventIndicator}>
@@ -300,7 +301,9 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
           </View>}
       </Pressable>
       {unread && <View style={styles.eventAction}>
-        <IconButton label={`Mark ${title} as read`} icon="checkmark" onPress={() => markRead(item.id)} />
+        <IconButton label={readStatus === 'pending' ? `Marking ${title} as read`
+          : readStatus === 'failed' ? `Retry marking ${title} as read` : `Mark ${title} as read`}
+          icon={readStatus === 'pending' ? 'time-outline' : 'checkmark'} disabled={readStatus === 'pending'} onPress={() => markRead(item.id)} />
       </View>}
     </View>
   );
@@ -314,15 +317,35 @@ function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateE
   const colors = useColors();
   const { fontScale } = useWindowDimensions();
   const [showOptions, setShowOptions] = useState(false);
+  const [now, setNow] = useState(Date.now);
   useFocusEffect(useCallback(() => () => setShowOptions(false), []));
-  const lines = fontScale <= 1 ? 1 : undefined;
+  const closesAt = round.closesAt.getTime();
+  const open = round.status === 'OPEN';
+  useFocusEffect(useCallback(() => {
+    if (!open) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const current = Date.now();
+      setNow(current);
+      const remaining = closesAt - current;
+      if (remaining > 0) {
+        const nextChange = remaining < 60_000 ? remaining : remaining % 60_000 + 1;
+        timer = setTimeout(tick, nextChange);
+      }
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [open, closesAt]));
+  const stillOpen = open && !(closesAt <= now);
+  const timeLeft = stillOpen ? votingTimeLeft(round.closesAt, now) : undefined;
+  const participation = `${round.votedCount} of ${round.invitedCount} voted`;
   const label = round.hidden ? 'Unhide' : 'Hide';
   const average = round.average == null ? 'No ratings yet' : `Average ${round.average.toFixed(1)} / 5`;
-  const status = round.hidden ? 'Hidden' : round.status === 'OPEN' ? 'Open' : 'Closed';
+  const status = round.hidden ? 'Hidden' : stillOpen ? 'Open' : 'Closed';
 
   const confirmLabel = `${label} round`;
   const confirmation = round.hidden ? `“${round.title}” will appear in My rounds again.`
-    : `“${round.title}” will be hidden from My rounds. You can find it again with Include hidden.${round.status === 'OPEN' ? ' Friends can still vote.' : ''}`;
+    : `“${round.title}” will be hidden from My rounds. You can find it again with Include hidden.${stillOpen ? ' Friends can still vote.' : ''}`;
 
   return (<>
     <Swipeable
@@ -346,26 +369,25 @@ function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateE
         <Pressable
           style={({ pressed }) => [styles.roundLink, pressed && styles.pressed]}
           accessibilityRole="button"
-          accessibilityLabel={`${round.title}, ${status}, ${average}, ${round.votedCount} of ${round.invitedCount} voted`}
+          accessibilityLabel={[round.title, status, participation, timeLeft?.spoken, average].filter(Boolean).join(', ')}
           onPress={() => router.push({ pathname: '/round/[id]', params: { id: round.id } })}
         />
-        <View style={[styles.copy, styles.roundCopy]} pointerEvents="none"
+        <View style={styles.copy} pointerEvents="none"
           accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.title}>{round.title}</Text>
-          <Text numberOfLines={lines} style={styles.caption}>
+          <View style={styles.roundHeading}>
+            <Text numberOfLines={fontScale <= 1 ? 2 : undefined} style={styles.title}>{round.title}</Text>
+            <Text style={[styles.badge, !round.hidden && stillOpen && styles.open]}>{status}</Text>
+          </View>
+          <Text style={styles.caption}>
             <Text style={styles.count}>{round.votedCount}</Text>
             {' of '}
             <Text style={styles.count}>{round.invitedCount}</Text>
             {' voted'}
+            {timeLeft && ` · ${timeLeft.text}`}
           </Text>
           {round.average != null && <Text style={styles.average}>{average}</Text>}
         </View>
-        <View style={styles.roundControls} pointerEvents="box-none">
-          <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <Text style={[styles.badge, !round.hidden && round.status === 'OPEN' && styles.open]}>{status}</Text>
-          </View>
-          <OptionsButton label={`Options for ${round.title}`} disabled={updatePending} onPress={() => setShowOptions(true)} />
-        </View>
+        <OptionsButton label={`Options for ${round.title}`} disabled={updatePending} onPress={() => setShowOptions(true)} />
         <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" />
       </View>
     </Swipeable>
@@ -404,21 +426,19 @@ function Thumbnail({ assetId, sessionId, icon }: {
 }
 
 const useStyles = themedStyles((colors) => ({
-  feed: { flex: 1 },
   pendingRow: { minHeight: 64, justifyContent: 'center' },
   list: { flexGrow: 1, paddingBottom: spacing.md },
-  summary: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },
+  afterSearch: { marginBottom: spacing.sm },
   spinner: { marginTop: spacing.xl },
-  activityBar: { minHeight: 48, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   dayHeading: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.xs },
-  pageFooter: { marginTop: 14 },
+  pageFooter: { marginTop: spacing.md },
   sessionLoading: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg },
   sessionLoadingText: { ...typography.body, color: colors.muted },
   empty: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg, backgroundColor: colors.paper, borderRadius: radius.surface },
   emptyIcon: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.goldSurface, borderRadius: 28, marginBottom: spacing.xs },
   emptyDetail: { ...typography.body, color: colors.muted, textAlign: 'center' },
   emptyTitle: { ...typography.item, color: colors.ink, fontWeight: '600', textAlign: 'center' },
-  eventContainer: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.line },
+  eventContainer: { flexDirection: 'row', alignItems: 'center' },
   eventRow: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 68, paddingVertical: spacing.sm, ...listRowInsets, gap: eventRowGap },
   eventRowWithAction: { paddingEnd: eventRowGap },
   eventIndicator: { width: iconButtonSize, alignItems: 'center' },
@@ -431,18 +451,17 @@ const useStyles = themedStyles((colors) => ({
   eventInitials: { fontSize: 15, color: '#211D31', fontWeight: '800' },
   eventTitle: { flexShrink: 1, fontSize: 16, lineHeight: 21, fontWeight: '700', letterSpacing: -0.45, color: colors.ink },
   eventDetail: { fontSize: 13, lineHeight: 18, color: colors.muted },
-  roundForeground: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, ...listRowInsets,
+  roundForeground: { flexDirection: 'row', alignItems: 'center', ...listRowInsets,
     paddingVertical: spacing.sm, backgroundColor: colors.canvas },
   roundLink: { ...StyleSheet.absoluteFill, borderRadius: radius.control },
-  roundCopy: { alignSelf: 'flex-start' },
-  roundControls: { alignSelf: 'stretch', alignItems: 'flex-end', justifyContent: 'space-between', gap: spacing.xs },
+  roundHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm, rowGap: spacing.xs },
   badge: { ...typography.caption, fontWeight: '600', color: colors.muted, backgroundColor: colors.inset,
-    overflow: 'hidden', borderRadius: radius.control, paddingHorizontal: spacing.sm, paddingVertical: 2 },
+    marginStart: 'auto', overflow: 'hidden', borderRadius: radius.control, paddingHorizontal: spacing.sm, paddingVertical: 2 },
   open: { color: colors.action, backgroundColor: colors.actionSoft },
   average: { ...typography.caption, color: colors.brandGold, fontWeight: '700', fontVariant: ['tabular-nums'] },
   pressed: { backgroundColor: colors.actionSoft },
   copy: { flex: 1, minWidth: 0, gap: 2 },
-  title: { ...typography.item, color: colors.ink },
+  title: { ...typography.item, color: colors.ink, flexShrink: 1 },
   caption: { ...typography.caption, color: colors.muted },
   count: { color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
   action: { ...typography.caption, color: colors.action, fontWeight: '600' },

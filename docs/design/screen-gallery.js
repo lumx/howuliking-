@@ -10,7 +10,7 @@ const journeys = [
     ['closed','Closed below threshold','Closing the round below three ballots keeps the group average private.'],
     ['missed','Voting ended','An invited friend who missed the vote gets a clear ending.']]},
   {name:'Create & send',start:['draft','audience','pendingSend'],screens:[
-    ['draft','New round','Edit a prepared photo round, borrow questions or write your own.'],
+    ['draft','New round','Frame a photo in the draft and check the thumbnail before choosing friends.'],
     ['preview','Template preview','Read the prompts in order and return to an editable draft.'],
     ['audience','Private audience','Select a saved group and one of its members. Count the unique friends before sending.'],
     ['sending','Sending round','Compare the photo progress ring with the two send steps.'],
@@ -76,7 +76,7 @@ const summaryCards = (v, host, state) => {
   const values = v.submitted || [4,5,4];
   const scores = [4.0,4.7,4.0];
   const subject = host ? 'Karaoke encore' : 'Friday night set';
-  return '<article class="receipt"><div class="result-photo"><img class="photo" src="'+photo+'" alt="Microphone on a karaoke stage">'+sticker('tape')+'</div><p class="meta">'+(host?'Hosted by you':'Hosted by Jules')+'</p><div class="occasion">'+subject+'</div><p class="sub">'+(state==='closed'?'Voting ended':'Closes Friday at 10 pm')+'</p><div class="result-stats">'+
+  return '<article class="receipt"><div class="result-photo"><img class="photo" src="'+photo+'" alt="Microphone on a karaoke stage">'+sticker('tape')+'</div><p class="meta">'+(host?'Hosted by you':'Hosted by Jules')+'</p><div class="occasion">'+subject+'</div><p class="sub">'+(state==='closed'?'Voting ended':'Closes Dec 4, 2026 at 10:00 pm')+'</p><div class="result-stats">'+
     (visible?'<div><div class="meta">Overall average</div><span class="score">4.2<small> / 5</small></span></div>':'<div><div class="meta">Your ballot</div><strong>Saved</strong></div>')+
     '<div><div class="meta">Participation</div>'+participation(count,5)+
     (!visible?'<p class="hint">'+(state==='closed'?'Fewer than three friends voted. Group averages stay private.':'Group averages need three votes.')+'</p>':'')+
@@ -104,6 +104,8 @@ const directoryExamples=[
 ];
 const directorySorts=['Best match','Newest','Top rated','Most used'];
 const currentTemplateSort=v=>v.query.trim()?(v.searchSort??(v.query.trim().startsWith('@')?1:0)):v.tab===2?v.favouriteSort:(v.discoverSort??v.defaultDirectorySort);
+const directoryFilterSummary=v=>[directorySorts[currentTemplateSort(v)],...v.directoryTags].join(' · ');
+const directoryFilterActive=v=>v.tab===2&&(v.directoryTags.length>0||currentTemplateSort(v)!==(v.query.trim()&&!v.query.trim().startsWith('@')?0:1));
 const directoryTagGroups=[['Activity',['Brunch','Cooking','Food','Games']],['Company',['Friends']]];
 function directoryRating(v,p){
  const mine=v.directoryRatings.get(p.id), count=(p.ratingCount??0)+Number(Boolean(mine));
@@ -139,14 +141,13 @@ function galleryDirectory(v,q){
   const compact='<button class="directory-compact" data-act="'+action+'" '+attrs+'><span><strong>'+esc(p.title)+'</strong><small>'+
    questionCount(p)+' · '+uses+'</small>'+rating+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
   const chevron=favourites||rank?'':button(icon(open?'up':'chev'),action,'directory-chevron','tabindex="-1" aria-hidden="true"');
-  return '<article class="directory-card"><div class="template-listing" '+(rank?'data-rank="'+rank+'"':'')+'>'+
+  return '<article class="directory-card'+(rank?'':' plain-row')+'"><div class="template-listing" '+(rank?'data-rank="'+rank+'"':'')+'>'+
    (rank?templateHighlight(p,rank,action,p.author?'@'+p.author:'',attrs,{
     label:['1st','2nd','3rd'][i]+' · '+uses,rating:favourites?'':rating,edgeChevron:true,expanded:open
    }):favourites?smallPack(p,action,sort===3?uses:p.score?'Template rating '+p.score+' out of 5':'',attrs):compact)+heart+chevron+'</div>'+
    (open?templateQuestions(p)+directoryRatingSection(v,p)+directoryPreviewActions(p):'')+'</article>';
  }).join('');
- return button(['Filter and sort',directorySorts[sort],...v.directoryTags].join(' · '),'openDirectorySort','secondary')+
-  (results?'<p class="section">'+(favourites?'Favourited listings':'From the directory')+'</p>'+results:notice(favourites?'No matching favourites.':'No matching templates.'));
+ return results?'<p class="section">'+(favourites?'Favourited listings':'From the directory')+'</p>'+results:notice(favourites?'No matching favourites.':'No matching templates.');
 }
 function templateSortDialog(v){
  const sort=currentTemplateSort(v),descriptions=['Exact title matches come first. Available only for title searches.','Shows the most recently listed templates first.',
@@ -161,7 +162,7 @@ function templateSortDialog(v){
   '<section class="directory-tag-section"><div class="spaced"><h4>Filter by tag</h4><span class="sub">'+v.directoryTags.length+' of 3 selected</span></div>'+
   directoryTagGroups.map(([group,tags])=>'<p class="sub">'+group+'</p><div class="mock-tags">'+tags.map(tag=>{
    const active=v.directoryTags.includes(tag);
-   return button(icon(tag.toLowerCase())+tag,'directoryTag-'+tag,'secondary','aria-pressed="'+active+'"'+
+   return button(icon(active?'check':tag.toLowerCase())+tag,'directoryTag-'+tag,'secondary filter-chip','aria-pressed="'+active+'"'+
     (!active&&v.directoryTags.length===3?' disabled':''));
   }).join('')+'</div>').join('')+'</section>'+button('Done','closeDirectorySort','ghost')+'</div></div>';
 }
@@ -178,10 +179,23 @@ function stepList(steps,active){
       (detail?'<small>'+esc(detail)+'</small>':'')+'</span></li>';
   }).join('')+'</ol>';
 }
-function invite(v){return '<article class="photo-poster"><img src="'+photo+'" alt="A microphone on the karaoke stage">'+sticker('tape')+'<div class="poster-copy"><p class="meta">Jules invited you</p><h3>Friday night set</h3><p class="sub">3 questions · Closes Friday at 10 pm</p>'+button('Vote now','ballot')+'</div></article>';}
+function invite(v){return '<article class="photo-poster"><img src="'+photo+'" alt="A microphone on the karaoke stage">'+sticker('tape')+'<div class="poster-copy"><p class="meta">Jules invited you</p><h3>Friday night set</h3><p class="sub">3 questions · Closes Dec 4, 2026 at 10:00 pm</p>'+button('Vote now','ballot')+'</div></article>';}
+function hostedRound(title, count, invited, time, action){
+  return '<article class="hosted-round"><button class="hosted-link" data-act="'+action+'" aria-label="'+esc([title,time?'Open':'Closed',count+' of '+invited+' voted',time].filter(Boolean).join(', '))+'"></button>'+
+    '<div class="hosted-copy" aria-hidden="true"><div class="hosted-title"><strong>'+esc(title)+'</strong><span class="hosted-status'+(time?' open':'')+'">'+(time?'Open':'Closed')+'</span></div>'+
+    '<small><b>'+count+'</b> of <b>'+invited+'</b> voted'+(time?' · '+esc(time):'')+'</small></div>'+
+    button(icon('down'),'roundOptions-'+action,'hosted-options','aria-label="Options for '+esc(title)+'"')+
+    '<img class="hosted-thumbnail" src="'+photo+'" alt=""></article>';
+}
 function home(v){
-  const hosted=v.committed?row(v.committed.title,'No ratings yet · 0 of '+v.committed.to.length+' voted','hostresult','time'):row('Karaoke encore','3 of 5 invited friends voted','hostresult','time');
-  return switcher(['To vote','My rounds'],v.homeTab,'hm-')+(v.homeTab?hosted:v.submitted?notice('You’re all caught up. Find your saved ratings in Profile → Your activity.'):invite(v));
+  const title=v.committed?.title??'Karaoke encore';
+  const closedTitle='Friday night karaoke with friends';
+  const hosted=(!v.hiddenHosted.has('hostresult')?hostedRound(title,v.committed?0:3,v.committed?.to.length??5,'2d 4h left','hostresult'):'')+
+    (!v.hiddenHosted.has('closed')?hostedRound(closedTitle,2,5,undefined,'closed'):'');
+  const options=v.roundOptions?'<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Hide round?">'+
+    '<h3>Hide round?</h3><p class="sub">'+esc(v.roundOptions==='closed'?closedTitle:title)+' will be hidden from My rounds.</p>'+
+    button('Hide round','hideHostedRound')+button('Cancel','cancelRoundOptions','ghost')+'</div></div>':'';
+  return switcher(['To vote','My rounds'],v.homeTab,'hm-')+(v.homeTab?hosted+options:v.submitted?notice('You’re all caught up. Find your saved ratings in Profile → Your activity.'):invite(v));
 }
 function notifications(v){
   return banner('Notifications','bell-sticker')+'<p class="section">Today</p>'+eventRow('Jules','Friday night set',v.submitted?'Jules · Ratings saved':'Jules invited you to vote',v.submitted?'result':'ballot','10:42 AM')+
@@ -229,19 +243,19 @@ function groupDetail(v,editing){
   return groupEditor(v,'Edit group',v.groupName ?? g.name);
 }
 function groupEditor(v,label,name){
- return banner(label,'group-sticker')+field('Group name',name,'groupName')+contentGroup('Members',
-  eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join(''))+
+ return banner(label,'group-sticker')+field('Group name',name,'groupName')+'<div class="group-editor-members">'+contentGroup('Members',
+  eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join(''))+'</div>'+
   '<div class="form-actions">'+button('Save group','saveGroup','primary',name.trim()?'':'disabled')+'</div>';
 }
 function lookupResult(v){
- if(!v.lookupDone)return '';
  const handle=v.lookup.trim().toLowerCase().replace(/^@/,'');
- if(handle==='casey'){
+ if(handle.length<3)return '<p class="sub">Enter at least 3 characters.</p>';
+ if('casey'.includes(handle)){
    return items(['Casey'])+'<p class="sub">@casey</p>'+(v.sentRequest?notice('Request sent.')+button('View sent request','requests','secondary'):button('Send friend request','sendRequest'));
  }
- if(handle==='river'&&v.request==='pending')return eventRow('River','River','@river · Respond to request','requestDetail');
- if(handle==='river'&&v.request==='accepted')return items(['River'])+notice('Already friends.');
- return notice('No account found. Check the exact username.');
+ if('river'.includes(handle)&&v.request==='pending')return eventRow('River','River','@river · Respond to request','requestDetail');
+ if('river'.includes(handle)&&v.request==='accepted')return items(['River'])+notice('Already friends.');
+ return '<p class="sub">No matching accounts.</p>'+button('Clear search','clearLookup','secondary');
 }
 function requests(v){
  const received=v.request==='pending'?eventRow('River','River','@river · Friend request','requestDetail'):notice('No incoming requests.');
@@ -263,7 +277,7 @@ function templateEditor(v){
   '<input type="radio" name="destination-'+v.key+'" data-dest="'+i+'" '+(v.templateDest===i?'checked':'')+'></label>').join('');
  const detailFields=formField(v,'Short description'+(listed?' (required)':''),v.templateDescription,'templateDescription')+
   button(v.templateTags.length?'Edit tags':'Choose tags','editTemplateTags','secondary')+
-  (v.templateTagsOpen?'<div class="mock-tags">'+['food','friends','cooking'].map(tag=>button(tag,'templateTag-'+tag,'secondary',
+  (v.templateTagsOpen?'<div class="mock-tags">'+['food','friends','cooking'].map(tag=>button(icon(v.templateTags.includes(tag)?'check':tag)+tag,'templateTag-'+tag,'secondary filter-chip',
    'aria-pressed="'+v.templateTags.includes(tag)+'"')).join('')+'</div>':v.templateTags.length?'<p class="sub">'+v.templateTags.map(esc).join(' · ')+'</p>':'');
  return glyphBanner(editing?'Edit template':'New template','sheets')+'<div class="template-form">'+formField(v,'Name (required)',v.templateName,'templateName')+
   templateGroup('Questions','<div>'+questionFields(v,'templateQ',v.templateQuestions)+button(icon('plus')+'Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+'</div>')+
@@ -292,7 +306,8 @@ function templateOptions(v){
    (t.storage==='Listed publicly'||t.storage==='Link access'?button(icon('share')+'Share link','shareTemplate','secondary')+
     button(icon('hidden')+'Unpublish template','unpublishTemplate','secondary'):'')+
    (v.templateFeedback?'<p class="sub">'+esc(v.templateFeedback)+'</p>':''))+
-  '<div class="template-dialog-danger">'+button(icon('delete')+'Delete template',confirmation?'deleteTemplate':'confirmTemplateDelete','secondary danger')+'</div>'+
+  (confirmation?button(icon('delete')+'Delete template','deleteTemplate','secondary danger'):
+   '<div class="template-dialog-danger">'+button(icon('delete')+'Delete template','confirmTemplateDelete','secondary danger')+'</div>')+
   button(confirmation?'Cancel':'Close options',confirmation?'openTemplateOptions':'closeTemplateOptions','ghost')+'</div></div>';
 }
 function linkLanding(isFriend){
@@ -321,7 +336,7 @@ function closingDialog(v){
 }
 function galleryScreen(v,s){
  switch(s){
- case 'draft':return draft(v)+'<p class="hint"><a href="photo-framing.html">Try the photo framing study ↗</a></p>';
+ case 'draft':return draft(v);
  case 'home':return home(v);
  case 'bell':return notifications(v);
  case 'ballot':return voting(v,false);
@@ -330,9 +345,9 @@ function galleryScreen(v,s){
  case 'missed':return title('Voting ended')+notice('This round closed before you submitted a ballot.')+button('Back to Home','tab-home','secondary');
  case 'namedBallots':return title('Submitted ballots')+['Milo Park','Sam','Noor'].map((p,i)=>eventRow(p,p,'Submitted','personBallot-'+i)).join('');
  case 'individual':return title(v.selectedPerson)+'<p class="sub">Karaoke encore · Submitted ballot</p>'+prompts.map((p,i)=>read(p,v.personScores[i]+' / 5')).join('');
- case 'friends':return banner('Friends','friend-sticker')+button('Add friends','addFriend')+switcher(['Your friends','Requests'],v.friendsTab,'fr-')+(v.friendsTab?requests(v):items(eligiblePeople(v)));
+ case 'friends':return banner('Friends','friend-sticker')+switcher(['Your friends','Requests'],v.friendsTab,'fr-')+button('Add friends','addFriend')+(v.friendsTab?requests(v):items(eligiblePeople(v)));
  case 'requestDetail':return title('Friend request')+avatar('River')+'<h3>River</h3><p class="sub">@river</p>'+button('Accept request','resolve-accept')+button('Decline request','resolve-decline','secondary');
- case 'addFriend':return banner('Add friends','friend-sticker')+field('Exact username',v.lookup,'lookup')+button('Find account','lookupUser')+'<div data-lookup-result aria-live="polite">'+lookupResult(v)+'</div>'+
+ case 'addFriend':return banner('Add friends','friend-sticker')+searchControls('Name or username','lookup',v.lookup)+'<div data-lookup-result aria-live="polite">'+lookupResult(v)+'</div>'+
     button('Share invite link','shareFriendLink','share-link')+'<div data-share-feedback role="status"></div>';
  case 'groups':return banner('Groups','group-sticker')+button('New group','newGroup')+v.savedGroups.map((g,i)=>'<button class="groupTile" data-act="group-'+i+'"><span><strong>'+esc(g.name)+'</strong><small>'+g.members.length+' members</small></span>'+icon('chev')+'</button>').join('');
  case 'members':return groupDetail(v,false);
@@ -375,7 +390,7 @@ function galleryScreen(v,s){
      (v.resentEmailCode?notice('A new code is on its way.'):'')+
      button('Verify email','verifyAddress')+button('Send another code','resendAddressCode','secondary');
  }
- case 'diagnostics':return title('Diagnostic sharing')+['App diagnostics','Crash reports'].map((x,i)=>'<label class="pick"><span>'+x+'</span><input type="checkbox" data-localtoggle="'+i+'" '+(v.diag[i]?'checked':'')+'></label>').join('');
+ case 'diagnostics':return title('Diagnostic sharing')+['App diagnostics','Crash reports'].map((x,i)=>'<div class="diagnostic-choice"><label class="pick"><span>'+x+'</span><input type="checkbox" data-localtoggle="'+i+'" '+(v.diag[i]?'checked':'')+'></label></div>').join('');
  case 'analytics':return title('Product analytics')+notice('Allow measurement of product use for this account. Turn it off to erase linked measurements.')+button(v.analytics?'Turn off and erase analytics':'Allow analytics','toggleAnalytics','secondary');
  case 'deleteAccount':return title('Delete account')+notice('Deleting your account removes your profile, rounds and ratings. The app asks you to verify your identity first.')+button('Keep account','settings','secondary')+'<p class="hint">Identity verification and deletion are outside this sample.</p>';
  case 'activity':return glyphBanner('Your activity','time')+eventRow('Jules','Friday night set','Jules · Your ratings saved','result');
@@ -425,6 +440,11 @@ function galleryAction(v,action){
  if(action.startsWith('personBallot-')){
    const i=Number(action.split('-')[1]);v.selectedPerson=['Milo Park','Sam','Noor'][i];
    v.personScores=[[4,5,4],[4,5,5],[4,4,3]][i];go(v,'individual');return true;
+ }
+ if(action.startsWith('roundOptions-')){v.roundOptions=action.slice('roundOptions-'.length);render(v);return true;}
+ if(action==='hideHostedRound'||action==='cancelRoundOptions'){
+   if(action==='hideHostedRound')v.hiddenHosted.add(v.roundOptions);
+   v.roundOptions=undefined;render(v);return true;
  }
  if(action==='editVotes'){if(v.stack.at(-2)==='ballot')handle(v,'back');else go(v,'ballot');return true;}
  if(action==='submitSample'){
@@ -536,7 +556,11 @@ function galleryAction(v,action){
    if(v.stack.at(-2)==='members')handle(v,'back');else {v.stack=['profile','groups','members'];render(v,true);}return true;
  }
  if(action==='sendRequest'||action==='cancelRequest'){v.sentRequest=action==='sendRequest';render(v,true);return true;}
- if(action==='lookupUser'){v.lookupDone=true;render(v,true);return true;}
+ if(action==='clearLookup'||action==='clearLibrarySearch'){
+   const lookup=action==='clearLookup';
+   if(lookup)v.lookup='';else v.query='';
+   render(v);v.el.querySelector('[data-field="'+(lookup?'lookup':'library')+'"]').focus({preventScroll:true});return true;
+ }
  if(action==='resolve-accept'||action==='resolve-decline'){v.request=action==='resolve-accept'?'accepted':'declined';v.friendsTab=action==='resolve-accept'?0:1;v.stack=['profile','friends'];render(v,true);return true;}
  if(action==='checkSend'){v.committed={title:'Friday night set',to:['Jules','Sam']};v.stack=['sent'];render(v,true);return true;}
  if(action==='requestSampleCode'){
@@ -604,7 +628,7 @@ function galleryInput(v,target){
  const fieldKeys={lookup:'lookup',groupName:'groupName',sampleEmail:'email',sampleCode:'code',setupName:'name',setupHandle:'username',nextEmail:'nextEmail',addressCode:'addressCode',templateName:'templateName',templateDescription:'templateDescription'};
  if(fieldKeys[field]){
    v[fieldKeys[field]]=target.value;
-   if(field==='lookup'){v.lookupDone=false;v.el.querySelector('[data-lookup-result]').replaceChildren();}
+   if(field==='lookup')v.el.querySelector('[data-lookup-result]').innerHTML=lookupResult(v);
    if(field==='groupName')v.el.querySelector('[data-act="saveGroup"]').disabled=!target.value.trim();
    return true;
  }
@@ -614,7 +638,7 @@ function setScreen(index,key){
  const v=views[index], demo=journeys[journeyIndex];
  Object.assign(v,make(v.el.id,key),{
    gallery:true,votes:key==='ballotreview'?[0,5,4]:[null,null,null],submitted:null,
-   lookup:'@casey',lookupDone:false,sentRequest:false,fieldErrors:{},earlierPage:'idle',unblocked:false,analytics:false,email:'milo@example.test',code:'',name:'Milo Park',username:'milopark',
+   lookup:'',sentRequest:false,fieldErrors:{},earlierPage:'idle',unblocked:false,analytics:false,email:'milo@example.test',code:'',name:'Milo Park',username:'milopark',
    nextEmail:'milo.new@example.test',addressCode:'',emailChanged:false,resentEmailCode:false,diag:[false,false],savedGroups:groups.map(g=>({name:g.name,members:[...g.members]})),
    returnTo:key==='friendLink'||key==='templateLink'?key:'landing',personalTemplate:null,justSavedTemplate:false,
    templateName:'Coffee run',templateQuestions:['Flavor','Would order again'],templateDest:0,templateDescription:'',templateTags:[],
@@ -622,7 +646,7 @@ function setScreen(index,key){
    directoryFavourites:new Set(),directoryPreview:null,directoryTags:[],defaultDirectorySort:3,discoverSort:undefined,
    directorySaves:new Set(),directoryRatings:new Map(),savedDirectoryCopy:undefined,sharedDirectoryTemplate:undefined,
    favouriteSort:1,searchSort:undefined,templateSortOpen:false,
-   roundTimer:defaultClosingMinutes,roundDeadline:undefined,closingChoice:undefined,
+   roundTimer:defaultClosingMinutes,roundDeadline:undefined,closingChoice:undefined,hiddenHosted:new Set(),roundOptions:undefined,
    groupName:key==='newGroup'?'':groups[0].name,groupEdits:new Set(key==='newGroup'?[]:groups[0].members),draftPrompts:[...prompts],
    committed:key==='sent'?{title:'Friday night set',to:['Jules','Sam']}:null
  });

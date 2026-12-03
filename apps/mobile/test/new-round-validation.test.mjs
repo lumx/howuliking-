@@ -11,10 +11,15 @@ const bridges = {
       if (accessibilityLabel) fixture.steps.set(accessibilityLabel, accessibilityValue);
       return children;
     }, Pressable = View, ScrollView = View, ActivityIndicator = () => null;
-    export const AccessibilityInfo = { sendAccessibilityEvent() {} }, Platform = { OS: 'android' }, Linking = {}, Keyboard = { dismiss() {} }, BackHandler = {addEventListener: () => ({remove(){}})},
+    export const AccessibilityInfo = { announceForAccessibility() {}, sendAccessibilityEvent() {} }, Platform = { OS: 'android' }, Linking = {},
+      Keyboard = { dismiss() {}, isVisible: () => false, addListener(name, callback) {
+        (fixture.keyboard ??= new Map()).set(name, callback);
+        return { remove() { fixture.keyboard.delete(name); } };
+      } }, BackHandler = {addEventListener: () => ({remove(){}})},
       StyleSheet = { create: styles => styles };
-    export const useWindowDimensions = () => ({fontScale:1});`,
-  'react-native-reanimated': `export default {}; export const Easing = {ease:{},out:()=>{}}, ReduceMotion={};
+    export const useWindowDimensions = () => ({fontScale:1});
+    Image.getSize = async () => fixture.imageSize ?? {width: 1200, height: 800};`,
+  'react-native-reanimated': `export default { View: ({children}) => children }; export const Easing = {ease:{},out:()=>{}}, ReduceMotion={};
     export const cancelAnimation = null, useAnimatedStyle = null, useReducedMotion = null, useSharedValue = null, withRepeat = null, withTiming = null;
     export class Keyframe {duration(){return this;} reduceMotion(){return this;}}`,
   'react-native-svg': 'export default function Svg() { return null; }; export const Circle = () => null;',
@@ -36,7 +41,7 @@ const bridges = {
       reordered.splice(to, 0, ...reordered.splice(from, 1));
       return reordered;
     }`,
-  '@howuliking/api-client': 'export const VotingApi = null; export class ResponseError extends Error {}',
+  '@howuliking/api-client': 'export class VotingApi { async getRoundResults() { return { role: "HOST", summary: { invitedCount: 1 } }; } } export class ResponseError extends Error {}',
   '@/api': 'export const api = {}, createApiConfiguration = () => ({}), isApiSessionCurrent = id => id === "session", newIdempotencyKey = () => "draft";',
   '@/api-errors': 'export const describeApiError = (cause, fallback) => ({message: cause.message || fallback});',
   '@/picker-recovery': `export const clearPicker = null, recoveredPhoto = null;
@@ -80,8 +85,8 @@ const bridges = {
       }, [visible, title, closeLabel, onClose]);
       return visible ? children : null;
     }`,
-  '@/components/photo-framing-editor': `export const CropPreview = () => null, usePhotoSize = () => ({});
-    export const PhotoFramingEditor = props => { fixture.framing = props; return null; };`,
+  '@/components/photo-framing-editor': 'export const CropPreview = () => null, usePhotoSize = () => ({});',
+  '@/components/round-photo-editor': 'export const RoundPhotoEditor = props => { fixture.framing = props; return null; };',
   '@/components/photo-progress-bar': `export const PhotoProgressBar = () => null, RoundProgressRing = () => null;
     export { PhotoProgressSummary } from ${JSON.stringify(import.meta.resolve('../src/components/photo-progress-bar.tsx'))};`,
   '@/components/icon-label': `export * from ${JSON.stringify(import.meta.resolve('../src/components/icon-label.tsx'))};`,
@@ -91,14 +96,20 @@ const bridges = {
     export const AudienceCount = () => null, RecipientPicker = props => { fixture.picker = props; return createElement(Fragment, null, props.intro, props.footer); };
     export const useAudience = ({friendIds}) => ({state:'verified', audience:friendIds.map(id=>({id})), retry() {}});`,
   '@/components/round-send-footer': 'export const RoundSendFooter = props => { fixture.footer = props; return props.audience; };',
-  '@/components/ui': `import { createElement, Fragment, useImperativeHandle, useState } from ${react};
+  '@/components/ui': `import { createElement, Fragment, useEffect, useImperativeHandle, useState } from ${react};
     const container = ({children}) => children;
-    export const Screen=container, KeyboardLayout=container, ActionFooter=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null;
+    export const Screen=container, KeyboardLayout=container, ActionFooter=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null, ScreenHeader=Header;
     export const Notice = ({message, action}) => { if (action) fixture.noticeAction = action; if (message) fixture.errors.push(message); return null; };
-    export function useFooterLayout() {
+    export function useFooterLayout({ minimumContentHeight = 144, scrollWithKeyboard = false } = {}) {
       const [viewport, setViewport] = useState(), [footer, setFooter] = useState(0);
+      const [keyboard, setKeyboard] = useState(false);
+      useEffect(() => {
+        if (!scrollWithKeyboard) return;
+        fixture.keyboard = new Map([["keyboardDidShow", () => setKeyboard(true)], ["keyboardDidHide", () => setKeyboard(false)]]);
+        return () => { fixture.keyboard = undefined; };
+      }, [scrollWithKeyboard]);
       return {
-        scrollFooter: viewport !== undefined && viewport - footer < 144,
+        scrollFooter: (scrollWithKeyboard && keyboard) || (viewport !== undefined && viewport - footer < minimumContentHeight),
         measureViewport: ({nativeEvent}) => setViewport(nativeEvent.layout.height),
         measureFooter: ({nativeEvent}) => setFooter(nativeEvent.layout.height),
       };
@@ -162,6 +173,20 @@ test('Choose friends exposes missing round fields before changing steps', async 
     assert.equal(fixture.picker, undefined);
     assert.equal(fixture.uploads.length, 0);
   } finally { await app.close(); }
+});
+
+test('popping the sent-round screen dismisses its presentation without clearing the saved result', async () => {
+  let dismissed = 0;
+  let cleared = 0;
+  const app = await openDraft({}, {
+    showReceipt: true, roundId: 'published', roundTitle: 'Dinner',
+    dismissReceipt: () => { dismissed++; }, clearResult: () => { cleared++; },
+  });
+  assert.ok(fixture.buttons.has('Go to My rounds'));
+  assert.equal(dismissed, 0);
+  await app.close();
+  assert.equal(dismissed, 1);
+  assert.equal(cleared, 0);
 });
 
 test('the drag handle supports dragging and accessible move actions while keeping the saved order', async () => {
@@ -300,12 +325,16 @@ test('the audience action and validation scroll with the list when there is litt
     await act(async () => fixture.buttons.get('Choose friends').onPress());
     assert.equal(fixture.picker.footer, undefined);
     await act(async () => fixture.audienceFooter({ nativeEvent: { layout: { height: 80 } } }));
-    await act(async () => fixture.audienceLayout({ nativeEvent: { layout: { height: 170 } } }));
+    await act(async () => fixture.audienceLayout({ nativeEvent: { layout: { height: 340 } } }));
     assert.ok(fixture.picker.footer);
     fixture.errors.length = 0;
     await act(async () => fixture.buttons.get('Send round').onPress());
     assert.ok(fixture.errors.includes('Choose at least one friend.'));
     await act(async () => fixture.audienceLayout({ nativeEvent: { layout: { height: 520 } } }));
+    assert.equal(fixture.picker.footer, undefined);
+    await act(async () => fixture.keyboard.get('keyboardDidShow')());
+    assert.ok(fixture.picker.footer);
+    await act(async () => fixture.keyboard.get('keyboardDidHide')());
     assert.equal(fixture.picker.footer, undefined);
     assert.ok(fixture.errors.includes('Choose at least one friend.'));
     assert.equal(fixture.uploads.length, 0);
@@ -414,13 +443,25 @@ test('a demo account can choose and save a framed photo locally', async () => {
   try {
     await act(async () => fixture.buttons.get('Choose photo').onPress());
     assert.equal(fixture.framing?.uri, 'file:///picked.jpg');
+    assert.equal(fixture.saved.photoName, 'picked.jpg');
     const frame = { ...fixture.framing.initialFrame, offset: { x: 0.3, y: -0.2 } };
-    await act(async () => fixture.framing.onApply(frame));
+    await act(async () => fixture.framing.onChange(frame, []));
     assert.equal(fixture.saved.photoName, 'picked.jpg');
     assert.equal(fixture.saved.photoDetailName, undefined);
     assert.equal(fixture.saved.photoThumbnailName, undefined);
     assert.deepEqual(fixture.uploads, []);
     assert.deepEqual(fixture.saved.photoFrame, frame);
+  } finally { await app.close(); }
+});
+
+test('an unreadable replacement leaves the saved source and its caption intact', async () => {
+  const layers = [{ id: 'existing', kind: 'text', text: 'Keep', x: 0.5, y: 0.5, scale: 1, rotation: 0 }];
+  const app = await openDraft({ photoName: 'previous.jpg', photoOverlays: layers }, {}, { imageSize: { width: 0, height: 0 } });
+  try {
+    await act(async () => fixture.buttons.get('Change photo').onPress());
+    assert.equal(fixture.saved.photoName, 'previous.jpg');
+    assert.deepEqual(fixture.framing.initialOverlays, layers);
+    assert.deepEqual(fixture.deletedPhotos, ['file:///picked.jpg']);
   } finally { await app.close(); }
 });
 
@@ -434,15 +475,16 @@ test('the round photo picker ignores a stale signed-in session', async () => {
   } finally { await app.close(); }
 });
 
-test('the saved source, framing, and timer are passed to preparation only on Send round', async () => {
+test('the saved source, framing, drawing, and timer are passed to preparation only on Send round', async () => {
   const app = await openDraft({
     title: 'Pizza', questions: [{ id: 'flavor', prompt: 'Flavor', position: 0 }], friendIds: ['friend'],
   });
   try {
     await act(async () => fixture.buttons.get('Choose photo').onPress());
-    const frame = { ...fixture.framing.initialFrame, zoom: 1.5 };
+    const ink = [{ color: 'yellow', tool: 'arrow', width: 0.02, points: [{ x: -0.2, y: 0.08 }, { x: 0.25, y: 0.13 }] }];
+    const frame = { ...fixture.framing.initialFrame, zoom: 1.5, ink };
     const overlays = [{ id: 'caption', kind: 'text', text: 'Dinner', x: 0.5, y: 0.5, scale: 1, rotation: 0 }];
-    await act(async () => fixture.framing.onApply(frame, overlays));
+    await act(async () => fixture.framing.onChange(frame, overlays));
     await act(async () => fixture.deadline.onChange(undefined, 20));
     assert.deepEqual(fixture.uploads, []);
     assert.deepEqual(fixture.saved.photoFrame, frame);
@@ -454,6 +496,7 @@ test('the saved source, framing, and timer are passed to preparation only on Sen
     assert.equal(fixture.uploads.length, 1);
     assert.equal(fixture.uploads[0][0].photoName, 'picked.jpg');
     assert.deepEqual(fixture.uploads[0][0].photoFrame, frame);
+    assert.deepEqual(fixture.uploads[0][0].photoOverlays, overlays);
     assert.equal(fixture.uploads[0][0].votingDurationMinutes, 20);
   } finally { await app.close(); }
 });
@@ -472,18 +515,17 @@ test('legacy prepared drafts can send after audience review', async () => {
   } finally { await app.close(); }
 });
 
-test('leaving during Apply preserves the source of a committed crop and cleans up a failed save', async () => {
+test('leaving during photo selection preserves the source after a committed save and cleans up a failed save', async () => {
   for (const shouldSave of [true, false]) {
     const savedFrame = Promise.withResolvers();
     const app = await openDraft({}, {}, { save: draft => draft.photoName ? savedFrame.promise : undefined });
-    await act(async () => fixture.buttons.get('Choose photo').onPress());
-    let applying;
-    await act(async () => { applying = fixture.framing.onApply(fixture.framing.initialFrame); });
+    let picking;
+    await act(async () => { picking = fixture.buttons.get('Choose photo').onPress(); });
     await app.close();
     assert.deepEqual(fixture.deletedPhotos, []);
     if (shouldSave) savedFrame.resolve();
-    else savedFrame.reject(new Error('Couldn’t save the crop'));
-    await applying;
+    else savedFrame.reject(new Error('Couldn’t save the photo'));
+    await picking;
     assert.deepEqual(fixture.deletedPhotos, shouldSave ? [] : ['file:///picked.jpg']);
     assert.equal(fixture.saved?.photoName, shouldSave ? 'picked.jpg' : undefined);
   }

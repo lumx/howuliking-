@@ -5,9 +5,8 @@ import { Platform, Text, View } from 'react-native';
 import { Button } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
 import { HOME_POSTER_HEIGHT } from '@/photo-framing';
+import { formatVotingDeadline } from '@/round-deadline';
 import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
-
-const closingTime = new Intl.DateTimeFormat(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' });
 
 export function FeaturedInvitation({ item, sessionId, showPhoto }: {
   item: ActivityItem;
@@ -22,7 +21,7 @@ export function FeaturedInvitation({ item, sessionId, showPhoto }: {
 
   const details = [
     item.roundQuestionCount !== undefined ? `${item.roundQuestionCount} ${item.roundQuestionCount === 1 ? 'question' : 'questions'}` : undefined,
-    item.roundClosesAt ? `Closes ${closingTime.format(item.roundClosesAt)}` : undefined,
+    item.roundClosesAt ? `Closes ${formatVotingDeadline(item.roundClosesAt)}` : undefined,
   ].filter(Boolean).join(' · ');
 
   return (

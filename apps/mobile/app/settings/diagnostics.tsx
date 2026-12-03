@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { ActivityIndicator, Text } from 'react-native';
 import { exitScreen } from '@/components/done-button';
-import { GalleryBack } from '@/components/gallery-art';
-import { Button, Card, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
+import { Button, Card, ScreenHeader, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
 import { crashReportingAvailable, crashReportSmokeTest, crashSmokeAvailable,
   restoreCrashReporting, setCrashReporting } from '@/crash-reporting';
 import { useDiagnosticSettings } from '@/diagnostics-settings';
@@ -38,8 +37,8 @@ export default function DiagnosticSharing() {
 
   return (
     <ScrollScreen accent="diagnostics">
-      <GalleryBack onPress={() => exitScreen(router, sessionId || demoMode ? '/settings' : '/(auth)/sign-in')} />
-      <Header banner="diagnostics" title="Diagnostic sharing" />
+      <ScreenHeader banner="diagnostics" title="Diagnostic sharing"
+        back={{ onPress: () => exitScreen(router, sessionId || demoMode ? '/settings' : '/(auth)/sign-in') }} />
       {appDiagnosticsAvailable ? <Card>
         <ToggleRow label="App diagnostics" value={diagnostics.enabled} disabled={!diagnostics.ready} busy={diagnosticSave.busy}
           detail="Share technical details about session, API, and photo transfer failures. Reports include timing, status codes, and identifiers that help us find the failure. We keep reports for up to 14 days."

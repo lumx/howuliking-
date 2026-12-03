@@ -1,85 +1,136 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
 import { addNetworkStateListener } from 'expo-network';
 import { randomUUID } from 'expo-crypto';
 import { ResponseError } from '@howuliking/api-client';
 import { api, isApiSessionCurrent } from '@/api';
+import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';
 import { foregroundPush } from '@/foreground-notifications';
 
+type ReadAttempt = { failures: number; retryAt: number };
+type ReadStatus = 'pending' | 'failed';
+
 const ActivityReadContext = createContext<{
   markRead: (id: string) => void;
+  readStatuses?: Record<string, ReadStatus>;
   revision: number;
   beginInboxVisit: () => string;
-  claimInboxVisit: (visit: string) => boolean;
+  claimInboxVisit: (visit: string) => (() => void) | undefined;
 } | null>(null);
 
 export function ActivityReadProvider({ children }: PropsWithChildren) {
   const { sessionId, demoMode } = useSession();
-  const queue = useRef(new Set<string>());
-  const pendingInboxVisit = useRef<string>(undefined);
+  const pendingReads = useRef(new Map<string, ReadAttempt>());
+  useLayoutEffect(() => { pendingReads.current = new Map(); }, [sessionId, demoMode]);
+  const pendingInboxVisit = useRef<{ id: string; sessionId?: string; claimed: boolean }>(undefined);
   const beginInboxVisit = useCallback(() => {
     const visit = randomUUID();
-    pendingInboxVisit.current = visit;
+    pendingInboxVisit.current = { id: visit, sessionId, claimed: false };
     return visit;
-  }, []);
+  }, [sessionId]);
   const claimInboxVisit = useCallback((visit: string) => {
-    if (pendingInboxVisit.current !== visit) return false;
-    pendingInboxVisit.current = undefined;
-    return true;
-  }, []);
+    const pending = pendingInboxVisit.current;
+    if (!sessionId || pending?.sessionId !== sessionId || pending.id !== visit || pending.claimed) return;
+    pending.claimed = true;
+    return () => { pending.claimed = false; };
+  }, [sessionId]);
   const flush = useRef<() => void>(undefined);
   const [revision, setRevision] = useState(0);
+  const [statuses, setStatuses] = useState<{ sessionId: string; items: Record<string, ReadStatus> }>();
+  const setReadStatus = useCallback((id: string, status?: ReadStatus) => {
+    if (!sessionId) return;
+    setStatuses(current => {
+      const items = { ...(current?.sessionId === sessionId ? current.items : undefined) };
+      if (status) items[id] = status;
+      else delete items[id];
+      return { sessionId, items };
+    });
+  }, [sessionId]);
+
   const markRead = useCallback((id: string) => {
-    if (!sessionId || demoMode || !isApiSessionCurrent(sessionId)) return;
-    queue.current.add(id);
+    const queue = pendingReads.current;
+    if (!sessionId || demoMode || !isApiSessionCurrent(sessionId) || queue.has(id)) return;
+    queue.set(id, { failures: 0, retryAt: 0 });
+    setReadStatus(id, 'pending');
     flush.current?.();
-  }, [sessionId, demoMode]);
+  }, [sessionId, demoMode, setReadStatus]);
 
   useEffect(() => {
     if (!sessionId || demoMode) return;
+    const queue = pendingReads.current;
     const client = api.clients(sessionId).activity;
     const controller = new AbortController();
     const { signal } = controller;
     let running = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let rateLimitedUntil = 0;
+    const isCurrent = () => !signal.aborted && pendingReads.current === queue;
+    const inForeground = () => AppState.currentState === 'active' || AppState.currentState === null;
+
+    function schedule() {
+      clearTimeout(timer);
+      if (!isCurrent() || !inForeground() || !queue.size) return;
+      let firstRetry = Infinity;
+      for (const attempt of queue.values()) firstRetry = Math.min(firstRetry, attempt.retryAt);
+      timer = setTimeout(() => void send(), Math.min(2_147_483_647, Math.max(firstRetry, rateLimitedUntil) - Date.now()));
+    }
+
     async function send() {
-      if (running || signal.aborted || AppState.currentState !== 'active') return;
+      if (running || !isCurrent() || !inForeground()) return;
       running = true;
-      let changed = false;
+      clearTimeout(timer);
       try {
-        for (const id of queue.current) {
-          if (signal.aborted || AppState.currentState !== 'active') break;
+        for (const [id, attempt] of queue) {
+          if (!isCurrent() || !inForeground() || rateLimitedUntil > Date.now()) break;
+          if (attempt.retryAt > Date.now()) continue;
           try {
             await client.markActivityRead({ id }, { signal });
-            if (signal.aborted) break;
-            changed = true;
+            if (!isCurrent()) break;
+            queue.delete(id);
+            setReadStatus(id);
+            setRevision(value => value + 1);
           } catch (error) {
-            if (signal.aborted || !(error instanceof ResponseError)
-              || ![400, 403, 404].includes(error.response.status)) break;
+            if (!isCurrent()) break;
+            const problem = await describeApiError(error, 'Couldn’t mark the notification as read.');
+            if (!isCurrent()) break;
+            const wait = problem.status === 429 ? (problem.retryAfterSeconds ?? 5) * 1_000 : 0;
+            if (wait) rateLimitedUntil = Date.now() + wait;
+            if ((wait || writeOutcomeUncertain(problem.status)) && attempt.failures < 2) {
+              attempt.retryAt = Date.now() + (wait || 1_000 * 2 ** attempt.failures);
+              attempt.failures++;
+            } else {
+              queue.delete(id);
+              setReadStatus(id, 'failed');
+            }
           }
-          queue.current.delete(id);
         }
       } finally {
         running = false;
-        if (changed && !signal.aborted) setRevision(value => value + 1);
+        schedule();
       }
     }
     flush.current = () => { void send(); };
-    const foreground = AppState.addEventListener('change', state => { if (state === 'active') void send(); });
+    const foreground = AppState.addEventListener('change', state => {
+      if (state === 'active') void send();
+      else clearTimeout(timer);
+    });
     const network = addNetworkStateListener(state => { if (state.isConnected) void send(); });
     const arrival = foregroundPush.subscribe(sessionId, () => { setRevision(value => value + 1); });
     void send();
     return () => {
       controller.abort();
+      clearTimeout(timer);
       flush.current = undefined;
       foreground.remove();
       network.remove();
       arrival();
     };
-  }, [sessionId, demoMode]);
+  }, [sessionId, demoMode, setReadStatus]);
 
-  return <ActivityReadContext.Provider value={{ markRead, revision, beginInboxVisit, claimInboxVisit }}>{children}</ActivityReadContext.Provider>;
+  return <ActivityReadContext.Provider value={{ markRead, readStatuses: statuses && !demoMode && statuses.sessionId === sessionId ? statuses.items : undefined,
+    revision, beginInboxVisit, claimInboxVisit }}>{children}</ActivityReadContext.Provider>;
 }
 
 export function useActivityRead() {

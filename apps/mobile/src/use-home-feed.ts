@@ -2,7 +2,7 @@ import { privateViewTiming, searchDebounceMs } from '@/client-policy';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { getNetworkStateAsync } from 'expo-network';
+import { addNetworkStateListener, getNetworkStateAsync } from 'expo-network';
 import {
   ActivityApi, FetchError, ResponseError, RoundsApi, type ActivityFeedView, type ActivityItem, type ActivityPage,
   type ApiResponse, type ListRoundsRequest, type RoundCard, type RoundPage,
@@ -41,7 +41,7 @@ const activityViews: Record<ActivityView, ActivityFeedView> = {
   submitted: 'SUBMITTED_VOTES',
 };
 
-export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, claimInboxOpening?: () => boolean) {
+export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, claimInboxOpening?: () => (() => void) | undefined) {
   const [searches, setSearches] = useState<Partial<Record<FeedView, string>>>({});
   const search = searches[view] ?? '';
   const setSearch = (value: string) => setSearches(current => ({ ...current, [view]: value }));
@@ -57,6 +57,8 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
   const lastWindows = useRef<FeedWindows>({});
   const loading = useRef<{ request: AbortController; mode: FeedPageMode; openingInbox: boolean }>(undefined);
   const focus = useRef<AbortController>(undefined);
+  const checkedInboxOpening = useRef<typeof claimInboxOpening>(undefined);
+  const waitingForInboxNetwork = useRef(false);
   const updatingRound = useRef<AbortSignal>(undefined);
   const [visibility, setVisibility] = useState<{ key: string; id: string; error?: string }>();
   const showingRounds = view === 'rounds';
@@ -92,13 +94,13 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
     const running = loading.current;
     if (running && !running.request.signal.aborted
         && (running.openingInbox || mode === 'poll' || (mode === 'more' && (!showingActivity || running.mode !== 'poll')))) return;
-    const openingInbox = mode === 'refresh' && !q && claimInboxOpening?.() === true;
+    const openInbox = mode !== 'more' && !q && checkedInboxOpening.current !== claimInboxOpening ? claimInboxOpening : undefined;
     running?.request.abort();
     const request = new AbortController();
     const { signal } = request;
     const abort = () => request.abort();
     focusSignal.addEventListener('abort', abort);
-    loading.current = { request, mode, openingInbox };
+    loading.current = { request, mode, openingInbox: Boolean(openInbox) };
     const isCurrent = () => loading.current?.request === request && !signal.aborted;
     if (mode !== 'poll') setPendingKey(key);
 
@@ -108,14 +110,31 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
       let openingTimestamp: string | undefined;
       const pages = await updateFeedPages<FeedItem>(previous ?? [], mode, async (cursor, ifNoneMatch) => {
         if (showingRounds) return fetchPage(() => clients.rounds.listRoundsRaw({ ...filters, q, cursor, ifNoneMatch }, { signal }));
-        if (openingInbox && !cursor) {
-          try {
-            const page = await clients.activity.openActivityInbox({ includeAllVotesIn: true, includeRoundDelivery: true }, { signal });
-            openingTimestamp = page.markedReadAt ?? undefined;
-            return { items: page.items, next: page.nextCursor ?? undefined };
-          } catch (error) {
-            // An updated app can still read the inbox during a server rollout.
-            if (!(error instanceof ResponseError) || ![404, 405].includes(error.response.status)) throw error;
+        if (openInbox && !cursor) {
+          const network = await getNetworkStateAsync().catch(() => undefined);
+          if (signal.aborted) throw signal.reason;
+          waitingForInboxNetwork.current = network?.isConnected === false;
+          if (waitingForInboxNetwork.current) {
+            if (loading.current?.request === request) loading.current.openingInbox = false;
+          } else {
+            const release = openInbox();
+            checkedInboxOpening.current = openInbox;
+            if (release) {
+              try {
+                const page = await clients.activity.openActivityInbox({ includeAllVotesIn: true, includeRoundDelivery: true }, { signal });
+                openingTimestamp = page.markedReadAt ?? undefined;
+                return { items: page.items, next: page.nextCursor ?? undefined };
+              } catch (error) {
+                if (!(error instanceof ResponseError)) throw error;
+                if (error.response.status === 429) {
+                  // A rejected request can retry. An unknown outcome might already have marked the inbox.
+                  release();
+                  if (checkedInboxOpening.current === openInbox) checkedInboxOpening.current = undefined;
+                }
+                // An updated app can still read the inbox during a server rollout.
+                if (![404, 405].includes(error.response.status)) throw error;
+              }
+            }
           }
         }
         return fetchPage(() => clients.activity.listActivityFeedRaw({
@@ -204,15 +223,22 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
         loading.current?.request.abort();
       }
     });
+    const network = claimInboxOpening ? addNetworkStateListener(state => {
+      if (!state.isConnected || !waitingForInboxNetwork.current || AppState.currentState !== 'active') return;
+      clearTimeout(timer);
+      revalidate('refresh');
+    }) : undefined;
     return () => {
       controller.abort();
       focus.current = undefined;
       loading.current = undefined;
       recheckVisible.current = false;
+      waitingForInboxNetwork.current = false;
       clearTimeout(timer);
       listener.remove();
+      network?.remove();
     };
-  }, [demoMode, load, q]));
+  }, [claimInboxOpening, demoMode, load, q]));
 
   useEffect(() => {
     if (showingRounds && roundId) void load('refresh', focus.current?.signal);

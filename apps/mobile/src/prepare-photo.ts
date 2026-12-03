@@ -4,6 +4,7 @@ import { ImageManipulator, type ImageRef } from 'expo-image-manipulator';
 import type { MediaUploadKind } from '@howuliking/api-client';
 import { renderFramedJpeg } from '@/render-framed-jpeg';
 import { centeredPhotoFrame, exportSize, frameRectangles, isPhotoFrame, photoPlacement, photoSizeAfterRotation, type PhotoFrame, type PhotoRect } from '@/photo-framing';
+import { isPhotoInk, type PhotoStroke } from '@/photo-ink';
 import type { PhotoOverlay } from '@/photo-overlays';
 
 const detail = { edge: 1440, bytes: 600 * 1024, quality: 0.88 };
@@ -68,14 +69,15 @@ function removeMetadata(bytes: Uint8Array) {
 }
 
 async function prepareVariant(source: ImageRef, frame: PhotoFrame, crop: PhotoRect, limits: typeof detail,
-  overlays?: readonly PhotoOverlay[], overlayFrame = crop) {
-  const compositor = overlays?.length ? await import('@/render-photo-overlays') : undefined;
+  overlays?: readonly PhotoOverlay[], overlayFrame = crop, strokes?: PhotoStroke[]) {
+  const compositor = overlays?.length || strokes?.length ? await import('@/render-photo-overlays') : undefined;
   const jpegFormat = compositor ? (await import('@shopify/react-native-skia')).ImageFormat.JPEG : undefined;
   let size = exportSize(crop, limits.edge);
   for (;;) {
     const placement = photoPlacement(source, frame, crop, size);
-    const composition = compositor && overlays
-      ? compositor.composeDecoratedPhoto(await renderFramedJpeg(source, placement, 1), overlays, overlayFrame, crop, size)
+    const composition = compositor
+      ? compositor.composeDecoratedPhoto(await renderFramedJpeg(source, placement, 1), overlays ?? [], overlayFrame, crop, size,
+        strokes?.length ? { strokes, placement } : undefined)
       : undefined;
     try {
       for (const quality of [limits.quality, 0.72, 0.64]) {
@@ -118,9 +120,10 @@ export async function preparePhoto(uri: string, kind: MediaUploadKind, requested
         const size = photoSizeAfterRotation(source, frame.rotation);
         const crops = frameRectangles(size.width, size.height, frame);
         if (kind === 'ROUND') {
-          file = await prepareVariant(source, frame, crops.detail, detail, overlays);
+          const strokes = isPhotoInk(frame.ink) ? frame.ink : undefined;
+          file = await prepareVariant(source, frame, crops.detail, detail, overlays, crops.detail, strokes);
           onStepComplete?.();
-          preview = await prepareVariant(source, frame, crops.thumb, thumbnail, overlays, crops.detail);
+          preview = await prepareVariant(source, frame, crops.thumb, thumbnail, overlays, crops.detail, strokes);
         } else {
           file = await prepareVariant(source, frame, crops.thumb, avatar);
         }

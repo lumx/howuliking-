@@ -1,6 +1,6 @@
 import { GalleryIcon } from '@/components/gallery-icon';
 import { useCallback, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Pressable, StyleSheet, Text, View, type TextInput } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, Pressable, Text, View, type TextInput } from 'react-native';
 import { PageControls, useDirectory } from '@/use-directory';
 import type { GroupSummary } from '@howuliking/api-client';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
@@ -14,7 +14,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useFocusedReload } from '@/use-focused-reload';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { pendingGroupAttempts, type GroupAttempt } from '@/group-attempt';
-import { ActionFooter, Button, ErrorState, Header, IconButton, KeyboardLayout, Notice, Screen, SearchField, TextField } from '@/components/ui';
+import { ActionFooter, Button, Divider, ErrorState, FormSection, Header, KeyboardLayout, Notice, Screen, ScreenHeader, SearchEmpty, SearchField, SearchToggleButton, TextField } from '@/components/ui';
 import { useData, useSession } from '@/state';
 import { listRowInsets, themedStyles, spacing, typography, useColors } from '@/theme';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
@@ -42,6 +42,7 @@ function GroupDirectory() {
   const [selected, setSelected] = useState<string>();
   const [pendingAttempt, setPendingAttempt] = useState<GroupAttempt>();
   const [pendingError, setPendingError] = useState('');
+  const [notice, setNotice] = useState('');
   const [checkingAttempt, setCheckingAttempt] = useState(!demoMode && Boolean(sessionAccountId));
   const pendingReadGeneration = useRef(0);
   const startingNow = useRef(false);
@@ -81,7 +82,11 @@ function GroupDirectory() {
   }, [selected, editing]));
 
   const closeEditor = useCallback(() => setEditing(undefined), []);
-  const showSaved = useCallback((id?: string) => { setEditing(undefined); setSelected(id); }, []);
+  const showSaved = useCallback((id?: string, message = '') => {
+    setEditing(undefined);
+    setSelected(id);
+    setNotice(message);
+  }, []);
 
   async function startNew() {
     const current = capture();
@@ -94,6 +99,7 @@ function GroupDirectory() {
       if (!current()) return;
       setPendingAttempt(undefined);
       setPendingError('');
+      setNotice('');
       setNewEditorId(id => id + 1);
       setEditing('new');
     } catch (cause) {
@@ -124,25 +130,27 @@ function GroupDirectory() {
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <>
-              <View style={styles.toolbar}>
-                <GalleryBack onPress={() => exitScreen(router, '/(tabs)/profile')} />
-                <IconButton label={searching ? 'Close search' : 'Search groups'} icon={searching ? 'close-outline' : 'search-outline'}
-                  onPress={() => { setSearching(!searching); setSearch(''); }} />
-              </View>
-              <Header mainBanner banner="groups" title="Groups" />
+              <ScreenHeader mainBanner banner="groups" title="Groups" back={{ onPress: () => exitScreen(router, '/(tabs)/profile') }}
+                actions={<SearchToggleButton label="Search groups" open={searching}
+                  onPress={() => { setSearching(!searching); setSearch(''); }} />} />
               <Notice message={pendingError} action={{ label: 'Retry', onPress: retryPending }} />
+              <Notice message={notice} tone="info" />
               {pendingAttempt && <Notice message={`Unfinished group: ${pendingAttempt.name}`} tone="info" action={starting ? undefined
                 : { label: 'Resume', onPress: () => { if (!startingNow.current) setEditing({ pending: pendingAttempt }); } }} />}
+              {searching && <SearchField autoFocus label="Search groups" value={search} onChangeText={setSearch} />}
               <Button label="New group" busy={starting || checkingAttempt} onPress={() => {
                 void startNew().catch(() => setPendingError('Could not start a new group. Try again.'));
               }} />
-              {searching && <SearchField label="Search groups" value={search} onChangeText={setSearch} maxLength={120} />}
               <PageControls page={page} placement="header" />
             </>
           }
           renderItem={({ item, index }) => (
             <Pressable accessibilityRole="button" accessibilityLabel={item.name + ', ' + memberCount(item.memberCount)}
-              disabled={starting} onPress={() => { if (!startingNow.current) setSelected(item.id); }}
+              disabled={starting} onPress={() => {
+                if (startingNow.current) return;
+                setNotice('');
+                setSelected(item.id);
+              }}
               style={({ pressed }) => [styles.tile, pressed && styles.pressed]}>
               <View style={[styles.stripe, index % 2 === 0 ? styles.roseStripe : styles.purpleStripe]} />
               <View style={styles.tileCopy}>
@@ -155,7 +163,8 @@ function GroupDirectory() {
           ListEmptyComponent={page.loading
             ? <ActivityIndicator accessibilityLabel="Loading groups" color={colors.action} style={styles.empty} />
             : page.error ? undefined
-            : <Text style={styles.empty}>{search.trim() ? 'No matching groups.' : 'Create your first group.'}</Text>}
+            : search.trim() ? <SearchEmpty message="No matching groups." onClear={() => setSearch('')} />
+            : <Text style={styles.empty}>Create your first group.</Text>}
         />
       </KeyboardLayout>
     </Screen>
@@ -198,13 +207,13 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
 
   return <Screen accent="groups">
     <GalleryBack onPress={onClose} />
-    <FlatList data={members.items} keyExtractor={person => person.id}
+    <FlatList data={members.items} keyExtractor={person => person.id} ItemSeparatorComponent={Divider}
       onEndReached={members.more} contentContainerStyle={styles.content}
       ListHeaderComponent={<>
         <Header banner="groups" title={current?.name ?? 'Group'} subtitle={count === undefined ? undefined : memberCount(count)} />
         {!unavailable && !error && <PageControls page={members} placement="header" section />}
       </>}
-      renderItem={({ item, index }) => <View style={[styles.member, index < members.items.length - 1 && styles.memberDivider]}>
+      renderItem={({ item }) => <View style={styles.member}>
         <ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} size={38} />
         <Text style={styles.memberName}>{item.displayName}</Text>
       </View>}
@@ -222,7 +231,7 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
 
 function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
   group?: GroupSummary; attempt?: GroupAttempt; onStartNew: () => Promise<void>;
-  onClose: () => void; onSaved: (id?: string) => void;
+  onClose: () => void; onSaved: (id?: string, message?: string) => void;
 }) {
   const { sessionId, sessionAccountId } = useSession();
   const styles = useStyles();
@@ -235,6 +244,7 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
   const [changes, setChanges] = useState(() => new Map((attempt?.memberIds ?? []).map(id => [id, true])));
   const [retryOriginal, setRetryOriginal] = useState(Boolean(attempt));
   const [pending, setPending] = useState<'save' | 'delete' | 'restart'>();
+  const [deleteUnconfirmed, setDeleteUnconfirmed] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState<{ current: () => boolean }>();
   const working = useRef(false);
   const [error, setError] = useState('');
@@ -331,22 +341,53 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
 
   function confirmDelete() {
     const current = capture();
-    if (!current() || working.current) return;
+    if (!current() || working.current || deleteUnconfirmed) return;
     setDeleteConfirmation({ current });
+  }
+
+  async function checkDeleted(current: () => boolean) {
+    if (!group || !sessionId || !current()) return;
+    try {
+      await api.clients(sessionId).groups.getGroup({ id: group.id });
+      if (!current()) return;
+      setDeleteUnconfirmed(false);
+      setError('This group is still available. You can try deleting it again.');
+    } catch (cause) {
+      const failure = await describeApiError(cause, 'Could not check whether the group was deleted.');
+      if (!current()) return;
+      if (failure.status === 403 || failure.status === 404) onSaved(undefined, 'This group is no longer available.');
+      else setError(failure.message);
+    }
+  }
+
+  async function retryDeleteCheck() {
+    const current = capture();
+    const finish = beginOperation('delete', current);
+    if (!finish) return;
+    try {
+      await checkDeleted(current);
+    } finally {
+      finish();
+    }
   }
 
   async function remove(current: () => boolean) {
     if (!group) return;
     const finish = beginOperation('delete', current);
     if (!finish) return;
+    setDeleteUnconfirmed(true);
     try {
       await deleteGroup(group.id);
       if (current()) onSaved();
     } catch (cause) {
       const failure = await describeApiError(cause, 'Could not delete the group. Try again.');
       if (!current()) return;
-      if (failure.status === 403 || failure.status === 404) onSaved(group.id);
-      else setError(failure.message);
+      if (failure.status === 403 || failure.status === 404) onSaved(undefined, 'This group is no longer available.');
+      else if (sessionId && writeOutcomeUncertain(failure.status)) await checkDeleted(current);
+      else {
+        setDeleteUnconfirmed(false);
+        setError(failure.message);
+      }
     } finally {
       finish();
     }
@@ -369,40 +410,45 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
     <Screen accent="groups">
       <KeyboardLayout>
         <FlatList
-          data={people} onEndReached={page.more}
+          data={people} onEndReached={page.more} ItemSeparatorComponent={Divider}
           keyExtractor={(person) => person.id}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <>
-              <GalleryBack disabled={Boolean(pending)} onPress={close} />
-              <Header banner="groups" title={group ? 'Edit group' : 'New group'} />
+              <ScreenHeader banner="groups" title={group ? 'Edit group' : 'New group'} back={{ onPress: close, disabled: Boolean(pending) }} />
               <TextField ref={nameField} label="Group name" required error={saveAttempted && !name.trim() ? 'Enter a group name.' : undefined} value={name} onChangeText={setName} placeholder="Friday crew" maxLength={80}
-                editable={!pending && !retryOriginal} />
-              <Text accessibilityRole="header" style={styles.members}>Members</Text>
-              <SearchField label="Search friends" value={search} onChangeText={setSearch} maxLength={120} />
+                editable={!pending && !retryOriginal} spaceAfter={false} />
+              <View style={styles.memberSection}>
+                <FormSection title="Members">
+                  <SearchField label="Search friends" value={search} onChangeText={setSearch} maxLength={120} />
+                </FormSection>
+              </View>
               <PageControls page={page} placement="header" section />
             </>
           }
-          renderItem={({ item, index }) => (
+          renderItem={({ item }) => (
             <ChoiceRow label={item.displayName} detail={`@${item.username}`} checked={changes.get(item.id) ?? Boolean(item.groupMember)}
               leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
-              showDivider={index < people.length - 1} disabled={Boolean(pending) || retryOriginal}
+              disabled={Boolean(pending) || retryOriginal}
               onPress={() => toggle(item.id, Boolean(item.groupMember))} />
           )}
           ListEmptyComponent={page.loading
             ? <ActivityIndicator accessibilityLabel="Loading friends" color={colors.action} style={styles.empty} />
             : page.error ? undefined
-            : <Text style={styles.empty}>{search.trim() ? 'No matching friends.' : 'Add friends before choosing group members.'}</Text>}
+            : search.trim() ? <SearchEmpty message="No matching friends." onClear={() => setSearch('')} />
+            : <Text style={styles.empty}>Add friends before choosing group members.</Text>}
           ListFooterComponent={
             <>
               <PageControls page={page} placement="footer" section />
               <View style={styles.actions}>
                 <ActionFooter>
-                  <Notice message={error} />
-                  <Button label={retryOriginal ? 'Retry same group' : 'Save group'} busy={pending === 'save'} disabled={Boolean(pending)} onPress={save} />
+                  <Notice message={error || (deleteUnconfirmed && !pending ? 'Check whether the group was deleted.' : '')}
+                    action={deleteUnconfirmed && !pending ? { label: 'Check deletion', onPress: retryDeleteCheck } : undefined} />
+                  <Button label={retryOriginal ? 'Retry same group' : 'Save group'} busy={pending === 'save'} disabled={Boolean(pending) || deleteUnconfirmed} onPress={save} />
                   {!group && retryOriginal && <Button label="Start a new group" variant="ghost" busy={pending === 'restart'} disabled={Boolean(pending)} onPress={restart} />}
-                  {group ? <Button label="Delete group" busy={pending === 'delete'} variant="danger" onPress={confirmDelete} disabled={Boolean(pending)} /> : null}
+                  {group ? <Button label="Delete group" busy={pending === 'delete'} variant="danger"
+                    onPress={confirmDelete} disabled={Boolean(pending) || deleteUnconfirmed} /> : null}
                 </ActionFooter>
               </View>
             </>
@@ -423,9 +469,8 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
 const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.sm },
   empty: { ...typography.body, color: colors.muted, textAlign: 'center', padding: spacing.lg },
-  members: { ...typography.caption, fontWeight: '700', color: colors.ink, marginTop: spacing.sm, marginBottom: spacing.sm },
+  memberSection: { marginTop: spacing.lg },
   actions: { marginTop: spacing.md },
-  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   tile: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, overflow: 'hidden', backgroundColor: colors.paper,
     borderWidth: 1, borderColor: colors.line, borderRadius: 10, minHeight: 72, paddingStart: 20, paddingEnd: 14, paddingVertical: 12, marginVertical: 4 },
   stripe: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 7 },
@@ -436,6 +481,5 @@ const useStyles = themedStyles((colors) => ({
   groupName: { ...typography.section, letterSpacing: -0.55, color: colors.ink },
   detail: { ...typography.caption, color: colors.muted },
   member: { ...listRowInsets, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, minHeight: 53 },
-  memberDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   memberName: { ...typography.item, flex: 1, color: colors.ink },
 }));

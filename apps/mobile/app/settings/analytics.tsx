@@ -2,8 +2,7 @@ import { useRouter } from 'expo-router';
 import { ActivityIndicator, Text } from 'react-native';
 import { AccountScreen } from '@/components/account-screen';
 import { exitScreen } from '@/components/done-button';
-import { GalleryBack } from '@/components/gallery-art';
-import { Button, Header, Notice, ScrollScreen } from '@/components/ui';
+import { Button, ScreenHeader, Notice, ScrollScreen } from '@/components/ui';
 import { productNotice, useProductAnalytics } from '@/product-analytics';
 import { useSettingsStyles } from '@/settings-action';
 import { useSession } from '@/state';
@@ -18,8 +17,8 @@ export default function AnalyticsSettings() {
     <AccountScreen banner="analytics" title="Product analytics" destination="/settings/analytics" exitLabel="Back"
       signInMessage="Sign in to manage analytics for your account." exitFallback="/settings">
       <ScrollScreen accent="analytics">
-        <GalleryBack onPress={() => exitScreen(router, '/settings')} />
-        <Header banner="analytics" title="Product analytics" />
+        <ScreenHeader banner="analytics" title="Product analytics"
+          back={{ onPress: () => exitScreen(router, '/settings') }} />
         <Text style={styles.detail}>{productNotice}</Text>
         {analytics.pending ? <>
           <Text accessibilityLiveRegion="polite" style={styles.detail}>Waiting to confirm withdrawal.</Text>

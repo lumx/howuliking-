@@ -37,7 +37,7 @@ export function RoundSendFooter({
       {audience}
       <Button {...action} label={progress ?? action.label} disabled={disabled} busy={Boolean(progress)} />
       {error && !progress ? (
-        <Notice persistent transient message={error} tone={outcome === 'unknown' ? 'info' : 'error'} />
+        <Notice persistent message={error} tone={outcome === 'unknown' ? 'info' : 'error'} />
       ) : hint && !progress ? <Text style={styles.hint}>{hint}</Text> : null}
     </ActionFooter>
   );

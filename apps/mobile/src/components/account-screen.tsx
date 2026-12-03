@@ -2,13 +2,13 @@ import type { PropsWithChildren } from 'react';
 import { Redirect, useRouter, type Href } from 'expo-router';
 import { ActivityIndicator, Text } from 'react-native';
 import type { BannerSection } from '@/components/gallery-art';
-import { DoneButton } from '@/components/done-button';
-import { Button, ErrorState, Header, ScrollScreen } from '@/components/ui';
+import { exitScreen } from '@/components/done-button';
+import { Button, ErrorState, ScreenHeader, ScrollScreen } from '@/components/ui';
 import { useSession } from '@/state';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 
 export function AccountScreen({ children, destination, title, banner, mainBanner, signInMessage, exitLabel, exitFallback }: PropsWithChildren<{
-  destination: '/friends' | '/friends?view=add' | '/friends?view=requests' | `/friends?view=requests&requestId=${string}` |
+  destination: '/friends' | `/friends?${string}` |
     '/groups' | '/templates' | '/notifications' | '/edit-profile' | '/settings' | '/settings/blocked' | '/settings/email' | '/settings/email?verify=1' |
     '/settings/analytics';
   title: string;
@@ -30,7 +30,8 @@ export function AccountScreen({ children, destination, title, banner, mainBanner
 
   return (
     <ScrollScreen accent={banner} mainAccent={mainBanner}>
-      <Header mainBanner={mainBanner} banner={banner} title={title} right={<DoneButton label={exitLabel} fallback={exitFallback} />} />
+      <ScreenHeader mainBanner={mainBanner} banner={banner} title={title}
+        back={{ label: exitLabel, onPress: () => exitScreen(router, exitFallback) }} />
       {loading ? <ActivityIndicator color={colors.action} accessibilityLabel="Loading your account" />
         : sessionError ? <ErrorState message="Couldn’t load your account. Check your connection and try again."
           action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} />

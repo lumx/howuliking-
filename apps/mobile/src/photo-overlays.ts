@@ -24,8 +24,8 @@ export const photoEmojis = {
   '🎮': 'Video game',
 } as const;
 
-export const photoTextColors = { cream: '#fffaf0', gold: '#ffdf28', rose: '#ffc1d3' } as const;
-export const photoTextLooks = { label: 'Label', shadow: 'Shadow', italic: 'Italic' } as const;
+export const photoTextColors = { cream: '#fffaf0', gold: '#ffdf28', rose: '#ffc1d3', blue: '#82d7ff', black: '#201821' } as const;
+export const photoTextLooks = { label: 'Label', shadow: 'Shadow', italic: 'Italic', serif: 'Serif' } as const;
 
 export const maxPhotoOverlays = 8;
 export const maxOverlayText = 80;

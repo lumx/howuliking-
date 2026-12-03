@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { useRouter } from 'expo-router';
-import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Text, View } from 'react-native';
 import { ActionRow } from '@/components/action-row';
 import { exitScreen } from '@/components/done-button';
-import { GalleryBack } from '@/components/gallery-art';
-import { Button, Header, Notice, ScrollScreen, Segments, ToggleRow } from '@/components/ui';
+import { Button, Notice, RowGroup, ScreenHeader, ScrollScreen, Segments, ToggleRow } from '@/components/ui';
 import {
   hapticSettingsAvailable, loadHapticPreferences, previewHaptic, saveHapticPreference, useHapticPreferences,
   type HapticKind, type HapticStrength,
@@ -36,8 +35,8 @@ export default function HapticSettings() {
 
   return (
     <ScrollScreen accent="haptics">
-      <GalleryBack onPress={() => exitScreen(router, '/settings')} />
-      <Header banner="haptics" title="Haptic feedback" />
+      <ScreenHeader banner="haptics" title="Haptic feedback"
+        back={{ onPress: () => exitScreen(router, '/settings') }} />
       <View style={rowStyles.groups}>
         {preferences ? <>
           <ToggleRow label="In-app haptics" detail="These settings apply on this device." value={preferences.enabled}
@@ -50,7 +49,7 @@ export default function HapticSettings() {
           </View>
           <View style={rowStyles.group}>
             <Text accessibilityRole="header" style={rowStyles.heading}>Haptic patterns</Text>
-            <View>
+            <RowGroup>
               {categories.map(({ key, label, tryLabel, preview }) => (
                 <View key={key} style={rowStyles.category}>
                   <View style={rowStyles.controls}>
@@ -64,7 +63,7 @@ export default function HapticSettings() {
                   {previewed === key ? <Text accessibilityLiveRegion="polite" style={rowStyles.preview}>{preview}</Text> : null}
                 </View>
               ))}
-            </View>
+            </RowGroup>
             {error ? <Notice message={error} /> : null}
           </View>
         </> : !hapticSettingsAvailable ? <Text style={styles.detail}>Haptic feedback is unavailable on this device.</Text>
@@ -86,7 +85,7 @@ const useRowStyles = themedStyles(colors => ({
   groups: { gap: spacing.lg },
   group: { gap: spacing.sm },
   heading: { ...typography.caption, color: colors.ink, fontWeight: '700' },
-  category: { ...listRowInsets, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  category: listRowInsets,
   controls: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   toggle: { flex: 1, minWidth: 0, alignSelf: 'stretch', paddingVertical: spacing.sm },
   preview: { ...typography.caption, color: colors.muted, paddingBottom: spacing.sm },

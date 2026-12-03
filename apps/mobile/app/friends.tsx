@@ -1,20 +1,21 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, AppState, BackHandler, Keyboard, Platform, SectionList, Share, Text, View, useWindowDimensions } from 'react-native';
 import { PageControls, useDirectory } from '@/use-directory';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { CommonActions } from 'expo-router/react-navigation';
 import { createURL } from 'expo-linking';
 import { type FriendDecision, type FriendRequest, type PersonLookup } from '@howuliking/api-client';
-import { Button, ButtonRow, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScrollScreen, SearchField, SectionHeading, Segments } from '@/components/ui';
+import { Button, ButtonRow, Divider, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScrollScreen, SearchEmpty, SearchField, SearchToggleButton, SectionHeading, Segments } from '@/components/ui';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { exitScreen } from '@/components/done-button';
-import { GalleryBack, IconSticker } from '@/components/gallery-art';
+import { IconSticker } from '@/components/gallery-art';
 import { AccountScreen } from '@/components/account-screen';
 import { Dialog } from '@/components/dialog';
 import { SafetyReportDialog } from '@/components/safety-report-dialog';
 import { api, type Person } from '@/api';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { isNotificationId } from '@/push-open';
+import { friendsReturnPath } from '@/auth-return';
 import { useSession } from '@/state';
 import { listRowInsets, themedStyles, spacing, typography, useColors } from '@/theme';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
@@ -31,8 +32,8 @@ export default function Friends() {
   }>();
   const requests = view === 'requests';
   const selectedRequest = requests && isNotificationId(requestId) ? requestId : undefined;
-  const destination = selectedRequest ? `/friends?view=requests&requestId=${selectedRequest}` as const
-    : requests ? '/friends?view=requests' : view === 'add' ? '/friends?view=add' : '/friends';
+  const destination = friendsReturnPath({ view: requests ? 'requests' : view === 'add' ? 'add' : undefined,
+    requestId: selectedRequest, readNotificationId });
   return <AccountScreen mainBanner={view !== 'add'} banner="friends" title="Friends" destination={destination}
     signInMessage="Sign in to see your friends.">
     <FriendDirectory key={sessionAccountId} view={requests ? 'requests' : 'friends'}
@@ -325,10 +326,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
   }
 
   if (adding) return <ScrollScreen keyboard accent="friends">
-    <View style={styles.toolbar}>
-      <GalleryBack onPress={closeAddFriends} />
-    </View>
-    <Header banner="friends" title="Add friends" />
+    <ScreenHeader banner="friends" title="Add friends" back={{ onPress: closeAddFriends }} />
     <SearchField label="Name or username" value={peopleSearch} onChangeText={value => {
       setPeopleSearch(value);
       setRelationshipError(undefined);
@@ -336,25 +334,25 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     {!canSearch && <Text style={styles.searchHint}>Enter at least 3 characters.</Text>}
     {matches.loading && <ActivityIndicator accessibilityLabel="Searching accounts" color={colors.action} />}
     {canSearch && !matches.loading && !matches.error && !matches.items.length &&
-      <>
-        <Text accessibilityLiveRegion="polite" style={styles.searchHint}>No matching accounts.</Text>
-        <Button label="Clear search" variant="secondary" onPress={() => setPeopleSearch('')} />
-      </>}
-    {matches.items.map(person => <View key={person.id} style={styles.result}>
-      <View style={[styles.resultRow, stackLookup && styles.stackedResult]}>
-        <View style={stackLookup ? undefined : styles.resultPerson}><FriendRow {...person} sessionId={sessionId} showHandle /></View>
-        {person.relationship === 'FRIENDS' ? <Text style={styles.username}>Already friends</Text>
-          : person.relationship === 'OUTGOING' ? <Button label="Request sent" variant="ghost"
-            accessibilityLabel={`View request sent to ${person.displayName}`}
-            onPress={() => finishLookup('requests', '', person.pendingRequestId)} disabled={Boolean(pending)} />
-          : person.relationship === 'INCOMING' && !person.pendingRequestId
-            ? <Button label="View requests" variant="ghost" onPress={() => finishLookup('requests', '')} disabled={Boolean(pending)} />
-            : <Button label={person.relationship === 'INCOMING' ? 'Accept request' : 'Send request'} variant="secondary"
-              accessibilityLabel={person.relationship === 'INCOMING' ? `Accept friend request from ${person.displayName}`
-                : `Send friend request to ${person.displayName}`}
-              disabled={Boolean(pending) || matches.loading || Boolean(matches.error)} onPress={() => void updateRelationship(person)} />}
+      <SearchEmpty message="No matching accounts." onClear={() => setPeopleSearch('')} />}
+    {matches.items.map((person, index) => <Fragment key={person.id}>
+      {index > 0 && <Divider />}
+      <View style={styles.result}>
+        <View style={[styles.resultRow, stackLookup && styles.stackedResult]}>
+          <View style={stackLookup ? undefined : styles.resultPerson}><FriendRow {...person} sessionId={sessionId} showHandle /></View>
+          {person.relationship === 'FRIENDS' ? <Text style={styles.username}>Already friends</Text>
+            : person.relationship === 'OUTGOING' ? <Button label="Request sent" variant="ghost"
+              accessibilityLabel={`View request sent to ${person.displayName}`}
+              onPress={() => finishLookup('requests', '', person.pendingRequestId)} disabled={Boolean(pending)} />
+            : person.relationship === 'INCOMING' && !person.pendingRequestId
+              ? <Button label="View requests" variant="ghost" onPress={() => finishLookup('requests', '')} disabled={Boolean(pending)} />
+              : <Button label={person.relationship === 'INCOMING' ? 'Accept request' : 'Send request'} variant="secondary"
+                accessibilityLabel={person.relationship === 'INCOMING' ? `Accept friend request from ${person.displayName}`
+                  : `Send friend request to ${person.displayName}`}
+                disabled={Boolean(pending) || matches.loading || Boolean(matches.error)} onPress={() => void updateRelationship(person)} />}
+        </View>
       </View>
-    </View>)}
+    </Fragment>)}
     {visibleRelationshipError && <Notice message={visibleRelationshipError.message} />}
     <PageControls page={matches} section />
     <Button label="Share invite link" variant="ghost" busy={sharing} disabled={sharing || working} onPress={shareFriendLink} />
@@ -367,6 +365,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
         <SectionList<FriendItem>
           key={requestId ?? view}
           sections={sections}
+          ItemSeparatorComponent={Divider}
           stickySectionHeadersEnabled={false}
           keyExtractor={(item) => 'request' in item ? item.request.id : item.person.id}
           contentContainerStyle={styles.content}
@@ -375,13 +374,9 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
           onRefresh={refreshFriends}
           ListHeaderComponent={
             <>
-              <View style={styles.toolbar}>
-                <GalleryBack onPress={() => exitScreen(router, '/(tabs)/profile')} />
-                {!requestId && <IconButton label={searching ? 'Close search' : 'Search friends and requests'}
-                  icon={searching ? 'close-outline' : 'search-outline'} onPress={() => { setSearching(!searching); setSearch(''); }} />}
-              </View>
-              <Header mainBanner banner="friends" title="Friends" />
-              <Button label="Add friends" onPress={openAddFriends} />
+              <ScreenHeader mainBanner banner="friends" title="Friends" back={{ onPress: () => exitScreen(router, '/(tabs)/profile') }}
+                actions={!requestId && <SearchToggleButton label="Search friends and requests" open={searching}
+                  onPress={() => { setSearching(!searching); setSearch(''); }} />} />
               <View style={styles.tabs}>
                 <Segments options={views} value={view} onChange={(next) => {
                   if (next === view && !requestId) return;
@@ -395,7 +390,8 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
                   navigation.dispatch(CommonActions.setParams({ view: next, requestId: undefined }));
                 }} />
               </View>
-              {!requestId && searching && <SearchField label={view === 'friends' ? 'Search your friends' : 'Search requests'} value={search} onChangeText={setSearch} />}
+              {!requestId && searching && <SearchField autoFocus label={view === 'friends' ? 'Search your friends' : 'Search requests'} value={search} onChangeText={setSearch} />}
+              <Button label="Add friends" onPress={openAddFriends} />
               {!!notice && <Text style={styles.status} accessibilityLiveRegion="polite">{notice}</Text>}
               <Notice message={noticeError} />
               <Notice message={requestNotice} tone="info" />
@@ -424,10 +420,12 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
           ListFooterComponent={<>
             {!(view === 'friends' ? people.length : requests.length) && (page.loading
               ? <ActivityIndicator accessibilityLabel="Loading list" color={colors.action} />
-              : !page.error && !requestId && <View style={styles.empty}>
-                {!search.trim() && view === 'friends' && <IconSticker name="person-add-outline" small />}
-                <Text style={styles.name}>{search.trim() ? 'No matches' : view === 'requests' ? 'No pending requests' : 'No friends yet'}</Text>
-              </View>)}
+              : !page.error && !requestId && (search.trim()
+                ? <SearchEmpty message={view === 'friends' ? 'No matching friends.' : 'No matching requests.'} onClear={() => setSearch('')} />
+                : <View style={styles.empty}>
+                  {view === 'friends' && <IconSticker name="person-add-outline" small />}
+                  <Text style={styles.name}>{view === 'requests' ? 'No pending requests' : 'No friends yet'}</Text>
+                </View>))}
             {requestId && !page.loading && !page.error && <>
               {!page.items.length && !notice && !requestNotice && <Notice tone="info" message="This friend request is no longer pending." />}
               <Button label="View all requests" variant="secondary" onPress={() => finishLookup('requests', '')} />
@@ -479,18 +477,22 @@ function FriendRequestCard({ request, incoming, working, onDecision, error }: {
   onDecision: (decision: 'ACCEPT' | 'DECLINE' | 'CANCEL') => void;
 }) {
   const styles = useStyles();
+  const person = incoming ? request.sender : request.recipient;
 
   return (
     <View style={styles.request}>
-      <FriendRow {...(incoming ? request.sender : request.recipient)} showHandle />
+      <FriendRow {...person} showHandle />
       {error ? <Notice message={error} /> : null}
       <View style={styles.requestActions}>
         {incoming ? <ButtonRow>
-          <Button label="Decline" variant="ghost" onPress={() => onDecision('DECLINE')} disabled={working} />
-          <Button label="Accept" onPress={() => onDecision('ACCEPT')} disabled={working} />
+          <Button label="Decline" accessibilityLabel={`Decline friend request from ${person.displayName}`}
+            variant="ghost" onPress={() => onDecision('DECLINE')} disabled={working} />
+          <Button label="Accept" accessibilityLabel={`Accept friend request from ${person.displayName}`}
+            onPress={() => onDecision('ACCEPT')} disabled={working} />
         </ButtonRow> : <View style={styles.outgoingActions}>
           <Text style={styles.username}>Requested</Text>
-          <Button label="Cancel request" variant="ghost" disabled={working} onPress={() => onDecision('CANCEL')} />
+          <Button label="Cancel request" accessibilityLabel={`Cancel friend request to ${person.displayName}`}
+            variant="ghost" disabled={working} onPress={() => onDecision('CANCEL')} />
         </View>}
       </View>
     </View>
@@ -515,18 +517,17 @@ const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
   tabs: { flexDirection: 'row', marginBottom: spacing.md },
   request: { ...listRowInsets, paddingVertical: spacing.md },
-  friend: { ...listRowInsets, minHeight: 53, borderBottomWidth: 1, borderColor: colors.line, paddingVertical: 2, justifyContent: 'center' },
+  friend: { ...listRowInsets, minHeight: 53, paddingVertical: 2, justifyContent: 'center' },
   person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
   friendCopy: { flex: 1, minWidth: 0 },
   name: { ...typography.item, color: colors.ink },
   username: { ...typography.caption, color: colors.muted },
-  result: { ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.xs, borderBottomWidth: 1, borderColor: colors.line },
+  result: { ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.xs },
   resultRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm },
   stackedResult: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch', gap: spacing.xs },
   resultPerson: { flex: 1, flexDirection: 'row', minWidth: 140 },
   searchHint: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
   status: { ...typography.caption, color: colors.ink, marginBottom: spacing.sm },
-  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   requestActions: { marginTop: spacing.sm },
   outgoingActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginStart: 40 + spacing.sm },
   empty: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg },

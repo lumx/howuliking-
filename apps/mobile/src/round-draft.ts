@@ -3,6 +3,7 @@ import { File, Paths } from 'expo-file-system';
 import type { QuestionDraft } from '@/question-draft';
 import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
 import { isPhotoFrame, type PhotoFrame } from '@/photo-framing';
+import { isPhotoInk } from '@/photo-ink';
 import { isPhotoOverlay, maxPhotoOverlays, type PhotoOverlay } from '@/photo-overlays';
 import { isVotingDurationMinutes } from '@/round-deadline';
 
@@ -142,6 +143,7 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
     if (draft.photoDetailName !== undefined && typeof draft.photoDetailName !== 'string') return undefined;
     if (draft.photoThumbnailName !== undefined && typeof draft.photoThumbnailName !== 'string') return undefined;
     if (draft.photoFrame !== undefined && !isPhotoFrame(draft.photoFrame)) return undefined;
+    if (draft.photoFrame?.ink !== undefined && !isPhotoInk(draft.photoFrame.ink)) delete draft.photoFrame.ink;
     if (draft.photoOverlays !== undefined && (!Array.isArray(draft.photoOverlays)
       || draft.photoOverlays.length > maxPhotoOverlays || !draft.photoOverlays.every(isPhotoOverlay))) {
       delete draft.photoOverlays;

@@ -1,19 +1,23 @@
 import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
-import { SectionBanner, sectionFill, type BannerSection } from '@/components/gallery-art';
-import { FeedbackMessage, FeedbackScope, useFloatingFeedback, type FeedbackAction, type FeedbackTone } from '@/components/feedback';
+import { GalleryBack, SectionBanner, sectionFill, type BannerSection } from '@/components/gallery-art';
+import { FeedbackMessage, FeedbackScope, useNoticeAnnouncement, type FeedbackAction } from '@/components/feedback';
 import { ButtonControl, type ButtonProps } from '@/components/button';
 import type { ComponentProps, ComponentRef, PropsWithChildren, ReactNode, Ref } from 'react';
-import { Children, createContext, useContext, useEffect, useState } from 'react';
-import { useIsFocused } from 'expo-router';
+import { Children, createContext, useContext, useState } from 'react';
 import {
-  AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions,
+  KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions,
   type LayoutChangeEvent, type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { bannerInk, themedStyles, useColors, radius, spacing, typography } from '@/theme';
+import { useKeyboardVisible } from '@/use-keyboard-visible';
+
+export { Notice } from '@/components/feedback';
 
 const segmentGap = 3;
 export const iconButtonSize = 48;
+const controlIconSize = 22;
+const fieldBorderWidth = 1;
 const screenEdges = ['top', 'left', 'right', 'bottom'] as const;
 const tabEdges = ['top', 'left', 'right'] as const;
 
@@ -65,7 +69,7 @@ export function ScrollScreen({ children, keyboard, contentStyle, footer, scrollR
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }) {
   const styles = useStyles();
-  const { scrollFooter, measureViewport, measureFooter } = useFooterLayout();
+  const { scrollFooter, measureViewport, measureFooter } = useFooterLayout({ scrollWithKeyboard: Boolean(keyboard && footer) });
   const actions = footer && <View onLayout={measureFooter} style={styles.measuredFooter}>{footer}</View>;
   const content = (
     <View style={styles.fill} onLayout={footer ? measureViewport : undefined}>
@@ -79,11 +83,12 @@ export function ScrollScreen({ children, keyboard, contentStyle, footer, scrollR
   return <Screen {...props} bottomActions={Boolean(footer)}>{keyboard ? <KeyboardLayout>{content}</KeyboardLayout> : content}</Screen>;
 }
 
-export function useFooterLayout(minimumContentHeight = 144) {
+export function useFooterLayout({ minimumContentHeight = 144, scrollWithKeyboard = false } = {}) {
   const [viewportHeight, setViewportHeight] = useState<number>();
   const [footerHeight, setFooterHeight] = useState(0);
+  const keyboardVisible = useKeyboardVisible(scrollWithKeyboard);
   return {
-    scrollFooter: viewportHeight !== undefined && viewportHeight - footerHeight < minimumContentHeight,
+    scrollFooter: keyboardVisible || (viewportHeight !== undefined && viewportHeight - footerHeight < minimumContentHeight),
     measureViewport: ({ nativeEvent }: LayoutChangeEvent) => setViewportHeight(nativeEvent.layout.height),
     measureFooter: ({ nativeEvent }: LayoutChangeEvent) => setFooterHeight(nativeEvent.layout.height),
   };
@@ -113,6 +118,20 @@ export function Header({ title, subtitle, right, banner, mainBanner }: { title: 
     </View>
     {right}
   </View>;
+}
+
+export function ScreenHeader({ back, actions, ...heading }: Omit<ComponentProps<typeof Header>, 'right'> & {
+  back: ComponentProps<typeof GalleryBack>;
+  actions?: ReactNode;
+}) {
+  const styles = useStyles();
+  return <>
+    <View style={styles.screenToolbar}>
+      <GalleryBack {...back} />
+      {actions && <View style={styles.screenToolbarActions}>{actions}</View>}
+    </View>
+    <Header {...heading} />
+  </>;
 }
 
 export function SectionHeading({ title, action }: { title: string; action?: ReactNode }) {
@@ -163,13 +182,15 @@ export function ActionFooter({ children, pinned }: PropsWithChildren<{ pinned?: 
 
 type NativeInputProps = ComponentProps<typeof TextInput>;
 
-export function Input({ style, multiline, invalid, ...props }: NativeInputProps & { invalid?: boolean }) {
+export function Input({ style, multiline, invalid, onFocus, onBlur, ...props }: NativeInputProps & { invalid?: boolean }) {
   const styles = useStyles();
   const colors = useColors();
   const keyboardAppearance = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const [focused, setFocused] = useState(false);
   return <TextInput keyboardAppearance={keyboardAppearance} placeholderTextColor={colors.muted} multiline={multiline}
-    underlineColorAndroid="transparent"
-    style={[styles.input, multiline && styles.multiline, style, invalid && styles.invalidInput]} {...props} />;
+    underlineColorAndroid="transparent" onFocus={event => { setFocused(true); onFocus?.(event); }}
+    onBlur={event => { setFocused(false); onBlur?.(event); }}
+    style={[styles.inputFrame, styles.input, multiline && styles.multiline, style, focused && styles.focusedInput, invalid && styles.invalidInput]} {...props} />;
 }
 
 type FieldProps = { label: string; hint?: string; required?: boolean; error?: string; spaceAfter?: boolean };
@@ -192,7 +213,7 @@ export function TextField({ label, hint, required, error, spaceAfter, ...props }
   </FormField>;
 }
 
-export function IconButton({ label, icon, iconSize = 22, onPress, onLongPress, accessibilityHint, disabled, accent, color, testID, ref }: {
+export function IconButton({ label, icon, iconSize = controlIconSize, onPress, onLongPress, accessibilityHint, disabled, expanded, selected, accent, color, testID, ref }: {
   label: string;
   icon: GalleryIconName;
   iconSize?: number;
@@ -200,6 +221,8 @@ export function IconButton({ label, icon, iconSize = 22, onPress, onLongPress, a
   onLongPress?: () => void;
   accessibilityHint?: string;
   disabled?: boolean;
+  expanded?: boolean;
+  selected?: boolean;
   accent?: boolean;
   color?: string;
   testID?: string;
@@ -209,7 +232,7 @@ export function IconButton({ label, icon, iconSize = 22, onPress, onLongPress, a
   const colors = useColors();
   const selection = useSelectionColors();
   return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={accessibilityHint}
-    accessibilityState={{ disabled }} disabled={disabled} testID={testID} onPress={onPress} onLongPress={onLongPress}
+    accessibilityState={{ disabled, expanded, selected }} disabled={disabled} testID={testID} onPress={onPress} onLongPress={onLongPress}
     style={({ pressed }) => [styles.iconButton, accent && { backgroundColor: selection.fill, borderColor: selection.ink, borderWidth: StyleSheet.hairlineWidth },
       pressed && styles.pressed, disabled && styles.disabled]}>
     <GalleryIcon name={icon} size={iconSize} color={accent ? selection.ink : color ?? colors.ink} />
@@ -239,16 +262,36 @@ export function OptionsButton({ label, accessibilityHint, onPress, onLongPress, 
   </Pressable>;
 }
 
-export function SearchField({ label, action, outlined, ...props }: TextInputProps & { label: string; action?: ReactNode; outlined?: boolean }) {
+export type SearchFilter = { label: string; onPress: () => void; active?: boolean; summary?: string; testID?: string };
+
+export function SearchToggleButton({ label, open, onPress }: { label: string; open: boolean; onPress: () => void }) {
+  return <IconButton label={open ? 'Close search' : label} icon={open ? 'close' : 'search-outline'} expanded={open} onPress={onPress} />;
+}
+
+export function SearchField({ label, filter, style, ...props }: TextInputProps & { label: string; filter?: SearchFilter }) {
   const styles = useStyles();
   const colors = useColors();
-  return <View style={styles.searchRow}>
-    <View style={[styles.search, outlined && styles.outlinedSearch]}>
-      {!outlined && <GalleryIcon name="search-outline" size={20} color={colors.muted} />}
-      <Input accessibilityLabel={label} placeholder={label} returnKeyType="search" autoCapitalize="none"
-        autoCorrect={false} maxLength={120} clearButtonMode="while-editing" style={styles.searchInput} {...props} />
+  return <View style={styles.searchControls}>
+    <View style={styles.searchRow}>
+      <View style={styles.search}>
+        <Input accessibilityLabel={label} placeholder={label} returnKeyType="search" autoCapitalize="none"
+          autoCorrect={false} maxLength={120} clearButtonMode="while-editing" style={[styles.searchInput, style]} {...props} />
+        <View pointerEvents="none" style={styles.searchGlyph}>
+          <GalleryIcon name="search-outline" size={controlIconSize} color={colors.muted} />
+        </View>
+      </View>
+      {filter && <IconButton label={filter.label} icon="options-outline" accent={filter.active}
+        onPress={filter.onPress} testID={filter.testID} />}
     </View>
-    {action}
+    {filter?.summary ? <Text style={styles.searchSummary}>{filter.summary}</Text> : null}
+  </View>;
+}
+
+export function SearchEmpty({ message, onClear, disabled }: { message: string; onClear: () => void; disabled?: boolean }) {
+  const styles = useStyles();
+  return <View style={styles.searchEmpty}>
+    <Text accessibilityLiveRegion="polite" style={styles.searchEmptyMessage}>{message}</Text>
+    <Button label="Clear search" variant="secondary" onPress={onClear} disabled={disabled} />
   </View>;
 }
 
@@ -280,7 +323,14 @@ export function Segments<K extends string>({ options, value, onChange, disabled 
 
 export function Divider() {
   const styles = useStyles();
-  return <View style={styles.divider} />;
+  return <View style={styles.divider} pointerEvents="none" importantForAccessibility="no" />;
+}
+
+export function RowGroup({ children }: PropsWithChildren) {
+  const rows = Children.toArray(children);
+  return <View>
+    {Children.map(rows, (row, index) => <>{index > 0 && <Divider />}{row}</>)}
+  </View>;
 }
 
 export function VerificationCodeField({ onChangeText, label = 'Verification code', ...props }: NativeInputProps & { label?: string; error?: string }) {
@@ -320,37 +370,9 @@ export function ToggleRow({ label, detail, value, disabled, busy, onChange, styl
   );
 }
 
-function useNoticeAnnouncement(message: string, urgent: boolean) {
-  const focused = useIsFocused();
-  useEffect(() => {
-    if (Platform.OS === 'ios' && focused && message) {
-      AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: !urgent });
-    }
-  }, [focused, message, urgent]);
-}
-
 export function FieldError({ message, announce = true }: { message: string; announce?: boolean }) {
   useNoticeAnnouncement(announce ? message : '', false);
   return <FeedbackMessage message={message} tone="error" variant="field" announce={announce} />;
-}
-
-export function Notice({ message, tone = 'error', action, transient, persistent }: {
-  message: string;
-  tone?: FeedbackTone;
-  action?: FeedbackAction;
-  transient?: boolean;
-  persistent?: boolean;
-}) {
-  const styles = useStyles();
-  const shouldFloat = transient ?? (tone === 'error' || (tone === 'success' && !action));
-  const floating = useFloatingFeedback(message, tone, shouldFloat, action, persistent);
-  useNoticeAnnouncement(floating ? '' : message, tone === 'error');
-  if (!message || floating) return null;
-  return (
-    <View style={styles.notice}>
-      <FeedbackMessage message={message} tone={tone} action={action} />
-    </View>
-  );
 }
 
 export function ErrorState({ message, action }: { message: string; action?: FeedbackAction }) {
@@ -376,6 +398,8 @@ const useStyles = themedStyles((colors) => ({
   scrollContent: { paddingBottom: spacing.lg },
   measuredFooter: { flexShrink: 0 },
   header: { minHeight: 48, flexDirection: 'row', gap: spacing.sm, justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md },
+  screenToolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  screenToolbarActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', flexShrink: 1, gap: spacing.xs },
   bannerHeader: { marginTop: spacing.sm, marginBottom: spacing.md },
   bannerAction: { alignSelf: 'flex-end' },
   stackedHeader: { flexDirection: 'column', alignItems: 'stretch' },
@@ -395,19 +419,24 @@ const useStyles = themedStyles((colors) => ({
   pressed: { opacity: 0.72 },
   disabled: { opacity: 0.4 },
   field: { marginBottom: spacing.md },
+  focusedInput: { borderColor: colors.action },
   invalidInput: { borderColor: colors.yellow },
   fieldHint: { ...typography.caption, color: colors.muted, marginTop: spacing.xs },
   fieldLabel: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.sm },
-  input: { ...typography.body, minHeight: 48, borderRadius: radius.control, borderWidth: 1, borderColor: colors.line,
-    backgroundColor: colors.paper, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, color: colors.ink, textAlignVertical: 'center' },
+  inputFrame: { minHeight: 48, borderRadius: radius.control, borderWidth: fieldBorderWidth, borderColor: colors.line,
+    backgroundColor: colors.paper, paddingHorizontal: spacing.md },
+  input: { ...typography.body, paddingVertical: spacing.sm, color: colors.ink, textAlignVertical: 'center' },
   multiline: { minHeight: 100, textAlignVertical: 'top' },
   iconButton: { width: iconButtonSize, height: iconButtonSize, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
   optionsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
-  search: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md,
-    borderRadius: radius.control, backgroundColor: colors.inset },
-  searchInput: { flex: 1, borderWidth: 0, paddingHorizontal: 0, backgroundColor: 'transparent' },
-  outlinedSearch: { backgroundColor: colors.paper, borderColor: colors.line, borderWidth: 1, paddingHorizontal: spacing.sm },
+  searchControls: { gap: spacing.sm, marginBottom: spacing.md },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  search: { flex: 1, minWidth: 0 },
+  searchInput: { paddingStart: spacing.md + controlIconSize + spacing.sm, includeFontPadding: false },
+  searchGlyph: { position: 'absolute', start: spacing.md + fieldBorderWidth, top: 0, bottom: 0, justifyContent: 'center' },
+  searchSummary: { ...typography.caption, color: colors.muted },
+  searchEmpty: { gap: spacing.sm, paddingTop: spacing.xs },
+  searchEmptyMessage: { ...typography.body, color: colors.muted },
   segments: { flexDirection: 'row', flex: 1, minWidth: 0, backgroundColor: colors.inset, gap: segmentGap, padding: segmentGap, borderRadius: 11 },
   verticalSegments: { flexDirection: 'column' },
   segment: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs, paddingVertical: spacing.xs,
@@ -424,7 +453,6 @@ const useStyles = themedStyles((colors) => ({
   toggleThumb: { width: 20, height: 20, borderRadius: 10 },
   toggleLabel: { ...typography.body, color: colors.ink, fontWeight: '700' },
   toggleDetail: { ...typography.caption, color: colors.muted },
-  notice: { marginVertical: spacing.xs },
   errorState: { marginVertical: spacing.sm },
   card: { paddingVertical: spacing.sm, marginBottom: spacing.sm },
 }));

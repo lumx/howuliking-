@@ -9,7 +9,7 @@ import { ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { ChoiceRow } from '@/components/action-row';
 import { TemplateCover, TemplateThumbnail, isFeaturedStarter } from '@/components/template-art';
 import { TemplateHighlight, templatePositions, type TemplatePosition } from '@/components/listing-podium';
-import { ActionFooter, Button, Divider, ErrorState, FieldError, FormSection, Header, iconButtonSize, Notice, OptionsButton, Screen, ScrollScreen, Segments, SearchField, TextField } from '@/components/ui';
+import { ActionFooter, Button, Divider, ErrorState, FieldError, FormSection, iconButtonSize, KeyboardLayout, Notice, OptionsButton, RowGroup, Screen, ScreenHeader, ScrollScreen, Segments, SearchEmpty, SearchField, TextField } from '@/components/ui';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
@@ -353,7 +353,7 @@ function Library() {
     const current = capture();
     if (!current()) return;
     const route = { pathname: '/new-round' as const, params: { templateId, selection: randomUUID() } };
-    if (params.picker) router.dismissTo(route);
+    if (params.picker || params.fromDraft) router.dismissTo(route);
     else router.push(route);
   }
 
@@ -453,10 +453,7 @@ function Library() {
   }
 
   const closeLibrary = () => exitScreen(router, '/(tabs)/profile');
-  const libraryHeading = <>
-    <GalleryBack onPress={closeLibrary} />
-    <Header mainBanner={!params.picker} banner="templates" title="Templates" />
-  </>;
+  const libraryHeading = <ScreenHeader mainBanner={!params.picker} banner="templates" title="Templates" back={{ onPress: closeLibrary }} />;
   const latestPreview = previewState?.mode === 'latest';
   const previewModal = previewState && (preview || previewState.mode !== 'library') && <TemplatePreview
     item={preview} sessionId={sessionId} latest={latestPreview}
@@ -476,8 +473,8 @@ function Library() {
         <QuestionEditor ref={editorFocus} showErrors={showErrors} disabled={saving} draft={draft}
           onChange={(change) => setDraft((current) => current ? { ...current, ...change } : current)}
           header={<>
-            <GalleryBack label="Cancel editing" disabled={saving} onPress={() => { setDraft(null); setError(undefined); }} />
-            <Header banner="templates" title={draft.original?.borrowed ? 'Customize a copy' : draft.original ? 'Edit template' : 'New template'} />
+            <ScreenHeader banner="templates" title={draft.original?.borrowed ? 'Customize a copy' : draft.original ? 'Edit template' : 'New template'}
+              back={{ label: 'Cancel editing', disabled: saving, onPress: () => { setDraft(null); setError(undefined); } }} />
             <View style={styles.editorIntro}>
               <TextField ref={nameInput} label="Name" required spaceAfter={false} editable={!saving} value={draft.title} onChangeText={(title) => setDraft((current) => current ? { ...current, title } : current)}
                 placeholder="A night out" maxLength={80} error={showErrors && !draft.title.trim() ? 'Give your template a name.' : undefined} />
@@ -486,10 +483,10 @@ function Library() {
           </>}
           afterQuestions={!demoMode && <>
             <FormSection title="Save location">
-              <View>{destinations.map((d, index) =>
+              <RowGroup>{destinations.map(d =>
                 <ChoiceRow role="radio" key={d.key} label={d.key === 'PHONE' && draft.original && !draft.original.phone ? 'Save a separate phone copy' : d.label}
-                  checked={draft.destination === d.key} disabled={saving} showDivider={index < destinations.length - 1}
-                  onPress={() => setDraft({ ...draft, destination: d.key })} />)}</View>
+                  checked={draft.destination === d.key} disabled={saving}
+                  onPress={() => setDraft({ ...draft, destination: d.key })} />)}</RowGroup>
               {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
             </FormSection>
             <FormSection title="Description and tags">
@@ -524,10 +521,8 @@ function Library() {
     );
   }
 
-  const header = selecting ? <>
-    <GalleryBack label="Cancel selection" disabled={saving} onPress={endSelection} />
-    <Header banner="templates" title="Select templates" />
-  </> : <>
+  const header = selecting ? <ScreenHeader banner="templates" title="Select templates"
+    back={{ label: 'Cancel selection', onPress: endSelection, disabled: saving }} /> : <>
     {libraryHeading}
     {sessionId && owner && !demoMode && <View style={styles.segments}>
       <Segments options={tabs} value={tab} minOptionWidth={98} useAccent={tab !== 'discover'}
@@ -537,59 +532,65 @@ function Library() {
   if (tab !== 'mine' && sessionId && owner) return (
     <Screen accent="templates" mainAccent={!params.picker}>
       <DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
-        sessionId={sessionId} owner={owner} onUse={openRound} initialAuthor={params.author} />
+        sessionId={sessionId} owner={owner} picker={params.picker} onUse={openRound} initialAuthor={params.author} />
       {previewModal}
     </Screen>
   );
 
   return (
     <Screen accent="templates" mainAccent={!selecting && !params.picker}>
-      <SectionList
-        onEndReached={page.more} ListFooterComponent={<PageControls page={page} placement="footer" />}
-        sections={sections}
-        keyExtractor={(item) => item.id}
-        keyboardShouldPersistTaps="handled"
-        stickySectionHeadersEnabled={false}
-        contentContainerStyle={styles.content}
-        ListHeaderComponent={
-          <>
-            {header}
-            {!managed && !selecting && <Notice message={error ?? ''} />}
-            {unreadable.length > 0 && <>
-              <Notice message={unreadable.length === 1 ? 'One saved template couldn’t be opened on this phone.'
-              : `${unreadable.length} saved templates couldn’t be opened on this phone.`}
-              action={{ label: 'Check again', onPress: () => {
-                try { reloadPhone(); } catch { setError('Couldn’t open the templates on this phone.'); }
-              } }} />
-              <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
+      <KeyboardLayout>
+        <SectionList
+          onEndReached={page.more} ListFooterComponent={<PageControls page={page} placement="footer" />}
+          sections={sections}
+          keyExtractor={(item) => item.id}
+          keyboardShouldPersistTaps="handled"
+          stickySectionHeadersEnabled={false}
+          contentContainerStyle={styles.content}
+          ListHeaderComponent={
+            <>
+              {header}
+              {!managed && !selecting && <Notice message={error ?? ''} />}
+              {unreadable.length > 0 && <>
+                <Notice message={unreadable.length === 1 ? 'One saved template couldn’t be opened on this phone.'
+                : `${unreadable.length} saved templates couldn’t be opened on this phone.`}
+                action={{ label: 'Check again', onPress: () => {
+                  try { reloadPhone(); } catch { setError('Couldn’t open the templates on this phone.'); }
+                } }} />
+                <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
+              </>}
+              <SearchField label="Search templates" value={search} onChangeText={setSearch} editable={!selecting} />
+              {!selecting && <Button label="New template" onPress={startNew} />}
+              <PageControls page={page} placement="header" />
+              {!managed && notice && <Notice {...notice} />}
+            </>
+          }
+          ItemSeparatorComponent={selecting || search.trim() ? Divider : undefined}
+          renderSectionHeader={({ section }) => section.key === 'personal' && !selecting ? <View style={styles.selection}>
+            <Button label="Select" variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
+          </View> : section.key === 'starters' ? <Text accessibilityRole="header" style={styles.startersHeading}>Starter templates</Text> : null}
+          renderItem={({ item, index }) => selecting ? <ChoiceRow label={item.title}
+            detail={libraryStatus(item)} checked={selected.includes(item.id)} disabled={saving}
+            onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} />
+            : <>
+              {!search.trim() && index > templatePositions.length && <Divider />}
+              <TemplateCard item={item} position={search.trim() ? undefined : templatePositions[index]}
+                compact={!search.trim() && index >= templatePositions.length}
+                onPreview={() => { Keyboard.dismiss(); setPreviewState({ mode: 'library', id: item.id }); }}
+                onManage={() => {
+                  Keyboard.dismiss();
+                  setError(undefined);
+                  setNotice(undefined);
+                  setLibraryDialog(undefined);
+                  setManagedId(item.id);
+                }} />
             </>}
-            {!selecting && <Button label="New template" onPress={startNew} />}
-            <SearchField outlined label="Search templates" value={search} onChangeText={setSearch} editable={!selecting} />
-            <PageControls page={page} placement="header" />
-            {!managed && notice && <Notice {...notice} />}
-          </>
-        }
-        ItemSeparatorComponent={selecting ? undefined : Divider}
-        renderSectionHeader={({ section }) => section.key === 'personal' && !selecting ? <View style={styles.selection}>
-          <Button label="Select" variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
-        </View> : section.key === 'starters' ? <Text accessibilityRole="header" style={styles.startersHeading}>Starter templates</Text> : null}
-        renderItem={({ item, index }) => selecting ? <ChoiceRow label={item.title}
-          detail={libraryStatus(item)} checked={selected.includes(item.id)} disabled={saving}
-          onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} />
-          : <TemplateCard item={item} position={search.trim() ? undefined : templatePositions[index]}
-            compact={!search.trim() && index >= templatePositions.length}
-            onPreview={() => { Keyboard.dismiss(); setPreviewState({ mode: 'library', id: item.id }); }}
-            onManage={() => {
-              Keyboard.dismiss();
-              setError(undefined);
-              setNotice(undefined);
-              setLibraryDialog(undefined);
-              setManagedId(item.id);
-            }} />}
-        ListEmptyComponent={loading ? <ActivityIndicator accessibilityLabel="Loading templates" color={colors.action} style={styles.loader} />
-          : loadError ? undefined
-          : <Text style={styles.empty}>{search.trim() ? 'No matching templates.' : 'No templates yet.'}</Text>}
-      />
+          ListEmptyComponent={loading ? <ActivityIndicator accessibilityLabel="Loading templates" color={colors.action} style={styles.loader} />
+            : loadError ? undefined
+            : search.trim() && !selecting ? <SearchEmpty message="No matching templates." onClear={() => setSearch('')} />
+            : <Text style={styles.empty}>{selecting ? 'No templates to select.' : 'No templates yet.'}</Text>}
+        />
+      </KeyboardLayout>
       {selecting && <ActionFooter pinned>
         {selectionAttempted && !selected.length && <FieldError message="Select at least one template." />}
         <Notice message={error ?? ''} />
@@ -611,7 +612,7 @@ function Library() {
       {managed ? (
         <Dialog title={deleteItem ? `${deleteLabel}?` : managed.title}
           titleAction={!deleteItem && sessionId && managed.listed && managed.shareId ? <OwnedTemplateFavourite
-            key={managed.shareId} shareId={managed.shareId} sessionId={sessionId} disabled={saving} /> : undefined}
+            key={managed.shareId} name={managed.title} shareId={managed.shareId} sessionId={sessionId} disabled={saving} /> : undefined}
           message={deleteItem ? managed.alsoOnline ? 'Your private online copy will still be in My templates.'
             : `“${managed.title}” will be removed from your templates.` : undefined}
           closeLabel={deleteItem ? 'Cancel' : 'Close options'} onClose={() => {
@@ -738,7 +739,7 @@ function TemplatePreview({ item, sessionId, latest, saved, error, onRetry, onUse
           <GalleryBack label={latest ? 'Back to editing' : 'Back to Templates'} onPress={onClose} />
           <Text ref={title} accessible accessibilityRole="header" style={[styles.cardTitle, styles.previewHeading]}>{latest ? 'Latest version' : 'Template preview'}</Text>
           {!latest && sessionId && item?.listed && item.shareId && <OwnedTemplateFavourite key={item.shareId}
-            shareId={item.shareId} sessionId={sessionId} />}
+            name={item.title} shareId={item.shareId} sessionId={sessionId} />}
         </View>
         {saved && shown && <Notice tone="success" message="Template saved." />}
         {item ? <>
@@ -778,7 +779,7 @@ const useStyles = themedStyles((colors) => ({
   previewIndicator: { width: iconButtonSize, alignItems: 'center' },
   templateRow: { ...listRowInsets, flexDirection: 'row', alignItems: 'center' },
   pressed: { opacity: 0.7 },
-  editorIntro: { gap: spacing.md },
+  editorIntro: { gap: spacing.lg },
   manageDanger: { marginTop: spacing.sm, gap: spacing.sm },
   previewContent: { gap: spacing.lg },
   previewTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

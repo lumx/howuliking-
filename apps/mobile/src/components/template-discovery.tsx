@@ -8,7 +8,7 @@ import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy } from '@/phone-templates';
 import { templateRow } from '@/use-directory';
 import { copyOrRetryTemplate } from '@/save-template';
-import { Button, ButtonRow, Divider, ErrorState, FormSection, Notice, SearchField } from './ui';
+import { Button, ButtonRow, Divider, ErrorState, FormSection, KeyboardLayout, Notice, RowGroup, SearchField } from './ui';
 import { searchDebounceMs } from '@/client-policy';
 import { Dialog } from './dialog';
 import { SafetyReportDialog } from './safety-report-dialog';
@@ -22,7 +22,7 @@ import { bannerInk, listRowInsets, spacing, themedStyles, typography, useColors 
 import { useFocusedReload } from '@/use-focused-reload';
 import { TemplateFavouriteButton, writeTemplateFavourite } from './template-favourite';
 
-type CardProps = { sessionId: string; owner: string; onUse: (id: string) => void; onAuthor: (name: string) => void };
+type CardProps = { sessionId: string; owner: string; picker?: string; onUse: (id: string) => void; onAuthor: (name: string) => void };
 const sortLabels: Record<TemplateSort, string> = {
   match: 'Best match',
   newest: 'Newest',
@@ -51,7 +51,7 @@ export function publicTemplateUnavailable(status?: number) {
   return status === 400 || status === 403 || status === 404 || status === 410;
 }
 
-export function ListingCard({ summary, initial, position, podiumList = false, showUses = false, compact = false, discovery = false, keepActionsVisible = false, sessionId, owner, signal, onUse, onAuthor, onChange, onUnavailable, onPortfolioChanged }: CardProps & {
+export function ListingCard({ summary, initial, position, podiumList = false, showUses = false, compact = false, discovery = false, keepActionsVisible = false, sessionId, owner, picker, signal, onUse, onAuthor, onChange, onUnavailable, onPortfolioChanged }: CardProps & {
   summary: Listing; initial?: PublicTemplate; position?: TemplatePosition; podiumList?: boolean; showUses?: boolean; compact?: boolean; discovery?: boolean; keepActionsVisible?: boolean; signal: AbortSignal; onChange?: (row: Listing) => void; onUnavailable: () => void; onPortfolioChanged?: () => void;
 }) {
   const router = useRouter();
@@ -59,8 +59,9 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
   const colors = useColors();
   const [expanded, setExpanded] = useState(Boolean(initial));
   const [detail, setDetail] = useState(initial);
+  const [confirmedInteraction, setConfirmedInteraction] = useState<Partial<Pick<Listing, 'favourited' | 'myRating'>>>();
   const [working, setWorking] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string; retryRead?: boolean }>();
   const [notice, setNotice] = useState('');
   const [reporting, setReporting] = useState(false);
   const [refreshRequired, setRefreshRequired] = useState(false);
@@ -68,7 +69,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
   const busy = useRef(false);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const current = () => live.current && !signal.aborted && isApiSessionCurrent(sessionId);
-  const row = detail?.listing ?? summary;
+  const row = { ...(detail?.listing ?? summary), ...confirmedInteraction };
   const { shareId } = row;
   const config = createApiConfiguration({ sessionId });
   const directory = new DiscoveryApi(config);
@@ -78,6 +79,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
       if (!current()) return;
       if (!fresh.listing) throw new Error('Missing listing');
       setDetail(fresh);
+      setConfirmedInteraction(undefined);
       setRefreshRequired(false);
       onChange?.(fresh.listing);
       if (!afterRating && (fresh.listing.ratingCount !== row.ratingCount || fresh.listing.starSum !== row.starSum
@@ -95,7 +97,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
           setDetail(undefined);
           setRefreshRequired(true);
         }
-        setError(failure.message);
+        setError({ message: failure.message, retryRead: true });
       }
     }
   }
@@ -103,12 +105,12 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
     setDetail(undefined);
     setRefreshRequired(true);
     const fresh = await read();
-    if (fresh && current()) setError(row.listed && !fresh.listing?.listed ? 'This template is now shared by link only.' : message);
+    if (fresh && current()) setError({ message: row.listed && !fresh.listing?.listed ? 'This template is now shared by link only.' : message });
   }
   async function act(action: () => Promise<void>) {
     if (busy.current || !current()) return;
     busy.current = true;
-    setWorking(true); setError(''); setNotice('');
+    setWorking(true); setError(undefined); setNotice('');
     try { await action(); }
     catch (cause) {
       const failure = await describeApiError(cause, 'Couldn’t finish. Try again.');
@@ -116,10 +118,10 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
         if (failure.status === 401) {
           setDetail(undefined);
           setRefreshRequired(true);
-          setError(failure.message);
+          setError({ message: failure.message, retryRead: true });
         } else if (failure.status === 403 || failure.status === 404) {
           await recheckAccess(failure.message);
-        } else setError(failure.message);
+        } else setError({ message: failure.message });
       }
     } finally { busy.current = false; if (current()) setWorking(false); }
   }
@@ -137,19 +139,27 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
     id ??= await savePhoneCopy(owner, sessionId, fresh);
     if (!current()) return;
     if (use) onUse(id);
-    else if (await read() && current()) setNotice('Saved in My templates.');
+    else {
+      setNotice('Saved in My templates.');
+      await read();
+    }
   }
   function changeRating(value?: number) {
     void act(async () => {
       if (value) await directory.rateTemplate({ shareId, templateStars: { stars: value } });
       else await directory.removeTemplateRating({ shareId });
       if (!current()) return;
+      confirmInteraction({ myRating: value });
       setNotice(value ? 'Rating submitted.' : 'Rating removed.');
       onPortfolioChanged?.();
       await read(true);
     });
   }
-  const loadError = <Notice message={error} action={error && !detail && (expanded || refreshRequired) && !working
+  function confirmInteraction(change: Partial<Pick<Listing, 'favourited' | 'myRating'>>) {
+    setConfirmedInteraction(previous => ({ ...previous, ...change }));
+    onChange?.({ ...row, ...change });
+  }
+  const loadError = <Notice message={error?.message ?? ''} action={error?.retryRead && !working
     ? { label: 'Retry', onPress: () => void act(async () => { await read(); }) } : undefined} />;
   if (refreshRequired) return <View style={[styles.card, !initial && styles.listCard]}>
     {working && <ActivityIndicator accessibilityLabel="Loading" />}
@@ -177,10 +187,13 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
         : 'No ratings yet'}
     </Text>
   </View> : null;
-  const favourite = row.listed ? <TemplateFavouriteButton favourited={row.favourited}
+  const favourite = row.listed ? <TemplateFavouriteButton name={row.name} favourited={row.favourited}
     color={poster ? bannerInk : undefined} disabled={working} onPress={() => void act(async () => {
-      await writeTemplateFavourite(directory, shareId, !row.favourited, signal);
-      if (current()) await read();
+    const favourited = !row.favourited;
+    await writeTemplateFavourite(directory, shareId, favourited, signal);
+    if (!current()) return;
+    confirmInteraction({ favourited });
+    await read();
     })} /> : null;
   return <View style={[styles.card, !initial && (!position || discovery) && styles.listCard]}>
     {!initial && (position ? <TemplateHighlight position={position} template={row} title={row.name} useCount={podiumList ? row.useCount : undefined}
@@ -218,7 +231,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
       {Boolean(row.author) && <Button label={'@' + row.author} variant="ghost" onPress={() => onAuthor(row.author)} />}
       {initial && favourite}
       {!row.owned && <Button label="Report" accessibilityLabel={`Report template ${row.name}`} variant="ghost"
-        disabled={working} onPress={() => { setNotice(''); setError(''); setReporting(true); }} />}
+        disabled={working} onPress={() => { setNotice(''); setError(undefined); setReporting(true); }} />}
     </View>}
     {expanded && detail && <View style={styles.expandedContent}>
       <FormSection title="Questions in this set"><View>
@@ -236,7 +249,6 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
       {row.listed && <Text style={styles.meta}>{[uses, `${row.favouriteCount} ${row.favouriteCount === 1 ? 'favourite' : 'favourites'}`].filter(Boolean).join(' · ')}</Text>}
       {detail.sourceShareId && <Button label={'Based on ' + detail.sourceTitle} variant="ghost"
         onPress={() => router.push({ pathname: '/t/[id]', params: { id: detail.sourceShareId! } })} />}
-      <Divider />
       <View style={styles.expandedActions}>
         <ButtonRow>
           <Button label="Use template" disabled={working} onPress={() => void act(() => save(true))} />
@@ -244,13 +256,15 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
         </ButtonRow>
         {!row.owned && !row.privateCopyId && <Button label="Save privately online" variant="secondary" disabled={working} onPress={() => void act(async () => {
           await copyOrRetryTemplate(new TemplatesApi(config), owner, shareId);
-          if (current() && await read() && current()) setNotice('Saved privately online in My templates.');
+          if (!current()) return;
+          setNotice('Saved privately online in My templates.');
+          await read();
         })} />}
         {!row.owned && <Button label="Customize a copy" variant="secondary" disabled={working} onPress={() => void act(async () => {
           const fresh = await read();
           if (!fresh || !current()) return;
           const id = await savePhoneCopy(owner, sessionId, fresh);
-          if (current()) router.push({ pathname: '/templates', params: { editPhone: id } });
+          if (current()) router.push({ pathname: '/templates', params: { editPhone: id, picker } });
         })} />}
         <Button label="Share link" variant="ghost" onPress={() => void act(async () => { await Share.share({ message: apiBaseUrl.replace(/\/$/, '') + '/t/' + shareId }); })} />
       </View>
@@ -268,7 +282,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
   </View>;
 }
 
-export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, initialAuthor }: Omit<CardProps, 'onAuthor'> & {
+export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, header, initialAuthor }: Omit<CardProps, 'onAuthor'> & {
   favourites: boolean; header: ReactNode; initialAuthor?: string;
 }) {
   const styles = useStyles();
@@ -407,64 +421,73 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
   const signal = active.current?.signal;
   const next = () => { if (active.current && currentPage?.nextCursor) void read(active.current.signal, currentPage.nextCursor); };
   const filtersApplied = sort !== baseSort || tags.length > 0;
-  const filterLabel = ['Filter and sort', sortLabels[sort], ...tags.map(templateTagLabel)].join(' · ');
+  const filterSummary = [sortLabels[sort], ...tags.map(templateTagLabel)].join(' · ');
   const heading = favourites ? (rankedFavourites ? 'Most-used templates' : 'Favourited listings') : 'From the directory';
   const emptyMessage = sort === 'rated'
     ? (favourites ? 'No rated favourites match.' : 'No rated templates match.')
     : !favourites ? 'No matching templates.' : (filtersApplied || hasSearch ? 'No matching favourites.' : 'No favourites yet.');
   return <>
-    <FlatList data={currentPage?.items ?? []} keyExtractor={item => item.id} ItemSeparatorComponent={Divider} contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled" onEndReached={error ? undefined : next} ListHeaderComponent={<>{header}
-        <SearchField outlined label={favourites ? 'Search templates' : 'Search titles or @username'} value={q} onChangeText={changeQuery} />
-        <View style={styles.filterBar}>
-          <Button label={filterLabel} variant={favourites && filtersApplied ? 'primary' : 'secondary'} onPress={openFilters} />
-        </View>
-        {currentPage?.authorTemplateCount !== undefined && <Text style={styles.body}>
-          {`@${author} · ${currentPage.authorTemplateCount} ${currentPage.authorTemplateCount === 1 ? 'template' : 'templates'} · ${ratingSummary('Portfolio', currentPage.authorStarSum ?? 0, currentPage.authorRatingCount ?? 0)}`}
-        </Text>}
-        {portfolioError && <Notice message={portfolioError} action={{ label: 'Retry', onPress: () => {
-          if (page) void refreshPortfolio(); else retry();
-        } }} />}
-        {Boolean(currentPage?.items.length) && <Text accessibilityRole="header" dynamicTypeRamp="title3"
-          style={[styles.section, rankedFavourites && styles.podiumHeading]}>
-          {heading}
-        </Text>}
-      </>}
-      renderItem={({ item, index }) => {
-        if (!signal) return null;
-        const positionIndex = rankedFavourites ? favouriteLeaders.findIndex(row => row.id === item.id) : index;
-        const position = highlightList ? templatePositions[positionIndex] : undefined;
-        return <ListingCard summary={item} owner={owner} sessionId={sessionId} signal={signal}
-            podiumList={podiumList} showUses={sort === 'used'} position={position} compact={highlightList && !position}
-            discovery={!favourites} keepActionsVisible={favourites}
-            onUse={onUse} onAuthor={name => changeQuery('@' + name)}
-            onPortfolioChanged={() => void refreshPortfolio()}
-            onUnavailable={() => {
-              setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
-              void refreshPortfolio();
-            }}
-            onChange={row => setPage(p => p && ({ ...p,
-              items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t),
-            }))} />;
-      }}
-      ListEmptyComponent={error && !error.cursor ? <ErrorState message={error.message} action={{ label: 'Retry', onPress: retry }} />
-        : !error && !loading && !portfolioError && currentPage ? <View style={styles.card}>
-          <Text style={styles.body}>{emptyMessage}</Text>
-          {(filtersApplied || hasSearch) && <Button label="Clear search and filters" variant="secondary" onPress={() => {
-            changeQuery(''); setTags([]); setBrowseSort(undefined);
-          }} />}
-        </View> : undefined}
-      ListFooterComponent={error?.cursor ? <Notice message={error.message} action={{ label: 'Retry', onPress: () => {
-        if (active.current) void read(active.current.signal, error.cursor);
-      } }} /> : loading ? <ActivityIndicator accessibilityLabel="Loading templates" />
-        : !error && currentPage?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />
+    <KeyboardLayout>
+      <FlatList data={currentPage?.items ?? []} keyExtractor={item => item.id}
+        ItemSeparatorComponent={highlightList ? undefined : Divider} contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled" onEndReached={error ? undefined : next} ListHeaderComponent={<>{header}
+          <SearchField label={favourites ? 'Search templates' : 'Search titles or @username'} value={q} onChangeText={changeQuery}
+            filter={{ label: `Filter and sort · ${filterSummary}`, summary: filterSummary,
+              active: favourites && filtersApplied, onPress: openFilters }} />
+          {currentPage?.authorTemplateCount !== undefined && <Text style={styles.body}>
+            {`@${author} · ${currentPage.authorTemplateCount} ${currentPage.authorTemplateCount === 1 ? 'template' : 'templates'} · ${ratingSummary('Portfolio', currentPage.authorStarSum ?? 0, currentPage.authorRatingCount ?? 0)}`}
+          </Text>}
+          {portfolioError && <Notice message={portfolioError} action={{ label: 'Retry', onPress: () => {
+            if (page) void refreshPortfolio(); else retry();
+          } }} />}
+          {Boolean(currentPage?.items.length) && <Text accessibilityRole="header" dynamicTypeRamp="title3"
+            style={[styles.section, rankedFavourites && styles.podiumHeading]}>
+            {heading}
+          </Text>}
+        </>}
+        renderItem={({ item, index }) => {
+          if (!signal) return null;
+          const positionIndex = rankedFavourites ? favouriteLeaders.findIndex(row => row.id === item.id) : index;
+          const position = highlightList ? templatePositions[positionIndex] : undefined;
+          const previousId = currentPage?.items[index - 1]?.id;
+          const followsPlainRow = rankedFavourites
+            ? !favouriteLeaders.some(leader => leader.id === previousId)
+            : index > templatePositions.length;
+          return <>
+            {highlightList && !position && index > 0 && followsPlainRow && <Divider />}
+            <ListingCard summary={item} owner={owner} sessionId={sessionId} picker={picker} signal={signal}
+              podiumList={podiumList} showUses={sort === 'used'} position={position} compact={highlightList && !position}
+              discovery={!favourites} keepActionsVisible={favourites}
+              onUse={onUse} onAuthor={name => changeQuery('@' + name)}
+              onPortfolioChanged={() => void refreshPortfolio()}
+              onUnavailable={() => {
+                setPage(p => p && ({ ...p, items: p.items.filter(t => t.id !== item.id) }));
+                void refreshPortfolio();
+              }}
+              onChange={row => setPage(p => p && ({ ...p,
+                items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t),
+              }))} />
+          </>;
+        }}
+        ListEmptyComponent={error && !error.cursor ? <ErrorState message={error.message} action={{ label: 'Retry', onPress: retry }} />
+          : !error && !loading && !portfolioError && currentPage ? <View style={styles.card}>
+            <Text style={styles.body}>{emptyMessage}</Text>
+            {(filtersApplied || hasSearch) && <Button label="Clear search and filters" variant="secondary" onPress={() => {
+              changeQuery(''); setTags([]); setBrowseSort(undefined);
+            }} />}
+          </View> : undefined}
+        ListFooterComponent={error?.cursor ? <Notice message={error.message} action={{ label: 'Retry', onPress: () => {
+          if (active.current) void read(active.current.signal, error.cursor);
+        } }} /> : loading ? <ActivityIndicator accessibilityLabel="Loading templates" />
+          : !error && currentPage?.nextCursor ? <Button label="Load more" variant="ghost" onPress={next} /> : undefined} />
+    </KeyboardLayout>
     {filters && <Dialog title="Filter and sort" closeLabel="Done" fixedHeader onClose={() => setFilters(false)}>
       <Text accessibilityRole="header" style={styles.heading}>Sort by</Text>
       <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
-        {sorts.map(option => <ChoiceRow key={option} role="radio"
+        <RowGroup>{sorts.map(option => <ChoiceRow key={option} role="radio"
           label={!favourites && option === savedSort ? sortLabels[option] + ' · Default' : sortLabels[option]}
           detail={option === 'match' ? 'Available for title searches.' : undefined}
-          checked={sort === option} showDivider={option !== sorts.at(-1)} disabled={option === 'match' && !hasTitleSearch} onPress={() => selectSort(option)} />)}
+          checked={sort === option} disabled={option === 'match' && !hasTitleSearch} onPress={() => selectSort(option)} />)}</RowGroup>
       </View>
       <Text accessibilityLiveRegion="polite" style={styles.sortDescription}>{sortDescriptions[sort]}</Text>
       {!favourites && <Button label="Set as my default" variant="secondary" busy={savingDefault}
@@ -479,7 +502,6 @@ export function DirectoryBrowser({ sessionId, owner, onUse, favourites, header, 
 
 const useStyles = themedStyles(colors => ({
   content: { paddingBottom: spacing.lg },
-  filterBar: { marginVertical: spacing.xs },
   card: { paddingVertical: spacing.sm, gap: spacing.xs },
   listCard: listRowInsets,
   summaryRow: { flexDirection: 'row', alignItems: 'center' },

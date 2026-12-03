@@ -225,6 +225,10 @@ test('a lost status reply checks the original send and shows the receipt without
     assert.equal(app.state.roundId, 'sent-round');
     assert.equal(app.state.showReceipt, true);
     assert.equal(JSON.parse(saved.get('receipt')).id, 'sent-round');
+    await act(async () => app.state.dismissReceipt());
+    assert.equal(app.state.showReceipt, false);
+    assert.equal(app.state.roundId, 'sent-round');
+    assert.equal(JSON.parse(saved.get('receipt')).id, 'sent-round');
     assert.equal(fixture.puts, 1);
     assert.equal(saved.has('job'), false);
   } finally { await app.close(); }

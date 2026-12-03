@@ -1,7 +1,7 @@
 import { useProductAnalytics } from '@/product-analytics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
-import { createContext, type PropsWithChildren, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { MediaUploadInput, QueuedRoundInput } from '@howuliking/api-client';
 import { api, isApiSessionCurrent } from '@/api';
@@ -62,6 +62,7 @@ type RoundUpload = {
   roundId?: string;
   roundTitle?: string;
   showReceipt: boolean;
+  dismissReceipt(): void;
   rememberResult(receipt: SendReceipt): Promise<void>;
   start(draft: RoundDraft, friendIds: string[]): Promise<void>;
   cancel(): Promise<void>;
@@ -92,6 +93,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   const [progress, setProgress] = useState<Progress>();
   const [receipt, setReceipt] = useState<SendReceipt>();
   const [showReceipt, setShowReceipt] = useState(false);
+  const dismissReceipt = useCallback(() => setShowReceipt(false), []);
   const starting = useRef(false);
   const cancelling = useRef(false);
   const pendingWrite = useRef<Promise<void>>(undefined);
@@ -423,7 +425,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   }
 
   return <Context.Provider value={{
-    loading, pending: Boolean(job), progress, roundId: receipt?.id, roundTitle: receipt?.title, showReceipt, start, cancel,
+    loading, pending: Boolean(job), progress, roundId: receipt?.id, roundTitle: receipt?.title, showReceipt, dismissReceipt, start, cancel,
     rememberResult: async (sent) => {
       if (!receiptKey || !sessionId || !isApiSessionCurrent(sessionId)) return;
       setReceipt(sent);

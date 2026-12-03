@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  deadlineIssue, deadlineLabel, deadlinePassedMessage, defaultVotingDurationMinutes, futureDeadlineMinute, isVotingDurationMinutes,
-  localDateTimeValue, parseLocalDateTime, splitVotingDuration, votingDurationFromParts,
+  deadlineIssue, deadlineLabel, deadlinePassedMessage, defaultVotingDurationMinutes, formatVotingDeadline, futureDeadlineMinute, isVotingDurationMinutes,
+  localDateTimeValue, parseLocalDateTime, splitVotingDuration, votingDurationFromParts, votingTimeLeft,
 } from '../src/round-deadline.ts';
 
 test('voting timers preserve minute precision and the 14-day default', () => {
@@ -43,4 +43,28 @@ test('closing-time shortcuts round up to a future minute, including across midni
   const wholeMinute = new Date('2030-01-27T09:30:00Z').getTime();
   assert.equal(futureDeadlineMinute(0, wholeMinute).toISOString(), '2030-01-27T09:31:00.000Z');
   assert.equal(futureDeadlineMinute(5, wholeMinute).toISOString(), '2030-01-27T09:35:00.000Z');
+});
+
+test('composer and invitations distinguish deadlines on the same weekday', () => {
+  const first = new Date(2030, 0, 7, 18);
+  const followingWeek = new Date(2030, 0, 14, 18);
+  assert.equal(first.getDay(), followingWeek.getDay());
+  assert.notEqual(formatVotingDeadline(first), formatVotingDeadline(followingWeek));
+  assert.equal(deadlineLabel(followingWeek.toISOString()), formatVotingDeadline(followingWeek));
+});
+
+test('hosted rounds show compact time left and full spoken units until the deadline', () => {
+  const deadline = new Date('2030-01-27T23:57:30Z');
+  const time = deadline.getTime();
+  assert.deepEqual(votingTimeLeft(deadline, time - 25 * 60 * 60_000), {
+    text: '1d 1h left', spoken: '1 day 1 hour left to vote',
+  });
+  assert.deepEqual(votingTimeLeft(deadline, time - 90 * 60_000), {
+    text: '1h 30m left', spoken: '1 hour 30 minutes left to vote',
+  });
+  assert.equal(votingTimeLeft(deadline, time - 60_000)?.text, '1m left');
+  assert.equal(votingTimeLeft(deadline, time - 1)?.text, '<1m left');
+  assert.equal(votingTimeLeft(deadline, time), undefined);
+  assert.equal(votingTimeLeft(deadline, time + 1), undefined);
+  assert.equal(votingTimeLeft(new Date(NaN), time), undefined);
 });

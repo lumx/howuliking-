@@ -11,7 +11,7 @@ registerProvider('/settings/email.tsx', {
   '@/components/done-button': 'export const exitScreen = () => {};',
   '@/components/gallery-art': 'export const GalleryBack = () => null;',
   '@/components/step-list': 'export const StepList = props => { fixture.progress = props; return null; };',
-  '@/components/ui': `export const ScrollScreen = ({ children }) => children, Header = () => null, Notice = () => null;
+  '@/components/ui': `export const ScrollScreen = ({ children }) => children, ScreenHeader = () => null, Notice = () => null;
     export const TextField = props => { fixture.address = props; return null; };
     export const VerificationCodeField = props => { fixture.code = props; return null; };
     export const Button = props => { fixture.actions.set(props.label, props.onPress); return null; };`,

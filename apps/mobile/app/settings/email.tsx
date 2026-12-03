@@ -3,9 +3,8 @@ import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Text, TextInput } from 'react-native';
 import { AccountScreen } from '@/components/account-screen';
 import { exitScreen } from '@/components/done-button';
-import { GalleryBack } from '@/components/gallery-art';
 import { StepList } from '@/components/step-list';
-import { Button, Header, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
+import { Button, ScreenHeader, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
 
@@ -113,8 +112,8 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
   const alreadyVerified = verifyCurrent && session.email && !session.needsEmailVerification;
   return (
     <ScrollScreen keyboard accent="email">
-      <GalleryBack disabled={busy} onPress={() => exitScreen(router, '/settings')} />
-      <Header banner="email" title={screenTitle} />
+      <ScreenHeader banner="email" title={screenTitle}
+        back={{ disabled: busy, onPress: () => exitScreen(router, '/settings') }} />
       {alreadyVerified ? <Notice message="Your email is verified." tone="success" transient={false} />
         : !session.email ? <Notice message="There’s no email address available for this account." />
         : <>

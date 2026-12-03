@@ -4,10 +4,9 @@ import { CommonActions } from 'expo-router/react-navigation';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { apiBaseUrl, termsVersion } from '@/api';
 import { AccountScreen } from '@/components/account-screen';
-import { GalleryBack } from '@/components/gallery-art';
 import { ActionRow } from '@/components/action-row';
 import { TermsConsent } from '@/components/terms-consent';
-import { Button, Header, Notice, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, Notice, RowGroup, ScreenHeader, ScrollScreen } from '@/components/ui';
 import { crashReportingAvailable } from '@/crash-reporting';
 import { hapticSettingsAvailable } from '@/haptics';
 import { useProductAnalytics } from '@/product-analytics';
@@ -58,48 +57,63 @@ function SettingsContent() {
 
   return (
     <ScrollScreen accent="settings" mainAccent>
-      <GalleryBack onPress={() => router.dismissTo('/(tabs)/profile')} />
-      <Header mainBanner banner="settings" title="Settings and privacy" />
+      <ScreenHeader mainBanner banner="settings" title="Settings and privacy"
+        back={{ onPress: () => router.dismissTo('/(tabs)/profile') }} />
       {session.email ? <Text selectable accessibilityLabel={`Signed in as ${session.email}`} style={[styles.detail, layout.signedInEmail]}>{session.email}</Text> : null}
       <Notice message={emailNotice} tone="success" />
       <Text accessibilityRole="header" style={[styles.section, layout.heading, layout.firstHeading]}>Account</Text>
-      <ActionRow icon="person-outline" label="Edit profile" onPress={() => open('/edit-profile')} />
-      {session.email && session.needsEmailVerification
-        ? <ActionRow icon="mail-outline" label="Verify current email" disabled={verification.busy || signOut.busy}
-          onPress={() => verifyCurrentEmail(session.email!)} /> : null}
-      {verification.error && <Notice message={verification.error} />}
-      {session.email ? <ActionRow icon="mail-outline" label="Change email" onPress={() => open('/settings/email')} /> : null}
-      <ActionRow icon="notifications-outline" label="Notification settings" onPress={() => open('/notifications')} />
-      {hapticSettingsAvailable ? <ActionRow icon="vibrate" label="Haptic feedback" onPress={() => open('/settings/haptics')} /> : null}
+      <RowGroup>
+        <ActionRow icon="person-outline" label="Edit profile" onPress={() => open('/edit-profile')} />
+        {session.email && session.needsEmailVerification ? <>
+          <ActionRow icon="mail-outline" label="Verify current email" disabled={verification.busy || signOut.busy}
+            onPress={() => verifyCurrentEmail(session.email!)} />
+          {verification.error && <Notice message={verification.error} />}
+        </> : null}
+        {session.email ? <ActionRow icon="mail-outline" label="Change email" onPress={() => open('/settings/email')} /> : null}
+        <ActionRow icon="notifications-outline" label="Notification settings" onPress={() => open('/notifications')} />
+        {hapticSettingsAvailable ? <ActionRow icon="vibrate" label="Haptic feedback" onPress={() => open('/settings/haptics')} /> : null}
+      </RowGroup>
       <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Privacy</Text>
-      <ActionRow icon="ban-outline" label="Blocked accounts" onPress={() => open('/settings/blocked')} />
-      {appDiagnosticsAvailable || crashReportingAvailable
-        ? <ActionRow icon="pulse-outline" label="Diagnostic sharing" onPress={() => open('/settings/diagnostics')} /> : null}
-      {(analytics.choice?.available || analytics.choice?.enabled || analytics.pending || analytics.error) &&
-        <ActionRow icon="bar-chart-outline" label="Product analytics" onPress={() => open('/settings/analytics')} />}
+      <RowGroup>
+        <ActionRow icon="ban-outline" label="Blocked accounts" onPress={() => open('/settings/blocked')} />
+        {appDiagnosticsAvailable || crashReportingAvailable
+          ? <ActionRow icon="pulse-outline" label="Diagnostic sharing" onPress={() => open('/settings/diagnostics')} /> : null}
+        {analytics.choice?.available || analytics.choice?.enabled || analytics.pending || analytics.error
+          ? <ActionRow icon="bar-chart-outline" label="Product analytics" onPress={() => open('/settings/analytics')} /> : null}
+      </RowGroup>
       <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Support</Text>
-      <ActionRow label="Help and support" disabled={supportLink.busy}
-        onPress={() => { void supportLink.perform(() => Linking.openURL(apiBaseUrl + '/support')); }} />
-      {supportLink.error && <Notice message={supportLink.error} />}
-      <ActionRow label="Privacy" disabled={privacyLink.busy}
-        onPress={() => { void privacyLink.perform(() => Linking.openURL(apiBaseUrl + '/privacy')); }} />
-      {privacyLink.error && <Notice message={privacyLink.error} />}
-      <ActionRow label="Terms of Use" disabled={termsLink.busy} onPress={() => {
-        if (session.demoMode || session.user?.acceptedTermsVersion === termsVersion) {
-          void termsLink.perform(() => Linking.openURL(apiBaseUrl + '/terms'));
-        } else {
-          setShowTerms(true);
-        }
-      }} />
-      {termsLink.error && <Notice message={termsLink.error} />}
+      <RowGroup>
+        <>
+          <ActionRow label="Help and support" disabled={supportLink.busy}
+            onPress={() => { void supportLink.perform(() => Linking.openURL(apiBaseUrl + '/support')); }} />
+          {supportLink.error && <Notice message={supportLink.error} />}
+        </>
+        <>
+          <ActionRow label="Privacy" disabled={privacyLink.busy}
+            onPress={() => { void privacyLink.perform(() => Linking.openURL(apiBaseUrl + '/privacy')); }} />
+          {privacyLink.error && <Notice message={privacyLink.error} />}
+        </>
+        <>
+          <ActionRow label="Terms of Use" disabled={termsLink.busy} onPress={() => {
+            if (session.demoMode || session.user?.acceptedTermsVersion === termsVersion) {
+              void termsLink.perform(() => Linking.openURL(apiBaseUrl + '/terms'));
+            } else {
+              setShowTerms(true);
+            }
+          }} />
+          {termsLink.error && <Notice message={termsLink.error} />}
+        </>
+      </RowGroup>
       {showTerms ? <TermsConsent onClose={() => setShowTerms(false)} /> : null}
       <View style={layout.accountActions}>
-        <Button label="Sign out" variant="ghost" busy={signOut.busy} onPress={() => { void signOut.perform(async () => {
-          await session.signOut();
-          if (navigation.isFocused()) router.replace('/(auth)/sign-in');
-        }); }} />
-        {signOut.error && <Notice message={signOut.error} />}
-        <Button label="Delete account" variant="danger" disabled={signOut.busy} onPress={() => open('/settings/delete')} />
+        <ActionFooter>
+          <Button label="Sign out" variant="ghost" busy={signOut.busy} onPress={() => { void signOut.perform(async () => {
+            await session.signOut();
+            if (navigation.isFocused()) router.replace('/(auth)/sign-in');
+          }); }} />
+          {signOut.error && <Notice message={signOut.error} />}
+          <Button label="Delete account" variant="danger" disabled={signOut.busy} onPress={() => open('/settings/delete')} />
+        </ActionFooter>
       </View>
     </ScrollScreen>
   );
@@ -109,5 +123,5 @@ const layout = StyleSheet.create({
   signedInEmail: { marginBottom: spacing.lg },
   heading: { marginTop: spacing.lg, marginBottom: spacing.sm },
   firstHeading: { marginTop: 0 },
-  accountActions: { marginTop: spacing.md },
+  accountActions: { marginTop: spacing.lg },
 });

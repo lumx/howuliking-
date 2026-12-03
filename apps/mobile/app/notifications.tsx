@@ -1,10 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { AppState, Text, View } from 'react-native';
 import { AccountScreen } from '@/components/account-screen';
 import { exitScreen } from '@/components/done-button';
-import { GalleryBack } from '@/components/gallery-art';
-import { Button, Header, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
+import { Button, Notice, RowGroup, ScreenHeader, ScrollScreen, ToggleRow } from '@/components/ui';
 import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { api } from '@/api';
 import { openPushSettings, pushEnabled } from '@/push-platform';
@@ -48,9 +47,15 @@ function NotificationPreferences() {
   const writes = useRef(new Map<Preference, boolean>());
   const phoneWorking = useRef(false);
   const focused = useRef(false);
+  const refreshPending = useRef(false);
 
   const load = useCallback(async () => {
-    if (!sessionId || demoMode || writes.current.size) return;
+    if (!sessionId || demoMode || !focused.current) return;
+    if (writes.current.size) {
+      refreshPending.current = true;
+      return;
+    }
+    refreshPending.current = false;
     read.current?.abort();
     const request = new AbortController();
     read.current = request;
@@ -88,10 +93,15 @@ function NotificationPreferences() {
     if (demoMode) {
       setPreferences(saved => saved ?? { friendActivity: true, roundInvites: true, roundUpdates: true });
       setLoadState('ready');
-    } else {
-      void load();
+      return () => { focused.current = false; };
     }
-    return () => { focused.current = false; read.current?.abort(); };
+    void load();
+    const foreground = AppState.addEventListener('change', state => { if (state === 'active') void load(); });
+    return () => {
+      focused.current = false;
+      read.current?.abort();
+      foreground.remove();
+    };
   }, [demoMode, load]));
 
   async function toggle(key: Preference, value: boolean) {
@@ -129,7 +139,7 @@ function NotificationPreferences() {
       if (active === writes.current) {
         active.delete(key);
         setSaving(Object.fromEntries(active));
-        if (active.size === 0 && uncertain.current.size && focused.current) void load();
+        if (active.size === 0 && (uncertain.current.size || refreshPending.current)) void load();
       }
     }
   }
@@ -163,8 +173,8 @@ function NotificationPreferences() {
     : undefined;
   return (
     <ScrollScreen accent="alerts">
-      <GalleryBack onPress={() => exitScreen(router, '/(tabs)/profile')} />
-      <Header banner="alerts" title="Notification settings" />
+      <ScreenHeader banner="alerts" title="Notification settings"
+        back={{ onPress: () => exitScreen(router, '/(tabs)/profile') }} />
       {banner ? <Notice message={banner} action={retry} /> : null}
       {loadState === 'checking' ? <Notice message="Checking whether your change was saved…" tone="info" /> : null}
       <Text style={styles.intro}>Open the bell on Home to see friend requests, acceptances, and round updates in the app.</Text>
@@ -184,15 +194,19 @@ function NotificationPreferences() {
       {phoneError ? <Notice message={phoneError} /> : null}
       <Text accessibilityRole="header" style={[styles.section, styles.categoriesHeading]}>Which alerts to send to your phones</Text>
       <Text style={styles.note}>These choices apply to every phone where you turn on alerts for this account.</Text>
-      {preferences ? choices.map(({ key, label, detail }, index) => (
-        <View key={key} style={index < choices.length - 1 ? styles.rowDivider : undefined}>
-          {preferences[key] === undefined ? <Text style={styles.unavailableCategory}>{label}</Text> : (
-            <ToggleRow label={label} detail={detail} value={saving[key] ?? preferences[key]} busy={saving[key] !== undefined}
-              disabled={loadState !== 'ready'} onChange={(value) => { void toggle(key, value); }} style={styles.row} />
-          )}
-          {preferenceErrors[key] ? <Notice message={preferenceErrors[key]} /> : null}
-        </View>
-      )) : loadState === 'loading' && (sessionId || demoMode) ? (
+      {preferences ? (
+        <RowGroup>
+          {choices.map(({ key, label, detail }) => (
+            <View key={key}>
+              {preferences[key] === undefined ? <Text style={styles.unavailableCategory}>{label}</Text> : (
+                <ToggleRow label={label} detail={detail} value={saving[key] ?? preferences[key]} busy={saving[key] !== undefined}
+                  disabled={loadState !== 'ready'} onChange={(value) => { void toggle(key, value); }} style={styles.row} />
+              )}
+              {preferenceErrors[key] ? <Notice persistent message={preferenceErrors[key]} /> : null}
+            </View>
+          ))}
+        </RowGroup>
+      ) : loadState === 'loading' && (sessionId || demoMode) ? (
         <Text accessibilityLiveRegion="polite" style={styles.note}>Loading preferences…</Text>
       ) : null}
 
@@ -204,7 +218,6 @@ const useStyles = themedStyles((colors) => ({
   section: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.sm },
   categoriesHeading: { marginTop: spacing.lg },
   row: { ...listRowInsets, minHeight: 56, paddingVertical: spacing.sm },
-  rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   unavailableCategory: { ...typography.body, ...listRowInsets, color: colors.muted, paddingVertical: spacing.sm },
   intro: { ...typography.caption, color: colors.muted, marginBottom: spacing.lg },
   note: { ...typography.caption, color: colors.muted, marginBottom: spacing.sm },

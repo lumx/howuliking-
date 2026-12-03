@@ -8,7 +8,7 @@ import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type H
 import { Bulletin, IconSticker } from '@/components/gallery-art';
 import { GalleryIcon } from '@/components/gallery-icon';
 import { ActionRow } from '@/components/action-row';
-import { Button, Card, IconButton, Notice, Screen, Segments } from '@/components/ui';
+import { Button, Card, IconButton, Notice, Screen, SearchToggleButton, Segments } from '@/components/ui';
 import { roundPhotoProgress, useRoundUpload } from '@/round-upload';
 import { PhotoProgressBar } from '@/components/photo-progress-bar';
 import { readRoundDraft, type RoundDraft } from '@/round-draft';
@@ -41,12 +41,15 @@ export default function Home() {
   const accountId = user?.id;
   const photoProgress = roundPhotoProgress(upload.progress);
   const showingRounds = view === 'rounds';
+  const resumableDraft = showingRounds && !upload.pending && !upload.loading ? draft : undefined;
   const summary = showingRounds ? roundFilterSummary(roundFilters) : '';
   const emptyHome = feed.ready && !feed.error && !feed.sections.length && !feed.hasMore && !feed.search.trim() && !summary;
   const friends = useDirectory('friends', '', emptyHome);
   const noFriends = emptyHome && !friends.loading && !friends.error && !friends.items.length && !friends.hasMore;
-  const filtersButton = showingRounds ? <IconButton label={summary ? 'Filters applied' : 'Filters'} icon="options-outline"
-    accent={Boolean(summary)} testID={testIds.home.filters} onPress={() => setFiltersOpen(true)} /> : undefined;
+  const searchFilter = showingRounds ? {
+    label: summary ? 'Filters applied' : 'Filters', active: Boolean(summary), summary,
+    testID: testIds.home.filters, onPress: () => setFiltersOpen(true),
+  } : undefined;
 
   useFocusEffect(useCallback(() => {
     if (viewParam === 'todo' || viewParam === 'history') {
@@ -77,8 +80,7 @@ export default function Home() {
           <View style={styles.markTile}><Text maxFontSizeMultiplier={1.35} style={[styles.brand, styles.mark]}>?</Text></View>
         </View>
         <View style={styles.headerActions}>
-          {!showingRounds && <IconButton label={searchOpen ? 'Close search' : 'Search rounds'}
-            icon={searchOpen ? 'close' : 'search-outline'} onPress={() => {
+          {!showingRounds && <SearchToggleButton label="Search rounds" open={searchOpen} onPress={() => {
               if (searchOpen) feed.setSearch('');
               setSearchOpen(!searchOpen);
             }} />}
@@ -101,7 +103,7 @@ export default function Home() {
       </View>
 
       {showingRounds && (upload.pending || upload.progress?.error) ? <View style={styles.sendStatus}>
-        <Notice transient={Boolean(upload.progress?.error)} message={upload.progress?.error || upload.progress?.message || 'Checking delivery…'}
+        <Notice message={upload.progress?.error || upload.progress?.message || 'Checking delivery…'}
           tone={upload.progress?.error && upload.progress.outcome !== 'unknown' ? 'error' : 'info'}
           action={{ label: 'Open send status', onPress: () => router.push('/new-round') }} />
         {photoProgress && <PhotoProgressBar {...photoProgress} showPercent />}
@@ -123,15 +125,15 @@ export default function Home() {
         view={view}
         searchVisible={showingRounds || searchOpen}
         focusSearch={!showingRounds && searchOpen}
-        searchAction={filtersButton}
-        afterSearch={showingRounds && draft && !upload.pending && !upload.loading ? (
-          <ActionRow icon={draft.publishPending ? 'time-outline' : 'pencil-outline'}
-            label={draft.publishPending ? 'Check delivery' : 'Continue draft'}
-            detail={draft.publishPending ? 'Delivery unconfirmed' : draft.title.trim() || undefined}
+        searchFilter={searchFilter}
+        afterSearch={!emptyHome && resumableDraft ? (
+          <ActionRow icon={resumableDraft.publishPending ? 'time-outline' : 'pencil-outline'}
+            label={resumableDraft.publishPending ? 'Check delivery' : 'Continue draft'}
+            detail={resumableDraft.publishPending ? 'Delivery unconfirmed' : resumableDraft.title.trim() || undefined}
             onPress={() => router.push('/new-round')} />
         ) : undefined}
-        filterSummary={summary}
-        emptyContent={emptyHome ? <HomeEmpty view={view} noFriends={noFriends} /> : undefined}
+        emptyContent={emptyHome ? (showingRounds && upload.pending ? <></>
+          : <HomeEmpty view={view} noFriends={noFriends} draft={resumableDraft} />) : undefined}
         emptyAction={summary ? { label: 'Clear filters', onPress: () => setRoundFilters(defaultRoundFilters) } : undefined}
         emptyTitle={showingRounds ? 'No matching rounds' : 'Nothing to vote on yet'}
         emptyDetail={summary ? 'Try changing your filters.' : undefined}
@@ -147,7 +149,7 @@ export default function Home() {
   );
 }
 
-function HomeEmpty({ view, noFriends }: { view: HomeView; noFriends: boolean }) {
+function HomeEmpty({ view, noFriends, draft }: { view: HomeView; noFriends: boolean; draft?: RoundDraft }) {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
@@ -157,11 +159,16 @@ function HomeEmpty({ view, noFriends }: { view: HomeView; noFriends: boolean }) 
 
   let title = 'Start a round';
   let detail = 'Share a photo and ask friends to rate it, like “How’s this outfit?” Their ratings will show up here.';
+  let roundAction = noFriends ? 'Start a draft' : 'New round';
   if (voting) {
     title = noFriends ? 'Add your first friend' : 'Nothing to vote on yet';
     detail = noFriends
       ? 'A round is a photo with questions to rate, like “How’s this outfit?” Add a friend so you can send rounds to each other.'
       : 'When a friend sends you a round, like “How’s this outfit?”, you can rate it here.';
+  } else if (draft) {
+    title = draft.publishPending ? 'Delivery unconfirmed' : 'Your round draft';
+    detail = draft.publishPending ? 'Check whether your round was sent.' : draft.title.trim();
+    roundAction = draft.publishPending ? 'Check delivery' : 'Continue draft';
   } else if (noFriends) {
     title = 'Make a round to get feedback';
     detail = 'Share a photo and ask a question like “How’s this outfit?” Start a draft now and send it after adding a friend.';
@@ -176,11 +183,11 @@ function HomeEmpty({ view, noFriends }: { view: HomeView; noFriends: boolean }) 
         </View>
         <Text accessibilityRole="header" style={styles.emptyTitle}>{title}</Text>
       </>}
-      <Text style={styles.emptyDetail}>{detail}</Text>
+      {detail ? <Text style={styles.emptyDetail}>{detail}</Text> : null}
       <View style={styles.emptyActions}>
         {voting ? <Button label="Add friends" variant={noFriends ? 'primary' : 'secondary'} onPress={addFriends} /> : <>
-          <Button label={noFriends ? 'Start a draft' : 'New round'} onPress={startRound} />
-          {noFriends && <Button label="Add friends" variant="ghost" onPress={addFriends} />}
+          <Button label={roundAction} onPress={startRound} />
+          {noFriends && !draft?.publishPending && <Button label="Add friends" variant="ghost" onPress={addFriends} />}
         </>}
       </View>
     </Card>

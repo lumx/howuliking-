@@ -4,7 +4,7 @@ import { AccountLoadingScreen } from '@/components/account-loading-screen';
 import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
 import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
 import { TermsLink } from '@/components/terms-consent';
-import { profileReturnPath } from '@/picker-recovery';
+import { profileReturnPath } from '@/auth-return';
 import { ProfileIdentityFields, useProfileIdentity } from '@/components/profile-identity-fields';
 import { useSession } from '@/state';
 

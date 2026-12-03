@@ -3,8 +3,7 @@ import { Redirect, useNavigation, useRouter } from 'expo-router';
 import { ActivityIndicator, Keyboard, Text, type TextInput } from 'react-native';
 import { Dialog } from '@/components/dialog';
 import { exitScreen } from '@/components/done-button';
-import { GalleryBack } from '@/components/gallery-art';
-import { Button, ErrorState, Header, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
+import { Button, ErrorState, ScreenHeader, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
 import { useColors } from '@/theme';
@@ -63,8 +62,8 @@ export default function DeleteAccount() {
 
   return (
     <ScrollScreen keyboard accent="deletion">
-      <GalleryBack onPress={back} disabled={busy} />
-      <Header banner="deletion" title="Delete account" />
+      <ScreenHeader banner="deletion" title="Delete account"
+        back={{ disabled: busy, onPress: back }} />
       {session.loading ? <ActivityIndicator color={colors.action} accessibilityLabel="Loading your account" />
         : session.sessionError ? <ErrorState message="Couldn’t load your account. Check your connection and try again."
           action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />

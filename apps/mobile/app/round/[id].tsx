@@ -1,5 +1,5 @@
 import { GalleryIcon } from '@/components/gallery-icon';
-import { isNotificationId, nativeNotificationVisits } from '@/push-open';
+import { nativeNotificationVisits } from '@/push-open';
 import { useProductAnalytics } from '@/product-analytics';
 import { randomUUID as analyticsVisitId } from 'expo-crypto';
 import { privateViewTiming, writeOutcomeUncertain } from '@/client-policy';
@@ -13,16 +13,18 @@ import { useFocusedReload } from '@/use-focused-reload';
 import { ResponseError, RoundsApi, VotingApi, type Round, type RoundResults, type Score } from '@howuliking/api-client';
 import { api, createApiConfiguration, isApiSessionCurrent, newIdempotencyKey } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
-import { RoundAccess, roundReturnPath, roundRouteId } from '@/round-access';
+import { RoundAccess, roundRouteId } from '@/round-access';
+import { formatVotingDeadline } from '@/round-deadline';
+import { roundNotificationParams, roundReturnPath } from '@/auth-return';
 import { AuthenticatedImage } from '@/media';
 import { clearPendingBallot, readPendingBallot, savePendingBallot } from '@/pending-ballot';
-import { DoneButton, exitScreen } from '@/components/done-button';
+import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
 import { SubmittedBallots } from '@/components/submitted-ballots';
 import { RatingScoreboard, RatingSummary, RoundBallot, RoundHighlight } from '@/components/round-ratings';
 import { AllVotesSticker } from '@/components/all-votes-sticker';
 import { RoundUnavailable } from '@/components/round-unavailable';
-import { ActionFooter, Button, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScrollScreen } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import { SafetyReportDialog } from '@/components/safety-report-dialog';
 import { AudienceCount, RecipientPicker, useAudience } from '@/components/recipient-picker';
@@ -36,41 +38,43 @@ import { allVotesIn, justReceivedAllVotes } from '@/round-celebration';
 import { radius, roundPhotoAspectRatio, themedStyles, spacing, typography, useColors } from '@/theme';
 
 const invitations = pendingInvites(AsyncStorage);
-const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const unknownSubmission = 'We couldn’t confirm whether your ratings were saved.';
 type Confirmation = {
   label: string; message: string; variant?: 'primary'; action: () => Promise<unknown>; reminder?: boolean;
 };
 
 export default function RoundScreen() {
-  const { id: routeId, pushInvite: routeInvite, readNotificationId, source } = useLocalSearchParams<{
+  const { id: routeId, ...route } = useLocalSearchParams<{
     id: string; pushInvite?: string; readNotificationId?: string; source?: string;
   }>();
   const id = roundRouteId(routeId);
   const { user, loading, sessionId, sessionError, demoMode } = useSession();
-  const fromNotification = source === 'notification';
+  const context = roundNotificationParams(route);
+  const fromNotification = context.source === 'notification';
   if (!id) return <RoundUnavailable fromNotification={fromNotification} />;
-  const pushInvite = nativeNotificationVisits.invite(routeInvite, id);
+  const pushInvite = nativeNotificationVisits.invite(context.pushInvite, id);
+  const returnPath = roundReturnPath(id, context);
   if (loading) return <LoadingRound />;
   if (!sessionId && !sessionError && !demoMode) return <Redirect href={{ pathname: '/r/[id]',
-    params: { id, source: fromNotification ? 'notification' : undefined } }} />;
+    params: { id, ...context } }} />;
   if (sessionError || !user?.username) return <Redirect href={{ pathname: '/(auth)/profile-setup',
-    params: { redirect: roundReturnPath(id, fromNotification) } }} />;
+    params: { redirect: returnPath } }} />;
   return <RoundDetail key={sessionId + ':' + id + ':' + (pushInvite ?? '')} id={id} pushInvite={pushInvite}
-    readNotificationId={isNotificationId(readNotificationId) ? readNotificationId : undefined}
+    readNotificationId={context.readNotificationId} returnPath={returnPath}
     sessionId={sessionId} accountId={user.id} fromNotification={fromNotification} />;
 }
 
 function LoadingRound() {
+  const router = useRouter();
   const styles = useStyles();
   return <ScrollScreen accent="round">
-    <Header banner="round" title="Round" right={<DoneButton label="Back" />} />
+    <ScreenHeader banner="round" title="Round" back={{ onPress: () => exitScreen(router) }} />
     <Text accessibilityLiveRegion="polite" style={styles.note}>Loading round…</Text>
   </ScrollScreen>;
 }
 
-function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId, fromNotification }: {
-  id: string; pushInvite?: string; sessionId?: string; accountId: string; readNotificationId?: string; fromNotification: boolean;
+function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId, fromNotification, returnPath }: {
+  id: string; pushInvite?: string; sessionId?: string; accountId: string; readNotificationId?: string; fromNotification: boolean; returnPath: string;
 }) {
   const router = useRouter();
   const styles = useStyles();
@@ -94,6 +98,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   const { audience, remaining, state: audienceState, issue: audienceIssue, retry: checkAudience } = useAudience({ friendIds, groupIds }, id, inviting);
   const [inviteAttempt, setInviteAttempt] = useState<InviteAttempt>();
   const ballotAttempt = useRef<Score[]>(undefined);
+  const [ballotReadFailed, setBallotReadFailed] = useState(false);
   const [resubmitReady, setResubmitReady] = useState(false);
   const attemptGrant = useRef<string>(undefined);
   const busyNow = useRef(false);
@@ -363,14 +368,23 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
             recoveredVote = Boolean(value.voted && ballotAttempt.current);
             if (ballotAttempt.current) setActionError('');
             clearBallotAttempt();
+            setBallotReadFailed(false);
             setReviewing(false);
           } else if (!ballotAttempt.current) {
-            const pending = await readPendingBallot(accountId, id);
-            if (signal.aborted) return;
-            if (!busyNow.current && pending) {
-              ballotAttempt.current = pending;
-              setScores(Object.fromEntries(pending.map(({ questionId, score }) => [questionId, score])));
-              setReviewing(true);
+            try {
+              const pending = await readPendingBallot(accountId, id);
+              if (signal.aborted) return;
+              if (!busyNow.current) {
+                setBallotReadFailed(false);
+                if (pending) {
+                  ballotAttempt.current = pending;
+                  setScores(Object.fromEntries(pending.map(({ questionId, score }) => [questionId, score])));
+                  setReviewing(true);
+                }
+              }
+            } catch {
+              if (signal.aborted) return;
+              if (!busyNow.current) setBallotReadFailed(true);
             }
           }
         }
@@ -537,9 +551,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   if (!round || round.id !== id || !access.valid) {
     return (
       <ScrollScreen accent="round">
-        <Header banner="round" title="Round" right={<DoneButton label="Back" />} />
+        <ScreenHeader banner="round" title="Round" back={{ onPress: () => exitScreen(router) }} />
         {signInRequired ? <ErrorState message="Sign in again to continue." action={{ label: 'Sign in', onPress: () => {
-          router.replace({ pathname: '/(auth)/sign-in', params: { redirect: roundReturnPath(id, fromNotification) } });
+          router.replace({ pathname: '/(auth)/sign-in', params: { redirect: returnPath } });
         } }} /> : error ? <ErrorState message={offline ? 'You’re offline. Reconnect to load this round.' : error}
           action={{ label: 'Try again', onPress: retry }} />
           : <Text accessibilityLiveRegion="polite" style={styles.note}>Loading round…</Text>}
@@ -554,7 +568,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   const hostName = round.host.displayName;
   const summary = results?.summary;
   const ballots = isHost && summary ? results?.ballots : undefined;
-  const deadline = closed ? 'Voting ended' : `Closes ${dateTime.format(round.closesAt)}`;
+  const deadline = closed ? 'Voting ended' : `Closes ${formatVotingDeadline(round.closesAt)}`;
 
   function openReport(form: 'report' | 'reportPhoto') {
     setActionError('');
@@ -684,7 +698,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   }
 
   function submit() {
-    if (!round || !canVote || (ballotAttempt.current ? !resubmitReady : !answered)) return;
+    if (!round || !canVote || ballotReadFailed || (ballotAttempt.current ? !resubmitReady : !answered)) return;
     void run(async () => {
       const previous = ballotAttempt.current;
       const ratings = previous ?? round.questions.map(({ id: questionId }) => ({ questionId, score: scores[questionId] }));
@@ -744,17 +758,19 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   const inviteDialog = showInviteDialog ? (
     <Dialog title="Invite more friends" scroll={false} closeLabel="Done" onClose={cancelInvites}>
       {inviteAttempt ? <Text style={styles.note}>Check delivery for the original {inviteAttempt.friendIds.length === 1
-        ? 'friend' : `${inviteAttempt.friendIds.length} friends`}.</Text> : <>
+        ? 'friend' : `${inviteAttempt.friendIds.length} friends`}.</Text> : (
         <RecipientPicker friendIds={friendIds} groupIds={groupIds} setFriendIds={setFriendIds} setGroupIds={setGroupIds}
           disabled={busy} header={audienceIssue ? <Notice message={audienceIssue}
             action={audienceState === 'failed' ? { label: 'Check audience', onPress: checkAudience } : undefined} /> : undefined} />
-        {audience ? <AudienceCount count={audience.length} remaining={remaining} />
-          : audienceState === 'checking' ? <Text style={styles.note} accessibilityLiveRegion="polite">Checking audience…</Text> : null}
-      </>}
-      <Notice message={actionError} />
-      {showInviteError && !inviteAttempt && !audienceIssue && !audience?.length && <FieldError message="Choose at least one friend." />}
-      <Button label={busy ? 'Sending…' : inviteAttempt ? 'Check delivery' : 'Send invites'}
-        disabled={busy || (!inviteAttempt && audienceState === 'checking')} onPress={sendInvites} />
+      )}
+      <ActionFooter>
+        {!inviteAttempt && (audience ? <AudienceCount count={audience.length} remaining={remaining} />
+          : audienceState === 'checking' ? <Text style={styles.note} accessibilityLiveRegion="polite">Checking audience…</Text> : null)}
+        <Notice message={actionError} />
+        {showInviteError && !inviteAttempt && !audienceIssue && !audience?.length && <FieldError message="Choose at least one friend." />}
+        <Button label={busy ? 'Sending…' : inviteAttempt ? 'Check delivery' : 'Send invites'}
+          disabled={busy || (!inviteAttempt && audienceState === 'checking')} onPress={sendInvites} />
+      </ActionFooter>
     </Dialog>
   ) : null;
 
@@ -835,7 +851,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           </ActionFooter> : null}
           {canVote ? (
             <ActionFooter>
-              {reviewing && submissionPending ? <Notice persistent transient tone="info" message={resubmitReady
+              {ballotReadFailed ? <Notice message="Couldn’t check for a saved submission on this device."
+                action={{ label: 'Check saved submission', onPress: retry, disabled: busy }} /> : null}
+              {reviewing && submissionPending ? <Notice persistent tone="info" message={resubmitReady
                 ? 'No saved ratings were found. You can submit the same ratings again.' : unknownSubmission} /> : null}
               {reviewing && actionError && actionError !== unknownSubmission ? <Notice message={actionError} /> : null}
               {showRatingErrors && !reviewing && !answered && <FieldError
@@ -847,7 +865,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
                   setShowRatingErrors(false);
                   reviewBallot(true);
                 }}
-                disabled={busy || (reviewing && !submissionPending && !answered)} busy={busy && reviewing} />
+                disabled={busy || (reviewing && (ballotReadFailed || (!submissionPending && !answered)))} busy={busy && reviewing} />
               {reviewing && !submissionPending ? <Button label="Edit ratings" testID={testIds.ballot.edit}
                 variant="secondary" onPress={() => reviewBallot(false)} disabled={busy} /> : null}
             </ActionFooter>

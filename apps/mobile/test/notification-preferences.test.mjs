@@ -5,8 +5,17 @@ import { registerProvider, mountProvider } from './provider-fixture.mjs';
 
 const react = JSON.stringify(import.meta.resolve('react'));
 registerProvider('notifications.tsx', {
-  'expo-router': `import { useEffect } from ${react}; export const useFocusEffect = fn => useEffect(fn, [fn]), useRouter = () => ({});`,
-  'react-native': `export const Text = ({children}) => { fixture.text?.push(children); return null; },
+  'expo-router': `import { useEffect } from ${react};
+    export const useFocusEffect = fn => useEffect(() => {
+      let cleanup = fn();
+      fixture.blur = () => { cleanup?.(); cleanup = undefined; };
+      fixture.focus = () => { cleanup ??= fn(); };
+      return fixture.blur;
+    }, [fn]), useRouter = () => ({});`,
+  'react-native': `export const AppState = { addEventListener: (_, listener) => {
+      fixture.appState = listener;
+      return { remove() { if (fixture.appState === listener) delete fixture.appState; } };
+    }}, Text = ({children}) => { fixture.text?.push(children); return null; },
     View = ({children}) => children, StyleSheet = { hairlineWidth: 1 };`,
   '@/components/account-screen': 'export const AccountScreen = ({children}) => children;',
   '@/components/done-button': 'export const exitScreen = () => {};',
@@ -20,7 +29,7 @@ registerProvider('notifications.tsx', {
       }, [key, props]);
     }
     export function Button(props) { fixture.buttons?.set(props.label, props); return null; }
-    export const Header = () => null, ScrollScreen = ({children}) => children;
+    export const ScreenHeader = () => null, ScrollScreen = ({children}) => children, RowGroup = ScrollScreen;
     export function Notice(props) { useCaptured('banner', props); return null; }
     export function FieldError(props) { useCaptured('inline', props); return null; }
     export function ToggleRow(props) {
@@ -186,5 +195,44 @@ test('overlapping taps move only their own switches and out-of-order replies kee
     await act(async () => { fixture.phoneState = 'on'; finishPhone(); });
     assert.equal(fixture.phone.value, true);
     assert.equal(fixture.phone.busy, false);
+  } finally { await mounted.close(); }
+});
+
+test('returning to the app refreshes account-wide choices and waits for a pending choice save', async () => {
+  const saved = { ...defaults };
+  let finishWrite;
+  let reads = 0;
+  globalThis.fixture = {
+    read: async () => { reads++; return { ...saved }; },
+    patch: (key, value) => new Promise(resolve => {
+      const response = { ...saved, [key]: value };
+      finishWrite = () => { saved[key] = value; resolve(response); };
+    }),
+  };
+  const mounted = await mountProvider(Notifications, () => null);
+  try {
+    assert.equal(fixture['Friend activity'].value, true);
+    await act(async () => {
+      fixture.appState('background');
+      saved.friendActivity = false;
+      fixture.appState('active');
+    });
+    assert.equal(fixture['Friend activity'].value, false);
+    assert.equal(reads, 2);
+
+    await act(async () => fixture.toggle.onChange(false));
+    await act(async () => {
+      fixture.blur();
+      assert.equal(fixture.appState, undefined);
+      fixture.focus();
+      fixture.appState('background');
+      saved.roundUpdates = false;
+      fixture.appState('active');
+    });
+    assert.equal(reads, 2);
+    await act(async () => finishWrite());
+    assert.equal(reads, 3);
+    assert.equal(fixture.toggle.value, false);
+    assert.equal(fixture['Round updates'].value, false);
   } finally { await mounted.close(); }
 });

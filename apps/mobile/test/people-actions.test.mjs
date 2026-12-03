@@ -52,13 +52,19 @@ const bridges = {
   '@/state': 'export const useSession = () => people.session, useData = () => ({people: []});',
   '@/theme': `export const themedStyles = () => () => ({}), useColors = () => ({}), spacing = {}, listRowInsets = {}, typography = {};`,
   '@/components/ui': `const container = ({ children }) => children ?? null;
-    export const Button = ({ label, onPress }) => { people.buttons.set(label, onPress); return null; };
+    export const Button = ({ label, accessibilityLabel, onPress }) => {
+      people.buttons.set(label, onPress);
+      people.buttonLabels.set(label, accessibilityLabel);
+      return null;
+    };
     export const ErrorState = ({ message, action }) => { people.error = { message, action }; return null; };
     export const ButtonRow = container, KeyboardLayout = container, Screen = container, ScrollScreen = container;
-    export const Header = () => null, IconButton = () => null,
+    export const Divider = () => { ++people.dividers; return null; };
+    export const Header = () => null, ScreenHeader = ({ actions }) => actions ?? null, SearchToggleButton = () => null,
       OptionsButton = ({ label, onPress, children }) => { people.buttons.set(label, onPress); return children; },
       Notice = props => { people.notices.push(props); return null; },
       FieldError = ({ message }) => { people.inline.push(message); return null; },
+      SearchEmpty = ({ message, onClear }) => { people.text.push(message); people.buttons.set('Clear search', onClear); return null; },
       SearchField = props => { people.field = props; return null; }, SectionHeading = () => null, Segments = () => null;`,
   '@/components/account-screen': 'export const AccountScreen = ({ children }) => children;',
   '@/components/done-button': 'export const exitScreen = () => {};',
@@ -67,6 +73,7 @@ const bridges = {
   '@/components/dialog': 'export const Dialog = ({ children, ...props }) => { people.confirmation = props; return children; };',
   '@/components/safety-report-dialog': 'export const SafetyReportDialog = () => null;',
   '@/push-open': 'export const isNotificationId = () => false;',
+  '@/auth-return': `export * from ${JSON.stringify(import.meta.resolve('../src/auth-return.ts'))};`,
 };
 for (const filename of ['use-focused-action-scope.ts', 'friends.tsx', encodeURIComponent('[token].tsx')]) {
   registerProvider(filename, bridges);
@@ -83,6 +90,7 @@ function screen() {
     currentSession: 'session',
     params: { view: 'add' },
     buttons: new Map(),
+    buttonLabels: new Map(),
     creates: 0,
     reads: 0,
     refreshes: 0,
@@ -92,6 +100,7 @@ function screen() {
     inline: [],
     text: [],
     keyboardDismissed: 0,
+    dividers: 0,
     link: link.promise,
   };
   return link.resolve;
@@ -174,6 +183,20 @@ test('no search results and share failures are shown independently', async () =>
   }
 });
 
+test('lookup puts a rule only between matching accounts', async () => {
+  screen();
+  people.matches = { sam: [
+    { id: 'one', username: 'sams', displayName: 'Sam S', relationship: 'FRIENDS' },
+    { id: 'two', username: 'samw', displayName: 'Sam W', relationship: 'NONE' },
+  ] };
+  const app = await mountProvider(Friends, () => {});
+  try {
+    await act(async () => people.field.onChangeText('sam'));
+    assert.equal(people.dividers, 1);
+    assert.ok(people.buttons.has('Share invite link'));
+  } finally { await app.close(); }
+});
+
 test('an uncertain friend request reports the failure and refreshes its status', async () => {
   screen();
   people.matches = { riv: [{ id: 'target', username: 'river', displayName: 'River', relationship: 'NONE' }] };
@@ -214,6 +237,8 @@ test('request decisions use the active recipient and discard a confirmation from
   people.request = { id: 'pending', sender, recipient: people.session.user };
   const app = await mountProvider(Friends, () => {});
   try {
+    assert.equal(people.buttonLabels.get('Accept'), 'Accept friend request from River');
+    assert.equal(people.buttonLabels.get('Decline'), 'Decline friend request from River');
     await act(async () => { people.buttons.get('Decline')(); });
     assert.equal(people.confirmation.title, 'Decline friend request?');
     await act(async () => people.confirmation.onClose());
@@ -233,6 +258,16 @@ test('request decisions use the active recipient and discard a confirmation from
   } finally {
     await app.close();
   }
+});
+
+test('a cancel request control names its recipient', async () => {
+  screen();
+  people.params = { view: 'requests' };
+  people.request = { id: 'pending', sender: people.session.user, recipient: { id: 'river', displayName: 'River', username: 'river' } };
+  const app = await mountProvider(Friends, () => {});
+  try {
+    assert.equal(people.buttonLabels.get('Cancel request'), 'Cancel friend request to River');
+  } finally { await app.close(); }
 });
 
 test('a friend link retries profile loading without opening the invitation under a failed profile', async () => {

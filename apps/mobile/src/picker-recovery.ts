@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { unwrapDevLaunchURL } from 'expo-linking';
 import { randomUUID } from 'expo-crypto';
 import { Platform } from 'react-native';
-import { isNotificationId } from './push-open.ts';
+import { profileReturnPath } from './auth-return.ts';
 import { isPhotoFrame, type PhotoFrame } from './photo-framing.ts';
 
 export type ProfilePickerScreen = '/edit-profile' | '/(auth)/profile-setup';
@@ -26,18 +26,6 @@ const key = 'hul-android-picker';
 const profileKey = 'hul-android-picker-profile';
 let active = false;
 let writes = Promise.resolve();
-
-export function profileReturnPath(path: unknown) {
-  const requestPrefix = '/friends?view=requests&requestId=';
-  if (typeof path === 'string' && path.startsWith(requestPrefix) && isNotificationId(path.slice(requestPrefix.length))) return path;
-  if (path === '/activity' || path === '/your-activity' || path === '/templates' || path === '/new-round' || path === '/friends' ||
-    path === '/friends?view=add' || path === '/friends?view=requests' || path === '/groups' || path === '/notifications' ||
-    path === '/profile' || path === '/edit-profile' || path === '/settings' || path === '/settings/blocked' || path === '/settings/analytics' ||
-    path === '/settings/email' || path === '/settings/email?verify=1') return path;
-  if (typeof path === 'string' && /^\/(r|f|t)\/[\w-]{1,100}$/.test(path)) return path;
-  if (typeof path === 'string' && path.startsWith('/r/') && path.endsWith('?source=notification')
-    && isNotificationId(path.slice(3, -'?source=notification'.length))) return path;
-}
 
 export function hasExplicitLaunchPath(url: string | null | undefined) {
   if (!url) return false;

@@ -2,7 +2,7 @@ import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
 import { IconLabel } from '@/components/icon-label';
 import { useSelectionColors } from '@/components/ui';
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
 
 type RowProps = { label: string; detail?: string; onPress: () => void; disabled?: boolean };
@@ -20,30 +20,27 @@ export function ActionRow({ label, detail, icon, onPress, disabled }: RowProps &
   );
 }
 
-export function ChoiceRow({ label, detail, onPress, checked, disabled, leading, role = 'checkbox', showDivider = true }: RowProps & {
+export function ChoiceRow({ label, detail, onPress, checked, disabled, leading, role = 'checkbox' }: RowProps & {
   checked: boolean;
   leading?: ReactNode;
   role?: 'checkbox' | 'radio';
-  showDivider?: boolean;
 }) {
   const styles = useStyles();
   const colors = useColors();
   const selection = useSelectionColors();
   const active = checked && !disabled;
   return (
-    <View style={showDivider ? styles.choiceDivider : undefined}>
-      <Pressable accessibilityRole={role} accessibilityLabel={detail ? `${label}, ${detail}` : label}
-        accessibilityState={{ checked, disabled }} disabled={disabled} onPress={onPress}
-        style={({ pressed }) => [styles.choice, role === 'radio' && styles.radio,
-          checked && role === 'checkbox' && styles.checkedRow, pressed && styles.choicePressed, disabled && styles.disabled]}>
-        {leading}
-        <RowLabel label={label} detail={detail} />
-        <View style={[styles.indicator, role === 'radio' && styles.radioIndicator, active && { backgroundColor: selection.fill }]}>
-          <GalleryIcon name={role === 'radio' ? (checked ? 'radio-button-on' : 'radio-button-off') : (checked ? 'checkbox' : 'square-outline')}
-            size={24} color={active ? selection.ink : colors.muted} />
-        </View>
-      </Pressable>
-    </View>
+    <Pressable accessibilityRole={role} accessibilityLabel={detail ? `${label}, ${detail}` : label}
+      accessibilityState={{ checked, disabled }} disabled={disabled} onPress={onPress}
+      style={({ pressed }) => [styles.choice, role === 'radio' && styles.radio,
+        checked && role === 'checkbox' && styles.checkedRow, pressed && styles.choicePressed, disabled && styles.disabled]}>
+      {leading}
+      <RowLabel label={label} detail={detail} />
+      <View style={[styles.indicator, role === 'radio' && styles.radioIndicator, active && { backgroundColor: selection.fill }]}>
+        <GalleryIcon name={role === 'radio' ? (checked ? 'radio-button-on' : 'radio-button-off') : (checked ? 'checkbox' : 'square-outline')}
+          size={24} color={active ? selection.ink : colors.muted} />
+      </View>
+    </Pressable>
   );
 }
 
@@ -56,9 +53,7 @@ function RowLabel({ label, detail, icon }: Pick<RowProps, 'label' | 'detail'> & 
 }
 
 const useStyles = themedStyles((colors) => ({
-  action: { flexDirection: 'row', alignItems: 'center', minHeight: 48, ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
-  choiceDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
+  action: { flexDirection: 'row', alignItems: 'center', minHeight: 48, ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.sm },
   choice: { flexDirection: 'row', alignItems: 'center', minHeight: 48, ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.sm },
   selected: { backgroundColor: colors.actionSoft },
   checkedRow: { backgroundColor: colors.inset },

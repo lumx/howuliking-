@@ -7,7 +7,7 @@ import {
 } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { ActionFooter, Button, ButtonRow, Header, Notice, Screen, Segments, useContentWidth, useFooterLayout, useSelectionColors } from '@/components/ui';
+import { ActionFooter, Button, ButtonRow, Header, Notice, RowGroup, Screen, Segments, useContentWidth, useFooterLayout, useSelectionColors } from '@/components/ui';
 import { GalleryBack } from '@/components/gallery-art';
 import { Dialog, DialogPrompt } from '@/components/dialog';
 import { ChoiceRow } from '@/components/action-row';
@@ -21,7 +21,10 @@ import {
   adjustPhotoOverlay, maxOverlayText, maxPhotoOverlays, photoEmojis, photoStickers, photoTextLooks,
   type PhotoOverlay, type PhotoOverlayContent, type PhotoTextAppearance,
 } from '@/photo-overlays';
+import type { PhotoStroke } from '@/photo-ink';
 import { photoOverlayAt, photoOverlayPicture } from '@/render-photo-overlays';
+
+const noOverlays: readonly PhotoOverlay[] = [];
 
 const roundViews = [
   { key: 'detail', label: 'Round photo' },
@@ -294,9 +297,11 @@ export function PhotoFramingEditor({ uri, initialFrame, initialOverlays, mode = 
       <EmojiPicker selected={editing?.kind === 'emoji' ? editing.emoji : undefined} onChange={emoji => saveLayer({ kind: 'emoji', emoji })} />
     </Dialog>}
     {dialog?.kind === 'layers' && <Dialog title="Select a layer" onClose={() => setDialog(undefined)}>
-      <ChoiceRow label="Frame photo" checked={!selected} role="radio" onPress={() => { selectLayer(); setDialog(undefined); }} />
-      {layers.map(layer => <ChoiceRow key={layer.id} label={layerLabel(layer)} checked={layer.id === selectedId}
-        role="radio" onPress={() => { selectLayer(layer.id); setDialog(undefined); }} />)}
+      <RowGroup>
+        <ChoiceRow label="Frame photo" checked={!selected} role="radio" onPress={() => { selectLayer(); setDialog(undefined); }} />
+        {layers.map(layer => <ChoiceRow key={layer.id} label={layerLabel(layer)} checked={layer.id === selectedId}
+          role="radio" onPress={() => { selectLayer(layer.id); setDialog(undefined); }} />)}
+      </RowGroup>
     </Dialog>}
   </View></Screen>;
 }
@@ -318,16 +323,30 @@ function EmojiPicker({ selected, onChange }: { selected?: keyof typeof photoEmoj
   </View>;
 }
 
-function OverlayPreview({ layers, detail, crop, opening, selected }: {
+function OverlayPreview({ layers, detail, crop, opening, selected, frame, dimensions, stroke }: {
   layers: readonly PhotoOverlay[]; detail: PhotoRect; crop: PhotoRect; opening: PhotoRect; selected?: string;
+  frame?: PhotoFrame; dimensions?: PhotoSize; stroke?: PhotoStroke;
 }) {
   const { x, y, width, height } = opening;
   // Use only the crop geometry as dependencies so gestures do not recreate static artwork on every render.
-  const picture = useMemo(() => photoOverlayPicture(layers, detail, crop, { width, height }, selected),
-    [layers, detail, crop, width, height, selected]);
-  useEffect(() => () => picture.dispose(), [picture]);
+  const placement = useMemo(() => frame && dimensions && photoPlacement(dimensions, frame, crop, { width, height }),
+    [crop, dimensions, frame, height, width]);
+  const ink = frame?.ink;
+  const inkPicture = useMemo(() => ink?.length && placement
+    ? photoOverlayPicture(noOverlays, detail, crop, { width, height }, undefined, { strokes: ink, placement }) : undefined,
+  [crop, detail, ink, height, placement, width]);
+  const liveInk = useMemo(() => stroke && placement
+    ? photoOverlayPicture(noOverlays, detail, crop, { width, height }, undefined, { strokes: [stroke], placement }) : undefined,
+  [crop, detail, height, placement, stroke, width]);
+  const captions = useMemo(() => layers.length ? photoOverlayPicture(layers, detail, crop, { width, height }, selected) : undefined,
+    [crop, detail, height, layers, selected, width]);
+  useEffect(() => () => inkPicture?.dispose(), [inkPicture]);
+  useEffect(() => () => liveInk?.dispose(), [liveInk]);
+  useEffect(() => () => captions?.dispose(), [captions]);
   return <Canvas style={{ position: 'absolute', left: x, top: y, width, height }}>
-    <Picture picture={picture} />
+    {inkPicture && <Picture picture={inkPicture} />}
+    {liveInk && <Picture picture={liveInk} />}
+    {captions && <Picture picture={captions} />}
   </Canvas>;
 }
 
@@ -370,16 +389,17 @@ function PhotoLayer({ uri, dimensions, crop, opening, frame = {} }: {
   }} />;
 }
 
-export function CropPreview({ uri, dimensions, crop, width, label, circle = false, cornerRadius = radius.surface, frame, overlays, detail = crop }: {
+export function CropPreview({ uri, dimensions, crop, width, label, circle = false, cornerRadius = radius.surface, frame, overlays, detail = crop, selected, stroke }: {
   uri: string; dimensions: PhotoSize; crop: PhotoRect; width: number; label?: string; circle?: boolean; cornerRadius?: number;
-  frame?: PhotoFrame; overlays?: readonly PhotoOverlay[]; detail?: PhotoRect;
+  frame?: PhotoFrame; overlays?: readonly PhotoOverlay[]; detail?: PhotoRect; selected?: string; stroke?: PhotoStroke;
 }) {
   const height = crop.height * width / crop.width;
   const opening = { x: 0, y: 0, width, height };
   return <View accessible={Boolean(label)} accessibilityRole={label ? 'image' : undefined} accessibilityLabel={label}
     style={{ width, height, backgroundColor: '#000', borderRadius: circle ? width / 2 : cornerRadius, overflow: 'hidden' }}>
     <PhotoLayer uri={uri} dimensions={dimensions} crop={crop} frame={frame} opening={opening} />
-    {overlays && overlays.length > 0 && <OverlayPreview layers={overlays} detail={detail} crop={crop} opening={opening} />}
+    {(Boolean(overlays?.length || frame?.ink?.length) || stroke) && <OverlayPreview layers={overlays ?? noOverlays} detail={detail}
+      crop={crop} opening={opening} frame={frame} dimensions={dimensions} selected={selected} stroke={stroke} />}
   </View>;
 }
 

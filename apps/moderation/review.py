@@ -350,7 +350,8 @@ class Desk:
         text.configure(state='disabled')
         text.pack(fill='both', expand=True)
         photo_actions = ttk.Frame(self.body)
-        photo_actions.pack(fill='x', pady=6)
+        if detail['hasPhoto'] or detail['hasThumbnail']:
+            photo_actions.pack(fill='x', pady=6)
         preview = ttk.Label(self.body)
         preview.pack()
         def photo(thumb):
@@ -367,6 +368,7 @@ class Desk:
             self.button(photo_actions, 'View photo', lambda: photo(False))
         if detail['hasThumbnail']:
             self.button(photo_actions, 'View submitted thumbnail', lambda: photo(True))
+        ttk.Separator(self.body, orient='horizontal').pack(fill='x', pady=(8, 0))
         choices = ttk.Frame(self.body, padding=(0, 10))
         choices.pack(fill='x')
         def decide(action, prompt):

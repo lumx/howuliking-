@@ -1,3 +1,5 @@
+import type { PhotoStroke } from './photo-ink';
+
 export type PhotoShape = 'original' | 'wide' | 'square' | 'portrait';
 export type PhotoRotation = 0 | 90 | 180 | 270;
 export type PhotoSize = { width: number; height: number };
@@ -16,6 +18,7 @@ export type PhotoFrame = {
   thumbX: number;
   thumbY: number;
   thumbZoom?: number;
+  ink?: PhotoStroke[];
 };
 
 export type PhotoRect = PhotoSize & { x: number; y: number };

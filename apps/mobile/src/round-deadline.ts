@@ -20,7 +20,7 @@ export function futureDeadlineMinute(minutesFromNow = 0, now = Date.now()) {
 }
 
 export function deadlineLabel(value?: string, votingDurationMinutes = defaultVotingDurationMinutes) {
-  if (value && Number.isFinite(Date.parse(value))) return formatDeadline.format(new Date(value));
+  if (value && Number.isFinite(Date.parse(value))) return formatVotingDeadline(new Date(value));
 
   const { days, hours, minutes } = splitVotingDuration(votingDurationMinutes);
   const duration = [
@@ -29,6 +29,25 @@ export function deadlineLabel(value?: string, votingDurationMinutes = defaultVot
     minutes && `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`,
   ].filter(Boolean).join(' ');
   return `${duration} after publication`;
+}
+
+export function formatVotingDeadline(date: Date) {
+  return formatDeadline.format(date);
+}
+
+export function votingTimeLeft(closesAt: Date, now: number) {
+  const remaining = closesAt.getTime() - now;
+  if (!Number.isFinite(remaining) || remaining <= 0) return;
+  if (remaining < millisecondsPerMinute) return { text: '<1m left', spoken: 'Less than a minute left to vote' };
+
+  const { days, hours, minutes } = splitVotingDuration(Math.floor(remaining / millisecondsPerMinute));
+  const parts: [number, string, string][] = days ? [[days, 'd', 'day'], [hours, 'h', 'hour']]
+    : [[hours, 'h', 'hour'], [minutes, 'm', 'minute']];
+  const units = parts.filter(([value]) => value > 0);
+  return {
+    text: `${units.map(([value, short]) => `${value}${short}`).join(' ')} left`,
+    spoken: `${units.map(([value, , unit]) => `${value} ${unit}${value === 1 ? '' : 's'}`).join(' ')} left to vote`,
+  };
 }
 
 export function splitVotingDuration(totalMinutes: number) {

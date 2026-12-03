@@ -18,6 +18,8 @@ type Settings = {
 const Context = createContext<Settings | undefined>(undefined);
 const noticeVersion = 1;
 const consent = (enabled: boolean) => ({ diagnosticsConsent: { enabled, noticeVersion } });
+// A provider can restart before an offline withdrawal can be persisted or confirmed.
+const withdrawals = new Set<string>();
 
 export function DiagnosticsProvider({ children }: PropsWithChildren) {
   const { user, sessionId, demoMode } = useSession();
@@ -38,7 +40,8 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
     let running = false;
     let updating = false;
     let revision = 0;
-    let pendingWithdrawal = false;
+    let pendingWithdrawal = withdrawals.has(key);
+    let withdrawing: Promise<void> | undefined;
     let needsRead = true;
 
     function apply(value: boolean) {
@@ -51,12 +54,19 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
       setEnabled(value);
     }
 
-    async function withdraw() {
-      if (!active()) return;
-      await client.setDiagnosticsConsent(consent(false), { signal: lifecycle.signal });
-      if (!active()) return;
-      await AsyncStorage.removeItem(key!);
-      pendingWithdrawal = false;
+    function withdraw() {
+      withdrawing ??= (async () => {
+        if (!active()) return;
+        await AsyncStorage.setItem(key!, 'pending').catch(() => {});
+        if (!active()) return;
+        await client.setDiagnosticsConsent(consent(false), { signal: lifecycle.signal });
+        if (!active()) return;
+        await AsyncStorage.removeItem(key!);
+        if (!active()) return;
+        withdrawals.delete(key!);
+        pendingWithdrawal = false;
+      })().finally(() => { withdrawing = undefined; });
+      return withdrawing;
     }
 
     async function sync() {
@@ -64,9 +74,12 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
       running = true;
       const currentRevision = revision;
       try {
-        const storedWithdrawal = needsRead && await AsyncStorage.getItem(key!);
+        const storedWithdrawal = !pendingWithdrawal && needsRead && await AsyncStorage.getItem(key!);
         if (!active() || currentRevision !== revision) return;
-        if (storedWithdrawal) pendingWithdrawal = true;
+        if (storedWithdrawal) {
+          pendingWithdrawal = true;
+          withdrawals.add(key!);
+        }
         if (!(await getNetworkStateAsync()).isConnected || !active() || AppState.currentState !== 'active') {
           if (active() && currentRevision === revision && needsRead) setErrorFor(identity);
           return;
@@ -124,7 +137,7 @@ export function DiagnosticsProvider({ children }: PropsWithChildren) {
         if (!next) {
           apply(false);
           pendingWithdrawal = true;
-          await AsyncStorage.setItem(key, 'pending');
+          withdrawals.add(key);
           await withdraw();
           return;
         }

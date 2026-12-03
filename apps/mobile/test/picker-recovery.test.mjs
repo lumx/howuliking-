@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { registerProvider } from './provider-fixture.mjs';
 import { centeredPhotoFrame } from '../src/photo-framing.ts';
+import { activityReturnPath, friendsReturnPath, profileReturnPath, roundNotificationParams, roundReturnPath } from '../src/auth-return.ts';
 
 const storage = new Map();
 const secureStorage = new Map();
@@ -30,7 +31,7 @@ registerProvider('picker-recovery.ts', {
   'expo-crypto': 'export const randomUUID = () => crypto.randomUUID()',
   'react-native': "export const Platform = { OS: 'android' }",
 });
-const { interruptedPicker, recoveredPhoto, clearPicker, hasExplicitLaunchPath, pickForEditor, profileReturnPath } = await import('../src/picker-recovery.ts');
+const { interruptedPicker, recoveredPhoto, clearPicker, hasExplicitLaunchPath, pickForEditor } = await import('../src/picker-recovery.ts');
 test('recovery consumes one native result and attaches it only to the recorded owner, screen and draft', async () => {
   storage.set(key, '{broken');
   assert.equal(await interruptedPicker(), undefined);
@@ -148,4 +149,26 @@ test('only allowed in-app destinations are restored and a cold link takes preced
   assert.equal(hasExplicitLaunchPath(devClient + encodeURIComponent('http://10.0.2.2:8081')), false);
   assert.equal(hasExplicitLaunchPath(devClient + encodeURIComponent('http://10.0.2.2:8081/--/r/example')), true);
   assert.equal(hasExplicitLaunchPath(devClient + encodeURIComponent('https://example.test/r/example')), true);
+});
+
+test('supported notification destinations keep their context through sign-in and profile recovery', () => {
+  const roundId = '00000000-0000-4000-8000-000000000001';
+  const notificationId = '00000000-0000-4000-8000-000000000002';
+  const inviteVisit = '00000000-0000-4000-8000-000000000003';
+  const requestId = '00000000-0000-4000-8000-000000000004';
+  const round = roundReturnPath(roundId, { source: 'notification', readNotificationId: notificationId, pushInvite: inviteVisit });
+  const activity = activityReturnPath(notificationId);
+  const friends = friendsReturnPath({ view: 'requests', requestId, readNotificationId: notificationId });
+
+  assert.equal(round, `/r/${roundId}?source=notification&readNotificationId=${notificationId}&pushInvite=${inviteVisit}`);
+  assert.equal(activity, `/activity?readNotificationId=${notificationId}`);
+  assert.equal(friends, `/friends?view=requests&requestId=${requestId}&readNotificationId=${notificationId}`);
+  for (const destination of [round, activity, friends]) {
+    assert.equal(profileReturnPath(destination), destination);
+    assert.equal(profileReturnPath(`${destination}&readNotificationId=${notificationId}`), undefined);
+    assert.equal(profileReturnPath(`${destination}&mode=other`), undefined);
+  }
+  assert.equal(profileReturnPath(`/r/${roundId}?pushInvite=${inviteVisit}`), undefined);
+  assert.equal(profileReturnPath('/activity?readNotificationId=not-a-notification'), undefined);
+  assert.equal(roundNotificationParams({ source: ['notification'], pushInvite: inviteVisit }).pushInvite, undefined);
 });

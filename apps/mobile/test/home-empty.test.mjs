@@ -13,7 +13,7 @@ registerProvider('/(tabs)/index.tsx', {
     export const useFocusEffect = effect => useEffect(effect, [effect]);
     export const useLocalSearchParams = () => home.params, useNavigation = () => home.navigation, useRouter = () => home.router;`,
   '@/components/feed-cards': `import { createElement, Fragment } from ${react};
-    export const FeedList = props => { home.list = props; return createElement(Fragment, null, props.header, props.searchVisible && props.searchAction, props.afterSearch, props.emptyContent); };`,
+    export const FeedList = props => { home.list = props; home.actions.clear(); if (props.searchVisible && props.searchFilter) home.actions.set(props.searchFilter.label, props.searchFilter.onPress); return createElement(Fragment, null, props.header, props.afterSearch, props.emptyContent); };`,
   '@/components/action-row': 'export const ActionRow = ({ label, onPress }) => { home.actions.set(label, onPress); return null; };',
   '@/components/feed-filters': `export const defaultRoundFilters = { includeHidden: false }, feedViews = { active: 'To vote', rounds: 'My rounds' };
     export const roundFilterSummary = filters => filters.includeHidden ? 'Includes hidden' : '';
@@ -23,7 +23,8 @@ registerProvider('/(tabs)/index.tsx', {
   '@/components/ui': `const container = ({children}) => children;
     export const Card = container, Screen = container, Notice = props => { if (props.action) home.actions.set(props.action.label, props.action.onPress); return null; }, Segments = props => { home.segments = props; return null; };
     export const Button = ({ label, onPress }) => { home.actions.set(label, onPress); return null; };
-    export const IconButton = Button;`,
+    export const IconButton = Button;
+    export const SearchToggleButton = ({ label, open, onPress }) => Button({ label: open ? 'Close search' : label, onPress });`,
   '@/activity-read': `export const useActivityUnreadCount = () => home.unreadCount;
     export const useActivityRead = () => ({ beginInboxVisit: () => 'bell-visit' });`,
   '@/product-analytics': 'export const useProductAnalytics = () => ({ record() {} });',
@@ -112,7 +113,7 @@ test('My rounds keeps search and filters together as the feed loads, fills, and 
   try {
     function assertToolbar() {
       assert.equal(home.list.searchVisible, true);
-      assert.equal(home.list.searchAction.props.label, 'Filters');
+      assert.equal(home.list.searchFilter.label, 'Filters');
       assert.equal(home.segments.value, 'rounds');
     }
     assertToolbar();
@@ -156,12 +157,18 @@ test('populated, searching, and failed feeds skip onboarding', async () => {
 
 test('My rounds lets a host resume a saved draft and check an uncertain send', async () => {
   for (const publishPending of [false, true]) {
-    const app = await screen({ view: 'rounds', draft: { title: 'Pizza night', publishPending } });
-    try {
-      assert.equal(home.list.afterSearch.props.label, publishPending ? 'Check delivery' : 'Continue draft');
-      home.actions.get(publishPending ? 'Check delivery' : 'Continue draft')();
-      assert.deepEqual(home.links, ['/new-round']);
-    } finally { await app.close(); }
+    for (const populated of [false, true]) {
+      const feed = { sections: populated ? [{ data: [{ id: 'round' }] }] : [] };
+      const app = await screen({ view: 'rounds', feed, draft: { title: 'Pizza night', publishPending } });
+      try {
+        const label = publishPending ? 'Check delivery' : 'Continue draft';
+        assert.equal(home.list.afterSearch?.props.label, populated ? label : undefined);
+        assert.equal(home.actions.has('Start a draft'), false);
+        assert.equal(home.actions.has('New round'), false);
+        home.actions.get(label)();
+        assert.deepEqual(home.links, ['/new-round']);
+      } finally { await app.close(); }
+    }
   }
 });
 
@@ -169,6 +176,7 @@ test('My rounds shows measured transfer progress while a send is pending', async
   const app = await screen({ view: 'rounds', upload: { pending: true, progress: { percent: 42, message: 'Uploading photo…' } } });
   try {
     assert.equal(home.progress.percent, 42);
+    assert.equal(home.actions.has('Start a draft'), false);
     home.actions.get('Open send status')();
     assert.deepEqual(home.links, ['/new-round']);
   } finally { await app.close(); }

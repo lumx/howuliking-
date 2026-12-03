@@ -8,11 +8,11 @@ export function writeTemplateFavourite(client: DiscoveryApi, shareId: string, fa
   return favourite ? client.favouriteTemplate({ shareId }, { signal }) : client.unfavouriteTemplate({ shareId }, { signal });
 }
 
-export function TemplateFavouriteButton({ favourited, onPress, disabled, color }: {
-  favourited: boolean; onPress: () => void; disabled?: boolean; color?: string;
+export function TemplateFavouriteButton({ name, favourited, onPress, disabled, color }: {
+  name: string; favourited?: boolean; onPress: () => void; disabled?: boolean; color?: string;
 }) {
-  return <IconButton label={favourited ? 'Remove from favourites' : 'Add to favourites'}
-    icon={favourited ? 'heart' : 'heart-outline'} color={color} disabled={disabled} onPress={onPress} />;
+  return <IconButton label={favourited ? `Remove ${name} from favourites` : `Add ${name} to favourites`}
+    icon={favourited ? 'heart' : 'heart-outline'} color={color} selected={favourited} disabled={disabled} onPress={onPress} />;
 }
 
 async function readFavourite(sessionId: string, shareId: string, signal: AbortSignal) {
@@ -20,7 +20,7 @@ async function readFavourite(sessionId: string, shareId: string, signal: AbortSi
   return listing?.listed ? listing.favourited : undefined;
 }
 
-export function OwnedTemplateFavourite({ sessionId, shareId, disabled }: { sessionId: string; shareId: string; disabled?: boolean }) {
+export function OwnedTemplateFavourite({ name, sessionId, shareId, disabled }: { name: string; sessionId: string; shareId: string; disabled?: boolean }) {
   const [favourited, setFavourited] = useState<boolean>();
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState<string>();
@@ -67,7 +67,7 @@ export function OwnedTemplateFavourite({ sessionId, shareId, disabled }: { sessi
   }
 
   return <>
-    <TemplateFavouriteButton favourited={favourited === true} onPress={() => void toggle()}
+    <TemplateFavouriteButton name={name} favourited={favourited} onPress={() => void toggle()}
       disabled={disabled || updating || favourited === undefined} />
     {error && <Notice transient message={error} action={favourited === undefined ? { label: 'Retry', onPress: () => {
       setError(undefined);

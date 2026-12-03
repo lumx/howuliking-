@@ -4,8 +4,8 @@ import { act, createElement, useState } from 'react';
 import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
 registerProvider('/components/feedback.tsx', {
+  'expo-router': 'export const useIsFocused = () => true;',
   'react-native': `
-    import { useEffect } from ${JSON.stringify(import.meta.resolve('react'))};
     export const Platform = { OS: 'android' }, StyleSheet = { create: styles => styles };
     export const AccessibilityInfo = { getRecommendedTimeoutMillis: timeout => Promise.resolve(timeout * 2) };
     export const View = ({ children, pointerEvents, style }) => {
@@ -17,7 +17,7 @@ registerProvider('/components/feedback.tsx', {
   'react-native-reanimated': `
     const transition = { duration: () => transition, reduceMotion: () => transition };
     export const FadeInDown = transition, FadeOutUp = transition, ReduceMotion = { System: 'system' };
-    export default { View: ({ children }) => children };`,
+    export default { View: props => { fixture.bubble = props; return props.children; } };`,
   '@/components/gallery-icon': 'export const GalleryIcon = ({ name }) => { fixture.icons?.push(name); return null; };',
   '@/components/button': 'export const ButtonControl = props => { fixture.action = props; return null; };',
   '@/components/icon-label': `
@@ -36,7 +36,7 @@ registerProvider('/components/feedback.tsx', {
       spacing = { xs: 4, sm: 8, md: 16 }, useColors = () => fixture.colors ?? {};`,
 });
 
-const { FeedbackMessage, FeedbackScope, useFloatingFeedback } = await import('../src/components/feedback.tsx');
+const { FeedbackMessage, FeedbackScope, Notice } = await import('../src/components/feedback.tsx');
 
 test('all error layouts share a gold warning mark and keep inline and recovery text in theme ink', async () => {
   for (const colors of [
@@ -63,8 +63,7 @@ test('all error layouts share a gold warning mark and keep inline and recovery t
 function Trigger({ name, tone }) {
   const [message, setMessage] = useState('');
   fixture[name] = setMessage;
-  assert.equal(useFloatingFeedback(message, tone, true), true);
-  return null;
+  return createElement(Notice, { message, tone });
 }
 
 test('a newer bubble replaces the earlier one and respects the Android accessibility timeout', async (t) => {
@@ -95,33 +94,34 @@ test('a newer bubble replaces the earlier one and respects the Android accessibi
   }
 });
 
-test('a top recovery bubble survives the transient timeout and uses the latest retry handler', async (t) => {
+test('actionable and persistent notices stay at their origin while a passive bubble appears and expires', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   globalThis.fixture = { messages: new Map(), retries: [] };
   function UploadFailure() {
     const [attempt, setAttempt] = useState(0);
     const [message, setMessage] = useState('Couldn’t upload the photo.');
     fixture.advance = setAttempt;
-    useFloatingFeedback(message, 'error', true, {
-      label: 'Retry upload',
-      onPress: () => { fixture.retries.push(attempt); setMessage(''); },
-    });
-    return null;
+    return createElement(Notice, { message, transient: true, action: {
+      label: 'Retry upload', onPress: () => { fixture.retries.push(attempt); setMessage(''); },
+    } });
   }
   const screen = await mountProvider(() => createElement(FeedbackScope, null,
     createElement(UploadFailure),
+    createElement(Notice, { message: 'Checking delivery…', tone: 'info', persistent: true, transient: true }),
     createElement(Trigger, { name: 'save', tone: 'success' }),
   ), () => null);
   try {
-    assert.equal(typeof fixture.overlay.top, 'number');
-    assert.equal(fixture.overlay.bottom, undefined);
-    await act(async () => t.mock.timers.tick(60_000));
+    assert.equal(fixture.bubble, undefined);
     await act(async () => fixture.advance(1));
     await act(async () => fixture.save('Draft saved.'));
-    assert.deepEqual([...fixture.messages.keys()], ['Couldn’t upload the photo.']);
+    assert.equal(fixture.bubble.pointerEvents, 'none');
+    assert.equal(fixture.bubble.children.props.message, 'Draft saved.');
+    assert.equal(fixture.messages.size, 3);
+    await act(async () => t.mock.timers.tick(60_000));
+    assert.deepEqual([...fixture.messages.keys()], ['Couldn’t upload the photo.', 'Checking delivery…']);
     await act(async () => fixture.action.onPress());
     assert.deepEqual(fixture.retries, [1]);
-    assert.deepEqual([...fixture.messages.keys()], ['Draft saved.']);
+    assert.deepEqual([...fixture.messages.keys()], ['Checking delivery…']);
   } finally {
     await screen.close();
     delete globalThis.fixture;

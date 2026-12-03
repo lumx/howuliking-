@@ -5,6 +5,7 @@ import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
 registerProvider('/components/ui.tsx', {
   '@/components/gallery-art': `export const SectionBanner = () => null;
+    export const GalleryBack = props => { fixture.back = props; return null; };
     export const PosterHalftone = () => null, Sticker = ({kind}) => { fixture.sticker = kind; return null; };
     export const sectionFill = (section, main) => ({ friends: main ? '#FF8EB6' : '#FFD6E5', haptics: '#E4D9FA' })[section];`,
   '@/components/template-art': 'export const TemplateThumbnail = () => { fixture.thumbnail = true; return null; };',
@@ -12,15 +13,25 @@ registerProvider('/components/ui.tsx', {
   '@/components/button': `export * from ${JSON.stringify(import.meta.resolve('../src/components/button.tsx'))};`,
   '@/components/icon-label': `export * from ${JSON.stringify(import.meta.resolve('../src/components/icon-label.tsx'))};`,
   '@/components/action-row': `export * from ${JSON.stringify(import.meta.resolve('../src/components/action-row.tsx'))};`,
+  '@/components/filter-chip': `export * from ${JSON.stringify(import.meta.resolve('../src/components/filter-chip.tsx'))};`,
   '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
-  '@/components/feedback': 'export const FeedbackScope = ({ children }) => children, FeedbackMessage = () => null, useFloatingFeedback = () => false;',
+  '@/components/feedback': 'export const FeedbackScope = ({ children }) => children, FeedbackMessage = () => null, Notice = () => null, useNoticeAnnouncement = () => {};',
   '@/test-ids': 'export const testIds = { home: { applyFilters: "apply" } };',
+  '@/use-keyboard-visible': `export * from ${JSON.stringify(import.meta.resolve('../src/use-keyboard-visible.ts'))};`,
   'expo-router': 'export const useIsFocused = () => true;',
   'react-native': `
     export const AccessibilityInfo = {}, ActivityIndicator = () => null, KeyboardAvoidingView = ({children}) => children, Modal = ({children}) => children,
       Platform = { OS: 'android' }, StyleSheet = { create: styles => styles, hairlineWidth: 1 },
-      TextInput = () => null, Switch = () => null, useColorScheme = () => 'light',
+      Switch = () => null, useColorScheme = () => 'light',
       useWindowDimensions = () => fixture.dimensions;
+    export const Keyboard = { isVisible: () => Boolean(fixture.keyboardVisible), addListener(name, callback) {
+      fixture.keyboard.set(name, callback);
+      return { remove() { fixture.keyboard.delete(name); } };
+    } };
+    export function TextInput(props) {
+      fixture.inputs?.set(props.accessibilityLabel, props);
+      return null;
+    }
     export function Text({children}) {
       fixture.copy?.add(Array.isArray(children) ? children.join('') : children);
       return null;
@@ -28,11 +39,19 @@ registerProvider('/components/ui.tsx', {
     export function ScrollView({children}) { fixture.scrollChildren = children; return children; }
     export function Pressable(props) {
       const label = props.accessibilityLabel ?? props.children?.props?.children;
-      if (label !== undefined) fixture.buttons.set(label, props);
+      if (label !== undefined) {
+        fixture.buttons.set(label, props);
+        fixture.rowOrder?.push(label);
+      }
       return props.children;
     }
-    export function View({children, onLayout, style}) {
+    export function View({children, onLayout, style, pointerEvents, importantForAccessibility}) {
+      if (importantForAccessibility === 'no' && style?.height === 1) {
+        fixture.rowOrder?.push('divider');
+        fixture.dividers?.push({style, pointerEvents});
+      }
       if (onLayout) fixture.layouts.set(onLayout.name, {onLayout, style: [style].flat().filter(Boolean)});
+      if (children?.props?.name === 'search-outline') fixture.searchGlyph = { icon: children.props, style, pointerEvents };
       return children;
     }`,
   'react-native-safe-area-context': 'export const SafeAreaView = ({children}) => children;',
@@ -40,22 +59,93 @@ registerProvider('/components/ui.tsx', {
     useColors = () => ({ goldSurface: '#FFDF28', action: '#BBC4FF', actionSoft: '#253958', onAction: '#171D44', ink: '#FBF9EE',
       muted: '#C3C2CA', paper: '#282832', line: '#51505B', danger: '#FFADB6', dangerSoft: '#492C34' }),
     listRowInsets = { paddingHorizontal: 8 }, radius = {control: 10}, spacing = {xs: 4, sm: 8, md: 16, lg: 24},
-    typography = { button: { fontSize: 15, lineHeight: 20 }, item: { lineHeight: 22 } };`,
+    typography = { button: { fontSize: 15, lineHeight: 20 }, item: { lineHeight: 22 }, caption: { lineHeight: 19 } };`,
 });
 registerProvider('/components/button.tsx', {});
 registerProvider('/components/icon-label.tsx', {});
 
-const { Button, ButtonRow, IconButton, OptionsButton, Screen, ScrollScreen, Segments } = await import('../src/components/ui.tsx');
+registerProvider('/use-keyboard-visible.ts', {});
+const { Button, ButtonRow, IconButton, Input, OptionsButton, RowGroup, Screen, ScreenHeader, ScrollScreen, SearchField, SearchToggleButton, Segments } = await import('../src/components/ui.tsx');
 registerProvider('/components/listing-podium.tsx', {});
 const { TemplateHighlight } = await import('../src/components/listing-podium.tsx');
 registerProvider('/components/feed-filters.tsx', {});
 registerProvider('/components/action-row.tsx', {});
+registerProvider('/components/filter-chip.tsx', {});
 const { FeedFilters, defaultRoundFilters } = await import('../src/components/feed-filters.tsx');
-const { ChoiceRow } = await import('../src/components/action-row.tsx');
+const { ActionRow, ChoiceRow } = await import('../src/components/action-row.tsx');
 const layoutEvent = (layout) => ({ nativeEvent: { layout } });
 const init = (fontScale = 1) => {
-  globalThis.fixture = { dimensions: { width: 400, fontScale }, buttons: new Map(), layouts: new Map() };
+  globalThis.fixture = { dimensions: { width: 400, fontScale }, buttons: new Map(), layouts: new Map(), keyboard: new Map() };
 };
+
+test('search shares the form field frame and aligns its icons on the same row', async () => {
+  init(1.6);
+  fixture.inputs = new Map();
+  const filter = { label: 'Filter', onPress() {}, active: true, summary: 'Newest' };
+  const mounted = await mountProvider(() => createElement(Screen, null,
+    createElement(Input, { accessibilityLabel: 'Name' }),
+    createElement(SearchField, { label: 'Search templates', filter }),
+  ), () => null);
+  try {
+    const merged = style => Object.assign({}, ...style.flat(Infinity).filter(Boolean));
+    const field = merged(fixture.inputs.get('Name').style);
+    const search = merged(fixture.inputs.get('Search templates').style);
+    for (const key of ['minHeight', 'paddingHorizontal', 'borderRadius', 'borderWidth', 'borderColor', 'backgroundColor']) {
+      assert.equal(search[key], field[key], key);
+    }
+    const { icon, style, pointerEvents } = fixture.searchGlyph;
+    assert.equal(style.justifyContent, 'center');
+    assert.equal(icon.size, fixture.buttons.get('Filter').children.props.size);
+    assert.equal(pointerEvents, 'none');
+    assert.equal(search.paddingStart, field.paddingHorizontal + icon.size + 8);
+    assert.equal(fixture.buttons.get('Filter').children.props.name, 'options-outline');
+    assert.equal(fixture.buttons.get('Filter').onPress, filter.onPress);
+    assert.equal(fixture.buttons.get('Filter').style({ pressed: false }).filter(Boolean).at(-1).backgroundColor, '#253958');
+    await act(async () => fixture.inputs.get('Search templates').onFocus({}));
+    assert.equal(merged(fixture.inputs.get('Search templates').style).borderColor, '#BBC4FF');
+    await act(async () => fixture.inputs.get('Search templates').onBlur({}));
+    assert.equal(merged(fixture.inputs.get('Search templates').style).borderColor, field.borderColor);
+  } finally { await mounted.close(); }
+});
+
+test('screen headers keep Back and the search toggle available together', async () => {
+  init();
+  const back = { label: 'Back to Profile', onPress() {} };
+  const search = { label: 'Search groups', open: true, onPress() {} };
+  const mounted = await mountProvider(() => createElement(ScreenHeader, {
+    title: 'Groups', banner: 'friends', back, actions: createElement(SearchToggleButton, search),
+  }), () => null);
+  try {
+    assert.deepEqual(fixture.back, back);
+    const toggle = fixture.buttons.get('Close search');
+    assert.equal(toggle.accessibilityState.expanded, true);
+    assert.equal(toggle.children.props.name, 'close');
+    assert.equal(toggle.onPress, search.onPress);
+  } finally { await mounted.close(); }
+});
+
+test('row groups divide only visible peers and standalone rows draw no boundaries', async () => {
+  init(1.6);
+  fixture.rowOrder = [];
+  fixture.dividers = [];
+  const action = label => createElement(ActionRow, { label, onPress() {} });
+  const selected = createElement(ChoiceRow, { label: 'Selected', checked: true, onPress() {} });
+  const screen = await mountProvider(() => createElement(Screen, null,
+    createElement(RowGroup, null, null, false),
+    createElement(RowGroup, null, action('Singleton'), false),
+    createElement(RowGroup, null, action('First'), null, selected, false, action('Last')),
+    action('Standalone'),
+  ), () => null);
+  try {
+    assert.deepEqual(fixture.rowOrder, ['Singleton', 'First', 'divider', 'Selected', 'divider', 'Last', 'Standalone']);
+    assert.deepEqual(fixture.dividers, Array(2).fill({ style: { height: 1, backgroundColor: '#51505B' }, pointerEvents: 'none' }));
+    for (const props of fixture.buttons.values()) {
+      const row = Object.assign({}, ...props.style({ pressed: false }).filter(Boolean));
+      assert.equal(row.borderBottomWidth, undefined);
+    }
+    assert.equal(fixture.buttons.get('Selected').accessibilityState.checked, true);
+  } finally { await screen.close(); }
+});
 
 test('a button group uses matching columns until its measured width requires one column', async () => {
   init(1.25);
@@ -113,7 +203,7 @@ test('Discover podium cards show their ordinal and measured use count at large t
 test('a short viewport scrolls the footer and a taller viewport pins the same action', async () => {
   init();
   const footer = createElement(Button, { label: 'Continue', onPress() {} });
-  const mounted = await mountProvider(ScrollScreen, () => null, { footer });
+  const mounted = await mountProvider(ScrollScreen, () => null, { footer, keyboard: true });
   const measure = (name, height) => fixture.layouts.get(name).onLayout(layoutEvent({ height }));
   const footerInScroll = () => fixture.scrollChildren.some(child => child?.props?.children === footer);
   try {
@@ -122,6 +212,10 @@ test('a short viewport scrolls the footer and a taller viewport pins the same ac
     await act(async () => measure('measureViewport', 220));
     assert.equal(footerInScroll(), true);
     await act(async () => measure('measureFooter', 64));
+    assert.equal(footerInScroll(), false);
+    await act(async () => { fixture.keyboardVisible = true; fixture.keyboard.get('keyboardDidShow')(); });
+    assert.equal(footerInScroll(), true);
+    await act(async () => { fixture.keyboardVisible = false; fixture.keyboard.get('keyboardDidHide')(); });
     assert.equal(footerInScroll(), false);
   } finally { await mounted.close(); }
 });
@@ -196,6 +290,8 @@ test('Home filter selections and the active toolbar button use gold inside the m
     assert.equal(styleFor('Filters applied').backgroundColor, '#FFDF28');
     assert.equal(propsFor('Filters applied').children.props.color, '#211B2B');
     assert.equal(styleFor('Filters').backgroundColor, undefined);
+    assert.equal(styleFor('All years').backgroundColor, '#FFDF28');
+    assert.equal(styleFor('All years').paddingHorizontal, 16);
     assert.equal(sortIndicator('Recent').backgroundColor, '#FFDF28');
     assert.equal(styleFor('Apply filters').backgroundColor, '#FFDF28');
     await act(async () => propsFor('Average').onPress());

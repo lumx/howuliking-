@@ -1,15 +1,15 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { addNetworkStateListener } from 'expo-network';
 import { PeopleApi, ResponseError } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
 import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { AccountScreen } from '@/components/account-screen';
 import { Dialog } from '@/components/dialog';
 import { exitScreen } from '@/components/done-button';
-import { GalleryBack } from '@/components/gallery-art';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { Button, Card, Header, KeyboardLayout, Notice, Screen, SearchField } from '@/components/ui';
+import { Button, Card, Divider, KeyboardLayout, Notice, Screen, ScreenHeader, SearchEmpty, SearchField } from '@/components/ui';
 import { useSettingsStyles } from '@/settings-action';
 import { useSession } from '@/state';
 import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
@@ -38,13 +38,33 @@ function BlockedDirectory() {
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const checking = useRef(new Set<string>());
   const writeVersion = useRef(0);
-  const refreshing = useRef(false);
   const [confirmation, setConfirmation] = useState<{ id: string; displayName: string; current: () => boolean }>();
   const clearConfirmationOnExit = useCallback(() => () => setConfirmation(undefined), []);
   const { capture } = useFocusedActionScope(undefined, clearConfirmationOnExit);
-  const blocks = useDirectory('blocks', search);
+  const onRefresh = useCallback((committed: Promise<boolean>) => {
+    if (active.current.size || !checking.current.size) return;
+    const version = writeVersion.current;
+    void committed.then(saved => {
+      if (!saved || version !== writeVersion.current) return;
+      const checked = [...checking.current];
+      checking.current.clear();
+      setPending(new Set());
+      setUnblockErrors(errors => {
+        const next = { ...errors };
+        for (const id of checked) delete next[id];
+        return next;
+      });
+    });
+  }, []);
+  const blocks = useDirectory('blocks', search, true, undefined, { onRefresh });
   const directory = useRef(blocks);
   useLayoutEffect(() => { directory.current = blocks; }, [blocks]);
+  useFocusEffect(useCallback(() => {
+    const network = addNetworkStateListener(state => {
+      if (state.isConnected && !active.current.size && checking.current.size) void directory.current.refresh();
+    });
+    return () => network.remove();
+  }, []));
   const people = useMemo(() => new PeopleApi(createApiConfiguration({ sessionId })), [sessionId]);
 
   async function unblock(id: string) {
@@ -58,24 +78,16 @@ function BlockedDirectory() {
       directory.current.remove(id);
     } catch (cause) {
       const problem = await describeApiError(cause, 'Couldn’t unblock this account. Try again.');
-      setUnblockErrors(errors => ({ ...errors, [id]: problem.message }));
-      if (accessDenialStatus(cause) || writeOutcomeUncertain(
+      const mustCheck = accessDenialStatus(cause) || writeOutcomeUncertain(
         cause instanceof ResponseError ? cause.response.status : undefined,
-      )) checking.current.add(id);
+      );
+      if (mustCheck) checking.current.add(id);
+      setUnblockErrors(errors => ({ ...errors, [id]: mustCheck
+        ? 'Couldn’t confirm whether this account is still blocked.' : problem.message }));
     } finally {
       active.current.delete(id);
       setPending(new Set([...active.current, ...checking.current]));
-      // A new write can invalidate this read. Recheck once all writes settle.
-      while (active.current.size === 0 && checking.current.size && !refreshing.current) {
-        refreshing.current = true;
-        const version = writeVersion.current;
-        await directory.current.refresh();
-        refreshing.current = false;
-        if (version === writeVersion.current) {
-          checking.current.clear();
-          setPending(new Set());
-        }
-      }
+      if (!active.current.size && checking.current.size) void directory.current.refresh();
     }
   }
 
@@ -83,21 +95,21 @@ function BlockedDirectory() {
     <Screen accent="blocked">
       <KeyboardLayout>
         <FlatList data={blocks.items} keyExtractor={person => person.id} onEndReached={blocks.more}
-          keyboardShouldPersistTaps="handled"
+          ItemSeparatorComponent={Divider} keyboardShouldPersistTaps="handled"
           ListHeaderComponent={<>
-            <GalleryBack onPress={() => exitScreen(router, '/settings')} />
-            <Header banner="blocked" title="Blocked accounts" />
+            <ScreenHeader banner="blocked" title="Blocked accounts"
+              back={{ onPress: () => exitScreen(router, '/settings') }} />
             <SearchField label="Search blocked accounts" value={search} onChangeText={setSearch} maxLength={120} />
             <PageControls page={blocks} placement="header" />
           </>}
           ListFooterComponent={<PageControls page={blocks} placement="footer" />}
           ListEmptyComponent={blocks.loading ? <ActivityIndicator accessibilityLabel="Loading blocked accounts" color={colors.action} />
-            : blocks.error ? undefined : search.trim() ? <>
-              <Text style={styles.detail}>No blocked accounts match your search.</Text>
-              <Button label="Clear search" variant="secondary" onPress={() => setSearch('')} />
-            </> : <Text style={styles.detail}>You haven’t blocked anyone.</Text>}
+            : blocks.error ? undefined : search.trim()
+              ? <SearchEmpty message="No blocked accounts match your search." onClear={() => setSearch('')} />
+              : <Text style={styles.detail}>You haven’t blocked anyone.</Text>}
           renderItem={({ item: person }) => {
             const error = unblockErrors[person.id];
+            const needsCheck = checking.current.has(person.id);
             return <Card style={layout.blockedCard}>
               <View style={layout.blockedRow}>
                 <ProfileAvatar label={person.displayName} assetId={person.avatarId} sessionId={sessionId} size={38} />
@@ -106,12 +118,14 @@ function BlockedDirectory() {
                   <Text style={layout.blockedDetail}>@{person.username} · Blocked</Text>
                 </View>
               </View>
-              {error ? <Notice message={error} /> : null}
-              <Button label="Unblock" accessibilityLabel={`Unblock ${person.displayName}`}
+              {error ? <Notice persistent message={error} /> : null}
+              {needsCheck ? <Button label="Check status" accessibilityLabel={`Check block status for ${person.displayName}`}
+                variant="secondary" busy={blocks.loading} onPress={() => { void blocks.refresh(); }} />
+                : <Button label="Unblock" accessibilityLabel={`Unblock ${person.displayName}`}
                 variant="secondary" busy={pending.has(person.id)} onPress={() => {
                   const current = capture();
                   if (current() && !active.current.has(person.id) && !checking.current.has(person.id)) setConfirmation({ id: person.id, displayName: person.displayName, current });
-                }} />
+                }} />}
             </Card>;
           }} />
       </KeyboardLayout>

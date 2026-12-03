@@ -15,13 +15,14 @@ type Props = {
   showErrors?: boolean;
   draft: QuestionDraft;
   disabled?: boolean;
+  scrollEnabled?: boolean;
   onChange: (change: Partial<QuestionDraft>) => void;
   header: ReactElement;
   afterQuestions?: ReactNode;
   footer: ReactElement;
 };
 
-export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, afterQuestions, footer, disabled = false }: Props) {
+export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, afterQuestions, footer, disabled = false, scrollEnabled }: Props) {
   const styles = useStyles();
   const { questions, pendingPrompt = '' } = draft;
   const pendingError = pendingQuestionError(draft);
@@ -85,6 +86,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
         keyExtractor={(question) => question.id}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        scrollEnabled={scrollEnabled}
         onScrollToIndexFailed={({ index, averageItemLength }) => {
           list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
         }}

@@ -13,7 +13,7 @@ registerProvider('template-discovery.tsx', {
     },
   };`,
   './safety-report-dialog': 'export const SafetyReportDialog = props => { fixture.reportDialog = props; return null; };',
-  'expo-router': `import { useEffect } from ${react}; export const useFocusEffect = cb => useEffect(cb, [cb]); export const useRouter = () => ({});`,
+  'expo-router': `import { useEffect } from ${react}; export const useFocusEffect = cb => useEffect(cb, [cb]); export const useRouter = () => fixture.router ?? {};`,
   'react-native': `
     import { createElement, Fragment } from ${react};
     export const ActivityIndicator = () => null, Alert = {}, Share = {}, StyleSheet = { hairlineWidth: 1 };
@@ -37,10 +37,6 @@ registerProvider('template-discovery.tsx', {
       return null;
     }
     export function Pressable({ accessibilityLabel, children, onPress }) {
-      if (accessibilityLabel?.startsWith('Filter and sort')) {
-        fixture.filter = onPress;
-        return children;
-      }
       fixture.expand = onPress;
       fixture.listingLabel = accessibilityLabel;
       fixture.previews?.set(accessibilityLabel, onPress);
@@ -70,15 +66,18 @@ registerProvider('template-discovery.tsx', {
   '@/phone-templates': 'export const matchesPublicSnapshot = () => false, savePhoneCopy = (...args) => fixture.savePhoneCopy(...args);',
   '@/use-directory': 'export const templateRow = row => row;',
   '@/save-template': 'export const copyOrRetryTemplate = () => {};',
-  './ui': `export const SearchField = ({ onChangeText }) => { fixture.query = onChangeText; return null; }, Divider = () => null, ErrorState = () => null;
+  './ui': `export const SearchField = ({ onChangeText, filter }) => {
+    fixture.query = onChangeText;
+    fixture.filterSummary = filter?.summary;
+    fixture.filter = filter?.onPress;
+    fixture.filterButton = filter;
+    return null;
+  }, Divider = () => null, ErrorState = () => null;
     export const Button = props => {
-      if (props.label.startsWith('Filter and sort')) {
-        fixture.filter = props.onPress;
-        fixture.filterButton = props;
-      }
       if (props.label === 'Set as my default') fixture.saveDefault = props;
       if (props.label === 'Use template') fixture.useTemplate = props.onPress;
       if (props.label === 'Save to phone') fixture.saveToPhone = props.onPress;
+      if (props.label === 'Customize a copy') fixture.customize = props.onPress;
       if (props.label === 'Remove rating') fixture.removeRating = props.onPress;
       if (props.label === 'Report') {
         fixture.report = props;
@@ -86,10 +85,19 @@ registerProvider('template-discovery.tsx', {
       }
       return null;
     };
-    export const Notice = props => { if (props.message) fixture.notice = props; return null; };
-    export const ButtonRow = ({ children }) => children;
+    export const Notice = props => {
+      if (props.message) {
+        fixture.notice = props;
+        fixture.notices?.push(props);
+      }
+      return null;
+    };
+    export const ButtonRow = ({ children }) => children, KeyboardLayout = ButtonRow, RowGroup = ButtonRow;
     export const FormSection = ({ title, children }) => { fixture.sections?.add(title); return children; };
-    export const IconButton = props => { fixture.hearts?.set(props.label, props); return null; };
+    export const IconButton = props => {
+      fixture.hearts?.set(props.label, props);
+      return null;
+    };
     export const useSelectionColors = () => ({});`,
   '@/client-policy': 'export const searchDebounceMs = 1;',
   '@/use-focused-reload': `export * from ${JSON.stringify(import.meta.resolve('../src/use-focused-reload.ts'))};`,
@@ -177,6 +185,38 @@ test('the preview explains how to unlock ratings, then shows and updates the sav
   }
 });
 
+test('a saved phone copy is confirmed even if listing details fail to refresh', async () => {
+  const unsaved = { ...listing, saved: false };
+  let copies = 0;
+  let reads = 0;
+  const fixture = globalThis.fixture = {
+    notices: [],
+    async read() {
+      if (++reads === 2) throw new Error('Can’t refresh the listing right now.');
+      return { ...template, listing: { ...unsaved, saved: copies > 0 } };
+    },
+    async savePhoneCopy() { copies++; return 'phone-a'; },
+  };
+  const screen = await mountProvider(ListingCard, () => null, {
+    summary: unsaved, initial: { ...template, listing: unsaved }, sessionId: 'session', owner: 'viewer',
+    signal: new AbortController().signal, onUse() {}, onAuthor() {}, onUnavailable() {},
+  });
+  try {
+    await act(async () => fixture.saveToPhone());
+    assert.ok(fixture.notices.some(({ message }) => message === 'Saved in My templates.'));
+    const failure = fixture.notices.find(({ message }) => message === 'Can’t refresh the listing right now.');
+    assert.equal(failure.action.label, 'Retry');
+    assert.equal(fixture.rateTemplate, undefined);
+    await act(async () => failure.action.onPress());
+    assert.equal(copies, 1);
+    assert.equal(reads, 3);
+    assert.equal(typeof fixture.rateTemplate, 'function');
+  } finally {
+    await screen.close();
+    delete globalThis.fixture;
+  }
+});
+
 test('a collapsed podium card lets owners add and remove their listed template from favourites', async () => {
   let current = { ...listing, owned: true, useCount: 1, favourited: false };
   const updates = [];
@@ -194,15 +234,83 @@ test('a collapsed podium card lets owners add and remove their listed template f
     onUse() {}, onAuthor() {}, onUnavailable() {},
   });
   try {
-    const add = fixture.hearts.get('Add to favourites');
+    const add = fixture.hearts.get('Add Karaoke to favourites');
     assert.equal(add.icon, 'heart-outline');
+    assert.equal(add.selected, false);
     await act(async () => add.onPress());
-    const remove = fixture.hearts.get('Remove from favourites');
+    const remove = fixture.hearts.get('Remove Karaoke from favourites');
     assert.equal(remove.icon, 'heart');
+    assert.equal(remove.selected, true);
     await act(async () => remove.onPress());
     assert.deepEqual(updates, [[listing.shareId, true], [listing.shareId, false]]);
     assert.equal(fixture.podium.get(listing.id).expanded, false);
     assert.equal(fixture.useTemplate, undefined);
+  } finally {
+    await screen.close();
+    delete globalThis.fixture;
+  }
+});
+
+test('a committed favourite stays selected when detail refresh fails', async () => {
+  const updates = [];
+  let reads = 0;
+  const summary = { ...listing, favourited: false };
+  const fixture = globalThis.fixture = {
+    hearts: new Map(),
+    favourite(_shareId, favourited) { updates.push(favourited); },
+    read() {
+      if (++reads === 1) throw new Error('Can’t refresh the template.');
+      return { ...template, listing: { ...summary, favourited: updates.at(-1) } };
+    },
+  };
+  const screen = await mountProvider(ListingCard, () => null, {
+    summary, sessionId: 'session', owner: 'viewer', signal: new AbortController().signal,
+    onUse() {}, onAuthor() {}, onUnavailable() {},
+  });
+  try {
+    await act(async () => fixture.hearts.get('Add Karaoke to favourites').onPress());
+    assert.equal(fixture.hearts.get('Remove Karaoke from favourites').icon, 'heart');
+    assert.equal(fixture.notice.action.label, 'Retry');
+    await act(async () => fixture.notice.action.onPress());
+    assert.equal(reads, 2);
+    assert.deepEqual(updates, [true]);
+    await act(async () => fixture.hearts.get('Remove Karaoke from favourites').onPress());
+    assert.deepEqual(updates, [true, false]);
+  } finally {
+    await screen.close();
+    delete globalThis.fixture;
+  }
+});
+
+test('a committed rating updates the stars before retrying a failed detail refresh', async () => {
+  const votes = [];
+  let reads = 0;
+  const fixture = globalThis.fixture = {
+    notices: [],
+    rate(stars) { votes.push(stars); },
+    read() {
+      if (++reads % 2 === 1) throw new Error('Can’t refresh the template.');
+      return { ...template, listing: { ...listing, myRating: votes.at(-1) } };
+    },
+  };
+  const screen = await mountProvider(ListingCard, () => null, {
+    summary: listing, initial: template, sessionId: 'session', owner: 'viewer',
+    signal: new AbortController().signal, onUse() {}, onAuthor() {}, onUnavailable() {},
+  });
+  try {
+    await act(async () => fixture.rateTemplate(5));
+    assert.equal(fixture.myRating, 5);
+    assert.ok(fixture.notices.some(({ message }) => message === 'Rating submitted.'));
+    const retry = fixture.notices.findLast(({ message }) => message === 'Can’t refresh the template.').action;
+    assert.equal(retry.label, 'Retry');
+    await act(async () => retry.onPress());
+    assert.deepEqual(votes, [5]);
+    fixture.notices.length = 0;
+    await act(async () => fixture.removeRating());
+    assert.equal(fixture.myRating, undefined);
+    assert.ok(fixture.notices.some(({ message }) => message === 'Rating removed.'));
+    assert.ok(fixture.notices.some(({ action }) => action?.label === 'Retry'));
+    assert.deepEqual(votes, [5, undefined]);
   } finally {
     await screen.close();
     delete globalThis.fixture;
@@ -276,6 +384,28 @@ test('a saved phone copy does not open a draft after the listing visit or sessio
       await screen.close();
       delete globalThis.fixture;
     }
+  }
+});
+
+test('customizing a Discover result preserves the template picker origin', async () => {
+  const routes = [];
+  const fixture = globalThis.fixture = {
+    current: listing,
+    router: { push: route => routes.push(route) },
+    search: async () => ({ items: [listing] }),
+    savePhoneCopy: async () => 'phone-a',
+  };
+  const screen = await mountProvider(DirectoryBrowser, () => {}, {
+    sessionId: 'session', owner: 'viewer', initialAuthor: 'singer', picker: '1', favourites: false, onUse() {},
+  });
+  try {
+    await settleSearch();
+    await act(async () => fixture.expand());
+    await act(async () => fixture.customize());
+    assert.deepEqual(routes, [{ pathname: '/templates', params: { editPhone: 'phone-a', picker: '1' } }]);
+  } finally {
+    await screen.close();
+    delete globalThis.fixture;
   }
 });
 
@@ -536,6 +666,9 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.equal(requests.at(-1).cursor, 'next');
     assert.deepEqual(fixture.list.data.map(item => item.id), entries.map(item => item.id));
     assert.deepEqual(ranks(), [1, 2, 3, undefined, undefined]);
+    assert.equal(fixture.list.ItemSeparatorComponent, undefined);
+    assert.deepEqual(entries.map((item, index) => Boolean(fixture.list.renderItem({ item, index }).props.children[0])),
+      [false, false, false, false, true]);
     assert.deepEqual([...fixture.podium.values()].map(item => item.useCount), [9, 9, 3]);
     assert.ok([...fixture.podium.values()].every(item => item.discovery));
     assert.ok(fixture.thumbnails.has(fourth.id));
@@ -614,7 +747,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.deepEqual(fixture.list.data.map(item => item.id), entries.toReversed().map(item => item.id));
     assert.deepEqual(ranks(), [1, 2, 3, undefined, undefined]);
     assert.equal(fixture.podium.get('d').useCount, 0);
-    assert.equal(fixture.filterButton.variant, 'secondary');
+    assert.equal(fixture.filterButton.active, false);
 
     await chooseSort(fixture, 'Top rated');
     assert.equal(requests.at(-1).sort, 'rated');
@@ -629,7 +762,8 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.equal(requests.at(-1).tags, 'food');
     assert.deepEqual(fixture.list.data.map(item => item.id), ['c', 'a']);
     assert.deepEqual(ranks(), [1, 2]);
-    assert.equal(fixture.filterButton.variant, 'secondary');
+    assert.equal(fixture.filterButton.active, false);
+    assert.equal(fixture.filterSummary, 'Top rated · food');
   } finally {
     await screen.close();
     delete globalThis.fixture;

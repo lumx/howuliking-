@@ -1,18 +1,21 @@
-import { ClipOp, FontSlant, PaintStyle, Skia, TextAlign, type SkCanvas, type SkRect, type SkSVG } from '@shopify/react-native-skia';
-import type { PhotoRect, PhotoSize } from '@/photo-framing';
+import { ClipOp, FontSlant, PaintStyle, Skia, StrokeCap, StrokeJoin, TextAlign, type SkCanvas, type SkRect, type SkSVG } from '@shopify/react-native-skia';
+import type { photoPlacement, PhotoRect, PhotoSize } from '@/photo-framing';
+import { inkColors, type PhotoStroke } from '@/photo-ink';
 import { photoTextColors, type PhotoOverlay } from '@/photo-overlays';
 import illustrations from '../assets/illustrations.json';
 
 const stickerArt = new Map<string, SkSVG>();
+type Ink = { strokes: readonly PhotoStroke[]; placement: ReturnType<typeof photoPlacement> };
 type Artwork = { box: SkRect; draw: (canvas: SkCanvas) => void; dispose?: () => void };
 
 // Each layer uses the same detail-crop coordinates in the editor and every export.
 export function photoOverlayPicture(layers: readonly PhotoOverlay[], detail: PhotoRect, crop: PhotoRect,
-  size: PhotoSize, selected?: string) {
+  size: PhotoSize, selected?: string, ink?: Ink) {
   const recorder = Skia.PictureRecorder();
   const bounds = Skia.XYWHRect(0, 0, size.width, size.height);
   const canvas = recorder.beginRecording(bounds);
   canvas.clipRect(bounds, ClipOp.Intersect, true);
+  if (ink?.strokes.length) drawPhotoInk(canvas, ink);
   canvas.scale(size.width / crop.width, size.height / crop.height);
   canvas.translate(detail.x - crop.x, detail.y - crop.y);
   const unit = Math.min(detail.width, detail.height);
@@ -40,6 +43,55 @@ export function photoOverlayPicture(layers: readonly PhotoOverlay[], detail: Pho
   const picture = recorder.finishRecordingAsPicture();
   recorder.dispose();
   return picture;
+}
+
+function drawPhotoInk(canvas: SkCanvas, { strokes, placement }: Ink) {
+  const scale = Math.max(placement.drawWidth, placement.drawHeight);
+  const paint = Skia.Paint();
+  paint.setAntiAlias(true);
+  paint.setStrokeCap(StrokeCap.Round);
+  paint.setStrokeJoin(StrokeJoin.Round);
+  canvas.save();
+  canvas.translate(placement.centerX, placement.centerY);
+  canvas.rotate(placement.degrees, 0, 0);
+  canvas.scale(scale, scale);
+  try {
+    for (const { points, tool, color, width } of strokes) {
+      const first = points[0];
+      paint.setColor(Skia.Color(inkColors[color]));
+      paint.setAlphaf(tool === 'highlighter' ? 0.42 : 1);
+      if (points.length === 1) {
+        paint.setStyle(PaintStyle.Fill);
+        canvas.drawCircle(first.x, first.y, width / 2, paint);
+        continue;
+      }
+      paint.setStyle(PaintStyle.Stroke);
+      paint.setStrokeWidth(width);
+      const builder = Skia.PathBuilder.Make();
+      try {
+        builder.moveTo(first.x, first.y);
+        for (let index = 1; index < points.length; index++) builder.lineTo(points[index].x, points[index].y);
+        if (tool === 'arrow') {
+          const tip = points[1];
+          const dx = tip.x - first.x;
+          const dy = tip.y - first.y;
+          const angle = Math.atan2(dy, dx);
+          const head = Math.min(Math.hypot(dx, dy) * 0.45, width * 4.2);
+          for (const spread of [-0.57, 0.57]) {
+            builder.moveTo(tip.x, tip.y);
+            builder.lineTo(tip.x - head * Math.cos(angle + spread), tip.y - head * Math.sin(angle + spread));
+          }
+        }
+        const path = builder.detach();
+        try { canvas.drawPath(path, paint); } finally { path.dispose(); }
+      } finally {
+        builder.dispose();
+      }
+    }
+  } finally {
+    canvas.restore();
+    paint.dispose();
+  }
 }
 
 export function photoOverlayAt(layers: readonly PhotoOverlay[], detail: PhotoRect, point: { x: number; y: number }, slop: number) {
@@ -86,6 +138,7 @@ function overlayArtwork(layer: PhotoOverlay, aspect: number): Artwork {
   builder.pushStyle(emoji ? { fontSize: 280, fontFamilies: ['Apple Color Emoji', 'Noto Color Emoji'] } : {
     color: Skia.Color(photoTextColors[layer.color ?? 'cream']),
     fontSize: 94,
+    fontFamilies: layer.look === 'serif' ? ['serif'] : undefined,
     fontStyle: { weight: 700, slant: layer.look === 'italic' ? FontSlant.Italic : undefined },
     shadows: label ? undefined : [{ color: backdrop, blurRadius: 10, offset: { x: 0, y: 5 } }],
   });
@@ -113,7 +166,7 @@ function overlayArtwork(layer: PhotoOverlay, aspect: number): Artwork {
 }
 
 export function composeDecoratedPhoto(jpeg: Uint8Array, layers: readonly PhotoOverlay[], detail: PhotoRect,
-  crop: PhotoRect, size: PhotoSize) {
+  crop: PhotoRect, size: PhotoSize, ink?: Ink) {
   const surface = Skia.Surface.MakeOffscreen(size.width, size.height);
   if (!surface) throw new Error('Couldn’t prepare the photo canvas.');
   try {
@@ -123,7 +176,7 @@ export function composeDecoratedPhoto(jpeg: Uint8Array, layers: readonly PhotoOv
       if (!image) throw new Error('Couldn’t read the framed photo.');
       try {
         const canvas = surface.getCanvas();
-        const picture = photoOverlayPicture(layers, detail, crop, size);
+        const picture = photoOverlayPicture(layers, detail, crop, size, undefined, ink);
         const paint = Skia.Paint();
         try {
           canvas.drawImage(image, 0, 0, paint);
