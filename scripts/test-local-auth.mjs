@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { readReviewDetailPhoto } from './fixtures/review-detail-photo.mjs';
 
 const auth = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_AUTH_PORT || 4433)}`;
 const admin = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_ADMIN_PORT || 4434)}`;
@@ -214,19 +215,7 @@ try {
   await jsonRequest(`/v1/friend-requests/${friend.id}/decision`, voterToken, 200, 'POST', { decision: 'ACCEPT' });
 
   const thumbnail = await readFile(new URL('./fixtures/review-karaoke-square.jpg', import.meta.url));
-  let picture = thumbnail;
-  if (seedReview) {
-    const artwork = await readFile(new URL('../apps/mobile/store/artwork/review-karaoke.jpg', import.meta.url));
-    // The checked-in review photo has leading EXIF and Photoshop segments.
-    const parts = [artwork.subarray(0, 2)];
-    let offset = 2;
-    while (artwork[offset] === 0xff && artwork[offset + 1] >= 0xe0 && artwork[offset + 1] <= 0xef) {
-      const end = offset + 2 + artwork.readUInt16BE(offset + 2);
-      if (artwork[offset + 1] === 0xe0) parts.push(artwork.subarray(offset, end));
-      offset = end;
-    }
-    picture = Buffer.concat([...parts, artwork.subarray(offset)]);
-  }
+  const picture = seedReview ? readReviewDetailPhoto() : thumbnail;
   const uploadKey = randomUUID();
   async function upload(token, key = uploadKey, kind = 'ROUND', round, roundPicture = picture, expectedStatus = 'SUCCEEDED') {
     const detail = kind === 'ROUND' ? roundPicture : thumbnail;

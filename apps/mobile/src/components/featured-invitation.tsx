@@ -1,17 +1,18 @@
 import { GalleryIcon } from '@/components/gallery-icon';
 import type { ActivityItem } from '@howuliking/api-client';
 import { useRouter } from 'expo-router';
-import { Platform, Text, View } from 'react-native';
+import { Image, Platform, Text, View, type ImageSourcePropType } from 'react-native';
 import { Button } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
 import { HOME_POSTER_HEIGHT } from '@/photo-framing';
 import { formatVotingDeadline } from '@/round-deadline';
 import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
 
-export function FeaturedInvitation({ item, sessionId, showPhoto }: {
+export function FeaturedInvitation({ item, sessionId, showPhoto, demoPhoto }: {
   item: ActivityItem;
   sessionId?: string;
   showPhoto: boolean;
+  demoPhoto?: ImageSourcePropType;
 }) {
   const router = useRouter();
   const styles = useStyles();
@@ -21,13 +22,14 @@ export function FeaturedInvitation({ item, sessionId, showPhoto }: {
 
   const details = [
     item.roundQuestionCount !== undefined ? `${item.roundQuestionCount} ${item.roundQuestionCount === 1 ? 'question' : 'questions'}` : undefined,
-    item.roundClosesAt ? `Closes ${formatVotingDeadline(item.roundClosesAt)}` : undefined,
+    item.roundClosesAt ? `Closes ${formatVotingDeadline(item.roundClosesAt)}` : demoPhoto ? 'No voting deadline' : undefined,
   ].filter(Boolean).join(' · ');
 
   return (
     <View style={styles.card}>
       <View style={styles.frame} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        {item.roundAssetId && showPhoto && sessionId ? (
+        {demoPhoto ? <Image source={demoPhoto} resizeMode="cover" style={styles.photo} accessible={false} />
+          : item.roundAssetId && showPhoto && sessionId ? (
           <AuthenticatedImage assetId={item.roundAssetId} sessionId={sessionId} accessible={false}
             resizeMode="cover" style={styles.photo} fallback={status => status === 'unavailable'
               ? <Text style={styles.caption}>Photo unavailable</Text>

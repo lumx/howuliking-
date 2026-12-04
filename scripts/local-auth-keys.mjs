@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const [keyDirectory] = process.argv.slice(2);
@@ -18,4 +18,7 @@ try {
 
 const { keys } = JSON.parse(readFileSync(signingPath, 'utf8'));
 const publicKeys = keys.map(({ kty, n, e, alg, kid, use }) => ({ kty, n, e, alg, kid, use }));
-writeFileSync(join(keyDirectory, 'public.jwks.json'), JSON.stringify({ keys: publicKeys }), { mode: 0o600 });
+const publicPath = join(keyDirectory, 'public.jwks.json');
+writeFileSync(publicPath, JSON.stringify({ keys: publicKeys }), { mode: 0o644 });
+// Compose mounts this public document into a nonroot API with a different UID.
+chmodSync(publicPath, 0o644);

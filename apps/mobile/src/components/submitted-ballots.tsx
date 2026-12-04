@@ -8,7 +8,7 @@ import { IndividualRating } from './round-ratings';
 import { themedStyles, useColors } from '@/theme';
 
 export function SubmittedBallots({ round, ballots, error, onRetry, onClose }: {
-  round: Round; ballots?: RoundResults['ballots']; error: string; onRetry: () => void; onClose: () => void;
+  round: Pick<Round, 'title' | 'questions'>; ballots?: RoundResults['ballots']; error: string; onRetry: () => void; onClose: () => void;
 }) {
   const [voterId, setVoterId] = useState<string>();
   const selected = ballots?.find(ballot => ballot.voter.id === voterId);

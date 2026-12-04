@@ -7,7 +7,10 @@ registerProvider('recipient-picker.tsx', {
   'expo-router': 'export const useFocusEffect = () => {}, useRouter = () => ({});',
   'react-native': `
     import { createElement, Fragment } from ${JSON.stringify(import.meta.resolve('react'))};
-    export const AccessibilityInfo = {}, ActivityIndicator = () => null, Platform = {}, Text = () => null;
+    export const AccessibilityInfo = {}, ActivityIndicator = () => null, Platform = {}, Text = props => {
+      fixture.count = props;
+      return null;
+    };
     export const SectionList = ({ sections, renderItem, ItemSeparatorComponent }) => {
       fixture.usesItemSeparator = Boolean(ItemSeparatorComponent);
       return createElement(Fragment, null,
@@ -23,7 +26,27 @@ registerProvider('recipient-picker.tsx', {
   '@/theme': 'export const spacing = {}, typography = {}, themedStyles = () => () => ({}), useColors = () => ({});',
 });
 
-const { RecipientPicker } = await import('../src/components/recipient-picker.tsx');
+const { AudienceCount, RecipientPicker } = await import('../src/components/recipient-picker.tsx');
+
+test('the audience count shows available room whenever it is known', async () => {
+  const cases = [
+    [1, 100, 'Private · 1 selected · Room for 99 more'],
+    [4, 5, 'Private · 4 selected · Room for 1 more'],
+    [5, 5, 'Private · 5 selected · Audience limit reached'],
+    [2, undefined, 'Private · 2 selected'],
+    [2, 1, 'Private · 2 selected'],
+  ];
+  const fixture = globalThis.fixture = {};
+  try {
+    for (const [count, remaining, label] of cases) {
+      const page = await mountProvider(AudienceCount, () => {}, { count, remaining });
+      try {
+        assert.equal(fixture.count.children, label);
+        assert.equal(fixture.count.accessibilityLiveRegion, 'polite');
+      } finally { await page.close(); }
+    }
+  } finally { delete globalThis.fixture; }
+});
 
 test('a saved empty group can be deselected and cannot be selected again', async () => {
   const fixture = globalThis.fixture = {

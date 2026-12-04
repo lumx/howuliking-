@@ -501,6 +501,47 @@ async function chooseSort(fixture, label) {
   await settleSearch();
 }
 
+test('removing the last rating drops the listing only from Top rated and preserves pagination', async () => {
+  for (const sort of ['rated', 'used', 'newest']) {
+    let first = { ...listing, ratingCount: 1, starSum: 4, myRating: 4 };
+    const second = { ...first, id: 'b', shareId: 'b', name: 'Brunch', myRating: undefined };
+    const third = { ...second, id: 'c', shareId: 'c', name: 'Game night' };
+    const requests = [];
+    const fixture = globalThis.fixture = {
+      storage: new Map([['hul-discover-sort:viewer', sort]]),
+      search(cursor, params) {
+        requests.push({ cursor, sort: params.sort });
+        if (cursor === 'page2') return { items: [second], nextCursor: 'page3' };
+        if (cursor === 'page3') return { items: [third] };
+        return { items: [first], nextCursor: 'page2' };
+      },
+      read: () => ({ ...template, listing: first }),
+      rate(stars) {
+        assert.equal(stars, undefined);
+        first = { ...first, ratingCount: 0, starSum: 0, myRating: undefined };
+      },
+    };
+    const screen = await mountProvider(DirectoryBrowser, () => null,
+      { sessionId: 'session', owner: 'viewer', favourites: false, onUse() {} });
+    try {
+      await settleSearch();
+      await act(async () => fixture.list.onEndReached());
+      assert.deepEqual(fixture.list.data.map(row => row.id), ['a', 'b']);
+      await act(async () => fixture.expand());
+      await act(async () => fixture.removeRating());
+      const expected = sort === 'rated' ? ['b'] : ['a', 'b'];
+      assert.deepEqual(fixture.list.data.map(row => row.id), expected, sort);
+      if (sort !== 'rated') assert.equal(fixture.list.data[0].ratingCount, 0);
+      await act(async () => fixture.list.onEndReached());
+      assert.deepEqual(fixture.list.data.map(row => row.id), [...expected, 'c']);
+      assert.deepEqual(requests, [undefined, 'page2', 'page3'].map(cursor => ({ cursor, sort })));
+    } finally {
+      await screen.close();
+      delete globalThis.fixture;
+    }
+  }
+});
+
 test('Discover defaults to Most used, restores saved browse sorts and starts text searches with Best match', async () => {
   const requests = [];
   const fixture = globalThis.fixture = {

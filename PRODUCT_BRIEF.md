@@ -2,7 +2,7 @@
 
 how u liking? lets you rate things and experiences with friends. Pick a photo of a meal, a game, a movie night, or a new find. Choose what to rate and ask invited friends for 0–5 stars. For a homemade pizza, try **Flavor**, **Crust**, and **Would order again**.
 
-The host creates and shares the round from the mobile app. Only the host and signed-in friends with an active invitation can view its private details. Start the beta with adult friend groups on iOS, followed by Android. Hosts choose the subject and questions. Photos require permission, and the app prohibits appearance ratings and abusive content.
+The host creates and shares the round from the mobile app. Only the host and signed-in friends with an active invitation can view its private details. Start with adult friend groups. The design baseline is iPhone, and the current invite-only workstation distribution is Android. Signed iPhone and TestFlight checks remain on the beta checklist. Hosts choose the subject and questions. Photos require permission, and the app prohibits appearance ratings and abusive content. [Beta status](TODO.md#private-beta-follow-ups) · [iPhone checks](TODO.md#deferred-iphone-checks)
 
 ## What to take from other apps
 
@@ -49,7 +49,7 @@ Resolve completion or rating ties newest first. Swipe right on a round card to r
 ### Counting and visibility
 
 - **Invite progress:** Count unique accounts successfully invited, even when groups overlap or the host sends twice. The numerator counts recipients with a submitted ballot. Declining clears the invitation from **To vote** and frees an audience slot. The historical count of friends invited still includes that invitation. Group edits keep past sends intact. Freeze completion and results at close, subject to account deletion and moderation policy.
-- **Average:** Give every submitted ballot and every category equal weight. Include zero scores, and round the displayed averages to one decimal place. Zero submitted ballots has no score. Three ballots with category scores of `5, 4, 5`, `4, 4, 4`, and `3, 4, 5` produce an overall score of **4.2 / 5**.
+- **Average** Give every submitted ballot and every category equal weight. Include zero scores and round displayed averages to one decimal place. Show **No ratings yet** for zero submitted ballots. Three ballots with category scores of `0, 5, 5`, `5, 4, 5`, and `5, 4, 5` produce an overall score of **4.2 / 5**.
 - **Who can see what:** The host sees named ballots, completion totals, and aggregate scores. A voter who submitted sees their own ballot and sees averages when three ballots count toward the total. Averages remain hidden from voters when a round closes below that threshold. Authorized recipients who have yet to vote see the prompt and voting status.
 
 ## Non-functional requirements
@@ -100,9 +100,11 @@ Measure how many invited people accept a friend request, get a round invite, and
 
 1. **New to the app.** On a phone without the app installed, open a friend link from Messages. Install the app, reopen the link, and sign up with an email code. Finish the original request, then let the sender invite the new account to a round. Repeat with push disabled and verify the invite appears in Activity.
 2. **Create and send.** Start on an empty Home, capture or select a photo, and move the last question to the top of a saved template. Interrupt the draft and resume. Send to overlapping groups with five unique recipients. Follow the link as an intended recipient, a signed-out recipient, and a signed-in friend outside the send. Check privacy on the link preview and photo as well as the round page.
-3. **Vote and retrieve results.** Submit three ballots, including a legitimate zero in a test case and a retry after a dropped connection. The duplicate counts once. With the example ballots above, Home shows **3 of 5 invited friends voted** in the **60–69%** band and **4.2** in the **4.0–4.4** band. Verify the host sees names and that voters see their own ballots and the authorized aggregate. Hide and restore the round, close it, and check that a late voter sees **Voting ended**.
+3. **Vote and retrieve results.** Submit the three example ballots, including the zero, and retry one after a dropped connection. The duplicate counts once. Home shows **3 of 5 invited friends voted** in the **60–69%** band and **4.2** in the **4.0–4.4** band. Verify that a voter can reopen their saved ratings when the aggregate is still private, and that the host sees names. Hide and restore the round, close it, and check that a late voter sees **Voting ended**.
 4. **Manage people and profile.** Cancel an outgoing request and decline and block a different one. Edit and delete a saved group after a send and verify the prior recipient count. Block a friend and check private links previously shared with that account. Change the username and email, sign out, sign back in, and verify continuity. Initiate account deletion from Settings and confirm that old sessions and links to the deleted host’s rounds lose access.
 5. **Share and unpublish a template.** Open the public link from a second account, copy and reorder the questions, and unpublish the original template. Confirm the original link is unavailable and existing copies and rounds preserve their questions.
+
+Verify the engineering flows with synthetic accounts before timing them with adult friend groups. Observe first use, send and vote, and finding results without coaching. Use those observations to evaluate the 60-second host and 30-second voter goals. Measure repeat hosting separately with consented beta events. [Participant protocol](docs/adr/todo/0008-beta-user-testing-and-release-evidence.md#a-session-a-tester-can-run) · [Product measurement](docs/adr/todo/0006-beta-product-analytics.md)
 
 ## Decisions before implementation
 

@@ -34,6 +34,7 @@ case "$profile" in
         filename=android-dev-fcm.apk
         ;;
     workstation)
+        unset SELF_REGISTRATION_POLICY
         export SELF_REGISTRATION_OPEN=false CRASH_REPORTS_ENABLED=false
         profile_value() { node -p 'require(process.argv[1]).build.workstation.env[process.argv[2]]' "$repo/apps/mobile/eas.json" "$1"; }
         EXPO_PUBLIC_API_URL=$(profile_value EXPO_PUBLIC_API_URL)

@@ -465,7 +465,9 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
                 void refreshPortfolio();
               }}
               onChange={row => setPage(p => p && ({ ...p,
-                items: !row.listed || (favourites && !row.favourited) ? p.items.filter(t => t.id !== row.id) : p.items.map(t => t.id === row.id ? row : t),
+                items: !row.listed || (favourites && !row.favourited) || (sort === 'rated' && row.ratingCount === 0)
+                  ? p.items.filter(t => t.id !== row.id)
+                  : p.items.map(t => t.id === row.id ? row : t),
               }))} />
           </>;
         }}

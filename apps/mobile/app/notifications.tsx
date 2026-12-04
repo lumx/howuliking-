@@ -8,7 +8,7 @@ import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/a
 import { api } from '@/api';
 import { openPushSettings, pushEnabled } from '@/push-platform';
 import { usePushSettings } from '@/push-settings';
-import { useSession } from '@/state';
+import { useData, useSession } from '@/state';
 import { listRowInsets, themedStyles, spacing, typography } from '@/theme';
 
 const choices = [
@@ -34,7 +34,9 @@ function NotificationPreferences() {
   const router = useRouter();
   const styles = useStyles();
   const { sessionId, demoMode } = useSession();
-  const [preferences, setPreferences] = useState<Preferences>();
+  const { demoPreferences, saveDemoPreference } = useData();
+  const [serverPreferences, setPreferences] = useState<Preferences>();
+  const preferences = demoMode ? demoPreferences : serverPreferences;
   const phone = usePushSettings();
   const [saving, setSaving] = useState<Preferences>({});
   const [phoneAction, setPhoneAction] = useState<{ value?: boolean }>();
@@ -91,7 +93,6 @@ function NotificationPreferences() {
   useFocusEffect(useCallback(() => {
     focused.current = true;
     if (demoMode) {
-      setPreferences(saved => saved ?? { friendActivity: true, roundInvites: true, roundUpdates: true });
       setLoadState('ready');
       return () => { focused.current = false; };
     }
@@ -107,7 +108,6 @@ function NotificationPreferences() {
   async function toggle(key: Preference, value: boolean) {
     const active = writes.current;
     if (!preferences || loadState !== 'ready' || active.has(key) || uncertain.current.size) return;
-    if (demoMode) { setPreferences(previous => previous && ({ ...previous, [key]: value })); return; }
     if (!sessionId) return;
 
     read.current?.abort();
@@ -115,11 +115,19 @@ function NotificationPreferences() {
     setSaving(Object.fromEntries(active));
     setPreferenceErrors(errors => ({ ...errors, [key]: undefined }));
     try {
+      if (demoMode) {
+        await saveDemoPreference(key, value);
+        return;
+      }
       const saved = await api.updateNotificationPreference(key, value, sessionId);
       if (active !== writes.current) return;
       // Concurrent replies contain full snapshots. Each PATCH owns only its category.
       setPreferences(previous => previous && ({ ...previous, [key]: saved[key] }));
     } catch (cause) {
+      if (demoMode) {
+        setPreferenceErrors(errors => ({ ...errors, [key]: 'Couldn’t save that preference. Try the switch again.' }));
+        return;
+      }
       const { status, message } = await describeApiError(cause, 'Couldn’t save that preference. Try the switch again.');
       if (active !== writes.current) return;
       if (writeOutcomeUncertain(status)) {

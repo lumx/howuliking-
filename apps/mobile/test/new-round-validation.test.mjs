@@ -64,7 +64,7 @@ const bridges = {
       await fixture.save?.(draft);
       fixture.saved = draft;
     };
-    export const clearRoundDraft = null, deleteDraftPhoto = photo => { if (photo) fixture.deletedPhotos.push(photo.uri); };
+    export const clearRoundDraft = async id => { fixture.clearedDraft = id; }, deleteDraftPhoto = photo => { if (photo) fixture.deletedPhotos.push(photo.uri); };
     export const copyDraftPhoto = async (_id, uri) => ({name: 'picked.jpg', uri});
     export const draftPhoto = (_id, name) => name && name !== 'missing.jpg' ? {uri:'file:///' + name} : undefined;`,
   '@/question-draft': `export * from ${JSON.stringify(import.meta.resolve('../src/question-draft.ts'))};`,
@@ -93,8 +93,13 @@ const bridges = {
   '@/components/step-list': `export * from ${JSON.stringify(import.meta.resolve('../src/components/step-list.tsx'))};`,
   '@/components/question-editor': `export * from ${JSON.stringify(import.meta.resolve('../src/components/question-editor.tsx'))};`,
   '@/components/recipient-picker': `import { createElement, Fragment } from ${react};
-    export const AudienceCount = () => null, RecipientPicker = props => { fixture.picker = props; return createElement(Fragment, null, props.intro, props.footer); };
-    export const useAudience = ({friendIds}) => ({state:'verified', audience:friendIds.map(id=>({id})), retry() {}});`,
+    export const AudienceCount = () => null, RecipientPicker = props => {
+      fixture.picker = props;
+      return createElement(Fragment, null, props.intro, props.header, props.footer);
+    };
+    export const useAudience = ({friendIds}) => ({state:'verified', audience:friendIds.map(id=>({id})), retry() {},
+      ...(friendIds.includes('unchecked') && fixture.audienceIssue)
+    });`,
   '@/components/round-send-footer': 'export const RoundSendFooter = props => { fixture.footer = props; return props.audience; };',
   '@/components/ui': `import { createElement, Fragment, useEffect, useImperativeHandle, useState } from ${react};
     const container = ({children}) => children;
@@ -319,6 +324,30 @@ test('Send round explains a missing audience and starts one valid round after se
   } finally { await app.close(); }
 });
 
+test('an audience issue disables Send round until the selection can be verified', async () => {
+  for (const [state, issue] of [
+    ['failed', 'Couldn’t check your audience.'],
+    ['verified', 'You selected 101 new friends. There is room for 100.'],
+  ]) {
+    const app = await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', pendingPrompt: 'How does it look?' }, {}, {
+      audienceIssue: { state, issue, audience: undefined },
+    });
+    try {
+      await act(async () => fixture.buttons.get('Choose friends').onPress());
+      await act(async () => fixture.picker.setFriendIds(['unchecked']));
+      assert.equal(fixture.buttons.get('Send round').disabled, true);
+      assert.ok(fixture.errors.includes(issue));
+      assert.equal(fixture.noticeAction?.label, state === 'failed' ? 'Check audience' : undefined);
+      assert.equal(fixture.uploads.length, 0);
+
+      await act(async () => fixture.picker.setFriendIds(['friend']));
+      assert.equal(fixture.buttons.get('Send round').disabled, false);
+      await act(async () => fixture.buttons.get('Send round').onPress());
+      assert.deepEqual(fixture.uploads.map(([, ids]) => ids), [['friend']]);
+    } finally { await app.close(); }
+  }
+});
+
 test('the audience action and validation scroll with the list when there is little room', async () => {
   const app = await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', pendingPrompt: 'How does it look?' });
   try {
@@ -374,13 +403,18 @@ test('a closing time in the past stays editable in the saved draft', async () =>
 test('delivery recovery still exposes the locked audience as a separate action', async () => {
   const app = await openDraft({
     title: 'Pizza', photoName: 'pizza.jpg', publishPending: true, publishRecipientIds: ['friend'],
-    friendIds: ['friend'], questions: [{ id: 'one', prompt: 'How does it look?', position: 0 }], step: 'send',
+    friendIds: ['unchecked'], questions: [{ id: 'one', prompt: 'How does it look?', position: 0 }], step: 'send',
+  }, {}, {
+    audienceIssue: { state: 'failed', issue: 'Couldn’t check your audience.', audience: undefined },
   });
   try {
     assert.equal(fixture.footer.action.label, 'Check delivery');
     await act(async () => fixture.buttons.get('View audience').onPress());
-    assert.deepEqual(fixture.picker.friendIds, ['friend']);
+    assert.deepEqual(fixture.picker.friendIds, ['unchecked']);
     assert.equal(fixture.picker.disabled, true);
+    assert.equal(fixture.buttons.get('Back to delivery').disabled, false);
+    await act(async () => fixture.buttons.get('Back to delivery').onPress());
+    assert.equal(fixture.footer.action.label, 'Check delivery');
     assert.equal(fixture.uploads.length, 0);
   } finally { await app.close(); }
 });
@@ -529,4 +563,32 @@ test('leaving during photo selection preserves the source after a committed save
     assert.deepEqual(fixture.deletedPhotos, shouldSave ? [] : ['file:///picked.jpg']);
     assert.equal(fixture.saved?.photoName, shouldSave ? 'picked.jpg' : undefined);
   }
+});
+
+
+test('sending from the demo composer saves a local round and displays its receipt without queuing a remote upload', async () => {
+  const publications = [];
+  const app = await openDraft({
+    title: 'Pizza tasting', photoName: 'pizza.jpg', idempotencyKey: 'pizza-draft',
+    questions: [{ id: 'q1', prompt: 'Flavor', position: 0 }], friendIds: ['p-1', 'p-2'],
+  }, {}, {
+    session: { user: { id: 'me', username: 'demo' }, sessionId: 'demo:me', demoMode: true },
+    data: {
+      templates: [],
+      async publishDemoRound(draft, friends) {
+        publications.push({ key: draft.idempotencyKey, photo: draft.photoName, friends });
+        return { round: { id: 'local-round', title: draft.title }, invitedCount: friends.length };
+      },
+    },
+  });
+  try {
+    await act(async () => fixture.buttons.get('Choose friends').onPress());
+    await act(async () => fixture.buttons.get('Send round').onPress());
+    assert.deepEqual(publications, [{ key: 'pizza-draft', photo: 'pizza.jpg', friends: ['p-1', 'p-2'] }]);
+    assert.deepEqual(fixture.uploads, []);
+    assert.equal(fixture.clearedDraft, 'me');
+    assert.ok(fixture.buttons.has('Go to My rounds'));
+    assert.ok(fixture.buttons.has('View round'));
+    assert.match(fixture.text.join(' '), /demo friends selected.*Saved on this device/);
+  } finally { await app.close(); }
 });

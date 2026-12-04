@@ -22,6 +22,13 @@ select exists(select 1 from information_schema.columns where table_schema = :'sc
     \set trace_columns ''
     \set trace_values ''
 \endif
+select exists(select 1 from information_schema.columns where table_schema = :'schema'
+              and table_name = 'push_devices' and column_name = 'supports_round_delivery') as has_round_delivery \gset
+\if :has_round_delivery
+    \set round_delivery 'd.supports_round_delivery'
+\else
+    \set round_delivery 'false'
+\endif
 insert into push_deliveries(activity_id, device_id :trace_columns)
 select i.activity_id, d.id :trace_values from notification_intents i
 join activity_items a on a.id = i.activity_id
@@ -29,7 +36,7 @@ join accounts u on u.id = a.user_id and u.deleted_at is null and u.suspended_at 
 join push_devices d on d.user_id = a.user_id
 left join notification_preferences n on n.user_id = a.user_id
 where (d.registered_xid is null or pg_visible_in_snapshot(d.registered_xid, i.registrations))
-  and (a.kind not in ('ROUND_SENT', 'ROUND_REMINDER') or d.supports_round_delivery)
+  and (a.kind not in ('ROUND_SENT', 'ROUND_REMINDER') or :round_delivery)
   and case
       when a.kind in ('FRIEND_REQUEST','FRIEND_ACCEPTED') then coalesce(n.friend_activity, true)
       when a.kind in ('ROUND_INVITE','ROUND_REMINDER') then coalesce(n.round_invites, true)

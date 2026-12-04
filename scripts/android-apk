@@ -28,6 +28,18 @@ if [[ -z "$android_java_home" || ! -x "$android_java_home/bin/java" ]]; then
 fi
 export JAVA_HOME="$android_java_home"
 
+cpu_prefix=()
+if [[ -n "${MOBILE_ANDROID_CPUSET:-}" ]]; then
+    if [[ ! "$MOBILE_ANDROID_CPUSET" =~ ^[0-9][0-9,:-]*$ ]] || ! command -v taskset >/dev/null \
+        || ! taskset --cpu-list "$MOBILE_ANDROID_CPUSET" true 2>/dev/null; then
+        echo "MOBILE_ANDROID_CPUSET needs Linux taskset and an available CPU list." >&2
+        exit 1
+    fi
+    cpu_prefix=(taskset --cpu-list "$MOBILE_ANDROID_CPUSET")
+    # An existing Gradle daemon could be running outside the assigned CPUs.
+    gradle_options+=(--no-daemon)
+fi
+
 case "${MOBILE_ANDROID_ABI:-$(uname -m)}" in
     arm64|arm64-v8a) abi=arm64-v8a ;;
     x86_64) abi=x86_64 ;;
@@ -35,7 +47,7 @@ case "${MOBILE_ANDROID_ABI:-$(uname -m)}" in
 esac
 
 if $prebuild || [[ ! -x android/gradlew ]]; then
-    pnpm exec expo prebuild --platform android --no-install
+    "${cpu_prefix[@]}" pnpm exec expo prebuild --platform android --no-install
 fi
 
 expected_id="$(node -p 'require("./app.json").expo.android.package + ".local"')"
@@ -45,10 +57,10 @@ if [[ "$generated_id" != "$expected_id" ]]; then
     exit 1
 fi
 
-# Reuse the Gradle daemon and caches. Bundle only the emulator's ABI.
+# Reuse the Gradle caches. Bundle only the emulator's ABI.
 (
     cd android
-    ./gradlew "${gradle_options[@]}" "-PreactNativeArchitectures=$abi"
+    "${cpu_prefix[@]}" ./gradlew "${gradle_options[@]}" "-PreactNativeArchitectures=$abi"
 )
 artifact_dir=../../.dev/mobile
 mkdir -p "$artifact_dir"

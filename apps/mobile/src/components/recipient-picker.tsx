@@ -60,7 +60,7 @@ export function AudienceCount({ count, remaining }: { count: number; remaining?:
   const styles = useStyles();
   const available = remaining === undefined ? undefined : remaining - count;
   const capacity = available === 0 ? ' · Audience limit reached'
-    : available !== undefined && available > 0 && available <= 5 ? ` · Room for ${available} more` : '';
+    : available !== undefined && available > 0 ? ` · Room for ${available} more` : '';
   const message = `Private · ${count} selected${capacity}`;
   useEffect(() => {
     if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });

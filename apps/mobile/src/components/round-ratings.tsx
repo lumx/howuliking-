@@ -129,16 +129,16 @@ function RatingRow({ question, score, average, testID, author }: {
 
 export function RatingSummary({ questions, summary, ownBallot, hostName, isHost, closed }: {
   questions: Questions;
-  summary: Summary;
+  summary?: Summary;
   ownBallot: RoundResults['ownBallotDetails'];
   hostName: string;
   isHost: boolean;
   closed: boolean;
 }) {
   const styles = useStyles();
-  const showAverages = isHost ? summary.votedCount > 0 : summary.average != null;
+  const showAverages = summary && (isHost ? summary.votedCount > 0 : summary.average != null);
   if (!showAverages && (isHost || !ownBallot)) return null;
-  const averages = new Map(summary.questions?.map(({ questionId, average }) => [questionId, average]));
+  const averages = new Map(summary?.questions?.map(({ questionId, average }) => [questionId, average]));
   const ownScores = new Map(ownBallot?.scores.map(({ questionId, score }) => [questionId, score]));
 
   return <View style={styles.summary}>

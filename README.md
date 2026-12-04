@@ -37,7 +37,7 @@ podman machine start
    ./scripts/dev android local
    ```
 
-Create a test account or sign in using a synthetic email address. Read the code in the [local Mailpit inbox](http://127.0.0.1:18025). The Mac and the USB-forwarded Android app reach Spring on port 8080 and S3Mock on 9090 directly. Only sign-in uses local Nginx on port 4433. It adds `Cache-Control: no-store`, which the pinned Kratos release omits on successful registration and login. Spring account cleanup uses the Kratos admin listener on port 4434. Both ports bind to loopback. `./scripts/dev auth:down` stops the auth stack and keeps the local identity volume. Generated signing keys live in the ignored `.data/auth` directory.
+Create a test account or sign in using a synthetic email address. Read the code in the [local Mailpit inbox](http://127.0.0.1:18025). The Mac and the USB-forwarded Android app reach Spring on port 8080 and S3Mock on 9090 directly. Only sign-in uses local Nginx on port 4433. It adds `Cache-Control: no-store`, which the pinned Kratos release omits on successful registration and login. Spring account cleanup uses the Kratos admin listener on port 4434. Both ports bind to loopback. `./scripts/dev auth:down` stops the auth stack and keeps the local identity volume. Generated keys live in the ignored `.data/auth` directory. Compose prepares an owner-only signing key in a dedicated volume for Kratos, and Spring reads the exported public verification document.
 
 If the former `howuliking-auth` project is still running, stop its containers before the first consolidated startup. Compose reuses `howuliking-auth_identities`, the signing files under `.data/auth`, and the existing `howuliking_postgres` and `howuliking_s3mock` volumes.
 
@@ -45,7 +45,7 @@ The local iOS profile generates a simulator-only Keychain entitlement. If you ha
 
 Use `./scripts/dev mobile:doctor [ios|android]` to check local services and simulator connectivity, and `./scripts/dev mobile:relaunch {ios|android} [simulator-id]` to restart the app while keeping its data. On Android, `./scripts/dev android:ports [serial]` forwards the API, Kratos and staged uploads over ADB. Pass the physical USB serial explicitly for the device rehearsal.
 
-For a release-mode check without Metro, run `./scripts/dev ios:release [simulator-udid]` to build and install on a booted iOS simulator. On Android, run `./scripts/dev android:apk`, then `./scripts/dev android:install [serial]`. Set `MOBILE_ANDROID_ABI` to the connected device’s ABI when it differs from the emulator default. The local APK uses the selected ABI and lives in `.dev/mobile/android-local.apk`. Use `--offline` when Gradle dependencies are cached and `--prebuild` when Android native Expo settings change.
+For a release-mode check without Metro, run `./scripts/dev ios:release [simulator-udid]` to build and install on a booted iOS simulator. On Android, run `./scripts/dev android:apk`, then `./scripts/dev android:install [serial]`. Set `MOBILE_ANDROID_ABI` to the connected device’s ABI when it differs from the emulator default. The local APK uses the selected ABI and lives in `.dev/mobile/android-local.apk`. Use `--offline` when Gradle dependencies are cached and `--prebuild` when Android native Expo settings change. On Linux, set `MOBILE_ANDROID_CPUSET` to put the local APK build on specific CPUs during a concurrent benchmark. [Workstation capacity checks](docs/runbooks/workstation-benchmarks.md#android-build-contention--3-december-2026)
 
 The Maven reactor packages the API, notification worker, shared event contract and one migration job. The root Dockerfile builds the `api-local`, `notification-service` and `migrate` targets from source. Build the hosted API with `docker build --target api .` and select `dev` or `prod` at runtime.
 
@@ -74,7 +74,11 @@ For a checkout with legacy local photos, stop Spring before switching storage. C
 
 ### Review the local app
 
-Both review builds use the local services above. Android needs `adb reverse` for API, authentication, and signed uploads on ports 8080, 4433, and 9090. The local Android scripts set up those mappings. Find the latest sign-in code for each test account in the local mail sink. [Mailpit](http://127.0.0.1:18025)
+For a UI walkthrough with populated fixtures, open a local development client using `EXPO_PUBLIC_DEMO_MODE=true ./scripts/dev mobile local`. Use a synthetic address and any six-digit code at the demo sign-in, then finish the demo profile. On a fresh demo, vote on **Karaoke warm-up** with three scores including zero to bring the count to three. Reopen your saved ballot from **Profile → Your activity**. **Sunday sing-along** shows a closed ballot whose group averages are private. **Notifications → Throwback playlist** shows a missed voting window. In **My rounds**, open **Friday night duet** for named host ballots and **Open mic rehearsal** for a round with zero votes. Try hiding it and restoring it through **Include hidden**. The app loads the starter fixtures once and keeps demo votes, hidden rounds, templates, groups, preferences, and the demo profile on the device across reloads and sign-ins.
+
+To add a demo round, choose a photo, add questions, pick demo recipients and send from **New round**. The round opens in **My rounds** with its photo, selected deadline, and unique audience count. Demo rounds and edits stay on this device. Use a signed local session to send real invitations and exercise the server. Deleting the demo account or clearing app storage removes its saved data. [Demo settings](docs/configuration.md#mobile-build-settings-and-shipped-policy)
+
+For a signed rehearsal, start the local services above and launch the app with demo mode disabled. Android needs `adb reverse` for API, authentication, and signed uploads on ports 8080, 4433, and 9090. The local Android scripts set up those mappings. Find the latest sign-in code for each test account in the local mail sink. [Mailpit](http://127.0.0.1:18025)
 
 ```sh
 node scripts/test-local-auth.mjs --seed-review
@@ -200,7 +204,7 @@ For a database upgrade, check the ballot-to-recipient preflight and the document
 
 ## Private beta mobile releases
 
-Firebase push is required in every Android and iOS mobile release. Delivery requires the device's notification permission and the tester's explicit opt-in. The planned merge pipeline builds signed Android APKs for private Cloudflare R2 downloads and signed iOS builds for TestFlight once Apple signing and APNs are ready. [Private beta release procedure](docs/runbooks/android-push-release-check.md#private-beta-release)
+Build the signed Android workstation APK for the invited cohort and verify an in-place upgrade before sharing the versioned download and checksum through Cloudflare. The APK uses the existing invite-only API and sign-in origins. Firebase push configuration is required in the artifact. Delivery also requires device permission and the tester's explicit opt-in. Qualify handset delivery and store builds separately. [Build and handset checks](docs/runbooks/android-push-release-check.md#private-beta-release) · [Cloudflare distribution](docs/runbooks/android-push-release-check.md#share-the-verified-android-apk)
 
 ## Configure store builds
 

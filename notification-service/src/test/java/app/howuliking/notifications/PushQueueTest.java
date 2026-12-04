@@ -759,24 +759,28 @@ class PushQueueTest {
                 values (:id,:device,3,'infinity')
                 """).param("id", activity).param("device", queued).update();
         // The source cluster has advanced well beyond the destination. The second binding was uncommitted at event time.
-        jdbc.sql("update push_devices set registered_xid='9000000000' where id=:id").param("id", kept).update();
+        jdbc.sql("update push_devices set registered_xid='9000000000', supports_round_delivery=true where id=:id")
+                .param("id", kept).update();
         jdbc.sql("update push_devices set registered_xid='9000000001' where id=:id").param("id", late).update();
         jdbc.sql("""
                 insert into notification_intents(activity_id,batch_id,registrations,origin_trace_id,origin_span_id)
                 values (:id,gen_random_uuid(),'9000000001:9000000002:9000000001',repeat('c',32),repeat('d',16))
                 """).param("id", activity).update();
+        UUID roundSent = jdbc.sql("""
+                insert into activity_items(user_id,kind,entity_id) values (:user,'ROUND_SENT',gen_random_uuid()) returning id
+                """).param("user", owner).query(UUID.class).single();
+        jdbc.sql("""
+                insert into notification_intents(activity_id,batch_id,registrations)
+                values (:id,gen_random_uuid(),'9000000001:9000000002:9000000001')
+                """).param("id", roundSent).update();
         String database = "restored_push";
         String user = postgres.getUsername();
-        postgres.copyFileToContainer(MountableFile.forHostPath(Path.of("../scripts/restore-push-audience.sql").toAbsolutePath()),
-                "/tmp/restore-push-audience.sql");
         try {
             runPostgres("pg_dump", "-U", user, "-Fc", "-f", "/tmp/source.dump", postgres.getDatabaseName());
             runPostgres("createdb", "-U", user, database);
             runPostgres("pg_restore", "-U", user, "-d", database, "--exit-on-error", "/tmp/source.dump");
-            runPostgres("psql", "-U", user, "-d", database, "-X", "-v", "schema=howuliking", "-f", "/tmp/restore-push-audience.sql");
-
-            var restoredSource = new DriverManagerDataSource("jdbc:postgresql://" + postgres.getHost() + ":"
-                    + postgres.getMappedPort(5432) + "/" + database, user, postgres.getPassword());
+            recoverPushAudience(database);
+            var restoredSource = restoreDataSource(database);
             restoredSource.setSchema("howuliking");
             var restored = JdbcClient.create(restoredSource);
             assertThat(restored.sql("select count(*) from push_devices where id=:id")
@@ -786,8 +790,11 @@ class PushQueueTest {
             assertThat(restored.sql("""
                     select attempts=3 and next_attempt_at='infinity' from push_deliveries where activity_id=:id and device_id=:device
                     """).param("id", activity).param("device", queued).query(Boolean.class).single()).isTrue();
-            assertThat(restored.sql("select origin_trace_id || origin_span_id from push_deliveries where device_id=:id")
-                    .param("id", kept).query(String.class).single()).isEqualTo("c".repeat(32) + "d".repeat(16));
+            assertThat(restored.sql("select origin_trace_id || origin_span_id from push_deliveries where activity_id=:activity and device_id=:id")
+                    .param("activity", activity).param("id", kept).query(String.class).single())
+                    .isEqualTo("c".repeat(32) + "d".repeat(16));
+            assertThat(restored.sql("select device_id from push_deliveries where activity_id=:id")
+                    .param("id", roundSent).query(UUID.class).list()).containsExactly(kept);
             UUID next = restored.sql("""
                     insert into activity_items(user_id,kind,entity_id) values (:user,'FIRST_BALLOT',gen_random_uuid()) returning id
                     """).param("user", owner).query(UUID.class).single();
@@ -800,8 +807,58 @@ class PushQueueTest {
             assertThat(restored.sql("select device_id from push_deliveries where activity_id=:id")
                     .param("id", next).query(UUID.class).list()).containsExactlyInAnyOrder(kept, late, queued);
         } finally {
-            jdbc.sql("delete from activity_items where id=:id").param("id", activity).update();
+            jdbc.sql("delete from activity_items where id in (:ids)").param("ids", List.of(activity, roundSent)).update();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {26, 56})
+    void logicalRestoreAcceptsSchemasBeforeRoundDelivery(int version) throws Exception {
+        String database = "restored_push_v" + version;
+        runPostgres("createdb", "-U", postgres.getUsername(), database);
+        var source = restoreDataSource(database);
+        Flyway.configure().dataSource(source).schemas("howuliking").target(Integer.toString(version)).load().migrate();
+        source.setSchema("howuliking");
+        var restored = JdbcClient.create(source);
+        UUID owner = restored.sql("""
+                insert into accounts(id,auth_subject) values (gen_random_uuid(),gen_random_uuid()::text) returning id
+                """)
+                .query(UUID.class).single();
+        UUID kept = restored.sql("""
+                insert into push_devices(id,user_id,token,registered_xid)
+                values (gen_random_uuid(),:owner,'legacy-kept','9000000000') returning id
+                """).param("owner", owner).query(UUID.class).single();
+        restored.sql("""
+                insert into push_devices(id,user_id,token,registered_xid)
+                values (gen_random_uuid(),:owner,'legacy-late','9000000001')
+                """).param("owner", owner).update();
+        UUID activity = restored.sql("""
+                insert into activity_items(user_id,kind,entity_id) values (:owner,'ROUND_INVITE',gen_random_uuid()) returning id
+                """).param("owner", owner).query(UUID.class).single();
+        restored.sql("""
+                insert into notification_intents(activity_id,batch_id,registrations)
+                values (:id,gen_random_uuid(),'9000000001:9000000002:9000000001')
+                """).param("id", activity).update();
+
+        recoverPushAudience(database);
+
+        assertThat(restored.sql("select device_id from push_deliveries where activity_id=:id")
+                .param("id", activity).query(UUID.class).list()).containsExactly(kept);
+        assertThat(restored.sql("select count(*) from notification_intents").query(Long.class).single()).isZero();
+        assertThat(restored.sql("select count(*) from push_devices where registered_xid is not null").query(Long.class).single())
+                .isZero();
+    }
+
+    private static DriverManagerDataSource restoreDataSource(String database) {
+        return new DriverManagerDataSource("jdbc:postgresql://" + postgres.getHost() + ":"
+                + postgres.getMappedPort(5432) + "/" + database, postgres.getUsername(), postgres.getPassword());
+    }
+
+    private static void recoverPushAudience(String database) throws Exception {
+        postgres.copyFileToContainer(MountableFile.forHostPath(Path.of("../scripts/restore-push-audience.sql").toAbsolutePath()),
+                "/tmp/restore-push-audience.sql");
+        runPostgres("psql", "-U", postgres.getUsername(), "-d", database, "-X", "-v", "schema=howuliking",
+                "-f", "/tmp/restore-push-audience.sql");
     }
 
     private static void runPostgres(String... command) throws Exception {

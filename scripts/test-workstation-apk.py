@@ -26,6 +26,24 @@ class ApkTest(unittest.TestCase):
             client.write_text("export const version = 2")
             self.assertNotEqual(original, settings["mobile_source_hash"](inputs))
 
+    def test_workstation_runtime_requires_exact_origins_and_private_settings(self):
+        origins = {"EXPO_PUBLIC_API_URL": "https://api.example.test",
+                   "EXPO_PUBLIC_AUTH_URL": "https://auth.example.test"}
+        source_hash = "1" * 64
+        extra = {"profile": "dev", "firebasePush": {"android": True, "ios": False}, "pushFixture": False,
+                 "mobileSourceSha256": source_hash, "apiBaseUrl": origins["EXPO_PUBLIC_API_URL"],
+                 "authBaseUrl": origins["EXPO_PUBLIC_AUTH_URL"], "serverAdmission": False,
+                 "registrationOpen": False, "crashReporting": {"smoke": False}}
+        verify = settings["verify_workstation_runtime"]
+        verify(extra, origins, source_hash)
+        for field, value in (("apiBaseUrl", "https://unintended.example.test"),
+                             ("authBaseUrl", origins["EXPO_PUBLIC_AUTH_URL"] + "/wrong-path"),
+                             ("serverAdmission", True), ("registrationOpen", True),
+                             ("crashReporting", {"smoke": False, "dsn": "https://example.test/1"}),
+                             ("pushFixture", True), ("mobileSourceSha256", "2" * 64)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify({**extra, field: value}, origins, source_hash)
+
     def test_apk_must_have_one_trusted_valid_signer(self):
         sdk = Path(os.environ.get("ANDROID_HOME", ""))
         tools = sorted((sdk / "build-tools").glob("*/apksigner"))

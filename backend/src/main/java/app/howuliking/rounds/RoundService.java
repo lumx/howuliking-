@@ -304,7 +304,7 @@ public class RoundService {
                 state.host() ? Round.RoleEnum.HOST : Round.RoleEnum.VOTER,
                 state.voted(), state.declined(), state.host() && state.hidden(), state.openedAt(), state.closesAt())
                 .shareUrl(state.host() ? publicUrl + "/r/" + id : null)
-                .remindedCount(state.host() ? state.remindedCount() : null);
+                .remindedCount(state.host() ? Objects.requireNonNullElse(state.remindedCount(), 0) : null);
     }
 
     public RoundState view(UUID viewer, UUID id) {

@@ -9,7 +9,7 @@ const bridges = {
   'expo-crypto': 'export { randomUUID } from "node:crypto"',
   'react-native': 'export const AppState = {get currentState() {return globalThis.roundFixture.appState ?? "background"}, addEventListener:(_, listener) => { globalThis.roundFixture.reconcile = listener; return {remove(){}} }}',
   '@/api': 'export const {api} = globalThis.roundFixture; export const isApiSessionCurrent = () => true',
-  '@/state': 'export const useSession = () => ({user:{id:"account"}, sessionId:"session"})',
+  '@/state': 'export const useSession = () => ({user:{id:"account"}, sessionId:"session", demoMode: globalThis.roundFixture.demoMode})',
   '@/product-analytics': 'const begin = () => () => {}; export const useProductAnalytics = () => ({begin})',
   '@/diagnostic-events': 'export const beginDiagnostic = () => ({finish: event => globalThis.roundFixture.events.push(event)})',
   '@/api-errors': 'export const describeApiError = async (error, fallback) => ({...error, message:fallback})',
@@ -19,7 +19,8 @@ const bridges = {
     export const roundReceiptStorageKey = () => 'receipt', roundUploadStorageKey = () => 'job';
     export const draftPhoto = (id, name) => name && ({uri:'file:///' + name});
     export const saveRoundDraft = (id, draft) => globalThis.roundFixture.storage.setItem('draft', JSON.stringify(draft));
-    export const clearRoundDraft = () => globalThis.roundFixture.storage.removeItem('draft');`,
+    export const clearRoundDraft = () => globalThis.roundFixture.storage.removeItem('draft');
+    export const clearPendingRoundUpload = () => globalThis.roundFixture.storage.removeItem('job');`,
   '@/photo-uploads': `
     export const discardUploadFiles = (key) => globalThis.roundFixture.discarded.push(key);
     export const failedPhotoTransfers = async () => globalThis.roundFixture.failedVariants, stopPhotoTransfer = async () => {};
@@ -430,4 +431,23 @@ test('upload bytes fill the bar and a full transfer waits for server confirmatio
     fixture.percent = undefined;
     await app.close();
   }
+});
+
+
+test('demo startup discards only a legacy stuck remote upload and preserves the draft', async t => {
+  saved.clear();
+  saved.set('job', JSON.stringify({ key: 'legacy' }));
+  saved.set('draft', JSON.stringify(draft));
+  fixture.demoMode = true;
+  const prepare = t.mock.method(fixture, 'prepareUpload');
+  const app = await mount();
+  try {
+    assert.equal(app.state.loading, false);
+    assert.equal(app.state.pending, false);
+    assert.equal(saved.has('job'), false);
+    assert.deepEqual(JSON.parse(saved.get('draft')), draft);
+    await act(async () => app.state.start(draft, ['p-1']));
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(saved.has('job'), false);
+  } finally { fixture.demoMode = false; await app.close(); }
 });

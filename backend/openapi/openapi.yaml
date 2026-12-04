@@ -2448,7 +2448,12 @@ components:
         closesAt:
           type: "string"
           format: "date-time"
-        remindedCount: {type: integer, format: int32, minimum: 1}
+        remindedCount:
+          type: integer
+          format: int32
+          minimum: 0
+          description: "Present for hosts on servers that support round reminders. Zero means no reminder has been sent."
+          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
         shareUrl:
           type: "string"
           nullable: true

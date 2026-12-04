@@ -4,31 +4,34 @@ import { useProductAnalytics } from '@/product-analytics';
 import { randomUUID as analyticsVisitId } from 'expo-crypto';
 import { privateViewTiming, writeOutcomeUncertain } from '@/client-policy';
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, BackHandler, Platform, ScrollView, Pressable, Share, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, AppState, BackHandler, Image, Platform, ScrollView, Pressable, Share, Text, View, useWindowDimensions, type ImageProps } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pendingInvites, type InviteAttempt } from '@/pending-invites';
 import { addNetworkStateListener, getNetworkStateAsync, type NetworkState } from 'expo-network';
 import { Redirect, useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useFocusedReload } from '@/use-focused-reload';
-import { ResponseError, RoundsApi, VotingApi, type Round, type RoundResults, type Score } from '@howuliking/api-client';
+import { ResponseError, RoundsApi, VotingApi, type BallotReceipt, type Round, type RoundResults, type Score } from '@howuliking/api-client';
 import { api, createApiConfiguration, isApiSessionCurrent, newIdempotencyKey } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { RoundAccess, roundRouteId } from '@/round-access';
 import { formatVotingDeadline } from '@/round-deadline';
 import { roundNotificationParams, roundReturnPath } from '@/auth-return';
+import { demoRoundResults, type DemoRoundEntry } from '@/demo-data';
+import { demoRoundPhoto } from '@/demo-photos';
 import { AuthenticatedImage } from '@/media';
 import { clearPendingBallot, readPendingBallot, savePendingBallot } from '@/pending-ballot';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
 import { SubmittedBallots } from '@/components/submitted-ballots';
 import { RatingScoreboard, RatingSummary, RoundBallot, RoundHighlight } from '@/components/round-ratings';
+import { maxScore } from '@/components/star-score';
 import { AllVotesSticker } from '@/components/all-votes-sticker';
 import { RoundUnavailable } from '@/components/round-unavailable';
 import { ActionFooter, Button, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScrollScreen } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import { SafetyReportDialog } from '@/components/safety-report-dialog';
 import { AudienceCount, RecipientPicker, useAudience } from '@/components/recipient-picker';
-import { useSession } from '@/state';
+import { useData, useSession } from '@/state';
 import { testIds } from '@/test-ids';
 import { useMarkActivityAfterLoad } from '@/activity-read';
 import { foregroundPush } from '@/foreground-notifications';
@@ -59,9 +62,18 @@ export default function RoundScreen() {
     params: { id, ...context } }} />;
   if (sessionError || !user?.username) return <Redirect href={{ pathname: '/(auth)/profile-setup',
     params: { redirect: returnPath } }} />;
+  if (demoMode) return <DemoRoundScreen key={id} id={id} accountId={user.id} returnPath={returnPath} />;
   return <RoundDetail key={sessionId + ':' + id + ':' + (pushInvite ?? '')} id={id} pushInvite={pushInvite}
     readNotificationId={context.readNotificationId} returnPath={returnPath}
     sessionId={sessionId} accountId={user.id} fromNotification={fromNotification} />;
+}
+
+function DemoRoundScreen({ id, accountId, returnPath }: { id: string; accountId: string; returnPath: string }) {
+  const { demoRounds, voteInDemoRound } = useData();
+  const entry = demoRounds.find(({ round }) => round.id === id);
+  if (!entry) return <RoundUnavailable fromNotification={false} />;
+  return <RoundDetail id={id} accountId={accountId} returnPath={returnPath} fromNotification={false}
+    demo={{ entry, vote: scores => voteInDemoRound(id, scores) }} />;
 }
 
 function LoadingRound() {
@@ -73,13 +85,19 @@ function LoadingRound() {
   </ScrollScreen>;
 }
 
-function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId, fromNotification, returnPath }: {
+function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId, fromNotification, returnPath, demo }: {
   id: string; pushInvite?: string; sessionId?: string; accountId: string; readNotificationId?: string; fromNotification: boolean; returnPath: string;
+  demo?: { entry: DemoRoundEntry; vote: (scores: Score[]) => Promise<void> };
 }) {
   const router = useRouter();
+  const { signOut } = useSession();
   const styles = useStyles();
-  const [round, setRound] = useState<Round>();
-  const [results, setResults] = useState<RoundResults>();
+  const [remoteRound, setRound] = useState<Round>();
+  const [remoteResults, setResults] = useState<RoundResults>();
+  const [savedBallot, setSavedBallot] = useState<RoundResults['ownBallotDetails']>();
+  const round = demo?.entry.round ?? remoteRound;
+  const results = demo ? demoRoundResults(demo.entry) : remoteResults;
+  const ownBallot = demo ? results?.ownBallotDetails : savedBallot;
   const [celebrate, setCelebrate] = useState(false);
   const clearCelebration = useCallback(() => setCelebrate(false), []);
   const [scores, setScores] = useState<Record<string, number>>({});
@@ -89,6 +107,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   const [showBallots, setShowBallots] = useState(false);
   const [ballotsError, setBallotsError] = useState('');
   const requestBallots = useRef<(include: boolean) => void>(undefined);
+  const reloadResults = useRef<() => void>(undefined);
   const [unavailable, setUnavailable] = useState(false);
   const [signInRequired, setSignInRequired] = useState(false);
   const [inviting, setInviting] = useState(false);
@@ -165,7 +184,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   const canSeeResults = isHost || Boolean(round?.voted);
   const closed = round?.status === 'CLOSED' || results?.status === 'CLOSED';
   const canVote = Boolean(round && !canSeeResults && !closed && !round.declined);
-  const canEditReview = canVote && access.valid && reviewing && !ballotAttempt.current && !busy;
+  const canEditReview = canVote && (demo || access.valid) && reviewing && !ballotAttempt.current && !busy;
   useFocusEffect(useCallback(() => {
     if (!canEditReview) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -192,7 +211,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
     setShowBallots(false);
     setBallotsError('');
     requestBallots.current = undefined;
+    reloadResults.current = undefined;
     setResults(undefined);
+    setSavedBallot(undefined);
     setDialog(undefined);
     setActionError('');
     setShareError('');
@@ -292,6 +313,8 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           }
         }
         setResults(value);
+        const receipt = value.ownBallotDetails ?? value.ownBallot;
+        setSavedBallot(receipt && { scores: receipt.scores, submittedAt: receipt.submittedAt });
         setError('');
         if (named) setBallotsError('');
         nextCheck = closed ? privateViewTiming.roundPollMs : interval;
@@ -391,6 +414,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
         closed = value.status === 'CLOSED';
         // A detail read cannot renew previously displayed averages.
         setResults(undefined);
+        if (value.role !== 'VOTER' || !value.voted) setSavedBallot(undefined);
         etag = undefined;
         if (!verified(start, closed)) return;
         if (recoveredVote) {
@@ -403,6 +427,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
         host = value.role === 'HOST';
         interval = host ? privateViewTiming.openHostPollMs : privateViewTiming.roundPollMs;
         if (host) requestBallots.current = readNamed;
+        reloadResults.current = () => {
+          if (active && isForeground() && access.valid) void refreshResults();
+        };
         if (host || value.voted) {
           void checkResults(signal);
         } else {
@@ -462,7 +489,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
       setCelebrate(false);
       setShowBallots(false);
       requestBallots.current = undefined;
+      reloadResults.current = undefined;
       setResults(undefined);
+      setSavedBallot(undefined);
       setDialog(undefined);
       pause();
       appState.remove();
@@ -524,8 +553,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           denyAccess(404);
           return;
         }
-        if (latest.remindedCount != null && writeOutcomeUncertain(problem.status)) {
-          showReminderResult(latest.remindedCount);
+        const remindedCount = latest.remindedCount ?? 0;
+        if (remindedCount > 0 && writeOutcomeUncertain(problem.status)) {
+          showReminderResult(remindedCount);
           return;
         }
         retry();
@@ -548,13 +578,19 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
 
   if (unavailable) return <RoundUnavailable fromNotification={fromNotification} />;
 
-  if (!round || round.id !== id || !access.valid) {
+  if (!round || round.id !== id || (!demo && !access.valid)) {
     return (
       <ScrollScreen accent="round">
         <ScreenHeader banner="round" title="Round" back={{ onPress: () => exitScreen(router) }} />
-        {signInRequired ? <ErrorState message="Sign in again to continue." action={{ label: 'Sign in', onPress: () => {
-          router.replace({ pathname: '/(auth)/sign-in', params: { redirect: returnPath } });
-        } }} /> : error ? <ErrorState message={offline ? 'You’re offline. Reconnect to load this round.' : error}
+        {signInRequired ? <ErrorState message={actionError || 'Sign in again to continue.'} action={{ label: 'Sign in', disabled: busy,
+          onPress: () => { void run(async () => {
+            try {
+              await signOut();
+            } finally {
+              // Sign in offers a storage retry when the saved session could not be cleared.
+              router.replace({ pathname: '/(auth)/sign-in', params: { redirect: returnPath } });
+            }
+          }, 'Couldn’t open sign-in. Try again.'); } }} /> : error ? <ErrorState message={offline ? 'You’re offline. Reconnect to load this round.' : error}
           action={{ label: 'Try again', onPress: retry }} />
           : <Text accessibilityLiveRegion="polite" style={styles.note}>Loading round…</Text>}
       </ScrollScreen>
@@ -568,7 +604,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   const hostName = round.host.displayName;
   const summary = results?.summary;
   const ballots = isHost && summary ? results?.ballots : undefined;
-  const deadline = closed ? 'Voting ended' : `Closes ${formatVotingDeadline(round.closesAt)}`;
+  const deadline = closed ? 'Voting ended' : round.closesAt ? `Closes ${formatVotingDeadline(round.closesAt)}` : 'No voting deadline';
 
   function openReport(form: 'report' | 'reportPhoto') {
     setActionError('');
@@ -589,7 +625,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
         setDialog(undefined);
         shareInviteLink();
       }} />}
-      {!closed && !round?.remindedCount && <Button label="Remind friends to vote" variant="secondary"
+      {!closed && sessionId && round?.remindedCount === 0 && <Button label="Remind friends to vote" variant="secondary"
         onPress={() => setDialog({
           label: 'Send reminder',
           variant: 'primary',
@@ -640,7 +676,12 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   }
 
   function selectScore(id: string, score: number) {
+    if (scores[id] === score) return;
     setScores((current) => ({ ...current, [id]: score }));
+    if (Platform.OS === 'android') {
+      const question = round?.questions.find(question => question.id === id);
+      if (question) AccessibilityInfo.announceForAccessibility(`Selected ${score} out of ${maxScore} for ${question.label}`);
+    }
   }
 
   function shareInviteLink() {
@@ -699,6 +740,16 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
 
   function submit() {
     if (!round || !canVote || ballotReadFailed || (ballotAttempt.current ? !resubmitReady : !answered)) return;
+    if (demo) {
+      void run(async () => {
+        await demo.vote(round.questions.map(({ id: questionId }) => ({ questionId, score: scores[questionId] })));
+        setReviewing(false);
+        list.current?.scrollTo({ y: 0, animated: false });
+        playHaptic('vote');
+        AccessibilityInfo.announceForAccessibility('Your ratings are saved.');
+      }, 'Couldn’t save your ratings on this device. Try again.');
+      return;
+    }
     void run(async () => {
       const previous = ballotAttempt.current;
       const ratings = previous ?? round.questions.map(({ id: questionId }) => ({ questionId, score: scores[questionId] }));
@@ -716,8 +767,8 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
       const grant = currentGrant();
       const attribution = pushInvite && grant && grant === attemptGrant.current
         ? { dispatchId: pushInvite, revision: grant } : undefined;
-      await clients.voting.submitBallot({ id, ballotInput: { scores: ratings, notificationAttribution: attribution } });
-      finishBallot(true);
+      const receipt = await clients.voting.submitBallot({ id, ballotInput: { scores: ratings, notificationAttribution: attribution } });
+      finishBallot(true, receipt);
     }, 'Couldn’t submit ratings. Try again.', ({ status, code }) => {
       if (status === 400 && code === 'INCOMPLETE_BALLOT') {
         clearBallotAttempt();
@@ -725,14 +776,23 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
     });
   }
 
-  function finishBallot(voted: boolean) {
+  function finishBallot(voted: boolean, receipt?: BallotReceipt) {
+    if (!sessionId || !isApiSessionCurrent(sessionId)) return;
     currentRead.current?.abort();
     clearBallotAttempt();
     setReviewing(false);
+    if (!watching.current) return;
+    if (!access.valid) { retry(); return; }
     setRound((current) => current ? { ...current, voted, status: voted ? current.status : 'CLOSED' } : current);
     list.current?.scrollTo({ y: 0, animated: false });
-    if (voted) confirmVote();
-    retry();
+    if (voted) {
+      if (receipt) {
+        setSavedBallot({ scores: receipt.scores, submittedAt: receipt.submittedAt });
+        setResults({ role: 'VOTER', status: round?.status ?? 'OPEN', summary: receipt.summary });
+      }
+      confirmVote();
+      reloadResults.current?.();
+    } else retry();
   }
 
   function checkSubmission() {
@@ -752,6 +812,8 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   }
 
   const canShareLink = isHost && !closed && Boolean(round.shareUrl);
+  const demoPhoto = demo ? demoRoundPhoto(round.assetId) : undefined;
+  const demoThumbnail = demo ? demoRoundPhoto(round.assetId, true) : undefined;
   const checkingSubmission = submissionPending && !resubmitReady;
   const submitLabel = checkingSubmission ? 'Check submission' : resubmitReady ? 'Submit ratings again' : 'Submit ratings';
   const showInviteDialog = isHost && (!closed || Boolean(inviteAttempt)) && inviting;
@@ -769,7 +831,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
         <Notice message={actionError} />
         {showInviteError && !inviteAttempt && !audienceIssue && !audience?.length && <FieldError message="Choose at least one friend." />}
         <Button label={busy ? 'Sending…' : inviteAttempt ? 'Check delivery' : 'Send invites'}
-          disabled={busy || (!inviteAttempt && audienceState === 'checking')} onPress={sendInvites} />
+          disabled={busy || (!inviteAttempt && (audienceState === 'checking' || Boolean(audienceIssue)))} onPress={sendInvites} />
       </ActionFooter>
     </Dialog>
   ) : null;
@@ -784,12 +846,12 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
                 if (canEditReview) reviewBallot(false);
                 else exitScreen(router);
               }} />
-              <View style={styles.roundActions}>
+              {!demo && <View style={styles.roundActions}>
                 {!isHost && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
                   disabled={busy} onPress={() => openReport('report')} />}
                 {canShareLink && <IconButton label="Share round link" icon="share-outline" onPress={shareInviteLink} />}
                 <OptionsButton label="Round options" onPress={() => setDialog('menu')} disabled={busy} />
-              </View>
+              </View>}
             </View>
             {canSeeResults && <Header banner="results" title={isHost ? 'Host results' : 'Round results'} />}
             {canShareLink && <Notice transient message={shareError} />}
@@ -798,7 +860,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
                 {reviewing ? 'Review your ratings' : round.title}
               </Text>
               <View style={styles.ballotContext}>
-                <RoundPhoto assetId={round.assetId} sessionId={sessionId} compact onOpen={() => setDialog('photo')} />
+                <RoundPhoto assetId={round.assetId} sessionId={sessionId} demoPhoto={demoThumbnail} compact onOpen={() => setDialog('photo')} />
                 <View style={styles.contextText}>
                   <Text style={styles.deadline}>{reviewing ? `${round.title} · ` : ''}Hosted by <Text style={styles.byline}>{hostName}</Text></Text>
                   {!reviewing && <Text style={styles.deadline}>{deadline}</Text>}
@@ -807,7 +869,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
             </View> : missedVoting ? <Header banner="round" title="Voting ended" /> : (
               <View style={styles.receipt}>
                 <View style={styles.resultPhoto}>
-                  <RoundPhoto assetId={round.assetId} sessionId={sessionId} onOpen={() => setDialog('photo')} />
+                  <RoundPhoto assetId={round.assetId} sessionId={sessionId} demoPhoto={demoPhoto} onOpen={() => setDialog('photo')} />
                   {isHost && allVotesIn(summary) ? <AllVotesSticker celebrate={celebrate} onPulse={clearCelebration} /> : null}
                 </View>
                 <View style={styles.metadata}>
@@ -821,11 +883,12 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
               </View>
             )}
           </View>
-          {error && !showBallots && !(canVote && submissionPending) ? (canSeeResults && !summary
+          {round.voted && !summary ? <Notice message="Your ratings are saved." tone="success" persistent /> : null}
+          {error && !showBallots && !(canVote && submissionPending) ? (isHost && !summary
             ? <ErrorState message={offline ? 'You’re offline. Reconnect to load results.' : 'Couldn’t load results.'}
-                action={{ label: 'Try again', onPress: retry }} />
+                action={{ label: 'Try again', onPress: () => reloadResults.current?.() }} />
             : <Notice message={offline ? 'You’re offline. This round may be out of date.' : 'This round may be out of date.'}
-                tone="info" action={{ label: 'Try again', onPress: retry }} />) : null}
+                tone="info" action={{ label: 'Try again', onPress: canSeeResults ? () => reloadResults.current?.() : retry }} />) : null}
           {!showInviteDialog && !(canVote && reviewing) && !missedVoting && !reporting && actionError
             ? <Notice message={actionError} /> : null}
           {reportSent ? <Notice message="Report sent." tone="success" /> : null}
@@ -833,9 +896,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           {missedVoting
             ? <ErrorState message="Voting ended before you submitted your ratings."
                 action={{ label: 'Back to Home', onPress: () => router.dismissTo('/(tabs)') }} /> : null}
-          {canSeeResults && summary ? (
+          {canSeeResults && (summary || ownBallot) ? (
             <RatingSummary questions={round.questions} summary={summary}
-              ownBallot={results?.ownBallotDetails ?? results?.ownBallot}
+              ownBallot={ownBallot}
               hostName={hostName} isHost={isHost} closed={closed} />
           ) : null}
           {canSeeResults && !summary && !error ? <Text accessibilityLiveRegion="polite" style={styles.note}>Loading results…</Text> : null}
@@ -889,8 +952,8 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
       {dialog && !reporting && <Dialog title={dialog === 'menu' ? 'Round options' : dialog === 'photo' ? round.title : dialog.label}
         closeLabel={dialog === 'photo' ? 'Close photo' : undefined} onClose={() => setDialog(undefined)}>
         {dialog === 'photo' ? <>
-          <RoundPhoto assetId={round.assetId} sessionId={sessionId} />
-          {!isHost && <Button label="Report this photo" variant="secondary" onPress={() => openReport('reportPhoto')} />}
+          <RoundPhoto assetId={round.assetId} sessionId={sessionId} demoPhoto={demoPhoto} />
+          {!demo && !isHost && <Button label="Report this photo" variant="secondary" onPress={() => openReport('reportPhoto')} />}
         </> : dialog === 'menu' ? roundOptions() : <>
           <Text style={styles.note}>{dialog.message}</Text>
           <Button label={dialog.label} variant={dialog.variant ?? "danger"} onPress={() => {
@@ -903,11 +966,12 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   );
 }
 
-function RoundPhoto({ assetId, sessionId, compact, onOpen }: {
+function RoundPhoto({ assetId, sessionId, compact, onOpen, demoPhoto }: {
   assetId: string;
   sessionId?: string;
   compact?: boolean;
   onOpen?: () => void;
+  demoPhoto?: ImageProps['source'];
 }) {
   const styles = useStyles();
   const colors = useColors();
@@ -916,13 +980,16 @@ function RoundPhoto({ assetId, sessionId, compact, onOpen }: {
   const [aspectRatio, setAspectRatio] = useState(0);
   const viewerHeight = Math.min(height * 0.62, viewerWidth && aspectRatio ? viewerWidth / aspectRatio : 240);
   const previewStyle = compact ? styles.compactPreview : styles.preview;
-  const image = <AuthenticatedImage assetId={assetId} sessionId={sessionId} variant={compact ? 'THUMBNAIL' : undefined}
-    accessible={!onOpen}
-    accessibilityLabel={onOpen ? undefined : 'Round photo'} accessibilityRole="image"
-    resizeMode={compact ? 'cover' : 'contain'} style={[styles.photo, onOpen ? previewStyle : { height: viewerHeight }]}
-    onLoad={onOpen ? undefined : ({ nativeEvent: { source } }) => {
+  const imageProps: ImageProps = {
+    accessible: !onOpen, accessibilityLabel: onOpen ? undefined : 'Round photo', accessibilityRole: 'image',
+    resizeMode: compact ? 'cover' : 'contain', style: [styles.photo, onOpen ? previewStyle : { height: viewerHeight }],
+    onLoad: onOpen ? undefined : ({ nativeEvent: { source } }) => {
       if (source.width > 0 && source.height > 0) setAspectRatio(source.width / source.height);
-    }}
+    },
+  };
+  const image = demoPhoto ? <Image {...imageProps} source={demoPhoto}
+    style={[imageProps.style, onOpen && !compact && styles.demoPreview]} /> : <AuthenticatedImage {...imageProps}
+    assetId={assetId} sessionId={sessionId} variant={compact ? 'THUMBNAIL' : undefined}
     fallback={(status, retry) => (
       <View style={[styles.photoPlaceholder, onOpen ? previewStyle : styles.fullPlaceholder]}>
         <GalleryIcon name="image-outline" color={colors.muted} size={compact ? 20 : 24} />
@@ -958,6 +1025,8 @@ const useStyles = themedStyles((colors) => ({
   deadline: { ...typography.caption, color: colors.muted },
   ballotNote: { padding: spacing.md, backgroundColor: colors.paper, borderRadius: radius.control },
   preview: { width: '100%', aspectRatio: roundPhotoAspectRatio },
+  // Let the preview aspect ratio determine the height of the bundled image.
+  demoPreview: { height: undefined },
   compactPreview: { width: 48, height: 48 },
   photo: { width: '100%' },
   photoFrame: { borderRadius: 6, overflow: 'hidden', backgroundColor: colors.inset },

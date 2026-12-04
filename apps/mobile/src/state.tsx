@@ -1,15 +1,17 @@
 import { clearPhoneTemplates } from './phone-templates';
 import 'react-native-url-polyfill/auto';
-import { PropsWithChildren, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { PropsWithChildren, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
-import { ResponseError } from '@howuliking/api-client';
+import { ResponseError, type Score } from '@howuliking/api-client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { randomUUID } from 'expo-crypto';
 import { fetch as expoFetch } from 'expo/fetch';
 
-import { api, Group, Person, Question, Template, newIdempotencyKey, setApiAuthAdapter, termsVersion } from '@/api';
+import { api, Group, Person, Template, newIdempotencyKey, setApiAuthAdapter, termsVersion } from '@/api';
+import { createDemoPublishedRound, currentDemoRound, demoPeople, submitDemoBallot, type DemoRoundEntry } from './demo-data.ts';
+import { createDemoStore, initialDemoPreferences, type DemoPreference } from './demo-store.ts';
 import { clearAuthenticatedImageCache } from '@/media';
 import { clearDeletedPushDevices, unregisterPushDevice } from '@/push';
 import { inviteStoragePrefix } from '@/pending-invites';
@@ -17,7 +19,7 @@ import { roundCelebrationStoragePrefix } from '@/round-celebration';
 import { clearPendingBallots } from '@/pending-ballot';
 import { pendingGroupAttempts } from '@/group-attempt';
 import { reportStoragePrefix } from '@/report-submission';
-import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft, roundReceiptStorageKey } from '@/round-draft';
+import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft, roundReceiptStorageKey, type RoundDraft } from '@/round-draft';
 import { requestDeadlines } from '@/client-policy';
 import { createSessionStorage } from '@/session-storage';
 
@@ -27,6 +29,8 @@ import { beginDiagnostic, stopDiagnosticSharing } from '@/diagnostic-events';
 const authFetch = expoFetch as unknown as typeof fetch;
 
 const demoMode = __DEV__ && Constants.expoConfig?.extra?.profile === 'local' && process.env.EXPO_PUBLIC_DEMO_MODE === 'true';
+const demoStore = createDemoStore(AsyncStorage);
+const demoSessionKey = 'hul-user';
 const authBaseUrl = Constants.expoConfig?.extra?.authBaseUrl ?? process.env.EXPO_PUBLIC_AUTH_URL;
 const authOrigin = authBaseUrl ? new URL(authBaseUrl).origin : undefined;
 const sessionStorageKey = 'howuliking.kratos.session';
@@ -238,22 +242,6 @@ async function revokeSignedOutSession(opaqueToken: string | undefined, session: 
   }
 }
 
-const demoQuestions: Question[] = [
-  { id: 'q-song', prompt: 'Song choice', position: 0 },
-  { id: 'q-energy', prompt: 'Sing-along value', position: 1 },
-  { id: 'q-commitment', prompt: 'Would sing again', position: 2 },
-];
-const demoPeople: Person[] = [
-  { id: 'p-1', username: 'maria', displayName: 'Maria', initials: 'M' },
-  { id: 'p-2', username: 'alex', displayName: 'Alex', initials: 'A' },
-  { id: 'p-3', username: 'sam', displayName: 'Sam', initials: 'S' },
-];
-const demoGroups: Group[] = [{ id: 'g-1', name: 'Karaoke crew', memberIds: ['p-1', 'p-2'], members: demoPeople.slice(0, 2) }];
-const demoTemplates: Template[] = [
-  { id: 't-1', title: 'Karaoke night', questions: demoQuestions },
-  { id: 't-2', title: 'Pizza night', questions: [{ id: 'q-1', prompt: 'Flavor', position: 0 }, { id: 'q-2', prompt: 'Would order again', position: 1 }] },
-];
-
 type SessionContextValue = {
   user: Person | null;
   accountBoundary: number;
@@ -355,6 +343,23 @@ export function SessionProvider({ children }: PropsWithChildren) {
     authFlow.current = undefined;
   }, []);
 
+  const restoreDemo = useCallback((active: () => boolean = () => true) =>
+    demoStore.load().then(async saved => {
+      const marker = await AsyncStorage.getItem(demoSessionKey);
+      const profile = marker ? saved.profile ?? JSON.parse(marker) as Person : null;
+      if (profile && !saved.profile) {
+        await demoStore.update(current => current.profile ? current : { ...current, profile });
+      }
+      if (active()) {
+        setUser(profile);
+        setSession(profile ? 'demo:me' : undefined);
+      }
+    }).catch(() => {
+      if (active()) setSessionError('Couldn’t open your saved demo data. Try again.');
+    }).finally(() => {
+      if (active()) setLoading(false);
+    }), []);
+
   useEffect(() => {
     if (codeRequestRetryAt === undefined) return;
     const deadline = codeRequestRetryAt;
@@ -376,13 +381,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     void cleanInterruptedPhotoUploads().catch(() => {});
     let active = true;
     if (demoMode) {
-      void AsyncStorage.getItem('hul-user').then((value) => {
-        if (active) {
-          const next = value ? JSON.parse(value) as Person : null;
-          setUser(next);
-          if (next) setSession('demo:me');
-        }
-      }).catch(() => {}).finally(() => { if (active) setLoading(false); });
+      void restoreDemo(() => active);
       return () => { active = false; };
     }
     if (!authBaseUrl) return;
@@ -585,7 +584,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       clearLocalSession.current = undefined;
       setApiAuthAdapter(undefined);
     };
-  }, []);
+  }, [restoreDemo]);
 
   const value = useMemo<SessionContextValue>(() => {
     function requireCurrent(expected: SessionScope | null) {
@@ -597,7 +596,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
     async function signOut(expected: SessionScope | null) {
       if (demoMode) {
-        await AsyncStorage.removeItem('hul-user');
+        await AsyncStorage.removeItem(demoSessionKey);
         setUser(null);
         setSession(undefined);
         setAccountBoundary((value) => value + 1);
@@ -669,10 +668,10 @@ export function SessionProvider({ children }: PropsWithChildren) {
       cancelCode,
       async verifyCode(address, code, mode = 'sign-in') {
         if (demoMode) {
-          const profile = { id: 'me', username: '', displayName: '' };
+          const profile = (await demoStore.load()).profile ?? { id: 'me', username: '', displayName: '' };
+          await AsyncStorage.setItem(demoSessionKey, JSON.stringify(profile));
           setUser(profile);
           setSession('demo:me');
-          await AsyncStorage.setItem('hul-user', JSON.stringify(profile));
           return;
         }
         if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
@@ -732,8 +731,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
         };
         if (demoMode) {
           const saved = { ...profile, avatarId: avatarId === undefined ? user?.avatarId : avatarId };
+          await demoStore.update(current => ({ ...current, profile: saved }));
           setUser(saved);
-          await AsyncStorage.setItem('hul-user', JSON.stringify(saved));
           return;
         }
         const current = scope.current;
@@ -919,6 +918,10 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }
         try {
           await Promise.all([
+            ...(demoMode ? [demoStore.deleteAccount().then(async () => {
+              const { clearDemoRoundPhotos } = await import('@/demo-photos');
+              clearDemoRoundPhotos();
+            })] : []),
             clearDeletedPushDevices(user.id),
             clearPendingRoundUpload(user.id),
             clearRoundDraft(user.id),
@@ -935,6 +938,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }
       },
       async reloadProfile() {
+        if (demoMode) {
+          setLoading(true);
+          setSessionError(undefined);
+          await restoreDemo();
+          return;
+        }
         const current = scope.current;
         if (!current) {
           await restoreSession.current?.();
@@ -954,7 +963,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       signOut: () => signOut(scope.current?.id === sessionId ? scope.current : null),
     };
   }, [accountBoundary, cancelCode, codeRequestRetryAt, email, needsEmailVerification, loading, providerSessionId,
-    sessionAccountId, sessionError, sessionId, signOutUnconfirmed, user]);
+    restoreDemo, sessionAccountId, sessionError, sessionId, signOutUnconfirmed, user]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
@@ -969,18 +978,47 @@ type DataContextValue = {
   people: Person[];
   groups: Group[];
   templates: Template[];
-  setDemoTemplates: React.Dispatch<React.SetStateAction<Template[]>>;
+  setDemoTemplates: (change: (current: Template[]) => Template[]) => Promise<void>;
+  demoRounds: DemoRoundEntry[];
+  publishDemoRound: (draft: RoundDraft, friendIds: string[]) => Promise<DemoRoundEntry>;
+  hideDemoRound: (id: string, hidden: boolean) => Promise<void>;
+  voteInDemoRound: (id: string, scores: Score[]) => Promise<void>;
+  demoPreferences: typeof initialDemoPreferences;
+  saveDemoPreference: (key: DemoPreference, value: boolean) => Promise<void>;
   addGroup: (name: string, memberIds?: string[]) => Promise<string>;
   editGroup: (id: string, name: string, add: string[], remove: string[]) => Promise<void>;
   deleteGroup: (id: string) => Promise<void>;
 };
 const DataContext = createContext<DataContextValue | null>(null);
+const noPeople: Person[] = [];
+const noGroups: Omit<Group, 'members'>[] = [];
+const noRounds: DemoRoundEntry[] = [];
 
 export function DataProvider({ children }: PropsWithChildren) {
-  const { sessionId, sessionAccountId } = useSession();
-  const [people] = useState<Person[]>(demoMode ? demoPeople : []);
-  const [storedGroups, setGroups] = useState<Omit<Group, 'members'>[]>(demoMode ? demoGroups : []);
-  const [templates, setDemoTemplates] = useState<Template[]>(demoMode ? demoTemplates : []);
+  const { user, sessionId, sessionAccountId } = useSession();
+  const persistedDemo = useSyncExternalStore(demoStore.subscribe, demoStore.getSnapshot, demoStore.getSnapshot);
+  const demo = demoMode ? persistedDemo : undefined;
+  const people = demoMode ? demoPeople : noPeople;
+  const storedGroups = demo?.groups ?? noGroups;
+  const storedRounds = demo?.rounds ?? noRounds;
+  const [demoClock, setDemoClock] = useState(Date.now);
+  useEffect(() => {
+    const deadlines = storedRounds.flatMap(({ round }) => round.status === 'OPEN' && round.closesAt ? [round.closesAt.getTime()] : []);
+    if (!deadlines.length) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function schedule() {
+      clearTimeout(timer);
+      const now = Date.now();
+      setDemoClock(now);
+      const next = Math.min(...deadlines.filter(deadline => deadline > now));
+      if (Number.isFinite(next)) timer = setTimeout(schedule, Math.min(next - now, 2_147_483_647));
+    }
+    schedule();
+    const foreground = AppState.addEventListener('change', state => { if (state === 'active') schedule(); });
+    return () => { clearTimeout(timer); foreground.remove(); };
+  }, [storedRounds]);
+  const demoRounds = useMemo(() => storedRounds.map(entry => currentDemoRound(entry, demoClock)),
+    [storedRounds, demoClock]);
   const groups = useMemo(() => {
     const friends = new Map(people.map((person) => [person.id, person]));
     return storedGroups.map((item) => ({
@@ -991,8 +1029,8 @@ export function DataProvider({ children }: PropsWithChildren) {
 
   const addGroup = async (name: string, memberIds: string[] = []) => {
     if (demoMode) {
-      const id = `g-${Date.now()}`;
-      setGroups((current) => [...current, { id, name, memberIds }]);
+      const id = `g-${randomUUID()}`;
+      await demoStore.update(current => ({ ...current, groups: [...current.groups, { id, name, memberIds }] }));
       return id;
     }
     if (!sessionId || !sessionAccountId) throw new Error('Your session expired. Please sign in again.');
@@ -1004,11 +1042,14 @@ export function DataProvider({ children }: PropsWithChildren) {
 
   const editGroup = async (id: string, name: string, add: string[], remove: string[]) => {
     if (demoMode) {
-      setGroups(current => current.map(group => {
-        if (group.id !== id) return group;
-        const members = new Set([...group.memberIds, ...add]);
-        remove.forEach(member => members.delete(member));
-        return { ...group, name, memberIds: [...members] };
+      await demoStore.update(current => ({
+        ...current,
+        groups: current.groups.map(group => {
+          if (group.id !== id) return group;
+          const members = new Set([...group.memberIds, ...add]);
+          remove.forEach(member => members.delete(member));
+          return { ...group, name, memberIds: [...members] };
+        }),
       }));
       return;
     }
@@ -1017,13 +1058,48 @@ export function DataProvider({ children }: PropsWithChildren) {
   };
 
   const deleteGroup = async (id: string) => {
-    if (!demoMode) {
-      if (!sessionId) throw new Error('Your session expired. Please sign in again.');
-      await api.deleteGroup(id, sessionId);
+    if (demoMode) {
+      await demoStore.update(current => ({ ...current, groups: current.groups.filter(group => group.id !== id) }));
+      return;
     }
-    setGroups((current) => current.filter((group) => group.id !== id));
+    if (!sessionId) throw new Error('Your session expired. Please sign in again.');
+    await api.deleteGroup(id, sessionId);
   };
 
-  return <DataContext.Provider value={{ people, groups, templates, setDemoTemplates, addGroup, editGroup, deleteGroup }}>{children}</DataContext.Provider>;
+  const publishDemoRound = async (draft: RoundDraft, friendIds: string[]) => {
+    if (!demoMode || !user?.username || sessionId !== 'demo:me') throw new Error('Sign in to your demo profile.');
+    return demoStore.publishRound(draft.idempotencyKey, async () => {
+      const { saveDemoRoundPhotos } = await import('@/demo-photos');
+      const { id, discardPhotos } = await saveDemoRoundPhotos(user.id, draft);
+      try {
+        return { entry: createDemoPublishedRound({
+          id, publishKey: draft.idempotencyKey, host: user, title: draft.title,
+          questions: draft.questions, friendIds, closesAt: draft.closesAt, votingDurationMinutes: draft.votingDurationMinutes,
+        }), discardPhotos };
+      } catch (error) {
+        discardPhotos();
+        throw error;
+      }
+    });
+  };
+  const hideDemoRound = (id: string, hidden: boolean) => demoStore.update(current => ({
+    ...current,
+    rounds: current.rounds.map(entry => entry.round.id === id && entry.round.role === 'HOST'
+      ? { ...entry, round: { ...entry.round, hidden } } : entry),
+  }));
+  const voteInDemoRound = (id: string, scores: Score[]) => demoStore.update(current => ({
+    ...current,
+    rounds: current.rounds.map(entry => entry.round.id === id ? submitDemoBallot(entry, scores) : entry),
+  }));
+  const setDemoTemplates = (change: (current: Template[]) => Template[]) => demoStore.update(current => ({
+    ...current, templates: change(current.templates),
+  }));
+  const saveDemoPreference = (key: DemoPreference, value: boolean) => demoStore.update(current => ({
+    ...current, notificationPreferences: { ...current.notificationPreferences, [key]: value },
+  }));
+
+  return <DataContext.Provider value={{ people, groups, templates: demo?.templates ?? [], setDemoTemplates,
+    demoRounds, publishDemoRound, hideDemoRound, voteInDemoRound, demoPreferences: demo?.notificationPreferences ?? initialDemoPreferences, saveDemoPreference,
+    addGroup, editGroup, deleteGroup }}>{children}</DataContext.Provider>;
 }
 export function useData() { const context = useContext(DataContext); if (!context) throw new Error('DataProvider is missing'); return context; }

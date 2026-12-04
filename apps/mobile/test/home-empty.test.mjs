@@ -13,7 +13,7 @@ registerProvider('/(tabs)/index.tsx', {
     export const useFocusEffect = effect => useEffect(effect, [effect]);
     export const useLocalSearchParams = () => home.params, useNavigation = () => home.navigation, useRouter = () => home.router;`,
   '@/components/feed-cards': `import { createElement, Fragment } from ${react};
-    export const FeedList = props => { home.list = props; home.actions.clear(); if (props.searchVisible && props.searchFilter) home.actions.set(props.searchFilter.label, props.searchFilter.onPress); return createElement(Fragment, null, props.header, props.afterSearch, props.emptyContent); };`,
+    export const FeedList = props => { home.panes.set(props.view, props); if (props.suspended) return null; home.list = props; if (props.searchVisible && props.searchFilter) home.actions.set(props.searchFilter.label, props.searchFilter.onPress); return createElement(Fragment, null, props.header, props.afterSearch, props.emptyContent); };`,
   '@/components/action-row': 'export const ActionRow = ({ label, onPress }) => { home.actions.set(label, onPress); return null; };',
   '@/components/feed-filters': `export const defaultRoundFilters = { includeHidden: false }, feedViews = { active: 'To vote', rounds: 'My rounds' };
     export const roundFilterSummary = filters => filters.includeHidden ? 'Includes hidden' : '';
@@ -21,17 +21,22 @@ registerProvider('/(tabs)/index.tsx', {
   '@/components/gallery-art': 'export const Bulletin = ({title}) => { home.text.push(title); return null; }, IconSticker = () => null;',
   '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
   '@/components/ui': `const container = ({children}) => children;
-    export const Card = container, Screen = container, Notice = props => { if (props.action) home.actions.set(props.action.label, props.action.onPress); return null; }, Segments = props => { home.segments = props; return null; };
+    export const Card = container, Screen = container, KeyboardLayout = container, Notice = props => { if (props.action) home.actions.set(props.action.label, props.action.onPress); return null; }, Segments = props => { home.segments = props; return null; };
     export const Button = ({ label, onPress }) => { home.actions.set(label, onPress); return null; };
     export const IconButton = Button;
     export const SearchToggleButton = ({ label, open, onPress }) => Button({ label: open ? 'Close search' : label, onPress });`,
   '@/activity-read': `export const useActivityUnreadCount = () => home.unreadCount;
     export const useActivityRead = () => ({ beginInboxVisit: () => 'bell-visit' });`,
-  '@/product-analytics': 'export const useProductAnalytics = () => ({ record() {} });',
+  '@/product-analytics': 'export const useProductAnalytics = () => { home.actions.clear(); return { record() {} }; };',
   '@/round-upload': 'export const useRoundUpload = () => home.upload, roundPhotoProgress = value => value;',
   '@/components/photo-progress-bar': 'export const PhotoProgressBar = props => { home.progress = props; return null; };',
   '@/round-draft': 'export const readRoundDraft = async () => home.draft;',
-  '@/state': 'export const useSession = () => ({user: {id: "account"}});',
+  '@/state': `import { useState } from ${react};
+    export function useSession() {
+      const [, setRevision] = useState(0);
+      home.rerenderSession = () => setRevision(value => value + 1);
+      return { user: { id: home.accountId }, sessionId: home.sessionId };
+    }`,
   '@/use-home-feed': `import { useState } from ${react};
     export function useHomeFeed() {
       const [feed, setFeed] = useState(home.feed);
@@ -48,12 +53,15 @@ const { default: Home } = await import('../app/(tabs)/index.tsx');
 async function screen({ view = 'active', feed, friends, draft, upload = {}, unreadCount = 0 } = {}) {
   globalThis.home = {
     params: { view },
+    accountId: 'account',
+    sessionId: 'session',
     unreadCount,
     draft,
     upload,
     feed: { ready: true, sections: [], search: '', ...feed },
     friends: { items: [], ...friends },
     actions: new Map(),
+    panes: new Map(),
     text: [],
     links: [],
     navigation: { dispatch: action => Object.assign(home.params, action.payload.params) },
@@ -76,7 +84,7 @@ test('empty voting shows how to get started once the friends list is confirmed e
   try {
     assert.equal(home.readFriends, true);
     assert.ok(home.text.includes('Add your first friend'));
-    assert.ok(home.text.some(text => text.includes('How’s this outfit?')));
+    assert.ok(home.text.some(text => text.includes('How was the pizza?')));
     home.actions.get('Add friends')();
     assert.deepEqual(home.links, [{ pathname: '/friends', params: { view: 'add' } }]);
   } finally { await app.close(); }
@@ -140,8 +148,37 @@ test('To vote keeps search available before results arrive and opens the search 
 test('switching Home sections updates the mounted screen’s params', async () => {
   const app = await screen();
   try {
-    home.segments.onChange('rounds');
+    await act(async () => home.actions.get('Search rounds')());
+    await act(async () => {
+      home.segments.onChange('rounds');
+      home.updateFeed({ ...home.feed });
+    });
     assert.equal(home.params.view, 'rounds');
+    assert.equal(home.list.view, 'rounds');
+    assert.equal(home.panes.get('active').suspended, true);
+    await act(async () => {
+      home.segments.onChange('active');
+      home.updateFeed({ ...home.feed });
+    });
+    assert.equal(home.params.view, 'active');
+    assert.equal(home.list.view, 'active');
+    assert.equal(home.list.searchVisible, true);
+    assert.equal(home.list.focusSearch, false);
+    assert.equal(home.panes.get('rounds').suspended, true);
+  } finally { await app.close(); }
+});
+
+test('switching accounts resets local Home search controls', async () => {
+  const app = await screen();
+  try {
+    await act(async () => home.actions.get('Search rounds')());
+    assert.equal(home.list.searchVisible, true);
+    await act(async () => {
+      home.accountId = 'other-account';
+      home.sessionId = 'other-session';
+      home.rerenderSession();
+    });
+    assert.equal(home.list.searchVisible, false);
   } finally { await app.close(); }
 });
 
@@ -153,6 +190,15 @@ test('populated, searching, and failed feeds skip onboarding', async () => {
       assert.equal(home.list.emptyContent, undefined);
     } finally { await app.close(); }
   }
+});
+
+test('My rounds skips a blank draft checkpoint reserved for picker recovery', async () => {
+  const app = await screen({ view: 'rounds',
+    draft: { title: '', questions: [], friendIds: [], groupIds: [], idempotencyKey: 'picker-recovery' } });
+  try {
+    assert.equal(home.actions.has('Continue draft'), false);
+    assert.equal(home.actions.has('Start a draft'), true);
+  } finally { await app.close(); }
 });
 
 test('My rounds lets a host resume a saved draft and check an uncertain send', async () => {

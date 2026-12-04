@@ -195,7 +195,7 @@ function home(v){
   const options=v.roundOptions?'<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Hide round?">'+
     '<h3>Hide round?</h3><p class="sub">'+esc(v.roundOptions==='closed'?closedTitle:title)+' will be hidden from My rounds.</p>'+
     button('Hide round','hideHostedRound')+button('Cancel','cancelRoundOptions','ghost')+'</div></div>':'';
-  return switcher(['To vote','My rounds'],v.homeTab,'hm-')+(v.homeTab?hosted+options:v.submitted?notice('You’re all caught up. Find your saved ratings in Profile → Your activity.'):invite(v));
+  return v.homeTab?hosted+options:v.submitted?notice('You’re all caught up. Find your saved ratings in Profile → Your activity.'):invite(v);
 }
 function notifications(v){
   return banner('Notifications','bell-sticker')+'<p class="section">Today</p>'+eventRow('Jules','Friday night set',v.submitted?'Jules · Ratings saved':'Jules invited you to vote',v.submitted?'result':'ballot','10:42 AM')+

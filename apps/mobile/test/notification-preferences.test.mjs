@@ -42,7 +42,7 @@ registerProvider('notifications.tsx', {
   '@/api': 'export const api = {notificationPreferences: () => fixture.read(), updateNotificationPreference: (...args) => fixture.patch(...args)};',
   '@/push-platform': 'export const openPushSettings = () => {}, pushEnabled = false;',
   '@/push-settings': "export const usePushSettings = () => ({state: fixture.phoneState ?? 'unavailable', sync: fixture.sync});",
-  '@/state': "export const useSession = () => ({sessionId: 'session'});",
+  '@/state': "export const useSession = () => ({sessionId: 'session'}), useData = () => ({});",
   '@/theme': 'export const themedStyles = () => () => ({}), spacing = {}, listRowInsets = {}, typography = {};',
 });
 const { default: Notifications } = await import('../app/notifications.tsx');

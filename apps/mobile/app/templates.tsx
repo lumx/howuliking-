@@ -242,10 +242,9 @@ function Library() {
           questions: ready.questions.map((question, position) => ({ ...question, prompt: questions[position], position })),
           builtIn: false,
         };
-        if (draft.original) {
-          setDemoTemplates((current) => current.map((item) => item.id === saved.id ? { ...item, ...saved } : item));
-        } else setDemoTemplates((current) => [...current, saved]);
-        showSavedPreview(saved);
+        await setDemoTemplates(current => draft.original
+          ? current.map(item => item.id === saved.id ? { ...item, ...saved } : item) : [...current, saved]);
+        if (current()) showSavedPreview(saved);
         return;
       }
       if (!owner || !sessionId) return;
@@ -385,11 +384,12 @@ function Library() {
         if (item.phone && owner) deletePhoneTemplate(owner, item.id);
         else if (!demoMode) await client.deleteTemplate({ id: item.id });
         if (!current()) return;
-        removeLocal(item.id);
+        await removeLocal(item.id);
+        if (!current()) return;
         setManagedId(undefined);
         setNotice({ message: 'Template deleted.', tone: 'success' });
       } else {
-        if (demoMode) setDemoTemplates(current => current.map(value => value.id === item.id ? { ...value, isPublic: false, shareId: null } : value));
+        if (demoMode) await setDemoTemplates(current => current.map(value => value.id === item.id ? { ...value, isPublic: false, shareId: null } : value));
         else await client.unpublishTemplate({ id: item.id });
         if (!current()) return;
         setNotice({ message: 'Template unpublished.', tone: 'success' });
@@ -404,8 +404,8 @@ function Library() {
     }
   }
 
-  function removeLocal(id: string) {
-    if (demoMode) setDemoTemplates(current => current.filter(item => item.id !== id));
+  async function removeLocal(id: string) {
+    if (demoMode) await setDemoTemplates(current => current.filter(item => item.id !== id));
     else { page.remove(id); setLocal(current => current.filter(item => item.id !== id)); }
   }
 
@@ -426,7 +426,8 @@ function Library() {
           if (!(failure instanceof ResponseError && failure.response.status === 404)) throw failure;
         }
         if (!current()) return;
-        removeLocal(id);
+        await removeLocal(id);
+        if (!current()) return;
         setSelected(current => current.filter(value => value !== id));
       }
       endSelection();

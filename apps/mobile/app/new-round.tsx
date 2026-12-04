@@ -72,7 +72,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const styles = useStyles();
   const { templateId, selection, resumePicker } = useLocalSearchParams<{ templateId?: string; selection?: string; resumePicker?: string }>();
   const selectedKey = selection ?? templateId;
-  const { templates: demoTemplates } = useData();
+  const { templates: demoTemplates, publishDemoRound } = useData();
   const { sessionId, demoMode } = useSession();
   const background = useRoundUpload();
   const { record, currentGrant } = useProductAnalytics();
@@ -93,7 +93,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const [saveFailed, setSaveFailed] = useState(false);
   const [stage, setStage] = useState<RoundDeliveryStage>();
   const [sendError, setSendError] = useState<SendError>();
-  const [directReceipt, setDirectReceipt] = useState<Round>();
+  const [directReceipt, setDirectReceipt] = useState<Pick<Round, 'id' | 'title'> & { demoInvited?: number }>();
   const [photoError, setPhotoError] = useState<PhotoError>();
   const [unsavedPhoto, setUnsavedPhoto] = useState<string>();
   const [photoGesturing, setPhotoGesturing] = useState(false);
@@ -437,6 +437,17 @@ function RoundComposer({ accountId }: { accountId: string }) {
     setSendError(undefined);
     let phase: RoundDeliveryStage = 'saving';
     try {
+      if (demoMode) {
+        setStage('saving');
+        await saveRoundDraft(accountId, attempt);
+        phase = 'sending';
+        setStage(phase);
+        const saved = await publishDemoRound(attempt, recipients.friendIds);
+        finished.current = true;
+        await clearRoundDraft(accountId).catch(() => {});
+        setDirectReceipt({ id: saved.round.id, title: saved.round.title, demoInvited: saved.invitedCount });
+        return;
+      }
       if (!attempt.assetId && !attempt.publishPending) {
         setStage('saving');
         await background.start(attempt, recipients.friendIds);
@@ -467,7 +478,19 @@ function RoundComposer({ accountId }: { accountId: string }) {
       });
       await showPublished(result.round);
     } catch (cause) {
-      await showSendError(cause, phase);
+      if (demoMode && phase === 'sending') {
+        if (deadlineIssue(attempt.closesAt)) {
+          setDeadlineError(deadlinePassedMessage);
+          const next = { ...attempt, step: 'moment' as const };
+          showDraft(next);
+          await saveEdits(next);
+        } else {
+          const problem = await describeApiError(cause, 'Couldn’t save this demo round. Try again.');
+          setSendError({ message: problem.message, next: 'send' });
+        }
+      } else {
+        await showSendError(cause, phase);
+      }
     } finally {
       publishingNow.current = false;
       setStage(undefined);
@@ -561,7 +584,8 @@ function RoundComposer({ accountId }: { accountId: string }) {
   }
 
   const sentId = directReceipt?.id ?? (background.showReceipt ? background.roundId : undefined);
-  if (sentId) return <SentRound key={sentId} id={sentId} title={directReceipt?.title ?? background.roundTitle} sessionId={sessionId}
+  if (sentId) return <SentRound key={sentId} id={sentId} title={directReceipt?.title ?? background.roundTitle}
+    sessionId={demoMode ? undefined : sessionId} demoInvited={directReceipt?.demoInvited}
     onExit={() => { setDirectReceipt(undefined); background.clearResult(); }} />;
   if (background.pending) {
     const progress = background.progress;
@@ -742,7 +766,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
             ? <Text accessibilityLiveRegion="polite" style={styles.caption}>Checking audience…</Text> : null}
           {showAudienceError && !audienceIssue && !hasRecipients && <FieldError message="Choose at least one friend." />}
           <Button label={draft.publishPending ? 'Back to delivery' : 'Send round'} testID={testIds.draft.send}
-            disabled={busy || (!draft.publishPending && (audienceState === 'checking' || templateUnresolved || draft.textRejected))}
+            disabled={busy || (!draft.publishPending && (audienceState === 'checking' || Boolean(audienceIssue) || templateUnresolved || draft.textRejected))}
             onPress={() => {
               if (!draft.publishPending) {
                 if (audienceIssue || !hasRecipients) { setShowAudienceError(true); return; }
@@ -785,7 +809,8 @@ function RoundComposer({ accountId }: { accountId: string }) {
       <MomentPreview title={title} image={displayedPhoto} questions={questions}
         closesAt={draft.closesAt} votingDurationMinutes={draft.votingDurationMinutes}
         uploaded={Boolean(draft.assetId)} progress={preparingPhoto ? { label: 'Saving photo to draft…' } : undefined}
-        sendProgress={stage && stage !== 'saving' ? { label: stage === 'checking' ? 'Checking delivery…' : 'Sending round…',
+        sendProgress={stage && stage !== 'saving' ? { label: demoMode ? 'Saving demo round…'
+          : stage === 'checking' ? 'Checking delivery…' : 'Sending round…',
           stage: 'sending', ringPercent: 95 } : undefined}
         momentActions={<View style={styles.previewMediaActions}>
           {!draft.textRejected ? <Button testID={testIds.draft.editMoment} label="Edit round details" icon="pencil-outline" variant="ghost"
@@ -799,12 +824,15 @@ function RoundComposer({ accountId }: { accountId: string }) {
   );
 }
 
-function SentRound({ id, title, sessionId, onExit }: { id: string; title?: string; sessionId?: string | null; onExit: () => void }) {
+function SentRound({ id, title, sessionId, demoInvited, onExit }: {
+  id: string; title?: string; sessionId?: string | null; demoInvited?: number; onExit: () => void;
+}) {
   const router = useRouter();
   const styles = useStyles();
   const { dismissReceipt } = useRoundUpload();
   const [invited, setInvited] = useState<number>();
-  useEffect(() => { AccessibilityInfo.announceForAccessibility('Round sent'); }, []);
+  const receiptTitle = demoInvited === undefined ? 'Round sent' : 'Demo round saved';
+  useEffect(() => { AccessibilityInfo.announceForAccessibility(receiptTitle); }, [receiptTitle]);
   useEffect(() => dismissReceipt, [dismissReceipt]);
   useFocusEffect(useCallback(() => {
     const request = new AbortController();
@@ -817,13 +845,14 @@ function SentRound({ id, title, sessionId, onExit }: { id: string; title?: strin
   const myRounds = () => { onExit(); router.dismissTo({ pathname: '/(tabs)', params: { view: 'rounds' } }); };
   return <ScrollScreen accent="newRound" mainAccent>
     <GalleryBack onPress={myRounds} />
-    <Bulletin title="Round sent" fill={bannerFills.newRound.main} art={
+    <Bulletin title={receiptTitle} fill={bannerFills.newRound.main} art={
       <Animated.View entering={sentStar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Sticker kind="star" size={74} />
       </Animated.View>
     } />
     {title ? <Text style={styles.heading}>{title}</Text> : null}
-    {invited !== undefined ? <Text style={styles.note}>{invited} {invited === 1 ? 'friend invited' : 'friends invited'}.</Text> : null}
+    {demoInvited !== undefined ? <Text style={styles.note}>{demoInvited} {demoInvited === 1 ? 'demo friend selected' : 'demo friends selected'}. Saved on this device.</Text>
+      : invited !== undefined ? <Text style={styles.note}>{invited} {invited === 1 ? 'friend invited' : 'friends invited'}.</Text> : null}
     <Button label="Go to My rounds" onPress={myRounds} />
     <Button label="View round" variant="secondary" onPress={() => {
       onExit(); router.replace({ pathname: '/round/[id]', params: { id } });

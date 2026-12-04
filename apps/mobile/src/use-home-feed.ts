@@ -1,5 +1,5 @@
 import { privateViewTiming, searchDebounceMs } from '@/client-policy';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { addNetworkStateListener, getNetworkStateAsync } from 'expo-network';
@@ -11,7 +11,8 @@ import { createApiConfiguration } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { defaultRoundFilters, type HomeView, type RoundFilters } from '@/components/feed-filters';
 import { FeedPageError, feedItems, feedPollDelay, hasCurrentFeedAccess, updateFeedPages, type FeedPage } from '@/feed-pages';
-import { useSession } from '@/state';
+import { demoFeedItems, type DemoRoundCard } from './demo-data.ts';
+import { useData, useSession } from '@/state';
 import { useRoundUpload } from '@/round-upload';
 
 const monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
@@ -19,7 +20,8 @@ const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export type ActivityView = 'active' | 'notifications' | 'submitted';
 type FeedView = HomeView | ActivityView;
-type FeedItem = RoundCard | ActivityItem;
+type FeedRound = RoundCard | DemoRoundCard;
+export type FeedItem = FeedRound | ActivityItem;
 type FeedPageMode = 'refresh' | 'poll' | 'more';
 type FeedError = {
   kind: 'initial' | 'refresh' | 'more' | 'denied';
@@ -33,7 +35,8 @@ type FeedWindow = {
   error?: FeedError;
 };
 type FeedWindows = Partial<Record<FeedView, FeedWindow>>;
-type FeedSection = { title: string; data: FeedItem[] };
+export type FeedSection = { title: string; data: FeedItem[] };
+type FeedViewport = { key: string; visible: Set<string> };
 
 const activityViews: Record<ActivityView, ActivityFeedView> = {
   active: 'ACTIVE_VOTING',
@@ -46,14 +49,17 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
   const search = searches[view] ?? '';
   const setSearch = (value: string) => setSearches(current => ({ ...current, [view]: value }));
   const q = search.trim();
-  const visible = useRef(new Set<string>());
+  const viewports = useRef<Partial<Record<FeedView, FeedViewport>>>({});
+  const activeKey = useRef<string>(undefined);
   const recheckVisible = useRef(false);
   const [markedReadAt, setMarkedReadAt] = useState<string>();
   const [, redrawVisibleRows] = useState(0);
   const { sessionId, demoMode } = useSession();
+  const { demoRounds, hideDemoRound } = useData();
   const { roundId } = useRoundUpload();
   const [pendingKey, setPendingKey] = useState<string>();
   const [windows, setWindows] = useState<FeedWindows>({});
+  const [accessRevision, setAccessRevision] = useState(0);
   const lastWindows = useRef<FeedWindows>({});
   const loading = useRef<{ request: AbortController; mode: FeedPageMode; openingInbox: boolean }>(undefined);
   const focus = useRef<AbortController>(undefined);
@@ -74,17 +80,29 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
     year: sort === 'DATE' && month === undefined ? year : undefined,
     timeZone,
   }), [sort, includeHidden, year, month]);
-  const key = JSON.stringify([sessionId, view, q, showingRounds ? filters : undefined]);
+  const key = JSON.stringify([sessionId, demoMode, view, q, showingRounds ? filters : undefined]);
   const clients = useMemo(() => {
     const configuration = createApiConfiguration({ sessionId });
     return { rounds: new RoundsApi(configuration), activity: new ActivityApi(configuration) };
   }, [sessionId]);
 
   const saveWindow = useCallback((next: FeedWindow, clearPrivateData = false) => {
+    if (clearPrivateData) {
+      viewports.current = {};
+      setAccessRevision(revision => revision + 1);
+    }
     const updated = { ...(clearPrivateData ? {} : lastWindows.current), [view]: next };
     lastWindows.current = updated;
     setWindows(updated);
   }, [view]);
+
+  useLayoutEffect(() => {
+    activeKey.current = key;
+    if (viewports.current[view]?.key !== key) {
+      viewports.current[view] = { key, visible: new Set() };
+    }
+    return () => { activeKey.current = undefined; };
+  }, [key, view]);
 
   const load = useCallback(async function load(mode: FeedPageMode, focusSignal?: AbortSignal): Promise<void> {
     if (AppState.currentState !== 'active' || !sessionId || demoMode || !focusSignal || focusSignal.aborted) return;
@@ -140,7 +158,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
         return fetchPage(() => clients.activity.listActivityFeedRaw({
           view: activityViews[view], q, cursor, ifNoneMatch, includeAllVotesIn: true, includeRoundDelivery: true,
         }, { signal }));
-      }, visible.current);
+      }, viewports.current[view]?.visible ?? new Set());
       if (isCurrent()) {
         const error = showingActivity && mode !== 'more' && current?.error?.kind === 'more'
           && previous?.at(-1)?.next === pages.at(-1)?.next ? current.error : undefined;
@@ -185,7 +203,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
           kind,
           retryAt: showingActivity && error.retryAfterSeconds ? Date.now() + 1_000 * error.retryAfterSeconds : undefined,
         },
-      }, denied);
+      });
     } finally {
       focusSignal.removeEventListener('abort', abort);
       if (loading.current?.request === request) {
@@ -244,14 +262,18 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
     if (showingRounds && roundId) void load('refresh', focus.current?.signal);
   }, [load, roundId, showingRounds]);
 
-  const changeVisibility = async (round: RoundCard) => {
+  const changeVisibility = async (round: FeedRound) => {
     const signal = focus.current?.signal;
     if (!signal || signal.aborted || updatingRound.current === signal) return;
     updatingRound.current = signal;
     setVisibility({ key, id: round.id });
     try {
-      await clients.rounds.setRoundHidden({ id: round.id, hiddenInput: { hidden: !round.hidden } }, { signal });
-      await load('refresh', signal);
+      if (demoMode) {
+        await hideDemoRound(round.id, !round.hidden);
+      } else {
+        await clients.rounds.setRoundHidden({ id: round.id, hiddenInput: { hidden: !round.hidden } }, { signal });
+        await load('refresh', signal);
+      }
     } catch (cause) {
       const error = await describeApiError(cause, round.hidden ? 'Couldn’t unhide this round.' : 'Couldn’t hide this round.');
       if (signal.aborted) return;
@@ -302,10 +324,11 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
   }, [current?.pages]));
 
   const sections = useMemo<FeedSection[]>(() => {
-    const items = feedItems(current?.pages ?? []);
+    const items = demoMode ? demoFeedItems(demoRounds, view, q, { sort, includeHidden, year, month })
+      : feedItems(current?.pages ?? []);
     if (!items.length) return [];
     if (!showingRounds || (sort === 'DATE' && month !== undefined)) return [{ title: '', data: items }];
-    const groups = new Map<string, RoundCard[]>();
+    const groups = new Map<string, FeedRound[]>();
     for (const round of items) {
       if ('kind' in round) continue;
       const label = heading(round, sort);
@@ -314,7 +337,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
       else groups.set(label, [round]);
     }
     return [...groups].map(([title, data]) => ({ title, data }));
-  }, [current, month, showingRounds, sort]);
+  }, [current, demoMode, demoRounds, includeHidden, month, q, showingRounds, sort, view, year]);
 
   const verified = useMemo(() => {
     const times = new Map<string, number>();
@@ -325,9 +348,16 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
     }
     return times;
   }, [current?.pages]);
+  const getViewport = () => {
+    if (activeKey.current !== key) return undefined;
+    return viewports.current[view] ??= { key, visible: new Set() };
+  };
   const viewChanged = (ids: string[]) => {
-    const previous = visible.current;
-    visible.current = new Set(ids);
+    const viewport = getViewport();
+    if (!viewport) return;
+    const previous = viewport.visible;
+    viewport.visible = new Set(ids);
+    if (demoMode) return;
     if (ids.some(id => !previous.has(id) && !hasCurrentFeedAccess(verified.get(id)))) {
       redrawVisibleRows(value => value + 1);
       if (loading.current) recheckVisible.current = true;
@@ -336,16 +366,19 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
   };
   return {
     search, setSearch, viewChanged, verified, markedReadAt,
+    scrollKey: showingActivity ? undefined : key,
+    accessRevision,
     sections,
     error: current?.error?.reference
       ? `${current.error.message}\nSupport reference ${current.error.reference}.` : current?.error?.message,
     errorKind: current?.error?.kind,
     canRetry: (retryAt ?? 0) <= Date.now(),
-    hasData: Boolean(current?.pages),
+    hasData: demoMode || Boolean(current?.pages),
     ready: demoMode || Boolean(current?.pages || current?.error),
     pending: pendingKey === key,
     hasMore: Boolean(current?.pages?.at(-1)?.next),
     sessionId,
+    demoMode,
     refresh: () => load('refresh', focus.current?.signal),
     retry: () => {
       if (loading.current?.mode !== 'refresh') void load(current?.error?.kind === 'more' ? 'more' : 'refresh', focus.current?.signal);
@@ -369,7 +402,7 @@ async function fetchPage(
   }
 }
 
-function heading(round: RoundCard, sort: RoundFilters['sort']) {
+function heading(round: FeedRound, sort: RoundFilters['sort']) {
   if (sort === 'DATE') return monthYear.format(round.openedAt);
   if (sort === 'COMPLETION') {
     if (round.invitedCount === 0) return 'No tracked invites';

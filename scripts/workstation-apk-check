@@ -107,16 +107,13 @@ with ZipFile(candidate) as apk:
         sys.exit("The compiled DEX is missing Firebase initialization or RNFirebase messaging modules")
     abis = {n.split("/")[1] for n in apk.namelist() if n.startswith("lib/")}
     source_hash = settings["mobile_source_hash"](Path.cwd())
-    if (app_config["extra"]["firebasePush"] != {"android": True, "ios": False}
-            or app_config["extra"]["profile"] != "dev"):
-        sys.exit("Expected the internal Android push configuration")
-    if app_config["extra"].get("mobileSourceSha256") != source_hash:
-        sys.exit("APK mobile source hash does not match the source being packaged")
-    config = app_config_bytes
-    origins = workstation.get("env", {})
-    if (not {"x86_64", "arm64-v8a"} <= abis or not all(
-        origins[key].encode() in config for key in ("EXPO_PUBLIC_API_URL", "EXPO_PUBLIC_AUTH_URL")
-    )):
+    extra = app_config.get("extra", {})
+    origins = workstation["env"]
+    try:
+        settings["verify_workstation_runtime"](extra, origins, source_hash)
+    except ValueError as error:
+        sys.exit(str(error))
+    if not {"x86_64", "arm64-v8a"} <= abis:
         sys.exit("Expected the workstation APK for both release architectures")
 apk_evidence = {
     "file": "android-workstation.apk",
@@ -126,8 +123,8 @@ apk_evidence = {
     "androidVersionCode": app["android"]["versionCode"],
     "signingCertificateSha256": certificate,
     "firebaseProject": project,
-    "apiOrigin": origins["EXPO_PUBLIC_API_URL"],
-    "authOrigin": origins["EXPO_PUBLIC_AUTH_URL"],
+    "apiOrigin": extra["apiBaseUrl"],
+    "authOrigin": extra["authBaseUrl"],
     "mobileSourceSha256": source_hash,
     "abis": sorted(abis),
     "nativePush": True,

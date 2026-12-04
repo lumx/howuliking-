@@ -169,7 +169,8 @@ function render(v,focus=false){
    if(accent)v.el.dataset.accent=accent;
    else delete v.el.dataset.accent;
  }
- v.el.innerHTML=phoneHeader(v,s)+'<div class="scroll" tabindex="-1" aria-label="Screen content">'+screenContent(v,s)+'</div>'+(['home','profile'].includes(s)?tabbar(s):'')+
+ const homeSegments=v.gallery&&s==='home'?'<div class="home-switcher">'+switcher(['To vote','My rounds'],v.homeTab,'hm-')+'</div>':'';
+ v.el.innerHTML=phoneHeader(v,s)+homeSegments+'<div class="scroll" tabindex="-1" aria-label="Screen content">'+screenContent(v,s)+'</div>'+(['home','profile'].includes(s)?tabbar(s):'')+
    (v.gallery&&s==='draft'&&v.closingChoice?closingDialog(v):'')+
    (v.gallery&&s==='templates'?(v.templateOptions?templateOptions(v):v.templateSortOpen?templateSortDialog(v):''):'');
  if(s==='audience')v.el.querySelector('[data-total]').textContent=total(v);
@@ -211,7 +212,19 @@ function handle(v,a){
  else if(a==='toggleDirectoryFavourite')v.directoryFavourite=v.directoryFavourite===false;
  else if(a==='useListing')return importPrompts(v,directoryPack);
  else if(a.startsWith('fr-'))v.friendsTab=Number(a.slice(3));
- else if(a.startsWith('hm-'))v.homeTab=Number(a.slice(3));
+ else if(a.startsWith('hm-')){
+   const next=Number(a.slice(3));
+   if(v.gallery){
+     v.homeOffsets??=[0,0];
+     v.homeOffsets[v.homeTab]=v.el.querySelector('.scroll').scrollTop;
+     v.homeTab=next;
+     render(v);
+     v.el.querySelector('.scroll').scrollTop=v.homeOffsets[next];
+     v.el.querySelector('[data-act="'+a+'"]').focus({preventScroll:true});
+     return;
+   }
+   v.homeTab=next;
+ }
  else if(a.startsWith('count-'))v.count=Number(a.slice(6))+2;
  else if(a.startsWith('group-')){v.pendingGroup=Number(a.slice(6));return go(v,'members');}
  else if(a==='import')return importPrompts(v,v.pack);

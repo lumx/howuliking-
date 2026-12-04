@@ -1,0 +1,2 @@
+# Unified diff context lines include a leading space before tabs and blank lines.
+config/images/**/*.patch whitespace=-blank-at-eol,-space-before-tab

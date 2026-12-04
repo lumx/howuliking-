@@ -167,9 +167,18 @@ services:
     image: localhost/howuliking-kratos:v26.2.0-r4
     build: ./config/images/kratos
     pull_policy: never
-    command: migrate sql -e --yes --config /etc/kratos/kratos.yaml
+    user: "0:0"
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        install -d -m 0700 -o 10000 -g 101 /run/kratos
+        install -m 0600 -o 10000 -g 101 /seed/signing.jwks.json /run/kratos/signing.jwks.json.new
+        mv -f /run/kratos/signing.jwks.json.new /run/kratos/signing.jwks.json
+        exec su -s /bin/sh -c 'exec /usr/bin/kratos migrate sql -e --yes --config /etc/kratos/kratos.yaml' ory
     volumes:
       - ./config/auth:/etc/kratos:ro
+      - ${LOCAL_AUTH_KEY_DIR:-./.data/auth}/signing.jwks.json:/seed/signing.jwks.json:ro
+      - kratos-keys:/run/kratos
       - identities:/var/lib/kratos
   kratos:
     image: localhost/howuliking-kratos:v26.2.0-r4
@@ -186,7 +195,7 @@ services:
       - "127.0.0.1:4434:4434"
     volumes:
       - ./config/auth:/etc/kratos:ro
-      - ${LOCAL_AUTH_KEY_DIR:-./.data/auth}/signing.jwks.json:/run/kratos/signing.jwks.json:ro
+      - kratos-keys:/run/kratos:ro
       - identities:/var/lib/kratos
   auth-ingress:
     image: localhost/howuliking-auth-ingress:1.30.7-r2
@@ -225,6 +234,7 @@ services:
 
 volumes:
   api-logs:
+  kratos-keys:
   identities:
     name: ${LOCAL_IDENTITY_VOLUME:-${COMPOSE_PROJECT_NAME:-howuliking}-auth_identities}
   notification-logs:

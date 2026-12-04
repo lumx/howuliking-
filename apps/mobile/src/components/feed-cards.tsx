@@ -1,19 +1,24 @@
 import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
 import { hasCurrentFeedAccess, showNotificationDot } from '@/feed-pages';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import {
+  ActivityIndicator, Image, Pressable, SectionList, StyleSheet, Text, View, useWindowDimensions,
+  type ImageSourcePropType, type SectionListProps,
+} from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Swipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import type { ActivityItem, RoundCard } from '@howuliking/api-client';
 import { exitScreen } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
 import { FeaturedInvitation } from '@/components/featured-invitation';
+import type { DemoRoundCard } from '@/demo-data';
+import { demoRoundPhoto } from '@/demo-photos';
 import { Button, ErrorState, Divider, IconButton, iconButtonSize, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, SearchField, SearchToggleButton, SectionHeading, type SearchFilter } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
 import { votingTimeLeft } from '@/round-deadline';
 import { useSession } from '@/state';
 import { listRowInsets, radius, spacing, themedStyles, typography, useColors } from '@/theme';
-import { useHomeFeed, type ActivityView } from '@/use-home-feed';
+import { useHomeFeed, type ActivityView, type FeedItem, type FeedSection } from '@/use-home-feed';
 import { useActivityRead, useMarkActivityAfterLoad } from '@/activity-read';
 import { isNotificationId } from '@/push-open';
 import { activityReturnPath } from '@/auth-return';
@@ -108,7 +113,7 @@ function notificationSections(feed: ReturnType<typeof useHomeFeed>) {
   const now = performance.now();
   const sections: typeof feed.sections = [];
   for (const item of feed.sections.flatMap(section => section.data)) {
-    const title = 'kind' in item && hasCurrentFeedAccess(feed.verified.get(item.id), now)
+    const title = 'kind' in item && (feed.demoMode || hasCurrentFeedAccess(feed.verified.get(item.id), now))
       ? item.createdAt.getTime() >= today ? 'Today' : 'Earlier'
       : '';
     const current = sections.at(-1);
@@ -118,7 +123,50 @@ function notificationSections(feed: ReturnType<typeof useHomeFeed>) {
   return sections;
 }
 
-export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDetail, emptyAction, searchVisible, focusSearch, searchFilter, afterSearch, openedNotificationId }: {
+type FeedCellProps = ComponentProps<NonNullable<SectionListProps<FeedItem, FeedSection>['CellRendererComponent']>>;
+type FeedGeometry = {
+  suspended: boolean;
+  heights: Map<string, number>;
+  canView: (id: string) => boolean;
+};
+const FeedLayout = createContext<FeedGeometry | null>(null);
+
+function FeedCell({ cellKey, children, item, onFocusCapture, onLayout, style }: FeedCellProps) {
+  const geometry = useContext(FeedLayout);
+  const entry = item as FeedItem | FeedSection | undefined;
+  const available = !geometry || (entry && 'id' in entry ? geometry.canView(entry.id)
+    : !entry || entry.data.some(row => geometry.canView(row.id)));
+  const height = geometry?.heights.get(cellKey);
+  // Keep the native viewport's geometry when a private row is unmounted or awaiting verification.
+  const reserveHeight = (geometry?.suspended || !available) && height !== undefined;
+  return (
+    <View
+      collapsable={false}
+      style={[style, reserveHeight && { height }]}
+      onFocusCapture={onFocusCapture}
+      onLayout={event => {
+        if (geometry && !geometry.suspended && available) geometry.heights.set(cellKey, event.nativeEvent.layout.height);
+        onLayout?.(event);
+      }}>
+      {geometry?.suspended ? null : children}
+    </View>
+  );
+}
+
+function FeedAdornment({ name, children }: { name: string; children: ReactNode }) {
+  const geometry = useContext(FeedLayout);
+  if (!geometry) return children;
+  return <View
+    collapsable={false}
+    style={geometry.suspended ? { height: geometry.heights.get(name) } : undefined}
+    onLayout={event => {
+      if (!geometry.suspended) geometry.heights.set(name, event.nativeEvent.layout.height);
+    }}>
+    {geometry.suspended ? null : children}
+  </View>;
+}
+
+export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDetail, emptyAction, searchVisible, focusSearch, searchFilter, afterSearch, openedNotificationId, suspended = false }: {
   feed: ReturnType<typeof useHomeFeed>;
   view: ActivityView | 'rounds';
   header?: ReactNode;
@@ -131,6 +179,7 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
   searchFilter?: SearchFilter;
   afterSearch?: ReactNode;
   openedNotificationId?: string;
+  suspended?: boolean;
 }) {
   const styles = useStyles();
   const colors = useColors();
@@ -144,6 +193,7 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
     ? { label: 'Try again', onPress: feed.retry } : undefined;
   const loadingLabel = view === 'notifications' ? 'Loading notifications' : view === 'submitted' ? 'Loading submitted votes' : 'Loading feed';
   const moreLabel = view === 'notifications' ? 'Load earlier notifications' : view === 'submitted' ? 'Load earlier votes' : 'Load more';
+  const canView = useCallback((id: string) => feed.demoMode || hasCurrentFeedAccess(feed.verified.get(id)), [feed.demoMode, feed.verified]);
   const featuredId = view === 'active' && !feed.search.trim()
     ? feed.sections.flatMap(section => section.data).find(item => 'kind' in item && item.kind === 'ROUND_INVITE')?.id
     : undefined;
@@ -153,17 +203,42 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
   const openedRowVisible = Boolean(openedNotificationId && visibleIds.has(openedNotificationId)
     && hasCurrentFeedAccess(feed.verified.get(openedNotificationId)));
   useMarkActivityAfterLoad(openedNotificationId, openedRowVisible);
-  const latestViewChanged = useRef(feed.viewChanged);
-  useLayoutEffect(() => { latestViewChanged.current = feed.viewChanged; }, [feed.viewChanged]);
+  const list = useRef<SectionList<FeedItem, FeedSection>>(null);
+  const [heights] = useState(() => new Map<string, number>());
+  const scope = useRef(feed.scrollKey);
+  const searchFocused = useRef(focusSearch);
+  const latest = useRef({ suspended, viewChanged: feed.viewChanged });
+  useLayoutEffect(() => {
+    latest.current = { suspended, viewChanged: feed.viewChanged };
+    if (scope.current !== feed.scrollKey) heights.clear();
+    if (!isActivity && (scope.current !== feed.scrollKey || (focusSearch && !searchFocused.current))) {
+      list.current?.getScrollResponder()?.scrollTo({ y: 0, animated: false });
+    }
+    scope.current = feed.scrollKey;
+    searchFocused.current = focusSearch;
+  }, [feed.scrollKey, feed.viewChanged, focusSearch, heights, isActivity, suspended]);
   const onVisible = useCallback(({ viewableItems }: { viewableItems: { item: { id?: string } }[] }) => {
+    if (latest.current.suspended) return;
     const ids = viewableItems.flatMap(({ item }) => item?.id ? [item.id] : []);
     setVisibleIds(previous => previous.size === ids.length && ids.every(id => previous.has(id)) ? previous : new Set(ids));
-    latestViewChanged.current(ids);
+    latest.current.viewChanged(ids);
   }, []);
-  return (
-    <KeyboardLayout>
-      <SectionList
-        onEndReached={isActivity ? undefined : () => { if (feed.hasMore && !feed.pending && !feed.error) feed.loadMore(); }}
+  const footer = pageError && feed.error ? (
+    <View style={styles.pageFooter}>
+      <Notice message={feed.error} action={retry && { ...retry, disabled: feed.pending }} />
+    </View>
+  ) : feed.hasMore ? (
+    <View style={styles.pageFooter}>
+      <Button label={moreLabel} variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
+    </View>
+  ) : undefined;
+  const content = (
+      <SectionList<FeedItem, FeedSection>
+        ref={list}
+        CellRendererComponent={isActivity ? undefined : FeedCell}
+        onEndReached={isActivity || suspended ? undefined : () => {
+          if (feed.hasMore && !feed.pending && !feed.error) feed.loadMore();
+        }}
         onViewableItemsChanged={onVisible}
         key={view}
         sections={view === 'notifications' ? notificationSections(feed) : feed.sections}
@@ -174,18 +249,19 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
         contentContainerStyle={styles.list}
         refreshing={refreshing}
         onRefresh={() => {
+          if (suspended) return;
           setRefreshing(true);
           void feed.refresh().finally(() => setRefreshing(false));
         }}
-        ListHeaderComponent={<>
+        ListHeaderComponent={<FeedAdornment name="header">
           {header}
           {searchVisible && <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
             value={feed.search} onChangeText={feed.setSearch} autoFocus={focusSearch} filter={searchFilter} />}
           {afterSearch ? <View style={styles.afterSearch}>{afterSearch}</View> : null}
           {showHeaderError && feed.error ? <Notice transient message={feed.error}
             tone={isActivity && feed.errorKind === 'refresh' ? 'info' : 'error'} action={retry} /> : null}
-        </>}
-        ListEmptyComponent={!feed.ready ? (
+        </FeedAdornment>}
+        ListEmptyComponent={suspended ? undefined : !feed.ready ? (
           <ActivityIndicator accessibilityLabel={loadingLabel} style={styles.spinner} color={colors.action} />
         ) : feed.error ? (
           pageError || showHeaderError ? undefined : <ErrorState message={feed.error} action={retry} />
@@ -201,41 +277,36 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
             {searching && emptyAction ? <Button {...emptyAction} variant="ghost" /> : null}
           </View>
         )}
-        ListFooterComponent={pageError && feed.error ? (
-          <View style={styles.pageFooter}>
-            <Notice message={feed.error} action={retry && { ...retry, disabled: feed.pending }} />
-          </View>
-        ) : feed.hasMore ? (
-          <View style={styles.pageFooter}>
-            <Button label={moreLabel} variant="secondary" disabled={feed.pending} onPress={feed.loadMore} />
-          </View>
-        ) : undefined}
-        renderSectionHeader={({ section }) => section.title && section.data.some(item => hasCurrentFeedAccess(feed.verified.get(item.id)))
+        ListFooterComponent={isActivity ? footer : <FeedAdornment name="footer">{footer}</FeedAdornment>}
+        renderSectionHeader={({ section }) => !suspended && section.title && section.data.some(item => canView(item.id))
           ? view === 'notifications' ? <Text accessibilityRole="header" style={styles.dayHeading}>{section.title}</Text>
             : <SectionHeading title={section.title} /> : null}
         renderItem={({ item, section }) => {
-          if (!hasCurrentFeedAccess(feed.verified.get(item.id))) {
+          if (suspended) return null;
+          if (!canView(item.id)) {
             return <View style={styles.pendingRow}><Text style={styles.caption}>Checking access…</Text></View>;
           }
-          if (!('kind' in item)) return <RoundRow round={item} sessionId={feed.sessionId}
+          const demoPhoto = feed.demoMode ? demoRoundPhoto('kind' in item ? item.roundAssetId ?? undefined : item.assetId, true) : undefined;
+          if (!('kind' in item)) return <RoundRow round={item} sessionId={feed.sessionId} demoPhoto={demoPhoto}
             updatePending={Boolean(feed.visibility && !feed.visibility.error)}
             updateError={feed.visibility?.id === item.id ? feed.visibility.error : undefined}
             onChangeVisibility={() => feed.changeVisibility(item)} />;
           if (item.id === featuredId) {
-            return <FeaturedInvitation item={item} sessionId={feed.sessionId} showPhoto={visibleIds.has(item.id)} />;
+            return <FeaturedInvitation item={item} sessionId={feed.sessionId} demoPhoto={demoPhoto} showPhoto={visibleIds.has(item.id)} />;
           }
           const when = view === 'notifications'
             ? (section.title === 'Today' ? inboxTime : inboxDate).format(item.createdAt) : undefined;
           return view === 'rounds' ? null : <ActivityRow item={item} view={view} sessionId={feed.sessionId}
-            when={when} markedReadAt={feed.markedReadAt} />;
+            when={when} markedReadAt={feed.markedReadAt} demoPhoto={demoPhoto} />;
         }}
       />
-    </KeyboardLayout>
   );
+  return isActivity ? <KeyboardLayout>{content}</KeyboardLayout>
+    : <FeedLayout.Provider value={{ suspended, heights, canView }}>{content}</FeedLayout.Provider>;
 }
 
-function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
-  item: ActivityItem; view: ActivityView; sessionId?: string; when?: string; markedReadAt?: string;
+function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPhoto }: {
+  item: ActivityItem; view: ActivityView; sessionId?: string; when?: string; markedReadAt?: string; demoPhoto?: ImageSourcePropType;
 }) {
   const router = useRouter();
   const styles = useStyles();
@@ -295,7 +366,7 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
           {when && <Text style={styles.eventDetail}>{when}</Text>}
           {readMessage && <Text accessibilityLiveRegion="polite" style={styles.eventDetail}>{readMessage}</Text>}
         </View>
-        {active ? <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} />
+        {active ? <Thumbnail assetId={item.roundAssetId ?? undefined} sessionId={sessionId} icon={icon} demoPhoto={demoPhoto} />
           : !unread && <View pointerEvents="none" style={inbox && styles.eventIndicator}>
             <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />
           </View>}
@@ -309,8 +380,9 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt }: {
   );
 }
 
-function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateError }: {
-  round: RoundCard; sessionId?: string; onChangeVisibility: () => Promise<void>; updatePending: boolean; updateError?: string;
+function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateError, demoPhoto }: {
+  round: RoundCard | DemoRoundCard; sessionId?: string; onChangeVisibility: () => Promise<void>;
+  updatePending: boolean; updateError?: string; demoPhoto?: ImageSourcePropType;
 }) {
   const router = useRouter();
   const styles = useStyles();
@@ -319,10 +391,10 @@ function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateE
   const [showOptions, setShowOptions] = useState(false);
   const [now, setNow] = useState(Date.now);
   useFocusEffect(useCallback(() => () => setShowOptions(false), []));
-  const closesAt = round.closesAt.getTime();
+  const closesAt = round.closesAt?.getTime();
   const open = round.status === 'OPEN';
   useFocusEffect(useCallback(() => {
-    if (!open) return;
+    if (!open || closesAt === undefined) return;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       const current = Date.now();
@@ -336,8 +408,8 @@ function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateE
     tick();
     return () => clearTimeout(timer);
   }, [open, closesAt]));
-  const stillOpen = open && !(closesAt <= now);
-  const timeLeft = stillOpen ? votingTimeLeft(round.closesAt, now) : undefined;
+  const stillOpen = open && (closesAt === undefined || closesAt > now);
+  const timeLeft = stillOpen && round.closesAt ? votingTimeLeft(round.closesAt, now) : undefined;
   const participation = `${round.votedCount} of ${round.invitedCount} voted`;
   const label = round.hidden ? 'Unhide' : 'Hide';
   const average = round.average == null ? 'No ratings yet' : `Average ${round.average.toFixed(1)} / 5`;
@@ -385,10 +457,10 @@ function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateE
             {' voted'}
             {timeLeft && ` · ${timeLeft.text}`}
           </Text>
-          {round.average != null && <Text style={styles.average}>{average}</Text>}
+          <Text style={styles.average}>{average}</Text>
         </View>
         <OptionsButton label={`Options for ${round.title}`} disabled={updatePending} onPress={() => setShowOptions(true)} />
-        <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" />
+        <Thumbnail assetId={round.assetId} sessionId={sessionId} icon="image-outline" demoPhoto={demoPhoto} />
       </View>
     </Swipeable>
     {updateError ? <Notice message={updateError} action={updatePending ? undefined : {
@@ -403,8 +475,8 @@ function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateE
   </>);
 }
 
-function Thumbnail({ assetId, sessionId, icon }: {
-  assetId?: string; sessionId?: string; icon: GalleryIconName;
+function Thumbnail({ assetId, sessionId, icon, demoPhoto }: {
+  assetId?: string; sessionId?: string; icon: GalleryIconName; demoPhoto?: ImageSourcePropType;
 }) {
   const styles = useStyles();
   const colors = useColors();
@@ -412,7 +484,7 @@ function Thumbnail({ assetId, sessionId, icon }: {
     <View style={styles.thumbnail} pointerEvents="none"
       accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
       <GalleryIcon name={icon} size={18} color={colors.muted} />
-      {assetId && sessionId ? (
+      {demoPhoto ? <Image source={demoPhoto} style={styles.photo} accessible={false} /> : assetId && sessionId ? (
         <AuthenticatedImage
           accessible={false}
           style={styles.photo}

@@ -10,7 +10,7 @@ import { describeApiError } from '@/api-errors';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepareUpload, prepareUploadFromFiles, RoundPhotoTransfers,
   stopPhotoTransfer, uploadPending } from '@/photo-uploads';
-import { clearRoundDraft, draftPhoto, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
+import { clearPendingRoundUpload, clearRoundDraft, draftPhoto, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/round-delivery';
 import type { PhotoFrame } from '@/photo-framing';
 import type { PhotoOverlay } from '@/photo-overlays';
@@ -78,7 +78,7 @@ const processing: Progress = { message: 'Processing photo and sending round…',
 const cancellingSend = { message: 'Cancelling send…', cancelling: true };
 
 export function RoundUploadProvider({ children }: PropsWithChildren) {
-  const { user, sessionId } = useSession();
+  const { user, sessionId, demoMode } = useSession();
   const accountId = user?.id;
   const { begin } = useProductAnalytics();
   const failedUpload = useRef<{ key: string; record: ReturnType<typeof begin> }>(undefined);
@@ -103,7 +103,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     if (!storageKey || !receiptKey) return;
     let active = true;
     void Promise.all([
-      AsyncStorage.getItem(storageKey),
+      demoMode && accountId ? clearPendingRoundUpload(accountId).then(() => null) : AsyncStorage.getItem(storageKey),
       AsyncStorage.getItem(receiptKey).then(value => value ? JSON.parse(value) as SendReceipt : undefined).catch(() => undefined),
     ]).then(([saved, savedReceipt]) => {
       if (!active) return;
@@ -121,7 +121,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       if (active) setProgress({ message: '', error: 'Couldn’t open the saved upload.' });
     });
     return () => { active = false; };
-  }, [readAttempt, storageKey, receiptKey]);
+  }, [accountId, demoMode, readAttempt, storageKey, receiptKey]);
 
   useEffect(() => {
     if (!accountId || !storageKey || !sessionId || !job) return;
@@ -365,7 +365,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   }, [accountId, begin, job, receiptKey, revision, sessionId, storageKey]);
 
   async function start(draft: RoundDraft, friendIds: string[]) {
-    if (!accountId || !storageKey || (!draft.photoName && !(draft.photoDetailName && draft.photoThumbnailName))
+    if (demoMode || !accountId || !storageKey || (!draft.photoName && !(draft.photoDetailName && draft.photoThumbnailName))
       || starting.current || current.current) return;
     starting.current = true;
     try {

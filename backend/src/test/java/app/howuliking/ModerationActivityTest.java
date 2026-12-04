@@ -207,6 +207,74 @@ class ModerationActivityTest {
     }
 
     @Test
+    void concurrentExpirySweepsCommitDisjointBatchesAndQueueEachEligibleRoundOnce() throws Exception {
+        UUID owner = profile(UUID.randomUUID(), "concurrent_expiry");
+        UUID muted = profile(UUID.randomUUID(), "concurrent_expiry_muted");
+        jdbc.sql("insert into notification_preferences(user_id, round_updates) values (:muted, false)")
+                .param("muted", muted).update();
+        var untouched = jdbc.sql("""
+                insert into rounds(owner_id, title, status, closes_at) values
+                    (:owner, 'Future round', 'OPEN', now() + interval '1 day'),
+                    (:owner, 'Already closed', 'CLOSED', now() - interval '1 day'),
+                    (:owner, 'Deleted round', 'DELETED', now() - interval '1 day')
+                returning id, status
+                """).param("owner", owner)
+                .query((row, index) -> Map.entry(row.getObject("id", UUID.class), row.getString("status"))).list();
+        var due = jdbc.sql("""
+                with seeded as (
+                    insert into rounds(owner_id, title, status, closes_at)
+                    select case when n in (100, 200) then :muted else :owner end,
+                        'Due round ' || n, 'OPEN', now() - interval '1 second' * (300 - n)
+                    from generate_series(1,202) n returning id, owner_id, closes_at
+                )
+                select id, owner_id from seeded order by closes_at
+                """).param("owner", owner).param("muted", muted)
+                .query((row, index) -> new ActivityWriter.Target(row.getObject("owner_id", UUID.class),
+                        row.getObject("id", UUID.class))).list();
+        var dueIds = due.stream().map(ActivityWriter.Target::entityId).toList();
+        Callable<List<UUID>> closedDue = () -> jdbc.sql("""
+                select id from rounds where status = 'CLOSED' and id in (:due) order by closes_at
+                """).param("due", dueIds).query(UUID.class).list();
+
+        RoundService rounds = context.getBean(RoundService.class);
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = transactions.getTransaction(null);
+            try {
+                rounds.closeExpired();
+                assertThat(closedDue.call()).containsExactlyElementsOf(dueIds.subList(0, 100));
+
+                // The second sweep must commit while the first still holds its round locks.
+                var second = workers.submit(() -> {
+                    rounds.closeExpired();
+                    return closedDue.call();
+                });
+                assertThat(second.get(5, TimeUnit.SECONDS)).containsExactlyElementsOf(dueIds.subList(100, 200));
+                transactions.commit(first);
+            } finally {
+                if (!first.isCompleted()) transactions.rollback(first);
+            }
+        }
+
+        assertThat(closedDue.call()).containsExactlyElementsOf(dueIds.subList(0, 200));
+        rounds.closeExpired();
+        rounds.closeExpired();
+        assertThat(closedDue.call()).containsExactlyElementsOf(dueIds);
+        assertThat(jdbc.sql("select id, status from rounds where id in (:untouched)")
+                .param("untouched", untouched.stream().map(Map.Entry::getKey).toList())
+                .query((row, index) -> Map.entry(row.getObject("id", UUID.class), row.getString("status"))).list())
+                .containsExactlyInAnyOrderElementsOf(untouched);
+        assertThat(jdbc.sql("select user_id, entity_id from activity_items where kind = 'ROUND_CLOSED'")
+                .query((row, index) -> new ActivityWriter.Target(row.getObject("user_id", UUID.class),
+                        row.getObject("entity_id", UUID.class))).list()).containsExactlyInAnyOrderElementsOf(due);
+        assertThat(jdbc.sql("""
+                select array_agg(a.entity_id order by r.closes_at) as round_ids
+                from notification_intents i join activity_items a on a.id = i.activity_id
+                join rounds r on r.id = a.entity_id where a.kind = 'ROUND_CLOSED' group by i.batch_id
+                """).query((row, index) -> List.of((UUID[]) row.getArray("round_ids").getArray())).list())
+                .containsExactlyInAnyOrder(dueIds.subList(0, 99), dueIds.subList(100, 199), dueIds.subList(200, 202));
+    }
+
+    @Test
     void moderatorCanContinueAfterOneHundredReportsWithTheSameTimestamp() throws Exception {
         profile(MODERATOR, "queue_reviewer");
         jdbc.sql("""
@@ -422,11 +490,19 @@ class ModerationActivityTest {
         activity.add(waiting, "ROUND_INVITE", round, false);
         castRoundVote(voted, round, 1);
 
+        http.perform(get("/v1/rounds/{id}", round).with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.remindedCount").value(0));
+        http.perform(get("/v1/rounds/{id}", round).with(as(waiting)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.remindedCount").doesNotHaveJsonPath());
         http.perform(put("/v1/rounds/{id}/reminder", round).with(as(waiting))).andExpect(status().isNotFound());
         for (int i = 0; i < 2; i++) {
             http.perform(put("/v1/rounds/{id}/reminder", round).with(as(host)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.remindedCount").value(1));
         }
+        http.perform(get("/v1/rounds/{id}", round).with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.remindedCount").value(1));
+        http.perform(get("/v1/rounds/{id}", round).with(as(waiting)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.remindedCount").doesNotHaveJsonPath());
         assertThat(jdbc.sql("select user_id from activity_items where entity_id=:round and kind='ROUND_REMINDER'")
                 .param("round", round).query(UUID.class).list()).containsExactly(waiting);
         String feed = "/v1/activity/feed?view=NOTIFICATIONS";

@@ -1,4 +1,5 @@
 import { fixtureIdentity, fixtureSigner } from './fixtures/benchmark-identity.mjs';
+import { readReviewDetailPhoto } from './fixtures/review-detail-photo.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
@@ -49,10 +50,12 @@ if (mode === 'seed') {
   process.exit(0);
 }
 
+const loopbackHosts = ['localhost', '127.0.0.1', '[::1]'];
 const origin = new URL(process.env.BENCH_API);
-if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))) {
+if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && loopbackHosts.includes(origin.hostname))) {
   throw new Error('Use private HTTPS or loopback HTTP for the fixture API.');
 }
+const uploadOrigin = benchmarkUploadOrigin(origin, process.env.BENCH_UPLOAD_ORIGIN);
 const issuer = process.env.BENCH_ISSUER;
 if (!issuer) throw new Error('Set BENCH_ISSUER to the benchmark issuer.');
 const id = (kind, n) => fixtureIdentity(run, kind, n);
@@ -60,6 +63,17 @@ const token = fixtureSigner(process.env.BENCH_SIGNING_JWKS, issuer, seconds + 30
 
 const tokens = Array.from({ length: viewers }, (_, n) => token(id('viewer', n), id('session', n)));
 const hostToken = token(id('host', 0), id('host-session', 0));
+
+function benchmarkUploadOrigin(api, value) {
+  if (value === undefined) return api.protocol === 'https:'
+    ? 'https://photos.objects.bench.test:18443' : 'http://127.0.0.1:9090';
+  const url = URL.parse(value);
+  if (api.protocol !== 'http:' || !url || url.protocol !== 'http:' || !loopbackHosts.includes(url.hostname)
+      || !url.port || (value !== url.origin && value !== url.origin + '/')) {
+    throw new Error('Set BENCH_UPLOAD_ORIGIN to a credential-free loopback HTTP origin with a custom port for a loopback API.');
+  }
+  return url.origin;
+}
 
 async function request(bearer, path, options = {}) {
   return fetch(new URL(path, origin), { ...options, redirect: 'error', signal: AbortSignal.timeout(10_000),
@@ -86,6 +100,8 @@ await verifyRounds();
 
 const tags = Array(viewers);
 const start = performance.now();
+class InvalidPhotoResponse extends Error {}
+
 async function stream(operation, count, send, targetP95, observe) {
   const latency = [];
   const statuses = {};
@@ -106,9 +122,13 @@ async function stream(operation, count, send, targetP95, observe) {
       statuses[response.status] = (statuses[response.status] ?? 0) + 1;
       if (response.status !== 200 && !(operation === 'closed' && response.status === 304)) failures++;
       else if (observe && !observe(n, response)) invalidResponses++;
-    } catch {
-      failures++;
-      statuses.transport = (statuses.transport ?? 0) + 1;
+    } catch (error) {
+      if (error instanceof InvalidPhotoResponse) {
+        invalidResponses++;
+      } else {
+        failures++;
+        statuses.transport = (statuses.transport ?? 0) + 1;
+      }
     }
   }
   for (let n = 0; n < count; n++) {
@@ -136,10 +156,11 @@ async function stream(operation, count, send, targetP95, observe) {
 const publicationMs = [];
 const photoFailures = {};
 function photoWorkload() {
-  const jpeg = readFileSync(new URL('./fixtures/review-karaoke-square.jpg', import.meta.url));
-  const thumbnail = values['thumbnail-file'] ? readFileSync(values['thumbnail-file']) : jpeg;
+  const detail = readReviewDetailPhoto();
+  const thumbnail = values['thumbnail-file'] ? readFileSync(values['thumbnail-file'])
+    : readFileSync(new URL('./fixtures/review-karaoke-square.jpg', import.meta.url));
   const descriptor = bytes => ({ byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('base64') });
-  const detailFile = descriptor(jpeg), thumbFile = descriptor(thumbnail);
+  const detailFile = descriptor(detail), thumbFile = descriptor(thumbnail);
   async function sendPhoto(n) {
     const owner = tokens[n % viewers];
     let stage = 'reservation';
@@ -155,9 +176,8 @@ function photoWorkload() {
       if (job.transfers.map(t => t.variant).sort().join(',') !== 'DETAIL,THUMBNAIL') throw new Error();
       for (const transfer of job.transfers) {
         const url = new URL(transfer.url);
-        const expectedOrigin = origin.protocol === 'https:' ? 'https://photos.objects.bench.test:18443' : 'http://127.0.0.1:9090';
-        if (url.origin !== expectedOrigin) throw new Error();
-        const put = await fetch(url, { method: 'PUT', body: transfer.variant === 'THUMBNAIL' ? thumbnail : jpeg, headers: transfer.headers,
+        if (url.origin !== uploadOrigin || url.username || url.password) throw new Error();
+        const put = await fetch(url, { method: 'PUT', body: transfer.variant === 'THUMBNAIL' ? thumbnail : detail, headers: transfer.headers,
           redirect: 'error', signal: AbortSignal.timeout(10000) });
         await put.arrayBuffer();
         if (!put.ok) throw new Error();
@@ -172,14 +192,18 @@ function photoWorkload() {
         if (receipt.status === 'SUCCEEDED') {
           publicationMs.push(performance.now() - uploaded);
           stage = 'authorizedRead';
-          const image = await request(hostToken, '/v1/media/' + receipt.assetId);
-          const approved = await image.arrayBuffer();
-          if (!image.ok || !Buffer.from(approved).equals(jpeg)) throw new Error();
-          if (values['thumbnail-file']) {
-            const preview = await request(hostToken, '/v1/media/' + receipt.assetId + '?variant=THUMBNAIL');
-            if (!preview.ok || !Buffer.from(await preview.arrayBuffer()).equals(thumbnail)) throw new Error();
+          const assetPath = '/v1/media/' + receipt.assetId;
+          const [image, preview] = await Promise.all([
+            request(hostToken, assetPath),
+            request(hostToken, assetPath + '?variant=THUMBNAIL'),
+          ]);
+          const [approvedDetail, approvedThumbnail] = await Promise.all([image.arrayBuffer(), preview.arrayBuffer()]);
+          if ((image.status === 200 && !Buffer.from(approvedDetail).equals(detail))
+              || (preview.status === 200 && !Buffer.from(approvedThumbnail).equals(thumbnail))) {
+            throw new InvalidPhotoResponse();
           }
-          return new Response(approved, { status: image.status });
+          if (image.status !== 200 || preview.status !== 200) throw new Error();
+          return new Response(new Blob([approvedDetail, approvedThumbnail]));
         }
         if (['FAILED', 'CANCELLED', 'EXPIRED'].includes(receipt.status)) throw new Error();
       }

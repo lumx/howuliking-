@@ -106,6 +106,20 @@ def mobile_source_hash(root):
     return digest.hexdigest()
 
 
+def verify_workstation_runtime(extra, origins, source_hash):
+    if (extra.get("firebasePush") != {"android": True, "ios": False}
+            or extra.get("profile") != "dev" or extra.get("pushFixture") is not False):
+        raise ValueError("Expected the internal Android push configuration")
+    if extra.get("mobileSourceSha256") != source_hash:
+        raise ValueError("APK mobile source hash does not match the source being packaged")
+    if (extra.get("apiBaseUrl") != origins["EXPO_PUBLIC_API_URL"]
+            or extra.get("authBaseUrl") != origins["EXPO_PUBLIC_AUTH_URL"]):
+        raise ValueError("APK runtime API or sign-in address does not match the workstation profile")
+    if (extra.get("registrationOpen") is not False or extra.get("serverAdmission") is not False
+            or extra.get("crashReporting") != {"smoke": False}):
+        raise ValueError("Expected an invite-only APK with crash reporting disabled")
+
+
 def source_identity(root):
     revision = os.environ.get("SOURCE_GIT_REVISION")
     dirty_value = os.environ.get("SOURCE_GIT_DIRTY")

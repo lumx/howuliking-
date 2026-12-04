@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
+import { randomUUID } from 'expo-crypto';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { TemplatesApi, type PublicTemplate } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
@@ -59,7 +60,7 @@ function Detail({ shareId, sessionId, owner }: { shareId: string; sessionId: str
   if (error) return <ErrorState message={error} action={{ label: 'Retry', onPress: retry }} />;
   if (!detail?.template.listing) return <ActivityIndicator accessibilityLabel="Loading template" />;
   return <ListingCard summary={detail.template.listing} initial={detail.template} signal={detail.signal} sessionId={sessionId} owner={owner}
-    onUse={templateId => router.replace({ pathname: '/new-round', params: { templateId } })}
+    onUse={templateId => router.dismissTo({ pathname: '/new-round', params: { templateId, selection: randomUUID() } })}
     onAuthor={author => router.push({ pathname: '/templates', params: { author } })}
     onUnavailable={() => { setDetail(undefined); setUnavailable(true); }} />;
 }

@@ -74,6 +74,7 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
@@ -1736,6 +1737,77 @@ class AppFlowTest {
         http.perform(get("/v1/me").with(as(voter))).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
                 .andExpect(jsonPath("$.requestId").isNotEmpty());
+    }
+
+    @Test
+    void productBriefBallotsIncludeZeroAndRevealTheAverageAtThreeOfFive() throws Exception {
+        UUID host = profile("briefpizzahost");
+        var voters = List.of(profile("briefalba"), profile("briefbea"), profile("briefcora"),
+                profile("briefdia"), profile("briefeva"));
+        jdbc.sql("insert into friendships(user_id, friend_id) select :host, id from accounts where id in (:voters)")
+                .param("host", host).param("voters", voters).update();
+        UUID photo = UUID.randomUUID();
+        jdbc.sql("insert into media_assets(id, owner_id) values (:asset, :owner)")
+                .param("asset", photo).param("owner", host).update();
+        var prompts = List.of("Flavor", "Crust", "Would order again");
+        var draft = json.writeValueAsString(Map.of("title", "Homemade pizza", "assetId", photo, "questions", prompts,
+                "recipients", Map.of("friendIds", voters, "groupIds", List.of())));
+        var published = http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "brief-pizza-round")
+                        .contentType(MediaType.APPLICATION_JSON).content(draft))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.questions[*].label")
+                        .value(contains("Flavor", "Crust", "Would order again"))).andReturn();
+        String round = field(published, "id");
+        var questions = json.readTree(published.getResponse().getContentAsString()).get("questions");
+        var ballotPath = "/v1/rounds/{id}/ballot";
+        var resultsPath = "/v1/rounds/{id}/results";
+        var ratings = List.of(List.of(0, 5, 5), List.of(5, 4, 5), List.of(5, 4, 5));
+        var submissions = new ArrayList<String>();
+        var receipts = new ArrayList<MvcResult>();
+        for (int voter = 0; voter < ratings.size(); voter++) {
+            var scores = new ArrayList<Map<String, Object>>();
+            for (int question = 0; question < prompts.size(); question++) {
+                scores.add(Map.of("questionId", questions.get(question).get("id").asString(), "score", ratings.get(voter).get(question)));
+            }
+            String body = json.writeValueAsString(Map.of("scores", scores));
+            submissions.add(body);
+            receipts.add(http.perform(put(ballotPath, round).with(as(voters.get(voter)))
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(voter + 1)).andReturn());
+            if (voter < 2) {
+                http.perform(get(resultsPath, round).param("compactOwnBallot", "true").with(as(voters.getFirst())))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(voter + 1))
+                        .andExpect(jsonPath("$.summary.average").doesNotExist()).andExpect(jsonPath("$.summary.questions").isEmpty())
+                        .andExpect(jsonPath("$.ownBallotDetails.scores[*].score").value(contains(0, 5, 5)))
+                        .andExpect(jsonPath("$.ballots").isEmpty());
+            }
+        }
+        http.perform(put(ballotPath, round).with(as(voters.getFirst())).contentType(MediaType.APPLICATION_JSON)
+                        .content(submissions.getFirst()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.submittedAt").value(field(receipts.getFirst(), "submittedAt")))
+                .andExpect(jsonPath("$.summary.votedCount").value(3)).andExpect(jsonPath("$.summary.average").value(4.2));
+
+        http.perform(get(resultsPath, round).param("compactOwnBallot", "true").with(as(voters.getFirst())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("VOTER"))
+                .andExpect(jsonPath("$.summary.invitedCount").value(5)).andExpect(jsonPath("$.summary.votedCount").value(3))
+                .andExpect(jsonPath("$.summary.average").value(4.2))
+                .andExpect(jsonPath("$.ownBallotDetails.scores[*].score").value(contains(0, 5, 5)))
+                .andExpect(jsonPath("$.ballots").isEmpty());
+        http.perform(get(resultsPath, round).with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("HOST"))
+                .andExpect(jsonPath("$.summary.invitedCount").value(5)).andExpect(jsonPath("$.summary.votedCount").value(3))
+                .andExpect(jsonPath("$.summary.average").value(4.2))
+                .andExpect(jsonPath("$.summary.questions[*].average").value(contains(3.3, 4.3, 5.0)))
+                .andExpect(jsonPath("$.ballots[*].voter.displayName")
+                        .value(containsInAnyOrder("briefalba", "briefbea", "briefcora")));
+        http.perform(get("/v1/me/rounds").with(as(host))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(round)).andExpect(jsonPath("$.items[0].invitedCount").value(5))
+                .andExpect(jsonPath("$.items[0].votedCount").value(3)).andExpect(jsonPath("$.items[0].average").value(4.2));
+        for (UUID unsubmitted : voters.subList(3, voters.size())) {
+            http.perform(get("/v1/rounds/{id}", round).with(as(unsubmitted))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.role").value("VOTER")).andExpect(jsonPath("$.voted").value(false));
+            http.perform(get(resultsPath, round).with(as(unsubmitted))).andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("VOTE_REQUIRED"));
+        }
     }
 
     @Test

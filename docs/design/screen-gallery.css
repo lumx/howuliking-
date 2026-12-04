@@ -11,6 +11,8 @@
 .lanehead:after{font-size:11px;color:#5b5862;font-weight:560;content:attr(data-appearance)}
 .gallery .phone{height:650px}.gallery .tabbar{flex-shrink:0}
 .gallery .top.homebrand{min-height:64px}.homebrand .word{font-size:25px}.homebrand .word b{background:var(--yellow);color:#211d13}
+.gallery .home-switcher{flex-shrink:0;padding-inline:16px}
+@media(max-width:980px){.gallery .home-switcher{padding-inline:12px}}
 .top .bellAction{border:1px solid var(--line);background:var(--card);color:var(--ink);min-width:48px;height:48px;display:grid;place-items:center;border-radius:50%}
 .photo-poster{position:relative;overflow:hidden;isolation:isolate;background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:15px}
 .photo-poster>img{width:100%;height:150px;display:block;object-fit:cover;object-position:50% 58%}
