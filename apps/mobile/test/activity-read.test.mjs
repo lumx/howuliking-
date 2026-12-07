@@ -3,44 +3,81 @@ import test from 'node:test';
 import { act, createElement, useState } from 'react';
 import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
-const fixture = globalThis.activityReadFixture = {};
+class ResponseError extends Error {
+  constructor(status, retryAfterSeconds) {
+    super();
+    this.response = { status };
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+const fixture = globalThis.activityReadFixture = { ResponseError };
 registerProvider('/activity-read.tsx', {
-  'react-native': 'export const AppState = { currentState: "active", addEventListener: () => ({ remove() {} }) };',
+  'react-native': 'export const AppState = globalThis.activityReadFixture.appState;',
+  'expo-router': `import { useEffect } from ${JSON.stringify(import.meta.resolve('react'))};
+    export function useFocusEffect(start) {
+      const focused = globalThis.activityReadFixture.focused;
+      useEffect(() => focused ? start() : undefined, [focused, start]);
+    }`,
   'expo-network': 'export const addNetworkStateListener = () => ({ remove() {} });',
   'expo-crypto': 'export const randomUUID = () => String(++globalThis.activityReadFixture.visit);',
-  '@howuliking/api-client': 'export class ResponseError extends Error {}',
+  '@howuliking/api-client': 'export const ResponseError = globalThis.activityReadFixture.ResponseError;',
   '@/api': `
-    export const api = { clients: () => ({ activity: { markActivityRead: ({id}) => globalThis.activityReadFixture.read(id) } }) };
+    export const api = { clients: session => ({ activity: {
+      markActivityRead: ({id}) => globalThis.activityReadFixture.read(id),
+      getActivityUnreadCount: (_query, {signal}) => globalThis.activityReadFixture.count(session, signal),
+    } }) };
     export const isApiSessionCurrent = () => true;
   `,
   '@/api-errors': `
     export const describeApiError = async error => ({ status: error.status, retryAfterSeconds: error.retryAfterSeconds });
     export { writeOutcomeUncertain } from ${JSON.stringify(import.meta.resolve('../src/client-policy.ts'))};
   `,
-  '@/state': 'export const useSession = () => ({ sessionId: globalThis.activityReadFixture.session, demoMode: false });',
-  '@/use-focused-reload': 'export const useFocusedReload = () => {};',
-  '@/foreground-notifications': 'export const foregroundPush = { subscribe: () => () => {} };',
+  '@/state': 'export const useSession = () => ({ sessionId: globalThis.activityReadFixture.session, user: { username: "local" }, demoMode: false });',
+  '@/foreground-notifications': `export const foregroundPush = { subscribe(_session, callback) {
+    globalThis.activityReadFixture.push = callback;
+    return () => { globalThis.activityReadFixture.push = undefined; };
+  } };`,
 });
 
-const { ActivityReadProvider, useActivityRead } = await import('../src/activity-read.tsx');
+const appStateListeners = new Set();
+fixture.appState = { currentState: 'active', addEventListener(_name, listener) {
+  appStateListeners.add(listener);
+  return { remove() { appStateListeners.delete(listener); } };
+} };
+const { ActivityReadProvider, useActivityRead, useActivityUnreadCount } = await import('../src/activity-read.tsx');
 
-async function openActivity(t, read) {
+async function openActivity(t, read, count) {
   fixture.read = read;
+  fixture.count = count;
+  fixture.appState.currentState = 'active';
   fixture.visit = 0;
   fixture.session = 'session';
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
   function Session({ children }) {
     const [session, switchSession] = useState('session');
+    const [focused, setFocused] = useState(true);
     fixture.session = session;
     fixture.switchSession = switchSession;
+    fixture.focused = focused;
+    fixture.setFocused = setFocused;
     return createElement(ActivityReadProvider, null, children);
   }
-  const app = await mountProvider(Session, useActivityRead);
+  function useBadgeControls() {
+    return { ...useActivityRead(), count: useActivityUnreadCount() };
+  }
+  const app = await mountProvider(Session, count ? useBadgeControls : useActivityRead);
   t.after(() => app.close());
   return {
     get state() { return app.state; },
     mark: (...ids) => act(async () => ids.forEach(id => app.state.markRead(id))),
     advance: elapsed => act(async () => t.mock.timers.tick(elapsed)),
+    push: () => act(async () => fixture.push()),
+    focus: focused => act(async () => fixture.setFocused(focused)),
+    appState: state => act(async () => {
+      fixture.appState.currentState = state;
+      for (const listener of appStateListeners) listener(state);
+    }),
   };
 }
 
@@ -109,4 +146,96 @@ test('a visit started before an account change cannot open the next account’s 
   await act(async () => fixture.switchSession('different-session'));
   assert.equal(app.state.claimInboxVisit(visit), undefined);
   assert.equal(typeof app.state.claimInboxVisit(app.state.beginInboxVisit()), 'function');
+});
+
+test('push and completed marks share one unread badge read after an in-flight read', async t => {
+  const reads = [];
+  const app = await openActivity(t, async () => {}, (_session, signal) => new Promise(resolve => {
+    reads.push({ signal, resolve });
+  }));
+  assert.equal(reads.length, 1);
+  await app.push();
+  await app.mark('first', 'second');
+  await app.advance(150);
+  await app.push();
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].signal.aborted, false);
+  await act(async () => reads[0].resolve({ unreadCount: 4 }));
+  assert.equal(reads.length, 2);
+  await act(async () => reads[1].resolve({ unreadCount: 2 }));
+  assert.equal(app.state.count, 2);
+  await app.push();
+  await app.advance(149);
+  assert.equal(reads.length, 2);
+  await app.push();
+  await app.advance(1);
+  assert.equal(reads.length, 3);
+});
+
+test('badge refreshes stop on blur and background and resume immediately on focus and foreground', async t => {
+  const reads = [];
+  const app = await openActivity(t, async () => {}, async (session, signal) => {
+    reads.push({ session, signal });
+    return { unreadCount: reads.length };
+  });
+  await app.push();
+  await app.focus(false);
+  await app.advance(30_000);
+  assert.equal(reads.length, 1);
+  await app.focus(true);
+  assert.equal(reads.length, 2);
+  await app.push();
+  await app.appState('background');
+  await app.push();
+  await app.advance(30_000);
+  assert.equal(reads.length, 2);
+  await app.appState('active');
+  assert.equal(reads.length, 3);
+  await app.advance(30_000);
+  assert.equal(reads.length, 4);
+  assert.equal(app.state.count, 4);
+});
+
+test('an account change aborts an unread badge read and discards its pending refresh', async t => {
+  const reads = [];
+  const app = await openActivity(t, async () => {}, (session, signal) => new Promise(resolve => {
+    reads.push({ session, signal, resolve });
+  }));
+  await app.push();
+  await act(async () => fixture.switchSession('different-session'));
+  assert.equal(reads[0].signal.aborted, true);
+  assert.equal(reads[1].session, 'different-session');
+  await act(async () => reads[0].resolve({ unreadCount: 9 }));
+  await app.advance(150);
+  assert.equal(reads.length, 2);
+  assert.equal(app.state.count, 0);
+  await act(async () => reads[1].resolve({ unreadCount: 1 }));
+  assert.equal(app.state.count, 1);
+});
+
+test('unread badge bursts and refocus honor the current session’s Retry-After', async t => {
+  const reads = [];
+  const app = await openActivity(t, async () => {}, async session => {
+    reads.push({ session, at: Date.now() });
+    if (reads.length === 1) throw new ResponseError(503, 4);
+    if (reads.length === 2) throw new ResponseError(429, 5);
+    return { unreadCount: 1 };
+  });
+  await app.push();
+  await app.focus(false);
+  await app.advance(500);
+  await app.focus(true);
+  await app.push();
+  await app.advance(3_499);
+  assert.equal(reads.length, 1);
+  await app.advance(1);
+  assert.deepEqual(reads[1], { session: 'session', at: 4_000 });
+  await app.push();
+  await app.advance(4_999);
+  assert.equal(reads.length, 2);
+  await act(async () => fixture.switchSession('different-session'));
+  assert.deepEqual(reads[2], { session: 'different-session', at: 8_999 });
+  await app.advance(1);
+  assert.equal(reads.length, 3);
+  assert.equal(app.state.count, 1);
 });

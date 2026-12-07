@@ -1,13 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { addNetworkStateListener } from 'expo-network';
 import { randomUUID } from 'expo-crypto';
 import { ResponseError } from '@howuliking/api-client';
 import { api, isApiSessionCurrent } from '@/api';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { useSession } from '@/state';
-import { useFocusedReload } from '@/use-focused-reload';
 import { foregroundPush } from '@/foreground-notifications';
+
+const unreadCountPollMs = 30_000;
+const unreadCountCoalesceMs = 150;
 
 type ReadAttempt = { failures: number; retryAt: number };
 type ReadStatus = 'pending' | 'failed';
@@ -157,41 +160,90 @@ export function useActivityUnreadCount() {
   const enabled = Boolean(user?.username) && !demoMode;
   const { revision } = useActivityRead();
   const [snapshot, setSnapshot] = useState<{ sessionId: string; count: number }>();
-  const reload = useFocusedReload(useCallback(() => {
+  const invalidateCount = useRef<() => void>(undefined);
+  const backoff = useRef<{ sessionId: string; until: number }>(undefined);
+  useFocusEffect(useCallback(() => {
     if (!sessionId || !enabled) return;
     const session = sessionId;
     const client = api.clients(session).activity;
     let request: AbortController | undefined;
-    let timer: ReturnType<typeof setTimeout>;
+    let poll: ReturnType<typeof setTimeout> | undefined;
+    let burst: ReturnType<typeof setTimeout> | undefined;
+    let invalidated = false;
+    const inForeground = () => AppState.currentState === 'active' || AppState.currentState === null;
+
+    function retryDelay() {
+      const limit = backoff.current;
+      return limit?.sessionId === session ? Math.max(0, limit.until - Date.now()) : 0;
+    }
+
+    function schedule(delay: number, run: () => void) {
+      return setTimeout(run, Math.min(2_147_483_647, Math.max(delay, retryDelay())));
+    }
+
     function pause() {
       request?.abort();
-      clearTimeout(timer);
+      request = undefined;
+      clearTimeout(poll);
+      clearTimeout(burst);
+      burst = undefined;
+      invalidated = false;
     }
+
+    function queueRefresh() {
+      if (!inForeground() || invalidated) return;
+      invalidated = true;
+      burst = schedule(unreadCountCoalesceMs, () => {
+        burst = undefined;
+        void refresh();
+      });
+    }
+
     async function refresh() {
-      pause();
-      const controller = new AbortController();
-      request = controller;
-      const { signal } = controller;
+      if (request || !inForeground()) return;
+      clearTimeout(poll);
+      if (retryDelay()) {
+        poll = schedule(0, () => void refresh());
+        return;
+      }
+      clearTimeout(burst);
+      burst = undefined;
+      invalidated = false;
+      request = new AbortController();
+      const { signal } = request;
       try {
         const { unreadCount } = await client.getActivityUnreadCount({ includeAllVotesIn: true, includeRoundDelivery: true }, { signal });
         if (!signal.aborted) setSnapshot({ sessionId: session, count: unreadCount });
       } catch (error) {
-        if (!signal.aborted && error instanceof ResponseError && [401, 403, 404].includes(error.response.status)) {
-          setSnapshot(undefined);
+        if (!signal.aborted && error instanceof ResponseError) {
+          const { status } = error.response;
+          if (status === 401 || status === 403 || status === 404) setSnapshot(undefined);
+          else if (status === 429 || status === 503) {
+            const { retryAfterSeconds } = await describeApiError(error, 'Couldn’t load the notification count.');
+            if (!signal.aborted && retryAfterSeconds) {
+              backoff.current = { sessionId: session, until: Date.now() + retryAfterSeconds * 1_000 };
+            }
+          }
         }
       } finally {
-        if (!signal.aborted && AppState.currentState === 'active') timer = setTimeout(() => void refresh(), 30_000);
+        if (!signal.aborted) {
+          request = undefined;
+          // A newer event may have committed after the response snapshot was taken.
+          if (invalidated && burst === undefined) void refresh();
+          else poll = schedule(unreadCountPollMs, () => void refresh());
+        }
       }
     }
-    if (AppState.currentState === 'active' || AppState.currentState === null) void refresh();
+    invalidateCount.current = queueRefresh;
+    if (inForeground()) void refresh();
     const listener = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); else pause(); });
-    return () => { pause(); listener.remove(); };
+    return () => { invalidateCount.current = undefined; pause(); listener.remove(); };
   }, [sessionId, enabled]));
   const lastRevision = useRef(revision);
   useEffect(() => {
     if (lastRevision.current === revision) return;
     lastRevision.current = revision;
-    reload();
-  }, [revision, reload]);
+    invalidateCount.current?.();
+  }, [revision]);
   return enabled && snapshot && snapshot.sessionId === sessionId ? snapshot.count : 0;
 }
