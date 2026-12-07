@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 
+import app.howuliking.rounds.RoundSummaries;
 import app.howuliking.media.MediaService;
 import app.howuliking.media.OpenModerateClient;
 import app.howuliking.media.ImageObservation;
@@ -57,6 +58,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -100,6 +102,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "logging.file.name=",
         "rating.scrape-token=metrics-fixture-only",
         "rating.photo-poll-ms=100",
+        "rating.round-summary-poll-ms=3600000",
         "rating.photo-workers=8",
         "spring.datasource.hikari.maximum-pool-size=8"
 })
@@ -131,6 +134,7 @@ class AppFlowTest {
     @Autowired WebApplicationContext context;
     @Autowired ObjectMapper json;
     @Autowired JdbcClient jdbc;
+    @Autowired RoundSummaries roundSummaries;
     @Autowired RequestDiagnostics diagnostics;
     @Autowired AccountDeletionService deletions;
     @Autowired MediaService media;
@@ -1588,6 +1592,10 @@ class AppFlowTest {
                         {"scores":[null,null]}
                         """))
                 .andExpect(status().isBadRequest());
+        http.perform(get("/v1/rounds/{id}", round).param("includeInitialResults", "true").with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.initialResults").doesNotHaveJsonPath());
+        http.perform(get("/v1/rounds/{id}", round).param("includeInitialResults", "true").with(as(stranger)))
+                .andExpect(status().isNotFound());
         var questions = json.readTree(published.getResponse().getContentAsString()).get("questions");
         var first = Map.of("questionId", questions.get(0).get("id").asString(), "score", 0);
         var second = Map.of("questionId", questions.get(1).get("id").asString(), "score", 5);
@@ -1609,10 +1617,11 @@ class AppFlowTest {
             var receipt = http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter))
                     .contentType(MediaType.APPLICATION_JSON).content(ballot)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.summary").exists()).andExpect(jsonPath("$.summary.invitedCount").value(1))
-                    .andExpect(jsonPath("$.summary.votedCount").value(1))
+                    .andExpect(jsonPath("$.summary.votedCount").value(attempt))
                     .andExpect(jsonPath("$.summary.average").doesNotExist())
                     .andExpect(jsonPath("$.summary.questions").isEmpty()).andReturn();
             receiptTimes.add(OffsetDateTime.parse(field(receipt, "submittedAt")));
+            roundSummaries.refreshPending();
         }
         var differentBallot = json.writeValueAsString(Map.of("scores", List.of(
                 Map.of("questionId", questions.get(0).get("id").asString(), "score", 3),
@@ -1659,9 +1668,25 @@ class AppFlowTest {
                 .andExpect(jsonPath("$.summary.questions").isEmpty()).andReturn();
         assertThat(OffsetDateTime.parse(json.readTree(compactResults.getResponse().getContentAsString())
                 .at("/ownBallotDetails/submittedAt").asString()).toInstant()).isEqualTo(storedSubmission.toInstant());
+        var bundled = http.perform(get("/v1/rounds/{id}", round).param("includeInitialResults", "true").with(as(voter)))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(json.readTree(bundled.getResponse().getContentAsString()).get("initialResults"))
+                .isEqualTo(json.readTree(compactResults.getResponse().getContentAsString()));
+        http.perform(get("/v1/rounds/{id}", round).with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.initialResults").doesNotHaveJsonPath());
+        http.perform(get("/v1/rounds/{id}", round).param("includeInitialResults", "true").with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.initialResults.summary.average").value(2.5))
+                .andExpect(jsonPath("$.initialResults.ballots").isEmpty());
+        String compactTag = compactResults.getResponse().getHeader("ETag");
         http.perform(get("/v1/rounds/{id}/results", round).with(as(voter)).param("compactOwnBallot", "true")
-                        .header("If-None-Match", compactResults.getResponse().getHeader("ETag")))
+                        .header("If-None-Match", compactTag))
                 .andExpect(status().isNotModified());
+        UUID roundId = UUID.fromString(round);
+        jdbc.sql("delete from round_summaries where round_id = :round").param("round", roundId).update();
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(voter)).param("compactOwnBallot", "true")
+                        .header("If-None-Match", compactTag))
+                .andExpect(status().isNotModified());
+        roundSummaries.refresh(roundId);
         http.perform(get("/v1/activity").with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.kind == 'ROUND_INVITE')].pending").value(contains(false)));
         var result = http.perform(get("/v1/rounds/{id}/results", round).with(as(host))).andExpect(status().isOk())
@@ -1698,12 +1723,12 @@ class AppFlowTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(get("/v1/me/rounds").with(as(host)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].status").value("CLOSED"));
-        http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("CLOSED"))
+        var closedResults = http.perform(get("/v1/rounds/{id}/results", round).with(as(voter)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CLOSED"))
                 .andExpect(jsonPath("$.summary.votedCount").value(1))
                 .andExpect(jsonPath("$.summary.average").doesNotExist())
                 .andExpect(jsonPath("$.summary.questions").isEmpty())
-                .andExpect(jsonPath("$.ownBallot.scores[1].score").value(5));
+                .andExpect(jsonPath("$.ownBallot.scores[1].score").value(5)).andReturn();
         http.perform(put("/v1/rounds/{id}/hidden", round).with(as(host))
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"hidden":true}
@@ -1717,6 +1742,9 @@ class AppFlowTest {
         http.perform(get("/v1/me/rounds").param("includeHidden", "true").param("year", Integer.toString(year - 1))
                 .with(as(host))).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(put("/v1/blocks/{id}", voter).with(as(host))).andExpect(status().isNoContent());
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))
+                        .header("If-None-Match", closedResults.getResponse().getHeader("ETag")))
+                .andExpect(status().isNotFound());
         http.perform(get("/v1/media/{id}", photo).with(as(voter))).andExpect(status().isNotFound());
         http.perform(get("/v1/media/{id}", photo).with(as(voter)).param("variant", "THUMBNAIL"))
                 .andExpect(status().isNotFound());
@@ -1772,7 +1800,8 @@ class AppFlowTest {
             submissions.add(body);
             receipts.add(http.perform(put(ballotPath, round).with(as(voters.get(voter)))
                             .contentType(MediaType.APPLICATION_JSON).content(body))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(voter + 1)).andReturn());
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(voter)).andReturn());
+            roundSummaries.refreshPending();
             if (voter < 2) {
                 http.perform(get(resultsPath, round).param("compactOwnBallot", "true").with(as(voters.getFirst())))
                         .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(voter + 1))
@@ -1808,6 +1837,167 @@ class AppFlowTest {
             http.perform(get(resultsPath, round).with(as(unsubmitted))).andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code").value("VOTE_REQUIRED"));
         }
+    }
+
+    @Test
+    void refreshesDifferentRoundTalliesInTheSameBatch() throws Exception {
+        UUID host = profile("batchrefreshhost");
+        UUID voter = profile("batchrefreshvoter");
+        var rounds = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        UUID rated = rounds.getFirst();
+        UUID unanswered = rounds.get(1);
+        jdbc.sql("""
+                insert into rounds(id, owner_id, title, closes_at)
+                values (:rated, :host, 'Rated round', now() + interval '1 day'),
+                       (:unanswered, :host, 'Unanswered round', now() + interval '1 day'),
+                       (:empty, :host, 'Empty round', now() + interval '1 day')
+                """).param("rated", rated).param("unanswered", unanswered).param("empty", rounds.getLast())
+                .param("host", host).update();
+        jdbc.sql("""
+                insert into round_questions(round_id, position, prompt)
+                values (:rated, 0, 'First question'), (:rated, 1, 'Second question'),
+                       (:unanswered, 0, 'Unanswered question')
+                """).param("rated", rated).param("unanswered", unanswered).update();
+        jdbc.sql("insert into round_recipients(round_id, user_id) values (:round, :voter)")
+                .param("round", rated).param("voter", voter).update();
+        jdbc.sql("""
+                with ballot as (
+                    insert into ballots(round_id, voter_id) values (:round, :voter) returning id
+                )
+                insert into ballot_scores(round_id, ballot_id, question_id, score)
+                select q.round_id, b.id, q.id, 5 * q.position
+                from round_questions q cross join ballot b where q.round_id = :round
+                """).param("round", rated).param("voter", voter).update();
+        jdbc.sql("insert into round_summary_work(round_id) select id from rounds where id in (:rounds)")
+                .param("rounds", rounds).update();
+
+        roundSummaries.refreshPending();
+
+        assertThat(jdbc.sql("""
+                select count(*) from round_summaries s
+                cross join lateral compute_round_summary(s.round_id) canonical
+                where s.round_id in (:rounds)
+                    and (s.invited_count, s.voted_count, s.score_count, s.score_total, s.question_totals)
+                    is not distinct from (canonical.invited_count, canonical.voted_count, canonical.score_count,
+                        canonical.score_total, canonical.question_totals)
+                """).param("rounds", rounds).query(Integer.class).single()).isEqualTo(3);
+        assertThat(jdbc.sql("select count(*) from round_summary_work where round_id in (:rounds)")
+                .param("rounds", rounds).query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void ballotsShareTheRoundLockAndProjectDurableSummaries() throws Exception {
+        UUID host = profile("sharedroundhost");
+        var voters = List.of(profile("concurrentalba"), profile("concurrentbea"), profile("concurrentcora"),
+                profile("concurrentdia"), profile("concurrenteva"));
+        jdbc.sql("insert into friendships(user_id, friend_id) select :host, id from accounts where id in (:voters)")
+                .param("host", host).param("voters", voters).update();
+        UUID photo = UUID.randomUUID();
+        jdbc.sql("insert into media_assets(id, owner_id) values (:asset, :owner)")
+                .param("asset", photo).param("owner", host).update();
+        var draft = json.writeValueAsString(Map.of("title", "Concurrent votes", "assetId", photo,
+                "questions", List.of("How was it?"), "recipients", Map.of("friendIds", voters, "groupIds", List.of())));
+        var published = http.perform(post("/v1/rounds").with(as(host)).header("Idempotency-Key", "shared-lock-round")
+                        .contentType(MediaType.APPLICATION_JSON).content(draft))
+                .andExpect(status().isOk()).andReturn();
+        UUID round = UUID.fromString(field(published, "id"));
+        var question = json.readTree(published.getResponse().getContentAsString()).at("/questions/0/id").asString();
+        var ballotPath = "/v1/rounds/{id}/ballot";
+        var body = json.writeValueAsString(Map.of("scores", List.of(Map.of("questionId", question, "score", 0))));
+        var different = json.writeValueAsString(Map.of("scores", List.of(Map.of("questionId", question, "score", 5))));
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor();
+                var holder = context.getBean(javax.sql.DataSource.class).getConnection()) {
+            holder.setAutoCommit(false);
+            try (var lock = holder.prepareStatement("select id from rounds where id=? for share")) {
+                lock.setObject(1, round);
+                lock.executeQuery().close();
+                try {
+                    var start = new CountDownLatch(1);
+                    var submissions = new ArrayList<Future<MvcResult>>();
+                    for (UUID voter : List.of(voters.get(0), voters.get(0), voters.get(1), voters.get(2))) {
+                        submissions.add(executor.submit(() -> {
+                            start.await();
+                            return http.perform(put(ballotPath, round).with(as(voter))
+                                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                                    .andExpect(status().isOk()).andExpect(jsonPath("$.scores[0].score").value(0)).andReturn();
+                        }));
+                    }
+                    start.countDown();
+                    for (var submission : submissions) submission.get(5, TimeUnit.SECONDS);
+                    assertThat(field(submissions.get(0).get(), "submittedAt"))
+                            .isEqualTo(field(submissions.get(1).get(), "submittedAt"));
+                    roundSummaries.refreshPending();
+                    assertThat(jdbc.sql("select count(*) from round_summary_work where round_id=:round")
+                            .param("round", round).query(Integer.class).single()).isEqualTo(3);
+                } finally {
+                    holder.rollback();
+                }
+            }
+
+            http.perform(put(ballotPath, round).with(as(voters.getFirst()))
+                            .contentType(MediaType.APPLICATION_JSON).content(different))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("BALLOT_ALREADY_SUBMITTED"));
+            context.getBean(TransactionTemplate.class).executeWithoutResult(status -> {
+                roundSummaries.refreshPending();
+                status.setRollbackOnly();
+            });
+            assertThat(jdbc.sql("select count(*) from round_summary_work where round_id=:round")
+                    .param("round", round).query(Integer.class).single()).isEqualTo(3);
+            http.perform(get("/v1/rounds/{id}/results", round).with(as(host)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(0));
+            roundSummaries.refreshPending();
+            http.perform(get("/v1/rounds/{id}/results", round).with(as(host)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(3));
+
+            jdbc.sql("delete from round_summaries where round_id=:round").param("round", round).update();
+            http.perform(put(ballotPath, round).with(as(voters.get(3)))
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(4));
+
+            try (var close = holder.prepareStatement("update rounds set status='CLOSED' where id=?")) {
+                close.setObject(1, round);
+                close.executeUpdate();
+                var vote = executor.submit(() -> http.perform(put(ballotPath, round).with(as(voters.getLast()))
+                                .contentType(MediaType.APPLICATION_JSON).content(body))
+                        .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VOTING_ENDED")));
+                try (var waiting = holder.createStatement()) {
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    boolean blocked = false;
+                    while (!blocked && System.nanoTime() < deadline) {
+                        try (var rows = waiting.executeQuery("""
+                                select exists(select from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid)))
+                                """)) {
+                            rows.next();
+                            blocked = rows.getBoolean(1);
+                        }
+                        if (!blocked) Thread.sleep(20);
+                    }
+                    assertThat(blocked).isTrue();
+                } finally {
+                    holder.commit();
+                }
+                vote.get(5, TimeUnit.SECONDS);
+            }
+        }
+
+        assertThat(jdbc.sql("select count(*) from ballots where round_id=:round")
+                .param("round", round).query(Integer.class).single()).isEqualTo(4);
+        http.perform(put("/v1/blocks/{id}", voters.get(3)).with(as(host))).andExpect(status().isNoContent());
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(voters.get(3))))
+                .andExpect(status().isNotFound());
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(host)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.votedCount").value(3));
+        roundSummaries.refreshPending();
+        assertThat(jdbc.sql("select count(*) from round_summary_work where round_id=:round")
+                .param("round", round).query(Integer.class).single()).isZero();
+        assertThat(jdbc.sql("select voted_count from round_summaries where round_id=:round")
+                .param("round", round).query(Integer.class).single()).isEqualTo(3);
+        assertThat(jdbc.sql("select count(*) from ballots where round_id=:round")
+                .param("round", round).query(Integer.class).single()).isEqualTo(3);
+        assertThat(jdbc.sql("select kind from activity_items where entity_id=:round and user_id=:host")
+                .param("round", round).param("host", host).query(String.class).list()).contains("FIRST_BALLOT")
+                .doesNotContain("ALL_VOTES_IN");
     }
 
     @Test

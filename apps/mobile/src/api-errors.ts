@@ -61,7 +61,7 @@ export async function describeApiError(cause: unknown, fallback: string) {
     const message = failure instanceof ApiTimeoutError ? 'The request took too long. Check your connection and try again.'
       : failure instanceof ApiSessionError ? 'Your session changed. Try again or sign in again.'
       : cause instanceof FetchError || failure instanceof TypeError ? 'Check your connection and try again.' : fallback;
-    return { message, code: undefined, status: accessDenialStatus(failure) };
+    return { message, code: undefined, status: accessDenialStatus(failure), retryAfterSeconds: undefined };
   }
 
   const { response } = failure;
@@ -69,12 +69,14 @@ export async function describeApiError(cause: unknown, fallback: string) {
   const problem: { code?: unknown } | null = await response.json().catch(() => null);
   const code = typeof problem?.code === 'string' ? problem.code : undefined;
   const knownMessage = code && Object.hasOwn(messages, code) ? messages[code] : undefined;
-  const wait = status === 429 ? retrySeconds(response.headers.get('Retry-After')) : undefined;
+  const busy = status === 503 && code === 'API_BUSY';
+  const wait = status === 429 || status === 503 ? retrySeconds(response.headers.get('Retry-After')) : undefined;
   const reference = status >= 500 ? response.headers.get('X-Request-Id') : null;
   const message = knownMessage ?? (
     status === 401 ? 'Try again. If your session expired, sign in again.'
     : status === 403 ? 'Your account doesn’t have access to this action.'
     : status === 429 ? (wait ? `Try again in ${waitTime(wait)}.` : 'Wait a moment before trying again.')
+    : busy ? (wait ? `The app is busy. Try again in ${waitTime(wait)}.` : 'The app is busy. Try again shortly.')
     : status >= 500 ? 'The service is temporarily unavailable. Try again shortly.'
     : fallback
   );

@@ -61,6 +61,7 @@ spec:
           {{- end }}
           env:
             - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
+            - {name: RATING_TRACING_SAMPLE_RATE, value: {{ $.Values.tracing.sampleRate | quote }}}
             - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}
             - {name: RATING_MODERATION_OBSERVE_ONLY, value: {{ $beta.observeOnly | quote }}}
             - {name: RATING_MODERATION_SINGLE_OWNER, value: {{ $beta.singleOwner | quote }}}

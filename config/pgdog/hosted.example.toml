@@ -1,7 +1,7 @@
 [general]
 openmetrics_port = 9090
 pooler_mode = "transaction"
-default_pool_size = 8
+default_pool_size = 16
 min_pool_size = 1
 checkout_timeout = 3000
 read_write_strategy = "conservative"

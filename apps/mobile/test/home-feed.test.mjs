@@ -60,6 +60,7 @@ async function openFeed(t, read, { connected = true, openInbox, claimInboxOpenin
   fixture.connected = connected;
   fixture.describe = async (cause, fallback) => ({
     message: fallback, status: cause.response?.status, retryAfterSeconds: Number(cause.response?.headers.get('Retry-After')) || undefined,
+    code: (await cause.response?.json().catch(() => undefined))?.code,
   });
   const app = await mountProvider(({ children }) => children, () => useHomeFeed('notifications', undefined, claimInboxOpening));
   t.after(() => app.close());
@@ -287,6 +288,47 @@ test('a rejected inbox opening can retry after the rate limit expires', async t 
   await act(async () => feed.state.refresh());
   assert.equal(openings, 2);
   assert.equal(feed.state.markedReadAt, 'opened');
+});
+
+test('an inbox admission refusal allows the same visit to mark notifications after Retry-After', async t => {
+  let openings = 0;
+  const feed = await openFeed(t, async () => page(), {
+    claimInboxOpening: inboxVisit(),
+    openInbox: async () => {
+      if (++openings === 1) throw new ResponseError(new Response(JSON.stringify({ code: 'API_BUSY' }), {
+        status: 503, headers: { 'Retry-After': '8' },
+      }));
+      return { items: [{ id: 'invite' }], markedReadAt: 'opened' };
+    },
+  });
+  await feed.advance(0);
+  assert.equal(feed.state.canRetry, false);
+  await feed.advance(7_999);
+  await act(async () => feed.state.refresh());
+  assert.equal(openings, 1);
+  await feed.advance(8_000);
+  assert.equal(feed.state.canRetry, true);
+  await act(async () => feed.state.refresh());
+  assert.equal(openings, 2);
+  assert.equal(feed.state.markedReadAt, 'opened');
+});
+
+test('an ambiguous inbox 503 recovers with a read and never repeats the opening write', async t => {
+  let openings = 0;
+  let reads = 0;
+  const feed = await openFeed(t, async () => { reads++; return page(); }, {
+    claimInboxOpening: inboxVisit(),
+    openInbox: async () => {
+      openings++;
+      throw new ResponseError(new Response(null, { status: 503, headers: { 'Retry-After': '8' } }));
+    },
+  });
+  await feed.advance(0);
+  await feed.advance(8_000);
+  await act(async () => feed.state.refresh());
+  assert.equal(openings, 1);
+  assert.equal(reads, 1);
+  assert.deepEqual(feed.visible(), ['invite']);
 });
 
 test('demo rounds populate both home tabs, closed invites, and submitted votes', async t => {

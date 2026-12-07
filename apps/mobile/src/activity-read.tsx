@@ -95,7 +95,7 @@ export function ActivityReadProvider({ children }: PropsWithChildren) {
             if (!isCurrent()) break;
             const problem = await describeApiError(error, 'Couldn’t mark the notification as read.');
             if (!isCurrent()) break;
-            const wait = problem.status === 429 ? (problem.retryAfterSeconds ?? 5) * 1_000 : 0;
+            const wait = (problem.retryAfterSeconds ?? (problem.status === 429 ? 5 : 0)) * 1_000;
             if (wait) rateLimitedUntil = Date.now() + wait;
             if ((wait || writeOutcomeUncertain(problem.status)) && attempt.failures < 2) {
               attempt.retryAt = Date.now() + (wait || 1_000 * 2 ** attempt.failures);

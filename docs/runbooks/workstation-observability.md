@@ -94,6 +94,10 @@ On 28 November 2026 the live Prometheus had about 11,600 active series. All 41 d
 
 With disposable fixtures, the pinned Prometheus returned a normal query and rejected one over the sample ceiling. Loki recovered an acknowledged record after abrupt termination. Tempo accepted an OTLP gRPC span and returned it by trace ID. PostgreSQL exporter returned the same 15 allowlisted series across two fixture databases with two collectors instead of 15.
 
+## Read an API burst in Grafana
+
+Open **Application → Requests and dependencies** on the invited workstation or **API and infrastructure** in the synthetic stack. Compare admission refusals by request lane with the highest in-flight count on any replica. Then use **Application → Databases and connection pools**, or the corresponding synthetic panels, to compare Hikari and PgDog waiters. The admission panels begin showing data when the API publishes the metrics. The production Helm profile samples 10% of API traces through `tracing.sampleRate`, while the synthetic chart defaults to full sampling when trace export is enabled. Successful and failed API request log coverage stays the same.
+
 ## Find an event in Loki
 
 Open **Diagnostics → Service logs**, select one or more log sources, and narrow the time around the incident. **Contains any** filters both panels. The default opens the last hour of API logs. To search for an exact phrase, a numeric field, or a known request ID, open Grafana Explore, choose Loki, and use LogQL. Narrow the stream and time first, apply a literal line filter next, then parse the remaining records. Request and trace IDs stay in the record body. For a sampled trace still in retention, expand the API or sender record and follow its **Trace** link. [Loki query practices](https://grafana.com/docs/loki/latest/query/bp-query/)

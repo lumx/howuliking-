@@ -4,6 +4,108 @@ The [workstation resource inventory](workstation-resource-budget.md) lists the C
 
 Follow this runbook to prepare the workstation and collect the measurements described in [ADR 0001](../adr/in-progress/0001-workstation-beta-and-performance-testing.md).
 
+## Performance improvement ledger
+
+Use this section to compare like-for-like runs. Record the workload, build, observations and decision after each round. Keep dated evidence below for older configurations.
+
+| Stage | Workload and setup | Outcome | Decision |
+| --- | --- | --- | --- |
+| Starting point | Original batched-tally API, four APIs and two senders, direct 1× to 8× for 60 seconds | 85,837 first-pass successes, 88,151 transport failures, and the 1× recovery stalled | Bound application concurrency before database checkout. |
+| Admission baseline | Same abrupt profile with admission and paced post-burst ballot replay | 175,516 first-pass successes, 3,684 explicit overload responses, all 38,400 ballots reconciled, and 1× recovered | Keep overload distinguishable from uncertain outcomes. |
+| Sustained baseline | Three minutes at 8× with 1,152 concurrently active fixture rounds | 531,296 first-pass successes, 6,304 overload responses, all 115,200 ballots reconciled and peak tally age of 4.28 seconds | Check the Activity feed, conditional results and batch tally SQL separately. |
+| Matched baseline | Same sustained fixture and resource budget, with ten-second request windows | 531,059 first-pass successes, 6,350 overload responses in the first minute and 191 in the final two, all 115,200 ballots reconciled | Compare with the candidate using the same profile. |
+| Candidate | Same sustained workload on V59 with the consolidated voter read | 531,531 first-pass successes, 6,069 overload responses, all 115,200 ballots reconciled, and 1× recovered | Keep the reduced tally SQL cost and voter read latency. Qualify API warming and admission against the first ten seconds of the surge. |
+| Signed photo stress | 60 dual-variant uploads per minute alongside 4× mixed traffic | All 60 photos passed with 510 ms publication p95. All 19,200 ballots reconciled following 30 paced replays. | Keep measuring the storage pipeline separately from moderation capacity. |
+
+The invited beta provides read-only operational telemetry. All benchmark writes and `EXPLAIN ANALYZE` comparisons use disposable databases and synthetic identities.
+
+### 4 December 2026 review evidence
+
+- **Grafana and Loki.** Both Grafana instances reported healthy databases. Prometheus scraped Spring, sender, PostgreSQL, PgDog and Redis. Over six hours, sampled Hikari waiters stayed at zero and the API timeout counter increased by about three. Loki ingested 8,706 Spring events and 10,613 Nginx records, including two Spring errors in that window. The targeted two-hour search found no upstream timeout or worker-connection messages. The deployed release has no admission metrics yet. The candidate dashboard adds in-flight and refusal panels. Raw aggregate evidence and build hashes are in the local `.dev/current-performance-review` report directory pointer.
+- **Primary.** A read-only catalog snapshot reported five database connections, no active waiters, deadlocks or temporary data, and no streaming standbys. Keep the candidate performance comparison on the disposable writer and qualify the planned smaller readers with replay lag and read-routing measurements on the target topology.
+- **Query plans.** In a fixture with 115,200 interleaved ballots and 345,600 scores, the first grouped tally rewrite scanned the entire score table and took 32–35 ms per 16 rounds. The index-preserving candidate reduced the warm paired median from 12.28 ms to 1.88 ms, with zero canonical mismatches across 1,152 rounds. Activity already used its feed index. Adding a third index column shaved about 0.07 ms and six shared-buffer hits off one 51-row page, so the trial index stays outside the candidate. Raw plans are in `.dev/db-review-2-indexed.H6SAwAGe/` and `.dev/db-review-2-live-plans.LipilMvu/`.
+- **Conditional results.** The candidate fetches the voter’s projected summary and receipt in one JDBC statement, inside the existing primary authorization snapshot. The serialized response and strong ETag stay compatible with both ballot representations. The synthetic closed-round plan touched 17 cached buffers in both forms. The old two statements took 0.138 ms combined and the merged statement took 0.147 ms, so the expected gain is one fewer database round trip. Cache revalidation still checks access. The raw plan is stored as `voter-results-plans.txt` under the current review folder.
+- **App behavior.** The mobile inbox retries a mark-read write after an explicit `API_BUSY` refusal. After an ambiguous 503 it checks by reading. Feed tabs and round refresh obey `Retry-After`, including manual refresh. The existing private round data expiry still applies. A refused host reminder also waits for manual retry without sending a verification read.
+
+### Matched 8× comparison
+
+Both runs used four APIs, two fixture senders, Hikari pools of 16 and six per process, a shared 16-slot PgDog pool, and a 2 GiB writer. The 180-second mixed phase offered 537,600 ballot, Activity and closed-results requests and 36 photo flows per run. Both ran the same load driver, CPU pinning and local fixtures. Raw reports are in `.dev/capacity-run.WH1b6LNI/` and `.dev/capacity-run.K5Lk8YC2/`.
+
+| Sustained phase | Matched control | Candidate |
+| --- | ---: | ---: |
+| Successful first-pass API responses | 531,059 | 531,531 |
+| Explicit API overload responses, excluding photos | 6,541 | 6,069 |
+| Overload responses in first ten seconds | 5,689 | 5,540 |
+| Overload responses in final two minutes | 191 | 220 |
+| Transport failures and runner drops | 0 / 0 | 0 / 0 |
+| Ballot p95 | 28.8 ms | 25.4 ms |
+| Activity p95 | 21.3 ms | 18.2 ms |
+| Closed-results p95 | 19.1 ms | 16.5 ms |
+| Tally refresh cumulative statement time | 49.54 s | 10.14 s |
+| Tally refresh mean per batch | 14.171 ms | 2.781 ms |
+| Oldest sampled tally work | 3.75 s | 3.70 s |
+| Peak sampled Hikari waiters on one API | 12 | 11 |
+| Peak sampled PgDog waiters | 48 | 46 |
+| Peak PostgreSQL CPU and memory | 4.21 cores / 343 MiB | 4.20 cores / 349 MiB |
+| Peak API CPU and memory on one replica | 2.11 cores / 364 MiB | 2.19 cores / 362 MiB |
+
+Both runs reconciled all 115,200 ballots after paced replay, had zero tally mismatches, delivered 28,080 fixture notifications, and cleared their backlogs. The candidate replayed 1,562 explicitly refused ballots. Each run verified 35 of 36 photo flows in the offered window. The control recorded one 503 during an authorized media read, and the candidate recorded one during publication polling. Each run created all 36 expected photo invitations. Both 8× runs exceeded the first-attempt failure gate, and their final two minutes met it when counted as one aggregate API window. The following 1× phases passed the per-stream gate.
+
+The request improvements accompany a roughly 80% reduction in tally SQL time. Peak tally age stayed near 3.7 seconds. Activity remained the largest cumulative statement at about 60 seconds. WAL volume stayed near 249 MB for both samples. The windowed results put most remaining admission pressure at the sudden increase, so size and test the API's surge response separately from steady writer capacity.
+
+### Signed photo burst comparison
+
+The candidate processed all 60 signed dual-variant photos alongside 89,600 scheduled ballot and read requests. Publication p95 was 510 ms and end-to-end photo flow p95 was 548 ms. Both authenticated image variants matched the fixture bytes for all 60 publications. The API returned 90 explicit overload responses, all in the first 30 seconds. Ballot, Activity and closed-results p95 were 8.5, 3.5 and 4.2 ms. There were zero transport failures and runner drops. The ballot stream narrowly missed the first-attempt failure gate. Paced replay recovered all 30 refused ballots, and PostgreSQL reconciled 19,200 ballots with zero tally mismatches. The sender accepted all 5,328 fixture notifications. The 1× recovery phase passed. The photo run used local storage and the fixture sender. Real model inference on the RTX 3090 requires a separate workload. Raw reports are in `.dev/capacity-run.ONX5l0rn/`. [Photo burst profile](../../config/benchmarks/compose-capacity/profiles/photo-burst.conf)
+
+Backend verification passed 144 API and 42 notification tests. Mobile verification passed 273 tests plus type checks, lint and icon validation. The invited-workstation Grafana chart rendered the added panels. Their expressions parsed against the beta Prometheus server, and admission series will appear when the API publishes the metrics.
+
+### Round-open and surge updates
+
+The candidate adds `includeInitialResults=true` to the signed round detail endpoint. A host or a voter with a ballot receives the initial summary and compact personal receipt from the same authorized primary snapshot as the metadata. The mobile app uses it on first open and continues polling the existing conditional results endpoint. The bundled response omits initial results for unvoted recipients. Older servers still support the mobile fallback.
+
+Ordinary writes have a separate admission cap of 12 per replica. They still share the overall cap with reads and ballots. A concurrent regression test holds a general write slot, verifies that the next write receives `API_BUSY`, and checks that reads and ballots still enter. The production chart also sets trace sampling to 10% through `tracing.sampleRate`. The Compose runs measure application traffic with trace export disabled.
+
+A 512 MiB physical standby rehearsal paused replay, then removed one ballot through the disposable writer and refreshed the V59 tally. The writer returned two votes while the standby still had three, enough to cross the aggregate-visibility threshold. The writer reported 1,016 bytes of replay lag. The standby showed two votes within 174 ms of resuming, including polling overhead. This rehearsal verifies the privacy boundary for one commit. Use a sustained topology test to size smaller replicas.
+
+#### Matched initial round opens
+
+Two fresh projects used the same API build, four APIs, two senders, and the same 30-second 4× mixed profile. The driver scheduled 16,000 round opens for previously voted recipients per run. It verified each returned receipt and tally, and counted the requests made by the two client paths.
+
+| At 4× | Separate details and results | Bundled open |
+| --- | ---: | ---: |
+| API calls to open rounds | 31,845 | 16,000 |
+| Successful first-pass opens | 15,744 | 15,962 |
+| Round-open p95 | 16.7 ms | 6.0 ms |
+| Round-open overload responses | 256 | 38 |
+| Overload responses across the mixed run | 516 | 113 |
+| Round authorization statement calls | 41,427 | 25,760 |
+
+Both runs had zero transport failures, malformed results, runner drops, or tally mismatches. Each reconciled all 9,600 ballots after paced replay and accepted 2,376 fixture notifications. The full 4× phase still exceeded the first-attempt failure gate. The matching 1× recovery stages passed. These are signed HTTP workflow measurements. Native first-render timing is a separate check. Raw reports are in `.dev/capacity-run.T0M0FnSv/` and `.dev/capacity-run.FdTR8mqY/`.
+
+#### Pre-warmed surge comparison
+
+Both runs used the same API and four-replica budget. The warmed run added a 30-second 4× stage and 15 seconds at 1× before the same 60-second concentrated 8× step. It warmed the API, PgDog and database together.
+
+| At 8× | Direct | After warming |
+| --- | ---: | ---: |
+| Explicit overload in ballot and read streams | 3,606 | 61 |
+| Overload in the first ten seconds | 3,359 | 49 |
+| Ballot p95 | 41.7 ms | 15.4 ms |
+| Activity p95 | 30.9 ms | 8.6 ms |
+| Closed-results p95 | 27.4 ms | 8.9 ms |
+| Verified photo workflows | 11 of 12 | 12 of 12 |
+| First-attempt failure gate | Missed | Passed |
+
+Both runs had zero ballot and read transport failures or runner drops, reconciled all 38,400 ballots after paced replay, and delivered all 9,360 fixture notifications. The warmed run replayed 31 ballots in the 8× phase. Both 1× recovery phases passed. The 4× warming stage itself returned 42 overload responses and missed the ballot first-attempt gate. For a planned event, stage the traffic ramp and watch admission and JDBC waiters before increasing load. Raw reports are in `.dev/capacity-run.ytwL0rSH/` and `.dev/capacity-run.OaX8zRWx/`.
+
+Verification passed 145 API tests, 42 notification tests and 274 mobile tests. OpenAPI generation, TypeScript, Expo lint, icon checks, Helm render and documentation checks passed.
+
+### Follow-up designs to measure
+
+1. Qualify the 10% trace-export policy and steady-state Loki ingest under a representative workload. The Compose driver disables trace export. Include a sustained ordinary-write burst to size the lane against real application traffic.
+2. Record native time to first authorized round results. Test a host, a voter with a receipt, and an unvoted recipient. The signed HTTP comparison measures the server and request path.
+3. Measure replay lag during sustained traffic on the target primary and smaller standbys. Keep access checks, voter receipts, and private aggregate visibility on the writer. A stale projection can cross the three-ballot gate while a removal is in flight.
+
 ## Single-API Compose control
 
 On the MacBook, measure the current candidate with one Spring API container before the USB Android session. Use a clean checkout with the default local settings, no project dotenv overrides, a running Podman machine and the Compose ports free. Use a new project and signing directory so the seed lands on a disposable primary. Run from the repository root in Bash.
@@ -58,6 +160,180 @@ Collect qualification timings while builds are idle. For an intentional overlap 
 ### Android follow-up mixed retest · 4 December 2026
 
 Two current APIs behind Nginx used the same eight-connection PgDog pool and disposable PostgreSQL and S3Mock. The signed 120-second sample started after the Android build and development bundle finished. Low-volume Android UI work used the same workstation. All 9,600 ballots reconciled, all 19,200 Activity reads and 16,000 closed-result reads completed, and both approved variants matched for all 16 photos. There were zero failures, invalid responses or drops. Vote, Activity and closed-result p95 were 197.6, 95.3 and 80.8 ms. Photo publication p95 was 1,743 ms after both uploads completed. Hikari and PgDog briefly queued requests, with zero Hikari checkout timeouts across 60 samples per endpoint. The active source of the brief waits remains unverified.
+
+### Workstation capacity sweep · 4 December 2026
+
+The API and Flyway artifacts from `f8a5f4a` ran on the Ryzen 9 5950X with a dedicated loopback Compose project, V57 PostgreSQL, Nginx, PgDog and S3Mock. The services shared four physical cores with SMT. The compact profiles used two physical cores with SMT. The load generator ran on separate cores. Each API had eight Hikari connections, a 640 MiB memory limit and one photo worker. PgDog shared eight primary connections. The suite used synthetic signed accounts, fresh cohorts for each step, and no external delivery. The retained CSV and raw samples are in `.dev/capacity-1204.sAx1X2f0/` on the workstation.
+
+The 30-second control sent 60 fresh ballots, 120 Activity reads and 200 closed-result reads on each placement. Every request passed and all ballots reconciled. The Mac measurements are historical and use an older revision and different service placement. The table compares the workload only.
+
+| Placement | Vote p95 | Activity p95 | Closed-result p95 |
+| --- | ---: | ---: | ---: |
+| Mac, one API and direct primary | 28.7 ms | 20.3 ms | 24.0 ms |
+| Mac, two APIs, PgDog, primary and standby | 36.6 ms | 22.6 ms | 27.7 ms |
+| Current workstation, one API and PgDog | 19.5 ms | 10.6 ms | 9.8 ms |
+
+[Historical Mac control](../adr/done/workstation-and-privacy-evidence.md#local-verification-on-2026-11-22)
+
+The mixed sweep uses 1× for 80 votes/s, 160 Activity reads/s and 2,000 closed viewers polling every 15 seconds. The API traffic scales together while photos stay at 12/minute. Each row below ran for 60 seconds. Both uploaded image variants were read back under an authorized session and compared with the submitted bytes.
+
+| APIs | Load | Vote p95 | Activity p95 | Closed-result p95 | Failures / drops |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1× | 5.6 ms | 2.5 ms | 2.8 ms | 0 / 0 |
+| 1 | 2× | 5.3 ms | 2.1 ms | 2.3 ms | 0 / 0 |
+| 1 | 4× | 18.8 ms | 5.5 ms | 5.9 ms | 0 / 0 |
+| 2 | 1× | 5.9 ms | 2.6 ms | 3.0 ms | 0 / 0 |
+| 2 | 2× | 5.0 ms | 2.0 ms | 2.3 ms | 0 / 0 |
+| 2 | 4× | 22.1 ms | 6.9 ms | 6.4 ms | 0 / 0 |
+| 2 | 5× | 276.7 ms | 268.1 ms | 228.4 ms | 0 / 0 |
+| 2 | 6× | 908.4 ms | 883.8 ms | 819.0 ms | 320 / 0 |
+
+At 6×, PostgreSQL contained 28,761 of the 28,800 offered ballots. The client received 28,738 successful ballot responses, a difference of 23. The two Hikari pools peaked at 526 and 555 pending callers, and PgDog reached eight waiting clients. Hikari reported zero checkout timeouts and the API containers recorded no OOM kills or restarts during this trial. HTTP 500 and transport outcomes accounted for the failed requests. The exception classes for those 500s were unverified.
+
+The matched 45-second 4× comparison used the same offered rate and mapping of fixture voters to rounds in fresh cohorts. It changed the ballot arrival order. Both runs reconciled 14,400 ballots and all reads and photos. The standard runner sent the 100 ballots for each round consecutively. Interleaving rounds reduced vote p95 from 16.6 ms to 6.8 ms and the mean execution time of the PostgreSQL round-lock statement from 1.834 ms to 0.088 ms. Peak sampled PgDog waiters fell from seven to zero. This demonstrates that concentrated ballots can tie up the shared connection budget while they wait on the same round. At 6× with interleaved rounds, all 28,800 ballots reconciled and every read and photo passed. Vote p95 was 13.5 ms, Activity 7.4 ms and closed results 7.7 ms.
+
+The photo burst kept API traffic at 1× and offered 180 photos/minute for 45 seconds. Both configurations published all 135 and returned the exact detail and thumbnail bytes. With the polling interval at 1,000 ms, publication p95 after the final PUT was 22.1 s and the sampled outstanding queue peaked at 44 jobs. At 500 ms it was 1.0 s and peak outstanding was one job. Each API retained one worker. This measures the local dispatch cadence and S3Mock workload. Hosted storage and model latency need their own measurements.
+
+With the services on two physical cores, both APIs reached readiness and then started the 1× workload from cold. That 90-second sample produced 138 HTTP 503s, matching 138 Hikari checkout timeouts. The wait queues cleared within about 18 seconds of the first sample. The warmed repeat reconciled all 7,200 ballots with zero failures or drops, at 5.5 ms vote p95 and 2.3 ms Activity p95. The warmed 2× run had 0 failures and 0 drops, with vote and Activity p95 of 7.5 ms and 2.6 ms. The two-core 4× run missed both latency targets and dropped 207 iterations. These CPU allocations are local workstation reference points. Target-host qualification needs the intended CPU allocation, storage, network and a loaded restart as well as a warmed plateau. [Sustained gate](../adr/in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate)
+
+### PostgreSQL, Redis and gateway follow-up · 4 December 2026
+
+The live Grafana data sources covered the beta, while the capacity generator used a disposable Compose project. For the earlier 6× window the live dashboard showed five application database sessions, about 8.6–9.1 commits/s, zero sampled pool waiters and zero reported deadlocks. Live Redis used 1.48 MiB with zero blocked clients and evictions. The live Loki search returned no matching synthetic project or failed API entries for that window. The PostgreSQL primary container used 6 millicores and 85 MiB in a later point-in-time Metrics API sample. The live application database was 12 MB and shared the primary with Kratos. [Database configuration](workstation-postgres.md) · [Collector scope](workstation-observability.md#find-an-event-in-loki)
+
+A fresh V57 Compose repeat used the same four physical cores, two APIs and 12 photos/minute. Both Hikari pools stayed at eight. The only configured difference between the two load ladders was PgDog's shared upstream pool cap. The phases ran sequentially against fresh synthetic cohorts in the same database. Each row ran for 60 seconds.
+
+| PgDog cap | Load | Vote p95 | Activity p95 | API failures | Peak PgDog waiters |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 5× | 539.1 ms | 491.6 ms | 0 | 8 |
+| 12 | 5× | 270.1 ms | 243.1 ms | 0 | 4 |
+| 8 | 6× | 848.9 ms | 825.8 ms | 51 | 8 |
+| 12 | 6× | 791.4 ms | 759.2 ms | 146 | 4 |
+
+At 5×, the larger pool helped API response times in this pair of samples while mean execution time of the round-lock statement increased from 10.2 to 20.7 ms. At 6×, the larger pool still missed the latency targets. All 146 non-success API responses in that row were HTML HTTP 500s from the gateway and had no upstream status. A dedicated repeat recorded 855 such Nginx responses with `socket() failed (24: No file descriptors available)` while connecting upstream and another 210 `accept4()` failures with the same error. Both benchmark Nginx workers were sampled at their 1,024-descriptor soft limit. The live gateway declared 4,096 worker connections and its workers had a 1,024-descriptor soft limit. The inspected workers used 16 and 18 descriptors at the time. The repeat logs and descriptor samples are in `.dev/db-gateway-1204.CFjKbsw4/` on the workstation. The independent database counters in the eight-connection 6× run recorded about 357,700 transactions including reads, 45.9 MB of WAL, 0.85 ms mean WAL sync time and zero deadlocks. PostgreSQL used 221% median container CPU and peaked at 207 MiB. The two Java applications used 109% and 112% median CPU and peaked at 603 and 594 MiB. Here 100% CPU is one logical CPU. Redis used 0.13% median CPU and 5.9 MiB peak in the container sample, with 1.35 MiB of Redis-managed memory. The test excluded push delivery and Redis recorded only the diagnostic commands during the measured interval.
+
+On the disposable database, the uncontended round-lock statement took 0.323 ms and used the round primary key plus the recipient and ballot indexes. Activity took 0.656 ms and used `activity_items_feed`. The small fixture inbox sorted four rows in 26 KiB. The concentrated-write workload makes lock duration and pooling the first optimization targets. Test plans again with a long per-user Activity history before changing its indexes. Keep synchronous commits for ballot receipts. The raw per-phase resource samples, counter deltas, and execution plans are in `.dev/db-capacity-1204.sOEmyl4K/` on the workstation.
+
+### Larger API and sender replica test · 4 December 2026
+
+The isolated candidate used eight physical Ryzen cores with SMT, a separate runner CPU set, PostgreSQL V57 at 2 GiB with statement tracking, a shared sixteen-connection PgDog pool, and Nginx with an 8,192-file soft limit per worker. The API used the shorter round-lock query and inserted ballot and scores in one database call. Each API had sixteen Hikari connections and each sender had six. In this disposable environment the API and senders used the same PgDog login. The live deployment uses separate API and sender pool budgets. Each phase used a fresh synthetic cohort and 12 local fixture-device registrations. All fixture deliveries used the credential-free local provider.
+
+| APIs | Senders | Load | Vote p95 | Activity p95 | Failures / drops | Fixture deliveries | Latency gate |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 2 | 1 | 6× concentrated | 282.9 ms | 251.1 ms | 0 / 0 | 7,056 | Pass |
+| 4 | 2 | 6× concentrated | 312.8 ms | 278.7 ms | 0 / 0 | 7,056 | Pass |
+| 4 | 2 | 8× concentrated | 553.9 ms | 535.5 ms | 0 / 0 | 9,360 | Missed target |
+| 4 | 2 | 8× interleaved | 16.7 ms | 9.2 ms | 0 / 0 | 9,360 | Pass |
+
+Each tabulated measurement ran for 60 seconds. Both sender replicas handled deliveries and the queues drained after every phase. The initial cold two-API 1× run produced 38 failed requests. The subsequent warm runs with the higher limits exposed the remaining effect of concentrated writes on the shared database, including the case where requests succeeded after the latency budget was exceeded. Raw results are in `.dev/replica-capacity-1204.Hpjp8Dsw/` on the workstation.
+
+The live configuration changes were verified separately on Helm revision 23. PostgreSQL restarted with a 2 GiB limit, statement statistics in the app and identity databases, and a readiness probe under the `postgres` operating-system user. Nginx workers reported an 8,192-file limit. PgDog reported 16 upstream connections for the API role and six for each sender role. Live kept one API and one sender. [Database operating settings](workstation-postgres.md#running-configuration)
+
+## Repeat the Compose capacity tests
+
+From the repository, run `scripts/workstation-capacity smoke`, `scripts/workstation-capacity pool-compare` or `scripts/workstation-capacity replicas`. All three start disposable loopback services. The editable profiles set replica counts, pools, load rate, phase duration, photo rate and ballot order. The script retains phase reports and removes the synthetic database and containers. [Setup and editable profiles](../../config/benchmarks/compose-capacity/README.md)
+
+### Shared pool comparison · 4 December 2026
+
+Four APIs and two senders kept their Hikari limits at 32 and 12 throughout the run. Each pool had a 1× warm-up before 60 seconds of concentrated 8× load, about 2,987 offered requests per second across ballots, Activity and closed-round reads. Both 1× phases passed with 2,400 verified ballots and 648 fixture deliveries each.
+
+| Shared PgDog slots | Successful API requests/s | Vote p95 | Activity p95 | Failed API requests | Runner drops | Peak PostgreSQL memory |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1,835 | 4,722 ms | 4,575 ms | 66,540 | 2,564 | 237 MiB |
+| 32 | 1,479 | 2,784 ms | 2,568 ms | 90,055 | 387 | 397 MiB |
+
+The API counts exclude photos. Only requests with responses contribute to latency percentiles. Transport failures rose from 51,541 to 87,128, and neither phase reconciled all ballots with acknowledged responses. PostgreSQL reached the configured pool size in both trials. The 32-slot trial sampled up to 20 backend waits on tuple locks, about 3.65 CPU cores in use by PostgreSQL, and up to 629 MiB in an API container with a 640 MiB limit. PostgreSQL memory stayed below 400 MiB of its 2 GiB limit. In the 32-slot trial, the sender counter reported 4,512 acceptances against 4,500 expected for that cohort. The counter aggregates deliveries across cohorts, so the 12 additional acceptances could not be attributed to individual notifications.
+
+The PgDog caps were reached in both 8× phases. At 16 slots, Nginx logged upstream HTTP 503s, and sample metrics showed Hikari callers waiting for a connection. PostgreSQL's round-lock statement took up to 3.0 seconds at 16 slots and 4.9 seconds at 32 slots. At 32 slots, the retained gateway log also contained `4096 worker_connections are not enough` alerts. The alerts confirm the gateway hit its connection ceiling during overload. The transport counter in that run grouped client timeouts and socket failures, so it cannot assign every failed request to one cause.
+
+The successful rates in the table are totals across four API replicas over each 60-second offered window. The sender replicas only handled background notifications. The earlier smaller-Hikari run passed at 2,240 API requests/s with two replicas at 6× concentrated load, and at about 2,987 with four replicas at 8× interleaved load. In a separate one-API test on four shared physical cores, the highest tested 4× phase passed at about 1,493 API requests/s. The laptop and live workstation each require their own sustained capacity measurement.
+
+The isolated test shared one upstream login and ran the limits in sequence on the same database. Runtime and sender pools are separate live. The 8× trial did not establish an improved capacity limit from doubling PgDog alone. A first attempt with 16 shared slots also failed under concentrated load. That attempt stopped at the pool transition when the runner used an old metrics address. The runner now resolves the published address again and verifies the effective pool at each phase. Raw results from the complete comparison are in `.dev/capacity-run.UTOJdCgF/`.
+
+### Failure attribution after restoring the pools · 4 December 2026
+
+At 8× concentrated load, four APIs and two senders with Java pools of 16 and six and a shared PgDog pool of 16 reproduced the failure. PostgreSQL filled the pool, with up to 53 sampled PgDog waiters and 11 sampled tuple-lock waits. PostgreSQL memory peaked at 221 MiB of the 2 GiB limit. The API logged 27,187 `CannotGetJdbcConnectionException` errors. Nginx logged 15,273 worker-connection-limit alerts. The runner broke down 112,933 API transport failures into 101,900 socket errors and 11,033 timeouts. Its 34,864 successful API responses equated to about 581 per second of offered time. The 1× warm-up passed all API requests and all 648 fixture deliveries. Raw results are in `.dev/capacity-run.1FkOOSeQ/`.
+
+The next interleaved phase on the same stack stopped during its pre-load checks. Nginx recorded six 503s, and Spring logged six database resource exceptions. The shipped replica profile now measures the 8× interleaved workload before the 8× concentrated workload.
+
+A fresh stack with the same replica and pool settings then ran 8× interleaved. It recorded about 1,401 successful API requests per second, 3,907 API HTTP 503s, and 86,015 API transport failures, including 69,088 socket errors and 16,927 client timeouts. Its round-lock statement dropped from 11.287 ms mean in the concentrated run to 0.940 ms. Nginx recorded nine worker-connection-limit alerts. Spreading votes reduced round-lock time, 503s and gateway limit alerts. The socket error count remained high even with few limit alerts, so the gateway connection ceiling explains only part of the transport failures. The 8× trial missed the latency and reconciliation gates. Raw results are in `.dev/capacity-run.jEQlB2r1/`. The earlier clean 8× interleaved result remains a separate measurement using explicitly listed Nginx peers.
+
+### Ballot transaction and shared round lock · 4 December 2026
+
+Three fresh Compose projects ran the same [ballot-lock profile](../../config/benchmarks/compose-capacity/profiles/ballot-locks.conf) with four API replicas, two fixture senders, API Hikari at 16 per replica, six per sender, and 16 shared upstream PgDog slots. PostgreSQL had a 2 GiB limit and the services used eight physical cores with SMT. The runner used separate cores. After two warm-up phases, each concentrated load step ran for 30 seconds. Each variant used the same ingress, fixture generator, database schema, and resource limits.
+
+| API build | 4× vote / Activity p95 | 6× vote / Activity p95 | 8× vote / Activity p95 | 8× request failures / runner drops |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline exclusive lock | 353.5 / 247.2 ms | 346.8 / 312.5 ms | 1,644.1 / 1,558.9 ms | 29 / 0 |
+| Summary update returns receipt totals | 302.3 / 220.3 ms | 289.4 / 259.3 ms | 511.8 / 500.2 ms | 0 / 0 |
+| Summary update plus shared vote lock | 40.2 / 16.2 ms | 11.5 / 4.2 ms | 46.1 / 29.9 ms | 0 / 0 |
+
+At 8×, the shared-lock candidate served all 89,600 scheduled ballot, Activity and closed-results requests at about 2,987 API requests/s across all replicas. It reconciled 19,200 ballots, verified six signed photo publications and both returned image variants, and accepted all 4,680 expected local fixture notifications. Vote p99 was 100.4 ms and Activity p99 was 87.1 ms. The candidate kept an immediate tally in the same transaction. The ballot unique constraint resolved concurrent retries, and a missing summary used a fresh transaction with an exclusive round lock.
+
+| Sampled metric at 8× | Baseline | Shared-lock candidate |
+| --- | ---: | ---: |
+| Mean round-lock statement time | 9.535 ms | 0.085 ms |
+| Peak PgDog waiters | 47 | 0 |
+| Peak Hikari pending callers on one instance | 779 | 0 |
+| Peak PostgreSQL CPU | 3.28 logical cores | 2.99 logical cores |
+| Peak PostgreSQL memory | 291 MiB | 297 MiB |
+| Peak memory in one API container | 628 MiB | 376 MiB |
+
+The summary update was the most expensive SQL statement in the candidate's 8× phase, at 2.385 ms mean and 99.511 ms maximum. A table sample during the candidate run showed 25,258 HOT updates out of 25,320 summary updates. This makes contention on the per-round tally the next database measurement target if sustained bursts cause latency to rise. Sustained capacity and production-sized history are separate qualification steps. The three reports are in `.dev/capacity-run.I8BlV6OT/`, `.dev/capacity-run.b3ApbwCp/` and `.dev/capacity-run.lLGRkqbQ/`.
+
+The final build passed 61 backend tests across the app flows, privacy retention, concurrent relationship changes, and telemetry. The new PostgreSQL regression held another shared round lock while distinct users and a duplicate voted, checked the original receipt timestamp, repaired a missing summary, and verified a waiting vote rejected by a concurrent close.
+
+A separate 60-second run of the final build jumped from 1× to 8× without the intermediate load steps. It averaged 1,489 successful API responses per offered second, with 86,251 failed API requests and 3,587 runner drops. The ballot reconciliation gate also missed. The round-lock query averaged 0.101 ms, while PgDog peaked at 45 sampled waiters and one API reached 1,942 sampled Hikari waiters and 633 MiB of its 640 MiB limit. One API accumulated 5.3 seconds of major GC across the last available samples before its metrics requests began timing out. The result establishes queue and JVM pressure during the abrupt step. Its aggregate data leaves individual socket failure causes unresolved. Raw reports are in `.dev/capacity-run.3gEdl1Fy/`.
+
+A fresh run of the same final build repeated the 4× and 6× steps before a full minute at 8×. It passed all 179,200 API requests at about 2,987/s, reconciled 38,400 ballots, verified 12 photo publications, and accepted all 9,360 fixture notifications, with zero failures or runner drops. Vote and Activity p95 were 41.3 ms and 22.9 ms. Their p99 values were 171.1 ms and 167.4 ms. PgDog peaked at 11 sampled waiters and Hikari at zero sampled pending callers. PostgreSQL peaked at 318 MiB and 2.94 logical cores. The hottest API container peaked at 382 MiB. The round-lock and tally statements averaged 0.087 ms and 2.252 ms. Raw reports are in `.dev/capacity-run.PDcIW1SK/`. These tests make abrupt burst admission a separate backend tuning target from the per-round tally.
+
+### Batched PostgreSQL tallies · 4 December 2026
+
+The V58 comparison kept four API replicas, two senders, API Hikari at 16 per replica, six per sender, and 16 shared upstream PgDog slots. Both candidates ran on the same V58 schema in fresh disposable projects and ramped through 4× and 6× before a minute of 8× concentrated load. Both completed all 179,200 API requests, reconciled all 38,400 ballots and accepted 9,360 fixture notifications, with zero request failures, runner drops or tally mismatches.
+
+| At 8× concentrated | Inline tally update | Batched tally update |
+| --- | ---: | ---: |
+| Vote p95 | 28.5 ms | 17.4 ms |
+| Activity p95 | 12.5 ms | 9.9 ms |
+| Approximate PostgreSQL summary-row updates | 38,350 | 434 |
+| Peak sampled PgDog waiters | 11 | 0 |
+| Peak PostgreSQL memory | 321 MiB | 326 MiB |
+| Peak PostgreSQL CPU | 4.29 logical cores | 4.52 logical cores |
+| WAL for the window | 81.0 MB | 85.8 MB |
+
+The candidate sampled up to 187 queued items and an oldest item age of 294 ms in the concentrated phase. In a separate minute at the same offered rate with interleaved votes, the candidate reconciled all 38,400 ballots with no failures or drops. It sampled up to 518 items and 1,635 ms oldest age. Each refreshed tally was audited against committed ballots, individual score totals and question totals. A shorter queue age target under many independently active rounds needs its own worker-capacity qualification.
+
+The append and drain operations add WAL even while removing nearly all summary-row rewrites in the concentrated workload. Track both queue freshness and standby replay lag when qualifying the target topology. Reports are in `.dev/capacity-run.7Njyfle6/` and `.dev/capacity-run.5G6WcuZP/`. [Summary batching profile](../../config/benchmarks/compose-capacity/profiles/summary-batching.conf)
+
+A separate lab seeded V57 with 2,500 completed rounds, 250,000 ballots, and 750,000 scores, then upgraded it to V58. PostgreSQL preserved the historical rows. The lab API role matched the live runtime default table privileges and inserted and drained work without a separate sequence grant. After `VACUUM ANALYZE`, measured execution of the canonical recount for one historical round took 0.407 ms using the round, recipient, ballot and score indexes. It touched 33 shared buffers. A cached lookup used one primary-key row and took 0.032 ms. The queue claim took 0.662 ms against 10,000 seeded work items and used the queue primary key to visit the oldest 512.
+
+A 512 MiB physical standby with 64 MiB shared buffers streamed from the disposable 2 GiB writer. The primary committed a ballot, then refreshed its tally. The standby showed the previous tally while replay was paused and the exact refreshed tally after resuming. Its cached lookup took 0.044 ms using the summary primary key. This exercised replay consistency and the migration path. Requested capacity on a target host needs a sustained workload and replay-lag measurements there. The final targeted backend suite passed all 61 tests, including a rollback that left the queued votes available for retry and a block that removed a ballot while its tally work was still pending.
+
+### Abrupt burst admission · 4 December 2026
+
+The [abrupt profile](../../config/benchmarks/compose-capacity/profiles/abrupt.conf) warmed four APIs and two fixture senders at 1×, jumped to 8× for 60 seconds, and returned to 1×. Both controls used batched PostgreSQL tallies, a 16-slot shared PgDog pool, 16 Hikari connections per API, and six per sender. The candidate authenticated the JWT, then admitted or refused the request before database-backed authorization. It used 32 total slots per API, at most 20 for reads and eight for ballots.
+
+| 8× abrupt step | Baseline | Admission enabled |
+| --- | ---: | ---: |
+| Successful first-pass API responses | 85,837 | 171,760 |
+| Transport failures | 88,151 | 0 |
+| Explicit retryable API overload responses | 0 | 7,440 |
+| Runner drops | 2,858 | 0 |
+| Vote p95 | 3,146.3 ms | 57.0 ms |
+| Activity p95 | 3,095.7 ms | 44.3 ms |
+| Peak sampled Hikari waiters on one API | 1,318 | 10 |
+| Peak API memory | 633 MiB | 366 MiB |
+
+The API totals exclude photos. The candidate returned an additional two `API_BUSY` responses during photo operations. The candidate verified its 36,312 acknowledged ballots against PostgreSQL and passed the following 1× phase. The baseline stopped during the recovery phase's setup reads. The candidate still reached 47 sampled PgDog waiters during the initial surge. Reports are in `.dev/capacity-run.x66QiYC8/` and `.dev/capacity-run.SUi9sRws/`.
+
+An immediate retry experiment with up to three jittered retries per request generated 60,927 extra requests during the 8× window. It recorded 170,465 successful API responses, 2,592 locally dropped iterations, and vote p95 of 4,357.5 ms including retry delays. It recovered individual requests while increasing offered traffic during overload. The mobile client keeps manual ballot retry after the response delay. Raw results are in `.dev/capacity-run.m0yzM2xT/`.
+
+A separate replay test left first-attempt traffic unchanged during the burst. After the offered window ended, it honored the overload delay and replayed the 1,041 explicitly refused ballots at 80 votes/s in 13 seconds. All 38,400 original ballot attempts then reconciled with PostgreSQL, with zero mismatched summaries. It accepted all 9,360 fixture notifications, with the work queues drained. The following 1× phase passed with zero failures or drops. Raw first-attempt and replay results are in `.dev/capacity-run.3jpYRyYN/`.
+
+The final API build repeated the abrupt step. It served 175,516 first-attempt API requests successfully, with 3,684 explicit overload responses, zero transport failures in the ballot and read streams, and zero runner drops. Vote and Activity p95 were 41.6 ms and 31.0 ms. One of 12 published photos received a 503 during the authenticated image check. The replay submitted all 970 refused ballots at 80 votes/s in 12.1 seconds. All 38,400 ballots reconciled, all 9,360 fixture pushes were accepted, and the 1× recovery phase passed. The 8× first-attempt failure rate exceeded the capacity gate. Peak sampled Hikari and PgDog waiters were 11 per API and 40 shared, and the oldest sampled tally item was 265 ms. The batch refresh used 0.75 seconds of PostgreSQL statement time, while the Activity feed used 14.91 seconds and ballot insertion used 14.46 seconds across all calls. Reports are in `.dev/capacity-run.Mk5PuWuN/`.
+
+The three-minute interleaved repeat offered 537,600 API requests, including 115,200 ballots across 1,152 rounds. It served 531,296 first attempts successfully (2,952 per second across four APIs), with 6,304 explicit overload responses, zero transport failures and zero runner drops. The overload responses put this run above the first-attempt failure gate. About 98% of the refusals had arrived by the one-minute sample. Vote p95 was 30.5 ms and Activity p95 was 22.7 ms. The post-burst replay recovered all 1,627 refused ballots in 20.3 seconds. PostgreSQL reconciled all 115,200 ballots with zero tally mismatches, and the sender accepted all 28,080 fixture notifications. The runner verified 35 of 36 photo flows during the burst. One status poll received HTTP 503, and all 36 photos created their expected invite. The following 1× phase passed.
+
+The interleaved tally queue peaked at 1,466 items and 4.28 seconds of oldest-item age. The queue drained after the burst. PostgreSQL peaked at 4.05 logical cores and 343 MiB. PgDog peaked at 42 waiting clients early and reported no waiters in most later samples. Hikari peaked at 13 waiting requests on one API. Activity used 58.88 seconds of cumulative statement time, round-summary refresh batches used 48.87 seconds across 3,508 calls, and ballot inserts used 40.27 seconds. The collector sampled one WAL write wait and no heavyweight lock waits. Repeat on the target primary with actual read routing and measure replica replay lag before using these figures for sizing. Reports are in `.dev/capacity-run.eePIZawq/`. [Sustained burst profile](../../config/benchmarks/compose-capacity/profiles/abrupt-sustained.conf)
 
 ## Prepare the two environments
 

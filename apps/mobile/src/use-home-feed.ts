@@ -144,8 +144,11 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
                 return { items: page.items, next: page.nextCursor ?? undefined };
               } catch (error) {
                 if (!(error instanceof ResponseError)) throw error;
-                if (error.response.status === 429) {
-                  // A rejected request can retry. An unknown outcome might already have marked the inbox.
+                const response = error.response;
+                const refused = response.status === 429 || (response.status === 503
+                  && (await describeApiError(new ResponseError(response.clone()), '')).code === 'API_BUSY');
+                // Release the visit only if the server refused the write before applying it.
+                if (refused) {
                   release();
                   if (checkedInboxOpening.current === openInbox) checkedInboxOpening.current = undefined;
                 }
@@ -186,6 +189,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
       if (showingActivity) {
         if (offline) message = `You’re offline. Reconnect to load ${label}.`;
         else if (error.status === 429) message = error.retryAfterSeconds ? error.message : 'Try again in a little while.';
+        else if (error.code === 'API_BUSY') message = 'The app is busy. Try again shortly.';
         else message = fallback;
       }
       if (kind === 'refresh') message = showingActivity ? `${message} This list may be out of date.`
@@ -201,7 +205,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
           message,
           reference,
           kind,
-          retryAt: showingActivity && error.retryAfterSeconds ? Date.now() + 1_000 * error.retryAfterSeconds : undefined,
+          retryAt: error.retryAfterSeconds ? Date.now() + 1_000 * error.retryAfterSeconds : undefined,
         },
       });
     } finally {

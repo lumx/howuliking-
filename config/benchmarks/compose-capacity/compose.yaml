@@ -1,0 +1,102 @@
+# Overlay for scripts/workstation-capacity. Every published port is loopback-only.
+services:
+  api:
+    cpuset: ${CAPACITY_CPUSET:-}
+    ports: !override ['127.0.0.1::8080']
+    volumes: !override
+      - ${CAPACITY_STATE:?}/keys/public.jwks.json:/run/keys/public.jwks.json:ro
+      - ${CAPACITY_API_JAR:?}:/app/app.jar:ro
+    environment:
+      RATING_JDBC_URL: jdbc:postgresql://pgdog:6432/howuliking
+      RATING_DB_USER: howuliking
+      RATING_DB_PASSWORD: local-development
+      RATING_DB_SCHEMA: howuliking
+      RATING_STORAGE_UPLOAD_ENDPOINT: http://127.0.0.1:${CAPACITY_UPLOAD_PORT:?}
+      RATING_JWT_ISSUER: http://capacity.local/
+      RATING_PUSH_ENABLED: ${CAPACITY_PUSH_ENABLED:?}
+      RATING_DB_POOL_SIZE: ${CAPACITY_API_POOL:?}
+      RATING_API_MAX_IN_FLIGHT: ${CAPACITY_API_MAX_IN_FLIGHT:-32}
+      RATING_API_MAX_READS: ${CAPACITY_API_MAX_READS:-20}
+      RATING_API_MAX_BALLOTS: ${CAPACITY_API_MAX_BALLOTS:-8}
+      RATING_API_MAX_WRITES: ${CAPACITY_API_MAX_WRITES:-12}
+      RATING_PRODUCT_ANALYTICS_ENABLED: 'false'
+      RATING_MODERATION_URL: ''
+      RATING_MODERATION_ENFORCEMENT_ENABLED: 'false'
+      RATING_MODERATION_SHADOW_ENABLED: 'false'
+      RATING_TRACING_EXPORT: 'false'
+      RATING_PHOTO_WORKERS: ${CAPACITY_PHOTO_WORKERS:?}
+      RATING_PHOTO_POLL_MS: ${CAPACITY_PHOTO_POLL_MS:?}
+      RATING_LOG_FILE: /tmp/capacity-api.log
+      RATING_SCRAPE_TOKEN: ${CAPACITY_TOKEN:?}
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      pgdog: {condition: service_started}
+      redis: {condition: service_started}
+      s3mock: {condition: service_healthy}
+  notification-service:
+    cpuset: ${CAPACITY_CPUSET:-}
+    image: localhost/howuliking-api:local
+    ports: ['127.0.0.1::8081']
+    volumes: !override
+      - ./notification-service/target/notification-service-0.1.0-SNAPSHOT.jar:/app/app.jar:ro
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      RATING_JDBC_URL: jdbc:postgresql://pgdog:6432/howuliking
+      RATING_DB_USER: howuliking
+      RATING_DB_PASSWORD: local-development
+      RATING_DB_SCHEMA: howuliking
+      RATING_PRODUCT_ANALYTICS_ENABLED: 'false'
+      RATING_TRACING_EXPORT: 'false'
+      NOTIFICATION_DB_POOL_SIZE: ${CAPACITY_SENDER_POOL:?}
+      NOTIFICATION_POLL_MS: 1000
+      RATING_LOG_FILE: /tmp/capacity-sender.log
+      RATING_SCRAPE_TOKEN: ${CAPACITY_TOKEN:?}
+  migrate:
+    volumes: [./db-migrations/target/db-migrations-0.1.0-SNAPSHOT-runner.jar:/app/app.jar:ro]
+    environment:
+      RATING_MIGRATION_JDBC_URL: jdbc:postgresql://postgres:5432/howuliking
+      RATING_MIGRATION_USER: howuliking
+      RATING_MIGRATION_PASSWORD: local-development
+      RATING_DB_SCHEMA: howuliking
+  redis:
+    ports: !reset []
+    cpuset: ${CAPACITY_CPUSET:-}
+  postgres:
+    mem_limit: ${CAPACITY_POSTGRES_MEMORY:?}
+    ports: !reset []
+    cpuset: ${CAPACITY_CPUSET:-}
+    environment:
+      POSTGRES_DB: howuliking
+      POSTGRES_USER: howuliking
+      POSTGRES_PASSWORD: local-development
+    command:
+      - postgres
+      - -c
+      - max_locks_per_transaction=512
+      - -c
+      - shared_buffers=${CAPACITY_SHARED_BUFFERS:?}
+      - -c
+      - effective_cache_size=${CAPACITY_CACHE_SIZE:?}
+      - -c
+      - wal_compression=lz4
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - track_io_timing=on
+      - -c
+      - track_wal_io_timing=on
+  pgdog:
+    ports: !override ['127.0.0.1::9090']
+    cpuset: ${CAPACITY_CPUSET:-}
+    environment:
+      PGDOG_DATABASE_URL_1: postgresql://howuliking:local-development@postgres:5432/howuliking
+    volumes: !override ['${CAPACITY_STATE:?}/pgdog.toml:/pgdog/local.toml:ro']
+  s3mock:
+    ports: !override ['127.0.0.1:${CAPACITY_UPLOAD_PORT:?}:9090']
+    cpuset: ${CAPACITY_CPUSET:-}
+  gateway:
+    image: localhost/howuliking-auth-ingress:1.30.7-r2
+    pull_policy: never
+    cpuset: ${CAPACITY_CPUSET:-}
+    volumes: ['./config/benchmarks/compose-capacity/nginx.conf:/etc/nginx/nginx.conf:ro']
+    ports: ['127.0.0.1::8080']

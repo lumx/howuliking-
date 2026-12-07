@@ -46,6 +46,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class RoundService {
     private static final int AUDIENCE_LIMIT = 100;
     private static final int DEFAULT_VOTING_MINUTES = 14 * 24 * 60;
+    private static final String ROUND_ACCESS = """
+                from rounds r join active_profiles a on a.id = r.owner_id
+                join accounts viewer on viewer.id = :viewer and viewer.deleted_at is null and viewer.suspended_at is null
+                left join round_recipients rr on rr.round_id = r.id and rr.user_id = :viewer
+            """;
+    private static final String VISIBLE_ROUND = """
+                where r.id = :id and r.status <> 'DELETED'
+                    and (r.owner_id = :viewer or (rr.status in ('INVITED', 'DECLINED')
+                        and not exists (select 1 from blocks z
+                            where (z.blocker_id = r.owner_id and z.blocked_id = :viewer)
+                               or (z.blocker_id = :viewer and z.blocked_id = r.owner_id))))
+            """;
     private final TransactionTemplate transactions;
     private final JdbcClient jdbc;
     private final MediaService media;
@@ -296,7 +308,10 @@ public class RoundService {
     }
 
     private Round readRound(UUID viewer, UUID id) {
-        RoundState state = view(viewer, id);
+        return details(id, view(viewer, id));
+    }
+
+    public Round details(UUID id, RoundState state) {
         var questions = jdbc.sql("select id, prompt from round_questions where round_id = :id order by position")
                 .param("id", id).query((row, index) -> new Question(row.getObject(1, UUID.class), row.getString(2))).list();
         return new Round(id, state.title(), state.owner(), state.asset(), questions,
@@ -308,7 +323,7 @@ public class RoundService {
     }
 
     public RoundState view(UUID viewer, UUID id) {
-        var round = state(id, viewer, false);
+        var round = state(id, viewer);
         if (round.declined()) {
             throw missing();
         }
@@ -316,11 +331,20 @@ public class RoundService {
     }
 
     public RoundState locked(UUID id, UUID viewer) {
+        return lockAndRead(id, viewer, "for update of r");
+    }
+
+    public RoundState lockedForVote(UUID id, UUID viewer) {
+        return lockAndRead(id, viewer, "for share of r");
+    }
+
+    private RoundState lockAndRead(UUID id, UUID viewer, String lockClause) {
         // LockRows can evaluate projected expressions before it waits for the
         // row lock. Re-read after the lock so the deadline and block predicate
         // are evaluated against the current database state.
-        state(id, viewer, true);
-        return state(id, viewer, false);
+        jdbc.sql("select r.id\n" + ROUND_ACCESS + VISIBLE_ROUND + lockClause)
+                .param("viewer", viewer).param("id", id).query(UUID.class).optional().orElseThrow(RoundService::missing);
+        return state(id, viewer);
     }
 
     public void requireProfile(UUID account) {
@@ -482,22 +506,14 @@ public class RoundService {
         activity.addBatch("ROUND_CLOSED", closed);
     }
 
-    private RoundState state(UUID id, UUID viewer, boolean lock) {
+    private RoundState state(UUID id, UUID viewer) {
         return jdbc.sql("""
                 select r.title, r.asset_id, r.hidden, r.created_at, r.closes_at, r.owner_id, r.owner_id = :viewer as host,
                     r.status = 'OPEN' and r.closes_at > clock_timestamp() as open, r.reminded_count,
                     rr.status = 'DECLINED' as declined, b.id is not null as voted,
                     a.display_name, a.username
-                from rounds r join active_profiles a on a.id = r.owner_id
-                join accounts viewer on viewer.id = :viewer and viewer.deleted_at is null and viewer.suspended_at is null
-                left join round_recipients rr on rr.round_id = r.id and rr.user_id = :viewer
-                left join ballots b on b.round_id = r.id and b.voter_id = :viewer
-                where r.id = :id and r.status <> 'DELETED'
-                    and (r.owner_id = :viewer or (rr.status in ('INVITED', 'DECLINED')
-                        and not exists (select 1 from blocks z
-                            where (z.blocker_id = r.owner_id and z.blocked_id = :viewer)
-                               or (z.blocker_id = :viewer and z.blocked_id = r.owner_id))))
-                """ + (lock ? " for update of r" : "")).param("viewer", viewer).param("id", id)
+                """ + ROUND_ACCESS + "left join ballots b on b.round_id = r.id and b.voter_id = :viewer\n" + VISIBLE_ROUND)
+                .param("viewer", viewer).param("id", id)
                 .query((row, index) -> new RoundState(
                         new Person(row.getObject("owner_id", UUID.class), row.getString("display_name"),
                                 row.getString("username")),

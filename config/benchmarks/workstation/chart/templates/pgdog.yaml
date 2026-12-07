@@ -12,7 +12,7 @@ spec:
       labels: {app: pgdog}
       {{- if not $live }}
       annotations:
-        checksum/config: {{ .Files.Get "files/pgdog.toml" | sha256sum }}
+        checksum/config: {{ tpl (.Files.Get "files/pgdog.toml") . | sha256sum }}
       {{- end }}
     spec:
       automountServiceAccountToken: false

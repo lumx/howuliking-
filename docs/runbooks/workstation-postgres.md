@@ -1,12 +1,12 @@
 # PostgreSQL on the invited workstation
 
-The persistent API and Kratos databases share one PostgreSQL 17 primary outside the application Helm release. On 28 November 2026 the pod requested 250m CPU and 256 MiB, with a 1 GiB memory limit. Its retained 16 GiB claim uses the Fedora NVMe. Application Helm upgrades do not configure this database. The synthetic Helm primary and standby each have 4 GiB, 1 GiB shared buffers, a 3 GiB cache estimate, and LZ4 WAL compression. Use their existing sizing for replication exercises.
+The persistent API and Kratos databases share one PostgreSQL 17 primary outside the application Helm release. The pod requests 250m CPU and 512 MiB, with a 2 GiB memory limit as of 4 December 2026. Its retained 16 GiB claim uses the Fedora NVMe. Application Helm upgrades do not configure this database. The synthetic Helm primary and standby each have 4 GiB, 1 GiB shared buffers, a 3 GiB cache estimate, and LZ4 WAL compression. Use their existing sizing for replication exercises.
 
 ## Running configuration
 
 | Setting | Invited beta | Reason |
 | --- | --- | --- |
-| `shared_buffers` / `effective_cache_size` | 128 MiB / 512 MiB | The API and identity databases each occupied about 10 MiB. The planner now uses a cache estimate within the cgroup budget. |
+| `shared_buffers` / `effective_cache_size` | 256 MiB / 1 GiB | The planner cache estimate and shared buffers scale with the 2 GiB container limit. |
 | `work_mem` / `hash_mem_multiplier` | 4 MiB / 2 | Sorts and hashes can allocate memory per operation and worker. Neither database had spilled to disk at the baseline snapshot. |
 | `maintenance_work_mem` / `autovacuum_work_mem` | 64 MiB / 32 MiB | Three autovacuum workers can use a combined 96 MiB for their vacuum memory, down from 192 MiB. Manual index builds retain their previous budget. |
 | `wal_compression` / `track_wal_io_timing` | LZ4 / on | Compress full-page images and expose WAL write and sync times. Ordinary data-file I/O timing was already on. |
@@ -15,17 +15,41 @@ The persistent API and Kratos databases share one PostgreSQL 17 primary outside 
 | Idle in transaction | 60 s, scoped to the API login in its database and the identity login in its database | Applies after a new upstream login. It releases abandoned locks and snapshots. Active SQL and idle connections outside a transaction retain their existing behavior. |
 | Native JSON support | `jsonb`, JSON path | Both were exercised on the running primary. PostgreSQL 17 includes them in core. |
 
-Keep statement logging disabled on the live service. Inspect aggregate counters without selecting statement text. `pg_stat_statements` is preloaded only on the synthetic primary and standby. The live primary had zero connected standbys and WAL archiving disabled at inspection. It depends on its separate backup and recovery process. Measure restore time and select a recovery point objective before configuring off-host archived WAL. [PostgreSQL WAL configuration](https://www.postgresql.org/docs/17/runtime-config-wal.html)
+Keep statement logging disabled on the live service. Inspect aggregate counters without selecting statement text. `pg_stat_statements` is preloaded on the live primary and on the synthetic primary and standby. The live installation has the extension in both databases. It collects top-level statements and excludes utility commands. For reports, return only aggregate calls, timing and block counters without statement text. The live primary had zero connected standbys and WAL archiving disabled at inspection. It depends on its separate backup and recovery process. Measure restore time and select a recovery point objective before configuring off-host archived WAL. [PostgreSQL WAL configuration](https://www.postgresql.org/docs/17/runtime-config-wal.html)
 
 ## Connection budget
 
-One invited API pod has up to eight Hikari connections, minimum idle zero, a 3 s checkout timeout and an 8 s JDBC socket timeout. PgDog runs in transaction mode with a pool of eight upstream connections for the API runtime user, minimum one, a 3 s checkout timeout, primary preference and verified upstream TLS. Additional API pods share those eight upstream slots. Each additional PgDog process or configured database user can add another pool. The invited notification service has a separate subscriptions-only login, three Hikari connections and a PgDog upstream pool of three with minimum idle zero. [PgDog pool sizing](https://docs.pgdog.dev/user_guides/connection_pool/)
+One invited API pod has up to 16 Hikari connections, minimum idle zero, a 3 s checkout timeout and an 8 s JDBC socket timeout. PgDog runs in transaction mode with a shared pool of 16 upstream connections for the API runtime user, minimum one, a 3 s checkout timeout, primary preference and verified upstream TLS. Additional API pods share those 16 upstream slots. Each additional PgDog process or configured database user can add another pool. The notification service has six Hikari connections. Its dedicated Firebase and subscriptions-only logins each have six upstream slots and minimum idle zero. [PgDog pool sizing](https://docs.pgdog.dev/user_guides/connection_pool/)
 
-Kratos connects directly to the identity database. The beta allows eight open connections and can retain all eight idle after a burst, using the Ory PostgreSQL DSN parameters `max_conns=8` and `max_idle_conns=8`. This avoids repeated connection setup when sign-in traffic arrives in bursts. The synthetic pod passed 128 authenticated session lookups at 16 concurrent callers with these limits. PostgreSQL allows 100 connections overall. Keep headroom for the direct Flyway migration, Kratos migrations, monitoring, backup and operator access. Increasing Hikari's minimum idle preopens client connections. Increasing PgDog's pool cap allows more server processes to compete for database memory. [Ory database configuration](https://www.ory.com/docs/oss/deployment)
+Kratos connects directly to the identity database. The beta allows eight open connections and can retain all eight idle after a burst, using the Ory PostgreSQL DSN parameters `max_conns=8` and `max_idle_conns=8`. This avoids repeated connection setup when sign-in traffic arrives in bursts. The synthetic pod passed 128 authenticated session lookups at 16 concurrent callers with these limits. The nominal budget is 36 connections across API, both sender logins and identity. The deployment uses one sender login at a time. PostgreSQL allows 100 connections overall, including three reserved for superusers. Keep headroom for the direct Flyway migration, Kratos migrations, monitoring, backup and operator access. Increasing Hikari's minimum idle preopens client connections. Increasing PgDog's pool cap allows more server processes to compete for database memory. [Ory database configuration](https://www.ory.com/docs/oss/deployment)
+
+Helm revision 25 and OpenBao KV version 6 restored these limits on 4 December 2026. PgDog reported 16 for `runtime` and six each for `howuliking_subscriptions` and `howuliking_sender`. One API pod and one sender pod passed rollout checks. The upstream limits come from `app-pgdog` in OpenBao. The `api.pool` and `sender.pool` Helm values set the application-side limits.
+
+## Batched round summaries and read replicas
+
+The candidate V58 migration adds a durable work table. A new accepted ballot, its scores, and one refresh item commit together on the primary. A retry of the same ballot reads its original vote. A receipt can contain totals from the previous refresh. The API polls every 200 ms by default and claims up to 16 rounds per transaction. It recomputes from committed ballots, coalesces queued work for each claimed round, and commits the tally, milestone outbox and queue drain together. Workers skip rounds held by another writer. A failed transaction leaves its queued work for another poll.
+
+Blocking and account deletion still remove affected votes and refresh their summaries in the access-change transaction. Private authorization, ballot receipts, and private results use the primary. The cached totals are durable, and the same committed summaries replay to the standbys. Start replica routing with reads that have a defined staleness budget and can use replica snapshots safely. Check replay progress before expanding the routed endpoints. Use one writable primary and give each read replica its own connection and query budgets. [PostgreSQL hot standby](https://www.postgresql.org/docs/17/hot-standby.html)
+
+After applying V58, run these aggregate checks on the primary. Track both queue depth and oldest work age. Track replica replay lag separately because it adds to the time before a replicated summary is visible.
+
+```sql
+select count(*) as queued_refreshes,
+       coalesce(clock_timestamp() - min(queued_at), interval '0') as oldest_refresh_age
+from howuliking.round_summary_work;
+
+select application_name, state, sync_state,
+       pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) as replay_bytes_behind
+from pg_stat_replication;
+```
+
+V59 adds `refresh_round_summaries(uuid[])` for background workers that have already locked and claimed a group of rounds. It batches the update while keeping score lookups on the question index. Existing single-round refresh and canonical recount functions remain available for synchronous lifecycle changes and audit. Apply V59 before rolling out an API that calls the function. [Matched benchmark and plans](workstation-benchmarks.md#matched-8-comparison)
+
+On a standby, use `pg_is_in_recovery()` and `pg_last_wal_replay_lsn()` to verify the server role and replay position. Use bounded `EXPLAIN (ANALYZE, BUFFERS)` on read queries in a production-like disposable database. Apply migrations through the direct primary and verify that the runtime role can read, insert and delete the new queue rows and execute the summary functions. During an API rollback to inline summaries, pause new ballot admissions and let V58 workers drain the queue first. The old writer assumes its starting tally already includes earlier ballots.
 
 ## Apply and verify
 
-Run the profile against a dedicated 1 GiB cgroup-v2 PostgreSQL 17 primary. It writes four settings to `postgresql.auto.conf` on the database PVC, reloads them, and records scoped role defaults in the catalog. The app migration role stays separate. Before changing an existing installation, retain the four existing `pg_file_settings` values, their source files, and the two scoped role settings for rollback. If a Kubernetes startup argument owns one of the four settings, change that manifest through the owning deployment instead.
+The archived 1 GiB profile below applies to a dedicated cgroup-v2 PostgreSQL 17 primary of that size. The current live 2 GiB values are set in its StatefulSet. The readiness check runs `gosu postgres pg_isready -q -U postgres -d postgres` under the database operating-system account. It writes four settings to `postgresql.auto.conf` on the database PVC, reloads them, and records scoped role defaults in the catalog. The app migration role stays separate. Before changing an existing installation, retain the four existing `pg_file_settings` values, their source files, and the two scoped role settings for rollback. If a Kubernetes startup argument owns one of the four settings, change that manifest through the owning deployment instead.
 
 From the repository or an unpacked workstation release, with a shell connected to the persistent cluster:
 

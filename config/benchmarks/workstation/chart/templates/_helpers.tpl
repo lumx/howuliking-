@@ -43,6 +43,7 @@
 
 {{- define "app.nginxMain" -}}
 worker_processes 2;
+worker_rlimit_nofile 8192;
 events { worker_connections 4096; }
 http {
     include /etc/nginx/mime.types;

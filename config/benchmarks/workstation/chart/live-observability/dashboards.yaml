@@ -20,6 +20,8 @@ site-api:
     - {title: API response time · P95, expr: 'histogram_quantile(0.95,sum by (le) (rate(http_server_requests_seconds_bucket{job="spring",uri!~"/actuator/.*",status=~"(${status:regex})[0-9]{2}"}[5m])))', unit: s}
     - {title: Nginx traffic by status, source: loki, expr: 'sum by (status) (rate({job="nginx"} | logfmt | status=~"(${status:regex})[0-9]{2}" | __error__="" [5m]))', legend: 'HTTP {{status}}', unit: reqps}
     - {title: Nginx response time · P95, source: loki, expr: 'quantile_over_time(0.95,{job="nginx"} | logfmt | status=~"(${status:regex})[0-9]{2}" | unwrap duration | __error__="" [5m]) by ()', unit: s}
+    - {title: API admission refusals, expr: 'sum by (traffic) (rate(rating_api_admission_rejected_total{job="spring"}[5m]))', legend: '{{traffic}}', unit: reqps, description: Expected retryable 503s by request lane.}
+    - {title: API in-flight peak per replica, expr: 'max by (traffic) (rating_api_admission_inflight{job="spring"})', legend: '{{traffic}}', description: Highest admitted concurrency on any API replica.}
     - {title: Photo moderation time · P95, expr: 'histogram_quantile(0.95,sum by (le) (rate(rating_operation_seconds_bucket{operation="photo.moderate"}[5m])))', unit: s}
     - {title: OpenModerate results per second, expr: 'sum by (outcome) (rate(rating_photo_image_checks_total[5m]))', legend: '{{outcome}}', unit: ops, description: Counts assessed main images and thumbnails by outcome. The invited beta records unavailable checks.}
     - {title: SingGuard shadow decisions, expr: 'sum by (variant,gate,result) (increase(rating_visual_shadow_decisions_total[15m]))', legend: '{{variant}} · OpenModerate {{gate}} · SingGuard {{result}}', description: 'Main and thumbnail decisions over 15 minutes. An incomplete result counts as an attempted observation.'}
@@ -34,6 +36,7 @@ site-postgres:
   panels:
     - {title: Sessions by database, expr: 'pg_stat_database_numbackends{datname=~"${database:regex}",datname!=""}', legend: '{{datname}}'}
     - {title: Deadlocks in 15 minutes, expr: 'sum by (datname) (increase(pg_stat_database_deadlocks{datname=~"${database:regex}",datname!=""}[15m]))', legend: '{{datname}}'}
+    - {title: Hikari peak waiters per replica, expr: 'max by (job) (hikaricp_connections_pending{job=~"spring|notifications"})', legend: '{{job}}'}
     - {title: PgDog clients waiting, expr: 'sum(cl_waiting{job="pgdog"})'}
     - {title: Redis evictions in 15 minutes, expr: 'sum(increase(redis_evicted_keys_total[15m]))'}
     - {title: Redis memory, expr: 'redis_memory_used_bytes{job="redis"}', unit: bytes}

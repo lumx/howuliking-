@@ -53,6 +53,7 @@ class RequestDiagnostics extends OncePerRequestFilter {
     }
 
     private void logCompletion(HttpServletRequest request, int status, long start) {
+        if (Boolean.TRUE.equals(request.getAttribute(ApiAdmissionFilter.REJECTED))) return;
         if (status >= 500) Span.current().setStatus(StatusCode.ERROR);
         Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         String route;

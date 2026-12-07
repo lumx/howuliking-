@@ -119,6 +119,12 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   const ballotAttempt = useRef<Score[]>(undefined);
   const [ballotReadFailed, setBallotReadFailed] = useState(false);
   const [resubmitReady, setResubmitReady] = useState(false);
+  const [writeRetryAt, setWriteRetryAt] = useState<number>();
+  useEffect(() => {
+    if (writeRetryAt === undefined) return;
+    const timer = setTimeout(() => setWriteRetryAt(undefined), Math.max(0, writeRetryAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [writeRetryAt]);
   const attemptGrant = useRef<string>(undefined);
   const busyNow = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -167,6 +173,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
     }
   }, [id, results, round?.role]);
   const currentRead = useRef<AbortController>(undefined);
+  const readRetryAt = useRef(0);
   const [access] = useState(() => new RoundAccess());
   const watching = useRef(false);
   const confirmVote = useCallback(() => {
@@ -202,6 +209,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
     ballotAttempt.current = undefined;
     attemptGrant.current = undefined;
     setResubmitReady(false);
+    setWriteRetryAt(undefined);
     void clearPendingBallot(accountId, id).catch(() => {});
   }, [accountId, id]);
 
@@ -277,7 +285,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
       access.clear();
       clearPrivateRound(false);
       setError('Couldn’t refresh this round.');
-      timer = setTimeout(() => void load(), privateViewTiming.retryMs);
+      scheduleRead(() => void load(), privateViewTiming.retryMs);
     }
 
     function verified(start: number, ended: boolean) {
@@ -290,7 +298,40 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
       request?.abort();
     }
 
+    function scheduleRead(read: () => void, delay = 0) {
+      timer = setTimeout(read, Math.min(2_147_483_647, Math.max(delay, readRetryAt.current - Date.now())));
+    }
+
+    function rememberRetry(retryAfterSeconds?: number) {
+      if (retryAfterSeconds) readRetryAt.current = Date.now() + retryAfterSeconds * 1_000;
+    }
+
+    function applyResults(value: RoundResults) {
+      let completed = false;
+      if (value.role === 'HOST') {
+        completed = justReceivedAllVotes(hostSummary, value.summary);
+        hostSummary = value.summary;
+        if (completed) {
+          const revision = viewRevision;
+          const stillWatching = () => active && isForeground() && isApiSessionCurrent(session)
+            && access.valid && viewRevision === revision && allVotesIn(hostSummary);
+          void celebrateRound(accountId, id, value.summary.votedCount === 1, stillWatching);
+        }
+      }
+      setResults(value);
+      const receipt = value.ownBallotDetails ?? value.ownBallot;
+      setSavedBallot(receipt && { scores: receipt.scores, submittedAt: receipt.submittedAt });
+      setError('');
+      if (named) setBallotsError('');
+      return completed;
+    }
+
     async function checkResults(signal: AbortSignal) {
+      if (signal.aborted) return;
+      if (readRetryAt.current > Date.now()) {
+        scheduleRead(() => void checkResults(signal));
+        return;
+      }
       const start = performance.now();
       let nextCheck: number | undefined;
       let completed = false;
@@ -302,21 +343,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
         if (signal.aborted) return;
         if (!verified(start, value.status === 'CLOSED')) return;
         etag = response.raw.headers.get('ETag') ?? undefined;
-        if (value.role === 'HOST') {
-          completed = justReceivedAllVotes(hostSummary, value.summary);
-          hostSummary = value.summary;
-          if (completed) {
-            const revision = viewRevision;
-            const stillWatching = () => active && isForeground() && isApiSessionCurrent(session)
-              && access.valid && viewRevision === revision && allVotesIn(hostSummary);
-            void celebrateRound(accountId, id, value.summary.votedCount === 1, stillWatching);
-          }
-        }
-        setResults(value);
-        const receipt = value.ownBallotDetails ?? value.ownBallot;
-        setSavedBallot(receipt && { scores: receipt.scores, submittedAt: receipt.submittedAt });
-        setError('');
-        if (named) setBallotsError('');
+        completed = applyResults(value);
         nextCheck = closed ? privateViewTiming.roundPollMs : interval;
       } catch (cause) {
         if (signal.aborted) return;
@@ -333,13 +360,14 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           }
           const failure = await describeApiError(cause, 'Could not refresh results.');
           if (signal.aborted) return;
+          rememberRetry(failure.retryAfterSeconds);
           if (named) setBallotsError(failure.message);
           else setError(failure.message);
           nextCheck = privateViewTiming.retryMs;
         }
       }
       if (nextCheck !== undefined) {
-        timer = setTimeout(() => void checkResults(signal), nextCheck);
+        scheduleRead(() => void checkResults(signal), nextCheck);
       }
       return completed;
     }
@@ -361,12 +389,16 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
     async function load() {
       pause();
       if (!active || !isForeground()) return;
+      if (readRetryAt.current > Date.now()) {
+        scheduleRead(() => void load());
+        return;
+      }
       request = new AbortController();
       currentRead.current = request;
       const { signal } = request;
       const start = performance.now();
       try {
-        const value = await clients.rounds.getRound({ id }, { signal });
+        const { initialResults, ...value } = await clients.rounds.getRound({ id, includeInitialResults: !named }, { signal });
         if (signal.aborted) return;
         if (value.declined) {
           denyAccess(404);
@@ -412,8 +444,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           }
         }
         closed = value.status === 'CLOSED';
-        // A detail read cannot renew previously displayed averages.
-        setResults(undefined);
+        const canReadResults = value.role === 'HOST' || value.voted;
+        const bundledResults = canReadResults && !named ? initialResults : undefined;
+        if (!bundledResults) setResults(undefined);
         if (value.role !== 'VOTER' || !value.voted) setSavedBallot(undefined);
         etag = undefined;
         if (!verified(start, closed)) return;
@@ -430,10 +463,15 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
         reloadResults.current = () => {
           if (active && isForeground() && access.valid) void refreshResults();
         };
-        if (host || value.voted) {
-          void checkResults(signal);
+        if (canReadResults) {
+          if (bundledResults) {
+            applyResults(bundledResults);
+            scheduleRead(() => void checkResults(signal), closed ? privateViewTiming.roundPollMs : interval);
+          } else {
+            void checkResults(signal);
+          }
         } else {
-          timer = setTimeout(() => void load(), closed ? privateViewTiming.roundPollMs : interval);
+          scheduleRead(() => void load(), closed ? privateViewTiming.roundPollMs : interval);
         }
       } catch (cause) {
         if (signal.aborted) return;
@@ -443,9 +481,11 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           denyAccess(denial);
           return;
         }
-        timer = setTimeout(() => void load(), privateViewTiming.retryMs);
         const failure = await describeApiError(cause, 'Couldn’t load this round.');
-        if (!signal.aborted) setError(failure.message);
+        if (signal.aborted) return;
+        rememberRetry(failure.retryAfterSeconds);
+        setError(failure.message);
+        scheduleRead(() => void load(), privateViewTiming.retryMs);
       }
     }
 
@@ -544,6 +584,11 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   async function reconcileReminder(cause: unknown, denial?: number) {
     const problem = await describeApiError(cause, 'Couldn’t send the reminder.');
     if (!sessionId || !isApiSessionCurrent(sessionId)) return;
+    if (problem.status === 503 && problem.code === 'API_BUSY') {
+      setWriteRetryAt(Date.now() + (problem.retryAfterSeconds ?? 1) * 1_000);
+      setActionError(problem.message);
+      return;
+    }
     if (denial || writeOutcomeUncertain(problem.status)) {
       try {
         const latest = await clients.rounds.getRound({ id });
@@ -739,7 +784,8 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
   }
 
   function submit() {
-    if (!round || !canVote || ballotReadFailed || (ballotAttempt.current ? !resubmitReady : !answered)) return;
+    if (!round || !canVote || ballotReadFailed || writeRetryAt !== undefined
+        || (ballotAttempt.current ? !resubmitReady : !answered)) return;
     if (demo) {
       void run(async () => {
         await demo.vote(round.questions.map(({ id: questionId }) => ({ questionId, score: scores[questionId] })));
@@ -769,8 +815,11 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
         ? { dispatchId: pushInvite, revision: grant } : undefined;
       const receipt = await clients.voting.submitBallot({ id, ballotInput: { scores: ratings, notificationAttribution: attribution } });
       finishBallot(true, receipt);
-    }, 'Couldn’t submit ratings. Try again.', ({ status, code }) => {
-      if (status === 400 && code === 'INCOMPLETE_BALLOT') {
+    }, 'Couldn’t submit ratings. Try again.', problem => {
+      if (problem.status === 503 && problem.code === 'API_BUSY') {
+        setResubmitReady(true);
+        setWriteRetryAt(Date.now() + (problem.retryAfterSeconds ?? 1) * 1_000);
+      } else if (problem.status === 400 && problem.code === 'INCOMPLETE_BALLOT') {
         clearBallotAttempt();
       }
     });
@@ -917,7 +966,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
               {ballotReadFailed ? <Notice message="Couldn’t check for a saved submission on this device."
                 action={{ label: 'Check saved submission', onPress: retry, disabled: busy }} /> : null}
               {reviewing && submissionPending ? <Notice persistent tone="info" message={resubmitReady
-                ? 'No saved ratings were found. You can submit the same ratings again.' : unknownSubmission} /> : null}
+                ? 'You can submit the same ratings again.' : unknownSubmission} /> : null}
               {reviewing && actionError && actionError !== unknownSubmission ? <Notice message={actionError} /> : null}
               {showRatingErrors && !reviewing && !answered && <FieldError
                 message={unanswered <= 1 ? 'Rate the remaining question.' : `Rate the remaining ${unanswered} questions.`} />}
@@ -928,7 +977,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
                   setShowRatingErrors(false);
                   reviewBallot(true);
                 }}
-                disabled={busy || (reviewing && (ballotReadFailed || (!submissionPending && !answered)))} busy={busy && reviewing} />
+                disabled={busy || (reviewing && (writeRetryAt !== undefined || ballotReadFailed || (!submissionPending && !answered)))} busy={busy && reviewing} />
               {reviewing && !submissionPending ? <Button label="Edit ratings" testID={testIds.ballot.edit}
                 variant="secondary" onPress={() => reviewBallot(false)} disabled={busy} /> : null}
             </ActionFooter>
@@ -956,10 +1005,12 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           {!demo && !isHost && <Button label="Report this photo" variant="secondary" onPress={() => openReport('reportPhoto')} />}
         </> : dialog === 'menu' ? roundOptions() : <>
           <Text style={styles.note}>{dialog.message}</Text>
-          <Button label={dialog.label} variant={dialog.variant ?? "danger"} onPress={() => {
-            setDialog(undefined);
-            void run(dialog.action, 'Could not update this round', undefined, dialog.reminder);
-          }} />
+          <Button label={dialog.label} variant={dialog.variant ?? "danger"}
+            disabled={Boolean(dialog.reminder) && writeRetryAt !== undefined} onPress={() => {
+              if (dialog.reminder && writeRetryAt !== undefined) return;
+              setDialog(undefined);
+              void run(dialog.action, 'Could not update this round', undefined, dialog.reminder);
+            }} />
         </>}
       </Dialog>}
     </Screen>

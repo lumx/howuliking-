@@ -32,7 +32,8 @@ registerProvider('/round/%5Bid%5D.tsx', {
   `,
   '@howuliking/api-client': `
     export class ResponseError extends Error {}
-    export class RoundsApi { async getRound() { roundBallotFixture.reads++;
+    export class RoundsApi { async getRound(input) { roundBallotFixture.reads++;
+      roundBallotFixture.lastDetail = input;
       if (roundBallotFixture.roundError) throw roundBallotFixture.roundError;
       return roundBallotFixture.round;
     }
@@ -44,6 +45,7 @@ registerProvider('/round/%5Bid%5D.tsx', {
     export class VotingApi {
       async submitBallot(input) {
         roundBallotFixture.submissions.push(input.ballotInput.scores);
+        if (roundBallotFixture.submitError?.problem?.code === 'API_BUSY') throw roundBallotFixture.submitError;
         roundBallotFixture.round = { ...roundBallotFixture.round, voted: true };
         if (roundBallotFixture.submitError) throw roundBallotFixture.submitError;
         return { scores: input.ballotInput.scores, submittedAt: new Date('2026-12-03T19:00:00Z'),
@@ -57,7 +59,7 @@ registerProvider('/round/%5Bid%5D.tsx', {
     }
   `,
   '@/api': 'export const api = {}, createApiConfiguration = () => ({}), isApiSessionCurrent = () => true, newIdempotencyKey = () => "key";',
-  '@/api-errors': 'export const accessDenialStatus = error => error.response?.status, describeApiError = (_error, message) => ({ message });',
+  '@/api-errors': 'export const accessDenialStatus = error => error.response?.status, describeApiError = (error, message) => error.problem ?? ({ message });',
   '@/auth-return': 'export const roundNotificationParams = () => ({}), roundReturnPath = id => `/r/${id}`;',
   '@/client-policy': `export * from ${source('../src/client-policy.ts')};`,
   '@/round-access': `export * from ${source('../src/round-access.ts')};`,
@@ -239,6 +241,79 @@ test('a primary read confirms a lost receipt while results remain unavailable', 
   assert.equal(fixture.summary, undefined);
 });
 
+test('a bundled round open displays the receipt and waits for the scheduled results poll', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-12-03T19:00:00Z') });
+  prepareRemoteBallot();
+  fixture.round = { ...fixture.round, voted: true, initialResults: {
+    role: 'VOTER', status: 'OPEN',
+    summary: { invitedCount: 2, votedCount: 1, average: null, questions: [] },
+    ownBallotDetails: { scores: [{ questionId: 'question', score: 0 }], submittedAt: new Date('2026-12-03T18:59:00Z') },
+  } };
+  const app = await mountProvider(RoundScreen, () => undefined);
+  t.after(() => app.close());
+  assert.equal(fixture.lastDetail.includeInitialResults, true);
+  assert.equal(fixture.reads, 1);
+  assert.equal(fixture.resultReads, 0);
+  assert.equal(fixture.summary.ownBallot.scores[0].score, 0);
+  await act(async () => t.mock.timers.tick(15_000));
+  assert.equal(fixture.resultReads, 1);
+});
+
+test('a pre-submission overload preserves the ballot and waits before a manual retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-12-03T19:00:00Z') });
+  const busy = Object.assign(new Error('Busy'), {
+    problem: { status: 503, code: 'API_BUSY', retryAfterSeconds: 2, message: 'Try again in 2 seconds.' },
+  });
+  prepareRemoteBallot({ submitError: busy, resultError: undefined });
+  const app = await mountProvider(RoundScreen, () => undefined);
+  t.after(() => app.close());
+
+  await act(async () => fixture.ballot.onScore('question', 0));
+  await act(async () => fixture.buttons.get('Review ratings').onPress());
+  await act(async () => fixture.buttons.get('Submit ratings').onPress());
+  assert.equal(fixture.buttons.get('Submit ratings again').disabled, true);
+  await act(async () => fixture.buttons.get('Submit ratings again').onPress());
+  await act(async () => t.mock.timers.tick(1_999));
+  assert.equal(fixture.submissions.length, 1);
+  assert.equal(fixture.buttons.get('Submit ratings again').disabled, true);
+  await act(async () => t.mock.timers.tick(1));
+  assert.equal(fixture.buttons.get('Submit ratings again').disabled, false);
+  assert.equal(fixture.submissions.length, 1);
+
+  fixture.submitError = undefined;
+  await act(async () => fixture.buttons.get('Submit ratings again').onPress());
+  assert.deepEqual(fixture.submissions, [[{ questionId: 'question', score: 0 }], [{ questionId: 'question', score: 0 }]]);
+  assert.equal(fixture.writes, 1);
+  assert.equal(fixture.reads, 1);
+  assert.ok(fixture.announcements.includes('Your ratings are saved.'));
+  assert.equal(fixture.summary.ownBallot.scores[0].score, 0);
+});
+
+test('round read cooldown survives manual refresh and preserves the 30-second access expiry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-12-03T19:00:00Z') });
+  const start = Date.now();
+  t.mock.method(performance, 'now', () => Date.now() - start);
+  prepareRemoteBallot();
+  const app = await mountProvider(RoundScreen, () => undefined);
+  t.after(() => app.close());
+  assert.equal(fixture.reads, 1);
+
+  fixture.roundError = Object.assign(new Error('Busy'), {
+    problem: { status: 503, code: 'API_BUSY', retryAfterSeconds: 35, message: 'The app is busy.' },
+  });
+  await act(async () => t.mock.timers.tick(15_000));
+  assert.equal(fixture.reads, 2);
+  await act(async () => t.mock.timers.tick(15_000));
+  assert.equal(fixture.errorState.message, 'Couldn’t refresh this round.');
+  await act(async () => fixture.errorState.action.onPress());
+  await act(async () => t.mock.timers.tick(19_999));
+  assert.equal(fixture.reads, 2);
+
+  fixture.roundError = undefined;
+  await act(async () => t.mock.timers.tick(1));
+  assert.equal(fixture.reads, 3);
+});
+
 test('a saved receipt clears when the last successful access check expires', async t => {
   let now = 0;
   t.mock.method(performance, 'now', () => now);
@@ -368,6 +443,39 @@ test('signed host round options show reminders only when the server advertises a
       assert.equal(fixture.buttons.has('Remind friends to vote'), available);
     } finally { await app.close(); }
   }
+});
+
+test('a refused reminder waits for Retry-After without checking for a send', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-12-03T19:00:00Z') });
+  prepareRemoteBallot({ reminderError: Object.assign(new Error('Busy'), {
+    problem: { status: 503, code: 'API_BUSY', retryAfterSeconds: 2, message: 'Try again in 2 seconds.' },
+  }) });
+  fixture.round = { ...fixture.round, role: 'HOST', remindedCount: 0 };
+  const app = await mountProvider(RoundScreen, () => undefined);
+  t.after(() => app.close());
+
+  await act(async () => fixture.buttons.get('Round options').onPress());
+  await act(async () => fixture.buttons.get('Remind friends to vote').onPress());
+  const reads = fixture.reads;
+  await act(async () => fixture.buttons.get('Send reminder').onPress());
+  assert.equal(fixture.reads, reads);
+  assert.equal(fixture.reminderCalls, 1);
+  assert.equal(fixture.notices.has('Try again in 2 seconds.'), true);
+
+  await act(async () => fixture.buttons.get('Round options').onPress());
+  await act(async () => fixture.buttons.get('Remind friends to vote').onPress());
+  assert.equal(fixture.buttons.get('Send reminder').disabled, true);
+  await act(async () => fixture.buttons.get('Send reminder').onPress());
+  assert.equal(fixture.reminderCalls, 1);
+  await act(async () => t.mock.timers.tick(2_000));
+  assert.equal(fixture.buttons.get('Send reminder').disabled, false);
+  assert.equal(fixture.reminderCalls, 1);
+
+  fixture.reminderError = undefined;
+  fixture.reminderResult = 2;
+  await act(async () => fixture.buttons.get('Send reminder').onPress());
+  assert.equal(fixture.reminderCalls, 2);
+  assert.equal(fixture.notices.has('2 friends were reminded.'), true);
 });
 
 test('a lost reminder response is confirmed only when the latest host round has a positive count', async () => {

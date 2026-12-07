@@ -10,6 +10,12 @@ select id, id::text, 'Fixture viewer', left(replace(id::text,'-',''),24), 1, now
 union all select id, id::text, 'Fixture host', left(replace(id::text,'-',''),24), 1, now()
 from (select pg_temp.fixture_id('host',0) id) host;
 
+\if :fixture_push
+insert into push_devices(id, user_id, token, supports_round_delivery)
+select pg_temp.fixture_id('device', n), pg_temp.fixture_id('host', 0), 'local-fixture-' || :'run' || '-' || n, true
+from generate_series(1, :fixture_devices) n;
+\endif
+
 insert into friendships(user_id, friend_id)
 select pg_temp.fixture_id('host', 0), id from viewers
 union all select id, pg_temp.fixture_id('host', 0) from viewers;

@@ -1102,6 +1102,11 @@ paths:
           schema:
             type: "string"
             format: "uuid"
+        - name: includeInitialResults
+          in: query
+          description: Include an initial summary and the caller's own ballot when they may see results.
+          schema:
+            type: boolean
       responses:
         "200":
           description: "Success"
@@ -1351,6 +1356,8 @@ paths:
             "application/json":
               schema:
                 "$ref": "#/components/schemas/BallotReceipt"
+        "503":
+          "$ref": "#/components/responses/ServiceBusy"
         default:
           "$ref": "#/components/responses/Problem"
   "/v1/rounds/{id}/results":
@@ -2457,6 +2464,11 @@ components:
         shareUrl:
           type: "string"
           nullable: true
+        initialResults:
+          allOf:
+            - $ref: '#/components/schemas/RoundResults'
+          description: Included on request for the host or a voter with a ballot. Contains no named ballots.
+          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
       required:
         - "id"
         - "title"
@@ -2598,6 +2610,7 @@ components:
         - "average"
     RoundSummary:
       type: "object"
+      description: "Round totals may briefly lag committed ballots while the server refreshes the summary."
       properties:
         invitedCount:
           type: "integer"
@@ -2929,6 +2942,15 @@ components:
       scheme: "bearer"
       bearerFormat: "JWT"
   responses:
+    ServiceBusy:
+      description: An API_BUSY problem means admission declined this request before it reached the operation.
+      headers:
+        Retry-After:
+          description: Minimum delay in seconds before retrying an API_BUSY response.
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
     AccountRateLimit:
       description: "Account action limit reached. Retry after the indicated number of seconds."
       headers:

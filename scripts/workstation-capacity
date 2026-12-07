@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+set -euo pipefail
+invocation_dir=$PWD
+cd "$(dirname "$0")/.."
+config="$PWD/config/benchmarks/compose-capacity"
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+usage() {
+  cat <<'HELP'
+Usage: scripts/workstation-capacity [smoke|pool-compare|replicas|PROFILE.conf]
+Runs disposable loopback-only load tests and saves reports under .dev/capacity-run.*.
+Copy a profile from config/benchmarks/compose-capacity/profiles to customize a run.
+Set CAPACITY_CPUSET=none and CAPACITY_RUNNER_CPUSET=none to disable preset CPU pinning.
+HELP
+}
+[[ $# -le 1 ]] || { usage >&2; exit 2; }
+case "${1:-smoke}" in
+  -h|--help) usage; exit ;;
+  smoke|pool-compare|replicas) profile="$config/profiles/${1:-smoke}.conf" ;;
+  /*) profile="$1" ;;
+  *) profile="$invocation_dir/$1" ;;
+esac
+[[ -r "$profile" ]] || die "Cannot read profile $profile"
+export CAPACITY_API_POOL=16 CAPACITY_SENDER_POOL=6
+export CAPACITY_API_MAX_IN_FLIGHT="${CAPACITY_API_MAX_IN_FLIGHT:-32}"
+export CAPACITY_API_MAX_READS="${CAPACITY_API_MAX_READS:-20}"
+export CAPACITY_API_MAX_BALLOTS="${CAPACITY_API_MAX_BALLOTS:-8}"
+export CAPACITY_API_MAX_WRITES="${CAPACITY_API_MAX_WRITES:-12}"
+CAPACITY_ROUND_OPEN=${CAPACITY_ROUND_OPEN:-off}
+export CAPACITY_FIXTURE_DEVICES=12 CAPACITY_CPUSET="${CAPACITY_CPUSET:-}"
+export CAPACITY_PHOTO_WORKERS=1 CAPACITY_PHOTO_POLL_MS=1000
+export CAPACITY_POSTGRES_MEMORY=2g CAPACITY_SHARED_BUFFERS=256MB CAPACITY_CACHE_SIZE=1GB
+CAPACITY_RUNNER_CPUSET=${CAPACITY_RUNNER_CPUSET:-}
+CAPACITY_PHASES=()
+# Profiles are local, trusted Bash configuration.
+source "$profile"
+[[ "$CAPACITY_CPUSET" != none ]] || CAPACITY_CPUSET=
+[[ "$CAPACITY_RUNNER_CPUSET" != none ]] || CAPACITY_RUNNER_CPUSET=
+[[ ${#CAPACITY_PHASES[@]} -gt 0 ]] || die "Define at least one phase in $profile"
+[[ "$CAPACITY_FIXTURE_DEVICES" =~ ^(0|[1-9][0-9]*)$ ]] || die "Invalid fixture device count"
+(( CAPACITY_FIXTURE_DEVICES <= 100 )) || die "Use at most 100 fixture devices"
+export CAPACITY_PUSH_ENABLED=false
+(( CAPACITY_FIXTURE_DEVICES == 0 )) || CAPACITY_PUSH_ENABLED=true
+for pool in "$CAPACITY_API_POOL" "$CAPACITY_SENDER_POOL"; do
+  [[ "$pool" =~ ^[1-9][0-9]?$ ]] || die "Java pool sizes must be between 1 and 99"
+done
+
+read_phase() { read -r name apis senders pool percent seconds uploads order extra <<< "$1"; }
+workload_args() {
+  workload=(--load-percent="$percent" --seconds="$seconds" --uploads-per-minute="$uploads"
+    --vote-order="$order" --fixture-devices="$CAPACITY_FIXTURE_DEVICES" --round-open="$CAPACITY_ROUND_OPEN")
+  if [[ "${CAPACITY_REPLAY_BUSY_BALLOTS:-false}" == true ]]; then workload+=(--replay-busy-ballots); fi
+}
+declare -A names=()
+for phase in "${CAPACITY_PHASES[@]}"; do
+  read_phase "$phase"
+  [[ "$name" =~ ^[a-z][a-z0-9-]{0,31}$ && -z "${extra:-}" ]] || die "Invalid phase: $phase"
+  [[ -z "${names[$name]:-}" ]] || die "Duplicate phase $name"
+  names[$name]=1
+  [[ "$apis" =~ ^[1-9][0-9]?$ && "$senders" =~ ^[1-9][0-9]?$ && "$pool" =~ ^[1-9][0-9]?$ ]] ||
+    die "Invalid replica counts or PgDog pool in $name"
+  [[ -n "$percent" && -n "$seconds" && -n "$uploads" && -n "$order" ]] || die "Incomplete phase $name"
+  workload_args
+  node scripts/beta-capacity.mjs seed capacity-validation "${workload[@]}" >/dev/null
+done
+
+runner=(node scripts/beta-capacity.mjs)
+if [[ -n "$CAPACITY_RUNNER_CPUSET" ]]; then
+  taskset -c "$CAPACITY_RUNNER_CPUSET" true
+  runner=(taskset -c "$CAPACITY_RUNNER_CPUSET" "${runner[@]}")
+fi
+[[ -z "$CAPACITY_CPUSET" ]] || taskset -c "$CAPACITY_CPUSET" true
+case "${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}" in
+  unix://*) ;;
+  *) die "Use a local Docker Engine with a Unix socket" ;;
+esac
+CAPACITY_API_JAR=$(realpath -m "${CAPACITY_API_JAR:-backend/target/how-u-liking-0.1.0-SNAPSHOT.jar}")
+export CAPACITY_API_JAR
+for jar in "$CAPACITY_API_JAR" db-migrations/target/db-migrations-0.1.0-SNAPSHOT-runner.jar notification-service/target/notification-service-0.1.0-SNAPSHOT.jar; do
+  [[ -f "$jar" ]] || die "Missing built jar $jar. See $config/README.md"
+done
+
+umask 077
+mkdir -p .dev
+CAPACITY_STATE=$(mktemp -d "$PWD/.dev/capacity-run.XXXXXXXX")
+export CAPACITY_STATE
+state=$CAPACITY_STATE
+project="capacity-${state##*.}"
+project=${project,,}
+printf '%s\n' "$project" > "$state/project"
+printf 'Reports: %s\n' "$state"
+compose() { docker compose --env-file /dev/null -p "$project" -f compose.yaml -f "$config/compose.yaml" "$@"; }
+sampler=
+started=false
+stop_sampling() {
+  if [[ -n "$sampler" ]]; then
+    kill "$sampler" 2>/dev/null || true
+    wait "$sampler" 2>/dev/null || true
+    sampler=
+  fi
+}
+cleanup() {
+  local status=$?
+  trap - EXIT
+  stop_sampling
+  if $started; then
+    if ! compose down --volumes > "$state/cleanup.log" 2>&1; then
+      printf 'Cleanup failed. See %s/cleanup.log for project %s.\n' "$state" "$project" >&2
+      status=1
+    fi
+  fi
+  rm -f "$state/keys/signing.jwks.json"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+CAPACITY_TOKEN=$(openssl rand -hex 32)
+export CAPACITY_TOKEN
+CAPACITY_UPLOAD_PORT=$(python3 - <<'PY'
+import socket
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    print(sock.getsockname()[1])
+PY
+)
+export CAPACITY_UPLOAD_PORT
+node scripts/local-auth-keys.mjs "$state/keys"
+export BENCH_SIGNING_JWKS="$state/keys/signing.jwks.json"
+export BENCH_ISSUER=http://capacity.local/
+export BENCH_UPLOAD_ORIGIN="http://127.0.0.1:$CAPACITY_UPLOAD_PORT"
+{
+  git rev-parse HEAD
+  node --version
+  docker compose version
+  printf 'profile=%s\napi_pool=%s\nsender_pool=%s\nfixture_devices=%s\nservice_cpu=%s\nrunner_cpu=%s\npostgres_memory=%s\nshared_buffers=%s\neffective_cache=%s\nphoto_workers=%s\nphoto_poll_ms=%s\n' \
+    "$profile" "$CAPACITY_API_POOL" "$CAPACITY_SENDER_POOL" "$CAPACITY_FIXTURE_DEVICES" "$CAPACITY_CPUSET" "$CAPACITY_RUNNER_CPUSET" \
+    "$CAPACITY_POSTGRES_MEMORY" "$CAPACITY_SHARED_BUFFERS" "$CAPACITY_CACHE_SIZE" "$CAPACITY_PHOTO_WORKERS" "$CAPACITY_PHOTO_POLL_MS"
+  printf 'api_max_in_flight=%s\napi_max_reads=%s\napi_max_ballots=%s\nreplay_busy_ballots=%s\n' \
+    "$CAPACITY_API_MAX_IN_FLIGHT" "$CAPACITY_API_MAX_READS" "$CAPACITY_API_MAX_BALLOTS" "${CAPACITY_REPLAY_BUSY_BALLOTS:-false}"
+  printf 'api_max_writes=%s\nround_open=%s\n' "$CAPACITY_API_MAX_WRITES" "$CAPACITY_ROUND_OPEN"
+  sha256sum "$CAPACITY_API_JAR" db-migrations/target/db-migrations-0.1.0-SNAPSHOT-runner.jar notification-service/target/notification-service-0.1.0-SNAPSHOT.jar
+  printf '%s\n' "${CAPACITY_PHASES[@]}"
+} > "$state/environment"
+
+postgres() { compose exec -T postgres env PGOPTIONS='-c search_path=howuliking,public' psql -X -U howuliking -d howuliking -v ON_ERROR_STOP=1 "$@"; }
+write_pool() {
+  sed "s/^default_pool_size = .*/default_pool_size = $pool/" config/pgdog/local.toml > "$state/pgdog.toml"
+  chmod 644 "$state/pgdog.toml"
+}
+address() {
+  local endpoint
+  endpoint=$(compose port "$@") || return
+  [[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]] || die "Expected a loopback port, received $endpoint"
+  printf '%s\n' "$endpoint"
+}
+java_metrics() {
+  printf 'header = "Authorization: Bearer %s"\n' "$CAPACITY_TOKEN" |
+    curl --noproxy '*' -fsS --max-time 3 --config - "http://$1/actuator/prometheus"
+}
+pgdog_metrics() { curl --noproxy '*' -fsS --max-time 3 "http://$pgdog_address/metrics"; }
+
+read_phase "${CAPACITY_PHASES[0]}"
+write_pool
+compose config --quiet
+started=true
+if ! compose up --wait --wait-timeout 120 --scale "api=$apis" --scale "notification-service=$senders" api notification-service gateway > "$state/startup.log" 2>&1; then
+  compose logs --no-color --tail 70 >> "$state/startup.log" 2>&1 || true
+  die "Compose startup failed. See $state/startup.log"
+fi
+export BENCH_API="http://$(address gateway 8080)"
+postgres -qc 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+summary_queue=$(postgres -Atqc "select to_regclass('howuliking.round_summary_work') is not null")
+current_pool=$pool
+current_scale="$apis/$senders"
+
+sample() {
+  printf '@ %s\n' "$(date -Iseconds)"
+  postgres -Atc "select coalesce(wait_event_type,'CPU'),coalesce(wait_event,''),count(*) from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid() and state='active' group by 1,2 order by 3 desc"
+  if [[ "$summary_queue" == t ]]; then
+    postgres -Atc "select 'summary_queue',count(*),coalesce(round(extract(epoch from clock_timestamp()-min(queued_at))*1000),0) from round_summary_work"
+  fi
+  pgdog_metrics | awk '/^(cl_waiting|sv_active|errors|maxwait|total_wait_time|total_xact_count|max_connections)[{ ]/ {print "pgdog", $0}'
+  for endpoint in "${api_addresses[@]}" "${sender_addresses[@]}"; do
+    java_metrics "$endpoint" | awk -v p="$endpoint" '/^(hikaricp_connections_(active|pending|max|timeout_total|acquire_seconds_(sum|count))|rating_api_admission_(inflight|rejected_total)|process_cpu_usage|jvm_gc_pause_seconds_(sum|count))([ {])/ { print p,$0 }'
+  done
+  docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}} {{.BlockIO}}' "${containers[@]}"
+}
+counters() {
+  postgres -Atc "select 'wal',wal_records,wal_fpi,wal_bytes,wal_write,wal_sync,round(wal_sync_time::numeric,3) from pg_stat_wal; select 'database',xact_commit,xact_rollback,blks_hit,blks_read,deadlocks,temp_bytes from pg_stat_database where datname=current_database()"
+  for section in memory stats; do
+    compose exec -T redis redis-cli INFO "$section" | awk -F: '/^used_memory:|^used_memory_rss:|^used_memory_peak:|^total_commands_processed:|^evicted_keys:|^rejected_connections:/{gsub(/\r/, "", $2); print $1 "|" $2}'
+  done
+}
+pending_work() {
+  local sql='select (select count(*) from notification_intents)+(select count(*) from push_deliveries)'
+  if [[ "$summary_queue" == t ]]; then sql+='+(select count(*) from round_summary_work)'; fi
+  postgres -Atc "$sql"
+}
+accepted() {
+  local endpoint
+  for endpoint in "${sender_addresses[@]}"; do
+    java_metrics "$endpoint" > "$folder/sender-${endpoint##*:}.$1" || return
+  done
+  awk '/^push_devices_total\{outcome="accepted"[,}]/ {sum += $2} END {printf "%.0f\n", sum}' "$folder"/sender-*."$1"
+}
+
+outcome=0
+for phase in "${CAPACITY_PHASES[@]}"; do
+  read_phase "$phase"
+  workload_args
+  folder="$state/$name"
+  mkdir "$folder"
+  if [[ "$current_scale" != "$apis/$senders" ]]; then
+    compose up --no-deps --wait --wait-timeout 120 --scale "api=$apis" --scale "notification-service=$senders" api notification-service > "$folder/scaling.log" 2>&1
+    current_scale="$apis/$senders"
+    sleep 3 # Let the gateway refresh its shared upstream DNS cache.
+  fi
+  if [[ "$current_pool" != "$pool" ]]; then
+    write_pool
+    compose restart pgdog > "$folder/pgdog-restart.log" 2>&1
+    current_pool=$pool
+  fi
+  api_addresses=() sender_addresses=()
+  for ((index=1; index<=apis; index++)); do api_addresses+=("$(address --index "$index" api 8080)"); done
+  for ((index=1; index<=senders; index++)); do sender_addresses+=("$(address --index "$index" notification-service 8081)"); done
+  pgdog_address=$(address pgdog 9090)
+  pool_ready=false
+  for attempt in {1..20}; do
+    # Readiness runs a database query, registering a pool with PgDog after a restart.
+    curl --noproxy '*' -fsS --max-time 2 "http://${api_addresses[0]}/actuator/health/readiness" >/dev/null 2>&1 || true
+    if pgdog_metrics > "$folder/pgdog-ready.txt" 2>> "$folder/pgdog-ready.log" &&
+      awk -v pool="$pool" '/^max_connections[{ ]/ && $2 == pool {found=1} END {exit !found}' "$folder/pgdog-ready.txt"; then
+      pool_ready=true
+      break
+    fi
+    sleep 1
+  done
+  if ! $pool_ready; then
+    compose logs --no-color --tail 70 pgdog >> "$folder/pgdog-ready.log" 2>&1 || true
+    die "PgDog has not reported pool $pool. See $folder/pgdog-ready.log"
+  fi
+  mapfile -t containers < <(compose ps -q api notification-service gateway postgres pgdog redis s3mock)
+  prior_pending=$(pending_work)
+  prior_accepted=$(accepted before)
+  run="$project-$name"
+  node scripts/beta-capacity.mjs seed "$run" "${workload[@]}" | postgres -q
+  postgres -qAtc 'SELECT pg_stat_statements_reset()' >/dev/null
+  counters > "$folder/counters.before"
+  window_start=$(date -Iseconds)
+  (while true; do sample || true; sleep 4; done) > "$folder/resources.log" 2>&1 & sampler=$!
+  printf 'Running %s (%s API, %s sender, pool %s, %s%% %s)\n' "$name" "$apis" "$senders" "$pool" "$percent" "$order"
+  status=0
+  NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost "${runner[@]}" run "$run" "${workload[@]}" > "$folder/result.json" 2> "$folder/runner.log" || status=$?
+  stop_sampling
+  printf '%s\n' "$status" > "$folder/exit-code"
+  counters > "$folder/counters.after"
+  postgres -P pager=off -c "select calls,round(total_exec_time::numeric,1) total_ms,round(mean_exec_time::numeric,3) mean_ms,round(max_exec_time::numeric,3) max_ms,shared_blks_read,round(shared_blk_read_time::numeric,1) read_ms,left(regexp_replace(query,'[[:space:]]+',' ','g'),175) query from pg_stat_statements where query not like '%pg_stat_%' order by total_exec_time desc limit 15" > "$folder/sql.txt"
+  compose logs --since "$window_start" --no-color --tail 160 gateway > "$folder/gateway.log"
+  compose logs --since "$window_start" --no-color gateway |
+    awk '$3 ~ /^(499|5[0-9][0-9])$/ {count["http_" $3]++}
+         /worker_connections are not enough/ {count["worker_connection_limit"]++}
+         /Too many open files/ {count["file_descriptor_limit"]++}
+         /upstream timed out/ {count["upstream_timeout"]++}
+         END {for (key in count) print key, count[key]}' | sort > "$folder/gateway-counts.txt"
+  compose logs --since "$window_start" --no-color api |
+    awk '/API request failed \(status=5/ {
+      for (i=1; i<=NF; i++) if ($i ~ /^(exception|code)=[A-Za-z0-9_]+[,)]+$/) count[$i]++
+    } END {for (key in count) print key, count[key]}' | sort > "$folder/api-errors.txt"
+  for attempt in {1..30}; do
+    pending=$(pending_work)
+    [[ "$pending" != 0 ]] || break
+    sleep 1
+  done
+  postgres -Atc "select kind,count(*) from activity_items where user_id=md5('$run/host/0')::uuid and kind in ('FIRST_BALLOT','ALL_VOTES_IN','ROUND_INVITE') group by kind order by kind" > "$folder/notifications.txt"
+  if [[ "$summary_queue" == t ]]; then
+    mismatched=$(postgres -Atc "
+      select count(*) from rounds r
+      cross join lateral compute_round_summary(r.id) canonical
+      left join round_summaries summary on summary.round_id=r.id
+      where r.owner_id=md5('$run/host/0')::uuid and r.status<>'DELETED'
+        and (summary.invited_count,summary.voted_count,summary.score_count,summary.score_total,summary.question_totals)
+            is distinct from (canonical.invited_count,canonical.voted_count,canonical.score_count,canonical.score_total,canonical.question_totals)")
+    printf 'mismatched_summaries|%s\n' "$mismatched" > "$folder/summaries.txt"
+    postgres -P pager=off -c "
+      select relname,n_live_tup,n_dead_tup,n_tup_ins,n_tup_upd,n_tup_hot_upd,n_tup_del,
+          pg_size_pretty(pg_total_relation_size(relid)) total_size
+      from pg_stat_user_tables where schemaname='howuliking'
+        and relname in ('ballots','ballot_scores','round_summary_work','round_summaries')
+      order by relname" >> "$folder/summaries.txt"
+    if [[ "$mismatched" != 0 ]]; then
+      printf '%s: %s summary rows disagree with committed ballots\n' "$name" "$mismatched" >&2
+      outcome=1
+    fi
+  fi
+  expected=$(awk -F'|' -v devices="$CAPACITY_FIXTURE_DEVICES" '{sum += $2} END {print sum * devices}' "$folder/notifications.txt")
+  actual=$(( $(accepted after) - prior_accepted ))
+  printf 'expected|%s\naccepted|%s\nprior_pending|%s\npending|%s\n' "$expected" "$actual" "$prior_pending" "$pending" >> "$folder/notifications.txt"
+  if [[ "$prior_pending" != 0 ]]; then
+    printf '%s: the previous phase left %s queued records at the start; delivery counts may overlap\n' "$name" "$prior_pending" >&2
+    outcome=1
+  fi
+  if [[ "$actual" != "$expected" || "$pending" != 0 ]]; then
+    printf '%s: expected %s deliveries, accepted %s, pending %s\n' "$name" "$expected" "$actual" "$pending" >&2
+    outcome=1
+  fi
+  if [[ ! -s "$folder/result.json" ]]; then die "Runner failed. See $folder/runner.log"; fi
+  node - "$folder/result.json" <<'JS'
+const r = require(process.argv[2]);
+console.log(r.streams.map(s => `${s.operation} p95=${s.p95}ms failures=${s.failures} invalid=${s.invalidResponses} dropped=${s.dropped}`).join(', '));
+JS
+  (( status == 0 )) || outcome=1
+done
+exit "$outcome"

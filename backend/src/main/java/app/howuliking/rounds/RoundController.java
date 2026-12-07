@@ -15,6 +15,7 @@ import app.howuliking.generated.model.RoundInviteResult;
 import app.howuliking.generated.model.RoundReminderResult;
 import app.howuliking.generated.model.RoundPage;
 import app.howuliking.generated.model.RoundSort;
+import app.howuliking.voting.BallotService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -23,11 +24,13 @@ class RoundController implements RoundsApi {
     private final RoundService rounds;
     private final ConditionalResponse conditional;
     private final AccountService accounts;
+    private final BallotService ballots;
 
-    RoundController(RoundService rounds, ConditionalResponse conditional, AccountService accounts) {
+    RoundController(RoundService rounds, ConditionalResponse conditional, AccountService accounts, BallotService ballots) {
         this.rounds = rounds;
         this.conditional = conditional;
         this.accounts = accounts;
+        this.ballots = ballots;
     }
 
     @Override
@@ -41,8 +44,10 @@ class RoundController implements RoundsApi {
     }
 
     @Override
-    public ResponseEntity<Round> getRound(UUID id) {
-        return ResponseEntity.ok(rounds.get(CurrentAccount.id(), id));
+    public ResponseEntity<Round> getRound(UUID id, Boolean includeInitialResults) {
+        UUID viewer = CurrentAccount.id();
+        return ResponseEntity.ok(Boolean.TRUE.equals(includeInitialResults)
+                ? ballots.roundWithInitialResults(viewer, id) : rounds.get(viewer, id));
     }
 
     @Override

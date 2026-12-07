@@ -1,11 +1,10 @@
 package app.howuliking;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.UUID;
 
-import jakarta.servlet.http.HttpServletResponse;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,8 +14,6 @@ import org.springframework.http.HttpHeaders;
 
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationServiceException;
@@ -36,6 +33,8 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import tools.jackson.databind.ObjectMapper;
 
+import static app.howuliking.ApiErrors.writeProblem;
+
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
     @Bean
@@ -53,7 +52,11 @@ class SecurityConfiguration {
     }
 
     @Bean
-    SecurityFilterChain apiSecurity(HttpSecurity http, JdbcClient jdbc, ObjectMapper json) throws Exception {
+    SecurityFilterChain apiSecurity(HttpSecurity http, JdbcClient jdbc, ObjectMapper json, MeterRegistry metrics,
+            @Value("${rating.api-admission.max-in-flight}") int inFlight,
+            @Value("${rating.api-admission.max-reads}") int reads,
+            @Value("${rating.api-admission.max-ballots}") int ballots,
+            @Value("${rating.api-admission.max-writes:12}") int writes) throws Exception {
         var bearerEntryPoint = new BearerTokenAuthenticationEntryPoint();
         var bearerDenied = new BearerTokenAccessDeniedHandler();
         AuthenticationEntryPoint signIn = (request, response, failure) -> {
@@ -72,6 +75,8 @@ class SecurityConfiguration {
                     "Sign in again to continue.", request));
         };
         return http
+                .addFilterAfter(new ApiAdmissionFilter(json, metrics, inFlight, reads, ballots, writes),
+                        BearerTokenAuthenticationFilter.class)
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
@@ -131,12 +136,5 @@ class SecurityConfiguration {
                     });
                 })
                 .build();
-    }
-
-    private static void writeProblem(ObjectMapper json, HttpServletResponse response, ProblemDetail problem)
-            throws IOException {
-        response.setStatus(problem.getStatus());
-        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        json.writeValue(response.getOutputStream(), problem);
     }
 }

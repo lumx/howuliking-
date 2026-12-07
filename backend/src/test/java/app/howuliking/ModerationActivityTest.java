@@ -25,6 +25,7 @@ import java.util.UUID;
 
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.rounds.RoundService;
+import app.howuliking.rounds.RoundSummaries;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,6 +57,7 @@ import tools.jackson.databind.ObjectMapper;
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
         "rating.push-enabled=true",
+        "rating.round-summary-poll-ms=3600000",
         "rating.product-analytics.enabled=true",
         "logging.file.name="
 })
@@ -81,6 +83,7 @@ class ModerationActivityTest {
     @Autowired ObjectMapper json;
     @Autowired ActivityWriter activity;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired RoundSummaries roundSummaries;
 
     private MockMvc http;
 
@@ -521,7 +524,9 @@ class ModerationActivityTest {
                 .param("round", round).query(UUID.class).single();
         var ballot = Map.of("scores", List.of(Map.of("questionId", question, "score", 2)));
         http.perform(put("/v1/rounds/{id}/ballot", round).with(as(voter)).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(ballot))).andExpect(status().isOk())
+                .content(json.writeValueAsString(ballot))).andExpect(status().isOk());
+        roundSummaries.refreshPending();
+        http.perform(get("/v1/rounds/{id}/results", round).with(as(voter))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.summary.votedCount").value(expectedVotes));
     }
 

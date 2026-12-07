@@ -20,6 +20,8 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
@@ -92,7 +94,8 @@ class JwtVerificationTest {
                             "RATING_JWT_JWKS=" + issuer + "/.well-known/jwks.json",
                             "RATING_JWT_SIGNING_ALGORITHMS=ES256")
                     .withUserConfiguration(JwtValidationConfiguration.class, SecurityConfiguration.class, ServletFixture.class)
-                    .withBean(JdbcClient.class, () -> jdbc);
+                    .withBean(JdbcClient.class, () -> jdbc)
+                    .withBean(MeterRegistry.class, SimpleMeterRegistry::new);
             verifier.run(context -> {
                 JwtDecoder decoder = context.getBean(JwtDecoder.class);
                 assertThat(decoder.decode(original).getSubject()).isEqualTo(subject);

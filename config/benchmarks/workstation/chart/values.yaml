@@ -83,6 +83,7 @@ storageSize: 4Gi
 tracing:
   enabled: false
   endpoint: http://alloy:4318/v1/traces
+  sampleRate: 1.0
 
 # The default preserves existing disposable installations. Use values-production.yaml for live data.
 environment: workstation
@@ -104,6 +105,8 @@ device:
   domain: ""
   androidIP: ""
   firebaseProject: ""
+pgdog:
+  pool: 8  # Shared upstream connections per pool on the disposable workstation.
 postgres:
   sharedBuffers: 256MB
   effectiveCacheSize: 640MB
