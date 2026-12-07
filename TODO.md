@@ -61,6 +61,7 @@ iPhone testing, malware scanning, and human moderation are deferred at the owner
 - [x] Measure rollout, replica restart and abrupt burst with PgDog at 16, followed by the monitored soak.
 - [x] Benchmark local RTX 3090 inference and signed photo publication.
 - [x] Verify repeat-read reductions on the existing Android emulator and capture request counts.
+- [x] **Close CLI profiling and the four benchmark follow-ups.** Recorded JProfiler exports, the deep Activity query trial, paced and synchronized 4× bursts, photo worker polling, and delayed sender queue growth. [Profiling follow-up results](docs/runbooks/workstation-benchmarks.md#profiling-follow-up-results)
 
 [Performance ledger](docs/runbooks/workstation-benchmarks.md#7-december-2026-release-qualification)
 
