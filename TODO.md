@@ -54,6 +54,16 @@ iPhone testing, malware scanning, and human moderation are deferred at the owner
 
 - [x] **Initial round and surge updates.** The opt-in primary snapshot cut the signed opening flow to one request. The warmed 8× phase passed its first-attempt gate with all 38,400 ballots reconciled. The 512 MiB standby rehearsal verified the visibility risk during replay lag. [Measured updates](docs/runbooks/workstation-benchmarks.md#round-open-and-surge-updates)
 
+## 7 December release qualification
+
+- [x] Pin the committed candidate and predecessor builds with SHA-256 manifests.
+- [x] Verify V57 restore, V59 upgrade and compatible API rollback on disposable data.
+- [x] Measure rollout, replica restart and abrupt burst with PgDog at 16, followed by the monitored soak.
+- [x] Benchmark local RTX 3090 inference and signed photo publication.
+- [x] Verify repeat-read reductions on the existing Android emulator and capture request counts.
+
+[Performance ledger](docs/runbooks/workstation-benchmarks.md#7-december-2026-release-qualification)
+
 ## Private beta follow-ups
 
 The release ledger records the 2 December Activity and template-ranking rollouts, including the 0.1.2 in-place emulator upgrade and Cloudflare checksum match. Use the current cluster check to establish the installed Helm revision and readiness. Verify each new Android artifact against its own source and previous signed APK. [Release ledger](docs/adr/done/workstation-release-evidence.md) · [Backend operations](docs/runbooks/README.md#existing-persistent-k3d-beta)

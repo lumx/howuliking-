@@ -106,6 +106,57 @@ Verification passed 145 API tests, 42 notification tests and 274 mobile tests. O
 2. Record native time to first authorized round results. Test a host, a voter with a receipt, and an unvoted recipient. The signed HTTP comparison measures the server and request path.
 3. Measure replay lag during sustained traffic on the target primary and smaller standbys. Keep access checks, voter receipts, and private aggregate visibility on the writer. A stale projection can cross the three-ballot gate while a removal is in flight.
 
+### 7 December 2026 release qualification
+
+The candidate is committed as `63bb3c3d9bcdc48c0de834ae40b6435d28665012`. The predecessor is `f8a5f4a`. Both builds use archived commit trees. The candidate API, migration runner and sender artifacts were rebuilt with Java 25 and checksummed. The committed build passed 145 API and 42 notification tests. Use the `.dev/current-release-qualification` report directory pointer for the artifacts, manifests, upgrade rehearsal, and checksums.
+
+| Work | Baseline or checkpoint | Status |
+| --- | --- | --- |
+| Candidate package | Previous commit on V57; candidate on V59 | Pinned and verified. V57 restore, V59 upgrade and API rollback passed. |
+| Deploy and recover under traffic | Direct 8× jump returned 3,606 overload responses; warmed step returned 61 | Rolling rollout and 30-minute 1× soak passed. The forced restart recovered in 8.81 seconds. The abrupt 8× phase still missed its first-attempt gate. |
+| RTX 3090 | Existing photo fixture verified 60 uploads/min with synthetic storage and provider | Real inference and 32 signed publication workflows passed their correctness checks. |
+| Android repeat reads | Baseline Home used one initial count plus three reads for a three-arrival burst | Updated Home used one initial count plus one coalesced read. Signed host round still rendered after one request. |
+
+The disposable migration rehearsal saved a signed zero-score ballot on the exact predecessor. It restored a V57 dump into a second database, verified the prior ballot, upgraded the source to V59, and replayed the receipt with the same submission time and score. After another vote and a drained tally queue, the predecessor API ran against V59 and accepted a third vote. The resulting count and average of three matched the canonical recount. The schema stayed at V59 during API rollback. The fixture databases and keys were removed after the check.
+
+The disposable rollout used real SeaweedFS, pinned API artifacts, four API replicas and two fixture senders. At the shared PgDog limit of 16, it replaced the predecessor with the candidate one API at a time while the same 1× traffic stream ran for 120 seconds. All 9,600 ballots, 19,200 Activity reads, 16,000 closed reads and 24 signed dual-variant publications passed on the first attempt. Vote p95 was 7.7 ms during replacement versus 6.1 ms in the predecessor baseline. Each replica took about 16 seconds from withdrawal to readiness. The test replayed the same receipt through all four candidate replicas and reconciled exactly 2,592 accepted fixture notifications, with zero tally mismatches or pending work. The separate 100% trace-sampling diagnostic saturated the collector. The production-style soak uses the chart's 10% setting and samples replay on a 512 MiB standby. [Rollout workload](#repeat-with-application-pods-on-linux)
+
+The forced API SIGKILL at 1× caused four HTTP 502s and one client transport failure. Readiness returned in 8.42 seconds and Nginx routing in 8.81 seconds. PostgreSQL matched 4,798 acknowledged first-attempt ballots; two originally scheduled pairs were confirmed absent, resubmitted once each, and exact-replayed. All 4,800 primary ballot pairs and the additional 24 expected fixture deliveries then reconciled. The 60-second 8× burst under diagnostic tracing recorded 2,065 explicit refusals, with 1,613 in the first ten seconds. Vote, Activity and closed-results p95 were 23.1, 14.4 and 14.0 ms. It had zero transport failures, runner drops or failed photos. Paced replay recovered all 491 refused ballots. All 38,400 agreed with the projection and all 9,360 fixture notifications were accepted. The burst exceeded the first-attempt gate. [Bench capacity gate](#interpret-the-whole-system-run)
+
+#### Thirty-minute 1× soak
+
+The four candidate APIs and two fixture senders served **672,000 first-attempt API requests** with PgDog fixed at 16. The stack used SeaweedFS, 10% JVM trace sampling, Alloy, Tempo, Loki and a 512 MiB streaming standby. There were zero failures, invalid responses or runner drops.
+
+| Workload | Completed | p95 |
+| --- | ---: | ---: |
+| Fresh ballots | 144,000 | 5.2 ms |
+| Activity requests | 288,000 | 3.4 ms |
+| Closed-results requests | 240,000 | 2.8 ms |
+| Signed photo workflows with both verified variants | 360 | 1,027.3 ms |
+
+PostgreSQL reconciled all ballots and projections, with zero duplicate events or work left queued. The fixture sender accepted all 38,880 expected deliveries. The standby stayed streaming in all 405 offered-window samples. The primary's reported replay-lag p95 was 1.13 ms and the maximum was 2.70 ms. Replay distance was zero at the median and 11,352 bytes at its highest sampled point. Standby memory peaked at 92.3 MiB. Private application reads stayed on the writer. Raw replay evidence is in the release-qualification report directory. The rollout topology, build digests and workload configuration are under `.dev/rollout-qual.5ijJdyt3/`, starting with `PROVENANCE.md`.
+
+PgDog peaked at eight active connections and had zero sampled waiters or errors across 158 samples. The four APIs had zero sampled Hikari waiters or timeouts. The tally queue peaked at 16 items and 229 ms. Alloy accepted 419,641 OTLP spans and exported 42,181 spans to Tempo. Loki accepted 1,528 log writes, with zero dropped entries in the reported reason classes. Ten API requests were traced from Loki to Tempo. The collector's early-drop counter increased by 2,642 around the start of the soak and stayed flat from minute 2:10 through the final sample. The pre-soak counter includes the earlier 100% trace-sampling diagnostic. No exporter failure or OTLP refusal was reported.
+
+The short runner recorded a shell parse failure after its individual phases and reconciliations completed. The corrected harness passed syntax validation and drove the separately verified soak.
+
+#### RTX 3090 and signed photo pipeline
+
+The first isolated SingGuard pass used 96 requests across four repository-owned JPEG variants on the RTX 3090. Serial, two-request and four-request concurrency produced 3.63, 3.77 and 3.78 images/s. Request p95 rose from 449 to 628 and 1,059 ms. GPU utilization reached 100% and the duplicate server used about 7,076 MiB VRAM. All inference requests were valid. One 160 × 53 text-card image consistently returned `sexual_activity`, while its larger variant was allowed. The small image is outside the app’s square-thumbnail upload constraints. The publication trial uses square thumbnails that pass the upload checks. Raw timings, classifications and samples are in `.dev/gpu-moderation-20261207.B6r1svl5/`.
+
+The signed publication trial used the candidate API, local S3Mock, real CPU OpenModerate and OCR, and the isolated SingGuard replica in the invited profile's observation mode. It verified all 32 published rounds and both authenticated JPEG variants byte for byte.
+
+| Offered photo rate | Healthy photos | Final PUT to publication p95 | Final PUT to durable observation p95 | Peak published awaiting observation |
+| --- | ---: | ---: | ---: | ---: |
+| 16/min | 12 | 621 ms | 1.89 s | 1 |
+| 48/min short stress | 16 | 622 ms | 3.55 s | 3 |
+
+The short stress drained at about 43 rounds/min including the end of the queue, while GPU utilization reached 100%. All 30 healthy rounds including warm-up completed both image checks and OCR for each variant. The valid 160 × 160 square text-card thumbnail was allowed in all 15 repetitions. During a task-owned GPU outage, two photos still published under the configured observation policy, and four incomplete GPU outcomes were recorded. These two source scenes support throughput and queue observations. A larger corpus and longer runs are needed to qualify moderation accuracy or sustained service capacity.
+
+#### Android repeat reads
+
+The Android emulator compared matched local release builds against a disposable V59 API with a signed synthetic account. A three-event foreground burst previously triggered three unread-count GETs after the initial Home load. The update coalesces the burst into one GET, retaining one in-flight request, a trailing refresh for newer events, and the server's `Retry-After` across focus changes. Five complete baseline bursts each made four authorized count GETs; three updated bursts each made two. A first baseline launch after reinstall recorded only the initial request and is preserved in the raw evidence. Seven signed host opens per arm used one authorized request each and zero separate results requests before first render. Warm medians were 60 ms baseline and 59 ms updated on this emulator. The change addresses repeat badge reads, and this sample showed essentially the same host-render latency. All 278 mobile tests, TypeScript, Expo lint and icon checks passed. Redacted route counts and timings are in `.dev/android-repeat-reads/summary.json`. The local emulator builds retained the same existing native version and build code in both arms. The tested badge source is committed as `a49cb4c`.
+
 ## Single-API Compose control
 
 On the MacBook, measure the current candidate with one Spring API container before the USB Android session. Use a clean checkout with the default local settings, no project dotenv overrides, a running Podman machine and the Compose ports free. Use a new project and signing directory so the seed lands on a disposable primary. Run from the repository root in Bash.
