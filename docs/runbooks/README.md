@@ -32,7 +32,7 @@ Use the [origin certificate check](workstation-observability.md#origin-certifica
 
 The 7 December security closeout records the Cloudflare Free edge settings, the V59 rollout, and the local recovery and Android emulator results. [Private beta security closeout](../adr/done/workstation-release-evidence.md#private-beta-security-closeout-on-7-december-2026)
 
-For the browser moderation release, verify a protected database backup and check Flyway through V62 before switching the origin. Provision the owner in both Cloudflare and the private app configuration, then verify the moderation host and the public API boundary together. [Moderation rollout and verification](../../apps/moderation/README.md#cloudflare-setup)
+For the browser moderation release, verify a protected database backup and check Flyway through V62 before switching the origin. Provision the owner in both Cloudflare and the private app configuration, then verify the moderation host and the public API boundary together. [Moderation rollout and verification](../../apps/moderation/README.md#cloudflare-setup) · [Invited beta deployment evidence](../adr/done/workstation-release-evidence.md#invited-beta-deployment)
 
 ## Fresh native K3s workstation
 

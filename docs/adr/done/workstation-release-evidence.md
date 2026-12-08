@@ -6,6 +6,12 @@ These dated records cover the Mac, the disposable workstation benchmark, and the
 
 On the workstation, `scripts/dev backend:verify` passed 216 tests. The browser flow used a disposable PostgreSQL database and a loopback signing-key endpoint. It verified a single tester report through owner review and removal, rejection of a wrong Access identity or audience, form protection, and text rule evaluation. The Helm-rendered Nginx fixture passed public/API separation and TLS configuration checks. All four desktop tests passed under a virtual display. The release package and its rendered moderation origin also passed. [Live rollout checks](../../../apps/moderation/README.md#cloudflare-setup)
 
+### Invited beta deployment
+
+Release `07e4e4b` advanced the persistent beta from Helm revision 32 to 33 on chart `0.15.1+public.2.tuned.1.hdd.1.moderation.1`. An encrypted V59 database backup passed its checksum and archive inventory check before Flyway applied V60–V62. The rollout refreshed permissions for the new rule tables, updated the origin certificate and replaced the API and ingress. The three ready API replicas matched the tested JAR in image `sha256:3c4c2e0f69a06865c1ea32bb479b54613c160baa9ffae3fa9cd0e90421c509fc`. The deployed chart and checksum are retained with the private beta artifacts.
+
+The new hostname redirects signed-out browsers to the owner-only Cloudflare Access app. The policy uses the existing email one-time PIN provider and a one-hour session. Private-origin HTTPS checks returned `401` for the console without a signed Access assertion and `404` for the raw moderation API. The public API also returned `404` for moderation routes and required app authentication for report submissions. Existing public HTTPS, closed admission, certificate, cluster, and telemetry checks passed. The API runtime could retrieve the Cloudflare signing keys. The live synthetic tester report-to-removal rehearsal remains open before beta expansion. [Moderation rollout and verification](../../../apps/moderation/README.md#cloudflare-setup)
+
 ## Parallel photo moderation rollout on 7 December 2026
 
 The persistent workstation advanced from Helm revision 31 to 32 on chart `0.15.1+public.2.tuned.1.hdd.1`. The API image digest is `sha256:f280a21d79a6da6e7a4fb8453bb56c49dd739978e57b7bd8c423efb36550b909`. The only manifest change was the API image. All three ready API replicas reported the exact JAR checksum from the [paired soak](#parallel-ocr-and-singguard-soak). Revision 31 is the rollback point.
