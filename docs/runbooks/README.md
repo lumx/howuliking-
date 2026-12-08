@@ -32,6 +32,8 @@ Use the [origin certificate check](workstation-observability.md#origin-certifica
 
 The 7 December security closeout records the Cloudflare Free edge settings, the V59 rollout, and the local recovery and Android emulator results. [Private beta security closeout](../adr/done/workstation-release-evidence.md#private-beta-security-closeout-on-7-december-2026)
 
+For the browser moderation release, verify a protected database backup and check Flyway through V62 before switching the origin. Provision the owner in both Cloudflare and the private app configuration, then verify the moderation host and the public API boundary together. [Moderation rollout and verification](../../apps/moderation/README.md#cloudflare-setup)
+
 ## Fresh native K3s workstation
 
 Build the candidate bundle with [workstation-release](../../scripts/workstation-release) and prepare the [pinned image archives](../../scripts/workstation-images) specified in the [commissioning procedure](../adr/done/0013-workstation-acceptance-and-store-review.md#1-connect-and-prepare-the-workstation). Follow that procedure from the extracted bundle on the intended Fedora host. It covers the private site inputs, bootstrap, OpenBao initialization, database grants, backend deployment and tunnel connection in order. The deploy helper checks the selected cluster against the host's native K3s installation.
@@ -52,9 +54,9 @@ For the hosted cluster, use the [production secret and chart procedures](product
 
 The site's `production.senderMode` controls backend delivery. In `firebase` mode, the API enqueues notifications and the sender dispatches them. The `subscriptions-only` value selects a readiness-only worker with external delivery disabled. The app obtains a device token after account opt-in and OS permission. In-app Activity remains available when a person declines push. [Sender operations and queue recovery](../adr/done/0005-push-notification-service.md#operating-the-sender) · [Firebase sender network policy](firebase-sender-network.md)
 
-Workstation alerts go to the private Grafana dashboard and Alertmanager inbox by default. The [alert routing procedure](workstation-observability.md#private-alert-inbox) also covers optional Telegram delivery. Use the [HDD log delivery runbook](workstation-observability.md#log-delivery-and-recovery-on-the-hdd) for collector rollouts and recovery. Rehearse the urgent report flow with the allowlisted owner before expanding the invited beta. [Moderator desktop](../../apps/moderation/README.md#review)
+Workstation alerts go to the private Grafana dashboard and Alertmanager inbox by default. Enable the owner-only browser console and rehearse the urgent report flow before expanding the invited beta. [Moderation console setup](../../apps/moderation/README.md#cloudflare-setup) · [Alert routing](workstation-observability.md#private-alert-inbox) · [HDD log delivery](workstation-observability.md#log-delivery-and-recovery-on-the-hdd)
 
-Use the moderator desktop to add starter phrase rules, evaluate a draft against labeled examples, and activate private-beta rules. The application chart guide covers the migration, observation mode and prior-revision recovery. [Moderator desktop](../../apps/moderation/README.md#text-rules) · [Application chart guide](application-chart.md#invited-workstation-moderation)
+Use the moderation console to add starter phrase rules, evaluate a draft against labeled examples, and activate private-beta rules. The application chart guide covers the migration, observation mode and prior-revision recovery. [Text rules](../../apps/moderation/README.md#text-rules) · [Application chart guide](application-chart.md#invited-workstation-moderation)
 
 After changing a runbook, command or heading, check local references from the repository root.
 

@@ -11,7 +11,7 @@ stage=$(mktemp -d "$(dirname "$destination")/.howuliking-package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 chart=config/benchmarks/workstation/chart
 helm package "$chart" --destination "$stage"
-cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-external-secrets.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,howuliking-visual-shadow.service,tunnel.json,photos-lifecycle.json} "$stage/"
+cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-external-secrets.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,howuliking-visual-shadow.service,tunnel.json,render-moderation-tunnel.py,photos-lifecycle.json} "$stage/"
 mkdir -p "$stage/config/workstation"
 python3 scripts/workstation-release-settings.py write-package "$PWD" "$stage" "$rehearsal_cert"
 packages=("$stage"/*.tgz)

@@ -105,7 +105,7 @@ class RequestFailure(Exception):
 class Client:
     def __init__(self, local=False):
         self.auth = 'http://127.0.0.1:4433' if local else 'https://howuliking-auth.zhaveli.com'
-        self.api = 'http://127.0.0.1:8080' if local else 'https://howuliking-api.zhaveli.com'
+        self.api = 'http://127.0.0.1:8080'
         self.http = build_opener(NoRedirect())
         self.http.addheaders = [('User-Agent', 'howuliking-moderator/1.0')]
         self.session = ''
@@ -1110,7 +1110,7 @@ class RulesEditor:
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--local', action='store_true', help='use the local Compose API and Kratos')
+    parser.add_argument('--local', action='store_true', help='use Compose Kratos with the loopback API')
     args = parser.parse_args()
     root = tk.Tk()
     Desk(root, Client(args.local))

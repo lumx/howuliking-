@@ -81,6 +81,11 @@ spec:
             {{- end }}
             {{- if $live }}
             - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            {{- if $.Values.production.moderationWeb.enabled }}
+            - {name: RATING_MODERATION_WEB_ENABLED, value: "true"}
+            - {name: RATING_MODERATION_WEB_ISSUER, value: "https://{{ $.Values.production.moderationWeb.team }}.cloudflareaccess.com"}
+            - {name: RATING_MODERATION_WEB_AUDIENCE, value: {{ $.Values.production.moderationWeb.audience | quote }}}
+            {{- end }}
             {{- if $.Values.production.workstationMedia }}
             - {name: RATING_STORAGE_ENDPOINT, value: "https://{{ $.Values.production.origin.adminHost }}:9443"}
             - {name: RATING_STORAGE_UPLOAD_ENDPOINT, value: "https://{{ $.Values.production.origin.apiHost }}"}

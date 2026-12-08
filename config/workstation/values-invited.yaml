@@ -21,6 +21,7 @@ production:
     apiHost: howuliking-api.zhaveli.com
     authHost: howuliking-auth.zhaveli.com
     adminHost: howuliking-admin.zhaveli.com
+    moderationHost: howuliking-moderation.zhaveli.com
 openbao:
   server:
     auditStorage:

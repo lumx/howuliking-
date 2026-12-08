@@ -88,6 +88,10 @@ tracing:
 # The default preserves existing disposable installations. Use values-production.yaml for live data.
 environment: workstation
 production:
+  moderationWeb:
+    enabled: false
+    team: ""
+    audience: ""
   observabilityStorageClass: ""
   runtimeAdmission: false
   rehearsalSigningSha256: "8C:05:7F:61:9C:7F:8B:61:F2:3A:1F:2A:63:86:7A:63:F7:30:E0:C3:26:24:EE:9A:2B:08:F6:70:1C:F9:46:56"

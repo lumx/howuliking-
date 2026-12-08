@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Moderation · how u liking?</title>
+    <style>
+        :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+        body { max-width: 62rem; margin: auto; padding: 1rem; overflow-wrap: anywhere; }
+        nav, .actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .75rem; }
+        nav, article, fieldset { border-bottom: 1px solid GrayText; padding: .8rem 0; }
+        h1, h2 { line-height: 1.2; margin-bottom: .6rem; }
+        fieldset { margin-bottom: 1rem; padding: .8rem; min-width: 0; }
+        label { display: block; margin: .4rem 0; }
+        input, select, textarea, button { font: inherit; max-width: 100%; }
+        textarea { box-sizing: border-box; width: 100%; }
+        button { padding: .35rem .65rem; cursor: pointer; }
+        table { border-collapse: collapse; }
+        th, td { padding: .35rem .5rem; border-bottom: 1px solid GrayText; text-align: left; vertical-align: top; }
+        .scroll { overflow-x: auto; }
+        .priority { font-weight: 700; }
+        .reason, pre { white-space: pre-wrap; }
+        .notice { border-left: .25rem solid currentColor; padding-left: .75rem; }
+    </style>
+</head>
+<body>
+<nav aria-label="Moderation">
+    <a href="/moderation-console">Reports</a>
+    <a href="/moderation-console/flags">Model flags</a>
+    <a href="/moderation-console/rules" th:if="${rulesEnabled != false}">Rules</a>
+    <a href="/cdn-cgi/access/logout">Sign out</a>
+</nav>
+<main>
+    <p class="notice" role="alert" th:if="${error != null}" th:text="${error}"></p>
+    <section th:if="${reports != null}">
+        <h1>Reports</h1>
+        <p th:if="${reports.items.empty}">No open reports.</p>
+        <article th:each="item : ${reports.items}">
+            <a th:href="@{/moderation-console/cases/{id}(id=${item.id})}" th:text="|Review ${item.targetType.toLowerCase()}|">Review case</a>
+            <strong th:if="${item.urgent}" class="priority"> · Urgent</strong>
+            <span th:if="${item.reporterCount != null}" th:text="| · ${item.reporterCount} reporter(s)|"></span>
+            <p class="reason" th:if="${!item.reason.empty}" th:text="${item.reason}"></p>
+            <p th:if="${item.category != null}" th:text="${#strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}"></p>
+        </article>
+        <p th:if="${reports.nextCursor != null}"><a th:href="@{/moderation-console(cursor=${reports.nextCursor})}">Next reports</a></p>
+    </section>
+    <section th:if="${flags != null}">
+        <h1>Model flags</h1>
+        <p th:if="${flags.items.empty}">No open flags.</p>
+        <article th:each="flag : ${flags.items}">
+            <p th:text="|${flag.targetType.toLowerCase()} · ${flag.observedAt}|"></p>
+            <form method="post" th:action="@{/moderation-console/flags/{id}/review(id=${flag.id})}">
+                <button>Open review case</button>
+            </form>
+        </article>
+        <p th:if="${flags.nextCursor != null}"><a th:href="@{/moderation-console/flags(cursor=${flags.nextCursor})}">Next flags</a></p>
+    </section>
+    <section th:if="${review != null}">
+        <h1 th:text="${review.title.empty ? 'Review case' : review.title}">Review case</h1>
+        <p th:unless="${review.available}">The reported content is unavailable.</p>
+        <p class="reason" th:if="${!review.description.empty}" th:text="${review.description}"></p>
+        <ul th:if="${!review.questions.empty}"><li th:each="question : ${review.questions}" th:text="${question}"></li></ul>
+        <p th:if="${review.recipientCount != null}" th:text="|Recorded round recipients · ${review.recipientCount}|"></p>
+        <h2 th:if="${review.submissions != null and !review.submissions.empty}">Reported reasons</h2>
+        <article th:each="item : ${review.submissions}">
+            <span th:if="${item.category != null}" th:text="${#strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}"></span>
+            <p class="reason" th:text="${item.reason}"></p>
+        </article>
+        <p th:if="${review.moreSubmissions}">Further reports will stay open for follow-up.</p>
+        <p class="actions">
+            <a th:if="${review.hasPhoto}" th:href="@{/moderation-console/cases/{id}/photo(id=${caseId})}">View main photo</a>
+            <a th:if="${review.hasThumbnail}" th:href="@{/moderation-console/cases/{id}/photo(id=${caseId},variant='THUMBNAIL')}">View thumbnail</a>
+        </p>
+        <p th:if="${singGuard != null}"><span th:text="|SingGuard · ${singGuard}|"></span>
+            <span th:if="${score != null}" th:text="| · ${#numbers.formatDecimal(score, 1, 1)}% verdict score|"></span></p>
+        <details th:if="${evidence != null}"><summary>Technical details</summary><pre th:text="${evidence}"></pre></details>
+        <h2>Decision</h2>
+        <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
+            <button name="decision" value="DISMISS">Keep content</button>
+            <details><summary>Remove content or suspend reported account</summary>
+                <label><input type="checkbox" name="confirmRemoval" value="true"> I confirm this action</label>
+                <button name="decision" value="REMOVE">Apply removal</button>
+            </details>
+        </form>
+    </section>
+    <section th:if="${rules != null}">
+        <h1>Text rules</h1>
+        <p th:text="|Active revision ${rules.revision}|"></p>
+        <p class="notice" th:if="${revision != rules.revision}">The active rules changed. Reload the latest version before activating a draft.</p>
+        <p th:if="${rules.previousRevision != null}"><a href="/moderation-console/rules?previous=true">Load previous as draft</a></p>
+        <form method="post" th:action="@{/moderation-console/rules}">
+            <input type="hidden" name="revision" th:value="${revision}">
+            <input type="hidden" name="rows" th:value="${draft.size()}">
+            <fieldset th:each="rule, row : ${draft}">
+                <legend th:text="${rule.id == null ? 'New rule' : rule.name}"></legend>
+                <input type="hidden" th:name="|id${row.index}|" th:value="${rule.id}">
+                <p th:if="${counts.containsKey(rule.id)}" th:text="|${counts.get(rule.id)} matches in the past seven days|"></p>
+                <label>Name <input th:name="|name${row.index}|" maxlength="60" th:value="${rule.name}"></label>
+                <label>Action
+                    <select th:name="|mode${row.index}|">
+                        <option value="COUNT" th:selected="${rule.mode.name() == 'COUNT'}">Count matches</option>
+                        <option value="FLAG" th:selected="${rule.mode.name() == 'FLAG'}">Send to review</option>
+                        <option value="OFF" th:selected="${rule.mode.name() == 'OFF'}">Off</option>
+                    </select>
+                </label>
+                <label><input type="checkbox" th:name="|surface${row.index}|" value="ROUND"
+                              th:checked="${rule.surfaces.?[name() == 'ROUND'].size() > 0}"> Round wording</label>
+                <label><input type="checkbox" th:name="|surface${row.index}|" value="TEMPLATE"
+                              th:checked="${rule.surfaces.?[name() == 'TEMPLATE'].size() > 0}"> Public template wording</label>
+                <label>Phrases, one per line
+                    <textarea th:name="|phrases${row.index}|" rows="3" maxlength="16000" th:text="${#strings.listJoin(rule.phrases, newline)}"></textarea>
+                </label>
+                <label th:if="${rule.id != null}"><input type="checkbox" th:name="|remove${row.index}|" value="true"> Remove from draft</label>
+            </fieldset>
+            <p th:unless="${rules.starterRules.empty}"><button name="action" value="add-starters">Add starter rules</button></p>
+            <label>Synthetic wording
+                <textarea name="wording" rows="2" maxlength="2000" th:text="${wording}"></textarea>
+            </label>
+            <label>Test surface
+                <select name="surface">
+                    <option value="ROUND" th:selected="${surface.name() == 'ROUND'}">Round</option>
+                    <option value="TEMPLATE" th:selected="${surface.name() == 'TEMPLATE'}">Public template</option>
+                </select>
+            </label>
+            <div class="actions">
+                <button name="action" value="test">Test wording</button>
+                <button name="action" value="evaluate">Evaluate filters</button>
+                <button name="action" value="activate" th:disabled="${revision != rules.revision}">Activate draft</button>
+            </div>
+        </form>
+        <section th:if="${preview != null}">
+            <h2>Wording test</h2>
+            <p th:text="|Active · ${preview.active.action} · Draft · ${preview.draft.action}|"></p>
+        </section>
+        <section th:if="${evaluation != null}">
+            <h2>Filter evaluation</h2>
+            <div class="scroll"><table>
+                <thead><tr><th scope="col">Rules</th><th scope="col">Matched</th><th scope="col">Would review</th>
+                    <th scope="col">Missed reviews</th><th scope="col">Benign reviews</th></tr></thead>
+                <tbody>
+                    <tr><th scope="row">Active</th><td th:text="${activeResults.matched}"></td><td th:text="${activeResults.queued}"></td>
+                        <td th:text="${activeResults.missed}"></td><td th:text="${activeResults.extra}"></td></tr>
+                    <tr><th scope="row">Draft</th><td th:text="${draftResults.matched}"></td><td th:text="${draftResults.queued}"></td>
+                        <td th:text="${draftResults.missed}"></td><td th:text="${draftResults.extra}"></td></tr>
+                </tbody>
+            </table></div>
+            <details><summary>Examples</summary><div class="scroll"><table>
+                <thead><tr><th scope="col">Wording</th><th scope="col">Expected review</th><th scope="col">Active</th><th scope="col">Draft</th></tr></thead>
+                <tbody><tr th:each="sample : ${evaluation.samples}">
+                    <td th:text="${sample.text}"></td><td th:text="${sample.expectedReview ? 'Yes' : 'No'}"></td>
+                    <td th:text="${sample.active}"></td><td th:text="${sample.draft}"></td>
+                </tr></tbody>
+            </table></div></details>
+        </section>
+    </section>
+</main>
+</body>
+</html>

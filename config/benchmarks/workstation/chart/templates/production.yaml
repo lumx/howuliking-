@@ -20,6 +20,13 @@
 {{- if not (regexMatch "^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]{2,63}$" (get $origin $key)) }}{{ fail (printf "Supply a DNS name for production.origin.%s" $key) }}{{ end }}
 {{- end }}
 {{- if ne (len (uniq (list $origin.apiHost $origin.authHost $origin.adminHost))) 3 }}{{ fail "Set distinct API, identity and private admin DNS names" }}{{ end }}
+{{- $moderation := .Values.production.moderationWeb }}
+{{- if $moderation.enabled }}
+{{- if not .Values.privateBetaModeration.singleOwner }}{{ fail "The moderation web console requires invited single-owner mode" }}{{ end }}
+{{- if or (not (regexMatch "^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]{2,63}$" (get $origin "moderationHost"))) (has $origin.moderationHost (list $origin.apiHost $origin.authHost $origin.adminHost)) }}{{ fail "Supply a distinct DNS name for production.origin.moderationHost" }}{{ end }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" $moderation.team) }}{{ fail "Supply the Cloudflare Access team name for production.moderationWeb.team" }}{{ end }}
+{{- if not (regexMatch "^[0-9a-f]{64}$" $moderation.audience) }}{{ fail "Supply the Access application audience tag for production.moderationWeb.audience" }}{{ end }}
+{{- end }}
 {{- $peer := required "Supply production.origin.connectorIP" $origin.connectorIP }}
 {{- $backend := required "Supply production.origin.backendCIDR" $origin.backendCIDR }}
 {{- $fqdn := printf "%s.svc.%s" .Release.Namespace .Values.clusterDomain }}
@@ -90,6 +97,9 @@ spec:
             - {name: NGINX_ENTRYPOINT_LOCAL_RESOLVERS, value: "1"}
             - {name: BETA_API_HOST, value: {{ $origin.apiHost | quote }}}
             - {name: BETA_AUTH_HOST, value: {{ $origin.authHost | quote }}}
+            {{- if $moderation.enabled }}
+            - {name: BETA_MODERATION_HOST, value: {{ $origin.moderationHost | quote }}}
+            {{- end }}
             - {name: BETA_ADMIN_HOST, value: {{ $origin.adminHost | quote }}}
             - {name: BETA_TUNNEL_ADDRESS, value: {{ $peer | quote }}}
             - {name: BETA_BACKEND_CIDR, value: {{ $backend | quote }}}

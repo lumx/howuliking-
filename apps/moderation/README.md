@@ -1,12 +1,29 @@
-# Moderator desktop
+# Moderation console
 
-Run `python3 apps/moderation/review.py` with Python 3, Tk and Pillow. The default uses the invited beta’s HTTPS API and Kratos. Pass `--local` for the local Compose services.
+For the invited beta, open `https://howuliking-moderation.zhaveli.com` after the site enables the console. Sign in through Cloudflare Access with the designated owner identity. The browser console includes reports, model flags, audited photo previews, and text rule evaluation. Its pages and forms use the private Spring review logic. The public mobile API accepts tester reports at `/v1/reports` and returns `404` for `/v1/moderation/*`.
+
+## Cloudflare setup
+
+1. In Cloudflare Zero Trust, create a self-hosted application for the entire moderation hostname before publishing DNS. Allow only the owner's email and use the identity provider's MFA. Use a short application session and configure caching to bypass the moderation hostname.
+2. Set `production.moderationWeb.enabled`, `team`, and `audience` in the private Helm site values. Use the same team name and Access application AUD tag for the tunnel. Set `RATING_MODERATION_WEB_EMAIL` and `RATING_MODERATOR_IDS` in the private `app-api` bundle. The UUID must belong to the owner's active app account. Include the moderation hostname in the origin TLS certificate and confirm the synchronized secrets. An empty owner configuration denies access.
+3. Check the existing release's backup and migration status. Render the intended API and origin changes with the site's effective values. Deploy the API, verify its readiness, and deploy the origin route. The public origin denies moderation API routes from that rollout onward. [Existing beta deployment checks](../../docs/runbooks/README.md#existing-persistent-k3d-beta)
+4. Generate the moderation route with the command below. In the release bundle the renderer sits beside `tunnel.json` in the top-level directory. Add the generated hostname rule before the existing tunnel's `404` fallback and publish its DNS record through the tunnel. Retain the rule's verified origin TLS and `access.required` settings. [Cloudflare self-hosted applications](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) · [Tunnel token validation](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#access)
+
+```sh
+python3 config/workstation/render-moderation-tunnel.py --team "$ACCESS_TEAM" --audience "$ACCESS_AUDIENCE"
+```
+
+Verify that an unauthenticated browser sees the Cloudflare sign-in prompt and that a non-owner is denied. With a synthetic tester, file a report using the mobile app, sign in as the owner, open the case and resolve it. Check that the public API host and the moderation hostname both return `404` for `/v1/moderation/reports/page`. Revoke access by removing the owner from the Cloudflare policy and revoking their Access sessions. Clear `RATING_MODERATION_WEB_EMAIL` or `RATING_MODERATOR_IDS`, sync and roll the API to withdraw application access.
+
+## Private desktop client
+
+Use `python3 apps/moderation/review.py --local` with Python 3, Tk and Pillow for the local Compose services. The desktop connects only to a loopback API. Its default uses beta Kratos and requires a separately authorized private connection on loopback.
 
 ## Private beta owner
 
 The invited site accepts one explicitly allowlisted owner. An empty list keeps review access closed. Invite the owner's account and set its Kratos subject UUID in the private `secret/howuliking-beta/app-api` field `RATING_MODERATOR_IDS`. Use the current OpenBao KV version and preserve the other fields. After External Secrets reports a successful refresh, roll the API to pick up the new value. To revoke access, clear the field, sync and roll again. [Secret rotation](../../docs/runbooks/production-secrets.md#rotation-and-recovery)
 
-Sign in with the owner account's email code. Private-beta review opens at `aal1`. Other signed-in users receive a denial. Sites using the standard moderator configuration require an authenticator code after email sign-in. Those reviewers can choose **Set up an authenticator**, enter the displayed key in their authenticator, confirm a code, then sign in again. The verified support account-deletion endpoint always requires MFA.
+The private desktop uses the owner account's Kratos email code. Private-beta desktop review opens at `aal1`. Other signed-in users receive a denial. Sites using the standard desktop moderator configuration require an authenticator code after email sign-in. Those reviewers can choose **Set up an authenticator**, enter the displayed key in their authenticator, confirm a code, then sign in again. The private verified support account-deletion endpoint requires Kratos MFA.
 
 ## Review
 

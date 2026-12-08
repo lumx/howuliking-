@@ -63,6 +63,9 @@ http {
 {{- if .Values.production.runtimeAdmission -}}
 {{- $base = $base | replace "# RUNTIME_ADMISSION" (.Files.Get "files/admission.conf") -}}
 {{- end -}}
+{{- if .Values.production.moderationWeb.enabled -}}
+{{- $base = $base | replace "# MODERATION_WEB" (.Files.Get "files/moderation-web.conf") -}}
+{{- end -}}
 {{- if .Values.production.playSigningSha256 -}}
 {{- $links := .Files.Get "files/store-links.conf" | replace "REHEARSAL_SIGNING_FINGERPRINT" .Values.production.rehearsalSigningSha256 | replace "PLAY_SIGNING_FINGERPRINT" .Values.production.playSigningSha256 -}}
 {{- $base = $base | replace "# STORE_APP_LINKS" $links -}}

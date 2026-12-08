@@ -51,6 +51,14 @@ server {
     real_ip_header CF-Connecting-IP;
     # STORE_APP_LINKS
     # WORKSTATION_PUBLIC_MEDIA
+    location = /v1/moderation {
+        add_header Cache-Control "private, no-store" always;
+        return 404;
+    }
+    location ^~ /v1/moderation/ {
+        add_header Cache-Control "private, no-store" always;
+        return 404;
+    }
     location ~ ^/(v1/|[rft]/) {
         proxy_hide_header Cache-Control;
         add_header Cache-Control "private, no-store" always;
@@ -65,6 +73,7 @@ server {
         return 404;
     }
 }
+# MODERATION_WEB
 server {
     access_log /dev/stdout beta_status;
     listen 8443 ssl;

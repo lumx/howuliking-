@@ -136,6 +136,11 @@ rating:
     observe-only: ${RATING_MODERATION_OBSERVE_ONLY:false}
     single-owner: ${RATING_MODERATION_SINGLE_OWNER:false}
     text-rules-refresh-ms: ${RATING_MODERATION_TEXT_RULES_REFRESH_MS:5000}
+    web:
+      enabled: ${RATING_MODERATION_WEB_ENABLED:false}
+      issuer: ${RATING_MODERATION_WEB_ISSUER:}
+      audience: ${RATING_MODERATION_WEB_AUDIENCE:}
+      email: ${RATING_MODERATION_WEB_EMAIL:}
   visual-shadow:
     ocr: ${RATING_VISUAL_SHADOW_OCR:false}
     ip: ${RATING_VISUAL_SHADOW_IP:}

@@ -2,6 +2,10 @@
 
 These dated records cover the Mac, the disposable workstation benchmark, and the persistent private installation. Each environment has its own credentials, workloads, and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## Browser moderation qualification on 8 December 2026
+
+On the workstation, `scripts/dev backend:verify` passed 216 tests. The browser flow used a disposable PostgreSQL database and a loopback signing-key endpoint. It verified a single tester report through owner review and removal, rejection of a wrong Access identity or audience, form protection, and text rule evaluation. The Helm-rendered Nginx fixture passed public/API separation and TLS configuration checks. All four desktop tests passed under a virtual display. The release package and its rendered moderation origin also passed. [Live rollout checks](../../../apps/moderation/README.md#cloudflare-setup)
+
 ## Parallel photo moderation rollout on 7 December 2026
 
 The persistent workstation advanced from Helm revision 31 to 32 on chart `0.15.1+public.2.tuned.1.hdd.1`. The API image digest is `sha256:f280a21d79a6da6e7a4fb8453bb56c49dd739978e57b7bd8c423efb36550b909`. The only manifest change was the API image. All three ready API replicas reported the exact JAR checksum from the [paired soak](#parallel-ocr-and-singguard-soak). Revision 31 is the rollback point.

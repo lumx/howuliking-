@@ -62,6 +62,10 @@ def render_origin():
         "--set-string", "production.origin.apiHost=api.edge.test",
         "--set-string", "production.origin.authHost=auth.edge.test",
         "--set-string", "production.origin.adminHost=admin.edge.test",
+        "--set-string", "production.origin.moderationHost=review.edge.test",
+        "--set", "production.moderationWeb.enabled=true",
+        "--set-string", "production.moderationWeb.team=test-team",
+        "--set-string", "production.moderationWeb.audience=" + "a" * 64,
         "--set-string", "production.origin.connectorIP=10.42.0.2",
         "--set-string", "production.origin.backendCIDR=10.42.0.0/24",
         "--set-string", "production.playSigningSha256=" + ":".join(["AA"] * 32),
@@ -130,6 +134,11 @@ def main():
         add_header Cache-Control "public, max-age=600" always;
         return 401 '{"fixture":"cacheable"}';
     }
+    location = /moderation-console {
+        if ($http_cf_access_jwt_assertion = "") { return 401; }
+        default_type text/html;
+        return 200 "review fixture";
+    }
     location / {
         default_type text/plain;
         add_header Cache-Control "public, max-age=600" always;
@@ -171,7 +180,7 @@ server {
             "openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048",
             "-keyout", str(tls / "private.key"), "-out", str(tls / "fullchain.pem"),
             "-days", "1", "-subj", "/CN=api.edge.test",
-            "-addext", "subjectAltName=DNS:api.edge.test,DNS:auth.edge.test,DNS:admin.edge.test",
+            "-addext", "subjectAltName=DNS:api.edge.test,DNS:auth.edge.test,DNS:admin.edge.test,DNS:review.edge.test",
         ])
         for path in (tls / "private.key", tls / "fullchain.pem"):
             path.chmod(0o644)
@@ -191,6 +200,7 @@ server {
             "--env", "BETA_API_HOST=api.edge.test",
             "--env", "BETA_AUTH_HOST=auth.edge.test",
             "--env", "BETA_ADMIN_HOST=admin.edge.test",
+            "--env", "BETA_MODERATION_HOST=review.edge.test",
             "--env", "BETA_TUNNEL_ADDRESS=10.42.0.2",
             "--env", "BETA_BACKEND_CIDR=10.42.0.0/24",
             "--env", "BETA_API_UPSTREAM=127.0.0.1:18080",
@@ -218,6 +228,18 @@ server {
 
             status, headers, _ = fetch(engine, name, "api.edge.test", "/v1/me", 401)
             expect_cache(headers, ["private, no-store"])
+            fetch(engine, name, "api.edge.test", "/v1/reports", 200, method="POST", body="report fixture")
+            for path in ("/v1/moderation", "/v1/moderation/", "/v1/moderation/reports/page"):
+                _, denied, _ = fetch(engine, name, "api.edge.test", path, 404)
+                expect_cache(denied, ["private, no-store"])
+                fetch(engine, name, "review.edge.test", path, 404)
+            fetch(engine, name, "api.edge.test", "/moderation-console", 404)
+            fetch(engine, name, "auth.edge.test", "/moderation-console", 404)
+            fetch(engine, name, "review.edge.test", "/v1/reports", 404)
+            _, denied, _ = fetch(engine, name, "review.edge.test", "/moderation-console", 401)
+            expect_cache(denied, ["private, no-store"])
+            _, redirect, _ = fetch(engine, name, "review.edge.test", "/", 302)
+            require(redirect.get("location") == ["/moderation-console"], "Unexpected console redirect")
             status, headers, _ = fetch(engine, name, "api.edge.test", "/actuator/health", 404)
             expect_cache(headers, ["private, no-store"])
             for path in ("/r/123e4567-e89b-12d3-a456-426614174000", "/f/abcdefgh", "/t/abcdefgh"):
@@ -278,7 +300,18 @@ server {
             "Tunnel public hosts must use their own verified HTTPS origin",
         )
 
-    print("Helm-rendered Nginx origin cache policy and tunnel TLS: OK")
+    access_tunnel = json.loads(run([
+        "python3", str(ROOT / "config/workstation/render-moderation-tunnel.py"),
+        "--team", "test-team", "--audience", "a" * 64, "--hostname", "review.edge.test",
+    ]).stdout)["config"]["ingress"]
+    require(access_tunnel[:2] == rules[:2] and access_tunnel[-1] == rules[-1],
+            "The moderation route must preserve the public routes and catch-all")
+    require(access_tunnel[2] == {
+        "hostname": "review.edge.test", "service": rules[0]["service"],
+        "originRequest": {"originServerName": "review.edge.test", "caPool": rules[0]["originRequest"]["caPool"],
+                          "access": {"required": True, "teamName": "test-team", "audTag": ["a" * 64]}},
+    }, "The moderation host must require the specific Access app and verify its TLS origin")
+    print("Helm-rendered Nginx route isolation, cache policy, and tunnel checks: OK")
 
 
 if __name__ == "__main__":

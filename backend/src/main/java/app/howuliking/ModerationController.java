@@ -38,6 +38,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -559,6 +560,11 @@ class ModerationController implements ModerationApi {
     }
 
     private UUID requireModerator(boolean requireMfa) {
+        UUID browserOwner = browserOwner();
+        if (browserOwner != null) {
+            if (singleOwner && !requireMfa && moderators.contains(browserOwner)) return browserOwner;
+            throw new ApiFailure(HttpStatus.FORBIDDEN, "MODERATOR_REQUIRED", "Moderator access required.");
+        }
         UUID account = CurrentAccount.id();
         if (!moderators.contains(account)) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "MODERATOR_REQUIRED", "Moderator access required.");
@@ -573,7 +579,7 @@ class ModerationController implements ModerationApi {
     }
 
     private void lockActiveModerator(UUID moderator) {
-        accounts.accountId(CurrentAccount.jwt());
+        if (browserOwner() == null) accounts.accountId(CurrentAccount.jwt());
         // A deletion or suspension can commit after the request filter authorized the operator.
         jdbc.sql("""
                 select id from accounts where id = :id and deleted_at is null and suspended_at is null
@@ -581,6 +587,12 @@ class ModerationController implements ModerationApi {
                 """).param("id", moderator).query(UUID.class).optional()
                 .orElseThrow(() -> new ApiFailure(HttpStatus.FORBIDDEN, "MODERATOR_REQUIRED",
                         "This account is unavailable."));
+    }
+
+    private static UUID browserOwner() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.getPrincipal() instanceof ModerationWebAccess.Owner owner
+                ? owner.id() : null;
     }
 
     record Report(UUID id, String targetType, UUID targetId, String reason, OffsetDateTime createdAt) {}

@@ -1,16 +1,31 @@
 package app.howuliking;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Date;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,21 +49,114 @@ import tools.jackson.databind.ObjectMapper;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
-        "rating.moderation.single-owner=true", "rating.repeated-reports-only=true", "logging.file.name="
+        "rating.moderation.single-owner=true", "rating.repeated-reports-only=true", "logging.file.name=",
+        "rating.moderation.web.enabled=true", "rating.moderation.web.audience=moderation-fixture",
+        "rating.moderation.web.email=owner@example.test", "rating.moderation.observe-only=true"
 })
 @ActiveProfiles("local")
 class OwnerModerationTest {
     private static final UUID OWNER = UUID.fromString("11111111-1111-1111-1111-111111111111");
     private static final UUID AUTHOR = UUID.randomUUID();
+    private static RSAKey accessKey;
+    private static HttpServer accessKeys;
+    private static String issuer;
     @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
     @DynamicPropertySource
-    static void connect(DynamicPropertyRegistry properties) {
+    static void connect(DynamicPropertyRegistry properties) throws Exception {
         properties.add("spring.datasource.url", postgres::getJdbcUrl);
         properties.add("spring.datasource.username", postgres::getUsername);
         properties.add("spring.datasource.password", postgres::getPassword);
         properties.add("spring.flyway.url", postgres::getJdbcUrl);
         properties.add("spring.flyway.user", postgres::getUsername);
         properties.add("spring.flyway.password", postgres::getPassword);
+        accessKey = new RSAKeyGenerator(2048).keyID("access-fixture").generate();
+        accessKeys = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        accessKeys.createContext("/cdn-cgi/access/certs", exchange -> {
+            try (exchange) {
+                byte[] keys = new JWKSet(accessKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, keys.length);
+                exchange.getResponseBody().write(keys);
+            }
+        });
+        accessKeys.start();
+        issuer = "http://127.0.0.1:" + accessKeys.getAddress().getPort();
+        properties.add("rating.moderation.web.issuer", () -> issuer);
+    }
+
+    @AfterAll
+    static void stopAccessKeys() {
+        if (accessKeys != null) accessKeys.stop(0);
+    }
+
+    @Test
+    void accessOwnerReviewsSingleReportThroughHtmlWithCsrfAndCannotUseJsonApi() throws Exception {
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at) values(:owner,'<script>Private fixture</script>',now()+interval '1 day')
+                returning id
+                """).param("owner", OWNER).query(UUID.class).single();
+        jdbc.sql("insert into round_recipients(round_id,user_id) values(:round,:reporter)")
+                .param("round", round).param("reporter", AUTHOR).update();
+        http.perform(post("/v1/reports").with(session(AUTHOR, "aal1")).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"targetType":"ROUND", "targetId":"%s", "category":"SAFETY_THREAT", "reason":"Fixture report"}
+                        """.formatted(round))).andExpect(status().isNoContent());
+
+        String path = "/moderation-console";
+        http.perform(get(path)).andExpect(status().isUnauthorized());
+        http.perform(get(path).header("Cf-Access-Authenticated-User-Email", "owner@example.test"))
+                .andExpect(status().isUnauthorized());
+        http.perform(get(path).header("Authorization", "Bearer ignored-bearer-fixture"))
+                .andExpect(status().isUnauthorized());
+        http.perform(get(path).with(access("someone-else@example.test", "moderation-fixture")))
+                .andExpect(status().isUnauthorized());
+        http.perform(get(path).with(access("owner@example.test", "wrong-audience"))).andExpect(status().isUnauthorized());
+        var owner = access("owner@example.test", "moderation-fixture");
+        http.perform(get("/v1/moderation/reports/page").with(owner)).andExpect(status().isUnauthorized());
+        http.perform(get(path).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Urgent")))
+                .andExpect(header().string("Cache-Control", containsString("no-store")));
+        UUID report = jdbc.sql("select id from reports").query(UUID.class).single();
+        String review = path + "/cases/" + report;
+        var page = http.perform(get(review).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("&lt;script&gt;Private fixture&lt;/script&gt;")))
+                .andExpect(content().string(containsString("Fixture report"))).andReturn().getResponse();
+        var cookie = page.getCookie("__Host-moderation-csrf");
+        assertThat(cookie).isNotNull();
+        String csrf = java.util.regex.Pattern.compile("name=\"_csrf\" value=\"([^\"]+)\"")
+                .matcher(page.getContentAsString()).results().findFirst().orElseThrow().group(1);
+        http.perform(post(review + "/resolve").with(owner).param("decision", "REMOVE"))
+                .andExpect(status().isForbidden());
+        http.perform(post(review + "/resolve").with(owner).cookie(cookie).param("_csrf", csrf)
+                .param("decision", "REMOVE")).andExpect(status().isBadRequest());
+        http.perform(post(review + "/resolve").with(owner).cookie(cookie).param("_csrf", csrf)
+                .param("decision", "REMOVE").param("confirmRemoval", "true")).andExpect(status().is3xxRedirection());
+        assertThat(jdbc.sql("select status from rounds where id=:id").param("id", round).query(String.class).single())
+                .isEqualTo("DELETED");
+
+        String rules = path + "/rules";
+        http.perform(get(rules).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Evaluate filters")));
+        String revision = json.readTree(http.perform(get("/v1/moderation/rules").with(session(OWNER, "aal1")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("revision").asString();
+        http.perform(post(rules).with(owner).cookie(cookie).param("_csrf", csrf)
+                .param("revision", revision).param("rows", "1").param("action", "evaluate")
+                .param("name0", "Draft fixture").param("phrases0", "sample dangerous phrase")
+                .param("surface0", "ROUND").param("mode0", "FLAG"))
+                .andExpect(status().isOk()).andExpect(content().string(containsString("Missed reviews")));
+        jdbc.sql("update accounts set suspended_at=now() where id=:owner").param("owner", OWNER).update();
+        http.perform(get(path).with(owner)).andExpect(status().isForbidden());
+    }
+
+    private static RequestPostProcessor access(String email, String audience) throws JOSEException {
+        var claims = new JWTClaimsSet.Builder().issuer(issuer).audience(audience).subject("access-owner-fixture")
+                .claim("email", email).claim("type", "app").expirationTime(Date.from(Instant.now().plusSeconds(120))).build();
+        var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(accessKey.getKeyID()).build(), claims);
+        token.sign(new RSASSASigner(accessKey));
+        return request -> {
+            request.addHeader("Cf-Access-Jwt-Assertion", token.serialize());
+            return request;
+        };
     }
     @Autowired WebApplicationContext context;
     @Autowired JdbcClient jdbc;
