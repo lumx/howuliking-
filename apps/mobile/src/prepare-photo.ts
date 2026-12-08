@@ -7,7 +7,8 @@ import { centeredPhotoFrame, exportSize, frameRectangles, isPhotoFrame, photoPla
 import { isPhotoInk, type PhotoStroke } from '@/photo-ink';
 import type { PhotoOverlay } from '@/photo-overlays';
 
-const detail = { edge: 1440, bytes: 600 * 1024, quality: 0.88 };
+const maxDetailEdge = 1440;
+const detail = { edge: 1344, bytes: 600 * 1024, quality: 0.88 };
 const thumbnail = { edge: 160, bytes: 32 * 1024, quality: 0.82 };
 const avatar = { edge: 256, bytes: 96 * 1024, quality: 0.88 };
 
@@ -24,31 +25,24 @@ export function deletePhotoFile(file?: File) {
 // Strip ancillary metadata from the native JPEG encoder while preserving color information.
 function removeMetadata(bytes: Uint8Array) {
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new PhotoPreparationError();
-  const output = new Uint8Array(bytes.length);
-  output.set(bytes.subarray(0, 2));
-  let written = 2;
+  let output: Uint8Array | undefined;
+  let keptFrom = 0;
+  let written = 0;
   let position = 2;
   let inScan = false;
   while (position < bytes.length) {
-    const start = position;
     if (inScan) {
       while (position < bytes.length && bytes[position] !== 0xff) position++;
-      output.set(bytes.subarray(start, position), written);
-      written += position - start;
     }
     const markerStart = position;
     if (bytes[position++] !== 0xff) throw new PhotoPreparationError();
     while (bytes[position] === 0xff) position++;
     const marker = bytes[position++];
-    if (inScan && (marker === 0 || (marker >= 0xd0 && marker <= 0xd7))) {
-      output.set(bytes.subarray(markerStart, position), written);
-      written += position - markerStart;
-      continue;
-    }
+    if (inScan && (marker === 0 || (marker >= 0xd0 && marker <= 0xd7))) continue;
     if (marker === 0xd9 && position === bytes.length) {
-      output.set(bytes.subarray(markerStart), written);
-      return written + position - markerStart === bytes.length ? bytes
-        : output.subarray(0, written + position - markerStart);
+      if (!output) return bytes;
+      output.set(bytes.subarray(keptFrom), written);
+      return output.subarray(0, written + bytes.length - keptFrom);
     }
     const length = (bytes[position] << 8) | bytes[position + 1];
     const end = position + length;
@@ -58,9 +52,11 @@ function removeMetadata(bytes: Uint8Array) {
     const color = (marker === 0xe0 && length === 16 && signature('JFIF\0') && !bytes[end - 2] && !bytes[end - 1])
       || (marker === 0xe2 && length > 16 && signature('ICC_PROFILE\0'))
       || (marker === 0xee && length === 14 && signature('Adobe'));
-    if (!ancillary || color) {
-      output.set(bytes.subarray(markerStart, end), written);
-      written += end - markerStart;
+    if (ancillary && !color) {
+      output ??= new Uint8Array(bytes.length);
+      output.set(bytes.subarray(keptFrom, markerStart), written);
+      written += markerStart - keptFrom;
+      keptFrom = end;
     }
     inScan = marker === 0xda;
     position = end;
@@ -72,7 +68,9 @@ async function prepareVariant(source: ImageRef, frame: PhotoFrame, crop: PhotoRe
   overlays?: readonly PhotoOverlay[], overlayFrame = crop, strokes?: PhotoStroke[]) {
   const compositor = overlays?.length || strokes?.length ? await import('@/render-photo-overlays') : undefined;
   const jpegFormat = compositor ? (await import('@shopify/react-native-skia')).ImageFormat.JPEG : undefined;
-  let size = exportSize(crop, limits.edge);
+  // An extreme legacy crop can need the original ceiling to reach 80 px on its short side.
+  const minEdge = Math.min(maxDetailEdge, Math.ceil(80 * Math.max(crop.width, crop.height) / Math.min(crop.width, crop.height)));
+  let size = exportSize(crop, Math.max(limits.edge, minEdge));
   for (;;) {
     const placement = photoPlacement(source, frame, crop, size);
     const composition = compositor
@@ -97,8 +95,7 @@ async function prepareVariant(source: ImageRef, frame: PhotoFrame, crop: PhotoRe
     } finally {
       composition?.dispose();
     }
-    const next = exportSize(crop, Math.max(Math.ceil(80 * Math.max(crop.width, crop.height) / Math.min(crop.width, crop.height)),
-      Math.floor(Math.max(size.width, size.height) * 0.8)));
+    const next = exportSize(crop, Math.max(minEdge, Math.floor(Math.max(size.width, size.height) * 0.8)));
     if (Math.max(next.width, next.height) >= Math.max(size.width, size.height)) throw new PhotoPreparationError();
     size = next;
   }
@@ -108,7 +105,7 @@ export async function preparePhoto(uri: string, kind: MediaUploadKind, requested
   onStepComplete?: () => void, overlays?: readonly PhotoOverlay[]) {
   const frame = requestedFrame && isPhotoFrame(requestedFrame) ? requestedFrame : centeredPhotoFrame('legacy');
   // Decode enough of a large source to keep a 3x crop useful, while bounding peak memory.
-  const bounds = kind === 'ROUND' ? Math.min(4_320, Math.ceil(detail.edge * Math.max(1, frame.zoom))) : 1_024;
+  const bounds = kind === 'ROUND' ? Math.min(4_320, Math.ceil(maxDetailEdge * Math.max(1, frame.zoom))) : 1_024;
   let file: File | undefined;
   let preview: File | undefined;
   try {

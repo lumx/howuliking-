@@ -2311,6 +2311,9 @@ components:
       required: [action]
       properties:
         action: {type: string, enum: [DISMISS, REMOVE]}
+    ModerationCaseSource:
+      type: string
+      enum: [REPORT, MODEL_FLAG]
     ReportReview:
       type: object
       required: [available, title, description, questions, hasPhoto, hasThumbnail]
@@ -2321,6 +2324,17 @@ components:
         questions: {type: array, items: {type: string}}
         hasPhoto: {type: boolean}
         hasThumbnail: {type: boolean}
+        source: {$ref: '#/components/schemas/ModerationCaseSource'}
+        recipientCount:
+          type: integer
+          minimum: 0
+          description: Number of recorded round recipients, including those who have since lost access. Omitted for other targets.
+          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+        evidence:
+          type: object
+          additionalProperties: true
+          description: Recorded photo and text checks for this target, when available. Model findings are informational.
+          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)"
     QueueReport:
       type: object
       required: [id, targetType, targetId, reason, createdAt]

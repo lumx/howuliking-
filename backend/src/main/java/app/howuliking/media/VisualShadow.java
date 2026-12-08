@@ -11,12 +11,15 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** One in-flight observation per API replica, with no queue or durable copy of an upload. */
@@ -76,35 +79,54 @@ class VisualShadow {
         }
     }
 
-    record Result(String singGuard, String ocr) {}
+    record SingGuardResult(String verdict, Double score) {}
+    record Result(SingGuardResult singGuard, String ocr) {}
 
     Result check(String variant, byte[] bytes, ImageObservation gate) {
-        String ocr = "disabled";
-        if (observeOcr) {
-            var timer = io.micrometer.core.instrument.Timer.start(meters);
-            var observation = ShadowModeration.PpOcr.read(HttpRequest.BodyPublishers.ofByteArray(bytes));
-            ocr = observation.outcome();
-            timer.stop(meters.timer("rating.visual.ocr.duration", "variant", variant));
-            meters.counter("rating.visual.ocr.checks", "variant", variant, "outcome", observation.outcome()).increment();
+        if (!observeOcr || endpoint == null) {
+            return new Result(checkSingGuard(variant, bytes, gate), observeOcr ? checkOcr(variant, bytes) : "disabled");
         }
-        if (endpoint == null) return new Result("disabled", ocr);
-        String result = "incomplete";
+
+        // SingGuard uses the JPEG and does not depend on the OCR result.
+        var ocr = new FutureTask<>(() -> checkOcr(variant, bytes));
+        Thread.startVirtualThread(ocr);
+        try {
+            return new Result(checkSingGuard(variant, bytes, gate), ocr.get());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return new Result(new SingGuardResult("incomplete", null), "interrupted");
+        } catch (ExecutionException failed) {
+            throw new IllegalStateException("OCR observation failed", failed.getCause());
+        } finally {
+            ocr.cancel(true);
+        }
+    }
+
+    String checkOcr(String variant, byte[] bytes) {
+        var timer = io.micrometer.core.instrument.Timer.start(meters);
+        var observation = ShadowModeration.PpOcr.read(HttpRequest.BodyPublishers.ofByteArray(bytes));
+        timer.stop(meters.timer("rating.visual.ocr.duration", "variant", variant));
+        meters.counter("rating.visual.ocr.checks", "variant", variant, "outcome", observation.outcome()).increment();
+        return observation.outcome();
+    }
+
+    SingGuardResult checkSingGuard(String variant, byte[] bytes, ImageObservation gate) {
+        if (endpoint == null) return new SingGuardResult("disabled", null);
+        var result = new SingGuardResult("incomplete", null);
         var start = io.micrometer.core.instrument.Timer.start(meters);
         try {
             String url = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes);
             var image = Map.of("type", "image_url", "image_url", Map.of("url", url));
             var payload = Map.of("model", "singguard-8b", "temperature", 0, "seed", 3090, "max_tokens", 48,
-                    "cache_prompt", false, "chat_template_kwargs", Map.of("thinking_type", "fast", "policy", POLICY),
+                    "logprobs", true, "top_logprobs", 1,
+                    "chat_template_kwargs", Map.of("thinking_type", "fast", "policy", POLICY),
                     "messages", List.of(Map.of("role", "user", "content", List.of(image))));
             var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(5))
                     .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
             var response = http.send(request, HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofByteArray(), 16384));
             if (response.statusCode() == 200) {
-                var choice = json.readTree(response.body()).path("choices").path(0);
-                if (choice.path("finish_reason").asString("").equals("stop")) {
-                    result = verdict(choice.path("message").path("content").asString(""));
-                }
+                result = singGuardResult(json.readTree(response.body()).path("choices").path(0));
             }
         } catch (IOException | RuntimeException unavailable) {
             // A shadow failure has its own counter and cannot change the publication decision.
@@ -113,9 +135,28 @@ class VisualShadow {
         } finally {
             start.stop(meters.timer("rating.visual.shadow.duration", "variant", variant));
             String baseline = gate.checked() ? (gate.safe() ? "allow" : "flag") : "unchecked";
-            meters.counter("rating.visual.shadow.decisions", "variant", variant, "gate", baseline, "result", result).increment();
+            meters.counter("rating.visual.shadow.decisions", "variant", variant, "gate", baseline, "result", result.verdict()).increment();
         }
-        return new Result(result, ocr);
+        return result;
+    }
+
+    static SingGuardResult singGuardResult(JsonNode choice) {
+        if (!"stop".equals(choice.path("finish_reason").asString(""))) return new SingGuardResult("incomplete", null);
+        String decision = verdict(choice.path("message").path("content").asString(""));
+        if (decision.equals("incomplete")) return new SingGuardResult(decision, null);
+        String prefix = decision.equals("allow") ? "safe" : "unsafe";
+        // Use the probability of the emitted safety token. The category and the publishing policy do not set a score threshold.
+        for (var entry : choice.path("logprobs").path("content")) {
+            String token = entry.path("token").asString("").strip();
+            if (token.isEmpty()) continue;
+            var logProbability = entry.path("logprob");
+            if (prefix.equals(token) && logProbability.isNumber()) {
+                double value = logProbability.asDouble();
+                if (Double.isFinite(value) && value <= 0) return new SingGuardResult(decision, Math.exp(value));
+            }
+            break;
+        }
+        return new SingGuardResult(decision, null);
     }
 
     static String verdict(String raw) {

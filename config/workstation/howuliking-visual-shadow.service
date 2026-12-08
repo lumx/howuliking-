@@ -5,7 +5,7 @@ StartLimitIntervalSec=0
 [Service]
 EnvironmentFile=%h/.config/howuliking/visual-shadow.env
 WorkingDirectory=%h/.local/share/howuliking-beta/visual-shadow
-ExecStart=/usr/bin/env ${RUNTIME}/llama-server -m model.gguf --mmproj projector.gguf --chat-template-file chat_template.jinja --alias singguard-8b --host ${BRIDGE_IP} --port 19442 --api-key-file api-key --no-webui --log-disable -c 4096 -np 1 -ngl all -t 4 --device CUDA0 --no-cache-prompt --cache-ram 0
+ExecStart=/usr/bin/env ${RUNTIME}/llama-server -m model.gguf --mmproj projector.gguf --chat-template-file chat_template.jinja --alias singguard-8b --host ${BRIDGE_IP} --port 19442 --api-key-file api-key --no-webui --log-disable -c 4096 -np 1 -ngl all -t 4 --device CUDA0 --cache-prompt --cache-ram 0 --image-max-tokens 1024
 Restart=always
 RestartSec=10
 AllowedCPUs=2-15 18-31

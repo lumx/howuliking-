@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 
 import app.howuliking.accounts.AccountService;
 import app.howuliking.generated.api.ModerationApi;
+import app.howuliking.generated.model.ModerationCaseSource;
 import app.howuliking.generated.model.ModerationFlag;
 import app.howuliking.generated.model.ModerationFlagPage;
 import app.howuliking.generated.model.ReportInput;
@@ -238,38 +239,45 @@ class ModerationController implements ModerationApi {
         return owner;
     }
 
-    private record ReviewMaterial(ReportReview preview, UUID asset, boolean approved) {}
+    private record ReviewMaterial(ReportReview preview, UUID asset, boolean approved, String evidence) {}
 
     // Scope every private field to the target of one currently visible report.
-    private ReviewMaterial reviewMaterial(UUID id) {
+    private ReviewMaterial reviewMaterial(UUID id, boolean includeEvidence) {
         return jdbc.sql("""
                 select detail.title, detail.description, detail.questions,
-                    photo.id as asset, photo.kind = 'ROUND' as thumbnail, photo.approved_upload
+                    photo.id as asset, photo.kind = 'ROUND' as thumbnail, photo.approved_upload,
+                    r.observation_key is not null as model_flag, detail.recipient_count,
+                    case when :evidence then nullif(jsonb_strip_nulls(jsonb_build_object(
+                        'text', detail.text_result, 'photo', photo.moderation_result)), '{}'::jsonb)::text end as evidence
                 from reports r
                 left join lateral (
                     select rd.title, '' as description, array(select prompt from round_questions
-                        where round_id = rd.id order by position) as questions, rd.asset_id, rd.owner_id
+                        where round_id = rd.id order by position) as questions, rd.asset_id, rd.owner_id,
+                        rd.text_moderation_result as text_result, case when :evidence then (select count(*)::integer
+                            from round_recipients rr where rr.round_id = rd.id) end as recipient_count
                     from rounds rd join accounts a on a.id = rd.owner_id
                     where r.target_type = 'ROUND' and rd.id = r.target_id and rd.status <> 'DELETED'
                       and a.deleted_at is null and a.suspended_at is null
                     union all
                     select t.name, coalesce(t.description, ''), array(select prompt from template_questions
-                        where template_id = t.id order by position), null::uuid, t.owner_id
+                        where template_id = t.id order by position), null::uuid, t.owner_id, t.text_moderation_result, null::integer
                     from templates t join accounts a on a.id = t.owner_id
                     where r.target_type = 'TEMPLATE' and t.id = r.target_id and t.visibility = 'PUBLIC'
                       and a.deleted_at is null and a.suspended_at is null
                     union all
-                    select coalesce(a.display_name, ''), coalesce(a.username, ''), array[]::varchar[], a.avatar_id, a.id
+                    select coalesce(a.display_name, ''), coalesce(a.username, ''), array[]::varchar[], a.avatar_id, a.id,
+                        null::jsonb, null::integer
                     from accounts a where r.target_type = 'ACCOUNT' and a.id = r.target_id
                       and a.deleted_at is null and a.suspended_at is null
                     union all
-                    select 'Profile photo', '', array[]::varchar[], a.avatar_id, a.id
+                    select 'Profile photo', '', array[]::varchar[], a.avatar_id, a.id, null::jsonb, null::integer
                     from accounts a where r.target_type='AVATAR' and a.avatar_id=r.target_id
                       and a.deleted_at is null and a.suspended_at is null
                 ) detail on true
                 left join media_assets photo on photo.id = detail.asset_id and photo.owner_id = detail.owner_id and photo.ready
                 where r.id = :report and %s for share of r
-                """.formatted(QUEUE_FILTER)).param("report", id).param("singleOwner", singleOwner).param("repeatedOnly", repeatedReportsOnly)
+                """.formatted(QUEUE_FILTER)).param("report", id).param("evidence", includeEvidence)
+                .param("singleOwner", singleOwner).param("repeatedOnly", repeatedReportsOnly)
                 .query((row, index) -> {
                     String title = row.getString("title");
                     UUID asset = row.getObject("asset", UUID.class);
@@ -278,7 +286,9 @@ class ModerationController implements ModerationApi {
                             : new ReportReview(true, title, row.getString("description"),
                                 Arrays.asList((String[]) row.getArray("questions").getArray()), asset != null,
                                 row.getBoolean("thumbnail"));
-                    return new ReviewMaterial(preview, asset, row.getBoolean("approved_upload"));
+                    preview.source(row.getBoolean("model_flag") ? ModerationCaseSource.MODEL_FLAG : ModerationCaseSource.REPORT)
+                            .recipientCount(row.getObject("recipient_count", Integer.class));
+                    return new ReviewMaterial(preview, asset, row.getBoolean("approved_upload"), row.getString("evidence"));
                 }).optional().orElseThrow(ModerationController::unavailableReport);
     }
 
@@ -296,7 +306,10 @@ class ModerationController implements ModerationApi {
     public ResponseEntity<ReportReview> reviewReport(UUID id) {
         UUID moderator = requireModerator();
         lockActiveModerator(moderator);
-        var material = reviewMaterial(id);
+        var material = reviewMaterial(id, true);
+        if (material.evidence() != null) {
+            material.preview().evidence(json.readValue(material.evidence(), new TypeReference<Map<String, Object>>() {}));
+        }
         recordAccess(id, moderator, "review");
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(material.preview());
     }
@@ -307,7 +320,7 @@ class ModerationController implements ModerationApi {
         boolean thumbnail = variant == MediaVariant.THUMBNAIL;
         var material = transactions.execute(status -> {
             lockActiveModerator(moderator);
-            var current = reviewMaterial(id);
+            var current = reviewMaterial(id, false);
             if (current.asset() == null || (thumbnail && !current.preview().getHasThumbnail())) throw unavailableReport();
             recordAccess(id, moderator, thumbnail ? "thumbnail" : "detail");
             return current;
@@ -315,7 +328,7 @@ class ModerationController implements ModerationApi {
         byte[] bytes = media.readAuthorizedObject(material.asset(), thumbnail, material.approved());
         transactions.executeWithoutResult(status -> {
             lockActiveModerator(moderator);
-            var current = reviewMaterial(id);
+            var current = reviewMaterial(id, false);
             if (!material.asset().equals(current.asset()) || material.approved() != current.approved()) throw unavailableReport();
         });
         return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).cacheControl(CacheControl.noStore())

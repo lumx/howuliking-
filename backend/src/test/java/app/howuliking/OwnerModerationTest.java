@@ -94,7 +94,11 @@ class OwnerModerationTest {
             assertThat(json.readTree(second.get()).get("id").asString()).isEqualTo(report);
         }
         http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(OWNER,"aal1")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Private fixture wording"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Private fixture wording"))
+                .andExpect(jsonPath("$.source").value("MODEL_FLAG"))
+                .andExpect(jsonPath("$.recipientCount").value(0))
+                .andExpect(jsonPath("$.evidence.text.outcome").value("flag"))
+                .andExpect(jsonPath("$.evidence.photo.status").value("pending"));
         http.perform(patch("/v1/moderation/reports/{id}",report).with(session(OWNER,"aal1"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"DISMISS\"}")).andExpect(status().isNoContent());
         http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1"))).andExpect(jsonPath("$.items").isEmpty());
@@ -107,6 +111,37 @@ class OwnerModerationTest {
         http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1")))
                 .andExpect(jsonPath("$.items[0].result.photo.variants.main.singGuard").value("gore"));
         jdbc.sql("update accounts set deleted_at=now() where id=:id").param("id",AUTHOR).update();
+        http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1"))).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void oneRecipientReportOpensWithAudienceAndMainPhotoEvidenceEvenWhenBothModelsAllowedIt() throws Exception {
+        UUID asset = jdbc.sql("""
+                insert into media_assets(id,owner_id,kind,moderation_result) values(gen_random_uuid(),:author,'ROUND',
+                    '{"version":1,"variants":{"main":{"openModerate":{"outcome":"allow"},"singGuard":"allow",
+                    "singGuardVerdictScore":0.87}}}') returning id
+                """).param("author", AUTHOR).query(UUID.class).single();
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at,asset_id) values(:author,'Synthetic report',now()+interval '1 day',:asset)
+                returning id
+                """).param("author", AUTHOR).param("asset", asset).query(UUID.class).single();
+        jdbc.sql("insert into round_recipients(round_id,user_id) values(:round,:recipient)")
+                .param("round", round).param("recipient", OWNER).update();
+        http.perform(post("/v1/reports").with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"targetType\":\"ROUND\",\"targetId\":\"" + round + "\",\"reason\":\"Photo shared without permission\"}"))
+                .andExpect(status().isNoContent());
+        var queue = http.perform(get("/v1/moderation/reports/page").with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].reason").value("Photo shared without permission"))
+                .andReturn().getResponse().getContentAsString();
+        UUID report = UUID.fromString(json.readTree(queue).at("/items/0/id").asString());
+        http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(AUTHOR,"aal2")))
+                .andExpect(status().isForbidden());
+        http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(jsonPath("$.source").value("REPORT")).andExpect(jsonPath("$.recipientCount").value(1))
+                .andExpect(jsonPath("$.evidence.photo.variants.main.singGuard").value("allow"))
+                .andExpect(jsonPath("$.evidence.photo.variants.main.singGuardVerdictScore").value(0.87));
         http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1"))).andExpect(jsonPath("$.items").isEmpty());
     }
 

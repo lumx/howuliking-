@@ -340,6 +340,9 @@ class ModerationActivityTest {
         http.perform(get("/v1/moderation/reports/{id}/review", report).with(moderator()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.available").value(true))
                 .andExpect(jsonPath("$.title").isString()).andExpect(jsonPath("$.questions").isArray())
+                .andExpect(jsonPath("$.source").value("REPORT"))
+                .andExpect(jsonPath("$.recipientCount").value(1))
+                .andExpect(jsonPath("$.evidence").doesNotExist())
                 .andExpect(jsonPath("$.reporterId").doesNotExist());
         http.perform(get("/v1/moderation/reports/{id}/photo", report).with(as(reporter)))
                 .andExpect(status().isForbidden());

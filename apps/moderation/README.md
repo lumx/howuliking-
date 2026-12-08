@@ -10,8 +10,8 @@ Sign in with the owner account's email code. Private-beta review opens at `aal1`
 
 ## Review
 
-**Reported items** contains unresolved user reports and cases the owner opened. **Model flags** lists current flagged rounds, public templates and profile photos with their stored JSON results. Select a flag to inspect its outcomes. **Open review case** starts or resumes a case for that evidence. Listing flags and selecting a row leave the item published. A new content or evidence version can return to the queue after an earlier case was dismissed.
+**Reports** contains unresolved user reports and cases the owner opened. **Model flags** lists current flagged rounds, public templates and profile photos. Select an item to read the report or the recorded checks beside the queue. **Open review case** opens the selected report or starts or resumes a case for the model evidence. A new content or evidence version can return to the queue after an earlier case was dismissed.
 
-In a review, **View photo** and **View submitted thumbnail** open the available variants separately. Preview access is audited. **Dismiss report** keeps the item. The removal action names its effect and asks for confirmation. Removing a flagged profile photo detaches it from the profile. Suspending an account is a separate action on an account report. After an interrupted decision, reload the queue to check its current state.
+In a case, read the source, report reason, audience, and available automated checks alongside the content. The round audience counts recorded recipients. **View main photo** and **View submitted thumbnail** open audited previews. **Technical details** shows the stored observations, including any SingGuard verdict score. The score is informational. **Keep content** closes the case and keeps the item. The removal action names its effect and asks for confirmation. Removing a flagged profile photo detaches it from the profile. Suspending an account is a separate action on an account report. After an interrupted decision, reload the queue to check its current state.
 
 The desktop keeps the session and previews in memory. Sign out when finished.

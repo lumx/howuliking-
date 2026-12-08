@@ -65,7 +65,7 @@ class PhotoObservationJobTest {
                 """).param("id", owner).param("subject", owner.toString()).update();
     }
 
-    @Test void publishesBeforeInferenceAndRecordsThumbnailFindingsWhenMainServiceFails() throws Exception {
+    @Test void publishesBeforeInferenceAndRecordsTheMainScoreWithoutReadingTheThumbnail() throws Exception {
         Path fixtures = Path.of("..", "scripts", "fixtures");
         byte[] main = Files.readAllBytes(fixtures.resolve("moderation-coercion-card.jpg"));
         byte[] thumb = Files.readAllBytes(fixtures.resolve("review-karaoke-square.jpg"));
@@ -91,17 +91,17 @@ class PhotoObservationJobTest {
         assertThat(claim.sameImage()).isFalse();
         assertThat(observations.claim()).isNull();
         when(storage.observationBytes(eq(claim.id()), eq(false), any())).thenReturn(main);
-        when(storage.observationBytes(eq(claim.id()), eq(true), any())).thenReturn(thumb);
         when(images.observeBytes(main)).thenThrow(new IllegalStateException("sensitive-provider-text"));
-        when(images.observeBytes(thumb)).thenReturn(new ImageObservation(false, true, List.of("gore")));
-        when(visual.check(eq("main"), any(), any())).thenReturn(new VisualShadow.Result("allow", "read"));
-        when(visual.check(eq("thumbnail"), any(), any())).thenReturn(new VisualShadow.Result("gore", "empty"));
+        when(visual.check(eq("main"), any(), any())).thenReturn(visualResult("allow", 0.87, "read"));
         observations.record(claim);
-        assertThat(jdbc.sql("select moderation_flagged from media_assets").query(Boolean.class).single()).isTrue();
+        verify(storage, never()).observationBytes(any(), eq(true), any());
+        assertThat(jdbc.sql("select moderation_flagged from media_assets").query(Boolean.class).single()).isFalse();
         String stored = jdbc.sql("select moderation_result::text from media_assets").query(String.class).single();
-        assertThat(stored).contains("unavailable", "gore").doesNotContain("sensitive-provider-text");
-        assertThat(json.readTree(stored).at("/variants/thumbnail/openModerate/outcome").asString()).isEqualTo("flag");
-        assertThat(json.readTree(stored).at("/variants/main/singGuard").asString()).isEqualTo("allow");
+        assertThat(stored).contains("unavailable").doesNotContain("sensitive-provider-text");
+        var result = json.readTree(stored);
+        assertThat(result.at("/variants/thumbnail/outcome").asString()).isEqualTo("not_checked");
+        assertThat(result.at("/variants/main/singGuard").asString()).isEqualTo("allow");
+        assertThat(result.at("/variants/main/singGuardVerdictScore").asDouble()).isEqualTo(0.87);
         assertThat(observations.claim()).isNull();
     }
 
@@ -115,14 +115,39 @@ class PhotoObservationJobTest {
         var current = observations.claim();
         when(storage.observationBytes(eq(current.id()), eq(false), any())).thenReturn(new byte[]{1});
         when(images.observeBytes(any())).thenReturn(new ImageObservation(true, true, List.of()));
-        when(visual.check(eq("main"), any(), any())).thenReturn(new VisualShadow.Result("sexual_activity","empty"),
-                new VisualShadow.Result("allow","empty"));
+        when(visual.check(eq("main"), any(), any())).thenReturn(visualResult("sexual_activity", 0.91, "empty"),
+                visualResult("allow", null, "empty"));
         observations.record(current);
         observations.record(stale);
         verify(storage, never()).observationBytes(any(), eq(true), any());
         assertThat(jdbc.sql("select moderation_flagged from media_assets").query(Boolean.class).single()).isTrue();
         assertThat(jdbc.sql("select moderation_result #>> '{variants,thumbnail,sameAs}' from media_assets")
                 .query(String.class).single()).isEqualTo("main");
+    }
+
+    @Test void drainsEightObservationsAndLeavesTheRemainingJobAvailable() {
+        jdbc.sql("""
+                insert into media_assets(id,owner_id,kind,moderation_result,moderation_due_at)
+                select gen_random_uuid(),:owner,'ROUND',cast(:pending as jsonb),now()
+                from generate_series(1,9)
+                """).param("owner", owner).param("pending", json.writeValueAsString(PhotoObservationJob.pending(true,true))).update();
+        when(storage.observationBytes(any(), eq(false), any())).thenReturn(new byte[]{1});
+        when(images.observeBytes(any())).thenReturn(new ImageObservation(true, true, List.of()));
+        when(visual.check(eq("main"), any(), any())).thenReturn(visualResult("allow", null, "empty"));
+
+        observations.drain(observations.claim());
+
+        var completed = jdbc.sql("select count(*) from media_assets where moderation_due_at is null").query(Integer.class);
+        assertThat(completed.single()).isEqualTo(8);
+        var remaining = observations.claim();
+        assertThat(remaining).isNotNull();
+        assertThat(observations.claim()).isNull();
+        observations.drain(remaining);
+        assertThat(completed.single()).isEqualTo(9);
+    }
+
+    private static VisualShadow.Result visualResult(String verdict, Double score, String ocr) {
+        return new VisualShadow.Result(new VisualShadow.SingGuardResult(verdict, score), ocr);
     }
 
     private static MediaUploadFile descriptor(byte[] bytes) throws Exception {

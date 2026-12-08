@@ -2,6 +2,9 @@
 # Supply the connector IP, API pod CIDR and image digests through private site values.
 api:
   photoWorkers: 1
+resources:
+  ppocr:
+    limits: {cpu: 3}
 privateBetaModeration:
   observeOnly: true
   singleOwner: true

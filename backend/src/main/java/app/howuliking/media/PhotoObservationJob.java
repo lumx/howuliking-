@@ -25,7 +25,9 @@ import tools.jackson.databind.ObjectMapper;
 @ConditionalOnProperty(name = "rating.moderation.observe-only", havingValue = "true")
 class PhotoObservationJob {
     private static final Logger log = LoggerFactory.getLogger(PhotoObservationJob.class);
+    private static final int DRAIN_LIMIT = 8;
     private static final Map<String, String> SAME_AS_MAIN = Map.of("sameAs", "main");
+    private static final Map<String, String> NOT_CHECKED = Map.of("outcome", "not_checked");
 
     private final JdbcClient jdbc;
     private final ObjectStore storage;
@@ -50,13 +52,13 @@ class PhotoObservationJob {
 
     static Map<String, Object> pending(boolean round, boolean sameImage) {
         var pending = Map.of("openModerate", Map.of("outcome", "pending"), "singGuard", "pending", "ocr", "pending");
-        return snapshot(round, sameImage, pending, pending);
+        return snapshot(round, sameImage, pending);
     }
 
-    private static Map<String, Object> snapshot(boolean round, boolean sameImage, Object main, Object thumbnail) {
+    private static Map<String, Object> snapshot(boolean round, boolean sameImage, Object main) {
         var variants = new LinkedHashMap<String, Object>();
         variants.put("main", main);
-        if (round) variants.put("thumbnail", sameImage ? SAME_AS_MAIN : thumbnail);
+        if (round) variants.put("thumbnail", sameImage ? SAME_AS_MAIN : NOT_CHECKED);
         return Map.of("version", 1, "mode", "observe", "variants", variants);
     }
 
@@ -71,7 +73,7 @@ class PhotoObservationJob {
             }
             worker.submit(() -> {
                 try {
-                    record(claim);
+                    drain(claim);
                 } catch (RuntimeException failure) {
                     log.warn("Photo observation will retry (exception={})", failure.getClass().getSimpleName());
                 } finally {
@@ -81,6 +83,14 @@ class PhotoObservationJob {
         } catch (RuntimeException failure) {
             busy.set(false);
             throw failure;
+        }
+    }
+
+    void drain(Claim next) {
+        for (int handled = 1; next != null; handled++) {
+            record(next);
+            if (handled == DRAIN_LIMIT || Thread.currentThread().isInterrupted()) return;
+            next = claim();
         }
     }
 
@@ -99,7 +109,7 @@ class PhotoObservationJob {
     }
 
     record Gate(String outcome, List<String> categories, Map<String, ImageObservation.Score> scores) {}
-    record Variant(Gate openModerate, String singGuard, String ocr) {
+    record Variant(Gate openModerate, String singGuard, Double singGuardVerdictScore, String ocr) {
         boolean incomplete() {
             return "unavailable".equals(openModerate.outcome()) || !List.of("allow", "gore", "sexual_activity").contains(singGuard)
                     || !List.of("empty", "read").contains(ocr);
@@ -107,10 +117,9 @@ class PhotoObservationJob {
     }
 
     void record(Claim claim) {
-        Variant main = check(claim, false);
-        Variant thumbnail = claim.round() && !claim.sameImage() ? check(claim, true) : null;
+        Variant main = checkMain(claim);
         if (Thread.currentThread().isInterrupted()) return; // A replacement process will reclaim the asset.
-        var result = snapshot(claim.round(), claim.sameImage(), main, thumbnail);
+        var result = snapshot(claim.round(), claim.sameImage(), main);
         var flagged = jdbc.sql("""
                 update media_assets set moderation_result=cast(:result as jsonb), moderation_due_at=null
                 where id=:id and ready and moderation_due_at=:lease and moderation_due_at > clock_timestamp()
@@ -118,19 +127,17 @@ class PhotoObservationJob {
                 """).param("result", json.writeValueAsString(result)).param("id", claim.id()).param("lease", claim.lease())
                 .query(Boolean.class).optional();
         if (flagged.isPresent()) {
-            boolean incomplete = main.incomplete() || (thumbnail != null && thumbnail.incomplete());
-            String outcome = flagged.get() ? "flag" : incomplete ? "incomplete" : "allow";
+            String outcome = flagged.get() ? "flag" : main.incomplete() ? "incomplete" : "allow";
             log.atInfo().addKeyValue("surface", "PHOTO").addKeyValue("outcome", outcome).log("Moderation observation recorded");
         }
     }
 
-    private Variant check(Claim claim, boolean thumbnail) {
+    private Variant checkMain(Claim claim) {
         byte[] bytes;
         try {
-            bytes = storage.observationBytes(claim.id(), thumbnail,
-                    thumbnail ? PreparedJpeg.ROUND_THUMBNAIL : PreparedJpeg.detail(claim.round()));
+            bytes = storage.observationBytes(claim.id(), false, PreparedJpeg.detail(claim.round()));
         } catch (RuntimeException failure) {
-            return new Variant(new Gate("unavailable", List.of(), Map.of()), "unavailable", "unavailable");
+            return new Variant(new Gate("unavailable", List.of(), Map.of()), "unavailable", null, "unavailable");
         }
         ImageObservation image;
         try {
@@ -140,8 +147,9 @@ class PhotoObservationJob {
         }
         String outcome = !image.checked() ? "unavailable" : image.safe() ? "allow" : "flag";
         telemetry.count("rating.photo.image.checks", outcome);
-        var other = visual.check(thumbnail ? "thumbnail" : "main", bytes, image);
-        return new Variant(new Gate(outcome, image.categories(), image.scores()), other.singGuard(), other.ocr());
+        var other = visual.check("main", bytes, image);
+        return new Variant(new Gate(outcome, image.categories(), image.scores()), other.singGuard().verdict(),
+                other.singGuard().score(), other.ocr());
     }
 
     @PreDestroy

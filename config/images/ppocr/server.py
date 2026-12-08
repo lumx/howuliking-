@@ -4,6 +4,7 @@ from io import BytesIO
 import os
 import sys
 
+import cv2
 from PIL import Image, ImageDraw
 import onnxruntime
 from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
@@ -12,6 +13,7 @@ from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 def load_engine(device):
     if device not in ('cpu', 'cuda'):
         raise ValueError('Unknown OCR device')
+    cv2.setNumThreads(1)
     cuda = device == 'cuda'
     if cuda:
         onnxruntime.preload_dlls(directory='')
@@ -70,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError, Image.DecompressionBombError):
             return self.reply(400)
         try:
-            raw = '\n'.join(self.server.engine(data).txts or ()).strip().encode('utf-8')
+            raw = '\n'.join(self.server.engine(picture).txts or ()).strip().encode('utf-8')
         except Exception:
             return self.reply(503)
         if len(raw) > 2048:

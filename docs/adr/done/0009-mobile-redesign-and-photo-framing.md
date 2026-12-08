@@ -79,7 +79,7 @@ Try a wrong code, a failed page, an unconfirmed send and an inaccessible invitat
 
 | Purpose | On-device output ceiling | Consumer |
 | --- | --- | --- |
-| Round detail | JPEG, longest edge 1440 px, 600 KiB | Editor confirmation, eligible featured invitation and detail viewer |
+| Round detail | JPEG, longest edge 1344 px for standard crops, up to 1440 px to keep the short edge at least 80 px, 600 KiB | Editor confirmation, eligible featured invitation and detail viewer |
 | Round thumbnail | Square JPEG, edge 160 px, 32 KiB | Compact feed and invitation rows |
 | Avatar | Square JPEG, edge 256 px, 96 KiB | Identity, requests and group membership |
 
