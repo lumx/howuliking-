@@ -21,13 +21,12 @@ import { demoRoundPhoto } from '@/demo-photos';
 import { AuthenticatedImage } from '@/media';
 import { clearPendingBallot, readPendingBallot, savePendingBallot } from '@/pending-ballot';
 import { exitScreen } from '@/components/done-button';
-import { GalleryBack } from '@/components/gallery-art';
 import { SubmittedBallots } from '@/components/submitted-ballots';
 import { RatingScoreboard, RatingSummary, RoundBallot, RoundHighlight } from '@/components/round-ratings';
 import { maxScore } from '@/components/star-score';
 import { AllVotesSticker } from '@/components/all-votes-sticker';
 import { RoundUnavailable } from '@/components/round-unavailable';
-import { ActionFooter, Button, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScreenToolbar, ScrollScreen } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import { SafetyReportDialog } from '@/components/safety-report-dialog';
 import { AudienceCount, RecipientPicker, useAudience } from '@/components/recipient-picker';
@@ -890,18 +889,15 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
       <KeyboardLayout>
         <ScrollView ref={list} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={!canSeeResults && styles.roundIntro}>
-            <View style={styles.actions}>
-              <GalleryBack onPress={() => {
-                if (canEditReview) reviewBallot(false);
-                else exitScreen(router);
-              }} />
-              {!demo && <View style={styles.roundActions}>
-                {!isHost && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
-                  disabled={busy} onPress={() => openReport('report')} />}
-                {canShareLink && <IconButton label="Share round link" icon="share-outline" onPress={shareInviteLink} />}
-                <OptionsButton label="Round options" onPress={() => setDialog('menu')} disabled={busy} />
-              </View>}
-            </View>
+            <ScreenToolbar back={{ onPress: () => {
+              if (canEditReview) reviewBallot(false);
+              else exitScreen(router);
+            } }} actions={demo ? undefined : <>
+              {!isHost && <Button label="Report" accessibilityLabel="Report this round" variant="ghost"
+                disabled={busy} onPress={() => openReport('report')} />}
+              {canShareLink && <IconButton label="Share round link" icon="share-outline" onPress={shareInviteLink} />}
+              <OptionsButton label="Round options" onPress={() => setDialog('menu')} disabled={busy} />
+            </>} />
             {canSeeResults && <Header banner="results" title={isHost ? 'Host results' : 'Round results'} />}
             {canShareLink && <Notice transient message={shareError} />}
             {canVote ? <View style={styles.ballotIntro}>
@@ -1084,8 +1080,6 @@ const useStyles = themedStyles((colors) => ({
   compactPhotoFrame: { borderRadius: radius.control - spacing.xs, overflow: 'hidden', backgroundColor: colors.inset },
   photoPlaceholder: { justifyContent: 'center', alignItems: 'center', padding: spacing.sm, backgroundColor: colors.inset },
   fullPlaceholder: { minHeight: 160 },
-  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  roundActions: { flexDirection: 'row', alignItems: 'center' },
   title: { ...typography.title, fontSize: 39, lineHeight: 43, letterSpacing: Platform.OS === 'android' ? 0 : -2.5, fontWeight: '800', color: colors.ink },
   note: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
 }));

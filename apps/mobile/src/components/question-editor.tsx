@@ -1,7 +1,8 @@
-import { type ComponentRef, type ReactElement, type ReactNode, type Ref, useImperativeHandle, useRef, useState } from 'react';
-import { AccessibilityInfo, type FlatList, Keyboard, Platform, type Pressable, Text, type TextInput, View } from 'react-native';
+import { type ComponentRef, type ReactElement, type ReactNode, type Ref, type RefObject, useImperativeHandle, useRef, useState } from 'react';
+import { AccessibilityInfo, type FlatList, Keyboard, type LayoutChangeEvent, Platform, type Pressable, Text, type TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionFooter, Button, FieldError, FormField, IconButton, Input, KeyboardLayout } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import type { Question } from '@/api';
@@ -18,18 +19,22 @@ type Props = {
   scrollEnabled?: boolean;
   onChange: (change: Partial<QuestionDraft>) => void;
   header: ReactElement;
+  headerInputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
   afterQuestions?: ReactNode;
   footer: ReactElement;
 };
 
-export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, afterQuestions, footer, disabled = false, scrollEnabled }: Props) {
+export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, headerInputRef, afterQuestions, footer, disabled = false, scrollEnabled }: Props) {
   const styles = useStyles();
+  const { top } = useSafeAreaInsets();
   const { questions, pendingPrompt = '' } = draft;
   const pendingError = pendingQuestionError(draft);
   const [pendingSubmitted, setPendingSubmitted] = useState(false);
   const addError = (showErrors ? questionCountError(draft) : undefined) ?? pendingError
     ?? (pendingSubmitted && !pendingPrompt.trim() ? 'Add a question.' : undefined);
   const list = useRef<FlatList<Question>>(null);
+  const listHeader = useRef<ComponentRef<typeof View>>(null);
+  const viewportHeight = useRef(0);
 
   const inputs = useRef(new Map<string, ComponentRef<typeof TextInput>>());
   const pendingInput = useRef<ComponentRef<typeof TextInput>>(null);
@@ -49,6 +54,19 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
       }
     },
   }));
+
+  function revealFocusedHeaderInput({ nativeEvent: { layout: { height } } }: LayoutChangeEvent) {
+    const shrinking = height > 0 && height < viewportHeight.current;
+    viewportHeight.current = height;
+    const input = headerInputRef?.current;
+    const headerView = listHeader.current;
+    if (!shrinking || !input?.isFocused() || !headerView) return;
+    // Measure against the list header once the keyboard has resized the viewport.
+    input.measureLayout(headerView, (_x, y, _width, fieldHeight) => {
+      if (viewportHeight.current !== height || !input.isFocused()) return;
+      list.current?.scrollToOffset({ offset: Math.max(0, y + fieldHeight + spacing.md - height), animated: true });
+    });
+  }
 
   function reorder(from: number, to: number) {
     if (!disabled && from !== to && from >= 0 && from < questions.length && to >= 0 && to < questions.length) {
@@ -79,7 +97,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
   }
 
   return (
-    <KeyboardLayout>
+    <KeyboardLayout keyboardVerticalOffset={headerInputRef && Platform.OS === 'android' ? top : undefined}>
       <ReorderableList
         ref={list}
         data={questions}
@@ -90,7 +108,8 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
         onScrollToIndexFailed={({ index, averageItemLength }) => {
           list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
         }}
-        ListHeaderComponent={header}
+        onLayout={headerInputRef ? revealFocusedHeaderInput : undefined}
+        ListHeaderComponent={headerInputRef ? <View ref={listHeader} collapsable={false}>{header}</View> : header}
         ListHeaderComponentStyle={styles.header}
         ListFooterComponent={<View style={[styles.footer, Boolean(afterQuestions) && styles.sectionedFooter]}>
           <View style={styles.addControls}>

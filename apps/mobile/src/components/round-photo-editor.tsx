@@ -13,6 +13,7 @@ import { frameRectangles, homePosterCrop, photoPlacement, photoSizeAfterRotation
 import { adjustPhotoOverlay, maxOverlayText, maxPhotoOverlays, photoEmojis, photoStickers, photoTextColors,
   type PhotoOverlay, type PhotoTextAppearance } from '@/photo-overlays';
 import { photoOverlayAt } from '@/render-photo-overlays';
+import { testIds } from '@/test-ids';
 import { radius, spacing, themedStyles, typography } from '@/theme';
 
 type Props = {
@@ -22,6 +23,7 @@ type Props = {
   disabled?: boolean;
   onChange: (frame: PhotoFrame, overlays: PhotoOverlay[]) => void;
   onInteracting: (interacting: boolean) => void;
+  onChangePhoto: () => void;
   onTakePhoto: () => void;
 };
 type Edits = { frame: PhotoFrame; layers: PhotoOverlay[] };
@@ -49,7 +51,7 @@ const inkPalette = {
 };
 const textLooks = [...typeOptions, { key: 'italic', label: 'Italic' }] as const;
 
-export function RoundPhotoEditor({ uri, initialFrame, initialOverlays = defaultLayers, disabled, onChange, onInteracting, onTakePhoto }: Props) {
+export function RoundPhotoEditor({ uri, initialFrame, initialOverlays = defaultLayers, disabled, onChange, onInteracting, onChangePhoto, onTakePhoto }: Props) {
   const styles = useStyles();
   const { dimensions, imageError } = usePhotoSize(uri);
   const { onLayout, availableWidth, textWidth } = useContentWidth();
@@ -364,6 +366,8 @@ export function RoundPhotoEditor({ uri, initialFrame, initialOverlays = defaultL
           </View>}
         </View>
       </> : <Text style={styles.hint}>Opening photo…</Text>}
+    <Button testID={testIds.draft.choosePhoto} label="Change photo" icon="images-outline" variant="secondary"
+      disabled={disabled} onPress={onChangePhoto} />
     {menu === 'tools' && <Dialog title="Photo tools" onClose={() => setMenu(undefined)}>
       <RowGroup>
         <ChoiceRow label="Frame photo" checked={!selected} role="radio" onPress={() => { editLayer(); setMenu(undefined); }} />

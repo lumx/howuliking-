@@ -53,10 +53,14 @@ export function Screen({ children, style, tab, bottomActions, accent, mainAccent
   </ScreenAccent.Provider>;
 }
 
-export function KeyboardLayout({ children, style }: PropsWithChildren<{ style?: StyleProp<ViewStyle> }>) {
+export function KeyboardLayout({ children, style, keyboardVerticalOffset }: PropsWithChildren<{
+  style?: StyleProp<ViewStyle>;
+  keyboardVerticalOffset?: number;
+}>) {
   const styles = useStyles();
   return (
-    <KeyboardAvoidingView style={[styles.fill, style]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+    <KeyboardAvoidingView style={[styles.fill, style]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={keyboardVerticalOffset}>
       {children}
     </KeyboardAvoidingView>
   );
@@ -120,16 +124,22 @@ export function Header({ title, subtitle, right, banner, mainBanner }: { title: 
   </View>;
 }
 
-export function ScreenHeader({ back, actions, ...heading }: Omit<ComponentProps<typeof Header>, 'right'> & {
+type ScreenToolbarProps = {
   back: ComponentProps<typeof GalleryBack>;
   actions?: ReactNode;
-}) {
+};
+
+export function ScreenToolbar({ back, actions }: ScreenToolbarProps) {
   const styles = useStyles();
+  return <View style={styles.screenToolbar}>
+    <View><GalleryBack {...back} /></View>
+    {actions && <View style={styles.screenToolbarActions}>{actions}</View>}
+  </View>;
+}
+
+export function ScreenHeader({ back, actions, ...heading }: Omit<ComponentProps<typeof Header>, 'right'> & ScreenToolbarProps) {
   return <>
-    <View style={styles.screenToolbar}>
-      <GalleryBack {...back} />
-      {actions && <View style={styles.screenToolbarActions}>{actions}</View>}
-    </View>
+    <ScreenToolbar back={back} actions={actions} />
     <Header {...heading} />
   </>;
 }

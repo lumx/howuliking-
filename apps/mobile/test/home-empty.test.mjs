@@ -18,7 +18,7 @@ registerProvider('/(tabs)/index.tsx', {
   '@/components/feed-filters': `export const defaultRoundFilters = { includeHidden: false }, feedViews = { active: 'To vote', rounds: 'My rounds' };
     export const roundFilterSummary = filters => filters.includeHidden ? 'Includes hidden' : '';
     export const FeedFilters = props => { home.filters = props; return null; };`,
-  '@/components/gallery-art': 'export const Bulletin = ({title}) => { home.text.push(title); return null; }, IconSticker = () => null;',
+  '@/components/gallery-art': 'export const Bulletin = ({title}) => { home.text.push(title); return null; }, IconSticker = () => null, Wordmark = () => null;',
   '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
   '@/components/ui': `const container = ({children}) => children;
     export const Card = container, Screen = container, KeyboardLayout = container, Notice = props => { if (props.action) home.actions.set(props.action.label, props.action.onPress); return null; }, Segments = props => { home.segments = props; return null; };

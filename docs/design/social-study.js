@@ -122,7 +122,8 @@ function draft(v){
   '<img src="'+photo+'" class="draft-canvas-photo" alt="Selected karaoke microphone photo">'+
   '<p class="hint">Drag to move · Pinch to zoom</p>'+
   '<div class="draft-canvas-previews">'+[['Thumbnail','square'],['Home poster','wide']].map(([label,shape])=>
-   '<figure><img src="'+photo+'" class="'+shape+'" alt=""><figcaption>'+label+'</figcaption></figure>').join('')+'</div></section>'
+   '<figure><img src="'+photo+'" class="'+shape+'" alt=""><figcaption>'+label+'</figcaption></figure>').join('')+'</div>'+
+  '<span class="secondary draft-change-photo" aria-hidden="true">'+icon('photos')+'Change photo</span></section>'
   :'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><strong>Round photo</strong></div>';
  return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+photoSection+field('Round title',v.draftTitle,'draftTitle')+
  (v.gallery?'<p class="section">Voting closes</p>'+button(icon('time')+esc(closingLabel(v)),'openClosing','secondary closing-trigger'):'')+

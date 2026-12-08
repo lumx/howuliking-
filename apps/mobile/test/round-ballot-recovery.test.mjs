@@ -115,7 +115,8 @@ registerProvider('/round/%5Bid%5D.tsx', {
     const container = ({children}) => children;
     const empty = () => null;
     export const Screen = container, ScrollScreen = container, KeyboardLayout = container, ActionFooter = container,
-      IconButton = empty, FieldError = empty, Header = empty, ScreenHeader = empty;
+      IconButton = empty, FieldError = empty, Header = empty, ScreenHeader = empty,
+      ScreenToolbar = ({actions}) => actions;
     export const OptionsButton = props => { roundBallotFixture.buttons.set(props.label, props); return null; };
     export const ErrorState = props => { roundBallotFixture.errorState = props; return null; };
     export const Button = props => { roundBallotFixture.buttons.set(props.label, props); return null; };

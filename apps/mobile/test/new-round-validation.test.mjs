@@ -5,7 +5,9 @@ import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
 const react = JSON.stringify(import.meta.resolve('react'));
 const bridges = {
-  'react-native': `export const Text = ({children}) => { fixture.text.push([children].flat().filter(Boolean).join("")); return null; }, Image = () => null, View = ({children, onLayout, accessibilityLabel, accessibilityValue}) => {
+  'react-native': `import { useImperativeHandle } from ${react};
+    export const Text = ({children}) => { fixture.text.push([children].flat().filter(Boolean).join("")); return null; }, Image = () => null, View = ({ref, children, onLayout, accessibilityLabel, accessibilityValue}) => {
+      useImperativeHandle(ref, () => fixture.headerView);
       if (onLayout?.name === 'measureViewport') fixture.audienceLayout = onLayout;
       if (onLayout?.name === 'measureFooter') fixture.audienceFooter = onLayout;
       if (accessibilityLabel) fixture.steps.set(accessibilityLabel, accessibilityValue);
@@ -23,15 +25,17 @@ const bridges = {
     export const cancelAnimation = null, useAnimatedStyle = null, useReducedMotion = null, useSharedValue = null, withRepeat = null, withTiming = null;
     export class Keyframe {duration(){return this;} reduceMotion(){return this;}}`,
   'react-native-svg': 'export default function Svg() { return null; }; export const Circle = () => null;',
+  'react-native-safe-area-context': 'export const useSafeAreaInsets = () => ({ top: 24 });',
   'expo-router': `import { useEffect } from ${react};
     const router = {};
     export const useRouter = () => router, useLocalSearchParams = () => fixture.params ?? {}, Redirect = () => null;
     export const useFocusEffect = effect => useEffect(effect,[effect]);`,
   'expo-crypto': 'export { randomUUID } from "node:crypto";',
   'expo-image-picker': 'export const launchImageLibraryAsync = async () => fixture.pick ? fixture.pick() : ({assets: [{uri: "file:///picked.jpg"}]});',
-  'react-native-reorderable-list': `import { createElement, Fragment } from ${react};
-    export default function ReorderableList({data, renderItem, ListHeaderComponent, ListHeaderComponentStyle, ListFooterComponent, onReorder}) {
-      fixture.questionList = { ListHeaderComponentStyle, onReorder };
+  'react-native-reorderable-list': `import { createElement, Fragment, useImperativeHandle } from ${react};
+    export default function ReorderableList({ref, data, renderItem, ListHeaderComponent, ListHeaderComponentStyle, ListFooterComponent, onLayout, onReorder}) {
+      useImperativeHandle(ref, () => ({ scrollToOffset: offset => fixture.scrolls.push(offset), scrollToIndex() {}, scrollToEnd() {} }));
+      fixture.questionList = { ListHeaderComponentStyle, onLayout, onReorder };
       return createElement(Fragment, null, ListHeaderComponent,
         data.map((item, index) => createElement(Fragment, {key:item.id}, renderItem({item, index}))), ListFooterComponent);
     }
@@ -103,7 +107,8 @@ const bridges = {
   '@/components/round-send-footer': 'export const RoundSendFooter = props => { fixture.footer = props; return props.audience; };',
   '@/components/ui': `import { createElement, Fragment, useEffect, useImperativeHandle, useState } from ${react};
     const container = ({children}) => children;
-    export const Screen=container, KeyboardLayout=container, ActionFooter=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null, ScreenHeader=Header;
+    export const Screen=container, ActionFooter=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null, ScreenHeader=Header;
+    export const KeyboardLayout = ({children, keyboardVerticalOffset}) => { fixture.keyboardOffset = keyboardVerticalOffset; return children; };
     export const Notice = ({message, action}) => { if (action) fixture.noticeAction = action; if (message) fixture.errors.push(message); return null; };
     export function useFooterLayout({ minimumContentHeight = 144, scrollWithKeyboard = false } = {}) {
       const [viewport, setViewport] = useState(), [footer, setFooter] = useState(0);
@@ -129,6 +134,7 @@ const bridges = {
     export const IconButton = props => { fixture.buttons.set(props.label, props); return null; };
     export const FormField = ({children, error}) => createElement(Fragment, null, children, error && createElement(FieldError, {message:error}));
     export const TextField = props => {
+      useImperativeHandle(props.ref, () => fixture.titleInput);
       fixture.fields.set(props.label,props);
       return props.error ? createElement(FieldError, {message:props.error}) : null;
     };
@@ -162,11 +168,33 @@ async function openDraft(draft = {}, upload = {}, overrides = {}) {
     fields: new Map(),
     buttons: new Map(),
     questionInputs: new Map(),
+    scrolls: [],
     drags: 0,
     ...overrides,
   };
   return mountProvider(NewRound, () => undefined);
 }
+
+test('a shrinking composer viewport brings the focused title above the keyboard', async () => {
+  const headerView = {};
+  let focused = false;
+  const titleInput = { isFocused: () => focused, measureLayout(relativeTo, done) {
+    assert.equal(relativeTo, headerView);
+    done(0, 488, 280, 48);
+  } };
+  const app = await openDraft({}, {}, { headerView, titleInput });
+  try {
+    assert.equal(fixture.keyboardOffset, 24);
+    const resize = height => fixture.questionList.onLayout({ nativeEvent: { layout: { height } } });
+    resize(712);
+    resize(424);
+    assert.deepEqual(fixture.scrolls, []);
+    focused = true;
+    resize(712);
+    resize(424);
+    assert.deepEqual(fixture.scrolls, [{ offset: 128, animated: true }]);
+  } finally { await app.close(); }
+});
 
 test('Choose friends exposes missing round fields before changing steps', async () => {
   const app = await openDraft();
@@ -492,7 +520,7 @@ test('an unreadable replacement leaves the saved source and its caption intact',
   const layers = [{ id: 'existing', kind: 'text', text: 'Keep', x: 0.5, y: 0.5, scale: 1, rotation: 0 }];
   const app = await openDraft({ photoName: 'previous.jpg', photoOverlays: layers }, {}, { imageSize: { width: 0, height: 0 } });
   try {
-    await act(async () => fixture.buttons.get('Change photo').onPress());
+    await act(async () => fixture.framing.onChangePhoto());
     assert.equal(fixture.saved.photoName, 'previous.jpg');
     assert.deepEqual(fixture.framing.initialOverlays, layers);
     assert.deepEqual(fixture.deletedPhotos, ['file:///picked.jpg']);

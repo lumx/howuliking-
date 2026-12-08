@@ -5,6 +5,7 @@ Use the gallery to compare populated screens and interactions. Open it directly 
 ## Banners and alignment
 
 - Start with `Screen` or `ScrollScreen` for the 16 dp gutter and safe area. Use `ScreenHeader` for Back, toolbar actions and the destination banner. In searchable lists, keep that header and `SearchField` in the same scrollable list header. Align the banner, field and full-width actions to the screen gutter. [Screen and search components](../../apps/mobile/src/components/ui.tsx)
+- Center Back and trailing actions vertically in the toolbar. Use the shared wordmark on Home and sign-in, with a separate padded question-mark tile on both backgrounds.
 - Keep the heading leading and the destination artwork trailing. Let the title wrap and drop decorative art when it runs out of room. Use the main banner on main destinations and the quieter tint on detail screens. [Banners](../../apps/mobile/src/components/gallery-art.tsx)
 - Apply `listRowInsets` once. Let the label and detail wrap in a flexible column and center trailing controls and thumbnails against that column. Reserve a consistent 48 dp target for icon-only actions. [Theme](../../apps/mobile/src/theme.ts) · [Rows](../../apps/mobile/src/components/action-row.tsx)
 
@@ -53,7 +54,7 @@ Try a rejected code, a failed earlier page and an uncertain send in sequence. Ch
 ## Vertical layout in the round flow
 
 - **Home.** Keep To vote and My rounds separate. Keep the brand, bell, and segment controls above the scrolling feed, and restore each segment's position when returning to it. Search, filters and send status scroll with the feed. Profile opens Your activity. In My rounds, place voting time left immediately after the participation count and center each thumbnail within its row. [Home](screen-gallery.html#home)
-- **Create and send.** Keep a title, frame and question actions with the content they edit. Show the unique audience in Send to. Let the footer scroll when keyboard or viewport size would hide the picker. Prepare detail and thumbnail JPEGs from the accepted framing, captions and drawings on the phone. [Composer](screen-gallery.html#draft) · [Photo editor](../../apps/mobile/src/components/round-photo-editor.tsx)
+- **Create and send.** Keep Change photo directly below the framing previews as a secondary action. Keep the focused title visible when the keyboard reduces the editor viewport. Show the unique audience in Send to. Let the footer scroll when keyboard or viewport size would hide the picker. Prepare detail and thumbnail JPEGs from the accepted framing, captions and drawings on the phone. [Composer](screen-gallery.html#draft) · [Photo editor](../../apps/mobile/src/components/round-photo-editor.tsx)
 - **Vote and results.** Keep each rating under its question and distinguish zero from unanswered. Lead results with participation and the overall average when allowed. Use score colour on the overall numeral. [Ballot and result](screen-gallery.html#result)
 - **Templates and people.** Keep artwork and actions consistent across the library, Discover, Favourites and previews. Use compact rows for search and selection. Use space for group cards and hairlines between plain friend or member rows. [Templates](screen-gallery.html#templates) · [People](screen-gallery.html#groups)
 

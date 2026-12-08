@@ -62,6 +62,8 @@ export function RatingScoreboard({ summary, isHost, closed }: { summary: Summary
   const { width, fontScale } = useWindowDimensions();
   const stacked = (width - 4 * spacing.md) / fontScale < 288;
   const participation = summary.invitedCount === 1 ? 'invited friend voted' : 'invited friends voted';
+  // Voters reach results with a saved ballot, even while the summary worker is catching up.
+  const countPending = !isHost && summary.votedCount === 0;
   return (
     <View>
       <Divider />
@@ -77,10 +79,11 @@ export function RatingScoreboard({ summary, isHost, closed }: { summary: Summary
         </View>
         <View style={[styles.metric, !stacked && styles.metricColumn]}>
           <Text style={styles.metricLabel}>Participation</Text>
-          <View accessible accessibilityLabel={`${summary.votedCount} of ${summary.invitedCount} ${participation}`} style={styles.participation}>
-            <Text style={styles.count}>{summary.votedCount} of {summary.invitedCount}</Text>
-            <Text style={styles.note}>{participation}</Text>
-          </View>
+          {countPending ? <Text style={styles.note}>Updating count…</Text> :
+            <View accessible accessibilityLabel={`${summary.votedCount} of ${summary.invitedCount} ${participation}`} style={styles.participation}>
+              <Text style={styles.count}>{summary.votedCount} of {summary.invitedCount}</Text>
+              <Text style={styles.note}>{participation}</Text>
+            </View>}
           {!isHost && summary.average == null && <Text style={styles.note}>
             {closed ? 'Fewer than three friends voted. Group averages stay private.' : 'Group averages need three votes.'}
           </Text>}

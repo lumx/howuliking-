@@ -31,8 +31,11 @@ const fetchApi = createApiTransport(baseUrl, async (url, init) => {
 }, () => auth, requestDeadlines.apiMs, (path) =>
   beginDiagnostic('API', path !== '/v1/diagnostics/mobile' && path !== '/v1/me/diagnostics-consent'));
 
-export function setApiAuthAdapter(adapter: ApiAuth | undefined) {
+export function setApiAuthAdapter(adapter: ApiAuth) {
   auth = adapter;
+  return () => {
+    if (auth === adapter) auth = undefined;
+  };
 }
 
 export function diagnosticsApi(sessionId: string) {

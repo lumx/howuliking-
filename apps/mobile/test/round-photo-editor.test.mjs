@@ -39,6 +39,7 @@ registerProvider('/round-photo-editor.tsx', {
     export const photoOverlayAt = (layers, _, point) => layers.findLast(layer =>
       Math.hypot(layer.x - point.x, layer.y - point.y) < 0.06);
   `,
+  '@/test-ids': real('test-ids'),
   '@/theme': 'export const themedStyles = () => () => ({}), spacing = {}, radius = {}, typography = {};',
   'expo-crypto': 'export { randomUUID } from "node:crypto";',
 });
@@ -47,7 +48,7 @@ const { RoundPhotoEditor } = await import('../src/components/round-photo-editor.
 const frame = centeredPhotoFrame('fixture', 'wide');
 
 async function open(t) {
-  globalThis.fixture = { buttons: new Map(), segments: new Map(), previews: [], committed: [], interaction: [] };
+  globalThis.fixture = { buttons: new Map(), segments: new Map(), previews: [], committed: [], interaction: [], photoChanges: 0 };
   const frames = new Map();
   let next = 0;
   t.mock.method(globalThis, 'requestAnimationFrame', callback => {
@@ -59,6 +60,7 @@ async function open(t) {
     uri: 'file:///fixture.jpg', initialFrame: frame,
     onChange: (frame, layers) => fixture.committed.push({ frame, layers }),
     onInteracting: value => fixture.interaction.push(value),
+    onChangePhoto: () => { fixture.photoChanges++; },
     onTakePhoto() {},
   });
   return { app, redraw() {
@@ -72,6 +74,17 @@ globalThis.requestAnimationFrame ??= () => { throw new Error('Expected the test 
 globalThis.cancelAnimationFrame ??= () => {};
 
 const click = name => act(async () => fixture.buttons.get(name).onPress());
+
+test('the preview editor offers a secondary action to replace its photo', async (t) => {
+  const { app } = await open(t);
+  try {
+    const change = fixture.buttons.get('Change photo');
+    assert.equal(change.testID, 'draft-choose-photo');
+    assert.equal(change.variant, 'secondary');
+    await click('Change photo');
+    assert.equal(fixture.photoChanges, 1);
+  } finally { await app.close(); }
+});
 
 test('a drawing gesture previews one source-relative stroke in all three crops, commits once, and can be undone', async (t) => {
   const { app, redraw } = await open(t);

@@ -17,7 +17,7 @@ registerProvider('state.tsx', {
     deleteItemAsync = async () => { fixture.opaqueToken = null; }`,
   'expo-crypto': 'export const randomUUID = () => crypto.randomUUID()',
   'expo/fetch': 'export const fetch = (...args) => fixture.fetch(...args)',
-  '@/api': 'export const termsVersion = 1, newIdempotencyKey = () => "", setApiAuthAdapter = () => {}, api = { me: () => fixture.profile, deleteAccount: (...args) => fixture.deleteAccount(...args), revokeSession: async () => {} }',
+  '@/api': 'export const termsVersion = 1, newIdempotencyKey = () => "", setApiAuthAdapter = () => () => {}, api = { me: () => fixture.profile, deleteAccount: (...args) => fixture.deleteAccount(...args), revokeSession: async () => {} }',
   '@/media': 'export const clearAuthenticatedImageCache = () => {}',
   '@/push': 'export const clearDeletedPushDevices = async () => {}, unregisterPushDevice = async () => {}',
   '@/pending-invites': 'export const inviteStoragePrefix = () => ""',

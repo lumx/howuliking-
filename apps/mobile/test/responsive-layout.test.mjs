@@ -15,6 +15,7 @@ registerProvider('/components/ui.tsx', {
   '@/components/action-row': `export * from ${JSON.stringify(import.meta.resolve('../src/components/action-row.tsx'))};`,
   '@/components/filter-chip': `export * from ${JSON.stringify(import.meta.resolve('../src/components/filter-chip.tsx'))};`,
   '@/components/gallery-icon': 'export const GalleryIcon = () => null;',
+  '@/components/star-score': 'export const maxScore = 5, StarPicker = () => null;',
   '@/components/feedback': 'export const FeedbackScope = ({ children }) => children, FeedbackMessage = () => null, Notice = () => null, useNoticeAnnouncement = () => {};',
   '@/test-ids': 'export const testIds = { home: { applyFilters: "apply" } };',
   '@/use-keyboard-visible': `export * from ${JSON.stringify(import.meta.resolve('../src/use-keyboard-visible.ts'))};`,
@@ -63,6 +64,7 @@ registerProvider('/components/ui.tsx', {
 });
 registerProvider('/components/button.tsx', {});
 registerProvider('/components/icon-label.tsx', {});
+registerProvider('/components/round-ratings.tsx', {});
 
 registerProvider('/use-keyboard-visible.ts', {});
 const { Button, ButtonRow, IconButton, Input, OptionsButton, RowGroup, Screen, ScreenHeader, ScrollScreen, SearchField, SearchToggleButton, Segments } = await import('../src/components/ui.tsx');
@@ -73,10 +75,30 @@ registerProvider('/components/action-row.tsx', {});
 registerProvider('/components/filter-chip.tsx', {});
 const { FeedFilters, defaultRoundFilters } = await import('../src/components/feed-filters.tsx');
 const { ActionRow, ChoiceRow } = await import('../src/components/action-row.tsx');
+const { RatingScoreboard } = await import('../src/components/round-ratings.tsx');
 const layoutEvent = (layout) => ({ nativeEvent: { layout } });
 const init = (fontScale = 1) => {
   globalThis.fixture = { dimensions: { width: 400, fontScale }, buttons: new Map(), layouts: new Map(), keyboard: new Map() };
 };
+
+test('a saved ballot shows participation as updating while the aggregate still reports zero', async () => {
+  for (const [isHost, votedCount, expected] of [
+    [false, 0, 'Updating count…'],
+    [false, 1, '1 of 1'],
+    [true, 0, '0 of 1'],
+  ]) {
+    init(1.6);
+    fixture.copy = new Set();
+    const mounted = await mountProvider(RatingScoreboard, () => null, {
+      summary: { invitedCount: 1, votedCount, average: null, questions: [] }, isHost, closed: false,
+    });
+    try {
+      assert.equal(fixture.copy.has(expected), true);
+      if (!isHost) assert.equal(fixture.copy.has('Saved'), true);
+      if (!isHost && votedCount === 0) assert.equal(fixture.copy.has('0 of 1'), false);
+    } finally { await mounted.close(); }
+  }
+});
 
 test('search shares the form field frame and aligns its icons on the same row', async () => {
   init(1.6);

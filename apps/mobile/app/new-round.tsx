@@ -712,6 +712,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
   if (step === 'moment') return <>
     <Screen tab accent="newRound" mainAccent>
       <QuestionEditor ref={editor} showErrors={showQuestionErrors} draft={draft} disabled={busy} scrollEnabled={!photoGesturing} onChange={update}
+        headerInputRef={titleField}
         header={<>
           {header}
           {saveWarning}
@@ -721,6 +722,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
               photoEditor={sourcePhoto && !publishPending ? <RoundPhotoEditor key={sourcePhoto.frame.sourceRevision}
                 uri={sourcePhoto.uri} initialFrame={sourcePhoto.frame} initialOverlays={sourcePhoto.overlays}
                 disabled={busy} onChange={updatePhotoEdits} onInteracting={setPhotoGesturing}
+                onChangePhoto={() => pickPhoto(false)}
                 onTakePhoto={() => void pickPhoto(true)} /> : undefined}
               uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback} preparing={preparingPhoto}
               titleRef={titleField} photoRequiredError={!preparingPhoto && !photoError && (showMomentErrors || missingSavedPhoto)
@@ -884,9 +886,7 @@ function MomentFields({ title, image, photoEditor, uploaded, photoFeedback, phot
           <Text style={styles.photoLabel}>Round photo</Text>
         </View> : <Text style={styles.photoLabel}>Round photo (required)</Text>)}
         {photoFeedback}
-        {photoEditor ? <View style={styles.changePhoto}>
-          <Button testID={testIds.draft.choosePhoto} label="Change photo" variant="ghost" disabled={busy} onPress={() => pickPhoto(false)} />
-        </View> : <ButtonRow>
+        {!photoEditor && <ButtonRow>
           <Button testID={testIds.draft.choosePhoto} label={image || uploaded ? 'Change photo' : 'Choose photo'}
             icon="images-outline" variant="secondary" disabled={busy} onPress={() => pickPhoto(false)} />
           <Button label="Take photo" icon="camera-outline" variant="secondary" disabled={busy} onPress={() => pickPhoto(true)} />
@@ -971,7 +971,6 @@ const useStyles = themedStyles((colors) => ({
   momentSections: { gap: spacing.md },
   photoField: { gap: spacing.sm },
   photoHelp: { gap: spacing.xs },
-  changePhoto: { alignSelf: 'flex-end' },
   photoChoice: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   photoLabel: { ...typography.item, color: colors.ink },
   selectedPhoto: { width: 76, height: 76, borderRadius: radius.control, overflow: 'hidden', backgroundColor: colors.inset, alignItems: 'center', justifyContent: 'center' },

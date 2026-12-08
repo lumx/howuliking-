@@ -93,9 +93,20 @@ export function GalleryBack({ onPress, label = 'Back', disabled = false }: { onP
 export function IdentityPoster() {
   const styles = usePosterStyles();
   return <View style={styles.poster}>
-    <Text accessibilityLabel="how u liking?" style={styles.word}>how u liking<Text style={styles.mark}>?</Text></Text>
+    <Wordmark onPoster />
     <Text style={styles.about}>Rate things and experiences with friends.</Text>
     <Sticker kind="star" size={84} style={styles.posterArt} />
+  </View>;
+}
+
+export function Wordmark({ onPoster = false }: { onPoster?: boolean }) {
+  const styles = useWordmarkStyles();
+  return <View accessible accessibilityRole="header" accessibilityLabel="how u liking?" style={styles.row}>
+    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.35}
+      style={[styles.word, onPoster && styles.posterWord]}>how u liking</Text>
+    <View style={[styles.tile, onPoster && styles.posterTile]}>
+      <Text maxFontSizeMultiplier={1.35} style={[styles.word, styles.mark, onPoster && styles.posterMark]}>?</Text>
+    </View>
   </View>;
 }
 
@@ -117,8 +128,16 @@ const styles = StyleSheet.create({
 const usePosterStyles = themedStyles(colors => ({
   poster: { minHeight: 139, justifyContent: 'center', backgroundColor: colors.goldSurface, borderWidth: 1, borderColor: '#242029',
     borderRadius: 12, overflow: 'hidden', padding: 16, paddingRight: 95, marginBottom: 16 },
-  word: { color: colors.onGold, fontSize: 30, fontWeight: '900', letterSpacing: -1.9 },
-  mark: { backgroundColor: '#212027', color: colors.goldSurface },
   about: { fontSize: 15, lineHeight: 20, marginTop: 8, color: colors.onGold },
   posterArt: { position: 'absolute', right: 8, bottom: -1, transform: [{ rotate: '-11deg' }] },
+}));
+
+const useWordmarkStyles = themedStyles(colors => ({
+  row: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 2 },
+  word: { color: colors.ink, fontSize: 25, lineHeight: 31, fontWeight: '800', letterSpacing: -1.3, flexShrink: 1 },
+  tile: { borderRadius: 4, paddingHorizontal: 4, backgroundColor: colors.goldSurface },
+  mark: { color: colors.onGold },
+  posterWord: { color: colors.onGold },
+  posterTile: { backgroundColor: colors.onGold },
+  posterMark: { color: colors.goldSurface },
 }));

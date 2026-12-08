@@ -1,10 +1,46 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiSessionError, ApiTimeoutError, createApiTransport } from '../src/api-transport.ts';
+import { registerProvider } from './provider-fixture.mjs';
 
 const origin = 'https://api.example.test';
 const session = { sessionId: 'first-session' };
 const path = origin + '/v1/me';
+
+registerProvider('/api.ts', {
+  '@/client-policy': `export * from ${JSON.stringify(import.meta.resolve('../src/client-policy.ts'))};`,
+  './api-transport': `export * from ${JSON.stringify(import.meta.resolve('../src/api-transport.ts'))};`,
+  './crash-correlation': 'export const noteCrashCorrelation = () => {};',
+  './diagnostic-events': 'export const beginDiagnostic = () => undefined;',
+  '@howuliking/api-client': `export class Configuration { constructor(options) { Object.assign(this, options); } }
+    export const AccountsApi = null, ActivityApi = null, DiagnosticsApi = null, GroupsApi = null, MediaApi = null,
+      ModerationApi = null, PeopleApi = null, RoundsApi = null, TemplatesApi = null;`,
+  'expo-constants': `export default { expoConfig: { extra: { apiBaseUrl: ${JSON.stringify(origin)} } } };`,
+  'expo/fetch': `export const fetch = async (_url, init) =>
+    Response.json({ authenticated: init.headers.get('Authorization') === 'Bearer replacement' });`,
+});
+
+test('a replaced session provider cannot unregister the active provider', async () => {
+  const { createApiConfiguration, isApiSessionCurrent, setApiAuthAdapter } = await import('../src/api.ts');
+  const adapter = (id, token) => ({
+    isCurrent: candidate => candidate === id,
+    getAccessToken: async () => token,
+    refreshAccessToken: async () => token,
+  });
+  const removePrevious = setApiAuthAdapter(adapter('previous', 'old'));
+  const removeCurrent = setApiAuthAdapter(adapter('current', 'replacement'));
+  const previous = createApiConfiguration({ sessionId: 'previous' });
+  const current = createApiConfiguration({ sessionId: 'current' });
+
+  removePrevious();
+  assert.equal(isApiSessionCurrent('current'), true);
+  assert.deepEqual(await (await current.fetchApi(path)).json(), { authenticated: true });
+  await assert.rejects(previous.fetchApi(path), ApiSessionError);
+
+  removeCurrent();
+  assert.equal(isApiSessionCurrent('current'), false);
+  await assert.rejects(current.fetchApi(path), ApiSessionError);
+});
 
 function fixture(handle, timeout, observe) {
   let currentSession = session.sessionId;

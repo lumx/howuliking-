@@ -426,7 +426,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       return task;
     }
 
-    setApiAuthAdapter({
+    const releaseApiAuth = setApiAuthAdapter({
       isCurrent: (id) => active && !signingOut.current && scope.current?.id === id,
       async getAccessToken(id) {
         if (!active || signingOut.current || scope.current?.id !== id) return undefined;
@@ -582,7 +582,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       restoreSession.current = undefined;
       applySessionRef.current = undefined;
       clearLocalSession.current = undefined;
-      setApiAuthAdapter(undefined);
+      releaseApiAuth();
     };
   }, [restoreDemo]);
 

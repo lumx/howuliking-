@@ -5,7 +5,7 @@ import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from '
 import { CommonActions } from 'expo-router/react-navigation';
 import { FeedList } from '@/components/feed-cards';
 import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type HomeView } from '@/components/feed-filters';
-import { Bulletin, IconSticker } from '@/components/gallery-art';
+import { Bulletin, IconSticker, Wordmark } from '@/components/gallery-art';
 import { GalleryIcon } from '@/components/gallery-icon';
 import { ActionRow } from '@/components/action-row';
 import { Button, Card, IconButton, KeyboardLayout, Notice, Screen, SearchToggleButton, Segments } from '@/components/ui';
@@ -118,10 +118,7 @@ function HomeScreen({ accountId }: { accountId?: string }) {
   return (
     <Screen tab accent="home">
       <View style={styles.header}>
-        <View accessible accessibilityRole="header" accessibilityLabel="how u liking?" style={styles.brandRow}>
-          <Text maxFontSizeMultiplier={1.35} style={styles.brand}>how u liking</Text>
-          <View style={styles.markTile}><Text maxFontSizeMultiplier={1.35} style={[styles.brand, styles.mark]}>?</Text></View>
-        </View>
+        <Wordmark />
         <View style={styles.headerActions}>
           {!showingRounds && <SearchToggleButton label="Search rounds" open={searchOpen} onPress={() => {
               if (searchOpen) feed.setSearch('');
@@ -226,15 +223,11 @@ function HomeEmpty({ view, noFriends, draft }: { view: HomeView; noFriends: bool
 
 const useStyles = themedStyles((colors) => ({
   header: { minHeight: 64, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  brand: { ...typography.heading, fontSize: 25, lineHeight: 31, letterSpacing: -1.3, color: colors.ink, fontWeight: '800', flexShrink: 1 },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   bell: { backgroundColor: colors.paper, borderColor: colors.line, borderWidth: 1, borderRadius: 25 },
   bellBadge: { position: 'absolute', top: -4, right: -4, minWidth: 19, minHeight: 19, paddingHorizontal: 4, borderRadius: 12,
     alignItems: 'center', justifyContent: 'center', backgroundColor: colors.action },
   bellBadgeText: { fontSize: 11, lineHeight: 15, fontWeight: '700', color: colors.onAction },
-  brandRow: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 2 },
-  markTile: { borderRadius: 4, paddingHorizontal: 4, backgroundColor: colors.goldSurface },
-  mark: { color: colors.onGold },
   emptyCard: { backgroundColor: colors.paper, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md },
   emptyIcon: { width: 52, height: 52, borderRadius: radius.surface, backgroundColor: colors.actionSoft, alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { ...typography.heading, color: colors.ink },
