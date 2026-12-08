@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -236,7 +237,7 @@ class PushQueueTest {
     void lateUnregistrationRetriesTheRotatedTokenWithTheSameDispatchId() {
         UUID device = queueRequest(1);
         var attempts = new ArrayList<PushQueue.Delivery>();
-        var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters)), new PushQueue(jdbc), telemetry,
+        var worker = new DispatchWorker(new IntentFanout(jdbc), new PushQueue(jdbc), telemetry,
                 jobs -> () -> {
                     var job = jobs.getFirst();
                     attempts.add(job);
@@ -297,7 +298,7 @@ class PushQueueTest {
             attempts.add(jobs.getFirst().dispatchId());
             return new PushGateway.SendResult(List.of(PushGateway.Outcome.ACCEPTED));
         };
-        var fanout = new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters));
+        var fanout = new IntentFanout(jdbc);
         var interrupted = org.mockito.Mockito.spy(new PushQueue(jdbc));
         org.mockito.Mockito.doThrow(new IllegalStateException("acknowledgement fixture")).when(interrupted)
                 .completeBatch(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyList());
@@ -319,7 +320,7 @@ class PushQueueTest {
         var attempted = new EnumMap<PushGateway.Outcome, UUID>(PushGateway.Outcome.class);
         org.mockito.Mockito.doThrow(new IllegalStateException("cleanup fixture")).when(queue)
                 .removeInvalidDevice(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
-        var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters)), queue, telemetry, jobs -> () -> new PushGateway.SendResult(
+        var worker = new DispatchWorker(new IntentFanout(jdbc), queue, telemetry, jobs -> () -> new PushGateway.SendResult(
                 jobs.stream().map(job -> {
                     if (job.deviceId().equals(device)) return PushGateway.Outcome.RETRY;
                     var outcome = List.of(PushGateway.Outcome.INVALID_DEVICE, PushGateway.Outcome.ACCEPTED,
@@ -349,14 +350,10 @@ class PushQueueTest {
     }
 
     @Test
-    void staleCacheAndRepeatedHintsPreserveTheEventAudience() {
+    void repeatedHintsPreserveTheEventAudienceAndCurrentPreferences() {
         UUID user = jdbc.sql("insert into accounts(id, auth_subject) values (gen_random_uuid(), :sub) returning id")
                 .param("sub", UUID.randomUUID().toString()).query(UUID.class).single();
-        var cache = new SubscriptionCache(jdbc, redis, meters);
         UUID kept = register(user);
-        var before = cache.resolve(Map.of(user, revision(user))).getFirst();
-        assertThat(before.devices()).containsExactly(kept);
-        assertThat(redis.opsForValue().get("hul:push:subscriptions:v1:" + user)).isEqualTo(before.encode());
 
         UUID other = register(user);
         UUID rebound = register(user);
@@ -376,7 +373,7 @@ class PushQueueTest {
         register(user);
         jdbc.sql("update push_devices set session_id=gen_random_uuid() where id=:id").param("id", rebound).update();
 
-        var fanout = new IntentFanout(jdbc, cache);
+        var fanout = new IntentFanout(firebaseRoleJdbc);
         fanout.expandHint(batch);
         fanout.expandHint(batch);
         assertThat(jdbc.sql("select device_id from push_deliveries where activity_id=:id")
@@ -384,12 +381,16 @@ class PushQueueTest {
         assertThat(jdbc.sql("select distinct origin_trace_id || origin_span_id from push_deliveries where activity_id=:id")
                 .param("id", activity).query(String.class).single()).isEqualTo("a".repeat(32) + "b".repeat(16));
         jdbc.sql("insert into notification_preferences(user_id, round_updates) values (:user, false)").param("user", user).update();
-        cache.refreshChanged();
-        var refreshed = cache.resolve(Map.of(user, revision(user))).getFirst();
-        assertThat(refreshed.categories()).isEqualTo(3);
-        assertThat(refreshed.revision()).isNotEqualTo(before.revision());
-        assertThat(redis.opsForValue().get("hul:push:subscriptions:v1:" + user)).isEqualTo(refreshed.encode());
-        jdbc.sql("delete from activity_items where id=:id").param("id", activity).update();
+        UUID muted = jdbc.sql("""
+                insert into activity_items(user_id, kind, entity_id) values (:user,'FIRST_BALLOT', gen_random_uuid()) returning id
+                """).param("user", user).query(UUID.class).single();
+        jdbc.sql("insert into notification_intents(activity_id,batch_id) values (:activity,:batch)")
+                .param("activity", muted).param("batch", batch).update();
+        assertThat(fanout.expandHint(batch)).isEqualTo(1);
+        assertThat(jdbc.sql("select count(*) from push_deliveries where activity_id=:id")
+                .param("id", muted).query(Integer.class).single()).isZero();
+        jdbc.sql("delete from activity_items where id in (:first,:second)")
+                .param("first", activity).param("second", muted).update();
     }
 
     @Test
@@ -407,7 +408,7 @@ class PushQueueTest {
         jdbc.sql("insert into notification_intents(activity_id,batch_id) values (:activity,:batch)")
                 .param("activity", secondActivity).param("batch", otherBatch).update();
 
-        var fanout = new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters));
+        var fanout = new IntentFanout(jdbc);
         fanout.expandHint(hintedBatch);
         assertThat(jdbc.sql("select count(*) from push_deliveries where activity_id=:activity")
                 .param("activity", firstActivity).query(Integer.class).single()).isEqualTo(1);
@@ -435,7 +436,7 @@ class PushQueueTest {
         jdbc.sql("update push_deliveries set attempts=:attempts where device_id=:device")
                 .param("attempts", PushQueue.MAX_ATTEMPTS - 1).param("device", exhaustedDevice).update();
         var calls = new ArrayList<Integer>();
-        var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters)),
+        var worker = new DispatchWorker(new IntentFanout(jdbc),
                 new PushQueue(jdbc), telemetry, jobs -> () -> {
                     calls.add(jobs.size());
                     var outcomes = jobs.stream().map(job -> job.deviceId().equals(retryDevice)
@@ -470,7 +471,7 @@ class PushQueueTest {
         var firstQueue = new PushQueue(jdbc, false, project);
         var secondQueue = new PushQueue(jdbc, false, project);
         Instant cooldown = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusSeconds(180);
-        var fanout = new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters));
+        var fanout = new IntentFanout(jdbc);
         var firstCalls = new ArrayList<Integer>();
         var first = new DispatchWorker(fanout, firstQueue, telemetry, jobs -> () -> {
             firstCalls.add(jobs.size());
@@ -538,34 +539,36 @@ class PushQueueTest {
     }
 
     @Test
-    void lostHintAndUnavailableRedisRecoverThroughThePrimary() {
+    void lostHintRecoversThroughThePrimaryWhileRedisIsDown() {
         UUID device = queueRequest(1);
         UUID activity = jdbc.sql("delete from push_deliveries where device_id=:id returning activity_id")
                 .param("id", device).query(UUID.class).single();
         jdbc.sql("insert into notification_intents(activity_id, batch_id) values (:id, gen_random_uuid())")
                 .param("id", activity).update();
-        var offline = org.mockito.Mockito.mock(StringRedisTemplate.class);
-        org.mockito.Mockito.when(offline.opsForValue()).thenThrow(
-                new org.springframework.data.redis.RedisConnectionFailureException("offline fixture"));
         var accepted = new ArrayList<UUID>();
         var sample = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
-        var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, offline, sample)), new PushQueue(jdbc),
+        var worker = new DispatchWorker(new IntentFanout(jdbc), new PushQueue(jdbc),
                 new PushTelemetry(sample, io.opentelemetry.api.OpenTelemetry.noop()),
                 jobs -> () -> new PushGateway.SendResult(jobs.stream().map(job -> {
                     accepted.add(job.dispatchId());
                     return PushGateway.Outcome.ACCEPTED;
                 }).toList()), scheduler);
-        worker.recover();
-        worker.recover();
+        var docker = redisServer.getDockerClient();
+        String redisId = redisServer.getContainerId();
+        docker.pauseContainerCmd(redisId).exec();
+        try {
+            worker.recover();
+            worker.recover();
+        } finally {
+            docker.unpauseContainerCmd(redisId).exec();
+            org.awaitility.Awaitility.await().atMost(10, TimeUnit.SECONDS).ignoreExceptions()
+                    .until(() -> "PONG".equals(redis.execute((RedisCallback<String>) connection -> connection.ping())));
+        }
         assertThat(accepted).hasSize(1);
         assertThat(sample.counter("push.worker.wakeups", "source", "poll", "result", "worked").count()).isEqualTo(1);
         assertThat(sample.counter("push.worker.wakeups", "source", "poll", "result", "idle").count()).isEqualTo(1);
         assertThat(sample.counter("push.intents.expanded", "source", "poll").count()).isEqualTo(1);
         assertThat(sample.counter("push.deliveries.claimed", "source", "poll").count()).isEqualTo(1);
-        assertThat(sample.counter("push.subscription.lookups", "result", "unavailable").count()).isEqualTo(1);
-        assertThat(sample.counter("push.redis.failures", "operation", "read").count()).isEqualTo(1);
-        assertThat(sample.timer("push.redis.operation", "operation", "read").count()).isEqualTo(1);
-        assertThat(sample.timer("push.redis.operation", "operation", "fill").count()).isZero();
         assertThat(jdbc.sql("select count(*) from notification_intents where activity_id=:id")
                 .param("id", activity).query(Integer.class).single()).isZero();
         assertThat(jdbc.sql("select count(*) from push_deliveries where activity_id=:id")
@@ -577,8 +580,7 @@ class PushQueueTest {
         var delivered = new CountDownLatch(1);
         var sample = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
         var localTelemetry = new PushTelemetry(sample, io.opentelemetry.api.OpenTelemetry.noop());
-        var cache = new SubscriptionCache(jdbc, redis, sample);
-        var worker = new DispatchWorker(new IntentFanout(jdbc, cache), new PushQueue(jdbc), localTelemetry, jobs -> () -> {
+        var worker = new DispatchWorker(new IntentFanout(jdbc), new PushQueue(jdbc), localTelemetry, jobs -> () -> {
             delivered.countDown();
             return new PushGateway.SendResult(java.util.Collections.nCopies(jobs.size(), PushGateway.Outcome.ACCEPTED));
         }, scheduler);
@@ -600,10 +602,49 @@ class PushQueueTest {
             assertThat(sample.counter("push.intents.expanded", "source", "hint").count()).isEqualTo(1);
             assertThat(sample.counter("push.deliveries.claimed", "source", "hint").count()).isEqualTo(1);
             assertThat(sample.counter("push.worker.wakeups", "source", "poll", "result", "worked").count()).isZero();
-            assertThat(sample.timer("push.redis.operation", "operation", "read").count()).isEqualTo(1);
-            assertThat(sample.timer("push.redis.operation", "operation", "fill").count()).isPositive();
         } finally {
             listener.close();
+        }
+    }
+
+    @Test
+    void hintDuringPartialBatchSchedulesAnotherDrain() throws Exception {
+        UUID first = queueRequest(1);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var worker = new DispatchWorker(new IntentFanout(jdbc), new PushQueue(jdbc), telemetry, jobs -> () -> {
+            if (jobs.stream().anyMatch(job -> job.deviceId().equals(first))) {
+                entered.countDown();
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("fixture wait expired");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+            }
+            return new PushGateway.SendResult(jobs.stream().map(job -> PushGateway.Outcome.ACCEPTED).toList());
+        }, scheduler);
+
+        try (var caller = Executors.newSingleThreadExecutor()) {
+            var sending = caller.submit(worker::recover);
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                UUID second = queueRequest(1);
+                UUID activity = jdbc.sql("delete from push_deliveries where device_id=:id returning activity_id")
+                        .param("id", second).query(UUID.class).single();
+                UUID batch = UUID.randomUUID();
+                jdbc.sql("insert into notification_intents(activity_id,batch_id) values (:activity,:batch)")
+                        .param("activity", activity).param("batch", batch).update();
+                worker.wake(batch);
+                release.countDown();
+                sending.get(5, TimeUnit.SECONDS);
+                org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> jdbc.sql("""
+                        select not exists(select from notification_intents where activity_id=:activity)
+                            and not exists(select from push_deliveries where activity_id=:activity)
+                        """).param("activity", activity).query(Boolean.class).single());
+            } finally {
+                release.countDown();
+            }
         }
     }
 
@@ -614,7 +655,7 @@ class PushQueueTest {
         UUID activity = jdbc.sql("select activity_id from push_deliveries where device_id=:device")
                 .param("device", device).query(UUID.class).single();
         var sent = new AtomicInteger();
-        var worker = new DispatchWorker(new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters)),
+        var worker = new DispatchWorker(new IntentFanout(jdbc),
                 new PushQueue(jdbc), telemetry, jobs -> () -> {
                     sent.addAndGet((int) jobs.stream().filter(job -> activity.equals(job.activityId())).count());
                     return new PushGateway.SendResult(
@@ -716,7 +757,7 @@ class PushQueueTest {
         var queue = new PushQueue(jdbc);
         UUID claim = UUID.randomUUID();
         try {
-            new IntentFanout(jdbc, new SubscriptionCache(jdbc, redis, meters)).expandHint(batch);
+            new IntentFanout(jdbc).expandHint(batch);
             queue.claimDue(claim);
             assertThat(queue.forDispatch(claim)).filteredOn(job -> job.activityId().equals(activity))
                     .singleElement().matches(job -> job.deviceId().equals(updated) && job.eligible());
@@ -803,7 +844,7 @@ class PushQueueTest {
                     .param("id", next).param("batch", batch).update();
             restored.sql("insert into push_devices(id,user_id,token) values(gen_random_uuid(),:user,gen_random_uuid()::text)")
                     .param("user", owner).update();
-            new IntentFanout(restored, new SubscriptionCache(restored, redis, meters)).expandHint(batch);
+            new IntentFanout(restored).expandHint(batch);
             assertThat(restored.sql("select device_id from push_deliveries where activity_id=:id")
                     .param("id", next).query(UUID.class).list()).containsExactlyInAnyOrder(kept, late, queued);
         } finally {
@@ -864,11 +905,6 @@ class PushQueueTest {
     private static void runPostgres(String... command) throws Exception {
         var result = postgres.execInContainer(command);
         assertThat(result.getExitCode()).as("%s: %s", command[0], result.getStderr()).isZero();
-    }
-
-    private static UUID revision(UUID user) {
-        return jdbc.sql("select revision from push_subscription_versions where user_id=:user")
-                .param("user", user).query(UUID.class).single();
     }
 
     private static UUID register(UUID user) {

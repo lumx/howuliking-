@@ -324,41 +324,6 @@
       ]
     },
     {
-      "id": 8,
-      "title": "Subscription lookups",
-      "description": "Accounts resolved from Redis, primary cache misses and primary fallback during cache outages.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 37,
-        "w": 12,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (result) (increase(push_subscription_lookups_total{job=\"notifications\"}[15m]))",
-          "legendFormat": "{{result}}",
-          "editorMode": "code",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
       "id": 10,
       "title": "Database connections",
       "description": "Active and waiting connections per sender.",
@@ -368,9 +333,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 0,
         "y": 37,
-        "w": 12,
+        "w": 24,
         "h": 7
       },
       "fieldConfig": {
@@ -580,86 +545,6 @@
           "refId": "B",
           "expr": "sum by (source) (increase(push_deliveries_claimed_total{job=\"notifications\"}[15m]))",
           "legendFormat": "{{source}} · claims",
-          "editorMode": "code",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 17,
-      "title": "Subscription cache operation P96",
-      "description": "Client-side elapsed time per batched read or pipelined cache fill, including failed attempts. Gaps mean no observations in the window. Reads served from the primary during backoff bypass Redis.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 64,
-        "w": 12,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "histogram_quantile(0.96, sum by (le, operation) (rate(push_redis_operation_seconds_bucket{job=\"notifications\"}[15m])))",
-          "legendFormat": "{{operation}}",
-          "editorMode": "code",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 18,
-      "title": "Subscription cache calls and failures",
-      "description": "Estimated attempted Redis operations and failures over 15 minutes. A single operation can resolve several accounts. Subscription lookups shows how many accounts used the primary.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 64,
-        "w": 12,
-        "h": 7
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (operation) (increase(push_redis_operation_seconds_count{job=\"notifications\"}[15m]))",
-          "legendFormat": "{{operation}} · attempted",
-          "editorMode": "code",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "sum by (operation) (increase(push_redis_failures_total{job=\"notifications\"}[15m]))",
-          "legendFormat": "{{operation}} · failed",
           "editorMode": "code",
           "datasource": {
             "type": "prometheus",

@@ -47,7 +47,6 @@ management:
   metrics.distribution.slo:
     push.batch.local: 10ms,25ms,50ms,100ms,250ms,500ms,750ms,1s,2s,5s
     push.provider.wait: 25ms,100ms,250ms,500ms,750ms,1s,2s,5s,15s,60s,120s
-    push.redis.operation: 1ms,5ms,10ms,25ms,100ms,250ms,500ms,1s
   otlp.metrics.export.enabled: false
   logging.export.otlp.enabled: false
   tracing:

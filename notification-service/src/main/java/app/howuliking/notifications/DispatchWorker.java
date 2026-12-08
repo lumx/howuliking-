@@ -32,6 +32,7 @@ class DispatchWorker {
     private final PushTelemetry telemetry;
     private final TaskScheduler scheduler;
     private final ReentrantLock activeBatch = new ReentrantLock();
+    private final AtomicBoolean rescanRequested = new AtomicBoolean();
     private final AtomicBoolean continuationPending = new AtomicBoolean();
     private volatile boolean stopping;
 
@@ -53,6 +54,15 @@ class DispatchWorker {
         } catch (RuntimeException logged) {
             // The durable lease and recovery poll handle unsuccessful attempts.
         }
+    }
+
+    void requestRescan() {
+        rescanRequested.set(true);
+        scheduleRescanIfIdle();
+    }
+
+    private void scheduleRescanIfIdle() {
+        if (!activeBatch.isLocked() && rescanRequested.getAndSet(false)) scheduleContinuation();
     }
 
     private void scheduleContinuation() {
@@ -87,6 +97,7 @@ class DispatchWorker {
         String source = hintedBatch == null ? "poll" : "hint";
         if (!activeBatch.tryLock()) {
             telemetry.wakeup(source, "coalesced");
+            requestRescan();
             return false;
         }
         String result = "idle";
@@ -121,6 +132,7 @@ class DispatchWorker {
             throw failure;
         } finally {
             activeBatch.unlock();
+            scheduleRescanIfIdle();
             telemetry.wakeup(source, result);
         }
     }

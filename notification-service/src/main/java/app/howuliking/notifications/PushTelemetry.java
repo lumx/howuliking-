@@ -42,7 +42,7 @@ class PushTelemetry {
             meters.counter("push.intents.expanded", "source", source);
             meters.counter("push.deliveries.claimed", "source", source);
         }
-        for (String stage : List.of("dispatch", "queue", "subscriptions")) meters.counter("push.worker.failures", "stage", stage);
+        for (String stage : List.of("dispatch", "queue")) meters.counter("push.worker.failures", "stage", stage);
     }
 
     <T> T consume(List<PushQueue.Delivery> jobs, Instant startedAt, Supplier<T> work) {

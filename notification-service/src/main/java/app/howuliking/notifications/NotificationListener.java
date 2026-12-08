@@ -26,7 +26,10 @@ class NotificationListener {
     NotificationListener(RedisConnectionFactory connections, DispatchWorker worker, PushTelemetry telemetry) {
         callbacks = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
                 Thread.ofPlatform().name("notification-hint").factory(), (task, executor) -> {
-                    if (!executor.isShutdown()) telemetry.wakeup("hint", "coalesced");
+                    if (!executor.isShutdown()) {
+                        telemetry.wakeup("hint", "coalesced");
+                        worker.requestRescan();
+                    }
                 });
         listener.setConnectionFactory(connections);
         listener.setTaskExecutor(callbacks);
