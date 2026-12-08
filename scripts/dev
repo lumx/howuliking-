@@ -193,17 +193,18 @@ case "${1:-}" in
             pnpm --filter @howuliking/mobile exec expo start --dev-client
         fi
         ;;
+    release:check) exec bash scripts/test-workstation-release ;;
     check)
         "$0" api:generate client
         "$0" backend:verify
         python3 scripts/export-ui-icons.py --check
         pnpm typecheck
         pnpm --filter @howuliking/mobile lint
-        node --experimental-strip-types --test apps/mobile/test/*.test.mjs
+        pnpm --filter @howuliking/mobile test
         ;;
     *)
         cat >&2 <<EOF
-Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|backend:verify|check}
+Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|backend:verify|check|release:check}
        $0 api:generate [java|client]
        $0 {notifications|moderation}:{up|down}
        $0 {backend|mobile|ios|android} [local|dev|prod]

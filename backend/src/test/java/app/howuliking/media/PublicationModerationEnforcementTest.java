@@ -1,12 +1,13 @@
 package app.howuliking.media;
 
+import org.springframework.context.annotation.Import;
+import app.howuliking.PostgresTestConfiguration;
 import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
-import app.howuliking.BetaTestImages;
 import app.howuliking.media.ContentScreeningService.TextSurface;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -20,15 +21,12 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@Testcontainers
+@Import(PostgresTestConfiguration.class)
 @ActiveProfiles("local")
 @SpringBootTest(properties = {
         "rating.moderation-shadow.enabled=false",
@@ -36,7 +34,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "logging.file.name="
 })
 class PublicationModerationEnforcementTest {
-    @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final AtomicReference<String> REPLY = new AtomicReference<>("allow");
     private static HttpServer model;
@@ -70,12 +67,6 @@ class PublicationModerationEnforcementTest {
         model.start();
         properties.add("rating.moderation-shadow.text-url",
                 () -> "http://127.0.0.1:" + model.getAddress().getPort());
-        properties.add("spring.datasource.url", postgres::getJdbcUrl);
-        properties.add("spring.datasource.username", postgres::getUsername);
-        properties.add("spring.datasource.password", postgres::getPassword);
-        properties.add("spring.flyway.url", postgres::getJdbcUrl);
-        properties.add("spring.flyway.user", postgres::getUsername);
-        properties.add("spring.flyway.password", postgres::getPassword);
     }
 
     @AfterAll

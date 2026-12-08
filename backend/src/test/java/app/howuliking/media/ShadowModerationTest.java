@@ -1,5 +1,7 @@
 package app.howuliking.media;
 
+import org.springframework.context.annotation.Import;
+import app.howuliking.PostgresTestConfiguration;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.nio.file.Files;
@@ -11,7 +13,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
-import app.howuliking.BetaTestImages;
 import app.howuliking.generated.model.MediaUploadFile;
 import app.howuliking.generated.model.MediaUploadInput;
 import app.howuliking.generated.model.MediaUploadKind;
@@ -34,9 +35,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,14 +49,13 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@Testcontainers
+@Import(PostgresTestConfiguration.class)
 @ActiveProfiles("local")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {"rating.moderation-shadow.enabled=true", "logging.file.name=",
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111"})
 class ShadowModerationTest {
     private static final UUID MODERATOR = UUID.fromString("11111111-1111-1111-1111-111111111111");
-    @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
     static final AtomicReference<String> reply = new AtomicReference<>("allow");
     static final ObjectMapper json = new ObjectMapper();
     static HttpServer model;
@@ -95,12 +92,6 @@ class ShadowModerationTest {
         });
         model.start();
         properties.add("rating.moderation-shadow.text-url", () -> "http://127.0.0.1:" + model.getAddress().getPort());
-        properties.add("spring.datasource.url", postgres::getJdbcUrl);
-        properties.add("spring.datasource.username", postgres::getUsername);
-        properties.add("spring.datasource.password", postgres::getPassword);
-        properties.add("spring.flyway.url", postgres::getJdbcUrl);
-        properties.add("spring.flyway.user", postgres::getUsername);
-        properties.add("spring.flyway.password", postgres::getPassword);
     }
 
     @AfterAll static void stop() { if (model != null) model.stop(0); }

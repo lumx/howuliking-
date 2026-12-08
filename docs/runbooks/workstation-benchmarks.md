@@ -686,6 +686,8 @@ The association check should eventually show the API hostname as `verified`. Tes
 
 ## Start the stack and verify recovery
 
+Use `./scripts/dev release:check` from the checkout to verify chart fixtures, release packaging, edge probes, and alerts before a rehearsal. The `lint` command below is the chart-only check for the rehearsal workflow. [Release check tools](../../README.md#verify)
+
 Build the rehearsal from this checkout. The chart creates its own labeled namespace through the launcher. Services use ClusterIP addresses. The default policy admits namespace pods. Native placement also permits the Mac’s private address to reach the specific dependency ports it needs. The forward binds private HTTPS to loopback. Use loopback for the forwarded smoke and fault drill. For capacity runs, point the Linux runner directly at the ingress Service IP. Trust only the generated CA for those requests. Use the private runner host mappings described [below](#prepare-the-linux-runner) before starting the smoke.
 
 ```sh

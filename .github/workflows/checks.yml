@@ -34,30 +34,11 @@ jobs:
           echo '896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea  helm-v3.22.1-linux-amd64.tar.gz' | sha256sum -c -
           tar -xzf helm-v3.22.1-linux-amd64.tar.gz linux-amd64/helm
           echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
-      - name: Check deployment, Android signatures and admission
+      - name: Install release test dependencies
+        run: |
+          python3 -m pip install --no-deps --only-binary=:all: --target "$RUNNER_TEMP/workstation-test-deps" PyYAML==6.0.3
+          echo "PYTHONPATH=$RUNNER_TEMP/workstation-test-deps" >> "$GITHUB_ENV"
+      - name: Verify the workstation release
         env:
           WORKSTATION_REQUIRE_ANDROID_TOOLS: "1"
-        run: |
-          python3 scripts/workstation-release-docs.py --check .
-          python3 -m pip install --no-deps --only-binary=:all: --target "$RUNNER_TEMP/workstation-test-deps" PyYAML==6.0.3
-          export PYTHONPATH="$RUNNER_TEMP/workstation-test-deps${PYTHONPATH:+:$PYTHONPATH}"
-          for suite in scripts/test-workstation-*.py; do python3 "$suite"; done
-          scripts/workstation-bench lint
-      - name: Exercise packaged chart and verify recovery tools
-        env:
-          WORKSTATION_REHEARSAL_CERT: "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB"
-        run: |
-          scripts/workstation-release "$RUNNER_TEMP/bundle"
-          cd "$RUNNER_TEMP/bundle"
-          sha256sum --quiet -c SHA256SUMS
-          test -s scripts/restore-push-audience.sql
-      - name: Exercise public HTTPS probes against a local TLS origin
-        run: |
-          image=$(awk '$1 == "blackbox:" && $2 ~ /@sha256:/ {print $2}' config/benchmarks/workstation/chart/values.yaml)
-          docker run --rm --network none --entrypoint /bin/cat "$image" /bin/blackbox_exporter > "$RUNNER_TEMP/blackbox_exporter"
-          chmod 700 "$RUNNER_TEMP/blackbox_exporter"
-          python3 config/observability/tests/public-probes.py "$RUNNER_TEMP/blackbox_exporter"
-      - name: Test alert rules with the deployed Prometheus version
-        run: |
-          image=$(awk '$1 == "prometheus:" && $2 ~ /@sha256:/ {print $2}' config/benchmarks/workstation/chart/values.yaml)
-          docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint /bin/promtool --volume "$PWD/config:/config:ro" "$image" test rules /config/observability/tests/{analytics,push,redis,workstation}-alerts.yaml
+        run: ./scripts/dev release:check

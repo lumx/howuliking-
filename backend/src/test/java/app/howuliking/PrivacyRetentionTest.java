@@ -1,5 +1,6 @@
 package app.howuliking;
 
+import org.springframework.context.annotation.Import;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -19,14 +20,8 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.test.context.TestSecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
-// Close the scheduled workers and connection pool before the class-scoped database stops.
-@Testcontainers
+@Import(PostgresTestConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
@@ -35,19 +30,6 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 })
 @ActiveProfiles("local")
 class PrivacyRetentionTest {
-    @Container
-    static final PostgreSQLContainer postgres = BetaTestImages.postgres();
-
-    @DynamicPropertySource
-    static void connect(DynamicPropertyRegistry properties) {
-        properties.add("spring.datasource.url", postgres::getJdbcUrl);
-        properties.add("spring.datasource.username", postgres::getUsername);
-        properties.add("spring.datasource.password", postgres::getPassword);
-        properties.add("spring.flyway.url", postgres::getJdbcUrl);
-        properties.add("spring.flyway.user", postgres::getUsername);
-        properties.add("spring.flyway.password", postgres::getPassword);
-    }
-
     @Autowired JdbcClient jdbc;
     @Autowired PeopleService people;
     @Autowired ModerationController moderation;

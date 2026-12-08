@@ -1,0 +1,51 @@
+appId: com.howuliking.app.local
+name: Submit zero and recover the saved ballot after relaunch
+---
+- tapOn:
+    id: auth-code
+- inputText: ${code}
+- hideKeyboard
+- tapOn:
+    id: auth-verify
+- scrollUntilVisible:
+    element:
+      id: round-ballot-question-1-score-0
+    direction: DOWN
+- tapOn:
+    id: round-ballot-question-1-score-0
+- scrollUntilVisible:
+    element:
+      id: round-ballot-question-2-score-5
+    direction: DOWN
+- tapOn:
+    id: round-ballot-question-2-score-5
+- scrollUntilVisible:
+    element:
+      id: round-ballot-question-3-score-4
+    direction: DOWN
+- tapOn:
+    id: round-ballot-question-3-score-4
+- scrollUntilVisible:
+    element:
+      id: round-ballot-review
+    direction: DOWN
+- tapOn:
+    id: round-ballot-review
+- scrollUntilVisible:
+    element:
+      id: round-ballot-submit
+    direction: DOWN
+- tapOn:
+    id: round-ballot-submit
+- scrollUntilVisible:
+    element:
+      id: round-results-question-1-own-score
+      text: 'Your rating for .*, 0 out of 5 stars'
+    direction: DOWN
+- stopApp
+- openLink: howuliking-local://r/${roundId}
+- scrollUntilVisible:
+    element:
+      id: round-results-question-1-own-score
+      text: 'Your rating for .*, 0 out of 5 stars'
+    direction: DOWN

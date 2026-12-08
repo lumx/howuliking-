@@ -9,7 +9,10 @@
     "ios": "expo run:ios",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test": "pnpm run test:node && pnpm run test:ui",
+    "test:node": "node --experimental-strip-types --test test/*.test.mjs",
+    "test:ui": "jest --runInBand"
   },
   "dependencies": {
     "@howuliking/api-client": "workspace:*",
@@ -46,9 +49,13 @@
   },
   "devDependencies": {
     "@expo/plist": "^0.10.2",
+    "@react-native/jest-preset": "0.88.1",
+    "@testing-library/react-native": "14.0.0",
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
+    "jest": "30.5.2",
+    "jest-expo": "58.0.15",
     "typescript": "~6.0.3"
   }
 }

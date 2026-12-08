@@ -1,5 +1,7 @@
 package app.howuliking.media;
 
+import org.springframework.context.annotation.Import;
+import app.howuliking.PostgresTestConfiguration;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -16,7 +18,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 
 import app.howuliking.ApiFailure;
-import app.howuliking.BetaTestImages;
 import app.howuliking.WriteReplay;
 import app.howuliking.generated.model.MediaThumbnailCrop;
 import app.howuliking.generated.model.MediaUploadFile;
@@ -31,12 +32,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -45,11 +41,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-@Testcontainers
+@Import(PostgresTestConfiguration.class)
 @ActiveProfiles("local")
 @SpringBootTest(properties = {"rating.moderation.observe-only=true", "logging.file.name="})
 class PhotoObservationJobTest {
-    @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
     @Autowired JdbcClient jdbc;
     @Autowired PhotoObservationJob observations;
     @Autowired MediaUploadJob uploads;
@@ -61,16 +56,6 @@ class PhotoObservationJobTest {
     @MockitoBean MediaStorageConfiguration.ObjectStore storage;
     @MockitoBean TaskScheduler scheduler;
     UUID owner;
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry properties) {
-        properties.add("spring.datasource.url", postgres::getJdbcUrl);
-        properties.add("spring.datasource.username", postgres::getUsername);
-        properties.add("spring.datasource.password", postgres::getPassword);
-        properties.add("spring.flyway.url", postgres::getJdbcUrl);
-        properties.add("spring.flyway.user", postgres::getUsername);
-        properties.add("spring.flyway.password", postgres::getPassword);
-    }
 
     @BeforeEach void start() {
         jdbc.sql("truncate accounts cascade").update();

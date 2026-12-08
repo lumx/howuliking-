@@ -1,12 +1,13 @@
 package app.howuliking.templates;
 
+import org.springframework.context.annotation.Import;
+import app.howuliking.PostgresTestConfiguration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
-import app.howuliking.BetaTestImages;
 import app.howuliking.generated.model.PublishRoundRequest;
 import app.howuliking.generated.model.RecipientSelection;
 import app.howuliking.rounds.RoundService;
@@ -19,35 +20,19 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@Testcontainers
+@Import(PostgresTestConfiguration.class)
 @ActiveProfiles("local")
 @SpringBootTest(properties = {"rating.moderation.observe-only=true", "rating.screened-terms=fixture phrase"})
 class ObserveOnlyTextTest {
-    @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
     @Autowired JdbcClient jdbc;
     @Autowired TemplateService templates;
     @Autowired RoundService rounds;
     @MockitoBean TaskScheduler scheduler;
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry p) {
-        p.add("spring.datasource.url", postgres::getJdbcUrl);
-        p.add("spring.datasource.username", postgres::getUsername);
-        p.add("spring.datasource.password", postgres::getPassword);
-        p.add("spring.flyway.url", postgres::getJdbcUrl);
-        p.add("spring.flyway.user", postgres::getUsername);
-        p.add("spring.flyway.password", postgres::getPassword);
-    }
 
     @Test
     void flaggedRoundPublishesOnceAndStillRequiresAnEligibleAudience() {

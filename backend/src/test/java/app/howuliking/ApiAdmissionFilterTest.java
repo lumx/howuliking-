@@ -49,10 +49,12 @@ class ApiAdmissionFilterTest {
             try {
                 assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
                 var shedBallot = request("PUT", BALLOT, (input, response) -> calls.incrementAndGet());
-                assertThat(shedBallot.getStatus()).isEqualTo(503);
-                assertThat(shedBallot.getHeader("Retry-After")).isEqualTo("1");
-                assertThat(shedBallot.getHeader("Cache-Control")).isEqualTo("no-store");
-                assertThat(json.readTree(shedBallot.getContentAsString()).path("code").asString()).isEqualTo("API_BUSY");
+                var refusal = RoundApiExamples.example("admissionRefusal");
+                assertThat(shedBallot.getStatus()).isEqualTo(refusal.path("status").asInt());
+                refusal.path("headers").properties().forEach(header ->
+                        assertThat(shedBallot.getHeader(header.getKey())).isEqualTo(header.getValue().asString()));
+                assertThat(json.readTree(shedBallot.getContentAsString()).get("code"))
+                        .isEqualTo(refusal.path("body").get("code"));
                 assertThat(request("GET", "/v1/activity/feed", (input, response) -> calls.incrementAndGet()).getStatus())
                         .isEqualTo(503);
                 assertThat(calls.get()).isZero();

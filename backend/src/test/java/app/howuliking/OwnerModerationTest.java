@@ -1,5 +1,6 @@
 package app.howuliking;
 
+import org.springframework.context.annotation.Import;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -40,12 +41,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
-@Testcontainers
+@Import(PostgresTestConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
@@ -60,15 +58,8 @@ class OwnerModerationTest {
     private static RSAKey accessKey;
     private static HttpServer accessKeys;
     private static String issuer;
-    @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
     @DynamicPropertySource
     static void connect(DynamicPropertyRegistry properties) throws Exception {
-        properties.add("spring.datasource.url", postgres::getJdbcUrl);
-        properties.add("spring.datasource.username", postgres::getUsername);
-        properties.add("spring.datasource.password", postgres::getPassword);
-        properties.add("spring.flyway.url", postgres::getJdbcUrl);
-        properties.add("spring.flyway.user", postgres::getUsername);
-        properties.add("spring.flyway.password", postgres::getPassword);
         accessKey = new RSAKeyGenerator(2048).keyID("access-fixture").generate();
         accessKeys = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         accessKeys.createContext("/cdn-cgi/access/certs", exchange -> {

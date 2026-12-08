@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readReviewDetailPhoto } from './fixtures/review-detail-photo.mjs';
 
@@ -8,10 +12,18 @@ const auth = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_AUTH_PORT |
 const admin = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_ADMIN_PORT || 4434)}`;
 const mail = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_MAIL_PORT || 18025)}`;
 const api = `http://127.0.0.1:${Number(process.env.LOCAL_AUTH_CHECK_API_PORT || 8080)}`;
+const mobileSmoke = process.argv.includes('--mobile-smoke');
+const mobileDevice = process.env.MAESTRO_DEVICE;
+if (mobileSmoke) {
+  assert.match(mobileDevice ?? '', /^(emulator-\d+|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i,
+    'Set MAESTRO_DEVICE to the Android Emulator serial or iOS Simulator UUID.');
+  const available = spawnSync('maestro', ['--version'], { stdio: 'ignore', timeout: 15_000 });
+  assert.equal(available.status, 0, 'A working Maestro CLI is required to run the mobile smoke.');
+}
 const seedSocial = process.argv.includes('--seed-social-review');
 const moderationTrial = process.argv.includes('--moderation-trial');
 const moderationEnforcement = process.argv.includes('--moderation-enforcement');
-const seedReview = seedSocial || moderationTrial || process.argv.includes('--seed-review');
+const seedReview = mobileSmoke || seedSocial || moderationTrial || process.argv.includes('--seed-review');
 const suffix = randomUUID().slice(0, 8);
 const email = seedReview ? `review-host-${suffix}@howuliking.test` : `local-check-${randomUUID()}@howuliking.test`;
 const lastMessageByAddress = new Map();
@@ -73,7 +85,7 @@ async function nextCode(subject, address, requestedAt) {
       assert.ok(code, 'The plain-text email contains the six-digit code.');
       assert.ok(details.HTML?.includes(code), 'The HTML email contains the same code.');
       lastMessageByAddress.set(address, message.ID);
-      mailTimings.push(Math.round(observedAt - requestedAt));
+      if (requestedAt !== undefined) mailTimings.push(Math.round(observedAt - requestedAt));
       return code;
     }
     await delay(100);
@@ -159,6 +171,31 @@ async function seedSocialReview(voterToken, voterId, hostId) {
   }
   for (const [name, memberIds] of [['Karaoke crew', friends.slice(0, 2)], ['Friday regulars', friends.slice(1)]]) {
     await jsonRequest('/v1/groups', voterToken, 200, 'POST', { name, memberIds }, { 'Idempotency-Key': randomUUID() });
+  }
+}
+
+async function runMobileSmoke(voterEmail, roundId) {
+  const work = await mkdtemp(join(tmpdir(), 'howuliking-mobile-smoke-'));
+  const flow = (name, variables) => {
+    const source = fileURLToPath(new URL('../apps/mobile/e2e/' + name + '.yaml', import.meta.url));
+    const args = ['--device', mobileDevice, 'test', '--debug-output', work, '--test-output-dir', work];
+    for (const [key, value] of Object.entries({ roundId, ...variables })) args.push('-e', key + '=' + value);
+    const result = spawnSync('maestro', [...args, source], { encoding: 'utf8', timeout: 120_000 });
+    if (result.status !== 0) {
+      let detail = [result.stdout, result.stderr].filter(Boolean).join('\n');
+      for (const value of [roundId, ...Object.values(variables)]) detail = detail.replaceAll(value, '[fixture]');
+      const failures = detail.split(/\r?\n/).filter(line => /failed|error|could not|not found/i.test(line)).slice(-4);
+      const reason = result.error?.code ?? result.signal ?? `exit ${result.status}`;
+      throw new Error([`Mobile smoke failed during ${name} (${reason}).`, ...failures].join('\n'));
+    }
+  };
+  try {
+    flow('request-code', { voterEmail });
+    const code = await nextCode(emailSubjects.login, voterEmail);
+    flow('save-ballot', { code });
+    console.log('Mobile returned to the private invite, submitted zero, and recovered the saved ballot after relaunch.');
+  } finally {
+    await rm(work, { recursive: true, force: true });
   }
 }
 
@@ -375,14 +412,26 @@ try {
       title: 'Last song of the night',
       publishKey: randomUUID(),
     });
+    if (mobileSmoke) {
+      const choicePath = '/v1/me/product-analytics';
+      const choice = await jsonRequest(choicePath, voterToken, 200);
+      if (choice.available) {
+        await jsonRequest(choicePath, voterToken, 200, 'PUT', {
+          enabled: false, noticeVersion: choice.noticeVersion, revision: choice.revision,
+        });
+      }
+    }
     if (seedSocial) await seedSocialReview(voterToken, voterIdentity, identity);
     for (const session of [registered, voter, outsider]) {
       assert.equal((await revoke(session.session_token)).status, 204);
     }
     verifyIssuanceCacheHeaders();
-    seeded = true;
-    console.log(`Host ${email}\nVoter ${voterEmail}\nOutsider ${outsiderEmail}`);
-    console.log(`Voted round ${api}/r/${round.id}\nOpen round ${api}/r/${pending}`);
+    if (mobileSmoke) await runMobileSmoke(voterEmail, pending);
+    else {
+      seeded = true;
+      console.log(`Host ${email}\nVoter ${voterEmail}\nOutsider ${outsiderEmail}`);
+      console.log(`Voted round ${api}/r/${round.id}\nOpen round ${api}/r/${pending}`);
+    }
   } else {
     const login = await provider('/self-service/login/api').then((response) => response.json());
     const signedIn = await completeCodeFlow(`/self-service/login?flow=${login.id}`, { identifier: email }, emailSubjects.login);

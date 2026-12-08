@@ -1,31 +1,16 @@
 #!/usr/bin/env python3
 """Render sender modes and verify their production egress policies."""
 import ipaddress
-import shutil
-import subprocess
 import unittest
-from pathlib import Path
 
-import yaml
-
-ROOT = Path(__file__).resolve().parents[1]
-CHART = ROOT / "config/benchmarks/workstation/chart"
-IMAGES = "api migrate sender nginx kratos redis pgdog model storage prometheus grafana loki tempo alloy alertmanager blackbox postgres-exporter redis-exporter".split()
+from workstation_test_fixture import render_workstation, resource, resources
 
 
 def render(mode, monitoring):
-    cmd = ["helm", "template", "app", str(CHART), "-n", "howuliking-live",
-           "-f", str(CHART / "values-production.yaml"), "-f", str(ROOT / "config/workstation/values-invited.yaml"),
-           "--set-string", "production.origin.connectorIP=10.42.0.1,production.origin.backendCIDR=10.42.0.0/24",
-           "--set", f"production.senderMode={mode},production.observability={str(monitoring).lower()}"]
-    for image in IMAGES:
-        cmd += ["--set-string", f"images.{image}=registry.example.test/{image}@sha256:{'a' * 64}"]
-    output = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True, timeout=60).stdout
-    return [doc for doc in yaml.safe_load_all(output) if isinstance(doc, dict)]
-
-
-def get(docs, kind, name):
-    return next(doc for doc in docs if doc.get("kind") == kind and doc.get("metadata", {}).get("name") == name)
+    return resources(render_workstation(
+        "--set-string", "production.origin.connectorIP=10.42.0.1,production.origin.backendCIDR=10.42.0.0/24",
+        "--set", f"production.senderMode={mode},production.observability={str(monitoring).lower()}",
+    ))
 
 
 def allows(policy, address):
@@ -44,7 +29,6 @@ def allows(policy, address):
     return False
 
 
-@unittest.skipUnless(shutil.which("helm"), "Helm is required for rendered chart checks")
 class SenderNetworkPolicyTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -57,8 +41,8 @@ class SenderNetworkPolicyTest(unittest.TestCase):
                 with self.subTest(mode=mode, monitoring=monitoring):
                     docs = self.renders[(mode, monitoring)]
                     name = "notification-firebase-egress" if mode == "firebase" else "notification-subscriptions-egress"
-                    policy = get(docs, "NetworkPolicy", name)
-                    sender = get(docs, "Deployment", "notification-service")
+                    policy = resource(docs, "NetworkPolicy", name)
+                    sender = resource(docs, "Deployment", "notification-service")
                     self.assertEqual(sender["spec"]["template"]["metadata"]["labels"]["sender-mode"], mode)
                     self.assertEqual(policy["spec"]["podSelector"]["matchLabels"]["sender-mode"], mode)
                     rules = policy["spec"]["egress"]
@@ -74,7 +58,7 @@ class SenderNetworkPolicyTest(unittest.TestCase):
                     self.assertEqual(len(ip_rules), 2 if mode == "firebase" else 0)
 
     def test_firebase_https_allows_public_and_denies_private_special_space(self):
-        policy = get(self.renders[("firebase", True)], "NetworkPolicy", "notification-firebase-egress")
+        policy = resource(self.renders[("firebase", True)], "NetworkPolicy", "notification-firebase-egress")
         ip_rules = [rule for rule in policy["spec"]["egress"]
                     if any("ipBlock" in peer for peer in rule.get("to", []))]
         self.assertEqual(len(ip_rules), 2)

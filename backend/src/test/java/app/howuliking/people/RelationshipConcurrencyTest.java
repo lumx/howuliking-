@@ -1,6 +1,7 @@
 package app.howuliking.people;
 
-import app.howuliking.BetaTestImages;
+import org.springframework.context.annotation.Import;
+import app.howuliking.PostgresTestConfiguration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -19,15 +20,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
-// Close the scheduled workers and connection pool before the class-scoped database stops.
-@Testcontainers
+@Import(PostgresTestConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {
         "rating.public-url=http://localhost:8080",
@@ -35,19 +30,6 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 })
 @ActiveProfiles("local")
 class RelationshipConcurrencyTest {
-    @Container
-    static final PostgreSQLContainer postgres = BetaTestImages.postgres();
-
-    @DynamicPropertySource
-    static void connect(DynamicPropertyRegistry properties) {
-        properties.add("spring.datasource.url", postgres::getJdbcUrl);
-        properties.add("spring.datasource.username", postgres::getUsername);
-        properties.add("spring.datasource.password", postgres::getPassword);
-        properties.add("spring.flyway.url", postgres::getJdbcUrl);
-        properties.add("spring.flyway.user", postgres::getUsername);
-        properties.add("spring.flyway.password", postgres::getPassword);
-    }
-
     @Autowired PeopleService people;
     @Autowired JdbcClient jdbc;
     @Autowired TransactionTemplate transactions;

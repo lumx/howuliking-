@@ -170,11 +170,22 @@ For local Compose runs without a sender, leave `NOTIFICATION_METRICS_TARGETS` em
 
 ## Verify
 
-```sh
-./scripts/dev check
-```
+| Scope | Command | What it exercises |
+| --- | --- | --- |
+| App and services | `./scripts/dev check` | Generated API client, Java API and worker tests, UI icon assets, mobile types, lint, and both mobile suites |
+| API or worker | `./scripts/dev backend:verify -pl backend -am` or `./scripts/dev backend:verify -pl notification-service -am` | Spring integration with disposable dependencies. Add `-Dtest=RoundBallotApiTest` to the API command to target the ballot suite. |
+| Pure mobile logic | `pnpm --filter @howuliking/mobile test:node` | Logic and tooling that run without Expo |
+| Expo behavior | `pnpm --filter @howuliking/mobile test:ui` | Rendered routes, components, providers, and native boundaries. Add a test path to focus the run or `--coverage` for a report in `apps/mobile/coverage/`. |
+| Moderation desktop | `python3 -m unittest discover -s apps/moderation -p 'test_*.py'` | Tk rule editing and report triage. On headless Linux, run through `xvfb-run -a`. |
+| Workstation release | `./scripts/dev release:check` | Helm fixtures, the packaged chart, HTTPS probes, and alert rules |
 
-This regenerates the API client, runs Spring integration tests against disposable PostgreSQL and S3Mock containers, and runs the Expo type check and mobile unit tests. On macOS, start the Podman machine before running checks. The launcher uses `/var/run/docker.sock` when present and discovers the Podman machine socket when the standard socket is absent. An explicit `DOCKER_HOST` takes precedence.
+Spring tests use Testcontainers for PostgreSQL and S3Mock. On macOS, start the Podman machine. The launcher uses an explicit `DOCKER_HOST` when set and discovers the Podman socket when `/var/run/docker.sock` is absent. The release checks require Helm, PyYAML 6.0.3, and Docker or `CONTAINER_ENGINE=podman`. CI pins the Helm version and sets `WORKSTATION_REQUIRE_ANDROID_TOOLS=1` to require the Android signature tooling. [CI checks](.github/workflows/checks.yml)
+
+### Test fixtures
+
+- For API changes, extend the feature suite and reuse the PostgreSQL configuration and MockMvc helpers. Use the photo fixture for cases that need signed transfers or approved media. Use the worker queue fixture for migration and delivery scenarios. [API fixture](backend/src/test/java/app/howuliking/ApiMvcFixture.java) · [Photo and round fixture](backend/src/test/java/app/howuliking/AppFlowFixture.java) · [Worker fixture](notification-service/src/test/java/app/howuliking/notifications/PushQueueFixture.java)
+- For mobile changes, prefer rendered tests that exercise the route, provider or accessible control. Reuse the Jest native setup, provider mount and in-memory storage where they fit. Use the scripted fetch helper to drive the generated API client with explicit responses. [Jest setup](apps/mobile/jest.config.cjs) · [Mobile fixtures](apps/mobile/test)
+- Keep shared wire examples in the round API fixture. The Java suite checks what Spring emits and the mobile suite checks what the generated client reads from the same examples. Cover input variants in a focused table and use native smoke for the end-to-end handoff. [Shared examples](scripts/fixtures/round-api.json) · [API checks](backend/src/test/java/app/howuliking/RoundBallotApiTest.java) · [Client checks](apps/mobile/test/round-api.ui.test.ts)
 
 ### API contract and code generation
 
@@ -186,9 +197,19 @@ Edit [the OpenAPI contract](backend/openapi/openapi.yaml) first when changing a 
 
 Run `./scripts/dev check` after contract changes. For an enum or parameter migration, verify the existing wire values and the server's rejection of unsupported values through Spring MVC. Flyway migrations live under `db-migrations/src/main/resources/db/migration`.
 
-With local Kratos, Mailpit, and Spring running on the default ports, run `node scripts/test-local-auth.mjs` to exercise real email codes, verified address changes, signed-token validation, protected round images and profile pictures, upload retries, session revocation, and deletion using synthetic accounts.
+### Signed local smoke
 
-The November 20, 2026 local media check passed with 31 backend tests, 18 mobile tests, TypeScript checking, the signed smoke test, and a disposable V17-to-V18 database upgrade. The iPhone release build passed revocation on resume. The Android release build kept the selected profile photo through an expired upload and saved it on retry.
+On a disposable local stack with Kratos, Mailpit, Spring, and self-registration enabled, run `node scripts/test-local-auth.mjs`. It uses synthetic accounts to exercise real email codes, signed tokens, protected images, upload retries, email changes, revocation, and deletion. [Local stack setup](#run-locally)
+
+Use a distinct Compose project, identity volume and key directory for an isolated rehearsal. If its loopback ports differ from the defaults, point the script at them with `LOCAL_AUTH_CHECK_API_PORT`, `LOCAL_AUTH_CHECK_AUTH_PORT`, `LOCAL_AUTH_CHECK_ADMIN_PORT` and `LOCAL_AUTH_CHECK_MAIL_PORT`. Point the Local app at the same stack.
+
+For the native smoke, install a release-mode Local build on a dedicated, unlocked Android Emulator or iOS Simulator. Start with the app signed out and Maestro on PATH. Use `./scripts/dev android:ports [serial]` for the Android forwards. Run from the repository root.
+
+```sh
+MAESTRO_DEVICE=emulator-5554 node scripts/test-local-auth.mjs --mobile-smoke
+```
+
+On macOS, substitute the booted iOS Simulator UUID. The script seeds a private invitation, reads the sign-in code from Mailpit, and checks that the saved zero is visible both immediately and after relaunch. Tear down the disposable stack when finished. Qualify handset push delivery using the signed release procedure. [Mobile verification evidence](docs/adr/done/mobile-rehearsal-evidence.md#test-harness-verification--8-december-2026) · [Handset checks](docs/runbooks/android-push-release-check.md#private-beta-release)
 
 ## Architecture decisions and performance testing
 

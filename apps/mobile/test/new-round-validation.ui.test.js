@@ -1,0 +1,581 @@
+import assert from 'node:assert/strict';
+
+import { act } from 'react';
+import { mountProvider } from './mount-provider';
+
+jest.doMock("react-native", () => {
+  const { useImperativeHandle } = require("react");
+  const Text = ({children}) => { fixture.text.push([children].flat().filter(Boolean).join("")); return null; }, Image = () => null, View = ({ref, children, onLayout, accessibilityLabel, accessibilityValue}) => {
+      useImperativeHandle(ref, () => fixture.headerView);
+      if (onLayout?.name === 'measureViewport') fixture.audienceLayout = onLayout;
+      if (onLayout?.name === 'measureFooter') fixture.audienceFooter = onLayout;
+      if (accessibilityLabel) fixture.steps.set(accessibilityLabel, accessibilityValue);
+      return children;
+    }, Pressable = View, ScrollView = View, ActivityIndicator = () => null;
+  Image.getSize = async () => fixture.imageSize ?? {width: 1200, height: 800};
+  return { Text, Image, View, Pressable, ScrollView, ActivityIndicator, AccessibilityInfo: { announceForAccessibility() {}, sendAccessibilityEvent() {} }, Platform: { OS: 'android' }, Linking: {}, Keyboard: { dismiss() {}, isVisible: () => false, addListener(name, callback) {
+        (fixture.keyboard ??= new Map()).set(name, callback);
+        return { remove() { fixture.keyboard.delete(name); } };
+      } }, BackHandler: {addEventListener: () => ({remove(){}})}, StyleSheet: { create: styles => styles }, useWindowDimensions: () => ({fontScale:1}) };
+});
+jest.doMock("react-native-reanimated", () => {
+  class Keyframe {duration(){return this;} reduceMotion(){return this;}}
+  return { __esModule: true, default: { View: ({children}) => children }, Easing: {ease:{},out:()=>{}}, ReduceMotion: {}, cancelAnimation: null, useAnimatedStyle: null, useReducedMotion: null, useSharedValue: null, withRepeat: null, withTiming: null, Keyframe };
+});
+jest.doMock("react-native-svg", () => {
+  function Svg() { return null; }
+  ;
+  return { __esModule: true, default: Svg, Circle: () => null };
+});
+jest.doMock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 24 }) }));
+jest.doMock("expo-router", () => {
+  const { useEffect } = require("react");
+  const router = {};
+  return { useRouter: () => router, useLocalSearchParams: () => fixture.params ?? {}, Redirect: () => null, useFocusEffect: effect => useEffect(effect,[effect]) };
+});
+jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto").randomUUID }));
+jest.doMock("expo-image-picker", () => ({ launchImageLibraryAsync: async () => fixture.pick ? fixture.pick() : ({assets: [{uri: "file:///picked.jpg"}]}) }));
+jest.doMock("react-native-reorderable-list", () => {
+  const { createElement, Fragment, useImperativeHandle } = require("react");
+  function ReorderableList({ref, data, renderItem, ListHeaderComponent, ListHeaderComponentStyle, ListFooterComponent, onLayout, onReorder}) {
+      useImperativeHandle(ref, () => ({ scrollToOffset: offset => fixture.scrolls.push(offset), scrollToIndex() {}, scrollToEnd() {} }));
+      fixture.questionList = { ListHeaderComponentStyle, onLayout, onReorder };
+      return createElement(Fragment, null, ListHeaderComponent,
+        data.map((item, index) => createElement(Fragment, {key:item.id}, renderItem({item, index}))), ListFooterComponent);
+    }
+  function reorderItems(items, from, to) {
+      const reordered = items.slice();
+      reordered.splice(to, 0, ...reordered.splice(from, 1));
+      return reordered;
+    }
+  return { __esModule: true, default: ReorderableList, useReorderableDrag: () => () => { fixture.drags += 1; }, reorderItems };
+});
+jest.doMock("@howuliking/api-client", () => {
+  class VotingApi { async getRoundResults() { return { role: "HOST", summary: { invitedCount: 1 } }; } }
+  class ResponseError extends Error {}
+  return { VotingApi, ResponseError };
+});
+jest.doMock("@/api", () => ({ api: {}, createApiConfiguration: () => ({}), isApiSessionCurrent: id => id === "session", newIdempotencyKey: () => "draft" }));
+jest.doMock("@/api-errors", () => ({ describeApiError: (cause, fallback) => ({message: cause.message || fallback}) }));
+jest.doMock("@/picker-recovery", () => ({ clearPicker: null, recoveredPhoto: null, pickForEditor: (_id, _intent, pick) => pick() }));
+jest.doMock("@/phone-templates", () => ({ phoneTemplate: null }));
+jest.doMock("@/use-directory", () => ({ templateRow: null }));
+jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => fixture.data }));
+jest.doMock("@/product-analytics", () => ({ useProductAnalytics: () => fixture.analytics }));
+jest.doMock("@/round-upload", () => {
+  const { useState } = require("react");
+  function useRoundUpload() {
+      const [progress, setProgress] = useState(fixture.upload.progress);
+      fixture.setUploadProgress = setProgress;
+      return {...fixture.upload, progress};
+    }
+  return { roundPhotoProgress: progress => progress?.photoStage && ({
+      label: progress.message, percent: progress.percentPrepared ?? progress.percentUploaded,
+      stage: progress.photoStage === 'preparing' ? 'preparing' : 'sending',
+    }), useRoundUpload };
+});
+jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => fixture.draft, saveRoundDraft: async (_id, draft) => {
+      await fixture.save?.(draft);
+      fixture.saved = draft;
+    }, clearRoundDraft: async id => { fixture.clearedDraft = id; }, deleteDraftPhoto: photo => { if (photo) fixture.deletedPhotos.push(photo.uri); }, copyDraftPhoto: async (_id, uri) => ({name: 'picked.jpg', uri}), draftPhoto: (_id, name) => name && name !== 'missing.jpg' ? {uri:'file:///' + name} : undefined }));
+jest.doMock("@/components/main-tab-bar", () => ({ ComposerTabBar: () => null }));
+jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
+jest.doMock("@/components/template-art", () => ({ TemplatePickerButton: props => { fixture.buttons.set("Use a template", props); return null; } }));
+jest.doMock("@/components/gallery-art", () => ({ Bulletin: () => null, GalleryBack: props => { fixture.back = props; return null; }, Sticker: () => null }));
+jest.doMock("@/components/account-loading-screen", () => ({ AccountLoadingScreen: () => null }));
+jest.doMock("@/components/done-button", () => ({ DoneButton: () => null, exitScreen: null }));
+jest.doMock("@/components/dialog", () => {
+  const { useEffect } = require("react");
+  function Dialog({visible, title, closeLabel, onClose, children}) {
+      useEffect(() => {
+        if (!visible) return;
+        fixture.openDialog = { title, closeLabel, onClose };
+        return () => { fixture.openDialog = undefined; };
+      }, [visible, title, closeLabel, onClose]);
+      return visible ? children : null;
+    }
+  return { Dialog };
+});
+jest.doMock("@/components/photo-framing-editor", () => ({ CropPreview: () => null, usePhotoSize: () => ({}) }));
+jest.doMock("@/components/round-photo-editor", () => ({ RoundPhotoEditor: props => { fixture.framing = props; return null; } }));
+jest.doMock("@/components/photo-progress-bar", () => ({ PhotoProgressBar: () => null, RoundProgressRing: () => null, PhotoProgressSummary: jest.requireActual("../src/components/photo-progress-bar.tsx").PhotoProgressSummary }));
+jest.doMock("@/components/recipient-picker", () => {
+  const { createElement, Fragment } = require("react");
+  return { AudienceCount: () => null, RecipientPicker: props => {
+      fixture.picker = props;
+      return createElement(Fragment, null, props.intro, props.header, props.footer);
+    }, useAudience: ({friendIds}) => ({state:'verified', audience:friendIds.map(id=>({id})), retry() {},
+      ...(friendIds.includes('unchecked') && fixture.audienceIssue)
+    }) };
+});
+jest.doMock("@/components/round-send-footer", () => ({ RoundSendFooter: props => { fixture.footer = props; return props.audience; } }));
+jest.doMock("@/components/ui", () => {
+  const { createElement, Fragment, useEffect, useImperativeHandle, useState } = require("react");
+  const container = ({children}) => children;
+  const Screen=container, ActionFooter=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null, ScreenHeader=Header;
+  function useFooterLayout({ minimumContentHeight = 144, scrollWithKeyboard = false } = {}) {
+      const [viewport, setViewport] = useState(), [footer, setFooter] = useState(0);
+      const [keyboard, setKeyboard] = useState(false);
+      useEffect(() => {
+        if (!scrollWithKeyboard) return;
+        fixture.keyboard = new Map([["keyboardDidShow", () => setKeyboard(true)], ["keyboardDidHide", () => setKeyboard(false)]]);
+        return () => { fixture.keyboard = undefined; };
+      }, [scrollWithKeyboard]);
+      return {
+        scrollFooter: (scrollWithKeyboard && keyboard) || (viewport !== undefined && viewport - footer < minimumContentHeight),
+        measureViewport: ({nativeEvent}) => setViewport(nativeEvent.layout.height),
+        measureFooter: ({nativeEvent}) => setFooter(nativeEvent.layout.height),
+      };
+    }
+  function Input({ref, accessibilityLabel, onChangeText}) {
+      fixture.questionInputs.set(accessibilityLabel, onChangeText);
+      useImperativeHandle(ref, () => ({ focus() { fixture.focusedQuestion = accessibilityLabel; } }));
+      return null;
+    }
+  const FieldError = ({message}) => { fixture.errors.push(message); return null; };
+  return { Screen, ActionFooter, ButtonRow, ErrorState, Header, ScreenHeader, KeyboardLayout: ({children, keyboardVerticalOffset}) => { fixture.keyboardOffset = keyboardVerticalOffset; return children; }, Notice: ({message, action}) => { if (action) fixture.noticeAction = action; if (message) fixture.errors.push(message); return null; }, useFooterLayout, ScrollScreen: ({children, footer}) => createElement(Fragment, null, children, footer), SectionHeading: ({action}) => action ?? null, Input, IconButton: props => { fixture.buttons.set(props.label, props); return null; }, FormField: ({children, error}) => createElement(Fragment, null, children, error && createElement(FieldError, {message:error})), TextField: props => {
+      useImperativeHandle(props.ref, () => fixture.titleInput);
+      fixture.fields.set(props.label,props);
+      return props.error ? createElement(FieldError, {message:props.error}) : null;
+    }, FieldError, Button: props => { fixture.buttons.set(props.label,props); return null; } };
+});
+jest.doMock("@/theme", () => ({ bannerFills: {newRound:{main:"coral"}}, themedStyles: create => () => create({}), useColors: () => ({}), spacing: { md: 16 }, typography: { body: { lineHeight: 22 }, caption: { lineHeight: 19 } }, radius: {}, roundPhotoAspectRatio: 1.8 }));
+jest.doMock("@/test-ids", () => ({ testIds: {draft:{}} }));
+jest.doMock("@/components/round-deadline-field", () => ({ RoundDeadlineField: props => { fixture.deadline = props; return null; } }));
+
+const { default: NewRound } = require('../app/new-round.tsx');
+
+async function openDraft(draft = {}, upload = {}, overrides = {}) {
+  globalThis.fixture = {
+    draft: { title: '', questions: [], friendIds: [], groupIds: [], step: 'moment', idempotencyKey: 'draft', ...draft },
+    session: { user: { id: 'account', username: 'test' }, sessionId: 'session' },
+    data: { templates: [] },
+    analytics: { record() {}, currentGrant() {} },
+    upload: { start: async (...args) => fixture.uploads.push(args), ...upload },
+    uploads: [],
+    deletedPhotos: [],
+    errors: [],
+    text: [],
+    steps: new Map(),
+    fields: new Map(),
+    buttons: new Map(),
+    questionInputs: new Map(),
+    scrolls: [],
+    drags: 0,
+    ...overrides,
+  };
+  return mountProvider(NewRound, () => undefined);
+}
+
+test('a shrinking composer viewport brings the focused title above the keyboard', async () => {
+  const headerView = {};
+  let focused = false;
+  const titleInput = { isFocused: () => focused, measureLayout(relativeTo, done) {
+    assert.equal(relativeTo, headerView);
+    done(0, 488, 280, 48);
+  } };
+  await openDraft({}, {}, { headerView, titleInput });
+  assert.equal(fixture.keyboardOffset, 24);
+  const resize = height => fixture.questionList.onLayout({ nativeEvent: { layout: { height } } });
+  resize(712);
+  resize(424);
+  assert.deepEqual(fixture.scrolls, []);
+  focused = true;
+  resize(712);
+  resize(424);
+  assert.deepEqual(fixture.scrolls, [{ offset: 128, animated: true }]);
+});
+
+test('Choose friends exposes missing round fields before changing steps', async () => {
+  await openDraft();
+  assert.equal(fixture.buttons.get('Choose friends').disabled, false);
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  assert.deepEqual(fixture.errors, ['Choose or take a photo.', 'Enter a round title.', 'Add a question.']);
+  assert.equal(fixture.fields.get('Round title').error, 'Enter a round title.');
+  assert.equal(fixture.picker, undefined);
+  assert.equal(fixture.uploads.length, 0);
+});
+
+test('popping the sent-round screen dismisses its presentation without clearing the saved result', async () => {
+  let dismissed = 0;
+  let cleared = 0;
+  const app = await openDraft({}, {
+    showReceipt: true, roundId: 'published', roundTitle: 'Dinner',
+    dismissReceipt: () => { dismissed++; }, clearResult: () => { cleared++; },
+  });
+  assert.ok(fixture.buttons.has('Go to My rounds'));
+  assert.equal(dismissed, 0);
+  await app.close();
+  assert.equal(dismissed, 1);
+  assert.equal(cleared, 0);
+});
+
+test('the drag handle supports dragging and accessible move actions while keeping the saved order', async () => {
+  const questions = ['Flavor', 'Crust', 'Presentation'].map((prompt, position) => ({ id: prompt, prompt, position }));
+  const frames = [];
+  const originalFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+  const app = await openDraft({ questions });
+  const tap = async (label) => {
+    await act(async () => fixture.buttons.get(label).onPress());
+    while (frames.length) {
+      await act(async () => frames.splice(0).forEach(callback => callback()));
+    }
+  };
+  const savedOrder = () => fixture.saved.questions.map(({ id, position }) => [id, position]);
+  try {
+    assert.equal(fixture.questionList.ListHeaderComponentStyle.paddingBottom, 16);
+    const handle = fixture.buttons.get('Reorder question 2');
+    assert.equal(handle.icon, 'swap-vertical-outline');
+    assert.equal(handle.iconSize, 18);
+    handle.onLongPress();
+    assert.equal(fixture.drags, 1);
+    await act(async () => fixture.questionList.onReorder({ from: 0, to: 2 }));
+    assert.deepEqual(savedOrder(), [['Crust', 0], ['Presentation', 1], ['Flavor', 2]]);
+
+    await tap('Reorder question 2');
+    assert.equal(fixture.buttons.has('Remove question'), false);
+    assert.equal(fixture.buttons.has('Edit question'), false);
+    await tap('Move question up');
+    assert.deepEqual(savedOrder(), [['Presentation', 0], ['Crust', 1], ['Flavor', 2]]);
+  } finally {
+    await app.close();
+    globalThis.requestAnimationFrame = originalFrame;
+  }
+});
+
+test('clearing a question offers removal or continued editing, including for the last question', async () => {
+  jest.useFakeTimers({ doNotFake: ['Date', 'performance', 'hrtime', 'nextTick', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'] });
+  const questions = ['Flavor', 'Crust'].map((prompt, position) => ({ id: prompt, prompt, position }));
+  const originalFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => callback();
+  const app = await openDraft({ questions });
+  const type = (number, prompt) => act(async () => fixture.questionInputs.get(`Question ${number}`)(prompt));
+  const remove = () => act(async () => fixture.buttons.get('Remove question').onPress());
+  try {
+    await type(1, 'Taste');
+    assert.equal(fixture.openDialog, undefined);
+    await type(1, '');
+    assert.equal(fixture.openDialog?.title, 'Remove question 1?');
+    assert.equal(fixture.openDialog?.closeLabel, 'Keep editing');
+    assert.equal(fixture.saved.questions.length, 2);
+
+    await act(async () => fixture.openDialog.onClose());
+    await act(async () => jest.advanceTimersByTime(150));
+    assert.equal(fixture.focusedQuestion, 'Question 1');
+    assert.equal(fixture.saved.questions[0].prompt, '');
+    await type(1, 'Plating');
+    assert.equal(fixture.saved.questions[0].prompt, 'Plating');
+
+    await type(2, ' ');
+    assert.equal(fixture.openDialog?.title, 'Remove question 2?');
+    await remove();
+    assert.deepEqual(fixture.saved.questions, [{ id: 'Flavor', position: 0, prompt: 'Plating' }]);
+
+    await type(1, '');
+    assert.equal(fixture.openDialog?.title, 'Remove question 1?');
+    await remove();
+    assert.deepEqual(fixture.saved.questions, []);
+    await act(async () => fixture.buttons.get('Add a question').onPress());
+    await type(1, ' ');
+    assert.equal(fixture.openDialog, undefined);
+    assert.equal(fixture.saved.questions.length, 1);
+  } finally {
+    await app.close();
+    globalThis.requestAnimationFrame = originalFrame;
+  }
+});
+
+test('both question editing screens show a missing question once', async () => {
+  for (const [step, action] of [['moment', 'Choose friends'], ['questions', 'Preview and send']]) {
+    const app = await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', step });
+    try {
+      await act(async () => fixture.buttons.get(action).onPress());
+      assert.deepEqual(fixture.errors, ['Add a question.']);
+      assert.equal(fixture.picker, undefined);
+    } finally { await app.close(); }
+  }
+});
+
+test('question rows and the question limit explain what blocks preview once', async () => {
+  for (const [questions, error] of [
+    [[{ id: 'empty', prompt: ' ', position: 0 }], 'Enter a question.'],
+    [Array.from({ length: 11 }, (_, position) => ({ id: String(position), prompt: `Question ${position}`, position })),
+      'Use up to 10 questions.'],
+  ]) {
+    const app = await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', step: 'questions', questions });
+    try {
+      await act(async () => fixture.buttons.get('Preview and send').onPress());
+      assert.deepEqual(fixture.errors, [error]);
+      assert.equal(fixture.uploads.length, 0);
+    } finally { await app.close(); }
+  }
+});
+
+test('a missing saved photo continues to show one recovery message when validation runs', async () => {
+  const question = { id: 'one', prompt: 'How does it look?', position: 0 };
+  await openDraft({ title: 'Pizza', photoName: 'missing.jpg', questions: [question] });
+  assert.deepEqual(fixture.errors, ['Choose your photo again to continue.']);
+  fixture.errors.length = 0;
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  assert.deepEqual(fixture.errors, ['Choose your photo again to continue.']);
+  assert.equal(fixture.picker, undefined);
+});
+
+test('Send round explains a missing audience and starts one valid round after selection', async () => {
+  await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', pendingPrompt: 'How does it look?' });
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  assert.equal(fixture.buttons.get('Send round').disabled, false);
+  await act(async () => fixture.buttons.get('Send round').onPress());
+  assert.ok(fixture.errors.includes('Choose at least one friend.'));
+  assert.equal(fixture.uploads.length, 0);
+  await act(async () => fixture.picker.setFriendIds(['friend']));
+  await act(async () => fixture.buttons.get('Send round').onPress());
+  assert.equal(fixture.uploads.length, 1);
+  assert.deepEqual(fixture.uploads[0][1], ['friend']);
+  assert.equal(fixture.uploads[0][0].questions[0].prompt, 'How does it look?');
+});
+
+test('an audience issue disables Send round until the selection can be verified', async () => {
+  for (const [state, issue] of [
+    ['failed', 'Couldn’t check your audience.'],
+    ['verified', 'You selected 101 new friends. There is room for 100.'],
+  ]) {
+    const app = await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', pendingPrompt: 'How does it look?' }, {}, {
+      audienceIssue: { state, issue, audience: undefined },
+    });
+    try {
+      await act(async () => fixture.buttons.get('Choose friends').onPress());
+      await act(async () => fixture.picker.setFriendIds(['unchecked']));
+      assert.equal(fixture.buttons.get('Send round').disabled, true);
+      assert.ok(fixture.errors.includes(issue));
+      assert.equal(fixture.noticeAction?.label, state === 'failed' ? 'Check audience' : undefined);
+      assert.equal(fixture.uploads.length, 0);
+
+      await act(async () => fixture.picker.setFriendIds(['friend']));
+      assert.equal(fixture.buttons.get('Send round').disabled, false);
+      await act(async () => fixture.buttons.get('Send round').onPress());
+      assert.deepEqual(fixture.uploads.map(([, ids]) => ids), [['friend']]);
+    } finally { await app.close(); }
+  }
+});
+
+test('the audience action and validation scroll with the list when there is little room', async () => {
+  await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', pendingPrompt: 'How does it look?' });
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  assert.equal(fixture.picker.footer, undefined);
+  await act(async () => fixture.audienceFooter({ nativeEvent: { layout: { height: 80 } } }));
+  await act(async () => fixture.audienceLayout({ nativeEvent: { layout: { height: 340 } } }));
+  assert.ok(fixture.picker.footer);
+  fixture.errors.length = 0;
+  await act(async () => fixture.buttons.get('Send round').onPress());
+  assert.ok(fixture.errors.includes('Choose at least one friend.'));
+  await act(async () => fixture.audienceLayout({ nativeEvent: { layout: { height: 520 } } }));
+  assert.equal(fixture.picker.footer, undefined);
+  await act(async () => fixture.keyboard.get('keyboardDidShow')());
+  assert.ok(fixture.picker.footer);
+  await act(async () => fixture.keyboard.get('keyboardDidHide')());
+  assert.equal(fixture.picker.footer, undefined);
+  assert.ok(fixture.errors.includes('Choose at least one friend.'));
+  assert.equal(fixture.uploads.length, 0);
+});
+
+test('the draft preview shows one next step and opens the picker with the draft intact', async () => {
+  const question = { id: 'one', prompt: 'How does it look?', position: 0 };
+  await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', questions: [question], step: 'send' });
+  assert.ok(fixture.text.includes('Private · No friends selected'));
+  assert.equal(fixture.footer.action.label, 'Choose friends');
+  assert.equal(fixture.footer.hint, undefined);
+  assert.ok(fixture.buttons.has('Edit round details'));
+  assert.ok(fixture.buttons.has('Edit questions'));
+  await act(async () => fixture.footer.action.onPress());
+  assert.deepEqual(fixture.picker.friendIds, []);
+  assert.deepEqual(fixture.saved?.questions ?? fixture.draft.questions, [question]);
+  assert.equal(fixture.uploads.length, 0);
+});
+
+test('a closing time in the past stays editable in the saved draft', async () => {
+  const closesAt = '2000-01-01T12:00:00.000Z';
+  await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', closesAt,
+    questions: [{ id: 'one', prompt: 'How does it look?' }] });
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  assert.equal(fixture.deadline.value, closesAt);
+  assert.equal(fixture.deadline.error, 'Choose a closing date and time in the future.');
+  assert.equal(fixture.uploads.length, 0);
+  await act(async () => fixture.deadline.onChange(undefined));
+  assert.equal(fixture.deadline.error, undefined);
+});
+
+test('delivery recovery still exposes the locked audience as a separate action', async () => {
+  await openDraft({
+    title: 'Pizza', photoName: 'pizza.jpg', publishPending: true, publishRecipientIds: ['friend'],
+    friendIds: ['unchecked'], questions: [{ id: 'one', prompt: 'How does it look?', position: 0 }], step: 'send',
+  }, {}, {
+    audienceIssue: { state: 'failed', issue: 'Couldn’t check your audience.', audience: undefined },
+  });
+  assert.equal(fixture.footer.action.label, 'Check delivery');
+  await act(async () => fixture.buttons.get('View audience').onPress());
+  assert.deepEqual(fixture.picker.friendIds, ['unchecked']);
+  assert.equal(fixture.picker.disabled, true);
+  assert.equal(fixture.buttons.get('Back to delivery').disabled, false);
+  await act(async () => fixture.buttons.get('Back to delivery').onPress());
+  assert.equal(fixture.footer.action.label, 'Check delivery');
+  assert.equal(fixture.uploads.length, 0);
+});
+
+test('a failed cancellation is shown once by the upload provider', async () => {
+  const message = 'Couldn’t cancel. Check the round status and try again.';
+  await openDraft({ title: 'Pizza', photoName: 'pizza.jpg' }, {
+    pending: true,
+    cancel: async () => {
+      fixture.setUploadProgress({ error: message, cancelling: true });
+      throw new Error(message);
+    },
+  });
+  await act(async () => fixture.buttons.get('Cancel send').onPress());
+  assert.deepEqual(fixture.errors, [message]);
+  assert.ok(fixture.buttons.has('Check cancellation'));
+});
+
+test('the send preview shows two stages and measured preparation and upload progress', async () => {
+  for (const [progress, step, otherStep] of [
+    [{ photoStage: 'preparing', message: 'Preparing photo…', percentPrepared: 25 }, 1, 'Upload and send round. Waiting.'],
+    [{ photoStage: 'uploading', message: 'Uploading photo…', percentUploaded: 0 }, 2, 'Prepare photo. Complete.'],
+    [{ photoStage: 'uploading', message: 'Uploading photo…', percentUploaded: 42 }, 2, 'Prepare photo. Complete.'],
+    [{ photoStage: 'confirming', message: 'Waiting for upload confirmation…' }, 2, 'Prepare photo. Complete.'],
+    [{ photoStage: 'checking', message: 'Processing photo and sending round…' }, 2, 'Prepare photo. Complete.'],
+  ]) {
+    const app = await openDraft({ title: 'Pizza', photoName: 'pizza.jpg' }, { pending: true, progress });
+    try {
+      const { message } = progress;
+      const percent = progress.percentPrepared ?? progress.percentUploaded;
+      const label = percent === undefined ? message : `${message} ${percent}%`;
+      const currentLabel = `Step ${step} of 2. ${message}`;
+      assert.ok(fixture.text.includes(label));
+      assert.equal(fixture.steps.size, 2);
+      assert.ok(fixture.steps.has(currentLabel));
+      assert.ok(fixture.steps.has(otherStep));
+      assert.deepEqual(fixture.steps.get(currentLabel), percent === undefined ? undefined : { min: 0, max: 100, now: percent });
+    } finally { await app.close(); }
+  }
+});
+
+test('choosing a demo starter applies its questions without a live API session', async () => {
+  const questions = [{ id: 'song', prompt: 'Song choice', position: 0 }];
+  await openDraft({}, {}, {
+    params: { templateId: 't-1' },
+    session: { user: { id: 'account', username: 'test' }, sessionId: 'demo:me', demoMode: true },
+    data: { templates: [{ id: 't-1', title: 'Karaoke', questions }] },
+  });
+  assert.equal(fixture.saved?.selectedTemplateId, 't-1');
+  assert.deepEqual(fixture.saved.questions, questions);
+});
+
+test('a demo account can choose and save a framed photo locally', async () => {
+  const session = { user: { id: 'account', username: 'test' }, sessionId: 'demo:me', demoMode: true };
+  await openDraft({}, {}, { session });
+  await act(async () => fixture.buttons.get('Choose photo').onPress());
+  assert.equal(fixture.framing?.uri, 'file:///picked.jpg');
+  assert.equal(fixture.saved.photoName, 'picked.jpg');
+  const frame = { ...fixture.framing.initialFrame, offset: { x: 0.3, y: -0.2 } };
+  await act(async () => fixture.framing.onChange(frame, []));
+  assert.equal(fixture.saved.photoName, 'picked.jpg');
+  assert.equal(fixture.saved.photoDetailName, undefined);
+  assert.equal(fixture.saved.photoThumbnailName, undefined);
+  assert.deepEqual(fixture.uploads, []);
+  assert.deepEqual(fixture.saved.photoFrame, frame);
+});
+
+test('an unreadable replacement leaves the saved source and its caption intact', async () => {
+  const layers = [{ id: 'existing', kind: 'text', text: 'Keep', x: 0.5, y: 0.5, scale: 1, rotation: 0 }];
+  await openDraft({ photoName: 'previous.jpg', photoOverlays: layers }, {}, { imageSize: { width: 0, height: 0 } });
+  await act(async () => fixture.framing.onChangePhoto());
+  assert.equal(fixture.saved.photoName, 'previous.jpg');
+  assert.deepEqual(fixture.framing.initialOverlays, layers);
+  assert.deepEqual(fixture.deletedPhotos, ['file:///picked.jpg']);
+});
+
+test('the round photo picker ignores a stale signed-in session', async () => {
+  const session = { user: { id: 'account', username: 'test' }, sessionId: 'stale' };
+  await openDraft({}, {}, { session });
+  await act(async () => fixture.buttons.get('Choose photo').onPress());
+  assert.equal(fixture.framing, undefined);
+  assert.equal(fixture.saved?.photoName, undefined);
+});
+
+test('the saved source, framing, drawing, and timer are passed to preparation only on Send round', async () => {
+  await openDraft({
+    title: 'Pizza', questions: [{ id: 'flavor', prompt: 'Flavor', position: 0 }], friendIds: ['friend'],
+  });
+  await act(async () => fixture.buttons.get('Choose photo').onPress());
+  const ink = [{ color: 'yellow', tool: 'arrow', width: 0.02, points: [{ x: -0.2, y: 0.08 }, { x: 0.25, y: 0.13 }] }];
+  const frame = { ...fixture.framing.initialFrame, zoom: 1.5, ink };
+  const overlays = [{ id: 'caption', kind: 'text', text: 'Dinner', x: 0.5, y: 0.5, scale: 1, rotation: 0 }];
+  await act(async () => fixture.framing.onChange(frame, overlays));
+  await act(async () => fixture.deadline.onChange(undefined, 20));
+  assert.deepEqual(fixture.uploads, []);
+  assert.deepEqual(fixture.saved.photoFrame, frame);
+  assert.deepEqual(fixture.saved.photoOverlays, overlays);
+  assert.equal(fixture.saved.votingDurationMinutes, 20);
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  assert.deepEqual(fixture.uploads, []);
+  await act(async () => fixture.buttons.get('Send round').onPress());
+  assert.equal(fixture.uploads.length, 1);
+  assert.equal(fixture.uploads[0][0].photoName, 'picked.jpg');
+  assert.deepEqual(fixture.uploads[0][0].photoFrame, frame);
+  assert.deepEqual(fixture.uploads[0][0].photoOverlays, overlays);
+  assert.equal(fixture.uploads[0][0].votingDurationMinutes, 20);
+});
+
+test('legacy prepared drafts can send after audience review', async () => {
+  await openDraft({
+    title: 'Pizza', questions: [{ id: 'flavor', prompt: 'Flavor', position: 0 }], friendIds: ['friend'],
+    photoName: 'missing.jpg', photoDetailName: 'first-detail.jpg', photoThumbnailName: 'first-thumbnail.jpg',
+  });
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  assert.deepEqual(fixture.uploads, []);
+  await act(async () => fixture.buttons.get('Send round').onPress());
+  assert.equal(fixture.uploads.length, 1);
+  assert.equal(fixture.uploads[0][0].photoDetailName, 'first-detail.jpg');
+});
+
+test('leaving during photo selection preserves the source after a committed save and cleans up a failed save', async () => {
+  for (const shouldSave of [true, false]) {
+    const savedFrame = Promise.withResolvers();
+    const app = await openDraft({}, {}, { save: draft => draft.photoName ? savedFrame.promise : undefined });
+    let picking;
+    await act(async () => { picking = fixture.buttons.get('Choose photo').onPress(); });
+    await app.close();
+    assert.deepEqual(fixture.deletedPhotos, []);
+    if (shouldSave) savedFrame.resolve();
+    else savedFrame.reject(new Error('Couldn’t save the photo'));
+    await picking;
+    assert.deepEqual(fixture.deletedPhotos, shouldSave ? [] : ['file:///picked.jpg']);
+    assert.equal(fixture.saved?.photoName, shouldSave ? 'picked.jpg' : undefined);
+  }
+});
+
+test('sending from the demo composer saves a local round and displays its receipt without queuing a remote upload', async () => {
+  const publications = [];
+  await openDraft({
+    title: 'Pizza tasting', photoName: 'pizza.jpg', idempotencyKey: 'pizza-draft',
+    questions: [{ id: 'q1', prompt: 'Flavor', position: 0 }], friendIds: ['p-1', 'p-2'],
+  }, {}, {
+    session: { user: { id: 'me', username: 'demo' }, sessionId: 'demo:me', demoMode: true },
+    data: {
+      templates: [],
+      async publishDemoRound(draft, friends) {
+        publications.push({ key: draft.idempotencyKey, photo: draft.photoName, friends });
+        return { round: { id: 'local-round', title: draft.title }, invitedCount: friends.length };
+      },
+    },
+  });
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  await act(async () => fixture.buttons.get('Send round').onPress());
+  assert.deepEqual(publications, [{ key: 'pizza-draft', photo: 'pizza.jpg', friends: ['p-1', 'p-2'] }]);
+  assert.deepEqual(fixture.uploads, []);
+  assert.equal(fixture.clearedDraft, 'me');
+  assert.ok(fixture.buttons.has('Go to My rounds'));
+  assert.ok(fixture.buttons.has('View round'));
+  assert.match(fixture.text.join(' '), /demo friends selected.*Saved on this device/);
+});

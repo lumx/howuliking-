@@ -4,6 +4,7 @@
 /.data/
 /.aws/
 /backend/.data/
+/apps/mobile/coverage/
 /apps/mobile/dist/
 .DS_Store
 node_modules/

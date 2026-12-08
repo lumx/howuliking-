@@ -1,0 +1,16 @@
+appId: com.howuliking.app.local
+name: Request a code from a private round invitation
+---
+- stopApp
+- openLink: howuliking-local://r/${roundId}
+- tapOn: Continue with email
+- tapOn:
+    id: auth-email
+- inputText: ${voterEmail}
+- hideKeyboard
+- tapOn:
+    id: auth-request-code
+- extendedWaitUntil:
+    visible:
+      id: auth-code
+    timeout: 15000

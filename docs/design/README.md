@@ -20,7 +20,7 @@ Use the gallery to compare populated screens and interactions. Open it directly 
 | A distinct group of actions follows the content | Use one `ActionFooter` above the group. Keep inline actions such as **Use template** with the card they act on. |
 | Adjacent boxed cards or rows with their own surface | Use a shared gap between cards. Keep the card outline and skip the additional row divider. |
 
-Use the theme’s line colour and the native hairline. Keep a divider out of the accessibility order. In a review, count the lines in a singleton, a group with optional rows, and a multi-section list. Verify the last row, the first row under a heading, and the transition to the footer. [Shared divider, groups and footer](../../apps/mobile/src/components/ui.tsx) · [Layout tests](../../apps/mobile/test/responsive-layout.test.mjs)
+Use the theme’s line colour and the native hairline. Keep a divider out of the accessibility order. In a review, count the lines in a singleton, a group with optional rows, and a multi-section list. Verify the last row, the first row under a heading, and the transition to the footer. [Shared divider, groups and footer](../../apps/mobile/src/components/ui.tsx) · [Layout tests](../../apps/mobile/test/responsive-layout.ui.test.js)
 
 ## Shared button, icon, and step layouts
 
@@ -29,7 +29,7 @@ Use the theme’s line colour and the native hairline. Keep a divider out of the
 
 ### Independent toggle rows
 
-Use one `ToggleRow` per setting. The label and thumb share one touch target and one accessible switch state. Preserve each row’s saved value, busy state and error independently. Confirm an uncertain write before enabling another attempt. [Notification settings](../../apps/mobile/app/notifications.tsx) · [Save ordering tests](../../apps/mobile/test/notification-preferences.test.mjs)
+Use one `ToggleRow` per setting. The label and thumb share one touch target and one accessible switch state. Preserve each row’s saved value, busy state and error independently. Confirm an uncertain write before enabling another attempt. [Notification settings](../../apps/mobile/app/notifications.tsx) · [Save ordering tests](../../apps/mobile/test/notification-preferences.ui.test.js)
 
 ## Control colours
 

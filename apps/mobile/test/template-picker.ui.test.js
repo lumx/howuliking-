@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+
+import { act } from 'react';
+import { mountProvider } from './mount-provider';
+
+jest.doMock("expo-router", () => {
+  const { useEffect } = require("react");
+  return { useFocusEffect: callback => useEffect(callback, [callback]), useRouter: () => fixture.router, useLocalSearchParams: () => fixture.params, Redirect: () => null };
+});
+jest.doMock("react-native", () => {
+  const { createElement, Fragment } = require("react");
+  const View = ({ children }) => children, Modal = View, Pressable = View, Text = () => null, Share = {};
+  return { AccessibilityInfo: {}, ActivityIndicator: () => null, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, View, Modal, Pressable, Text, Share, SectionList: ({ ListHeaderComponent, ListFooterComponent }) =>
+      createElement(Fragment, null, ListHeaderComponent, ListFooterComponent) };
+});
+jest.doMock("expo-crypto", () => ({ randomUUID: () => `template-${++fixture.nextId}` }));
+jest.doMock("@howuliking/api-client", () => {
+  class ResponseError extends Error {}
+  class TemplatesApi {
+    async getPublicTemplate({ shareId }) { return fixture.getPublicTemplate(shareId); }
+    }
+  return { ResponseError, TemplatesApi };
+});
+jest.doMock("@/components/account-screen", () => ({ AccountScreen: ({ children }) => children }));
+jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
+jest.doMock("@/components/gallery-art", () => ({ GalleryBack: () => null, IdentityPoster: () => null }));
+jest.doMock("@/components/action-row", () => ({ ChoiceRow: () => null }));
+jest.doMock("@/components/template-art", () => {
+  const TemplateCover = () => null, TemplateThumbnail = TemplateCover, isFeaturedStarter = () => false;
+  return { TemplateCover, TemplateThumbnail, isFeaturedStarter };
+});
+jest.doMock("@/components/listing-podium", () => ({ TemplateHighlight: () => null, templatePositions: [] }));
+jest.doMock("@/components/template-discovery", () => ({ DirectoryBrowser: () => null, publicTemplateUnavailable: () => false, ListingCard: props => { fixture.listing = props; return null; } }));
+jest.doMock("@/components/template-favourite", () => ({ OwnedTemplateFavourite: () => null }));
+jest.doMock("@/components/template-tags", () => {
+  const TagPicker = () => null, TemplateTags = TagPicker, templateTagLabel = id => id;
+  return { TagPicker, TemplateTags, templateTagLabel };
+});
+jest.doMock("@/components/ui", () => {
+  const Screen = ({ children }) => children, ScrollScreen = Screen, KeyboardLayout = Screen, FormSection = Screen, ActionFooter = Screen, RowGroup = Screen;
+  const Notice = () => null, Divider = Notice, ErrorState = Notice, FieldError = Notice, OptionsButton = Notice;
+  return { Screen, ScrollScreen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenHeader: Notice, Segments: Notice, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
+});
+jest.doMock("@/components/dialog", () => ({ Dialog: ({ children }) => children }));
+jest.doMock("@/components/question-editor", () => {
+  const { createElement, Fragment } = require("react");
+  return { QuestionEditor: ({ header, afterQuestions, footer }) => createElement(Fragment, null, header, afterQuestions, footer) };
+});
+jest.doMock("@/components/done-button", () => ({ exitScreen: () => {} }));
+jest.doMock("@/use-directory", () => ({ useDirectory: () => ({ items: [], refresh() {} }), PageControls: () => null, templateRow: value => value }));
+jest.doMock("@/phone-templates", () => ({ readPhoneLibrary: () => ({ items: [...fixture.library.values()], unreadable: [] }), phoneTemplate: (_owner, id) => fixture.library.get(id), writePhoneTemplate: (_owner, item) => fixture.library.set(item.id, item), deletePhoneTemplate: () => {}, sameSnapshot: () => false, syncReceipt: () => {} }));
+jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => fixture.draft }));
+jest.doMock("@/save-template", () => {
+  class TemplateEditConflict extends Error {}
+  return { copyOrRetryTemplate: () => {}, createOrRetryTemplate: () => {}, TemplateEditConflict };
+});
+jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({}), isApiSessionCurrent: () => true }));
+jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async error => ({ message: error.message }) }));
+jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => ({ templates: [] }) }));
+jest.doMock("@/use-focused-action-scope", () => ({ useFocusedActionScope: () => ({ capture: () => () => true }) }));
+jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), useColors: () => ({}), listRowInsets: {}, spacing: {}, typography: {} }));
+
+const { default: Templates } = require('../app/templates.tsx');
+const { default: SharedTemplate } = require('../app/t/[id].tsx');
+
+test('using a saved customization or draft template returns to the composer that opened Templates', async () => {
+  const questions = [{ id: 'question', prompt: 'Sound?', position: 0 }];
+  for (const params of [{ editPhone: 'phone-copy', picker: '1' }, { fromDraft: '1' }]) {
+    const pushes = [];
+    const returns = [];
+    const fixture = globalThis.fixture = {
+      params, buttons: new Map(), fields: new Map(), nextId: 0,
+      session: { user: { id: 'owner' }, sessionId: 'session' },
+      router: { push: route => pushes.push(route), dismissTo: route => returns.push(route) },
+      library: new Map([['phone-copy', { id: 'phone-copy', title: 'Karaoke', questions, phone: true, borrowed: true, builtIn: false }]]),
+      draft: { title: 'Karaoke', questions },
+    };
+    const screen = await mountProvider(Templates, () => {});
+    try {
+      await act(async () => fixture.fields.get('Name').onChangeText('My karaoke'));
+      await act(async () => fixture.buttons.get('Save template').onPress());
+      const saved = fixture.library.get('phone-template-1');
+      assert.equal(saved.title, 'My karaoke');
+      await act(async () => fixture.buttons.get('Use 1 question').onPress());
+      assert.deepEqual(pushes, []);
+      assert.deepEqual(returns, [{ pathname: '/new-round', params: { templateId: saved.id, selection: 'template-2' } }]);
+    } finally {
+      await screen.close();
+      delete globalThis.fixture;
+    }
+  }
+});
+
+test('using a shared template dismisses to a composer with a fresh selection each time', async () => {
+  const routeCalls = [];
+  const fixture = globalThis.fixture = {
+    params: { id: 'public-share' }, nextId: 0,
+    session: { user: { id: 'owner', username: 'owner' }, sessionId: 'session' },
+    router: {
+      dismissTo: route => routeCalls.push(['dismissTo', route]),
+      replace: route => routeCalls.push(['replace', route]),
+    },
+    getPublicTemplate: shareId => ({ listing: { shareId }, questions: ['Sound?'] }),
+  };
+  try {
+    for (let visit = 0; visit < 2; visit++) {
+      const screen = await mountProvider(SharedTemplate, () => {});
+      try {
+        assert.equal(fixture.listing.summary.shareId, 'public-share');
+        await act(async () => fixture.listing.onUse('phone-copy'));
+      } finally { await screen.close(); }
+    }
+    assert.deepEqual(routeCalls, ['template-1', 'template-2'].map(selection =>
+      ['dismissTo', { pathname: '/new-round', params: { templateId: 'phone-copy', selection } }]));
+  } finally { delete globalThis.fixture; }
+});

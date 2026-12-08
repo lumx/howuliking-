@@ -9,10 +9,8 @@ import subprocess
 import tempfile
 import time
 
-import yaml
+from workstation_test_fixture import ROOT, render_workstation, resource, resources
 
-ROOT = Path(__file__).resolve().parents[1]
-CHART = ROOT / "config/benchmarks/workstation/chart"
 IMAGE_BASE = ROOT / "config/images/auth-ingress/Dockerfile"
 
 
@@ -29,17 +27,6 @@ def run(args, **kwargs):
     return result
 
 
-def helm_cli():
-    for candidate in (
-        os.environ.get("HELM"),
-        str(ROOT / ".data/workstation-bench/tools/helm"),
-        shutil.which("helm"),
-    ):
-        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
-            return candidate
-    raise SystemExit("Helm is required (set HELM or install helm on PATH)")
-
-
 def render_origin():
     image = os.environ.get("EDGE_NGINX_IMAGE")
     if image is None:
@@ -52,10 +39,7 @@ def render_origin():
     engine = os.environ.get("CONTAINER_ENGINE", "docker")
     require(shutil.which(engine) is not None, "Docker or Podman is required for this fixture")
 
-    args = [
-        helm_cli(), "template", "edge-review", str(CHART), "-n", "howuliking-live",
-        "-f", str(CHART / "values-production.yaml"),
-        "-f", str(ROOT / "config/workstation/values-invited.yaml"),
+    rendered = render_workstation(
         "--set", "production.observability=false",
         "--set", "production.deferModeration=true",
         "--set", "production.secretsOnly=false",
@@ -69,18 +53,9 @@ def render_origin():
         "--set-string", "production.origin.connectorIP=10.42.0.2",
         "--set-string", "production.origin.backendCIDR=10.42.0.0/24",
         "--set-string", "production.playSigningSha256=" + ":".join(["AA"] * 32),
-    ]
-    digest = "1" * 64
-    for name in ("api", "migrate", "sender", "nginx", "kratos", "redis", "pgdog", "storage"):
-        args += ["--set-string", f"images.{name}=registry.example.invalid/{name}@sha256:{digest}"]
-    documents = yaml.safe_load_all(run(args).stdout)
-    origin = next(
-        (doc for doc in documents
-         if doc and doc.get("kind") == "ConfigMap"
-         and doc.get("metadata", {}).get("name") == "origin-template"),
-        None,
+        release="edge-review", images=("api", "migrate", "sender", "nginx", "kratos", "redis", "pgdog", "storage"),
     )
-    require(origin is not None, "Helm did not render the production origin ConfigMap")
+    origin = resource(resources(rendered), "ConfigMap", "origin-template")
     return engine, image, origin["data"]["nginx.conf"], origin["data"]["default.conf.template"]
 
 
@@ -226,65 +201,40 @@ server {
                 logs = subprocess.run([engine, "logs", name], text=True, capture_output=True)
                 raise SystemExit("Nginx fixture did not start: " + logs.stderr + logs.stdout)
 
-            status, headers, _ = fetch(engine, name, "api.edge.test", "/v1/me", 401)
-            expect_cache(headers, ["private, no-store"])
-            fetch(engine, name, "api.edge.test", "/v1/reports", 200, method="POST", body="report fixture")
-            for path in ("/v1/moderation", "/v1/moderation/", "/v1/moderation/reports/page"):
-                _, denied, _ = fetch(engine, name, "api.edge.test", path, 404)
-                expect_cache(denied, ["private, no-store"])
-                fetch(engine, name, "review.edge.test", path, 404)
-            fetch(engine, name, "api.edge.test", "/moderation-console", 404)
-            fetch(engine, name, "auth.edge.test", "/moderation-console", 404)
-            fetch(engine, name, "review.edge.test", "/v1/reports", 404)
-            _, denied, _ = fetch(engine, name, "review.edge.test", "/moderation-console", 401)
-            expect_cache(denied, ["private, no-store"])
-            _, redirect, _ = fetch(engine, name, "review.edge.test", "/", 302)
-            require(redirect.get("location") == ["/moderation-console"], "Unexpected console redirect")
-            status, headers, _ = fetch(engine, name, "api.edge.test", "/actuator/health", 404)
-            expect_cache(headers, ["private, no-store"])
-            for path in ("/r/123e4567-e89b-12d3-a456-426614174000", "/f/abcdefgh", "/t/abcdefgh"):
-                status, headers, _ = fetch(engine, name, "api.edge.test", path, 200)
-                expect_cache(headers, ["private, no-store"])
-
+            api, auth, review = "api.edge.test", "auth.edge.test", "review.edge.test"
+            private = ["private, no-store"]
+            public = ["public, max-age=600"]
+            denied = ("/v1/moderation", "/v1/moderation/", "/v1/moderation/reports/page")
+            links = ("/r/123e4567-e89b-12d3-a456-426614174000", "/f/abcdefgh", "/t/abcdefgh")
+            legal = ("/", "/support", "/terms", "/privacy", "/.well-known/apple-app-site-association")
             photo = "/photos/staging/12345678-1234-abcd-0000-123456789abc.jpg"
-            signature = "a" * 64
-            status, headers, _ = fetch(
-                engine, name, "api.edge.test",
-                photo + "?X-Amz-Signature=" + signature, 200, method="PUT", body="fixture",
-            )
-            expect_cache(headers, ["private, no-store"])
-            status, headers, _ = fetch(
-                engine, name, "api.edge.test", photo + "?unsigned=1", 403,
-                method="PUT", body="fixture",
-            )
-            expect_cache(headers, ["private, no-store"])
-            status, headers, _ = fetch(
-                engine, name, "api.edge.test", photo + "?X-Amz-Signature=" + signature, 405,
-            )
-            expect_cache(headers, ["private, no-store"])
+            signed_photo = photo + "?X-Amz-Signature=" + "a" * 64
+            for host, path, status, cache in (
+                (api, "/v1/me", 401, private), (api, "/actuator/health", 404, private),
+                (review, "/moderation-console", 401, private),
+                *((api, path, 404, private) for path in denied),
+                *((review, path, 404, None) for path in (*denied, "/v1/reports")),
+                *((host, "/moderation-console", 404, None) for host in (api, auth)),
+                *((api, path, 200, private) for path in links),
+                *((api, path, 200, public) for path in legal),
+                (api, signed_photo, 405, private),
+                (auth, "/self-service/login/browser", 200, private),
+                (auth, "/.well-known/jwks.json", 200, private),
+                (auth, "/self-service/registration/api", 404, private),
+            ):
+                _, headers, _ = fetch(engine, name, host, path, status)
+                if cache is not None:
+                    expect_cache(headers, cache)
+            for path, status in ((signed_photo, 200), (photo + "?unsigned=1", 403)):
+                _, headers, _ = fetch(engine, name, api, path, status, method="PUT", body="fixture")
+                expect_cache(headers, private)
 
-            for path in ("/", "/support", "/terms", "/privacy",
-                         "/.well-known/apple-app-site-association"):
-                status, headers, _ = fetch(engine, name, "api.edge.test", path, 200)
-                expect_cache(headers, ["public, max-age=600"])
-            status, headers, body = fetch(
-                engine, name, "api.edge.test", "/.well-known/assetlinks.json", 200
-            )
+            fetch(engine, name, api, "/v1/reports", 200, method="POST", body="report fixture")
+            _, redirect, _ = fetch(engine, name, review, "/", 302)
+            require(redirect.get("location") == ["/moderation-console"], "Unexpected console redirect")
+            _, headers, body = fetch(engine, name, api, "/.well-known/assetlinks.json", 200)
             require('"com.howuliking.app"' in body, "Android association response did not render")
             expect_cache(headers, [])
-
-            status, headers, _ = fetch(
-                engine, name, "auth.edge.test", "/self-service/login/browser", 200
-            )
-            expect_cache(headers, ["private, no-store"])
-            status, headers, _ = fetch(
-                engine, name, "auth.edge.test", "/.well-known/jwks.json", 200
-            )
-            expect_cache(headers, ["private, no-store"])
-            status, headers, _ = fetch(
-                engine, name, "auth.edge.test", "/self-service/registration/api", 404
-            )
-            expect_cache(headers, ["private, no-store"])
         finally:
             subprocess.run([engine, "rm", "--force", name], capture_output=True, text=True)
 

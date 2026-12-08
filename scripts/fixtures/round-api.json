@@ -1,0 +1,44 @@
+{
+  "savedZero": {
+    "status": 200,
+    "body": {
+      "scores": [
+        {
+          "questionId": "10000000-0000-4000-8000-000000000001",
+          "score": 0
+        },
+        {
+          "questionId": "10000000-0000-4000-8000-000000000002",
+          "score": 5
+        },
+        {
+          "questionId": "10000000-0000-4000-8000-000000000003",
+          "score": 5
+        }
+      ],
+      "submittedAt": "2026-12-03T19:00:00Z",
+      "summary": {
+        "invitedCount": 5,
+        "votedCount": 0,
+        "average": null,
+        "questions": []
+      }
+    }
+  },
+  "changedAudience": {
+    "status": 409,
+    "body": {
+      "code": "AUDIENCE_CHANGED"
+    }
+  },
+  "admissionRefusal": {
+    "status": 503,
+    "headers": {
+      "Retry-After": "1",
+      "Cache-Control": "no-store"
+    },
+    "body": {
+      "code": "API_BUSY"
+    }
+  }
+}

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+engine=${CONTAINER_ENGINE:-docker}
+for tool in helm "$engine"; do
+    command -v "$tool" >/dev/null || { echo "Release checks require $tool on PATH." >&2; exit 1; }
+done
+python3 -c 'import yaml' || { echo "Release checks require PyYAML 6.0.3." >&2; exit 1; }
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+repo=$PWD
+chart_values=config/benchmarks/workstation/chart/values.yaml
+export CONTAINER_ENGINE="$engine"
+
+pinned_image() {
+    awk -v component="$1:" '$1 == component && $2 ~ /@sha256:/ { print $2; found = 1 } END { if (!found) exit 1 }' "$chart_values"
+}
+
+python3 scripts/workstation-release-docs.py --check .
+for suite in scripts/test-workstation-*.py; do
+    echo "Running $suite"
+    python3 "$suite"
+done
+scripts/workstation-bench lint
+
+WORKSTATION_REHEARSAL_CERT=$(printf 'AB:%.0s' {1..31})AB scripts/workstation-release "$work/bundle"
+(
+    cd "$work/bundle"
+    sha256sum --quiet -c SHA256SUMS
+    test -s scripts/restore-push-audience.sql
+)
+
+image=$(pinned_image blackbox)
+"$engine" run --rm --network none --entrypoint /bin/cat "$image" /bin/blackbox_exporter > "$work/blackbox_exporter"
+chmod 700 "$work/blackbox_exporter"
+python3 config/observability/tests/public-probes.py "$work/blackbox_exporter"
+
+fixtures=()
+for fixture in config/observability/tests/*-alerts.yaml; do
+    fixtures+=("/$fixture")
+done
+image=$(pinned_image prometheus)
+"$engine" run --rm --network none --user "$(id -u):$(id -g)" --entrypoint /bin/promtool \
+    --volume "$repo/config:/config:ro" "$image" test rules "${fixtures[@]}"
