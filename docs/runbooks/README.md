@@ -52,7 +52,9 @@ For the hosted cluster, use the [production secret and chart procedures](product
 
 The site's `production.senderMode` controls backend delivery. In `firebase` mode, the API enqueues notifications and the sender dispatches them. The `subscriptions-only` value selects a readiness-only worker with external delivery disabled. The app obtains a device token after account opt-in and OS permission. In-app Activity remains available when a person declines push. [Sender operations and queue recovery](../adr/done/0005-push-notification-service.md#operating-the-sender) · [Firebase sender network policy](firebase-sender-network.md)
 
-Workstation alerts go to the private Grafana dashboard and Alertmanager inbox by default. The [alert routing procedure](workstation-observability.md#private-alert-inbox) also covers optional Telegram delivery. Use the [HDD log delivery runbook](workstation-observability.md#log-delivery-and-recovery-on-the-hdd) for collector rollouts and recovery. Human triage for reported or flagged images is deferred in the [private beta checklist](../../TODO.md#private-beta-follow-ups).
+Workstation alerts go to the private Grafana dashboard and Alertmanager inbox by default. The [alert routing procedure](workstation-observability.md#private-alert-inbox) also covers optional Telegram delivery. Use the [HDD log delivery runbook](workstation-observability.md#log-delivery-and-recovery-on-the-hdd) for collector rollouts and recovery. Rehearse the urgent report flow with the allowlisted owner before expanding the invited beta. [Moderator desktop](../../apps/moderation/README.md#review)
+
+Use the moderator desktop to add starter phrase rules, evaluate a draft against labeled examples, and activate private-beta rules. The application chart guide covers the migration, observation mode and prior-revision recovery. [Moderator desktop](../../apps/moderation/README.md#text-rules) · [Application chart guide](application-chart.md#invited-workstation-moderation)
 
 After changing a runbook, command or heading, check local references from the repository root.
 

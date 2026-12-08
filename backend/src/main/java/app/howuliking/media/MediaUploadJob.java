@@ -22,6 +22,7 @@ import java.util.regex.Pattern;
 import app.howuliking.ApiFailure;
 import app.howuliking.BetaTelemetry;
 import app.howuliking.generated.model.MediaUploadFile;
+import app.howuliking.generated.model.MediaUploadKind;
 import app.howuliking.generated.model.MediaUploadStatus.StatusEnum;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import app.howuliking.media.MediaUploads.Claim;
@@ -138,8 +139,9 @@ class MediaUploadJob {
             }
             var payload = uploads.payload(claim);
             var input = payload.input();
-            boolean round = input.getThumbnail() != null;
-            if (!storage.staged(claim.id(), false) || (round && !storage.staged(claim.id(), true))) {
+            boolean round = input.getKind() == MediaUploadKind.ROUND;
+            boolean hasSubmittedThumbnail = input.getThumbnail() != null;
+            if (!storage.staged(claim.id(), false) || (hasSubmittedThumbnail && !storage.staged(claim.id(), true))) {
                 if (clock.instant().isBefore(claim.uploadUntil().toInstant().plus(UPLOAD_GRACE))) {
                     uploads.retry(claim, delay(claim));
                 } else {
@@ -155,19 +157,29 @@ class MediaUploadJob {
             } catch (IOException failure) {
                 throw new IllegalStateException("Unable to create private photo workspace", failure);
             }
-            Path detail = stagePrepared(claim.id(), input.getDetail(), PreparedJpeg.detail(round), work.resolve("detail.jpg"), false);
-            Path thumbnail = round
-                    ? stagePrepared(claim.id(), input.getThumbnail(), PreparedJpeg.ROUND_THUMBNAIL,
-                            work.resolve("thumbnail.jpg"), true)
-                    : null;
-            boolean sameImage = round && sameDescriptor(input.getDetail(), input.getThumbnail());
+            boolean deriveThumbnail = round && (observeOnly || input.getThumbnailCrop() != null);
+            Path detail = work.resolve("detail.jpg");
+            Path thumbnail = round ? work.resolve("thumbnail.jpg") : null;
+            var detailLimit = PreparedJpeg.detail(round);
+            stage(claim.id(), input.getDetail(), detailLimit, detail, false);
+            if (hasSubmittedThumbnail) {
+                var submitted = deriveThumbnail ? work.resolve("submitted-thumbnail.jpg") : thumbnail;
+                stage(claim.id(), input.getThumbnail(), PreparedJpeg.ROUND_THUMBNAIL, submitted, true);
+                PreparedJpeg.ROUND_THUMBNAIL.validate(submitted);
+            }
+            if (deriveThumbnail) {
+                RoundThumbnail.write(detailLimit.readForThumbnail(detail), input.getThumbnailCrop(), thumbnail);
+            } else {
+                detailLimit.validate(detail);
+            }
+            boolean sameImage = hasSubmittedThumbnail && !deriveThumbnail && sameDescriptor(input.getDetail(), input.getThumbnail());
             if (!observeOnly && !passesRequiredChecks(claim, payload, detail, thumbnail, sameImage)) return;
             if (!uploads.reserveApprovedObject(claim, round)) return;
             storage.putApproved(claim.token(), false, detail);
             if (round) storage.putApproved(claim.token(), true, thumbnail);
 
             telemetry.measure("photo.publish", () -> {
-                uploads.publish(claim, payload, observeOnly ? PhotoObservationJob.pending(round, sameImage) : null);
+                uploads.publish(claim, payload, observeOnly ? PhotoObservationJob.pending(round) : null);
                 return null;
             });
         } catch (ApiFailure failure) {
@@ -219,8 +231,7 @@ class MediaUploadJob {
         return Math.min(30, 2 << Math.min(claim.retries(), 4));
     }
 
-    private Path stagePrepared(UUID id, MediaUploadFile file, PreparedJpeg variant, Path destination,
-                               boolean thumbnail) {
+    private void stage(UUID id, MediaUploadFile file, PreparedJpeg variant, Path destination, boolean thumbnail) {
         int length = file.getByteLength();
         variant.validateLength(length);
         byte[] expected;
@@ -231,8 +242,6 @@ class MediaUploadJob {
         }
         byte[] actual = storage.readStaging(id, thumbnail, length, destination);
         if (!MessageDigest.isEqual(actual, expected)) throw PreparedJpeg.invalid();
-        variant.validate(destination);
-        return destination;
     }
 
     private ImageObservation moderate(Path path) {
@@ -252,6 +261,7 @@ class MediaUploadJob {
         try {
             Files.deleteIfExists(work.resolve("detail.jpg"));
             Files.deleteIfExists(work.resolve("thumbnail.jpg"));
+            Files.deleteIfExists(work.resolve("submitted-thumbnail.jpg"));
             Files.deleteIfExists(work);
         } catch (IOException failure) {
             log.warn("Photo workspace cleanup will retry (exception={})", failure.getClass().getSimpleName());

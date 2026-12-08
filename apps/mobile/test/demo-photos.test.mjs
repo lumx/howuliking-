@@ -58,6 +58,7 @@ test('saving a demo photo renders both variants locally and leaves the durable c
   assert.match(saved.id, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
   assert.deepEqual(fixture.preparation, [[
     'file:///document/round-me-source.jpg', 'ROUND', draft.photoFrame, undefined, draft.photoOverlays,
+    { renderLocalThumbnail: true },
   ]]);
   const detail = demoRoundPhoto(saved.id);
   const thumbnail = demoRoundPhoto(saved.id, true);

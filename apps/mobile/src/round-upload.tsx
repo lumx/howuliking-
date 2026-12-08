@@ -227,7 +227,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         let status = pending.id ? await api.mediaUpload(pending.id, sessionId!) : undefined;
         if (!active()) return;
         reservationTraceId = status?.reservationTraceId;
-        const nativeFailures = status && !pending.cancelRequested ? await failedPhotoTransfers(status, true) : [];
+        const nativeFailures = status && !pending.cancelRequested ? await failedPhotoTransfers(status, !!prepared.thumbnail) : [];
         if (!active()) return;
         const failedVariants = new Set(transferStarted ? [...transfers.failedVariants, ...nativeFailures] : []);
         if (!status || (!pending.cancelRequested && !transferInterrupted && status.status === 'UPLOADING'

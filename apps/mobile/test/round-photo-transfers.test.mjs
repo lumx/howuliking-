@@ -11,7 +11,7 @@ const bridges = {
   '@/haptics': 'export const playHaptic = kind => globalThis.uploadFixture.signal?.(kind)',
   '@/api': 'export const api = globalThis.uploadFixture.api, isApiSessionCurrent = () => true',
   '@/diagnostic-events': 'export const beginDiagnostic = () => undefined, diagnosticEpoch = () => undefined',
-  '@/prepare-photo': 'export const deletePhotoFile = () => {}, preparePhoto = () => {}; export class PhotoPreparationError extends Error {}',
+  '@/prepare-photo': 'export const deletePhotoFile = () => {}, preparePhoto = () => globalThis.uploadFixture.prepare(); export class PhotoPreparationError extends Error {}',
 };
 register('data:text/javascript,' + encodeURIComponent(`
   const bridges = ${JSON.stringify(bridges)};
@@ -32,11 +32,34 @@ const fixture = globalThis.uploadFixture = {
     }
   },
 };
-const { RoundPhotoTransfers, stopPhotoTransfer } = await import('../src/photo-uploads.ts');
+const { prepareUpload, RoundPhotoTransfers, stopPhotoTransfer } = await import('../src/photo-uploads.ts');
 const key = '00000000-0000-4000-a000-000000000001';
 const job = (urls, remaining = 60_000) => ({
   id: 'original-reservation', status: 'UPLOADING', uploadUntil: new Date(Date.now() + remaining),
   transfers: urls.map(([variant, url]) => ({ variant, url, headers: {} })),
+});
+
+test('a new round caches only its detail and uploads just that JPEG', async () => {
+  const copies = [];
+  const thumbnailCrop = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  const source = new fixture.File('file:///cache', 'prepared.jpg');
+  source.copy = async target => { copies.push(target.uri); };
+  fixture.prepare = async () => ({ file: source, thumbnailCrop });
+  const round = { title: 'Dinner' };
+  const prepared = await prepareUpload(source.uri, key, round);
+  assert.deepEqual(copies, [`file:///documents/photo-upload-${key}-DETAIL.jpg`]);
+  assert.deepEqual(prepared.input.thumbnailCrop, thumbnailCrop);
+  assert.equal(prepared.input.thumbnail, undefined);
+  assert.deepEqual(prepared.input.round, round);
+
+  const puts = [];
+  fixture.put = async url => { puts.push(url); return { status: 200 }; };
+  const status = job([['DETAIL', 'signed-detail']]);
+  const transfers = new RoundPhotoTransfers();
+  transfers.sendMissing(status, key);
+  await setImmediate();
+  assert.deepEqual(puts, ['signed-detail']);
+  assert.equal(await transfers.percentUploaded(status.id, prepared.input), 100);
 });
 
 test('an uncertain PUT checks staging before resending only the missing variant, including while its sibling is in flight', async (t) => {

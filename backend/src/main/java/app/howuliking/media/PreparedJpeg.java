@@ -1,5 +1,6 @@
 package app.howuliking.media;
 
+import java.awt.image.BufferedImage;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -35,6 +36,10 @@ enum PreparedJpeg {
         return round ? ROUND_DETAIL : AVATAR;
     }
 
+    int maxBytes() {
+        return maxBytes;
+    }
+
     void validateLength(int length) {
         if (length < 1) throw invalid();
         if (length > maxBytes) {
@@ -43,6 +48,14 @@ enum PreparedJpeg {
     }
 
     void validate(Path path) {
+        read(path, false);
+    }
+
+    BufferedImage readForThumbnail(Path path) {
+        return read(path, true);
+    }
+
+    private BufferedImage read(Path path, boolean fullRaster) {
         try {
             long size = Files.size(path);
             if (size > Integer.MAX_VALUE) throw invalid();
@@ -51,14 +64,14 @@ enum PreparedJpeg {
                 validateMarkers(image);
             }
             try (var decoded = new FileImageInputStream(path.toFile())) {
-                decode(decoded);
+                return decode(decoded, fullRaster);
             }
         } catch (IOException failure) {
             throw invalid();
         }
     }
 
-    private void decode(ImageInputStream image) throws IOException {
+    private BufferedImage decode(ImageInputStream image, boolean fullRaster) throws IOException {
         var reader = ImageIO.getImageReadersByFormatName("JPEG").next();
         try {
             reader.addIIOReadWarningListener((source, warning) -> { throw invalid(); });
@@ -69,11 +82,11 @@ enum PreparedJpeg {
                     || (square && width != height)) {
                 throw invalid();
             }
-            // Validate the whole codestream, including its final scanline. Publication uses
-            // the original file, so the validation raster only needs one column per row.
-            var validation = reader.getDefaultReadParam();
-            validation.setSourceSubsampling(width, 1, 0, 0);
-            reader.read(0, validation);
+            // Validate the whole codestream, including its final scanline. Only rendering
+            // a server thumbnail needs the full raster after the dimensions are checked.
+            var read = reader.getDefaultReadParam();
+            if (!fullRaster) read.setSourceSubsampling(width, 1, 0, 0);
+            return reader.read(0, read);
         } finally {
             reader.dispose();
         }

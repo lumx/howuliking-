@@ -1,9 +1,10 @@
 import { randomUUID } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import { ImageManipulator, type ImageRef } from 'expo-image-manipulator';
-import type { MediaUploadKind } from '@howuliking/api-client';
+import type { MediaThumbnailCrop, MediaUploadKind } from '@howuliking/api-client';
 import { renderFramedJpeg } from '@/render-framed-jpeg';
-import { centeredPhotoFrame, exportSize, frameRectangles, isPhotoFrame, photoPlacement, photoSizeAfterRotation, type PhotoFrame, type PhotoRect } from '@/photo-framing';
+import { centeredPhotoFrame, clamp, exportSize, frameRectangles, isPhotoFrame, photoPlacement, photoSizeAfterRotation,
+  type PhotoFrame, type PhotoRect, type PhotoSize } from '@/photo-framing';
 import { isPhotoInk, type PhotoStroke } from '@/photo-ink';
 import type { PhotoOverlay } from '@/photo-overlays';
 
@@ -86,7 +87,7 @@ async function prepareVariant(source: ImageRef, frame: PhotoFrame, crop: PhotoRe
         const file = new File(Paths.cache, randomUUID() + '.jpg');
         try {
           await file.write(clean);
-          return file;
+          return { file, size };
         } catch (error) {
           deletePhotoFile(file);
           throw error;
@@ -101,13 +102,23 @@ async function prepareVariant(source: ImageRef, frame: PhotoFrame, crop: PhotoRe
   }
 }
 
+function thumbnailCrop(main: PhotoRect, thumb: PhotoRect, size: PhotoSize): MediaThumbnailCrop {
+  // Match photoPlacement's scale, then snap to a square inside the actual JPEG.
+  const scale = size.width / main.width;
+  const edge = clamp(Math.round(thumb.width * scale), 1, Math.min(size.width, size.height));
+  const x = clamp(Math.round((thumb.x - main.x) * scale), 0, size.width - edge);
+  const y = clamp(Math.round((thumb.y - main.y) * scale), 0, size.height - edge);
+  return { x: x / size.width, y: y / size.height, width: edge / size.width, height: edge / size.height };
+}
+
 export async function preparePhoto(uri: string, kind: MediaUploadKind, requestedFrame?: PhotoFrame,
-  onStepComplete?: () => void, overlays?: readonly PhotoOverlay[]) {
+  onStepComplete?: () => void, overlays?: readonly PhotoOverlay[], { renderLocalThumbnail = false } = {}) {
   const frame = requestedFrame && isPhotoFrame(requestedFrame) ? requestedFrame : centeredPhotoFrame('legacy');
   // Decode enough of a large source to keep a 3x crop useful, while bounding peak memory.
   const bounds = kind === 'ROUND' ? Math.min(4_320, Math.ceil(maxDetailEdge * Math.max(1, frame.zoom))) : 1_024;
   let file: File | undefined;
   let preview: File | undefined;
+  let crop: MediaThumbnailCrop | undefined;
   try {
     const context = ImageManipulator.manipulate(uri, { maxWidth: bounds, maxHeight: bounds });
     try {
@@ -118,14 +129,18 @@ export async function preparePhoto(uri: string, kind: MediaUploadKind, requested
         const crops = frameRectangles(size.width, size.height, frame);
         if (kind === 'ROUND') {
           const strokes = isPhotoInk(frame.ink) ? frame.ink : undefined;
-          file = await prepareVariant(source, frame, crops.detail, detail, overlays, crops.detail, strokes);
+          const rendered = await prepareVariant(source, frame, crops.detail, detail, overlays, crops.detail, strokes);
+          file = rendered.file;
           onStepComplete?.();
-          preview = await prepareVariant(source, frame, crops.thumb, thumbnail, overlays, crops.detail, strokes);
+          crop = thumbnailCrop(crops.detail, crops.thumb, rendered.size);
+          if (renderLocalThumbnail) {
+            preview = (await prepareVariant(source, frame, crops.thumb, thumbnail, overlays, crops.detail, strokes)).file;
+          }
         } else {
-          file = await prepareVariant(source, frame, crops.thumb, avatar);
+          file = (await prepareVariant(source, frame, crops.thumb, avatar)).file;
         }
         onStepComplete?.();
-        return { file, thumbnail: preview };
+        return { file, thumbnail: preview, thumbnailCrop: crop };
       } finally {
         source.release();
       }

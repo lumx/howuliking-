@@ -43,20 +43,17 @@ async function describe(file: File) {
 export async function prepareUpload(uri: string, key: string, round?: QueuedRoundInput, frame?: PhotoFrame,
   overlays?: Parameters<typeof preparePhoto>[4], onStepComplete?: () => void): Promise<PreparedUpload> {
   const kind = round ? 'ROUND' : 'AVATAR';
-  const { file, thumbnail } = await preparePhoto(uri, kind, frame, onStepComplete, overlays);
+  const { file, thumbnailCrop } = await preparePhoto(uri, kind, frame, onStepComplete, overlays);
   try {
     const detail = await describe(file);
-    const preview = thumbnail && await describe(thumbnail);
     await file.copy(uploadFile(key, 'DETAIL', kind));
-    if (thumbnail) await thumbnail.copy(uploadFile(key, 'THUMBNAIL', kind));
     onStepComplete?.();
-    return { key, input: { kind, detail, thumbnail: preview, round } };
+    return { key, input: { kind, detail, thumbnailCrop, round } };
   } catch (failure) {
     discardUploadFiles(key, kind);
     throw failure;
   } finally {
     deletePhotoFile(file);
-    deletePhotoFile(thumbnail);
   }
 }
 

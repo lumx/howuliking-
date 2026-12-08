@@ -77,7 +77,8 @@ class ShadowModeration {
         Ocr detailText = metrics.check("ocr", () -> readOcr(detail), Ocr::outcome);
         addPhoto("detail", detailText, detailResult, fields, checks);
         if (thumbnail != null) {
-            boolean identical = payload.input().getDetail().getSha256().equals(payload.input().getThumbnail().getSha256());
+            var submittedThumbnail = payload.input().getThumbnail();
+            boolean identical = submittedThumbnail != null && payload.input().getDetail().getSha256().equals(submittedThumbnail.getSha256());
             if (identical) {
                 checks.add(new Check("thumbnail_image", "reused", List.of("identical_to_detail")));
                 checks.add(new Check("thumbnail_ocr", "reused", List.of("identical_to_detail")));

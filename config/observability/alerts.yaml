@@ -31,6 +31,10 @@ groups:
         for: 2m
         labels: {severity: warning}
         annotations: {summary: "Photo job is overdue for a worker claim"}
+      - alert: BetaUrgentModerationReports
+        expr: max(rating_beta_kpi{name="urgent_report_targets",job="spring"}) > 0
+        labels: {severity: warning}
+        annotations: {summary: "Urgent reports are waiting in the moderation desktop"}
       - alert: BetaHostLowMemory
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.15
         for: 5m

@@ -13,13 +13,21 @@ import app.howuliking.generated.api.ModerationApi;
 import app.howuliking.generated.model.ModerationCaseSource;
 import app.howuliking.generated.model.ModerationFlag;
 import app.howuliking.generated.model.ModerationFlagPage;
-import app.howuliking.generated.model.ReportInput;
+import app.howuliking.generated.model.ModerationRulesEvaluation;
+import app.howuliking.generated.model.ModerationRulesPreview;
+import app.howuliking.generated.model.ModerationRulesPreviewInput;
+import app.howuliking.generated.model.ModerationRulesState;
+import app.howuliking.generated.model.ModerationRulesUpdate;
 import app.howuliking.generated.model.QueueReport;
+import app.howuliking.generated.model.ReportCategory;
+import app.howuliking.generated.model.ReportInput;
 import app.howuliking.generated.model.ReportPage;
 import app.howuliking.generated.model.ReportResolution;
 import app.howuliking.generated.model.ReportReview;
+import app.howuliking.generated.model.ReportSubmission;
 import app.howuliking.generated.model.MediaVariant;
 import app.howuliking.media.MediaService;
+import app.howuliking.media.ModerationTextRules;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
@@ -47,25 +55,29 @@ class ModerationController implements ModerationApi {
     private final boolean singleOwner;
     private final ObjectMapper json;
     private final MediaService media;
+    private final ModerationTextRules textRules;
     private final TransactionTemplate transactions;
+    private static final String URGENT_CURSOR_PREFIX = "urgent~";
+    private static final int REVIEW_SUBMISSIONS = 100;
     private static final String QUEUE_FILTER = """
             r.resolved_at is null and (
               (r.observation_key is not null and :singleOwner and exists (
                 select 1 from moderation_flagged_targets f where f.id=r.observation_key))
-              or (r.observation_key is null and (not :repeatedOnly or (r.created_at > now() - interval '90 days' and exists (
+              or (r.observation_key is null and (:singleOwner or not :repeatedOnly or (r.created_at > now() - interval '90 days' and exists (
                 select 1 from reports other where other.target_type=r.target_type and other.target_id=r.target_id
                     and other.observation_key is null and other.reporter_id <> r.reporter_id
                     and other.created_at > now() - interval '90 days')))))
             """;
 
     ModerationController(JdbcClient jdbc, AccountDeletionService deletions, AccountService accounts,
-            AccountActionBudget actionBudget, MediaService media, TransactionTemplate transactions,
+            AccountActionBudget actionBudget, MediaService media, ModerationTextRules textRules, TransactionTemplate transactions,
             ObjectMapper json, @Value("${rating.moderation.single-owner:false}") boolean singleOwner,
             @Value("${rating.moderator-ids}") String moderators,
             @Value("${rating.repeated-reports-only:${rating.moderation-shadow.enabled}}") boolean repeatedReportsOnly) {
         this.json = json;
         this.singleOwner = singleOwner;
         this.media = media;
+        this.textRules = textRules;
         this.transactions = transactions;
         this.repeatedReportsOnly = repeatedReportsOnly;
         this.jdbc = jdbc;
@@ -119,28 +131,32 @@ class ModerationController implements ModerationApi {
                     """;
             case ACCOUNT -> "select id from accounts where id = :target and deleted_at is null and id <> :reporter";
         };
-        String reason = input.getReason().strip();
-        if (reason.isEmpty()) {
+        String category = input.getCategory() == null ? null : input.getCategory().name();
+        String reason = input.getReason() == null ? "" : input.getReason().strip();
+        if (category == null && reason.isEmpty()) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "REPORT_REASON_REQUIRED", "Tell us why you’re reporting this.");
         }
         int inserted = jdbc.sql("""
-                insert into reports (reporter_id, target_type, target_id, reason, submission_key)
-                select a.id, :type, t.id, :reason, :key
+                insert into reports (reporter_id, target_type, target_id, category, reason, submission_key)
+                select a.id, :type, t.id, :category, :reason, :key
                 from accounts a cross join (%s) t
                 where a.id = :reporter and a.deleted_at is null
                 on conflict (reporter_id, submission_key)
                     where reporter_id is not null and submission_key is not null do nothing
                 """.formatted(targetQuery)).param("reporter", reporter).param("target", target)
-                .param("type", input.getTargetType().name()).param("reason", reason).param("key", idempotencyKey).update();
+                .param("type", input.getTargetType().name()).param("category", category).param("reason", reason)
+                .param("key", idempotencyKey).update();
         if (inserted == 0) {
             // Resolve the target again under current access. Template links resolve to an internal edition ID.
             boolean matches = jdbc.sql("""
                     select r.target_type = :type and r.target_id = t.id and r.reason = :reason
+                        and r.category is not distinct from :category
                     from reports r cross join (%s) t
                     where r.reporter_id = :reporter and r.submission_key = :key
                         and r.reporter_id is not null and r.submission_key is not null
                     """.formatted(targetQuery)).param("reporter", reporter).param("target", target)
-                    .param("type", input.getTargetType().name()).param("reason", reason).param("key", idempotencyKey)
+                    .param("type", input.getTargetType().name()).param("category", category).param("reason", reason)
+                    .param("key", idempotencyKey)
                     .query(Boolean.class).optional().orElseThrow(() ->
                             new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_TARGET_UNAVAILABLE", "This item is unavailable."));
             if (!matches) throw new ApiFailure(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH",
@@ -154,29 +170,88 @@ class ModerationController implements ModerationApi {
     @Transactional
     List<Report> reports() {
         lockActiveModerator(requireModerator());
-        return jdbc.sql("""
-                select id, target_type, target_id, reason, created_at
-                from reports r where %s order by created_at, id limit 100
-                """.formatted(QUEUE_FILTER)).param("singleOwner", singleOwner).param("repeatedOnly", repeatedReportsOnly).query((row, index) -> new Report(row.getObject(1, UUID.class), row.getString(2),
-                        row.getObject(3, UUID.class), row.getString(4), row.getObject(5, OffsetDateTime.class))).list();
+        return queueReports(null, false, PageSizes.REPORTS).stream().map(row -> new Report(row.getId(),
+                row.getTargetType(), row.getTargetId(), row.getReason(), row.getCreatedAt())).toList();
     }
 
     @Override
     @Transactional
     public ResponseEntity<ReportPage> pageReports(String cursor) {
         lockActiveModerator(requireModerator());
-        PageAnchor anchor = queueAnchor(cursor);
-        var rows = jdbc.sql("""
-                select id, target_type, target_id, reason, created_at from reports r where %s
-                and (cast(:time as timestamptz) is null or (created_at,id) > (:time,:id))
-                order by created_at,id limit :limit
-                """.formatted(QUEUE_FILTER)).param("singleOwner", singleOwner).param("repeatedOnly", repeatedReportsOnly).param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
-                .param("limit", PageSizes.REPORTS + 1)
-                .query((row, i) -> new QueueReport(row.getObject(1, UUID.class), row.getString(2),
-                        row.getObject(3, UUID.class), row.getString(4), row.getObject(5, OffsetDateTime.class))).list();
-        if (rows.size() <= PageSizes.REPORTS) return ResponseEntity.ok(new ReportPage(rows).modelFlagsEnabled(singleOwner));
-        var last = rows.get(PageSizes.REPORTS - 1);
-        return ResponseEntity.ok(new ReportPage(rows.subList(0, PageSizes.REPORTS)).modelFlagsEnabled(singleOwner).nextCursor(new PageAnchor(last.getCreatedAt(), last.getId()).encode()));
+        boolean urgentPage = singleOwner && cursor != null && cursor.startsWith(URGENT_CURSOR_PREFIX);
+        var anchor = queueAnchor(urgentPage ? cursor.substring(URGENT_CURSOR_PREFIX.length()) : cursor);
+        var rows = queueReports(anchor, urgentPage, PageSizes.REPORTS + 1);
+        var size = Math.min(rows.size(), PageSizes.REPORTS);
+        var page = new ReportPage(rows.subList(0, size)).modelFlagsEnabled(singleOwner).textRulesEnabled(textRules.enabled());
+        if (size < rows.size()) {
+            var last = rows.get(size - 1);
+            String prefix = singleOwner && Boolean.TRUE.equals(last.getUrgent()) ? URGENT_CURSOR_PREFIX : "";
+            page.nextCursor(prefix + new PageAnchor(last.getCreatedAt(), last.getId()).encode());
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
+    }
+
+    private List<QueueReport> queueReports(PageAnchor anchor, boolean urgentPage, int limit) {
+        return jdbc.sql("""
+                with visible as (
+                    select id, created_at, reporter_id,
+                        case when :singleOwner and observation_key is null then target_type end as group_type,
+                        case when :singleOwner and observation_key is null then target_id else id end as group_id,
+                        case when category in ('SAFETY_THREAT', 'PHOTO_WITHOUT_PERMISSION') then 0 else 1 end as severity
+                    from reports r where %s
+                ), cases as (
+                    select (array_agg(id order by created_at, id))[1] as id, min(created_at) as created_at,
+                        (array_agg(id order by severity, created_at, id))[1] as summary_id,
+                        min(severity) = 0 as urgent,
+                        case when :singleOwner then min(severity) else 1 end as priority,
+                        count(distinct reporter_id)::integer as reporter_count
+                    from visible group by group_type, group_id
+                )
+                select c.id, r.target_type, r.target_id, r.reason, c.created_at, r.category, c.urgent,
+                    case when r.observation_key is null then c.reporter_count end as reporter_count
+                from cases c join reports r on r.id = c.summary_id
+                where cast(:time as timestamptz) is null or (c.priority, c.created_at, c.id) > (:priority, :time, :id)
+                order by c.priority, c.created_at, c.id limit :limit
+                """.formatted(QUEUE_FILTER)).param("singleOwner", singleOwner).param("repeatedOnly", repeatedReportsOnly)
+                .param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
+                .param("priority", urgentPage ? 0 : 1).param("limit", limit)
+                .query((row, index) -> new QueueReport(row.getObject("id", UUID.class), row.getString("target_type"),
+                        row.getObject("target_id", UUID.class), row.getString("reason"),
+                        row.getObject("created_at", OffsetDateTime.class))
+                        .category(reportCategory(row.getString("category"))).urgent(row.getBoolean("urgent"))
+                        .reporterCount(row.getObject("reporter_count", Integer.class))).list();
+    }
+
+    private static ReportCategory reportCategory(String category) {
+        return category == null ? null : ReportCategory.valueOf(category);
+    }
+
+    @Override
+    @Transactional
+    public ResponseEntity<ModerationRulesState> getModerationRules(Long revision) {
+        requireTextRulesOwner();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(textRules.state(revision));
+    }
+
+    @Override
+    @Transactional
+    public ResponseEntity<ModerationRulesState> activateModerationRules(ModerationRulesUpdate input) {
+        UUID owner = requireTextRulesOwner();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(textRules.activate(owner, input));
+    }
+
+    @Override
+    @Transactional
+    public ResponseEntity<ModerationRulesPreview> previewModerationRules(ModerationRulesPreviewInput input) {
+        requireTextRulesOwner();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(textRules.preview(input));
+    }
+
+    @Override
+    @Transactional
+    public ResponseEntity<ModerationRulesEvaluation> evaluateModerationRules(ModerationRulesUpdate input) {
+        requireTextRulesOwner();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(textRules.evaluate(input));
     }
 
     private static PageAnchor queueAnchor(String cursor) {
@@ -236,6 +311,13 @@ class ModerationController implements ModerationApi {
         UUID owner = requireModerator();
         if (!singleOwner) throw new ApiFailure(HttpStatus.FORBIDDEN, "OWNER_REQUIRED", "Private beta owner access required.");
         lockActiveModerator(owner);
+        return owner;
+    }
+
+    private UUID requireTextRulesOwner() {
+        UUID owner = requireFlagOwner();
+        if (!textRules.enabled()) throw new ApiFailure(HttpStatus.NOT_FOUND, "MODERATION_RULES_UNAVAILABLE",
+                "Editable text rules are unavailable on this site.");
         return owner;
     }
 
@@ -301,6 +383,39 @@ class ModerationController implements ModerationApi {
                 .param("id", report).param("moderator", moderator).param("surface", surface).update();
     }
 
+    private record ReviewedSubmission(ReportSubmission submission, boolean moreSubmissions) {}
+
+    private void includeReportSubmissions(ReportReview preview, UUID report, UUID moderator) {
+        var rows = jdbc.sql("""
+                with candidates as (
+                    select r.id, r.category, r.reason, r.created_at,
+                        case when r.id = :id then 0
+                             when r.category in ('SAFETY_THREAT', 'PHOTO_WITHOUT_PERMISSION') then 1
+                             else 2 end as priority
+                    from reports r
+                    join reports anchor on anchor.target_type = r.target_type and anchor.target_id = r.target_id
+                    where anchor.id = :id and r.observation_key is null and r.resolved_at is null
+                    order by priority, r.created_at, r.id limit :lookahead
+                    for key share of r
+                ), viewed as (
+                    select id, category, reason, created_at from candidates
+                    order by priority, created_at, id limit :batch
+                ), audit as (
+                    insert into report_review_access(report_id, moderator_id, surface)
+                    select id, :moderator, 'review' from viewed
+                )
+                select category, reason, created_at, (select count(*) > :batch from candidates) as more
+                from viewed order by created_at, id
+                """).param("id", report).param("moderator", moderator)
+                .param("lookahead", REVIEW_SUBMISSIONS + 1).param("batch", REVIEW_SUBMISSIONS)
+                .query((row, index) -> new ReviewedSubmission(new ReportSubmission(row.getString("reason"),
+                        row.getObject("created_at", OffsetDateTime.class)).category(reportCategory(row.getString("category"))),
+                        row.getBoolean("more")))
+                .list();
+        preview.submissions(rows.stream().map(ReviewedSubmission::submission).toList())
+                .moreSubmissions(!rows.isEmpty() && rows.getFirst().moreSubmissions());
+    }
+
     @Override
     @Transactional
     public ResponseEntity<ReportReview> reviewReport(UUID id) {
@@ -310,7 +425,11 @@ class ModerationController implements ModerationApi {
         if (material.evidence() != null) {
             material.preview().evidence(json.readValue(material.evidence(), new TypeReference<Map<String, Object>>() {}));
         }
-        recordAccess(id, moderator, "review");
+        if (singleOwner && material.preview().getSource() == ModerationCaseSource.REPORT) {
+            includeReportSubmissions(material.preview(), id, moderator);
+        } else {
+            recordAccess(id, moderator, "review");
+        }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(material.preview());
     }
 
@@ -344,7 +463,7 @@ class ModerationController implements ModerationApi {
                 from reports r where r.id = :id and %s
                 """.formatted(QUEUE_FILTER)).param("singleOwner", singleOwner).param("repeatedOnly", repeatedReportsOnly).param("id", id)
                 .query((row, index) -> new Target(row.getString(1), row.getObject(2, UUID.class), row.getObject(3, UUID.class))).optional()
-                .orElseThrow(() -> new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_UNAVAILABLE", "This report is unavailable."));
+                .orElseThrow(ModerationController::unavailableReport);
         if (payload.getAction() == ReportResolution.ActionEnum.REMOVE && "ACCOUNT".equals(target.type())) {
             deletions.lockDeletion();
         }
@@ -386,11 +505,22 @@ class ModerationController implements ModerationApi {
                 default -> throw new IllegalStateException("Unsupported report target type");
             }
         }
-        if (jdbc.sql("""
+        // Keep unread siblings open for follow-up and lock reviewed members in UUID order.
+        int resolved = jdbc.sql("""
+                with members as (
+                    select r.id from reports r where r.resolved_at is null and (r.id = :id or (
+                        :grouped and r.observation_key is null and r.target_type = :type and r.target_id = :target
+                        and exists (select 1 from report_review_access a where a.report_id = r.id
+                            and a.moderator_id = :moderator and a.surface = 'review')))
+                    order by r.id for no key update of r
+                )
                 update reports set resolved_at = now(), resolved_by = :moderator, action = :action
-                where id = :id and resolved_at is null
-                """).param("moderator", moderator).param("action", payload.getAction().name()).param("id", id).update() == 0) {
-            throw new ApiFailure(HttpStatus.NOT_FOUND, "REPORT_UNAVAILABLE", "This report is unavailable.");
+                where id in (select id from members) and exists (select 1 from members where id = :id)
+                """).param("moderator", moderator).param("action", payload.getAction().name()).param("id", id)
+                .param("grouped", singleOwner && target.observationKey() == null)
+                .param("type", target.type()).param("target", target.id()).update();
+        if (resolved == 0) {
+            throw unavailableReport();
         }
         return ResponseEntity.noContent().build();
     }

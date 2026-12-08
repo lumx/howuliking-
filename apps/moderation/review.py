@@ -10,16 +10,21 @@ from tkinter import messagebox, ttk
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPRedirectHandler, Request
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from PIL import Image
 
 
 ITEM_NAMES = {'ROUND': 'Round', 'TEMPLATE': 'Template', 'ACCOUNT': 'Account', 'AVATAR': 'Profile photo'}
 AUDIENCES = {'ROUND': 'Invited recipients', 'TEMPLATE': 'Public template'}
+REPORT_CATEGORIES = {'SAFETY_THREAT': 'Threat or immediate safety concern',
+                     'PHOTO_WITHOUT_PERMISSION': 'Photo shared without permission',
+                     'BULLYING_OR_APPEARANCE': 'Bullying or appearance ranking', 'OTHER': 'Other'}
 OUTCOMES = {'allow': 'Allowed', 'flag': 'Flagged', 'gore': 'Graphic injury',
             'sexual_activity': 'Sexual activity', 'pending': 'Pending', 'unavailable': 'Unavailable',
             'incomplete': 'Incomplete', 'disabled': 'Disabled', 'empty': 'No text found', 'read': 'Text found'}
+RULE_MODES = {'FLAG': 'Send to review', 'COUNT': 'Count matches', 'OFF': 'Off'}
+RULE_SURFACES = {'ROUND': 'Round wording', 'TEMPLATE': 'Public template wording'}
 
 
 def display_time(value, pattern='%d %b %Y, %H:%M %Z'):
@@ -33,14 +38,36 @@ def outcome(value):
     return OUTCOMES.get(value, value.replace('_', ' ').capitalize()) if isinstance(value, str) else 'Unavailable'
 
 
+def report_sections(report, submissions=()):
+    sections = [('Priority', 'Urgent')] if report.get('urgent') else []
+    if (count := report.get('reporterCount') or 0) > 1:
+        sections.append(('Reporter count', str(count)))
+    if submissions:
+        for item in submissions:
+            category = REPORT_CATEGORIES.get(item.get('category'), 'Reported reason')
+            sections.append((category, '\n'.join(filter(None, (display_time(item['createdAt']), item.get('reason'))))))
+    else:
+        category = REPORT_CATEGORIES.get(report.get('category'), 'Reported reason')
+        sections.append((category, report.get('reason', '')))
+    return sections
+
+
 def evidence_sections(evidence):
     sections = []
     if text := evidence.get('text'):
-        sections.append(('Submitted wording', 'Phrase rules · ' + outcome(text.get('outcome'))))
+        wording = ['Phrase rules · ' + outcome(text.get('outcome'))]
+        if (revision := text.get('ruleRevision')) is not None:
+            wording.append(f'Rules version {revision}')
+        for rule in text.get('matchedRules') or []:
+            wording.append(f'{rule["name"]} · {RULE_MODES.get(rule["mode"], rule["mode"])}')
+        sections.append(('Submitted wording', '\n'.join(wording)))
     variants = evidence.get('photo', {}).get('variants', {})
     for key, name in (('main', 'Main photo'), ('thumbnail', 'Submitted thumbnail')):
         variant = variants.get(key)
         if not variant:
+            continue
+        if variant.get('derivedFrom') == 'main':
+            sections.append(('Thumbnail', 'Generated from the main photo'))
             continue
         if variant.get('sameAs') == 'main':
             sections.append((name, 'Same file as the main photo'))
@@ -169,6 +196,22 @@ class Client:
     def open_flag(self, flag):
         return self.protected('/v1/moderation/flags/' + str(UUID(flag)) + '/review', 'POST')
 
+    def moderation_rules(self, revision=None):
+        query = '?' + urlencode({'revision': revision}) if revision is not None else ''
+        return self.protected('/v1/moderation/rules' + query)
+
+    def activate_rules(self, expected_revision, rules):
+        payload = {'expectedRevision': expected_revision, 'rules': rules}
+        return self.protected('/v1/moderation/rules', 'PUT', payload)
+
+    def preview_rules(self, expected_revision, rules, surface, text):
+        payload = {'expectedRevision': expected_revision, 'rules': rules, 'surface': surface, 'text': text}
+        return self.protected('/v1/moderation/rules/preview', 'POST', payload)
+
+    def evaluate_rules(self, expected_revision, rules):
+        payload = {'expectedRevision': expected_revision, 'rules': rules}
+        return self.protected('/v1/moderation/rules/evaluate', 'POST', payload)
+
     def report(self, report, suffix='', **kwargs):
         return self.protected('/v1/moderation/reports/' + str(UUID(report)) + suffix, **kwargs)
 
@@ -190,6 +233,7 @@ class Desk:
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.busy = False
         self.signed_in = False
+        self.rules_editor = None
         root.title('how u liking? · Moderation')
         root.geometry('900x650')
         root.minsize(700, 500)
@@ -201,6 +245,7 @@ class Desk:
         self.login_screen('email')
 
     def clear(self):
+        self.rules_editor = None
         for widget in self.body.winfo_children():
             widget.destroy()
         self.image = None
@@ -343,6 +388,8 @@ class Desk:
             flags_button = self.button(bar, 'Model flags', lambda: self.run(self.client.flags, self.flags))
             if model_flags:
                 flags_button.state(['disabled'])
+        if not model_flags and page.get('textRulesEnabled'):
+            self.button(bar, 'Rules', self.open_rules)
         self.button(bar, 'Refresh', lambda: self.run(fetch, show_page))
         self.button(bar, 'Sign out', self.sign_out)
         items = {item['id']: item for item in page['items']}
@@ -369,7 +416,12 @@ class Desk:
         time_key = 'observedAt' if model_flags else 'createdAt'
         for item in items.values():
             kind = item['targetType']
-            context = AUDIENCES.get(kind, 'Profile') if model_flags else ' '.join(item['reason'].split())
+            if model_flags:
+                context = AUDIENCES.get(kind, 'Profile')
+            else:
+                context = REPORT_CATEGORIES.get(item.get('category')) or ' '.join(item['reason'].split())
+                if item.get('urgent'):
+                    context = 'Urgent · ' + context
             table.insert('', 'end', iid=item['id'], values=(ITEM_NAMES.get(kind, kind), context,
                                                              display_time(item[time_key], '%d %b %H:%M')))
         ttk.Label(panel, text='Selected item', font=('TkDefaultFont', 12, 'bold')).pack(anchor='w', pady=(0, 6))
@@ -386,7 +438,7 @@ class Desk:
             if model_flags:
                 sections += evidence_sections(item['result']) or [('Recorded findings', 'Open the case for details.')]
             else:
-                sections.append(('Reported reason', item['reason']))
+                sections += report_sections(item)
             self.describe(preview, sections)
 
         def open_selected():
@@ -429,6 +481,14 @@ class Desk:
         self.clear()
         self.run(self.client.page, self.queue, failed=lambda _: self.retry_queue())
 
+    def open_rules(self):
+        def loaded(state):
+            self.clear()
+            self.rules_editor = RulesEditor(self, state)
+
+        self.run(self.client.moderation_rules, loaded,
+                 failed=lambda _: self.status.set('Rules could not be loaded. Try again.'))
+
     def retry_queue(self):
         self.clear()
         self.heading('Reports unavailable')
@@ -448,7 +508,10 @@ class Desk:
         date_label = 'Case opened' if is_flag else 'Received'
         sections = [(source, f'{date_label} {display_time(r["createdAt"])}')]
         if not is_flag:
-            sections.append(('Reported reason', r['reason']))
+            if detail.get('moreSubmissions'):
+                sections.append(('More reports are waiting',
+                                 'Unread reports stay in the queue after you resolve this batch.'))
+            sections += report_sections(r, detail.get('submissions') or ())
         if detail['available']:
             if audience := AUDIENCES.get(kind):
                 if (count := detail.get('recipientCount')) is not None:
@@ -484,7 +547,7 @@ class Desk:
             content_panel.columnconfigure(1, weight=2, uniform='case')
             photos = ttk.Frame(content_panel, padding=(12, 0, 0, 0))
             photos.grid(row=0, column=1, sticky='nsew')
-            self.review_photos(photos, r['id'], detail)
+            self.review_photos(photos, r['id'], detail, evidence)
         choices = ttk.Frame(self.body, padding=(0, 10))
         choices.pack(side='bottom', fill='x')
         ttk.Separator(self.body, orient='horizontal').pack(side='bottom', fill='x', pady=(8, 0))
@@ -505,7 +568,7 @@ class Desk:
                 prompt = 'Suspend this account, remove its rounds, unpublish its public templates and disable its push devices?'
             self.button(choices, label, lambda: decide('REMOVE', prompt))
 
-    def review_photos(self, parent, report_id, detail):
+    def review_photos(self, parent, report_id, detail, evidence):
         ttk.Label(parent, text='Photo preview', font=('TkDefaultFont', 12, 'bold')).pack(anchor='w', pady=(0, 6))
         controls = ttk.Frame(parent)
         controls.pack(fill='x')
@@ -516,6 +579,8 @@ class Desk:
         preview = ttk.Label(preview_area, anchor='nw')
         preview.place(relwidth=1, relheight=1)
         original = None
+        derived = evidence.get('photo', {}).get('variants', {}).get('thumbnail', {}).get('derivedFrom') == 'main'
+        thumbnail_label = 'Generated thumbnail' if derived else 'Submitted thumbnail'
 
         def render(_=None):
             if original is None:
@@ -534,21 +599,21 @@ class Desk:
                 nonlocal original
                 with Image.open(BytesIO(raw), formats=('JPEG',)) as picture:
                     original = picture.copy()
-                label.configure(text='Submitted thumbnail' if thumb else 'Main photo')
+                label.configure(text=thumbnail_label if thumb else 'Main photo')
                 render()
             suffix = '/photo?variant=THUMBNAIL' if thumb else '/photo'
             self.run(lambda: self.client.report(report_id, suffix, jpeg=True), show,
                      failed=lambda _: self.status.set('Photo preview unavailable. Try again or reopen the case.'))
 
         for caption, thumb, available in [('View main photo', False, detail['hasPhoto']),
-                                          ('View submitted thumbnail', True, detail['hasThumbnail'])]:
+                                          ('View ' + thumbnail_label.lower(), True, detail['hasThumbnail'])]:
             if available:
                 control = ttk.Frame(controls)
                 control.pack(fill='x', pady=(0, 4))
                 self.button(control, caption, lambda thumb=thumb: photo(thumb))
 
     def sign_out(self, close=False, confirmation=''):
-        if self.busy:
+        if self.busy or (self.rules_editor and not self.rules_editor.confirm_leave()):
             return
         clear_app_session = self.signed_in
         self.signed_in = False
@@ -565,6 +630,482 @@ class Desk:
                     self.status.set('Local session cleared. Remote sign-out could not be confirmed.')
         self.run(lambda: self.client.sign_out(clear_app_session=clear_app_session),
                  lambda _: finish(True), failed=lambda _: finish(False))
+
+
+def index_rules(state):
+    return {rule['id']: rule for rule in state['rules']}
+
+
+def rebase_rules(base, draft, latest):
+    merged = dict(latest)
+    conflicts = []
+    for rule_id in dict.fromkeys((*base, *draft)):
+        original, edited, current = base.get(rule_id), draft.get(rule_id), latest.get(rule_id)
+        if edited == original:
+            continue
+        if current != original and current != edited:
+            conflicts.append(rule_id)
+        if edited is None:
+            merged.pop(rule_id, None)
+        else:
+            merged[rule_id] = edited
+    return merged, conflicts
+
+
+def utf16_length(value):
+    return len(value.encode('utf-16-le')) // 2
+
+
+class RulesEditor:
+    def __init__(self, desk, state):
+        self.desk = desk
+        self.client = desk.client
+        self.base = self.set_active(state)
+        self.draft = dict(self.base)
+        self.selected = None
+        self.loading = self.waiting = self.stale = False
+        self.conflicts = []
+        self.version = tk.StringVar()
+        self.name = tk.StringVar()
+        self.mode = tk.StringVar()
+        self.surfaces = {key: tk.BooleanVar() for key in RULE_SURFACES}
+        self.sample = tk.StringVar()
+        self.sample_surface = tk.StringVar(value=RULE_SURFACES['ROUND'])
+        self.results = tk.StringVar()
+        self.build()
+        self.show_rules()
+
+    def build(self):
+        body = self.desk.body
+        self.desk.heading('Rules')
+        toolbar = ttk.Frame(body)
+        toolbar.pack(fill='x', pady=(0, 7))
+        self.desk.button(toolbar, 'Reports', self.back)
+        self.refresh_button = self.desk.button(toolbar, 'Refresh active', self.refresh)
+        self.starters_button = self.desk.button(toolbar, 'Add starter rules', self.add_starters)
+        self.desk.button(toolbar, 'Sign out', self.desk.sign_out)
+        ttk.Label(body, textvariable=self.version).pack(anchor='w', pady=(0, 7))
+        footer = ttk.Frame(body)
+        footer.pack(side='bottom', fill='x', pady=(9, 0))
+        self.activate_button = self.desk.button(footer, 'Activate draft', self.activate)
+        self.discard_button = self.desk.button(footer, 'Discard draft', self.discard)
+        self.previous_button = self.desk.button(footer, 'Load previous as draft', self.load_previous)
+        self.rebase_button = self.desk.button(footer, 'Keep my edits', self.keep_edits)
+        self.rebase_button.pack_forget()
+
+        panes = ttk.Panedwindow(body, orient='horizontal')
+        panes.pack(fill='both', expand=True)
+        listing = ttk.Frame(panes)
+        editor = ttk.Frame(panes, padding=(12, 0, 0, 0))
+        panes.add(listing, weight=2)
+        panes.add(editor, weight=3)
+        controls = ttk.Frame(listing)
+        controls.pack(fill='x', pady=(0, 5))
+        self.add_button = self.desk.button(controls, 'Add rule', self.add_rule)
+        self.remove_button = self.desk.button(controls, 'Remove from draft', self.remove_rule)
+        self.table = ttk.Treeview(listing, columns=('name', 'action', 'count'), show='headings',
+                                  selectmode='browse', height=5)
+        for key, label, width in [('name', 'Rule', 116), ('action', 'On match', 99), ('count', '7 days', 50)]:
+            self.table.heading(key, text=label)
+            self.table.column(key, width=width, minwidth=width, stretch=key == 'name',
+                              anchor='e' if key == 'count' else 'w')
+        scrollbar = ttk.Scrollbar(listing, orient='vertical', command=self.table.yview)
+        self.table.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side='right', fill='y')
+        self.table.pack(side='left', fill='both', expand=True)
+        self.table.bind('<<TreeviewSelect>>', self.select_rule)
+        self.build_rule_fields(editor)
+        self.build_preview(editor)
+
+    def build_rule_fields(self, editor):
+        # On compact windows the phrase field shrinks before hiding the test controls.
+        editor.columnconfigure(0, weight=3)
+        editor.columnconfigure(1, weight=2)
+        editor.rowconfigure(4, weight=1)
+        ttk.Label(editor, text='Rule name').grid(row=0, column=0, sticky='w')
+        ttk.Label(editor, text='On match').grid(row=0, column=1, sticky='w', padx=(8, 0))
+        self.name_entry = ttk.Entry(editor, textvariable=self.name, width=12)
+        self.name_entry.grid(row=1, column=0, sticky='ew')
+        mode = ttk.Combobox(editor, textvariable=self.mode, values=tuple(RULE_MODES.values()),
+                            width=14, state='readonly')
+        mode.grid(row=1, column=1, sticky='ew', padx=(8, 0))
+        self.editor_controls = [self.name_entry, mode]
+        scope = ttk.Frame(editor)
+        scope.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(5, 0))
+        for key, label in RULE_SURFACES.items():
+            checkbox = ttk.Checkbutton(scope, text=label, variable=self.surfaces[key])
+            checkbox.pack(side='left', padx=(0, 6))
+            self.editor_controls.append(checkbox)
+        ttk.Label(editor, text='Phrases, one per line').grid(row=3, column=0, columnspan=2, sticky='w')
+        phrase_box = ttk.Frame(editor)
+        phrase_box.grid(row=4, column=0, columnspan=2, sticky='nsew')
+        self.phrases = tk.Text(phrase_box, height=3, width=1, wrap='word', font='TkDefaultFont')
+        bar = ttk.Scrollbar(phrase_box, orient='vertical', command=self.phrases.yview)
+        self.phrases.configure(yscrollcommand=bar.set)
+        bar.pack(side='right', fill='y')
+        self.phrases.pack(side='left', fill='both', expand=True)
+        self.phrases.bind('<<Modified>>', self.phrases_changed)
+        for field in (self.name, self.mode, *self.surfaces.values()):
+            field.trace_add('write', self.edit_rule)
+
+    def build_preview(self, editor):
+        ttk.Label(editor, text='Sample wording').grid(row=5, column=0, sticky='w', pady=(8, 0))
+        ttk.Label(editor, text='Test surface').grid(row=5, column=1, sticky='w', padx=(8, 0), pady=(8, 0))
+        sample_entry = ttk.Entry(editor, textvariable=self.sample, width=12)
+        sample_entry.grid(row=6, column=0, sticky='ew')
+        surfaces = ttk.Combobox(editor, textvariable=self.sample_surface, values=tuple(RULE_SURFACES.values()),
+                                width=14, state='readonly')
+        surfaces.grid(row=6, column=1, sticky='ew', padx=(8, 0))
+        self.sample_controls = [sample_entry, surfaces]
+        results = ttk.Frame(editor)
+        results.grid(row=7, column=0, columnspan=2, sticky='ew', pady=(5, 0))
+        self.preview_button = self.desk.button(results, 'Test wording', self.preview)
+        result_label = ttk.Label(results, textvariable=self.results, wraplength=230, justify='left')
+        result_label.pack(side='left', fill='x')
+        results.bind('<Configure>', lambda event: result_label.configure(
+            wraplength=max(80, event.width - self.preview_button.winfo_reqwidth() - 12)))
+        evaluation = ttk.Frame(editor)
+        evaluation.grid(row=8, column=0, columnspan=2, sticky='ew', pady=(5, 0))
+        self.evaluate_button = self.desk.button(evaluation, 'Evaluate filters', self.evaluate)
+        for field in (self.sample, self.sample_surface):
+            field.trace_add('write', self.reset_preview)
+
+    def set_active(self, state):
+        self.active = state
+        self.active_rules = index_rules(state)
+        self.counts = {entry['id']: entry['count'] for entry in state.get('counts7d') or []}
+        return self.active_rules
+
+    def changed(self):
+        return self.draft != self.base
+
+    def confirm_leave(self):
+        return not self.changed() or messagebox.askyesno('Leave Rules', 'Discard this draft and leave Rules?',
+                                                        parent=self.desk.root)
+
+    def back(self):
+        if self.confirm_leave():
+            self.desk.reload()
+
+    def describe_row(self, rule):
+        rule_id = rule['id']
+        count = self.counts.get(rule_id, 0) if rule_id in self.active_rules else '—'
+        return rule['name'] or 'Untitled rule', RULE_MODES[rule['mode']], count
+
+    def show_rules(self):
+        self.table.delete(*self.table.get_children())
+        for rule_id, rule in self.draft.items():
+            self.table.insert('', 'end', iid=rule_id, values=self.describe_row(rule))
+        if self.selected not in self.draft:
+            self.selected = next(iter(self.draft), None)
+        if self.selected:
+            self.table.selection_set(self.selected)
+            self.table.focus(self.selected)
+            self.table.see(self.selected)
+        self.show_selection()
+
+    def select_rule(self, _):
+        selected = next(iter(self.table.selection()), None)
+        if selected is None or selected == self.selected:
+            return
+        if self.waiting:
+            if self.selected in self.draft:
+                self.table.selection_set(self.selected)
+            return
+        self.edit_rule()
+        self.selected = selected
+        self.show_selection()
+
+    def show_selection(self):
+        rule = self.draft.get(self.selected, {})
+        self.loading = True
+        self.name.set(rule.get('name', ''))
+        self.mode.set(RULE_MODES[rule.get('mode', 'OFF')])
+        for key, field in self.surfaces.items():
+            field.set(key in rule.get('surfaces', []))
+        self.phrases.configure(state='normal')
+        self.phrases.delete('1.0', 'end')
+        self.phrases.insert('1.0', '\n'.join(rule.get('phrases', [])))
+        self.phrases.edit_modified(False)
+        self.loading = False
+        self.reset_preview()
+
+    def phrases_changed(self, _):
+        if self.phrases.edit_modified():
+            self.phrases.edit_modified(False)
+            self.edit_rule()
+
+    def edit_rule(self, *_):
+        if self.loading or self.waiting or self.conflicts or self.selected is None:
+            return
+        mode = next(key for key, label in RULE_MODES.items() if label == self.mode.get())
+        phrases = [line.strip() for line in self.phrases.get('1.0', 'end-1c').splitlines() if line.strip()]
+        previous = self.draft[self.selected]
+        surfaces = [key for key, field in self.surfaces.items() if field.get()]
+        if set(surfaces) == set(previous['surfaces']):
+            surfaces = previous['surfaces']
+        edited = {**previous, 'name': self.name.get().strip(), 'mode': mode, 'surfaces': surfaces, 'phrases': phrases}
+        self.draft[self.selected] = edited
+        self.table.item(self.selected, values=self.describe_row(edited))
+        self.reset_preview()
+
+    def reset_preview(self, *_):
+        self.results.set('')
+        self.update_controls()
+
+    def update_controls(self):
+        changed = self.changed()
+        revision = f'Active version {self.active["revision"]}' + (' · Draft edits' if changed else '')
+        self.version.set(revision + ' · Matched items, last 7 days')
+        edit = not (self.waiting or self.conflicts)
+        for widget in self.editor_controls:
+            widget.state(['!disabled' if edit and self.selected else 'disabled'])
+        self.phrases.configure(state='normal' if edit and self.selected else 'disabled')
+        for widget in self.sample_controls:
+            widget.state(['!disabled' if not self.waiting else 'disabled'])
+        buttons = [(self.add_button, edit and len(self.draft) < 32),
+                   (self.starters_button, edit and bool(self.missing_starters())),
+                   (self.remove_button, edit and self.selected is not None and len(self.draft) > 1),
+                   (self.refresh_button, not self.waiting),
+                   (self.previous_button, edit and not changed and not self.stale
+                    and self.active.get('previousRevision') is not None),
+                   (self.preview_button, edit and not self.stale and bool(self.sample.get().strip())),
+                   (self.evaluate_button, edit and not self.stale),
+                   (self.activate_button, edit and changed and not self.stale),
+                   (self.discard_button, not self.waiting and changed)]
+        for button, enabled in buttons:
+            button.state(['!disabled' if enabled else 'disabled'])
+        if self.conflicts:
+            self.rebase_button.pack(side='left', padx=(0, 8))
+            self.rebase_button.state(['disabled' if self.waiting else '!disabled'])
+        else:
+            self.rebase_button.pack_forget()
+
+    def add_rule(self):
+        self.selected = str(uuid4())
+        self.draft[self.selected] = {'id': self.selected, 'name': '', 'mode': 'COUNT',
+                                     'surfaces': list(RULE_SURFACES), 'phrases': []}
+        self.show_rules()
+        self.name_entry.focus_set()
+
+    def missing_starters(self):
+        return [rule for rule in self.active.get('starterRules', []) if rule['id'] not in self.draft]
+
+    def add_starters(self):
+        self.edit_rule()
+        starters = self.missing_starters()
+        if len(self.draft) + len(starters) > 32:
+            self.desk.status.set('Make room in the draft before adding the starter rules. The limit is 32 rules.')
+            return
+        if sum(len(rule['phrases']) for rule in [*self.draft.values(), *starters]) > 256:
+            self.desk.status.set('Make room in the draft before adding starter phrases. The limit is 256 phrases.')
+            return
+        self.draft.update((rule['id'], rule) for rule in starters)
+        self.selected = starters[0]['id']
+        self.show_rules()
+        self.desk.status.set('Starter rules added to the draft as Count matches.')
+
+    def remove_rule(self):
+        del self.draft[self.selected]
+        self.show_rules()
+
+    def validate(self):
+        self.edit_rule()
+        if not 1 <= len(self.draft) <= 32:
+            self.desk.status.set('Keep between 1 and 32 rules in the draft.')
+            return False
+        for rule in self.draft.values():
+            if not rule['name'] or utf16_length(rule['name']) > 60:
+                message = 'Give each rule a name of up to 60 characters.'
+            elif len(rule['phrases']) > 128 or any(utf16_length(phrase) > 120 for phrase in rule['phrases']):
+                message = 'Use up to 128 phrases, with at most 120 characters per phrase.'
+            elif rule['mode'] != 'OFF' and (not rule['surfaces'] or not rule['phrases']):
+                message = 'Choose a surface and enter a phrase for each enabled rule.'
+            else:
+                continue
+            self.selected = rule['id']
+            self.show_rules()
+            self.desk.status.set(message)
+            return False
+        if sum(len(rule['phrases']) for rule in self.draft.values()) > 256:
+            self.desk.status.set('Keep 256 phrases or fewer across all rules.')
+            return False
+        return True
+
+    def request(self, fn, done, failed):
+        if self.desk.busy:
+            return
+        self.waiting = True
+        self.update_controls()
+
+        def finish(callback, result):
+            self.waiting = False
+            callback(result)
+            self.update_controls()
+
+        self.desk.run(fn, lambda result: finish(done, result), failed=lambda status: finish(failed, status))
+
+    def refresh(self):
+        def loaded(state):
+            latest = self.set_active(state)
+            merged, self.conflicts = rebase_rules(self.base, self.draft, latest)
+            self.stale = False
+            if self.conflicts:
+                names = ', '.join((self.draft.get(key) or self.base[key])['name'] for key in self.conflicts)
+                self.desk.status.set(f'Active edits overlap your draft ({names}). Keep your edits or discard the draft.')
+            else:
+                self.base, self.draft = latest, merged
+                self.desk.status.set('Active rules refreshed.' + (' Your draft is still open.' if self.changed() else ''))
+            self.show_rules()
+
+        self.request(self.client.moderation_rules, loaded,
+                     lambda _: self.desk.status.set('Could not refresh active rules. Your draft is still open.'))
+
+    def keep_edits(self):
+        names = ', '.join((self.draft.get(key) or self.base[key])['name'] for key in self.conflicts)
+        if not messagebox.askyesno('Keep draft edits', f'Use your edits to {names} in the draft over the newer values?',
+                                   parent=self.desk.root):
+            return
+        latest = self.active_rules
+        self.draft, _ = rebase_rules(self.base, self.draft, latest)
+        self.base, self.conflicts = latest, []
+        self.show_rules()
+        self.desk.status.set('Draft updated against the active version. Review it before activating.')
+
+    def discard(self):
+        if not messagebox.askyesno('Discard draft', 'Discard your draft edits?', parent=self.desk.root):
+            return
+        self.base = self.active_rules
+        self.draft, self.conflicts = dict(self.base), []
+        self.show_rules()
+        self.desk.status.set('Draft discarded.' + (' Refresh to confirm the active version.' if self.stale else ''))
+
+    def load_previous(self):
+        revision = self.active['previousRevision']
+
+        def loaded(state):
+            self.draft = index_rules(state)
+            self.show_rules()
+            self.desk.status.set(f'Version {revision} loaded as a draft.')
+
+        self.request(lambda: self.client.moderation_rules(revision), loaded,
+                     lambda _: self.desk.status.set('Could not load the previous version. Refresh and try again.'))
+
+    def stale_rules(self):
+        self.stale = True
+        self.results.set('')
+        self.desk.status.set('Active rules changed. Refresh active rules to keep working on your draft.')
+
+    def activate(self):
+        if not self.validate() or not messagebox.askyesno('Activate draft', 'Apply these rules to new submissions?',
+                                                         parent=self.desk.root):
+            return
+        revision, rules = self.active['revision'], list(self.draft.values())
+
+        def saved(state):
+            self.base = self.set_active(state)
+            self.draft = dict(self.base)
+            self.show_rules()
+            self.desk.status.set(f'Rules version {state["revision"]} activated.')
+
+        def failed(status):
+            if status == 409:
+                self.stale_rules()
+            elif status == 400 or status == 422:
+                self.desk.status.set('Check the rule names, surfaces and phrases, then try again.')
+            else:
+                self.stale = True
+                self.desk.status.set('Activation unconfirmed. Refresh active rules before trying again.')
+
+        self.request(lambda: self.client.activate_rules(revision, rules), saved, failed)
+
+    def preview(self):
+        if not self.validate():
+            return
+        sample = self.sample.get().strip()
+        if utf16_length(sample) > 2000:
+            self.desk.status.set('Test wording can contain up to 2,000 characters.')
+            return
+        revision, rules = self.active['revision'], list(self.draft.values())
+        surface = next(key for key, label in RULE_SURFACES.items() if label == self.sample_surface.get())
+
+        def shown(result):
+            labels = []
+            for key, label in [('active', 'Active'), ('draft', 'Draft')]:
+                check = result[key]
+                action = RULE_MODES.get(check['action'], 'No match')
+                matches = check['matches']
+                if matches:
+                    representative = next((match for match in matches if match['mode'] == check['action']), matches[0])
+                    match_name = representative['name']
+                    if len(matches) > 1:
+                        match_name += f' +{len(matches) - 1}'
+                    action += f' ({match_name})'
+                labels.append(f'{label} · {action}')
+            self.results.set('\n'.join(labels))
+
+        def failed(status):
+            if status == 409:
+                self.stale_rules()
+            else:
+                self.desk.status.set('Could not test this wording. Check the draft and try again.')
+
+        self.results.set('')
+        self.request(lambda: self.client.preview_rules(revision, rules, surface, sample), shown, failed)
+
+    def evaluate(self):
+        if not self.validate():
+            return
+        revision, rules = self.active['revision'], list(self.draft.values())
+
+        def failed(status):
+            if status == 409:
+                self.stale_rules()
+            else:
+                self.desk.status.set('Could not evaluate the filters. Check the draft and try again.')
+
+        self.request(lambda: self.client.evaluate_rules(revision, rules), self.show_evaluation, failed)
+
+    def show_evaluation(self, result):
+        samples = result['samples']
+        expected_review = [sample.get('expectedReview', sample['expectedMatch']) for sample in samples]
+        review_count = sum(expected_review)
+        benign = sum(not sample['expectedMatch'] for sample in samples)
+        summary = []
+        for key, label in [('active', f'Active v{result["revision"]}'), ('draft', 'Draft')]:
+            matched = sum(sample[key] != 'NONE' for sample in samples)
+            queued = sum(sample[key] == 'FLAG' for sample in samples)
+            missed = sum(expected and sample[key] != 'FLAG' for sample, expected in zip(samples, expected_review))
+            benign_queued = sum(not sample['expectedMatch'] and sample[key] == 'FLAG' for sample in samples)
+            summary.append((label, f'Matched {matched}/{len(samples)} · Would enter review {queued}\n'
+                                   f'Missed for review {missed}/{review_count} · '
+                                   f'Benign sent to review {benign_queued}/{benign}'))
+        examples = []
+        for sample, needs_review in zip(samples, expected_review):
+            expected = 'review' if needs_review else 'match' if sample['expectedMatch'] else 'no match'
+            active = RULE_MODES.get(sample['active'], 'No match')
+            draft = RULE_MODES.get(sample['draft'], 'No match')
+            examples.append((f'{RULE_SURFACES[sample["surface"]]} · {sample["text"]}',
+                             f'Expected {expected} · Active {active.lower()} · Draft {draft.lower()}'))
+
+        dialog = tk.Toplevel(self.desk.body)
+        dialog.title('Filter evaluation')
+        dialog.transient(self.desk.root)
+        dialog.geometry('620x470')
+        dialog.minsize(420, 320)
+        pane = ttk.Frame(dialog, padding=16)
+        pane.pack(fill='both', expand=True)
+        ttk.Label(pane, text=f'{len(samples)} synthetic examples', font=('TkDefaultFont', 14, 'bold')).pack(anchor='w')
+        ttk.Label(pane, text='Count matches contributes to matches. Send to review also adds a case.',
+                  wraplength=360).pack(anchor='w', pady=(3, 10))
+        footer = ttk.Frame(pane)
+        footer.pack(side='bottom', fill='x', pady=(8, 0))
+        close = self.desk.button(footer, 'Close', dialog.destroy)
+        self.desk.describe(self.desk.reader(pane), [*summary, *examples])
+        dialog.bind('<Escape>', lambda _: dialog.destroy())
+        dialog.wait_visibility()
+        dialog.grab_set()
+        close.focus_set()
 
 
 if __name__ == '__main__':

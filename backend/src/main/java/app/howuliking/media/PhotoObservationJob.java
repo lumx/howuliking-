@@ -26,8 +26,6 @@ import tools.jackson.databind.ObjectMapper;
 class PhotoObservationJob {
     private static final Logger log = LoggerFactory.getLogger(PhotoObservationJob.class);
     private static final int DRAIN_LIMIT = 8;
-    private static final Map<String, String> SAME_AS_MAIN = Map.of("sameAs", "main");
-    private static final Map<String, String> NOT_CHECKED = Map.of("outcome", "not_checked");
 
     private final JdbcClient jdbc;
     private final ObjectStore storage;
@@ -48,17 +46,26 @@ class PhotoObservationJob {
         this.telemetry = telemetry;
     }
 
-    record Claim(UUID id, boolean round, boolean sameImage, OffsetDateTime lease) {}
+    enum ThumbnailEvidence {
+        DERIVED(Map.of("derivedFrom", "main")),
+        IDENTICAL(Map.of("sameAs", "main")),
+        UNCHECKED(Map.of("outcome", "not_checked"));
 
-    static Map<String, Object> pending(boolean round, boolean sameImage) {
-        var pending = Map.of("openModerate", Map.of("outcome", "pending"), "singGuard", "pending", "ocr", "pending");
-        return snapshot(round, sameImage, pending);
+        private final Map<String, String> evidence;
+        ThumbnailEvidence(Map<String, String> evidence) { this.evidence = evidence; }
     }
 
-    private static Map<String, Object> snapshot(boolean round, boolean sameImage, Object main) {
+    record Claim(UUID id, boolean round, ThumbnailEvidence thumbnail, OffsetDateTime lease) {}
+
+    static Map<String, Object> pending(boolean round) {
+        var pending = Map.of("openModerate", Map.of("outcome", "pending"), "singGuard", "pending", "ocr", "pending");
+        return snapshot(round, ThumbnailEvidence.DERIVED, pending);
+    }
+
+    private static Map<String, Object> snapshot(boolean round, ThumbnailEvidence thumbnail, Object main) {
         var variants = new LinkedHashMap<String, Object>();
         variants.put("main", main);
-        if (round) variants.put("thumbnail", sameImage ? SAME_AS_MAIN : NOT_CHECKED);
+        if (round) variants.put("thumbnail", thumbnail.evidence);
         return Map.of("version", 1, "mode", "observe", "variants", variants);
     }
 
@@ -102,9 +109,11 @@ class PhotoObservationJob {
                 )
                 update media_assets m set moderation_due_at = clock_timestamp() + interval '2 minutes'
                 from due where m.id = due.id returning m.id, m.kind,
-                    m.moderation_result #>> '{variants,thumbnail,sameAs}' = 'main' as same_image, m.moderation_due_at
+                    case when m.moderation_result #>> '{variants,thumbnail,derivedFrom}' = 'main' then 'DERIVED'
+                         when m.moderation_result #>> '{variants,thumbnail,sameAs}' = 'main' then 'IDENTICAL'
+                         else 'UNCHECKED' end as thumbnail, m.moderation_due_at
                 """).query((rs, i) -> new Claim(rs.getObject("id", UUID.class), rs.getString("kind").equals("ROUND"),
-                        rs.getBoolean("same_image"), rs.getObject("moderation_due_at", OffsetDateTime.class)))
+                        ThumbnailEvidence.valueOf(rs.getString("thumbnail")), rs.getObject("moderation_due_at", OffsetDateTime.class)))
                 .optional().orElse(null);
     }
 
@@ -119,7 +128,7 @@ class PhotoObservationJob {
     void record(Claim claim) {
         Variant main = checkMain(claim);
         if (Thread.currentThread().isInterrupted()) return; // A replacement process will reclaim the asset.
-        var result = snapshot(claim.round(), claim.sameImage(), main);
+        var result = snapshot(claim.round(), claim.thumbnail(), main);
         var flagged = jdbc.sql("""
                 update media_assets set moderation_result=cast(:result as jsonb), moderation_due_at=null
                 where id=:id and ready and moderation_due_at=:lease and moderation_due_at > clock_timestamp()

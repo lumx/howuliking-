@@ -1,0 +1,18 @@
+rule_files: [../alerts.yaml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    name: Open urgent reports fire one alert across the API replicas and resolving them clears it
+    input_series:
+      - series: 'rating_beta_kpi{job="spring",instance="first",name="urgent_report_targets"}'
+        values: '0 1 1 0 0'
+      - series: 'rating_beta_kpi{job="spring",instance="second",name="urgent_report_targets"}'
+        values: '0 0 1 1 0'
+    alert_rule_test:
+      - {eval_time: 0s, alertname: BetaUrgentModerationReports, exp_alerts: []}
+      - eval_time: 1m
+        alertname: BetaUrgentModerationReports
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Urgent reports are waiting in the moderation desktop"}
+      - {eval_time: 2m, alertname: BetaUrgentModerationReports, exp_alerts: []}

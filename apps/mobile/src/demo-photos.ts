@@ -30,7 +30,7 @@ export async function saveDemoRoundPhotos(owner: string, draft: RoundDraft) {
     deletePhotoFile(thumbnailFile);
   };
   const rendered = detail && thumbnail ? undefined
-    : await preparePhoto(source!.uri, 'ROUND', draft.photoFrame, undefined, draft.photoOverlays);
+    : await preparePhoto(source!.uri, 'ROUND', draft.photoFrame, undefined, draft.photoOverlays, { renderLocalThumbnail: true });
   try {
     const large = rendered?.file ?? detail;
     const small = rendered?.thumbnail ?? thumbnail;

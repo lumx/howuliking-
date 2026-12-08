@@ -28,21 +28,35 @@ const jfif = [0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1,
 const scan = [0x12, 0xff, 0, 0x34, 0xff, 0xd0, 0x56];
 const clean = Uint8Array.of(...soi, ...jfif, ...sos, ...scan, ...eoi);
 
-test('round exports a smaller detail and keeps clean JPEG bytes without copying', async () => {
+test('round exports only the detail with a crop in the final JPEG coordinates', async () => {
   fixture.jpeg = clean;
   fixture.renders = [];
-  const { file, thumbnail } = await preparePhoto('file:///source', 'ROUND');
+  const { file, thumbnail, thumbnailCrop } = await preparePhoto('file:///source', 'ROUND');
   assert.deepEqual(fixture.bounds, { maxWidth: 1440, maxHeight: 1440 });
-  assert.deepEqual(fixture.renders, [[1344, 896, 0.88], [160, 160, 0.82]]);
+  assert.deepEqual(fixture.renders, [[1344, 896, 0.88]]);
   assert.equal(file.bytes, clean);
-  assert.equal(thumbnail.bytes, clean);
+  assert.equal(thumbnail, undefined);
+  assert.deepEqual(thumbnailCrop, { x: 1 / 6, y: 0, width: 2 / 3, height: 1 });
+});
+
+test('an off-center thumbnail follows the exported quarter-turn portrait and zoom', async () => {
+  fixture.jpeg = clean;
+  fixture.renders = [];
+  const frame = {
+    sourceRevision: 'photo', shape: 'portrait', rotation: 90, tilt: 12, zoom: 1, x: 0.5, y: 0.5,
+    thumbX: 1, thumbY: 0.25, thumbZoom: 2,
+  };
+  const { thumbnailCrop } = await preparePhoto('file:///source', 'ROUND', frame);
+  assert.deepEqual(fixture.renders, [[960, 1200, 0.88]]);
+  assert.deepEqual(thumbnailCrop, { x: 0.5, y: 0.15, width: 0.5, height: 0.4 });
 });
 
 test('a valid panoramic draft can still meet the 80 pixel minimum', async () => {
   fixture.jpeg = clean;
   fixture.renders = [];
-  await preparePhoto('file:///panorama', 'ROUND');
-  assert.deepEqual(fixture.renders, [[1440, 80, 0.88], [80, 80, 0.82]]);
+  const { thumbnailCrop } = await preparePhoto('file:///panorama', 'ROUND');
+  assert.deepEqual(fixture.renders, [[1440, 80, 0.88]]);
+  assert.deepEqual(thumbnailCrop, { x: 680 / 1440, y: 0, width: 80 / 1440, height: 1 });
 });
 
 test('metadata removal preserves both scans, stuffing, restart markers and color information', async () => {

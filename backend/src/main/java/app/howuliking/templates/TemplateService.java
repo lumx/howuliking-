@@ -169,9 +169,7 @@ public class TemplateService {
             var edited = get(owner, id);
             requirePrepared(edited);
             if (textChanged && previous.shareId() != null && screening.observingText()) {
-                boolean flagged = screening.checkText(TextSurface.TEMPLATE, edited.name(), edited.description(),
-                        String.join(" ", edited.questions()));
-                screening.recordText(TextSurface.TEMPLATE, id, flagged);
+                screening.recordText(TextSurface.TEMPLATE, id, edited.questions(), edited.name(), edited.description());
             }
         }
         if (visibilityChanged) return setVisibility(owner, id, request.visibility());
@@ -214,7 +212,7 @@ public class TemplateService {
         }
         var template = get(owner, id);
         if (template.borrowed()) throw new ApiFailure(HttpStatus.CONFLICT,"BORROWED_COPY","Customize this copy before sharing it.");
-        boolean flagged = screening.checkText(TextSurface.TEMPLATE, template.name(), template.description(),
+        screening.checkText(TextSurface.TEMPLATE, template.name(), template.description(),
                 String.join(" ", template.questions()));
         requirePrepared(template);
         if (template.shareId() != null) {
@@ -222,7 +220,7 @@ public class TemplateService {
         }
         String share = UUID.randomUUID().toString();
         jdbc.update("update templates set visibility='PUBLIC',public_token=?,updated_at=now() where id=?", share, id);
-        screening.recordText(TextSurface.TEMPLATE, id, flagged);
+        screening.recordText(TextSurface.TEMPLATE, id, template.questions(), template.name(), template.description());
         return get(owner, id);
     }
 

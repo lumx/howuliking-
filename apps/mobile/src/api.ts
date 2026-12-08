@@ -13,6 +13,7 @@ import {
   type FetchAPI,
   type MediaUploadInput,
   type MediaVariant,
+  type ReportCategory,
 } from '@howuliking/api-client';
 import Constants from 'expo-constants';
 import { fetch as expoFetch } from 'expo/fetch';
@@ -180,8 +181,9 @@ export const api = {
   registerDevice: (id: string, fcmToken: string, sessionId: string) =>
     new ActivityApi(createApiConfiguration({ sessionId, deadlineMs: requestDeadlines.pushRegistrationMs }))
       .registerDevice({ id, deviceInput: { fcmToken, supportsRoundDelivery: true } }),
-  report: (targetType: 'ROUND' | 'TEMPLATE' | 'ACCOUNT', targetId: string, reason: string, sessionId: string, idempotencyKey: string) =>
-    clients(sessionId).moderation.submitReport({ reportInput: { targetType, targetId, reason }, idempotencyKey }),
+  report: (targetType: 'ROUND' | 'TEMPLATE' | 'ACCOUNT', targetId: string, reason: string, sessionId: string,
+    idempotencyKey: string, category?: ReportCategory) =>
+    clients(sessionId).moderation.submitReport({ reportInput: { targetType, targetId, reason, category }, idempotencyKey }),
 };
 
 export const apiBaseUrl = baseUrl;

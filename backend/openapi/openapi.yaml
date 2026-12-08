@@ -320,6 +320,88 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ModerationFlagPage'}
         default: {$ref: '#/components/responses/Problem'}
+  "/v1/moderation/rules":
+    get:
+      tags: [Moderation]
+      operationId: getModerationRules
+      description: Read a text ruleset for the private beta. Owner access only.
+      parameters:
+        - name: revision
+          in: query
+          description: Omit for the active revision, recent match counts and available starter rules.
+          schema: {type: integer, format: int64, minimum: 0}
+      responses:
+        '200':
+          description: Ruleset revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationRulesState'}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      tags: [Moderation]
+      operationId: activateModerationRules
+      description: Activate a new version of the text rules for future beta publications. Owner access only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ModerationRulesUpdate'}
+      responses:
+        '200':
+          description: Activated ruleset
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationRulesState'}
+        '409':
+          description: A different ruleset revision is already active
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/moderation/rules/preview":
+    post:
+      tags: [Moderation]
+      operationId: previewModerationRules
+      description: Compare active and draft text rules on sample wording without recording a moderation result. Owner access only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ModerationRulesPreviewInput'}
+      responses:
+        '200':
+          description: Match decisions for both rulesets
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationRulesPreview'}
+        '409':
+          description: A different ruleset revision is already active
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+  "/v1/moderation/rules/evaluate":
+    post:
+      tags: [Moderation]
+      operationId: evaluateModerationRules
+      description: Compare the active and draft text filters on built-in labeled synthetic examples without recording observations. Owner access only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ModerationRulesUpdate'}
+      responses:
+        '200':
+          description: Expected matches and rule actions for each example
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ModerationRulesEvaluation'}
+        '409':
+          description: A different ruleset revision is already active
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
   "/v1/moderation/flags/{id}/review":
     post:
       tags: [Moderation]
@@ -2284,7 +2366,103 @@ components:
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/QueueReport'}}
         modelFlagsEnabled: {type: boolean, description: The reviewer can open recorded private-beta model flags.}
+        textRulesEnabled: {type: boolean, description: The reviewer can manage private-beta observation rules.}
         nextCursor: {$ref: "#/components/schemas/NextCursor"}
+    ModerationRuleMode:
+      type: string
+      enum: ['OFF', COUNT, FLAG]
+    ModerationRuleSurface:
+      type: string
+      enum: [ROUND, TEMPLATE]
+    ModerationRuleAction:
+      type: string
+      enum: [NONE, COUNT, FLAG]
+    ModerationTextRule:
+      type: object
+      required: [id, name, mode, surfaces, phrases]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string, minLength: 1, maxLength: 60}
+        mode: {$ref: '#/components/schemas/ModerationRuleMode'}
+        surfaces: {type: array, maxItems: 2, items: {$ref: '#/components/schemas/ModerationRuleSurface'}}
+        phrases: {type: array, maxItems: 128, items: {type: string, minLength: 1, maxLength: 120}}
+    ModerationRuleCount:
+      type: object
+      required: [id, count]
+      properties:
+        id: {type: string, format: uuid}
+        count: {type: integer, format: int64, minimum: 0}
+    ModerationRulesState:
+      type: object
+      required: [revision, rules]
+      properties:
+        revision: {type: integer, format: int64, minimum: 0}
+        rules: {type: array, items: {$ref: '#/components/schemas/ModerationTextRule'}}
+        previousRevision:
+          type: integer
+          format: int64
+          minimum: 0
+          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+        counts7d:
+          type: array
+          description: Currently recorded round and public-template observations from the last seven days, counted by rule ID across revisions. Omitted from historical reads.
+          items: {$ref: '#/components/schemas/ModerationRuleCount'}
+          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)"
+        starterRules:
+          type: array
+          description: Built-in rules available to copy into a draft. Omitted from historical reads.
+          items: {$ref: '#/components/schemas/ModerationTextRule'}
+          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)"
+    ModerationRulesUpdate:
+      type: object
+      required: [expectedRevision, rules]
+      properties:
+        expectedRevision: {type: integer, format: int64, minimum: 0}
+        rules: {type: array, minItems: 1, maxItems: 32, description: Up to 256 phrases across all rules., items: {$ref: '#/components/schemas/ModerationTextRule'}}
+    ModerationRulesPreviewInput:
+      type: object
+      required: [expectedRevision, rules, surface, text]
+      properties:
+        expectedRevision: {type: integer, format: int64, minimum: 0}
+        rules: {type: array, minItems: 1, maxItems: 32, description: Up to 256 phrases across all rules., items: {$ref: '#/components/schemas/ModerationTextRule'}}
+        surface: {$ref: '#/components/schemas/ModerationRuleSurface'}
+        text: {type: string, maxLength: 2000, description: Synthetic wording to test.}
+    ModerationRuleMatch:
+      type: object
+      required: [id, name, mode]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        mode: {$ref: '#/components/schemas/ModerationRuleMode'}
+    ModerationRulesMatch:
+      type: object
+      required: [action, matches]
+      properties:
+        action: {$ref: '#/components/schemas/ModerationRuleAction'}
+        matches: {type: array, items: {$ref: '#/components/schemas/ModerationRuleMatch'}}
+    ModerationRulesPreview:
+      type: object
+      required: [revision, active, draft]
+      properties:
+        revision: {type: integer, format: int64, minimum: 0}
+        active: {$ref: '#/components/schemas/ModerationRulesMatch'}
+        draft: {$ref: '#/components/schemas/ModerationRulesMatch'}
+    ModerationRulesEvaluation:
+      type: object
+      required: [revision, samples]
+      properties:
+        revision: {type: integer, format: int64, minimum: 0}
+        samples: {type: array, items: {$ref: '#/components/schemas/ModerationRulesEvaluationSample'}}
+    ModerationRulesEvaluationSample:
+      type: object
+      required: [surface, text, expectedMatch, active, draft]
+      properties:
+        surface: {$ref: '#/components/schemas/ModerationRuleSurface'}
+        text: {type: string}
+        expectedMatch: {type: boolean, description: Whether the synthetic example is labeled for detection.}
+        expectedReview: {type: boolean, description: Whether the synthetic example is labeled for the beta review queue.}
+        active: {$ref: '#/components/schemas/ModerationRuleAction'}
+        draft: {$ref: '#/components/schemas/ModerationRuleAction'}
     GroupSummary:
       type: object
       required: [id, name, memberCount]
@@ -2325,6 +2503,14 @@ components:
         hasPhoto: {type: boolean}
         hasThumbnail: {type: boolean}
         source: {$ref: '#/components/schemas/ModerationCaseSource'}
+        submissions:
+          type: array
+          maxItems: 100
+          description: A batch of original reports grouped into this case, without reporter identities.
+          items: {$ref: '#/components/schemas/ReportSubmission'}
+        moreSubmissions:
+          type: boolean
+          description: Additional reports remain available for follow-up after the displayed submissions are resolved.
         recipientCount:
           type: integer
           minimum: 0
@@ -2344,6 +2530,9 @@ components:
         targetId: {type: string, format: uuid}
         reason: {type: string}
         createdAt: {type: string, format: date-time}
+        category: {$ref: '#/components/schemas/ReportCategory'}
+        urgent: {type: boolean, description: Whether this report or a report grouped with it calls for prompt review.}
+        reporterCount: {type: integer, format: int32, minimum: 0, description: Distinct eligible reporters with open reports for this target.}
     RecipientSelection:
       type: "object"
       properties:
@@ -2716,9 +2905,20 @@ components:
           "$ref": "#/components/schemas/MediaUploadFile"
         thumbnail:
           "$ref": "#/components/schemas/MediaUploadFile"
+        thumbnailCrop:
+          "$ref": "#/components/schemas/MediaThumbnailCrop"
         round:
           "$ref": "#/components/schemas/QueuedRoundInput"
       required: ["kind", "detail"]
+    MediaThumbnailCrop:
+      type: object
+      description: Square thumbnail crop in the final round JPEG, expressed as fractions of its decoded width and height. When supplied, the server prepares the thumbnail from the main JPEG and the client uploads only the main file.
+      required: [x, y, width, height]
+      properties:
+        x: {type: number, format: double, minimum: 0, maximum: 1}
+        y: {type: number, format: double, minimum: 0, maximum: 1}
+        width: {type: number, format: double, exclusiveMinimum: true, minimum: 0, maximum: 1}
+        height: {type: number, format: double, exclusiveMinimum: true, minimum: 0, maximum: 1}
     MediaUploadFile:
       type: "object"
       properties:
@@ -2930,6 +3130,16 @@ components:
           description: This installation can open round sent and reminder notifications.
       required:
         - "fcmToken"
+    ReportCategory:
+      type: string
+      enum: [SAFETY_THREAT, PHOTO_WITHOUT_PERMISSION, BULLYING_OR_APPEARANCE, OTHER]
+    ReportSubmission:
+      type: object
+      required: [reason, createdAt]
+      properties:
+        category: {$ref: '#/components/schemas/ReportCategory'}
+        reason: {type: string}
+        createdAt: {type: string, format: date-time}
     ReportInput:
       type: "object"
       properties:
@@ -2942,14 +3152,15 @@ components:
         targetId:
           type: "string"
           format: "uuid"
+        category:
+          "$ref": "#/components/schemas/ReportCategory"
         reason:
           type: "string"
-          minLength: 1
           maxLength: 400
+          description: Optional details for a categorized report. Clients that omit the category must supply a reason.
       required:
         - "targetType"
         - "targetId"
-        - "reason"
   securitySchemes:
     bearerAuth:
       type: "http"

@@ -34,7 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(properties = {
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
-        "rating.moderation.single-owner=true", "logging.file.name="
+        "rating.moderation.single-owner=true", "rating.repeated-reports-only=true", "logging.file.name="
 })
 @ActiveProfiles("local")
 class OwnerModerationTest {
@@ -143,6 +143,162 @@ class OwnerModerationTest {
                 .andExpect(jsonPath("$.evidence.photo.variants.main.singGuard").value("allow"))
                 .andExpect(jsonPath("$.evidence.photo.variants.main.singGuardVerdictScore").value(0.87));
         http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1"))).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void categoryCanStandAloneAndMustMatchAnIdempotentRetry() throws Exception {
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at) values(:owner,'Synthetic report',now()+interval '1 day')
+                returning id
+                """).param("owner", OWNER).query(UUID.class).single();
+        String report = "{\"targetType\":\"ROUND\",\"targetId\":\"" + round + "\"";
+        String key = UUID.randomUUID().toString();
+        http.perform(post("/v1/reports").with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                .content(report + "}")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REPORT_REASON_REQUIRED"));
+        http.perform(post("/v1/reports").with(session(AUTHOR,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                .content(report + ",\"category\":\"SAFETY_THREAT\"}")).andExpect(status().isNotFound());
+        http.perform(post("/v1/reports").with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", key).content(report + ",\"category\":\"SAFETY_THREAT\"}"))
+                .andExpect(status().isNoContent());
+        http.perform(post("/v1/reports").with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", key).content(report + ",\"category\":\"SAFETY_THREAT\",\"reason\":\" \"}"))
+                .andExpect(status().isNoContent());
+        http.perform(post("/v1/reports").with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                .header("Idempotency-Key", key).content(report + ",\"category\":\"PHOTO_WITHOUT_PERMISSION\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_MISMATCH"));
+        http.perform(get("/v1/moderation/reports/page").with(session(OWNER,"aal1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].category").value("SAFETY_THREAT"))
+                .andExpect(jsonPath("$.items[0].reason").value(""))
+                .andExpect(jsonPath("$.items[0].urgent").value(true))
+                .andExpect(jsonPath("$.items[0].reporterCount").value(1));
+        assertThat(jdbc.sql("select report_count from account_action_budgets where account_id=:id")
+                .param("id", OWNER).query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("select status from rounds where id=:id").param("id", round)
+                .query(String.class).single()).isEqualTo("OPEN");
+    }
+
+    @Test
+    void groupsOpenUserReportsAndReviewsAndResolvesTheirOriginalRowsIndependentlyOfFlags() throws Exception {
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at,text_moderation_at,text_moderation_result)
+                values (:author,'Private fixture wording',now()+interval '1 day',now(),'{"version":1,"outcome":"flag"}')
+                returning id
+                """).param("author", AUTHOR).query(UUID.class).single();
+        String modelCase = openOnlyFlag();
+        UUID routine = reportFixture(UUID.randomUUID(), OWNER, "OTHER", "Old routine report", 6);
+        UUID canonical = reportFixture(round, OWNER, null, "Original reason", 5);
+        UUID photo = reportFixture(round, OWNER, "PHOTO_WITHOUT_PERMISSION", "Photo details", 3);
+        UUID threat = reportFixture(round, AUTHOR, "SAFETY_THREAT", "Threat details", 2);
+        UUID newerUrgent = reportFixture(UUID.randomUUID(), OWNER, "SAFETY_THREAT", "New urgent report", 1);
+
+        http.perform(get("/v1/moderation/reports/page").with(session(OWNER,"aal1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(4))
+                .andExpect(jsonPath("$.items[0].id").value(canonical.toString()))
+                .andExpect(jsonPath("$.items[0].category").value("PHOTO_WITHOUT_PERMISSION"))
+                .andExpect(jsonPath("$.items[0].reason").value("Photo details"))
+                .andExpect(jsonPath("$.items[0].urgent").value(true))
+                .andExpect(jsonPath("$.items[0].reporterCount").value(2))
+                .andExpect(jsonPath("$.items[1].id").value(newerUrgent.toString()))
+                .andExpect(jsonPath("$.items[2].id").value(routine.toString()))
+                .andExpect(jsonPath("$.items[2].urgent").value(false))
+                .andExpect(jsonPath("$.items[3].id").value(modelCase));
+        http.perform(get("/v1/moderation/reports/{id}/review", canonical).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.submissions.length()").value(3))
+                .andExpect(jsonPath("$.submissions[0].reason").value("Original reason"))
+                .andExpect(jsonPath("$.submissions[0].reporterId").doesNotExist())
+                .andExpect(jsonPath("$.submissions[1].reason").value("Photo details"))
+                .andExpect(jsonPath("$.submissions[2].category").value("SAFETY_THREAT"))
+                .andExpect(jsonPath("$.submissions[2].reason").value("Threat details"));
+        assertThat(jdbc.sql("select report_id from report_review_access where surface='review'")
+                .query(UUID.class).list()).containsExactlyInAnyOrder(canonical, photo, threat);
+
+        UUID followUp = reportFixture(round, AUTHOR, "SAFETY_THREAT", "New allegation", 0);
+        http.perform(patch("/v1/moderation/reports/{id}", canonical).with(session(OWNER,"aal1"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"DISMISS\"}"))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.sql("select id from reports where resolved_by=:owner and action='DISMISS'")
+                .param("owner", OWNER).query(UUID.class).list()).containsExactlyInAnyOrder(canonical, photo, threat);
+        http.perform(get("/v1/moderation/reports/{id}/review", photo).with(session(OWNER,"aal1")))
+                .andExpect(status().isNotFound());
+        http.perform(get("/v1/moderation/reports/{id}/review", modelCase).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.source").value("MODEL_FLAG"));
+
+        http.perform(patch("/v1/moderation/reports/{id}", canonical).with(session(OWNER,"aal1"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"DISMISS\"}"))
+                .andExpect(status().isNotFound());
+        http.perform(get("/v1/moderation/reports/page").with(session(OWNER,"aal1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[1].id").value(followUp.toString()))
+                .andExpect(jsonPath("$.items[1].urgent").value(true))
+                .andExpect(jsonPath("$.items[1].reporterCount").value(1));
+        http.perform(get("/v1/moderation/reports/{id}/review", followUp).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.submissions.length()").value(1))
+                .andExpect(jsonPath("$.submissions[0].reason").value("New allegation"));
+    }
+
+    @Test
+    void largeCasesShowAnAuditedBatchAndKeepOverflowInTheQueue() throws Exception {
+        UUID round = UUID.randomUUID();
+        UUID anchor = reportFixture(round, OWNER, "OTHER", "Oldest report", 3);
+        jdbc.sql("""
+                insert into reports(reporter_id, target_type, target_id, reason, category, created_at)
+                select :reporter, 'ROUND', :target, 'Older routine submission ' || n, 'OTHER', now() - interval '1 day'
+                from generate_series(1,100) as fixture(n)
+                """).param("target", round).param("reporter", AUTHOR).update();
+        UUID urgent = reportFixture(round, AUTHOR, "SAFETY_THREAT", "Newest urgent report", 0);
+
+        http.perform(get("/v1/moderation/reports/{id}/review", anchor).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.submissions.length()").value(100))
+                .andExpect(jsonPath("$.submissions[0].reason").value("Oldest report"))
+                .andExpect(jsonPath("$.submissions[99].reason").value("Newest urgent report"))
+                .andExpect(jsonPath("$.moreSubmissions").value(true));
+        var reviewed = jdbc.sql("select report_id from report_review_access where surface='review'").query(UUID.class).list();
+        assertThat(reviewed).hasSize(100).contains(anchor, urgent);
+
+        http.perform(patch("/v1/moderation/reports/{id}", anchor).with(session(OWNER,"aal1"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"DISMISS\"}"))
+                .andExpect(status().isNoContent());
+        var queue = http.perform(get("/v1/moderation/reports/page").with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].urgent").value(false)).andReturn().getResponse().getContentAsString();
+        String followUp = json.readTree(queue).at("/items/0/id").asString();
+        http.perform(get("/v1/moderation/reports/{id}/review", followUp).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.submissions.length()").value(2))
+                .andExpect(jsonPath("$.moreSubmissions").value(false));
+    }
+
+    @Test
+    void urgentQueueCursorContinuesAcrossTiesAndIntoEarlierRoutineReports() throws Exception {
+        UUID routine = reportFixture(UUID.randomUUID(), OWNER, "OTHER", "Old routine report", 6);
+        jdbc.sql("""
+                insert into reports(reporter_id, target_type, target_id, reason, category, created_at)
+                select :reporter, 'ROUND', gen_random_uuid(), 'Synthetic urgency', 'SAFETY_THREAT', now()
+                from generate_series(1,101)
+                """).param("reporter", OWNER).update();
+        var first = http.perform(get("/v1/moderation/reports/page").with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(100))
+                .andExpect(jsonPath("$.items[99].urgent").value(true)).andReturn().getResponse().getContentAsString();
+        var page = json.readTree(first);
+        String anchorId = page.at("/items/99/id").asString();
+        http.perform(patch("/v1/moderation/reports/{id}", anchorId).with(session(OWNER,"aal1"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"DISMISS\"}"))
+                .andExpect(status().isNoContent());
+        var second = http.perform(get("/v1/moderation/reports/page").with(session(OWNER,"aal1"))
+                .param("cursor", page.get("nextCursor").asString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].urgent").value(true))
+                .andExpect(jsonPath("$.items[1].id").value(routine.toString()))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(anchorId).isLessThan(json.readTree(second).at("/items/0/id").asString());
+    }
+
+    private UUID reportFixture(UUID target, UUID reporter, String category, String reason, int daysAgo) {
+        return jdbc.sql("""
+                insert into reports(reporter_id, target_type, target_id, reason, category, created_at)
+                values (:reporter, 'ROUND', :target, :reason, :category, now() - :days * interval '1 day') returning id
+                """).param("reporter", reporter).param("target", target).param("reason", reason)
+                .param("category", category).param("days", daysAgo).query(UUID.class).single();
     }
 
     @Test

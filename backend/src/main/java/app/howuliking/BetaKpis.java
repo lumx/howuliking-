@@ -17,14 +17,18 @@ class BetaKpis {
     private static final Logger log = LoggerFactory.getLogger(BetaKpis.class);
     private static final String[] KPIS = {"new_analytics_grants", "rounds_published", "votes_submitted", "friend_links_accepted",
             "activated_as_host", "activated_as_voter", "photo_uploading", "photo_processing", "photo_retrying",
-            "photo_dispatch_overdue_seconds", "push_intent_overdue_seconds", "push_delivery_overdue_seconds"};
+            "photo_dispatch_overdue_seconds", "push_intent_overdue_seconds", "push_delivery_overdue_seconds",
+            "urgent_report_targets"};
     private final AtomicReference<long[]> snapshot = new AtomicReference<>();
     private final JdbcClient jdbc;
     private final boolean productAnalytics;
+    private final boolean invitedModeration;
 
     BetaKpis(JdbcClient jdbc, MeterRegistry meters,
-            @Value("${rating.product-analytics.enabled:false}") boolean productAnalytics) {
+            @Value("${rating.product-analytics.enabled:false}") boolean productAnalytics,
+            @Value("${rating.moderation.single-owner:false}") boolean invitedModeration) {
         this.productAnalytics = productAnalytics;
+        this.invitedModeration = invitedModeration;
         this.jdbc = jdbc;
         for (int index = 0; index < KPIS.length; index++) {
             int position = index;
@@ -60,10 +64,19 @@ class BetaKpis {
                            (select count(*) from new_grants s where exists (select from measured_ballots b where b.voter_id = s.account_id)),
                            uploading, processing, retrying, overdue_seconds,
                            greatest(0, extract(epoch from now() - (select min(created_at) from notification_intents)))::bigint,
-                           greatest(0, extract(epoch from now() - (select min(next_attempt_at) from push_deliveries)))::bigint
+                           greatest(0, extract(epoch from now() - (select min(next_attempt_at) from push_deliveries)))::bigint,
+                           (select count(distinct (target_type, target_id)) from reports
+                            where :invitedModeration and resolved_at is null and observation_key is null
+                              and category in ('SAFETY_THREAT', 'PHOTO_WITHOUT_PERMISSION'))
                     from recent cross join photo
-                    """).param("enabled", productAnalytics).query((rs, row) -> new long[] {rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4),
-                            rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getLong(10), rs.getLong(11), rs.getLong(12)}).single());
+                    """).param("enabled", productAnalytics).param("invitedModeration", invitedModeration)
+                    .query((rs, row) -> {
+                        var values = new long[KPIS.length];
+                        for (int i = 0; i < values.length; i++) {
+                            values[i] = rs.getLong(i + 1);
+                        }
+                        return values;
+                    }).single());
         } catch (DataAccessException failure) {
             snapshot.set(null);
             log.warn("Beta KPI refresh unavailable (exception={})", failure.getClass().getSimpleName());

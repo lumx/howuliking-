@@ -28,3 +28,19 @@ test('lost acknowledgment reuses its key across concurrent retries and a cold st
   await submitSafetyReport(...input);
   assert.notEqual(keys[2], keys[0]);
 });
+
+test('a report retry preserves its category and a changed category gets a separate key', async () => {
+  globalThis.storage = new Map();
+  const calls = [];
+  globalThis.deliver = async (_type, _id, _reason, _session, key, category) => {
+    calls.push({ category, key });
+    if (calls.length === 1) throw new TypeError('Offline');
+  };
+  const input = ['account', 'session', 'ROUND', 'target', ''];
+  await assert.rejects(submitSafetyReport(...input, 'SAFETY_THREAT'));
+  await submitSafetyReport(...input, 'PHOTO_WITHOUT_PERMISSION');
+  await submitSafetyReport(...input, 'SAFETY_THREAT');
+  assert.equal(calls[2].key, calls[0].key);
+  assert.notEqual(calls[1].key, calls[0].key);
+  assert.deepEqual(calls.map(call => call.category), ['SAFETY_THREAT', 'PHOTO_WITHOUT_PERMISSION', 'SAFETY_THREAT']);
+});

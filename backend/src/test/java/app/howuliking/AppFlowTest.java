@@ -361,13 +361,18 @@ class AppFlowTest {
         for (var previous : List.of(
                 new PreviousObservation("allow", "flag", "PHOTO_FLAGGED"),
                 new PreviousObservation("flag", "same", "PHOTO_FLAGGED"),
+                new PreviousObservation("flag", "derived", "PHOTO_FLAGGED"),
+                new PreviousObservation("allow", "derived", "PHOTO_REUPLOAD_REQUIRED"),
                 new PreviousObservation("allow", "unavailable", "PHOTO_REUPLOAD_REQUIRED"),
                 new PreviousObservation("pending", "same", "PHOTO_REUPLOAD_REQUIRED"),
                 new PreviousObservation("allow", "allow", ""),
                 new PreviousObservation("allow", "same", ""))) {
             var main = Map.of("openModerate", Map.of("outcome", previous.main()), "singGuard","gore");
-            var thumbnail = previous.thumbnail().equals("same") ? Map.of("sameAs", "main")
-                    : Map.of("openModerate", Map.of("outcome", previous.thumbnail()));
+            var thumbnail = switch (previous.thumbnail()) {
+                case "same" -> Map.of("sameAs", "main");
+                case "derived" -> Map.of("derivedFrom", "main");
+                default -> Map.of("openModerate", Map.of("outcome", previous.thumbnail()));
+            };
             var result = Map.of("version",1,"mode","observe","variants",Map.of("main",main,"thumbnail",thumbnail));
             jdbc.sql("update media_assets set moderation_result=cast(:r as jsonb) where id=:id")
                     .param("r",json.writeValueAsString(result)).param("id",asset).update();

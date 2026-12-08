@@ -33,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import software.amazon.awssdk.core.exception.SdkException;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @Service
 class MediaUploads {
@@ -65,15 +66,19 @@ class MediaUploads {
     MediaUploadStatus reserve(UUID owner, UUID key, MediaUploadInput input) {
         accounts.requireTerms(owner);
         boolean round = input.getKind() == MediaUploadKind.ROUND;
-        if (round != (input.getThumbnail() != null) || (!round && input.getRound() != null)) {
+        boolean hasThumbnail = input.getThumbnail() != null;
+        var crop = input.getThumbnailCrop();
+        if (round ? hasThumbnail == (crop != null) : hasThumbnail || crop != null || input.getRound() != null) {
             throw PreparedJpeg.invalid();
         }
         PreparedJpeg.detail(round).validateLength(input.getDetail().getByteLength());
-        if (round) PreparedJpeg.ROUND_THUMBNAIL.validateLength(input.getThumbnail().getByteLength());
+        if (hasThumbnail) PreparedJpeg.ROUND_THUMBNAIL.validateLength(input.getThumbnail().getByteLength());
+        if (crop != null) RoundThumbnail.validateBounds(crop);
         normalizeRound(input.getRound());
         // Preserve the fingerprint of queued reservations made by older clients.
-        var fingerprintInput = json.valueToTree(input);
-        if (fingerprintInput.get("round") instanceof tools.jackson.databind.node.ObjectNode roundNode) {
+        var fingerprintInput = (ObjectNode) json.valueToTree(input);
+        if (crop == null) fingerprintInput.remove("thumbnailCrop");
+        if (fingerprintInput.get("round") instanceof ObjectNode roundNode) {
             if (input.getRound().getSourceEditionId() == null) roundNode.remove("sourceEditionId");
             if (input.getRound().getMeasurementRevision() == null) roundNode.remove("measurementRevision");
             if (input.getRound().getClosesAt() == null) roundNode.remove("closesAt");
@@ -106,7 +111,7 @@ class MediaUploads {
                 if (!resuming || !storage.staged(status.getId(), false)) {
                     status.addTransfersItem(storage.sign(status.getId(), false, input.getDetail(), validity));
                 }
-                if (round && (!resuming || !storage.staged(status.getId(), true))) {
+                if (hasThumbnail && (!resuming || !storage.staged(status.getId(), true))) {
                     status.addTransfersItem(storage.sign(status.getId(), true, input.getThumbnail(), validity));
                 }
             }

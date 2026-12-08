@@ -4,38 +4,43 @@ import { act } from 'react';
 import { mountProvider, registerProvider } from './provider-fixture.mjs';
 
 registerProvider('safety-report-dialog.tsx', {
-  'react-native': 'export const Linking = {};',
+  'react-native': 'export const Linking = {}, View = ({children}) => children;',
   '@/api': 'export const apiBaseUrl = "";',
   '@/api-errors': 'export const describeApiError = () => ({}), writeOutcomeUncertain = () => true;',
   '@/report-submission': 'export const submitSafetyReport = (...args) => fixture.send(...args);',
   '@/state': 'export const useSession = () => ({ user: {id: "viewer"}, sessionId: "session" });',
   './dialog': 'export const Dialog = ({children}) => children;',
+  './action-row': 'export const ChoiceRow = props => { fixture.options.set(props.label, props); return null; };',
   './ui': `export const Button = props => { fixture.button = props; return null; };
     export const TextField = props => { fixture.field = props; return null; };
-    export const Notice = () => null, ActionFooter = ({children}) => children;`,
+    export const Notice = () => null, ActionFooter = ({children}) => children, RowGroup = ActionFooter;`,
 });
 
 const { SafetyReportDialog } = await import('../src/components/safety-report-dialog.tsx');
 
 test('template and photo reports send optional details to the existing moderation target', async () => {
   for (const [type, targetType, note, expected] of [
-    ['TEMPLATE', 'TEMPLATE', '', 'Inappropriate or unwanted template'],
+    ['TEMPLATE', 'TEMPLATE', '', ''],
     ['TEMPLATE', 'TEMPLATE', '  Question two includes my name  ', 'Question two includes my name'],
     ['PHOTO', 'ROUND', '', 'Round photo'],
     ['PHOTO', 'ROUND', 'Shared without permission', 'Round photo: Shared without permission'],
   ]) {
     const calls = [];
-    const fixture = globalThis.fixture = { send: (...args) => calls.push(args) };
+    const fixture = globalThis.fixture = { send: (...args) => calls.push(args), options: new Map() };
     let sent = false;
     const screen = await mountProvider(SafetyReportDialog, () => null, {
       type, target: 'item', onSent() { sent = true; }, onClose() {},
     });
     try {
       assert.equal(fixture.field.maxLength + (type === 'PHOTO' ? 'Round photo: '.length : 0), 400);
+      assert.equal(fixture.button.disabled, true);
+      const option = type === 'PHOTO' ? 'Photo shared without permission' : 'Other';
+      await act(async () => fixture.options.get(option).onPress());
       await act(async () => fixture.field.onChangeText(note));
       assert.equal(fixture.button.disabled, false);
       await act(async () => fixture.button.onPress());
-      assert.deepEqual(calls, [['viewer', 'session', targetType, 'item', expected]]);
+      const category = type === 'PHOTO' ? 'PHOTO_WITHOUT_PERMISSION' : 'OTHER';
+      assert.deepEqual(calls, [['viewer', 'session', targetType, 'item', expected, category]]);
       assert.equal(sent, true);
     } finally {
       await screen.close();
@@ -44,20 +49,20 @@ test('template and photo reports send optional details to the existing moderatio
   }
 });
 
-test('sending a report with required details empty reveals the inline error', async () => {
+test('one categorized report can be sent without entering any text', async () => {
   const calls = [];
-  globalThis.fixture = { send: (...args) => calls.push(args) };
+  const fixture = globalThis.fixture = { send: (...args) => calls.push(args), options: new Map() };
   const screen = await mountProvider(SafetyReportDialog, () => null, {
     type: 'ACCOUNT', target: 'account', onClose() {}, onSent() {},
   });
   try {
-    assert.equal(fixture.button.disabled, false);
+    assert.equal(fixture.button.disabled, true);
     await act(async () => fixture.button.onPress());
-    assert.equal(fixture.field.error, 'Tell us what happened.');
     assert.deepEqual(calls, []);
-    await act(async () => fixture.field.onChangeText('Harassment'));
-    assert.equal(fixture.field.error, undefined);
+    const threat = 'Threat or immediate safety concern';
+    await act(async () => fixture.options.get(threat).onPress());
+    assert.equal(fixture.options.get(threat).checked, true);
     await act(async () => fixture.button.onPress());
-    assert.equal(calls.length, 1);
+    assert.deepEqual(calls, [['viewer', 'session', 'ACCOUNT', 'account', '', 'SAFETY_THREAT']]);
   } finally { await screen.close(); delete globalThis.fixture; }
 });

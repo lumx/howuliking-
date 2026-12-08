@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Linking } from 'react-native';
+import { Linking, View } from 'react-native';
+import type { ReportCategory } from '@howuliking/api-client';
 import { apiBaseUrl } from '@/api';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { submitSafetyReport } from '@/report-submission';
 import { useSession } from '@/state';
+import { ChoiceRow } from './action-row';
 import { Dialog } from './dialog';
-import { ActionFooter, Button, Notice, TextField } from './ui';
+import { ActionFooter, Button, Notice, RowGroup, TextField } from './ui';
+
+const reasons: { category: ReportCategory; label: string }[] = [
+  { category: 'SAFETY_THREAT', label: 'Threat or immediate safety concern' },
+  { category: 'PHOTO_WITHOUT_PERMISSION', label: 'Photo shared without permission' },
+  { category: 'BULLYING_OR_APPEARANCE', label: 'Bullying or appearance ranking' },
+  { category: 'OTHER', label: 'Other' },
+];
 
 type Props = {
   type: 'ACCOUNT' | 'ROUND' | 'TEMPLATE' | 'PHOTO';
@@ -17,32 +26,25 @@ type Props = {
 
 export function SafetyReportDialog({ type, target, onClose, onSent, onUnavailable }: Props) {
   const { user, sessionId } = useSession();
+  const [category, setCategory] = useState<ReportCategory>();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState('');
-  const [reportAttempted, setReportAttempted] = useState(false);
   const live = useRef(true);
   const sending = useRef(false);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const photoPrefix = type === 'PHOTO' ? 'Round photo: ' : '';
   const details = reason.trim();
-  const explanation = details ? photoPrefix + details : {
-    PHOTO: 'Round photo', TEMPLATE: 'Inappropriate or unwanted template', ACCOUNT: '', ROUND: '',
-  }[type];
-  const optionalDetails = type === 'PHOTO' || type === 'TEMPLATE';
+  const explanation = details ? photoPrefix + details : type === 'PHOTO' ? 'Round photo' : '';
 
   async function send() {
-    if (sending.current || !user || !sessionId) return;
-    if (!explanation) {
-      setReportAttempted(true);
-      return;
-    }
+    if (sending.current || !user || !sessionId || !category) return;
     sending.current = true;
     setBusy(true);
     setError('');
     try {
-      await submitSafetyReport(user.id, sessionId, type === 'PHOTO' ? 'ROUND' : type, target, explanation);
+      await submitSafetyReport(user.id, sessionId, type === 'PHOTO' ? 'ROUND' : type, target, explanation, category);
       if (live.current) onSent();
     } catch (cause) {
       const problem = await describeApiError(cause, 'Couldn’t send this report.');
@@ -56,8 +58,13 @@ export function SafetyReportDialog({ type, target, onClose, onSent, onUnavailabl
     }
   }
   return <Dialog title={`Report this ${type.toLowerCase()}`} onClose={() => { if (!sending.current) onClose(); }}>
-    <TextField label={optionalDetails ? 'Add details (optional)' : 'Tell us what happened'} value={reason} onChangeText={setReason}
-      required={!optionalDetails} error={reportAttempted && !explanation ? 'Tell us what happened.' : undefined}
+    <View accessibilityRole="radiogroup" accessibilityLabel="Reason for reporting">
+      <RowGroup>
+        {reasons.map(option => <ChoiceRow key={option.category} label={option.label} role="radio"
+          checked={category === option.category} onPress={() => setCategory(option.category)} disabled={busy || uncertain} />)}
+      </RowGroup>
+    </View>
+    <TextField label="Add details (optional)" value={reason} onChangeText={setReason}
       editable={!busy && !uncertain} maxLength={400 - photoPrefix.length} multiline />
     <ActionFooter>
       {uncertain && <Notice message="We couldn’t confirm whether your report was sent." action={{
@@ -66,7 +73,8 @@ export function SafetyReportDialog({ type, target, onClose, onSent, onUnavailabl
         }); },
       }} />}
       <Notice message={error} />
-      <Button label={busy ? 'Sending…' : uncertain ? 'Retry same report' : 'Send report'} disabled={!sessionId || busy} onPress={send} />
+      <Button label={busy ? 'Sending…' : uncertain ? 'Retry same report' : 'Send report'}
+        disabled={!sessionId || !category || busy} onPress={send} />
     </ActionFooter>
   </Dialog>;
 }
