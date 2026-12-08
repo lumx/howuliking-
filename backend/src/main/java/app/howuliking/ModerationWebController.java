@@ -1,6 +1,7 @@
 package app.howuliking;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
@@ -21,17 +22,20 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.view.RedirectView;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static app.howuliking.ModerationWebAccess.PATH;
@@ -42,12 +46,19 @@ import static app.howuliking.ModerationWebAccess.PATH;
 class ModerationWebController {
     private static final String VIEW = "moderation";
     private static final int MAX_RULES = 32;
+    private static final double HIGH_FLAG_CONFIDENCE = 0.80;
     private final ModerationController moderation;
     private final ObjectMapper json;
 
     ModerationWebController(ModerationController moderation, ObjectMapper json) {
         this.moderation = moderation;
         this.json = json;
+    }
+
+    @ModelAttribute
+    void prepareFormToken(CsrfToken token) {
+        // Set the cookie before Thymeleaf starts streaming the page.
+        token.getToken();
     }
 
     @GetMapping
@@ -59,7 +70,13 @@ class ModerationWebController {
 
     @GetMapping("/flags")
     String flags(@RequestParam(required = false) String cursor, Model model) {
-        model.addAttribute("flags", moderation.pageModerationFlags(cursor).getBody());
+        var page = moderation.pageModerationFlags(cursor).getBody();
+        var signals = new HashMap<UUID, SingGuardSignal>();
+        for (var flag : page.getItems()) {
+            var signal = singGuardSignal(json.valueToTree(flag.getResult()));
+            if (signal != null) signals.put(flag.getId(), signal);
+        }
+        model.addAttribute("flags", page).addAttribute("flagSignals", signals);
         return VIEW;
     }
 
@@ -74,13 +91,34 @@ class ModerationWebController {
         model.addAttribute("caseId", id).addAttribute("review", review);
         if (review.getEvidence() != null) {
             var evidence = json.valueToTree(review.getEvidence());
-            var main = evidence.path("photo").path("variants").path("main");
-            model.addAttribute("singGuard", main.path("singGuard").asString(null));
-            var score = main.path("singGuardVerdictScore");
-            if (score.isNumber()) model.addAttribute("score", score.asDouble() * 100);
+            model.addAttribute("singGuard", singGuardSignal(evidence));
             model.addAttribute("evidence", json.writerWithDefaultPrettyPrinter().writeValueAsString(evidence));
         }
         return VIEW;
+    }
+
+    private static SingGuardSignal singGuardSignal(JsonNode evidence) {
+        var main = evidence.path("photo").path("variants").path("main");
+        var score = main.path("singGuardVerdictScore");
+        Double confidence = score.isNumber() && score.asDouble() >= 0 && score.asDouble() <= 1
+                ? score.asDouble() : null;
+        return switch (main.path("singGuard").asString(null)) {
+            case null -> null;
+            case "allow" -> new SingGuardSignal("Allowed", "good", confidence);
+            case "gore" -> new SingGuardSignal("Flagged · Graphic injury", "bad", confidence);
+            case "sexual_activity" -> new SingGuardSignal("Flagged · Sexual activity", "bad", confidence);
+            default -> new SingGuardSignal("Unavailable", "muted", null);
+        };
+    }
+
+    record SingGuardSignal(String verdict, String tone, Double confidence) {
+        public Double percentage() {
+            return confidence == null ? null : confidence * 100;
+        }
+
+        public boolean highFlagConfidence() {
+            return "bad".equals(tone) && confidence != null && confidence >= HIGH_FLAG_CONFIDENCE;
+        }
     }
 
     @GetMapping("/cases/{id}/photo")

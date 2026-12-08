@@ -3,53 +3,174 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
     <title>Moderation · how u liking?</title>
     <style>
-        :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
-        body { max-width: 62rem; margin: auto; padding: 1rem; overflow-wrap: anywhere; }
-        nav, .actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .75rem; }
-        nav, article, fieldset { border-bottom: 1px solid GrayText; padding: .8rem 0; }
-        h1, h2 { line-height: 1.2; margin-bottom: .6rem; }
-        fieldset { margin-bottom: 1rem; padding: .8rem; min-width: 0; }
-        label { display: block; margin: .4rem 0; }
-        input, select, textarea, button { font: inherit; max-width: 100%; }
-        textarea { box-sizing: border-box; width: 100%; }
-        button { padding: .35rem .65rem; cursor: pointer; }
-        table { border-collapse: collapse; }
-        th, td { padding: .35rem .5rem; border-bottom: 1px solid GrayText; text-align: left; vertical-align: top; }
+        :root {
+            color-scheme: light dark;
+            --canvas: #f5f6f8;
+            --surface: #fff;
+            --ink: #18212d;
+            --muted: #526071;
+            --line: #d7dce4;
+            --accent: #244fa8;
+            --accent-surface: #e8efff;
+            --on-accent: #fff;
+            --red: #982631;
+            --red-surface: #fcebee;
+            --green: #17613e;
+            --green-surface: #e7f4ed;
+            font: 1rem/1.5 system-ui, sans-serif;
+            background: var(--canvas);
+            color: var(--ink);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --canvas: #17191d;
+                --surface: #21262e;
+                --ink: #f3f5f9;
+                --muted: #bbc5d2;
+                --line: #404b5a;
+                --accent: #a7c1ff;
+                --accent-surface: #2b3c58;
+                --on-accent: #15233e;
+                --red: #ffb1b8;
+                --red-surface: #4a2a32;
+                --green: #a4e0bd;
+                --green-surface: #214137;
+            }
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; overflow-wrap: anywhere; }
+        .shell { max-width: 68rem; margin: 0 auto; padding-inline: clamp(1rem, 3vw, 2rem); }
+        header { background: var(--surface); border-bottom: 1px solid var(--line); }
+        header .shell { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.5rem; padding-block: .6rem; }
+        .brand { margin: 0; font-size: .95rem; font-weight: 750; }
+        .brand span { color: var(--accent); }
+        nav, .actions, .signals, .item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+        nav { flex: 1; gap: .25rem; }
+        nav a { padding-inline: .65rem; color: var(--muted); text-decoration: none; }
+        nav a[aria-current="page"], nav a:hover { background: var(--accent-surface); color: var(--accent); }
+        .sign-out { margin-inline-start: auto; }
+        main { padding-block: clamp(1.25rem, 4vw, 2.5rem) 2.5rem; }
+        h1, h2 { line-height: 1.2; margin-top: 0; }
+        h1 { font-size: clamp(1.75rem, 4vw, 2.4rem); margin-bottom: 1rem; }
+        h2 { font-size: 1.125rem; margin-bottom: .7rem; }
+        p { margin: 0 0 .75rem; }
+        .muted, time { color: var(--muted); }
+        a { color: var(--accent); text-underline-offset: .15em; }
+        a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
+        textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        nav a, .button, button { display: inline-flex; align-items: center; min-height: 2.75rem; border-radius: .55rem; font-weight: 650; }
+        .button, button, input, select, textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); }
+        .button, button { padding: .45rem .8rem; font-weight: 650; cursor: pointer; text-decoration: none; }
+        .button:hover, button:hover { border-color: var(--accent); }
+        .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+        .primary:hover { filter: brightness(.9); }
+        .destructive { color: var(--red); }
+        button:disabled { cursor: default; opacity: .6; }
+        .panel, .queue-item, fieldset { min-width: 0; padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .8rem; }
+        .queue-item, .panel, fieldset { margin-bottom: .85rem; }
+        .queue-item { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: .8rem 1rem; }
+        .queue-item.urgent { border-inline-start: .25rem solid var(--red); }
+        .queue-item > div > :last-child, .panel > :last-child { margin-bottom: 0; }
+        .queue-item > .button { justify-self: start; }
+        .item-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .7rem; margin-bottom: .3rem; }
+        .item-title h2 { margin: 0; }
+        .item-meta { font-size: .9rem; color: var(--muted); margin-block: .35rem .65rem; }
+        .tone-good { color: var(--green); background: var(--green-surface); }
+        .tone-bad { color: var(--red); background: var(--red-surface); }
+        .tone-muted { color: var(--muted); background: var(--canvas); }
+        .badge { display: inline-block; padding: .2rem .55rem; border-radius: .45rem; font-size: .85rem; font-weight: 700; }
+        .signals { gap: .4rem; margin-block: .45rem; }
+        .confidence { font-variant-numeric: tabular-nums; }
+        .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 18rem); align-items: start; gap: 1rem; }
+        .review-layout ul { padding-inline-start: 1.25rem; }
+        .submission + .submission { border-top: 1px solid var(--line); padding-top: .7rem; }
+        .submission .reason { margin-top: .25rem; }
+        .photo-links { margin-block: .8rem; }
+        details { margin-top: .85rem; }
+        summary { width: fit-content; color: var(--accent); cursor: pointer; font-weight: 650; }
+        .decision details { padding-top: .75rem; border-top: 1px solid var(--line); }
+        .decision summary { color: var(--red); }
+        label { display: block; margin-block: .45rem; }
+        input, select, textarea { max-width: 100%; border-radius: .4rem; }
+        input[type="checkbox"] { accent-color: var(--accent); }
+        input:not([type="checkbox"]), select, textarea { display: block; width: 100%; padding: .45rem .55rem; margin-top: .2rem; }
+        textarea { resize: vertical; }
+        legend { padding-inline: .25rem; font-weight: 700; }
+        .rule-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: .75rem; }
+        .choice-list { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+        .rule-actions { margin-top: .75rem; }
+        table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+        th, td { padding: .5rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+        thead { background: var(--canvas); }
         .scroll { overflow-x: auto; }
-        .priority { font-weight: 700; }
         .reason, pre { white-space: pre-wrap; }
-        .notice { border-left: .25rem solid currentColor; padding-left: .75rem; }
+        pre { padding: .75rem; background: var(--canvas); border-radius: .5rem; font-size: .85rem; }
+        .notice { background: var(--red-surface); color: var(--red); border-radius: .5rem; padding: .75rem 1rem; }
+        @media (max-width: 42rem) {
+            header .shell { gap: .2rem; }
+            .brand, nav { flex-basis: 100%; }
+            .review-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+        }
+        @media (max-width: 33rem) {
+            .queue-item { grid-template-columns: minmax(0, 1fr); }
+        }
+        @media (max-width: 25rem) {
+            nav { column-gap: .15rem; }
+            nav a { padding-inline: .25rem; font-size: .9rem; }
+            .rule-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+        }
     </style>
 </head>
 <body>
-<nav aria-label="Moderation">
-    <a href="/moderation-console">Reports</a>
-    <a href="/moderation-console/flags">Model flags</a>
-    <a href="/moderation-console/rules" th:if="${rulesEnabled != false}">Rules</a>
-    <a href="/cdn-cgi/access/logout">Sign out</a>
-</nav>
-<main>
+<header>
+    <div class="shell">
+        <p class="brand">how u liking<span>?</span> · Moderation</p>
+        <nav aria-label="Moderation">
+            <a href="/moderation-console" th:attr="aria-current=${reports != null ? 'page' : null}">Reports</a>
+            <a href="/moderation-console/flags" th:attr="aria-current=${flags != null ? 'page' : null}">Model flags</a>
+            <a href="/moderation-console/rules" th:if="${rulesEnabled != false}" th:attr="aria-current=${rules != null ? 'page' : null}">Rules</a>
+            <a class="sign-out" href="/cdn-cgi/access/logout">Sign out</a>
+        </nav>
+    </div>
+</header>
+<main class="shell">
     <p class="notice" role="alert" th:if="${error != null}" th:text="${error}"></p>
     <section th:if="${reports != null}">
         <h1>Reports</h1>
-        <p th:if="${reports.items.empty}">No open reports.</p>
-        <article th:each="item : ${reports.items}">
-            <a th:href="@{/moderation-console/cases/{id}(id=${item.id})}" th:text="|Review ${item.targetType.toLowerCase()}|">Review case</a>
-            <strong th:if="${item.urgent}" class="priority"> · Urgent</strong>
-            <span th:if="${item.reporterCount != null}" th:text="| · ${item.reporterCount} reporter(s)|"></span>
-            <p class="reason" th:if="${!item.reason.empty}" th:text="${item.reason}"></p>
-            <p th:if="${item.category != null}" th:text="${#strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}"></p>
+        <p class="panel muted" th:if="${reports.items.empty}">No open reports.</p>
+        <article class="queue-item" th:classappend="${item.urgent} ? 'urgent'" th:each="item : ${reports.items}">
+            <div>
+                <div class="item-title">
+                    <h2 th:text="${item.category == null ? 'Report' : item.category.name() == 'OTHER' ? 'Other report' : #strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}">Report</h2>
+                    <span th:if="${item.urgent}" class="badge tone-bad">Urgent</span>
+                </div>
+                <p class="item-meta">
+                    <span th:text="${#strings.capitalize(item.targetType.toLowerCase())}"></span>
+                    <span th:if="${item.reporterCount != null}" th:text="|· ${item.reporterCount} ${item.reporterCount == 1 ? 'reporter' : 'reporters'}|"></span>
+                    <time th:attr="datetime=${item.createdAt}" th:text="|· ${#temporals.format(item.createdAt, 'MMM d, HH:mm O')}|"></time>
+                </p>
+                <p class="reason" th:if="${!item.reason.empty}" th:text="${item.reason}"></p>
+            </div>
+            <a class="button" th:href="@{/moderation-console/cases/{id}(id=${item.id})}" th:text="|Review ${item.targetType.toLowerCase()}|">Review case</a>
         </article>
         <p th:if="${reports.nextCursor != null}"><a th:href="@{/moderation-console(cursor=${reports.nextCursor})}">Next reports</a></p>
     </section>
     <section th:if="${flags != null}">
         <h1>Model flags</h1>
-        <p th:if="${flags.items.empty}">No open flags.</p>
-        <article th:each="flag : ${flags.items}">
-            <p th:text="|${flag.targetType.toLowerCase()} · ${flag.observedAt}|"></p>
-            <form method="post" th:action="@{/moderation-console/flags/{id}/review(id=${flag.id})}">
+        <p class="panel muted" th:if="${flags.items.empty}">No open flags.</p>
+        <article class="queue-item" th:each="flag : ${flags.items}" th:with="signal=${flagSignals.get(flag.id)}">
+            <div>
+                <div class="item-title">
+                    <h2 th:text="${#strings.capitalize(flag.targetType.toLowerCase())}"></h2>
+                    <span class="badge tone-bad" th:if="${signal == null or signal.tone != 'bad'}">Flagged for review</span>
+                </div>
+                <time class="item-meta" th:attr="datetime=${flag.observedAt}" th:text="${#temporals.format(flag.observedAt, 'MMM d, HH:mm O')}"></time>
+                <div th:replace="~{::photoSignal(${signal})}"></div>
+            </div>
+            <form class="actions" method="post" th:action="@{/moderation-console/flags/{id}/review(id=${flag.id})}">
                 <button>Open review case</button>
             </form>
         </article>
@@ -57,82 +178,57 @@
     </section>
     <section th:if="${review != null}">
         <h1 th:text="${review.title.empty ? 'Review case' : review.title}">Review case</h1>
-        <p th:unless="${review.available}">The reported content is unavailable.</p>
-        <p class="reason" th:if="${!review.description.empty}" th:text="${review.description}"></p>
-        <ul th:if="${!review.questions.empty}"><li th:each="question : ${review.questions}" th:text="${question}"></li></ul>
-        <p th:if="${review.recipientCount != null}" th:text="|Recorded round recipients · ${review.recipientCount}|"></p>
-        <h2 th:if="${review.submissions != null and !review.submissions.empty}">Reported reasons</h2>
-        <article th:each="item : ${review.submissions}">
-            <span th:if="${item.category != null}" th:text="${#strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}"></span>
-            <p class="reason" th:text="${item.reason}"></p>
-        </article>
-        <p th:if="${review.moreSubmissions}">Further reports will stay open for follow-up.</p>
-        <p class="actions">
-            <a th:if="${review.hasPhoto}" th:href="@{/moderation-console/cases/{id}/photo(id=${caseId})}">View main photo</a>
-            <a th:if="${review.hasThumbnail}" th:href="@{/moderation-console/cases/{id}/photo(id=${caseId},variant='THUMBNAIL')}">View thumbnail</a>
-        </p>
-        <p th:if="${singGuard != null}"><span th:text="|SingGuard · ${singGuard}|"></span>
-            <span th:if="${score != null}" th:text="| · ${#numbers.formatDecimal(score, 1, 1)}% verdict score|"></span></p>
-        <details th:if="${evidence != null}"><summary>Technical details</summary><pre th:text="${evidence}"></pre></details>
-        <h2>Decision</h2>
-        <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
-            <button name="decision" value="DISMISS">Keep content</button>
-            <details><summary>Remove content or suspend reported account</summary>
-                <label><input type="checkbox" name="confirmRemoval" value="true"> I confirm this action</label>
-                <button name="decision" value="REMOVE">Apply removal</button>
-            </details>
-        </form>
+        <div class="review-layout">
+            <div>
+                <p class="notice" th:unless="${review.available}">The reported content is unavailable.</p>
+                <section class="panel" th:if="${review.submissions != null and !review.submissions.empty}">
+                    <h2>Reported reasons</h2>
+                    <article class="submission" th:each="item : ${review.submissions}">
+                        <strong th:if="${item.category != null}" th:text="${#strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}"></strong>
+                        <p class="reason" th:text="${item.reason}"></p>
+                    </article>
+                    <p class="muted" th:if="${review.moreSubmissions}">Further reports will stay open for follow-up.</p>
+                </section>
+                <section class="panel" th:if="${review.available or evidence != null}" th:with="signal=${singGuard}">
+                    <h2>Content and evidence</h2>
+                    <p class="reason" th:if="${!review.description.empty}" th:text="${review.description}"></p>
+                    <ul th:if="${!review.questions.empty}"><li th:each="question : ${review.questions}" th:text="${question}"></li></ul>
+                    <p class="muted" th:if="${review.recipientCount != null}" th:text="|Recorded round recipients · ${review.recipientCount}|"></p>
+                    <div class="actions photo-links" th:if="${review.hasPhoto or review.hasThumbnail}">
+                        <a class="button" th:if="${review.hasPhoto}" th:href="@{/moderation-console/cases/{id}/photo(id=${caseId})}">View main photo</a>
+                        <a class="button" th:if="${review.hasThumbnail}" th:href="@{/moderation-console/cases/{id}/photo(id=${caseId},variant='THUMBNAIL')}">View thumbnail</a>
+                    </div>
+                    <div class="signals" th:fragment="photoSignal(signal)" th:if="${signal != null}">
+                        <span class="badge" th:classappend="|tone-${signal.tone}|" th:text="|SingGuard · ${signal.verdict}|"></span>
+                        <span class="badge confidence" th:if="${signal.confidence != null}"
+                              th:classappend="${signal.highFlagConfidence()} ? 'tone-bad' : 'tone-good'"
+                              th:text="|${#numbers.formatDecimal(signal.percentage(), 1, 1)}% verdict confidence|"></span>
+                    </div>
+                    <details th:if="${evidence != null}"><summary>Technical details</summary><pre th:text="${evidence}"></pre></details>
+                </section>
+            </div>
+            <section class="panel decision">
+                <h2>Decision</h2>
+                <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
+                    <button class="primary" name="decision" value="DISMISS">Keep content</button>
+                    <details><summary>Remove content or suspend reported account</summary>
+                        <label><input type="checkbox" name="confirmRemoval" value="true"> I confirm this action</label>
+                        <button class="destructive" name="decision" value="REMOVE">Apply removal</button>
+                    </details>
+                </form>
+            </section>
+        </div>
     </section>
     <section th:if="${rules != null}">
         <h1>Text rules</h1>
-        <p th:text="|Active revision ${rules.revision}|"></p>
+        <p class="item-meta" th:text="|Active revision ${rules.revision}|"></p>
         <p class="notice" th:if="${revision != rules.revision}">The active rules changed. Reload the latest version before activating a draft.</p>
         <p th:if="${rules.previousRevision != null}"><a href="/moderation-console/rules?previous=true">Load previous as draft</a></p>
-        <form method="post" th:action="@{/moderation-console/rules}">
-            <input type="hidden" name="revision" th:value="${revision}">
-            <input type="hidden" name="rows" th:value="${draft.size()}">
-            <fieldset th:each="rule, row : ${draft}">
-                <legend th:text="${rule.id == null ? 'New rule' : rule.name}"></legend>
-                <input type="hidden" th:name="|id${row.index}|" th:value="${rule.id}">
-                <p th:if="${counts.containsKey(rule.id)}" th:text="|${counts.get(rule.id)} matches in the past seven days|"></p>
-                <label>Name <input th:name="|name${row.index}|" maxlength="60" th:value="${rule.name}"></label>
-                <label>Action
-                    <select th:name="|mode${row.index}|">
-                        <option value="COUNT" th:selected="${rule.mode.name() == 'COUNT'}">Count matches</option>
-                        <option value="FLAG" th:selected="${rule.mode.name() == 'FLAG'}">Send to review</option>
-                        <option value="OFF" th:selected="${rule.mode.name() == 'OFF'}">Off</option>
-                    </select>
-                </label>
-                <label><input type="checkbox" th:name="|surface${row.index}|" value="ROUND"
-                              th:checked="${rule.surfaces.?[name() == 'ROUND'].size() > 0}"> Round wording</label>
-                <label><input type="checkbox" th:name="|surface${row.index}|" value="TEMPLATE"
-                              th:checked="${rule.surfaces.?[name() == 'TEMPLATE'].size() > 0}"> Public template wording</label>
-                <label>Phrases, one per line
-                    <textarea th:name="|phrases${row.index}|" rows="3" maxlength="16000" th:text="${#strings.listJoin(rule.phrases, newline)}"></textarea>
-                </label>
-                <label th:if="${rule.id != null}"><input type="checkbox" th:name="|remove${row.index}|" value="true"> Remove from draft</label>
-            </fieldset>
-            <p th:unless="${rules.starterRules.empty}"><button name="action" value="add-starters">Add starter rules</button></p>
-            <label>Synthetic wording
-                <textarea name="wording" rows="2" maxlength="2000" th:text="${wording}"></textarea>
-            </label>
-            <label>Test surface
-                <select name="surface">
-                    <option value="ROUND" th:selected="${surface.name() == 'ROUND'}">Round</option>
-                    <option value="TEMPLATE" th:selected="${surface.name() == 'TEMPLATE'}">Public template</option>
-                </select>
-            </label>
-            <div class="actions">
-                <button name="action" value="test">Test wording</button>
-                <button name="action" value="evaluate">Evaluate filters</button>
-                <button name="action" value="activate" th:disabled="${revision != rules.revision}">Activate draft</button>
-            </div>
-        </form>
-        <section th:if="${preview != null}">
+        <section class="panel" th:if="${preview != null}">
             <h2>Wording test</h2>
             <p th:text="|Active · ${preview.active.action} · Draft · ${preview.draft.action}|"></p>
         </section>
-        <section th:if="${evaluation != null}">
+        <section class="panel" th:if="${evaluation != null}">
             <h2>Filter evaluation</h2>
             <div class="scroll"><table>
                 <thead><tr><th scope="col">Rules</th><th scope="col">Matched</th><th scope="col">Would review</th>
@@ -152,6 +248,54 @@
                 </tr></tbody>
             </table></div></details>
         </section>
+        <form method="post" th:action="@{/moderation-console/rules}">
+            <input type="hidden" name="revision" th:value="${revision}">
+            <input type="hidden" name="rows" th:value="${draft.size()}">
+            <fieldset th:each="rule, row : ${draft}">
+                <legend th:text="${rule.id == null ? 'New rule' : rule.name}"></legend>
+                <input type="hidden" th:name="|id${row.index}|" th:value="${rule.id}">
+                <p class="muted" th:if="${counts.containsKey(rule.id)}" th:text="|${counts.get(rule.id)} matches in the past seven days|"></p>
+                <div class="rule-fields">
+                    <label>Name <input th:name="|name${row.index}|" maxlength="60" th:value="${rule.name}"></label>
+                    <label>Action
+                        <select th:name="|mode${row.index}|">
+                            <option value="COUNT" th:selected="${rule.mode.name() == 'COUNT'}">Count matches</option>
+                            <option value="FLAG" th:selected="${rule.mode.name() == 'FLAG'}">Send to review</option>
+                            <option value="OFF" th:selected="${rule.mode.name() == 'OFF'}">Off</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="choice-list">
+                    <label><input type="checkbox" th:name="|surface${row.index}|" value="ROUND"
+                                  th:checked="${rule.surfaces.?[name() == 'ROUND'].size() > 0}"> Round wording</label>
+                    <label><input type="checkbox" th:name="|surface${row.index}|" value="TEMPLATE"
+                                  th:checked="${rule.surfaces.?[name() == 'TEMPLATE'].size() > 0}"> Public template wording</label>
+                </div>
+                <label>Phrases, one per line
+                    <textarea th:name="|phrases${row.index}|" rows="3" maxlength="16000" th:text="${#strings.listJoin(rule.phrases, newline)}"></textarea>
+                </label>
+                <label th:if="${rule.id != null}"><input type="checkbox" th:name="|remove${row.index}|" value="true"> Remove from draft</label>
+            </fieldset>
+            <p th:unless="${rules.starterRules.empty}"><button name="action" value="add-starters">Add starter rules</button></p>
+            <div class="panel">
+                <div class="rule-fields">
+                    <label>Synthetic wording
+                        <textarea name="wording" rows="2" maxlength="2000" th:text="${wording}"></textarea>
+                    </label>
+                    <label>Test surface
+                        <select name="surface">
+                            <option value="ROUND" th:selected="${surface.name() == 'ROUND'}">Round</option>
+                            <option value="TEMPLATE" th:selected="${surface.name() == 'TEMPLATE'}">Public template</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="actions rule-actions">
+                    <button name="action" value="test">Test wording</button>
+                    <button name="action" value="evaluate">Evaluate filters</button>
+                    <button class="primary" name="action" value="activate" th:disabled="${revision != rules.revision}">Activate draft</button>
+                </div>
+            </div>
+        </form>
     </section>
 </main>
 </body>

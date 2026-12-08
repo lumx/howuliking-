@@ -33,6 +33,8 @@ Check the queue daily during the beta. The private Alertmanager inbox shows **Be
 
 In a case, read the source, report reason, audience, and available automated checks alongside the content. The round audience counts recorded recipients. **View main photo** and **View generated thumbnail** open audited previews. Older reports may show **View submitted thumbnail**. **Technical details** shows the stored observations, including any SingGuard verdict score for the main JPEG. The score is informational. **Keep content** closes the case and keeps the item. The removal action names its effect and asks for confirmation. Removing a flagged profile photo detaches it from the profile. Suspending an account is a separate action on an account report. After an interrupted decision, reload the queue to check its current state.
 
+In the browser console, a SingGuard percentage shows confidence in the displayed verdict. Flagged verdicts have a red label. A flagged score is red at 80% confidence or above. Lower flagged scores and allowed scores are green.
+
 The desktop keeps the session and previews in memory. Sign out when finished.
 
 ## Text rules
