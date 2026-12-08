@@ -1,4 +1,4 @@
-import { privateViewTiming, searchDebounceMs } from '@/client-policy';
+import { backgroundRetryAt, privateViewTiming, searchDebounceMs } from '@/client-policy';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -198,6 +198,10 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
       const reference = showingActivity && failure instanceof ResponseError && failure.response.status >= 500
         ? (samePollFailure ? current?.error?.reference : undefined) ?? failure.response.headers.get('X-Request-Id') ?? undefined
         : undefined;
+      const retryAfter = error.retryAfterSeconds;
+      const retryAt = retryAfter
+        ? mode === 'poll' ? backgroundRetryAt(retryAfter) : Date.now() + 1_000 * retryAfter
+        : undefined;
       saveWindow({
         key,
         pages: denied ? undefined : partial?.pages ?? previous,
@@ -205,7 +209,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
           message,
           reference,
           kind,
-          retryAt: error.retryAfterSeconds ? Date.now() + 1_000 * error.retryAfterSeconds : undefined,
+          retryAt,
         },
       });
     } finally {

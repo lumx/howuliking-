@@ -52,3 +52,25 @@ tests:
             exp_annotations: {summary: "Check the failing rule group on the private Prometheus Rules page"}
       - {eval_time: 9m, alertname: WorkstationAlertHandoffFailed, exp_alerts: []}
       - {eval_time: 9m, alertname: WorkstationRuleEvaluationFailed, exp_alerts: []}
+  - interval: 30s
+    name: Collector drops and damaged WAL pages alert without alerting on retries alone
+    input_series:
+      - series: 'loki_write_batch_retries_total{job="alloy",host="loki:3100"}'
+        values: '0x1 8x8'
+      - series: 'loki_write_dropped_entries_total{job="alloy",reason="ingester_error"}'
+        values: '0x3 7x6'
+      - series: 'loki_ingester_wal_corruptions_total{job="loki"}'
+        values: '0x3 1x6'
+    alert_rule_test:
+      - {eval_time: 1m30s, alertname: WorkstationLokiDeliveryDropped, exp_alerts: []}
+      - {eval_time: 1m30s, alertname: WorkstationLokiWalCorruption, exp_alerts: []}
+      - eval_time: 2m
+        alertname: WorkstationLokiDeliveryDropped
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Alloy discarded entries while delivering logs to Loki"}
+      - eval_time: 2m
+        alertname: WorkstationLokiWalCorruption
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Loki found corruption in its log write-ahead log"}

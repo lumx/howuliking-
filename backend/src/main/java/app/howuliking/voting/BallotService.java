@@ -30,7 +30,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class BallotService {
@@ -62,24 +61,19 @@ public class BallotService {
             order by coalesce(summary.position, ballot.position)
             """.formatted(READ_SUMMARY, OWN_BALLOT);
 
-    private final TransactionTemplate transactions;
     private final JdbcClient jdbc;
     private final RoundService rounds;
     private final boolean measure;
 
-    BallotService(TransactionTemplate transactions, JdbcClient jdbc, RoundService rounds,
+    BallotService(JdbcClient jdbc, RoundService rounds,
             @Value("${rating.product-analytics.enabled:false}") boolean measure) {
         this.measure = measure;
-        this.transactions = transactions;
         this.jdbc = jdbc;
         this.rounds = rounds;
     }
 
+    @Transactional
     public BallotReceipt submit(UUID voter, UUID roundId, BallotInput input) {
-        return transactions.execute(status -> storeBallot(voter, roundId, input));
-    }
-
-    private BallotReceipt storeBallot(UUID voter, UUID roundId, BallotInput input) {
         rounds.requireProfile(voter);
         var round = rounds.lockedForVote(roundId, voter);
         if (round.host() || round.declined()) {
@@ -146,7 +140,7 @@ public class BallotService {
         var state = rounds.view(viewer, roundId);
         var detail = rounds.details(roundId, state);
         if (state.host() || state.voted()) {
-            detail.setInitialResults(results(viewer, roundId, state, false, true));
+            detail.setInitialResults(results(viewer, roundId, state.resultAccess(), false, true));
         }
         return detail;
     }
@@ -155,10 +149,10 @@ public class BallotService {
     @Transactional
     public RoundResults results(UUID viewer, UUID roundId, boolean includeBallots, boolean compactOwnBallot) {
         rounds.beginPrimarySnapshot();
-        return results(viewer, roundId, rounds.view(viewer, roundId), includeBallots, compactOwnBallot);
+        return results(viewer, roundId, rounds.resultAccess(viewer, roundId), includeBallots, compactOwnBallot);
     }
 
-    private RoundResults results(UUID viewer, UUID roundId, RoundService.RoundState round, boolean includeBallots,
+    private RoundResults results(UUID viewer, UUID roundId, RoundService.RoundResultAccess round, boolean includeBallots,
             boolean compactOwnBallot) {
         var status = round.open() ? RoundResults.StatusEnum.OPEN : RoundResults.StatusEnum.CLOSED;
         if (round.host()) {

@@ -7,6 +7,14 @@ export const privateViewTiming = {
   feedPollMs: 15_000,
 };
 
+export function staggeredPollMs(intervalMs: number, random = Math.random()) {
+  return intervalMs + Math.round(intervalMs * 0.1 * (2 * random - 1));
+}
+
+export function backgroundRetryAt(retryAfterSeconds: number, now = Date.now(), random = Math.random()) {
+  return now + 1_000 * retryAfterSeconds + Math.floor(1_000 * random);
+}
+
 export const searchDebounceMs = 180;
 
 export const requestDeadlines = {

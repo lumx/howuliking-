@@ -1,5 +1,6 @@
 package app.howuliking;
 
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -26,7 +27,7 @@ class ApiAdmissionFilterTest {
     private final JsonMapper json = JsonMapper.builder()
             .addMixIn(ProblemDetail.class, ProblemDetailJacksonMixin.class).build();
     private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
-    private final ApiAdmissionFilter filter = new ApiAdmissionFilter(json, metrics, 3, 1, 1, 1);
+    private final ApiAdmissionFilter filter = new ApiAdmissionFilter(json, metrics, 3, 1, 1, 1, 0, 0);
 
     @Test
     void fullBallotAndReadLanesStillLeaveCapacityForAnotherWrite() throws Exception {
@@ -59,7 +60,7 @@ class ApiAdmissionFilterTest {
                 assertThat(request("POST", "/v1/media/uploads", (input, response) -> calls.incrementAndGet()).getStatus())
                         .isEqualTo(200);
                 assertThat(calls.get()).isEqualTo(1);
-                assertThat(metrics.counter("rating.api.admission.rejected", "traffic", "ballot").count()).isEqualTo(1);
+                assertThat(metrics.counter("rating.api.admission.rejected", "traffic", "ballot", "reason", "lane_limit").count()).isEqualTo(1);
             } finally {
                 release.countDown();
             }
@@ -99,6 +100,79 @@ class ApiAdmissionFilterTest {
     }
 
     @Test
+    void anAvailableLaneReportsTheTotalLimitWhenOtherRequestsFillIt() throws Exception {
+        var registry = new SimpleMeterRegistry();
+        var shared = new ApiAdmissionFilter(json, registry, 3, 1, 1, 2, 0, 0);
+        var started = new CountDownLatch(3);
+        var release = new CountDownLatch(1);
+        FilterChain hold = (input, response) -> {
+            started.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) throw new ServletException("Test request was not released");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new ServletException(interrupted);
+            }
+        };
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var firstWrite = executor.submit(() -> request(shared, "POST", "/v1/media/uploads", hold));
+            var secondWrite = executor.submit(() -> request(shared, "POST", "/v1/media/uploads", hold));
+            var read = executor.submit(() -> request(shared, "GET", "/v1/activity/feed", hold));
+            try {
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                var refused = request(shared, "PUT", BALLOT, (input, response) -> {});
+                assertThat(refused.getStatus()).isEqualTo(503);
+                assertThat(registry.counter("rating.api.admission.rejected", "traffic", "ballot", "reason", "total_limit").count()).isEqualTo(1);
+                assertThat(registry.counter("rating.api.admission.rejected", "traffic", "ballot", "reason", "lane_limit").count()).isZero();
+            } finally {
+                release.countDown();
+            }
+            for (var admitted : List.of(firstWrite, secondWrite, read)) {
+                assertThat(admitted.get(5, TimeUnit.SECONDS).getStatus()).isEqualTo(200);
+            }
+        }
+        assertThat(request(shared, "PUT", BALLOT, (input, response) -> {}).getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void boundedBallotWaitKeepsTheWriteLaneUsableAndShedsAnExtraWaiter() throws Exception {
+        var registry = new SimpleMeterRegistry();
+        var waitingFilter = new ApiAdmissionFilter(json, registry, 3, 1, 1, 1, 0, 1000);
+        var ballotStarted = new CountDownLatch(1);
+        var releaseBallot = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var active = executor.submit(() -> request(waitingFilter, "PUT", BALLOT, (input, response) -> {
+                ballotStarted.countDown();
+                try {
+                    if (!releaseBallot.await(5, TimeUnit.SECONDS)) throw new ServletException("Test request was not released");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new ServletException(interrupted);
+                }
+            }));
+            try {
+                assertThat(ballotStarted.await(5, TimeUnit.SECONDS)).isTrue();
+                var waiting = executor.submit(() -> request(waitingFilter, "PUT", BALLOT, (input, response) -> {}));
+                var queued = registry.get("rating.api.admission.queued").tag("traffic", "ballot").gauge();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                while (queued.value() == 0 && !waiting.isDone() && System.nanoTime() < deadline) Thread.sleep(1);
+                assertThat(queued.value()).isEqualTo(1);
+                assertThat(registry.get("rating.api.admission.inflight").tag("traffic", "total").gauge().value())
+                        .isEqualTo(1);
+                assertThat(request(waitingFilter, "POST", "/v1/media/uploads", (input, response) -> {}).getStatus())
+                        .isEqualTo(200);
+                assertThat(request(waitingFilter, "PUT", BALLOT, (input, response) -> {}).getStatus()).isEqualTo(503);
+                releaseBallot.countDown();
+                assertThat(waiting.get(5, TimeUnit.SECONDS).getStatus()).isEqualTo(200);
+            } finally {
+                releaseBallot.countDown();
+            }
+            assertThat(active.get(5, TimeUnit.SECONDS).getStatus()).isEqualTo(200);
+            assertThat(registry.get("rating.api.admission.wait").tag("traffic", "ballot").timer().count()).isEqualTo(1);
+        }
+    }
+
+    @Test
     void aFailedDownstreamRequestReleasesBothPermits() throws Exception {
         assertThatThrownBy(() -> request("PUT", BALLOT, (input, response) -> {
             throw new ServletException("failure after admission");
@@ -107,6 +181,10 @@ class ApiAdmissionFilterTest {
     }
 
     private MockHttpServletResponse request(String method, String path, FilterChain chain) throws Exception {
+        return request(filter, method, path, chain);
+    }
+
+    private MockHttpServletResponse request(ApiAdmissionFilter admission, String method, String path, FilterChain chain) throws Exception {
         var token = Jwt.withTokenValue("fixture").header("alg", "RS256").subject("fixture").build();
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(new JwtAuthenticationToken(token));
@@ -115,7 +193,7 @@ class ApiAdmissionFilterTest {
             var input = new MockHttpServletRequest(method, path);
             input.setAttribute(RequestDiagnostics.ATTRIBUTE, "fixture-request");
             var response = new MockHttpServletResponse();
-            filter.doFilter(input, response, chain);
+            admission.doFilter(input, response, chain);
             return response;
         } finally {
             SecurityContextHolder.clearContext();

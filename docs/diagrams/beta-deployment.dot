@@ -14,7 +14,7 @@ digraph beta_deployment {
   synced [fillcolor="#e9f5f0",color="#77a890",label="External Secrets reconciliation\n11 scoped Kubernetes Secrets · 5 min refresh"];
   flyway [fillcolor="#fff5e4",color="#be985e",label="Flyway pre-install / pre-upgrade Job\nUses the direct primary · live schema V49"];
   db [fillcolor="#fff5e4",color="#be985e",label="PostgreSQL primary\nSeparate namespace howuliking-beta-data"];
-  pods [fillcolor="#e9f5f0",color="#77a890",label="Application release workloads\nSpring API · notification service (subscriptions only)\nNGINX, Kratos, PgDog, Redis, SeaweedFS, CPU models\nPrivate Grafana, Prometheus, Loki, Tempo, Alloy, alerts and exporters"];
+  pods [fillcolor="#e9f5f0",color="#77a890",label="Application release workloads\nSpring API (1–3 replicas) · notification service (1 replica)\nNGINX, Kratos, PgDog, Redis, SeaweedFS, CPU models\nPrivate Grafana, Prometheus, Loki, Tempo, Alloy, alerts and exporters"];
   host [fillcolor="#f2effb",color="#9d90c1",label="Provisioned on Fedora\ncloudflared connector · SingGuard GPU service\nSSD and HDD mounts for retained volumes"];
   values -> app;
   app -> bao [label="fresh install · secretsOnly"];

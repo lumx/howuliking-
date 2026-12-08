@@ -56,7 +56,9 @@ class SecurityConfiguration {
             @Value("${rating.api-admission.max-in-flight}") int inFlight,
             @Value("${rating.api-admission.max-reads}") int reads,
             @Value("${rating.api-admission.max-ballots}") int ballots,
-            @Value("${rating.api-admission.max-writes:12}") int writes) throws Exception {
+            @Value("${rating.api-admission.max-writes:12}") int writes,
+            @Value("${rating.api-admission.read-wait-ms:0}") int readWaitMillis,
+            @Value("${rating.api-admission.ballot-wait-ms:0}") int ballotWaitMillis) throws Exception {
         var bearerEntryPoint = new BearerTokenAuthenticationEntryPoint();
         var bearerDenied = new BearerTokenAccessDeniedHandler();
         AuthenticationEntryPoint signIn = (request, response, failure) -> {
@@ -75,7 +77,7 @@ class SecurityConfiguration {
                     "Sign in again to continue.", request));
         };
         return http
-                .addFilterAfter(new ApiAdmissionFilter(json, metrics, inFlight, reads, ballots, writes),
+                .addFilterAfter(new ApiAdmissionFilter(json, metrics, inFlight, reads, ballots, writes, readWaitMillis, ballotWaitMillis),
                         BearerTokenAuthenticationFilter.class)
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

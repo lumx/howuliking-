@@ -136,13 +136,17 @@ case "$action" in
       echo "The Helm test pod must only receive the public OpenBao CA." >&2
       exit 1
     fi
-    for setting in apiReplicas senderReplicas; do
-      for count in 0 2; do
-        if helm template app "$chart" -n howuliking-live "${site[@]}" --set "production.$setting=$count" >/dev/null 2>&1; then
-          echo "Production accepted $setting=$count. Expected exactly one replica." >&2
-          exit 1
-        fi
-      done
+    scaled_api=$(helm template app "$chart" -n howuliking-live "${site[@]}" \
+      --set production.apiReplicas=3 --show-only templates/api.yaml)
+    if ! grep -Fxq '  replicas: 3' <<< "$scaled_api"; then
+      echo "Production must render three API replicas when requested." >&2
+      exit 1
+    fi
+    for invalid in apiReplicas=0 apiReplicas=4 senderReplicas=0 senderReplicas=2; do
+      if helm template app "$chart" -n howuliking-live "${site[@]}" --set "production.$invalid" >/dev/null 2>&1; then
+        echo "Production accepted an unsupported replica count: $invalid." >&2
+        exit 1
+      fi
     done
     exit ;;
   install|forward|smoke|measure|faults) ;;

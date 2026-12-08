@@ -28,6 +28,14 @@ groups:
         expr: increase(loki_ingester_wal_disk_full_failures_total[5m]) > 0
         labels: {severity: critical}
         annotations: {summary: "Loki could not persist log writes on the HDD"}
+      - alert: WorkstationLokiWalCorruption
+        expr: sum(increase(loki_ingester_wal_corruptions_total{job="loki"}[5m])) > 0
+        labels: {severity: critical}
+        annotations: {summary: "Loki found corruption in its log write-ahead log"}
+      - alert: WorkstationLokiDeliveryDropped
+        expr: sum(increase(loki_write_dropped_entries_total{job="alloy"}[5m])) > 0
+        labels: {severity: warning}
+        annotations: {summary: "Alloy discarded entries while delivering logs to Loki"}
       - alert: WorkstationLokiRetentionStalled
         expr: time() - loki_compactor_apply_retention_last_successful_run_timestamp_seconds > 21600
         for: 6h

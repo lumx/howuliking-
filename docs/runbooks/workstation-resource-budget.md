@@ -106,7 +106,7 @@ The six observability claims are bound to retained local volumes with class `how
 ## Tuning and repeat checks
 
 * Adjust API memory and CPU through `api.resources` and the worker count through `api.photoWorkers`. The invited site uses one worker per replica. The JVM has a 55% maximum-heap target and two active processors. Compare publication p95, queue age, throttle and OOM events at the same arrival rate before increasing workers.
-* Set both `resources.openmoderate` and `modelRuntime.threads` for CPU image inference. Set `resources.ppocr` for the two-logical-CPU OCR observation pod. Watch dropped or busy observations independently of publication success. SingGuard host RAM and GPU slots are set in the systemd unit.
+* Set both `resources.openmoderate` and `modelRuntime.threads` for CPU image inference. The invited-site `resources.ppocr` settings request two logical CPUs and allow bursts up to three. Watch dropped or busy observations independently of publication success. SingGuard host RAM and GPU slots are set in the systemd unit.
 * Change individual telemetry and exporter budgets under `resources`. Size Loki and Prometheus against ingestion, compaction and query peaks. Metrics-server and the local-path provisioner have no memory ceiling. K3s owns these components. The OpenBao server and External Secrets controllers have separate Helm values.
 * Docker preserves the CPU mask on a container restart. Reapply the mask if recreating either k3d node or the tunnel. A native K3s installation needs its own verified CPU reservation. Verify the GPU process affinity in `/proc/<pid>/status` as well as its unit settings.
 

@@ -2,10 +2,12 @@ package app.howuliking;
 
 import java.io.IOException;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,15 +35,18 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
     private final Lane writes;
 
     ApiAdmissionFilter(ObjectMapper json, MeterRegistry metrics, int maxInFlight, int maxReads, int maxBallots,
-            int maxWrites) {
+            int maxWrites, int readWaitMillis, int ballotWaitMillis) {
         if (maxReads < 1 || maxBallots < 1 || maxWrites < 1 || (long) maxReads + maxBallots >= maxInFlight) {
             throw new IllegalArgumentException("API admission limits must leave room for other writes.");
         }
+        if (readWaitMillis < 0 || readWaitMillis > 1000 || ballotWaitMillis < 0 || ballotWaitMillis > 1000) {
+            throw new IllegalArgumentException("API admission wait must be between 0 and 1000 milliseconds.");
+        }
         this.json = json;
         this.total = permits(metrics, "total", maxInFlight);
-        this.reads = new Lane(permits(metrics, "read", maxReads), rejected(metrics, "read"));
-        this.ballots = new Lane(permits(metrics, "ballot", maxBallots), rejected(metrics, "ballot"));
-        this.writes = new Lane(permits(metrics, "write", Math.min(maxWrites, maxInFlight - 1)), rejected(metrics, "write"));
+        this.reads = lane(metrics, "read", maxReads, readWaitMillis);
+        this.ballots = lane(metrics, "ballot", maxBallots, ballotWaitMillis);
+        this.writes = lane(metrics, "write", Math.min(maxWrites, maxInFlight - 1), 0);
     }
 
     private static Semaphore permits(MeterRegistry metrics, String traffic, int limit) {
@@ -51,8 +56,15 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
         return permits;
     }
 
-    private static Counter rejected(MeterRegistry metrics, String traffic) {
-        return metrics.counter("rating.api.admission.rejected", "traffic", traffic);
+    private static Lane lane(MeterRegistry metrics, String traffic, int limit, int waitMillis) {
+        int queueCapacity = waitMillis == 0 ? 0 : Math.max(1, limit / 2);
+        var queue = new Semaphore(queueCapacity);
+        Gauge.builder("rating.api.admission.queued", queue, semaphore -> queueCapacity - semaphore.availablePermits())
+                .tag("traffic", traffic).register(metrics);
+        return new Lane(permits(metrics, traffic, limit), queue, waitMillis,
+                metrics.timer("rating.api.admission.wait", "traffic", traffic),
+                metrics.counter("rating.api.admission.rejected", "traffic", traffic, "reason", "lane_limit"),
+                metrics.counter("rating.api.admission.rejected", "traffic", traffic, "reason", "total_limit"));
     }
 
     @Override
@@ -67,13 +79,13 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
         boolean head = HttpMethod.HEAD.matches(request.getMethod());
         Lane lane = BALLOT.matches(request) ? ballots
                 : head || HttpMethod.GET.matches(request.getMethod()) ? reads : writes;
-        if (!lane.permits().tryAcquire()) {
-            reject(request, response, lane, head);
+        if (!lane.enter()) {
+            reject(request, response, lane.laneRejections(), head);
             return;
         }
         try {
             if (!total.tryAcquire()) {
-                reject(request, response, lane, head);
+                reject(request, response, lane.totalRejections(), head);
                 return;
             }
             try {
@@ -86,8 +98,8 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
         }
     }
 
-    private void reject(HttpServletRequest request, HttpServletResponse response, Lane lane, boolean head) throws IOException {
-        lane.rejections().increment();
+    private void reject(HttpServletRequest request, HttpServletResponse response, Counter rejections, boolean head) throws IOException {
+        rejections.increment();
         request.setAttribute(REJECTED, true);
         response.setHeader(HttpHeaders.RETRY_AFTER, "1");
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
@@ -100,5 +112,22 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
         }
     }
 
-    private record Lane(Semaphore permits, Counter rejections) {}
+    private record Lane(Semaphore permits, Semaphore queue, int waitMillis, Timer waitTime,
+            Counter laneRejections, Counter totalRejections) {
+        boolean enter() {
+            if (permits.tryAcquire()) return true;
+            if (!queue.tryAcquire()) return false;
+            long started = System.nanoTime();
+            try {
+                // Wait before holding the total permit or entering database-backed authorization.
+                return permits.tryAcquire(waitMillis, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            } finally {
+                queue.release();
+                waitTime.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
+            }
+        }
+    }
 }

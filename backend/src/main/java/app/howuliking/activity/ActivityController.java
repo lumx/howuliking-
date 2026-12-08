@@ -4,6 +4,7 @@ import java.time.OffsetDateTime;
 import java.time.DateTimeException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -64,11 +65,12 @@ class ActivityController implements ActivityApi {
     @Override
     public ResponseEntity<ActivityPage> listActivityFeed(ActivityFeedView view, String cursor, String q, String ifNoneMatch,
             Boolean includeAllVotesIn, Boolean includeRoundDelivery) {
-        UUID owner = activeUser();
+        UUID owner = CurrentAccount.id();
         PageAnchor anchor;
         try {
             anchor = cursor == null ? null : PageAnchor.parse(cursor);
         } catch (DateTimeException | IllegalArgumentException invalid) {
+            activeUser();
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the activity feed.");
         }
         return conditional.of(view == ActivityFeedView.SUBMITTED_VOTES
@@ -77,7 +79,7 @@ class ActivityController implements ActivityApi {
     }
 
     private ActivityPage feedPage(UUID owner, ActivityFeedView view, PageAnchor anchor, String q, boolean includeAllVotesIn, boolean includeRoundDelivery) {
-        var items = jdbc.sql("""
+        return jdbc.sql("""
                 with feed as (
                     select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
                         submitted_at, read_at, created_at as sort_at
@@ -102,7 +104,9 @@ class ActivityController implements ActivityApi {
                 select page.*, r.closes_at as round_closes_at, case when r.id is not null then
                     (select count(*)::integer from round_questions q where q.round_id = r.id)
                     end as round_question_count
-                from page left join rounds r on :votingOnly and r.id = page.entity_id
+                from accounts viewer left join page on true
+                left join rounds r on :votingOnly and r.id = page.entity_id
+                where viewer.id = :owner and viewer.deleted_at is null and viewer.suspended_at is null
                 order by page.sort_at desc, page.id desc
                 """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", view != ActivityFeedView.HISTORY)
                 .param("includeAllVotesIn", includeAllVotesIn).param("includeRoundDelivery", includeRoundDelivery)
@@ -110,10 +114,7 @@ class ActivityController implements ActivityApi {
                 .param("votingOnly", view == ActivityFeedView.ACTIVE_VOTING)
                 .param("time", anchor == null ? null : anchor.time())
                 .param("id", anchor == null ? null : anchor.id()).param("limit", PageSizes.ACTIVITY + 1)
-                .query((result, row) -> activityItem(result)
-                        .roundQuestionCount(result.getObject("round_question_count", Integer.class))
-                        .roundClosesAt(result.getObject("round_closes_at", OffsetDateTime.class))).list();
-        return activityPage(items, false);
+                .query(result -> { return readPage(result, false); });
     }
 
     private ActivityPage submittedVotes(UUID owner, PageAnchor anchor, String q) {
@@ -121,21 +122,43 @@ class ActivityController implements ActivityApi {
                 and b.submitted_at <= :time and (b.submitted_at, a.id) < (:time, :id)
                 """;
         var query = jdbc.sql("""
-                select a.id, a.kind, a.entity_id, a.created_at, a.label, false as pending,
-                    a.round_asset_id, a.round_host_name, b.submitted_at, a.read_at
-                from ballots b
-                join visible_activity a on a.user_id = b.voter_id and a.kind = 'ROUND_INVITE'
-                    and a.entity_id = b.round_id
-                where b.voter_id = :owner
-                    and (:q = '' or strpos(lower(concat_ws(' ', a.label, a.round_host_name, 'Round invite')),
-                        lower(:q)) > 0)
-                    %s
-                order by b.submitted_at desc, a.id desc
-                limit :limit
+                with page as (
+                    select a.id, a.kind, a.entity_id, a.created_at, a.label, false as pending,
+                        a.round_asset_id, a.round_host_name, b.submitted_at, a.read_at
+                    from ballots b
+                    join visible_activity a on a.user_id = b.voter_id and a.kind = 'ROUND_INVITE'
+                        and a.entity_id = b.round_id
+                    where b.voter_id = :owner
+                        and (:q = '' or strpos(lower(concat_ws(' ', a.label, a.round_host_name, 'Round invite')),
+                            lower(:q)) > 0)
+                        %s
+                    order by b.submitted_at desc, a.id desc
+                    limit :limit
+                )
+                select page.* from accounts viewer left join page on true
+                where viewer.id = :owner and viewer.deleted_at is null and viewer.suspended_at is null
+                order by page.submitted_at desc, page.id desc
                 """.formatted(boundary)).param("owner", owner).param("q", DirectoryPage.search(q))
                 .param("limit", PageSizes.ACTIVITY + 1);
         if (anchor != null) query.param("time", anchor.time()).param("id", anchor.id());
-        return activityPage(query.query((result, row) -> activityItem(result)).list(), true);
+        return query.query(result -> { return readPage(result, true); });
+    }
+
+    private static ActivityPage readPage(ResultSet result, boolean submittedOnly) throws SQLException {
+        if (!result.next()) throw profileRequired();
+        var items = new ArrayList<ActivityItem>();
+        // The left join supplies an empty row for an existing account with no visible items.
+        if (result.getObject("id") != null) {
+            do {
+                var item = activityItem(result);
+                if (!submittedOnly) {
+                    item.roundQuestionCount(result.getObject("round_question_count", Integer.class))
+                            .roundClosesAt(result.getObject("round_closes_at", OffsetDateTime.class));
+                }
+                items.add(item);
+            } while (result.next());
+        }
+        return activityPage(items, submittedOnly);
     }
 
     private static ActivityPage activityPage(List<ActivityItem> items, boolean submittedOnly) {
@@ -317,8 +340,12 @@ class ActivityController implements ActivityApi {
         if (jdbc.sql("select id from accounts where id = :id and deleted_at is null and suspended_at is null"
                 + (lock ? " for share" : ""))
                 .param("id", id).query(UUID.class).optional().isEmpty()) {
-            throw new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");
+            throw profileRequired();
         }
         return id;
+    }
+
+    private static ApiFailure profileRequired() {
+        return new ApiFailure(HttpStatus.NOT_FOUND, "PROFILE_REQUIRED", "Finish setting up your profile.");
     }
 }

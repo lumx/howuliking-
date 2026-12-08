@@ -36,8 +36,8 @@ otelcol.processor.transform "redact" {
 
 otelcol.processor.tail_sampling "app" {
   decision_wait = "30s"
-  num_traces = 3000
-  expected_new_traces_per_sec = 100
+  num_traces = coalesce(sys.env("OBS_TRACE_BUFFER_SIZE"), "12000")
+  expected_new_traces_per_sec = 300
   policy {
     name = "errors"
     type = "status_code"
@@ -151,5 +151,12 @@ loki.process "notifications" {
 loki.write "local" {
   endpoint {
     url = "http://loki:3100/loki/api/v1/push"
+    batch_size = "1MiB"
+    batch_wait = "5s"
+    remote_timeout = "30s"
+    retry_on_http_429 = true
+    min_backoff_period = "1s"
+    max_backoff_period = "30s"
+    max_backoff_retries = 36
   }
 }

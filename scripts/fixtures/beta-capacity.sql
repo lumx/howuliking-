@@ -22,8 +22,8 @@ union all select id, pg_temp.fixture_id('host', 0) from viewers;
 
 create temp table fixture_rounds on commit drop as
 select kind, n, pg_temp.fixture_id(kind,n) id from
-    (values ('closed', :viewers), ('open', :votes)) workload(kind,size)
-    cross join lateral generate_series(0,(size - 1) / :recipients) n;
+    (values ('closed', :viewers), ('open', :votes), ('history', :viewers * :history_depth)) workload(kind,size)
+    cross join lateral generate_series(0,(size - 1) / :recipients) n where size > 0;
 insert into rounds(id,owner_id,title,status,closes_at)
 select id, pg_temp.fixture_id('host',0), 'Synthetic capacity round',
     case when kind = 'open' then 'OPEN' else 'CLOSED' end,
@@ -34,9 +34,12 @@ select pg_temp.fixture_id(kind || '-question',n),id,0,'Rate the fixture' from fi
 insert into round_recipients(round_id,user_id)
 select r.id, v.id from fixture_rounds r cross join generate_series(0, :recipients - 1) slot
 join viewers v on v.n = (r.n * :recipients + slot) % :viewers
-where r.n * :recipients + slot < case r.kind when 'open' then :votes else :viewers end;
-insert into activity_items(user_id,kind,entity_id)
-select rr.user_id, 'ROUND_INVITE', rr.round_id from round_recipients rr join fixture_rounds r on r.id=rr.round_id;
+where r.n * :recipients + slot < case r.kind
+    when 'open' then :votes when 'history' then :viewers * :history_depth else :viewers end;
+insert into activity_items(user_id,kind,entity_id,created_at)
+select rr.user_id, 'ROUND_INVITE', rr.round_id, case when r.kind='history'
+    then now() - make_interval(hours => 1 + r.n * :recipients / :viewers) else now() end
+from round_recipients rr join fixture_rounds r on r.id=rr.round_id;
 with created as (
     insert into ballots(round_id,voter_id)
     select rr.round_id, rr.user_id from round_recipients rr join fixture_rounds r on r.id=rr.round_id where r.kind='closed'

@@ -13,12 +13,19 @@ const { values } = parseArgs({ args, options: {
   'vote-order': { type: 'string', default: 'concentrated' }, 'fixture-devices': { type: 'string', default: '0' },
   'replay-busy-ballots': { type: 'boolean', default: false },
   'round-open': { type: 'string', default: 'off' },
+  'activity-history': { type: 'string', default: '0' },
+  'activity-revalidate': { type: 'boolean', default: false },
 } });
 const smoke = values.smoke;
 const voteOrder = values['vote-order'];
 const fixtureDevices = Number(values['fixture-devices']);
 const replayBusyBallots = values['replay-busy-ballots'];
 const roundOpen = values['round-open'];
+const activityHistory = Number(values['activity-history']);
+const activityRevalidate = values['activity-revalidate'];
+if (!Number.isSafeInteger(activityHistory) || activityHistory < 0 || activityHistory > 100) {
+  throw new Error('Use between 0 and 100 historical Activity items per viewer.');
+}
 if (!['off', 'separate', 'bundled'].includes(roundOpen)) {
   throw new Error('Use off, separate or bundled round-open mode.');
 }
@@ -52,13 +59,13 @@ if (!Number.isSafeInteger(uploadsPerMinute) || uploadsPerMinute < 0 || !Number.i
 }
 const votes = seconds * votesPerSecond;
 const activity = seconds * activityReadsPerSecond;
-if (Math.max(votes, viewers) > 2147483647) throw new Error('Fixture exceeds PostgreSQL integer IDs.');
+if (Math.max(votes, viewers, viewers * activityHistory) > 2147483647) throw new Error('Fixture exceeds PostgreSQL integer IDs.');
 if (viewers < Math.min(votes, recipientsPerRound)) {
   throw new Error('The workload needs a distinct viewer for each recipient in an open fixture round.');
 }
 
 if (mode === 'seed') {
-  writeFileSync(1, `\\set ON_ERROR_STOP on\n\\set run '${run}'\n\\set viewers ${viewers}\n\\set votes ${votes}\n\\set recipients ${recipientsPerRound}\n\\set fixture_devices ${fixtureDevices}\n\\set fixture_push ${fixtureDevices > 0}\n`);
+  writeFileSync(1, `\\set ON_ERROR_STOP on\n\\set run '${run}'\n\\set viewers ${viewers}\n\\set votes ${votes}\n\\set recipients ${recipientsPerRound}\n\\set history_depth ${activityHistory}\n\\set fixture_devices ${fixtureDevices}\n\\set fixture_push ${fixtureDevices > 0}\n`);
   writeFileSync(1, readFileSync(new URL('./fixtures/beta-capacity.sql', import.meta.url)));
   process.exit(0);
 }
@@ -168,7 +175,8 @@ async function stream(operation, count, send, targetP95, observe, { from = start
       bytes += body.byteLength;
       latency.push(performance.now() - at);
       statuses[response.status] = (statuses[response.status] ?? 0) + 1;
-      if (response.status !== 200 && !(operation === 'closed' && response.status === 304)) {
+      const conditional = operation === 'closed' || (operation === 'activity' && activityRevalidate);
+      if (response.status !== 200 && !(conditional && response.status === 304)) {
         failures++;
         const retryAt = busyResponses.get(response);
         if (retryAt !== undefined) window.overloaded++;
@@ -343,10 +351,26 @@ async function openRound(n) {
   return response;
 }
 
+const activityTags = activityRevalidate ? Array(viewers) : undefined;
+function readActivity(n) {
+  const viewer = n % viewers;
+  const path = '/v1/activity/feed?view=NOTIFICATIONS';
+  if (!activityTags) return request(tokens[viewer], path);
+  const tag = activityTags[viewer];
+  return request(tokens[viewer], path + '&includeAllVotesIn=true&includeRoundDelivery=true',
+    { headers: tag ? { 'if-none-match': tag } : {} });
+}
+function observeActivity(n, response) {
+  const viewer = n % viewers;
+  if (response.status === 304) return Boolean(activityTags[viewer]);
+  activityTags[viewer] = response.headers.get('etag');
+  return Boolean(activityTags[viewer]);
+}
+
 const streams = await Promise.all([
   ...(uploadsPerMinute ? [photoWorkload()] : []),
   stream('vote', votes, submitFixtureBallot, profile.voteP95Ms, recordFixtureBallot),
-  stream('activity', activity, n => request(tokens[n % viewers], '/v1/activity/feed?view=NOTIFICATIONS'), profile.activityP95Ms),
+  stream('activity', activity, readActivity, profile.activityP95Ms, activityTags ? observeActivity : undefined),
   roundOpen !== 'off' ? stream('round-open', viewers * seconds / viewerPollSeconds, openRound)
     : stream('closed', viewers * seconds / viewerPollSeconds, async n => {
     const viewer = n % viewers;
@@ -390,5 +414,5 @@ try {
 }
 publicationMs.sort((a, b) => a - b);
 const publicationP95Ms = publicationMs.length ? Math.round(publicationMs[Math.ceil(publicationMs.length * 0.95) - 1]) : null;
-console.log(JSON.stringify({ run, smoke, loadPercent, uploadsPerMinute, voteOrder, fixtureDevices, roundOpen, roundOpenApiRequests, publicationP95Ms, photoFailures, admission, ballotReplay, seconds, viewers, votesPerSecond, activityReadsPerSecond, verifiedBallots, streams }, null, 2));
+console.log(JSON.stringify({ run, smoke, loadPercent, uploadsPerMinute, voteOrder, fixtureDevices, activityHistory, activityRevalidate, roundOpen, roundOpenApiRequests, publicationP95Ms, photoFailures, admission, ballotReplay, seconds, viewers, votesPerSecond, activityReadsPerSecond, verifiedBallots, streams }, null, 2));
 if (verifiedBallots === null || streams.some(result => !result.passed)) process.exitCode = 1;

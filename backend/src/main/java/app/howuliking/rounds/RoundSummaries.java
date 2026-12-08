@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.UUID;
 
 import app.howuliking.activity.ActivityWriter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -14,10 +15,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class RoundSummaries {
     private final JdbcClient jdbc;
     private final ActivityWriter activity;
+    private final int batchSize;
 
-    RoundSummaries(JdbcClient jdbc, ActivityWriter activity) {
+    RoundSummaries(JdbcClient jdbc, ActivityWriter activity,
+            @Value("${rating.round-summary-batch-size:24}") int batchSize) {
+        if (batchSize < 1 || batchSize > 64) throw new IllegalArgumentException("Round summary batch must be between 1 and 64.");
         this.jdbc = jdbc;
         this.activity = activity;
+        this.batchSize = batchSize;
     }
 
     public void refresh(UUID id) {
@@ -37,9 +42,9 @@ public class RoundSummaries {
                 select r.id
                 from candidates c join rounds r on r.id = c.round_id join accounts a on a.id = r.owner_id
                 order by c.first_id
-                limit 16
+                limit :batchSize
                 for no key update of r skip locked for share of a skip locked
-                """).query(UUID.class).list();
+                """).param("batchSize", batchSize).query(UUID.class).list();
         if (rounds.isEmpty()) return;
         var ids = rounds.toArray();
         // Drain before recomputing. A later enqueue still has a durable work item.

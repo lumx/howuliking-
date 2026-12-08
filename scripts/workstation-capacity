@@ -9,6 +9,7 @@ usage() {
   cat <<'HELP'
 Usage: scripts/workstation-capacity [smoke|pool-compare|replicas|PROFILE.conf]
 Runs disposable loopback-only load tests and saves reports under .dev/capacity-run.*.
+Set CAPACITY_REPORT_DIR to store the reports on a different filesystem.
 Copy a profile from config/benchmarks/compose-capacity/profiles to customize a run.
 Set CAPACITY_CPUSET=none and CAPACITY_RUNNER_CPUSET=none to disable preset CPU pinning.
 HELP
@@ -26,6 +27,9 @@ export CAPACITY_API_MAX_IN_FLIGHT="${CAPACITY_API_MAX_IN_FLIGHT:-32}"
 export CAPACITY_API_MAX_READS="${CAPACITY_API_MAX_READS:-20}"
 export CAPACITY_API_MAX_BALLOTS="${CAPACITY_API_MAX_BALLOTS:-8}"
 export CAPACITY_API_MAX_WRITES="${CAPACITY_API_MAX_WRITES:-12}"
+export CAPACITY_API_READ_WAIT_MS="${CAPACITY_API_READ_WAIT_MS:-0}"
+export CAPACITY_API_BALLOT_WAIT_MS="${CAPACITY_API_BALLOT_WAIT_MS:-0}"
+export CAPACITY_ROUND_SUMMARY_BATCH_SIZE="${CAPACITY_ROUND_SUMMARY_BATCH_SIZE:-24}"
 CAPACITY_ROUND_OPEN=${CAPACITY_ROUND_OPEN:-off}
 export CAPACITY_FIXTURE_DEVICES=12 CAPACITY_CPUSET="${CAPACITY_CPUSET:-}"
 export CAPACITY_PHOTO_WORKERS=1 CAPACITY_PHOTO_POLL_MS=1000
@@ -34,8 +38,12 @@ CAPACITY_RUNNER_CPUSET=${CAPACITY_RUNNER_CPUSET:-}
 CAPACITY_PHASES=()
 # Profiles are local, trusted Bash configuration.
 source "$profile"
+CAPACITY_ACTIVITY_HISTORY=${CAPACITY_ACTIVITY_HISTORY:-0}
+CAPACITY_ACTIVITY_REVALIDATE=${CAPACITY_ACTIVITY_REVALIDATE:-false}
+CAPACITY_SAMPLE_SECONDS=${CAPACITY_SAMPLE_SECONDS:-4}
 [[ "$CAPACITY_CPUSET" != none ]] || CAPACITY_CPUSET=
 [[ "$CAPACITY_RUNNER_CPUSET" != none ]] || CAPACITY_RUNNER_CPUSET=
+[[ "$CAPACITY_SAMPLE_SECONDS" =~ ^([1-9]|[12][0-9]|30)$ ]] || die "Sample interval must be between 1 and 30 seconds"
 [[ ${#CAPACITY_PHASES[@]} -gt 0 ]] || die "Define at least one phase in $profile"
 [[ "$CAPACITY_FIXTURE_DEVICES" =~ ^(0|[1-9][0-9]*)$ ]] || die "Invalid fixture device count"
 (( CAPACITY_FIXTURE_DEVICES <= 100 )) || die "Use at most 100 fixture devices"
@@ -48,8 +56,10 @@ done
 read_phase() { read -r name apis senders pool percent seconds uploads order extra <<< "$1"; }
 workload_args() {
   workload=(--load-percent="$percent" --seconds="$seconds" --uploads-per-minute="$uploads"
-    --vote-order="$order" --fixture-devices="$CAPACITY_FIXTURE_DEVICES" --round-open="$CAPACITY_ROUND_OPEN")
+    --vote-order="$order" --fixture-devices="$CAPACITY_FIXTURE_DEVICES" --round-open="$CAPACITY_ROUND_OPEN"
+    --activity-history="$CAPACITY_ACTIVITY_HISTORY")
   if [[ "${CAPACITY_REPLAY_BUSY_BALLOTS:-false}" == true ]]; then workload+=(--replay-busy-ballots); fi
+  if [[ "$CAPACITY_ACTIVITY_REVALIDATE" == true ]]; then workload+=(--activity-revalidate); fi
 }
 declare -A names=()
 for phase in "${CAPACITY_PHASES[@]}"; do
@@ -75,14 +85,17 @@ case "${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host
   *) die "Use a local Docker Engine with a Unix socket" ;;
 esac
 CAPACITY_API_JAR=$(realpath -m "${CAPACITY_API_JAR:-backend/target/how-u-liking-0.1.0-SNAPSHOT.jar}")
-export CAPACITY_API_JAR
-for jar in "$CAPACITY_API_JAR" db-migrations/target/db-migrations-0.1.0-SNAPSHOT-runner.jar notification-service/target/notification-service-0.1.0-SNAPSHOT.jar; do
+CAPACITY_MIGRATION_JAR=$(realpath -m "${CAPACITY_MIGRATION_JAR:-db-migrations/target/db-migrations-0.1.0-SNAPSHOT-runner.jar}")
+CAPACITY_SENDER_JAR=$(realpath -m "${CAPACITY_SENDER_JAR:-notification-service/target/notification-service-0.1.0-SNAPSHOT.jar}")
+export CAPACITY_API_JAR CAPACITY_MIGRATION_JAR CAPACITY_SENDER_JAR
+for jar in "$CAPACITY_API_JAR" "$CAPACITY_MIGRATION_JAR" "$CAPACITY_SENDER_JAR"; do
   [[ -f "$jar" ]] || die "Missing built jar $jar. See $config/README.md"
 done
 
 umask 077
-mkdir -p .dev
-CAPACITY_STATE=$(mktemp -d "$PWD/.dev/capacity-run.XXXXXXXX")
+report_dir=$(realpath -m "${CAPACITY_REPORT_DIR:-$PWD/.dev}")
+mkdir -p "$report_dir"
+CAPACITY_STATE=$(mktemp -d "$report_dir/capacity-run.XXXXXXXX")
 export CAPACITY_STATE
 state=$CAPACITY_STATE
 project="capacity-${state##*.}"
@@ -138,8 +151,12 @@ export BENCH_UPLOAD_ORIGIN="http://127.0.0.1:$CAPACITY_UPLOAD_PORT"
     "$CAPACITY_POSTGRES_MEMORY" "$CAPACITY_SHARED_BUFFERS" "$CAPACITY_CACHE_SIZE" "$CAPACITY_PHOTO_WORKERS" "$CAPACITY_PHOTO_POLL_MS"
   printf 'api_max_in_flight=%s\napi_max_reads=%s\napi_max_ballots=%s\nreplay_busy_ballots=%s\n' \
     "$CAPACITY_API_MAX_IN_FLIGHT" "$CAPACITY_API_MAX_READS" "$CAPACITY_API_MAX_BALLOTS" "${CAPACITY_REPLAY_BUSY_BALLOTS:-false}"
-  printf 'api_max_writes=%s\nround_open=%s\n' "$CAPACITY_API_MAX_WRITES" "$CAPACITY_ROUND_OPEN"
-  sha256sum "$CAPACITY_API_JAR" db-migrations/target/db-migrations-0.1.0-SNAPSHOT-runner.jar notification-service/target/notification-service-0.1.0-SNAPSHOT.jar
+  printf 'api_max_writes=%s\nround_open=%s\nactivity_history=%s\nactivity_revalidate=%s\n' \
+    "$CAPACITY_API_MAX_WRITES" "$CAPACITY_ROUND_OPEN" "$CAPACITY_ACTIVITY_HISTORY" "$CAPACITY_ACTIVITY_REVALIDATE"
+  printf 'api_read_wait_ms=%s\napi_ballot_wait_ms=%s\nround_summary_batch_size=%s\n' \
+    "${CAPACITY_API_READ_WAIT_MS:-0}" "${CAPACITY_API_BALLOT_WAIT_MS:-0}" "${CAPACITY_ROUND_SUMMARY_BATCH_SIZE:-24}"
+  printf 'sample_seconds=%s\n' "$CAPACITY_SAMPLE_SECONDS"
+  sha256sum "$CAPACITY_API_JAR" "$CAPACITY_MIGRATION_JAR" "$CAPACITY_SENDER_JAR"
   printf '%s\n' "${CAPACITY_PHASES[@]}"
 } > "$state/environment"
 
@@ -176,13 +193,16 @@ current_scale="$apis/$senders"
 
 sample() {
   printf '@ %s\n' "$(date -Iseconds)"
-  postgres -Atc "select coalesce(wait_event_type,'CPU'),coalesce(wait_event,''),count(*) from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid() and state='active' group by 1,2 order by 3 desc"
+  postgres -Atc "
+    select coalesce(wait_event_type,'CPU'),coalesce(wait_event,''),count(*) from pg_stat_activity
+      where datname=current_database() and pid<>pg_backend_pid() and state='active' group by 1,2 order by 3 desc;
+    select 'wal_sync',wal_sync,round(wal_sync_time::numeric,3) from pg_stat_wal;"
   if [[ "$summary_queue" == t ]]; then
     postgres -Atc "select 'summary_queue',count(*),coalesce(round(extract(epoch from clock_timestamp()-min(queued_at))*1000),0) from round_summary_work"
   fi
   pgdog_metrics | awk '/^(cl_waiting|sv_active|errors|maxwait|total_wait_time|total_xact_count|max_connections)[{ ]/ {print "pgdog", $0}'
   for endpoint in "${api_addresses[@]}" "${sender_addresses[@]}"; do
-    java_metrics "$endpoint" | awk -v p="$endpoint" '/^(hikaricp_connections_(active|pending|max|timeout_total|acquire_seconds_(sum|count))|rating_api_admission_(inflight|rejected_total)|process_cpu_usage|jvm_gc_pause_seconds_(sum|count))([ {])/ { print p,$0 }'
+    java_metrics "$endpoint" | awk -v p="$endpoint" '/^(hikaricp_connections_(active|pending|max|timeout_total|acquire_seconds_(sum|count))|rating_api_admission_(inflight|queued|wait_seconds_(count|sum|max)|rejected_total)|process_cpu_usage|jvm_gc_pause_seconds_(sum|count))([ {])/ { print p,$0 }'
   done
   docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}} {{.BlockIO}}' "${containers[@]}"
 }
@@ -248,7 +268,7 @@ for phase in "${CAPACITY_PHASES[@]}"; do
   postgres -qAtc 'SELECT pg_stat_statements_reset()' >/dev/null
   counters > "$folder/counters.before"
   window_start=$(date -Iseconds)
-  (while true; do sample || true; sleep 4; done) > "$folder/resources.log" 2>&1 & sampler=$!
+  (while true; do sample || true; sleep "$CAPACITY_SAMPLE_SECONDS"; done) > "$folder/resources.log" 2>&1 & sampler=$!
   printf 'Running %s (%s API, %s sender, pool %s, %s%% %s)\n' "$name" "$apis" "$senders" "$pool" "$percent" "$order"
   status=0
   NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost "${runner[@]}" run "$run" "${workload[@]}" > "$folder/result.json" 2> "$folder/runner.log" || status=$?

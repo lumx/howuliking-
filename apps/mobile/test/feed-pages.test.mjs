@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FeedPageError, feedItems, hasCurrentFeedAccess, updateFeedPages, showNotificationDot } from '../src/feed-pages.ts';
+import { FeedPageError, feedItems, feedPollDelay, hasCurrentFeedAccess, updateFeedPages, showNotificationDot } from '../src/feed-pages.ts';
+import { backgroundRetryAt, privateViewTiming } from '../src/client-policy.ts';
 
 const page = (ids, next, tag) => ({ items: ids.map((id) => ({ id })), next, tag });
 
@@ -94,4 +95,17 @@ test('notifications marked on opening keep their dots for that visit only', () =
   assert.equal(showNotificationDot(item, '2026-12-02T10:01:00Z'), false);
   assert.equal(showNotificationDot(item), false);
   assert.equal(showNotificationDot({ unread: true }, opening), true);
+});
+
+
+test('staggered polls stay within private-view expiry and respect time already spent loading', () => {
+  assert.equal(feedPollDelay(10_000, 10_400, 0), 13_100);
+  assert.equal(feedPollDelay(10_000, 10_400, 1), 16_100);
+  assert.ok(feedPollDelay(10_000, 10_000, 1) < privateViewTiming.maxAgeMs);
+  assert.equal(feedPollDelay(10_000, 30_000, 1), 0);
+});
+
+test('background retry staggering never shortens the server delay', () => {
+  assert.equal(backgroundRetryAt(1, 5_000, 0), 6_000);
+  assert.equal(backgroundRetryAt(1, 5_000, 0.999), 6_999);
 });

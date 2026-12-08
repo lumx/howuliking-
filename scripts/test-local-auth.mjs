@@ -278,13 +278,24 @@ try {
   assert.ok(activity.some((item) => item.kind === 'ROUND_INVITE' && item.entityId === round.id && item.pending));
   const sampleScores = [0, 5, 4];
   const ballot = { scores: round.questions.map((question, index) => ({ questionId: question.id, score: sampleScores[index] })) };
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const vote = await jsonRequest(`/v1/rounds/${round.id}/ballot`, voterToken, 200, 'PUT', ballot);
-    assert.equal(vote.summary.votedCount, 1);
+  const ballotPath = `/v1/rounds/${round.id}/ballot`;
+  const resultsPath = `/v1/rounds/${round.id}/results`;
+  const vote = await jsonRequest(ballotPath, voterToken, 200, 'PUT', ballot);
+  const replay = await jsonRequest(ballotPath, voterToken, 200, 'PUT', ballot);
+  assert.deepEqual(vote.scores, ballot.scores);
+  assert.deepEqual(replay.scores, ballot.scores);
+  assert.ok(vote.submittedAt);
+  assert.equal(replay.submittedAt, vote.submittedAt);
+  const ownResult = await jsonRequest(resultsPath, voterToken, 200);
+  assert.deepEqual(ownResult.ownBallot.scores, ballot.scores);
+  // The committed ballot is visible immediately. The summary worker tallies it asynchronously.
+  let hostResult = await jsonRequest(resultsPath, accessToken, 200);
+  const summaryDeadline = performance.now() + 10_000;
+  while (hostResult.summary.votedCount === 0 && performance.now() < summaryDeadline) {
+    await delay(100);
+    hostResult = await jsonRequest(resultsPath, accessToken, 200);
   }
-  const ownResult = await jsonRequest(`/v1/rounds/${round.id}/results`, voterToken, 200);
-  assert.equal(ownResult.ownBallot.scores[0].score, 0);
-  const hostResult = await jsonRequest(`/v1/rounds/${round.id}/results`, accessToken, 200);
+  assert.equal(hostResult.summary.votedCount, 1);
   assert.equal(hostResult.summary.average, 3);
   console.log('Protected photo variants, avatar access, upload and publication retries, local Activity and zero-star ballot passed.');
 

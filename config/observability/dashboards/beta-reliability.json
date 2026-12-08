@@ -176,7 +176,7 @@
     {
       "type": "timeseries",
       "title": "API admission refusals",
-      "description": "Expected retryable 503s, grouped by the kind of work that hit a limit.",
+      "description": "Expected retryable 503s by replica, request lane and the limit that rejected the request.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -188,8 +188,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (traffic) (rate(rating_api_admission_rejected_total{job=\"spring\"}[$__rate_interval]))",
-          "legendFormat": "{{traffic}}",
+          "expr": "sum by (instance, traffic, reason) (rate(rating_api_admission_rejected_total{job=\"spring\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} · {{traffic}} · {{reason}}",
           "editorMode": "code"
         }
       ],

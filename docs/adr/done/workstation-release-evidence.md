@@ -2,6 +2,113 @@
 
 These dated records cover the Mac, the disposable workstation benchmark, and the persistent private installation. Each environment has its own credentials, workloads, and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## Parallel photo moderation rollout on 7 December 2026
+
+The persistent workstation advanced from Helm revision 31 to 32 on chart `0.15.1+public.2.tuned.1.hdd.1`. The API image digest is `sha256:f280a21d79a6da6e7a4fb8453bb56c49dd739978e57b7bd8c423efb36550b909`. The only manifest change was the API image. All three ready API replicas reported the exact JAR checksum from the [paired soak](#parallel-ocr-and-singguard-soak). Revision 31 is the rollback point.
+
+The running OCR pod has a three-CPU limit, and local SingGuard uses one RTX 3090 slot, a 4,096-token context and a 1,024 image-token cap with prompt reuse enabled. All 27 cluster metric and endpoint checks and the public HTTPS and closed-admission checks passed. The 72.125 complete moderations/min with a flat queue comes from the disposable soak.
+
+## OCR CPU headroom rollout on 7 December 2026
+
+The persistent workstation advanced from Helm revision 30 to 31 on chart `0.15.1+public.2.tuned.1.hdd.1`. The only manifest change raised the OCR CPU limit from two to three. The pod still requests two CPUs and uses a 2 GiB memory limit. The resource upgrade retained the monitoring pod annotations from the preceding logging rollout and used revision 30 as its rollback point.
+
+The running OCR cgroup exposed a three-CPU quota and returned the expected text for a synthetic JPEG. All three API replicas and the OCR replica were ready. The live SingGuard process had one GPU slot, a 4,096-token context and a 1,024 image-token cap, with prompt reuse enabled. All 27 live metric and endpoint checks and 50 Grafana panel checks passed. [Workstation tuning](../../runbooks/workstation-production-tuning.md#runtime-settings)
+
+### Signed upload capacity repeat
+
+A disposable stack on the workstation offered 72 signed uploads per minute for ten minutes using 1,344 px mobile-sized detail JPEGs, three API workers, one SingGuard slot and a three-CPU OCR limit. All 720 rounds published and passed recipient readback. The eight-minute steady window recorded 554 complete observations, or 69.25/min. Pending moderation increased from 4 to 26 during that window. The separate HDD observability rollout overlapped the test.
+
+The test wrapper exited during drain. Recovery found durable records for all 720 rounds. Twenty had incomplete SingGuard results for both variants, all after the final upload and after GPU sampling stopped. The 72/min target remains open.
+
+#### RTX 3090 capacity interpretation
+
+The three-API, one-slot pipeline fell short of sustaining 72 uploads/min in the repeated ten-minute runs. In the latest steady window, the 22 additional pending jobs were all waiting for an API observation claim. Across 465 samples in that window, the RTX 3090 averaged 78.7% utilization, peaked at 65.2 °C and used up to 16,051 MiB of total device memory.
+
+The earlier matched ten-minute soaks kept the GPU and its single slot fixed. Raising the OCR CPU limit from two to three coincided with a drop in mean OCR client time from 357 ms to 289 ms and a rise in steady throughput from 67.25 to 70.38 complete observations/min. An earlier 84-round control at 72 uploads/min compared slots on the same card. Over its last 45 seconds, the one-slot run completed 73.33 observations/min with a flat queue. The two-slot run completed 61.33/min and added nine pending jobs.
+
+A follow-up raised the OCR CPU limit to four in the disposable stack, with the same OCR inference threads, three API workers, one GPU slot and the same 1,344 px JPEG fixtures. The 72/min test accepted and fully moderated all 720 uploads. Over the eight-minute steady window it completed 67.25 moderations/min, and pending jobs increased from 4 to 42. The queue drained in 35.1 seconds and moderation p95 was 33.7 seconds. GPU utilization averaged 77.2%. The OCR cgroup recorded zero CPU throttling during the test and drain. A separate API profiling stack was active on the workstation, so the result describes shared-host capacity and leaves the isolated effect of raising the quota unresolved.
+
+These runs establish a capacity limit for the measured pipeline. They leave the GPU-only ceiling unresolved. The capacity gate calls for a quiet-host repeat at 72 uploads/min with timings for API claim wait, OCR, and time spent waiting for and running SingGuard.
+
+### Parallel OCR and SingGuard soak
+
+Two matched ten-minute runs offered 72 signed uploads/min with three API workers, one RTX 3090 SingGuard slot, the three-CPU OCR limit, and the same 1,344 px detail fixtures. The benchmark used physical cores separate from the neighboring profiling stack and recorded low median CPU and I/O pressure. The candidate started OCR and SingGuard together for each JPEG after OpenModerate and waited for both results before recording the observation.
+
+| Checks | Complete moderations/min in the final eight minutes | Pending at steady start → end | Moderation p95 | Final drain |
+| --- | ---: | ---: | ---: | ---: |
+| Serial | 65.625 | 8 → 59 | 50.35 s | 52.65 s |
+| Parallel | 72.125 | 3 → 3 | 2.93 s | 1.66 s |
+
+Each run verified 720 signed uploads and recorded complete moderation for both image variants. The per-upload OCR, SingGuard, and OpenModerate outcomes matched across the pair. The parallel run recorded 577 arrivals and 577 complete observations in its steady window. The sampled pending count peaked at four. The single GPU averaged 81.3% utilization. The [parallel moderation rollout](#parallel-photo-moderation-rollout-on-7-december-2026) deployed the tested implementation.
+
+### GPU utilization and inference slots
+
+The parallel 72 uploads/min soak averaged 81.3% GPU utilization. It reached 100% in 112 of 464 samples from the final eight minutes, while the moderation queue stayed flat.
+
+The upload-rate sweep used three API workers, the same JPEGs, and one RTX 3090. Each offered rate ran for one minute. The following measurements cover the final 45 seconds of each phase.
+
+| SingGuard slots | Offered uploads/min | Complete moderations/min | Mean GPU utilization | Increase in pending moderation |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 84 | 72.00 | 83.3% | 10 |
+| 1 | 96 | 74.67 | 84.5% | 17 |
+| 1 | 108 | 76.00 | 82.7% | 25 |
+| 2 | 84 | 77.33 | 84.5% | 6 |
+| 2 | 96 | 76.00 | 78.5% | 16 |
+
+All 468 uploads across both sweeps published and completed moderation after drain. With three callers feeding SingGuard directly, one slot processed 2.59 images/sec at 88.9% mean utilization. Two slots processed 2.89 images/sec at 89.6% mean utilization, with 100% GPU readings in 36.8% of samples. Both runs completed all 96 image checks. The direct rate measures the inference service with ready JPEGs. Full upload capacity includes the API, storage and other checks.
+
+The short comparison supports two slots as a higher-throughput candidate. The one-slot configuration has the sustained 72/min evidence. The two-slot trials still accumulated moderation work at 84 and 96 uploads/min.
+
+### Signed Android photo resize
+
+A local Android release-mode APK built from the current source, signed with the Android debug key, ran under a disposable package name. A synthetic host signed in through the local identity service, picked a fresh 1,920 × 1,080 JPEG and sent a round to a synthetic recipient through the normal app flow. The app confirmed publication, and the isolated API recorded the upload as `SUCCEEDED` with a ready, approved asset. Both approved objects returned HTTP 200 from S3Mock. The detail JPEG was 1,344 × 747 px (79,862 bytes), and the thumbnail was 160 × 160 px (5,512 bytes).
+
+## HDD logging and tracing rollout on 7 December 2026
+
+The persistent `howuliking-beta` production release advanced from Helm revision 28 to 30 on chart `0.15.1+public.2.tuned.1.hdd.1`. Revision 29 restarted Alloy and verified a fresh API log while Loki was still running. Revision 30 restarted Loki and Prometheus while Alloy stayed up. The deployment comparison verified that only these three pod templates changed. The rollout kept the existing storage claims and used `--no-hooks`.
+
+The API log written before the Loki restart was still queryable afterward. A fresh request appeared in 6.02 seconds on the final probe, and a synthetic error trace sent to Alloy was queryable in Tempo in 32.27 seconds. Both new alert rules evaluated successfully. All 27 cluster metric and endpoint checks, 50 panel queries across six Grafana dashboards, and the public HTTPS and closed-admission checks passed.
+
+Alloy recorded 10 dropped entries when Loki rejected a batch containing an old Redis startup timestamp at collector start. The counter stayed at 10 through post-rollout verification. Alloy retried five pushes during the Loki restart. Loki reported zero WAL corruption or disk-full errors in the new process. [Disposable recovery measurements](../../public-beta-tuning-review.md#hdd-logging-recovery)
+
+The live `/var/log/pods` path and the existing Alloy, Loki and Tempo volumes all resolved to the ext4 HDD (`/dev/sda1`). Standalone Docker JSON logs and the Fedora host journal still resolve to NVMe. The Docker log move is deferred. [Log delivery and recovery](../../runbooks/workstation-observability.md#log-delivery-and-recovery-on-the-hdd) · [Observability TODO](../../../TODO.md#verify-public-beta-observability)
+
+The exact deployed chart is in the private workstation chart archive. Its SHA-256 is `95c684e499c797b8cbbab8ca5d576d8ba81b9e067a51520aeee5c48568a9b3e1`. Helm revision 28 contains the previous monitoring configuration. Revision 29 already contains the new shared ConfigMap and was an intermediate rollout step. [Rollback procedure](../../runbooks/workstation-observability.md#log-delivery-and-recovery-on-the-hdd)
+
+## Private beta security closeout on 7 December 2026
+
+The workstation security review is closed for How u Liking? The app's proxied API and authentication hosts use Cloudflare Free for the named Tunnel, edge rules and automatic DDoS mitigation. The connector uses verified HTTPS to the origin. Host-scoped WAF rules block plain HTTP and block requests on connections negotiated with TLS 1.0 or 1.1. The authentication host sends HSTS. [Cloudflare verification procedure](0013-workstation-acceptance-and-store-review.md#keep-the-workstation-private-behind-cloudflare) · [Origin certificate check](../../runbooks/workstation-observability.md#origin-certificate-expiry)
+
+Helm revision 27 passed the V59 rollout checks. The workstation recovery rehearsal and signed Android emulator smoke test satisfied the remaining checks for this review. [V59 rollout](#api-overload-guard-on-7-december-2026) · [Local recovery](#local-recovery-rehearsal-on-7-december-2026) · [Android emulator](#android-emulator-smoke-test-on-7-december-2026)
+
+Live beta email and physical handset verification remain release checks. Retrieval and restore from independent storage remain a cloud cutover check. [Beta release checklist](../../../TODO.md#private-beta-follow-ups) · [Off-host recovery procedure](../../runbooks/production-secrets.md#verify-an-off-host-recovery-set)
+
+## API overload guard on 7 December 2026
+
+The persistent `howuliking-beta` release advanced from Helm revision 25 on V55 to revision 27 on V59. The API, migration runner and sender packaged the checksummed JARs from `63bb3c3d9bcdc48c0de834ae40b6435d28665012` on the existing runtime images. Before touching the live primary, a disposable rehearsal used the exact installed V55 binaries. A signed zero-score ballot survived a V55 dump and restore, the V59 upgrade, and a rollback to the installed V55 API while retaining V59. The restored API accepted another ballot and matched the canonical tally.
+
+The release kept the installed chart. The reviewed diff changed only the three pinned images. Flyway completed V59 on the direct primary, and the operator verified the targeted new work-table and sequence grants for the API role and the sender's read access to the V57 device capability and Activity view. Revision 26 replaced the sender while the previous API was serving. Revision 27 replaced the API. Both workloads reached readiness and Prometheus showed the four admission gauges on the new API pod. The 27 cluster metric and endpoint checks and the public HTTPS and closed-registration checks passed. The Android emulator results are recorded below. [Overload operation and verification](../../runbooks/workstation-production-tuning.md#api-burst-admission)
+
+The mounted origin certificate expires on 28 November 2027 and the connector CA on 25 November 2036, both UTC. The separate operator lifetime check passed at 30 days and rejected the same certificate at a test threshold of 365 days. [Origin certificate check](../../runbooks/workstation-observability.md#origin-certificate-expiry)
+
+The encrypted pre-upgrade recovery archive and its checksum are on the workstation. The app and identity dumps and 14 approved photo objects matched a stable online capture. Both dump inventories passed. Decryption reproduced the original archive and all component checksums. The archive includes the checksum-verified 28 November OpenBao snapshot after the operator login rejected the fresh snapshot request. Keep the separately stored decryption material apart from the archive when moving it. The local rehearsal below uses a fresh Raft snapshot. Restore after retrieval from independent storage remains deferred. [Recovery verification](../../runbooks/production-secrets.md#verify-an-off-host-recovery-set)
+
+## Local recovery rehearsal on 7 December 2026
+
+The existing workstation operator took a fresh Raft snapshot through the private OpenBao listener. The encrypted V59 recovery archive paired that snapshot with the application and Kratos database dumps and 14 approved photo objects. The database WAL position and approved object inventory stayed stable during the online capture. The archive, checksum and separately stored passphrase remain on the workstation.
+
+The rehearsal began with the new encrypted archive. Both databases restored into isolated PostgreSQL 17 and preserved the V59 migration history, accounts, ballots and identities. On the same SeaweedFS image as the live site, all 14 objects matched byte for byte after upload and retrieval. All seven photo-bearing round assets had an original and thumbnail. The storage and database checks took 12.75 seconds on this workstation.
+
+A disposable single-node OpenBao with networking disabled restored the same archive's Raft snapshot, restarted, and unsealed with the site's recovery shares. It elected itself leader after mounting an empty writable audit directory at the original path. The restored operator authenticated and verified metadata for the API, identity, signer and storage bundles. This component check took 15.14 seconds. The timings cover component checks on the same host. Independent storage retrieval and full application recovery time remain separate checks. [Recovery runbook](../../runbooks/production-secrets.md#verify-an-off-host-recovery-set)
+
+## Android emulator smoke test on 7 December 2026
+
+On the workstation Android 17 emulator, the signed Beta APK 0.1.17 build 19 passed checksum and signature verification. Android verified the public API domain through App Links. A synthetic HTTPS invitation opened the signed Beta app and showed the signed-out email screen.
+
+The signed Local APK 0.1.16 build 18 exercised the app workflows against a disposable backend running the same V59 API and migration images as Helm revision 27. A fresh code from local Mailpit signed in the synthetic voter and the session survived relaunch. The app saved a three-question ballot and displayed the zero rating and correct participation. PostgreSQL confirmed exactly one ballot, all three scores and a matching refreshed summary. The Android photo picker supplied a fixture JPEG. The app displayed the send confirmation, and the isolated backend recorded a single published round for one recipient and stored distinct approved detail and thumbnail JPEGs.
+
+Production email delivery and physical handset behavior are outside the emulator rehearsal.
+
 ## Android 0.1.6 and template rankings on 2 December 2026
 
 The signed Android candidate is build 7. Both Android architectures passed package verification against the signed 0.1.5 candidate. The APK digest is `4589be0c7a7bb6b310633254a637fccc5c7b23f1dc2bb3ae659a6dfc924923cf`. Mobile type checking, 39 mobile test files, 133 API tests and 37 sender tests passed.
@@ -81,7 +188,7 @@ Each publication percentile represents two samples. A benign shared template pub
 
 Kubernetes accepted 102 resources from the full invited profile in a server-side dry run, including all 17 Deployments, retained claims and optional ExternalSecrets. The full repository check passed 116 API, 19 sender and 104 mobile tests, plus mobile type-checking.
 
-At revision 4 the persistent site still needed retained media and observability storage. Both were commissioned at revision 5. Revision 8 added SeaweedFS’s private volume RPC port; a signed public staging PUT was read back byte-for-byte and public reads and unsigned writes were denied. A signed mobile upload and vote with delivered beta email and an off-host restore remain release checks. Repeat the mixed run at sustained load and review independent labels before opening photo sharing to testers. [Commissioning procedure](0013-workstation-acceptance-and-store-review.md)
+At revision 4 the persistent site still needed retained media and observability storage. Both were commissioned at revision 5. Revision 8 added SeaweedFS’s private volume RPC port; a signed public staging PUT was read back byte-for-byte and public reads and unsigned writes were denied. At revision 8, the signed mobile upload and vote with delivered beta email and the off-host restore were still pending. The 7 December closeout records the later local and emulator checks. Repeat the mixed run at sustained load and review independent labels before opening photo sharing to testers. [Commissioning procedure](0013-workstation-acceptance-and-store-review.md)
 
 ### Moderation sign-off review
 
@@ -153,3 +260,11 @@ All five passed the benign pair. SingGuard saw both files in one request. OpenMo
 On the disposable Kubernetes node, CPU OpenModerate, the two-core OCR service and RTX 3090 Nemotron ran through the normal signed upload path. At 16 photos/minute for 90 seconds, each run published and read back 24/24 photos, verified 360 ballots and completed 720 Activity reads. Final PUT to publication p95 was 1,512 ms with either one or two photo workers (500 ms polling). Vote p95 went from 11.1 to 12.4 ms and Activity p95 from 6.5 to 8.3 ms. Keep one photo worker at this measured load. The two-worker run was repeated after an initial readiness transition. The packaged CUDA service also processed ten fixture JPEGs at 79 ms median over loopback under a two-core, 2 GiB cap. This k3d node has no scheduler-visible GPU. A separate CUDA worker on its isolated Docker network served the Kubernetes API through a dedicated private Service. With one photo worker at the same load, both GPU models completed all 24 signed uploads and 360 ballots. Publication p95 was 1,514 ms, vote p95 13.7 ms, and Activity p95 8.0 ms. The much shorter CUDA OCR stage did not change the observed publication p95 at this load and polling interval. During a separate fault test, pausing the GPU OCR worker produced an incomplete receipt for the current upload lease and held publication. The same upload published after OCR service resumed. Continue to measure burst queueing and longer runs before setting a throughput limit. [Implementation and Helm settings](../../runbooks/moderation-prototype.md) · [Enforcement overlay](../../../config/benchmarks/workstation/chart/values-moderation-enforcement.yaml)
 
 Earlier fixture-only capacity evidence used a 48 MiB Java heap and completed 128 synthetic jobs at each of 1, 2 and 8 workers with fixture model responses and OCR off. [Worker measurements](../../runbooks/moderation-prototype.md#how-much-memory-a-burst-of-uploads-uses)
+
+## Workstation moderation throughput rollout on 7 December 2026
+
+The persistent beta runs Helm revision 28 of chart `0.15.1+public.2.tuned.1` with three ready API replicas and one ready CPU OCR pod. The API image applies the bounded observation drain and server-controlled prompt reuse to source revision `63bb3c3d9bcdc48c0de834ae40b6435d28665012`. The API digest begins `0122e549f5cb` and the OCR digest begins `cdf1eeefb97c`. The live SingGuard user service has one slot, a 4,096-token context and a 1,024 image-token cap. The rollout retained the V59 database and revision 27 as the application rollback point. The recovery archive checksum and all 27 live metric and endpoint checks passed.
+
+On the same workstation, a disposable stack ran the deployed API JAR under the local test profile, the deployed OCR image and a SingGuard process with the deployed runtime settings. The test used fresh synthetic accounts, PostgreSQL and S3Mock. All 720 signed rounds published, passed recipient readback for both distinct JPEGs and recorded complete moderation results. The accepted rate was 72.01 uploads/min over 599.1 seconds. During the final eight minutes, the stack completed 71.62 observations/min and outstanding results rose from 7 to 10. In the final six minutes it completed all 433 arrivals in that interval at the measured throughput, with ten results outstanding at each minute boundary. The last results finished 7.1 seconds after uploads stopped. The p95 from final PUT to durable observation was 8.8 seconds, and GPU utilization averaged 81.9% over the final eight minutes.
+
+The first rehearsal used a smaller CPU allocation than the deployed workload. A later rehearsal ended early when the synthetic signer's tokens expired. The completed run matched the deployed CPU settings and refreshed the signer every minute.

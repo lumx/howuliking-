@@ -8,6 +8,7 @@ import { api, isApiSessionCurrent } from '@/api';
 import { describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { useSession } from '@/state';
 import { foregroundPush } from '@/foreground-notifications';
+import { backgroundRetryAt, staggeredPollMs } from '@/client-policy';
 
 const unreadCountPollMs = 30_000;
 const unreadCountCoalesceMs = 150;
@@ -221,7 +222,7 @@ export function useActivityUnreadCount() {
           else if (status === 429 || status === 503) {
             const { retryAfterSeconds } = await describeApiError(error, 'Couldn’t load the notification count.');
             if (!signal.aborted && retryAfterSeconds) {
-              backoff.current = { sessionId: session, until: Date.now() + retryAfterSeconds * 1_000 };
+              backoff.current = { sessionId: session, until: backgroundRetryAt(retryAfterSeconds) };
             }
           }
         }
@@ -230,7 +231,7 @@ export function useActivityUnreadCount() {
           request = undefined;
           // A newer event may have committed after the response snapshot was taken.
           if (invalidated && burst === undefined) void refresh();
-          else poll = schedule(unreadCountPollMs, () => void refresh());
+          else poll = schedule(staggeredPollMs(unreadCountPollMs), () => void refresh());
         }
       }
     }

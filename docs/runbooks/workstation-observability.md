@@ -74,6 +74,17 @@ On 28 November 2026, beta revision 12 fired a temporary rule in the live Prometh
 
 Private monitoring shares the workstation’s failure domain. If the host is off, its dashboards and alert evaluator are offline too. [Site rules](../../config/benchmarks/workstation/chart/live-observability/site-alerts.yaml) · [Application and Redis rules](../../config/observability/alerts.yaml) · [Alertmanager routing configuration](https://prometheus.io/docs/alerting/latest/configuration/)
 
+## Origin certificate expiry
+
+The public probe measures the certificate presented by Cloudflare. The operator check reads the public certificate chain mounted by the workstation ingress and checks each expiry against a 30-day lead time. Supply the public CA bundle used by the connector to check its expiry at the same time. The cluster and store checks also check the mounted origin certificate.
+
+```sh
+scripts/workstation-check origin-tls --context k3d-howuliking-beta --namespace howuliking-beta \
+  --origin-ca-file "$TUNNEL_PUBLIC_CA"
+```
+
+Renew the leaf with the API, auth and private admin names covered, using the existing CA when it remains valid. Update the origin TLS material in OpenBao, wait for the refreshed ExternalSecret, and reload the ingress through a controlled rollout. For a CA rotation, install overlapping trust on the connector and API before switching the leaf. Recheck both public HTTPS routes and the API's private identity connection after the rollout. [Secret rotation](production-secrets.md#rotation-and-recovery) · [Tunnel CA settings](https://developers.cloudflare.com/tunnel/reference/origin-parameters/)
+
 ## Monitoring limits on the invited workstation
 
 The production chart sizes query work and recovery for one Grafana operator and a shared 5400 RPM disk. Before tuning, nine monitoring pods used 676 MiB in one Metrics API sample. They requested 944 MiB in total and had 2,992 MiB of combined limits. Rehearsal runs its own monitoring stack with a separate Prometheus budget.
@@ -81,9 +92,9 @@ The production chart sizes query work and recovery for one Grafana operator and 
 | Component | RAM request / limit | Runtime settings |
 | --- | --- | --- |
 | Prometheus | 128 / 384 MiB | Four simultaneous queries, 2 million samples per query, 30-second scrape and rule intervals. A query exceeding the sample limit fails. Narrow its selector or increase the range step. [Query flags](https://prometheus.io/docs/prometheus/latest/command-line/prometheus/) |
-| Loki | 128 / 384 MiB | WAL replay flushes at a 128 MB ceiling. Four retention workers delete expired chunks on the HDD. TSDB query parallelism is four per query. Check replay time, compactor progress and free space after a long outage. [WAL recovery](https://grafana.com/docs/loki/latest/operations/storage/wal/) · [Compactor settings](https://grafana.com/docs/loki/latest/configure/#compactor) |
+| Loki | 128 / 384 MiB | WAL replay flushes at a 128 MB ceiling. The candidate limits background chunk flushes, retention deletion workers and concurrent query work to two each. Check replay time, compactor progress and free space after a long outage. [WAL recovery](https://grafana.com/docs/loki/latest/operations/storage/wal/) · [Compactor settings](https://grafana.com/docs/loki/latest/configure/#compactor) |
 | Tempo | 256 / 1,024 MiB | Two Go execution threads, four concurrent querier jobs, up to eight search or metrics jobs per incoming query, and eight backend reader workers. Excess work queues. Check search latency and queue errors before increasing parallelism. [Tempo 2.10 configuration](https://grafana.com/docs/tempo/v2.10.x/configuration/) |
-| Alloy | 128 / 320 MiB | 4 MiB HTTP input limit, 224 MiB collector memory limit with 48 MiB spike allowance. Tail sampling holds up to 3,000 traces for 30 seconds, retaining errors, slow traces and a sample of healthy traffic. |
+| Alloy | 128 / 320 MiB | 4 MiB HTTP input limit, 224 MiB collector memory limit with 48 MiB spike allowance. The invited collector holds up to 12,000 traces for a 30-second tail sampling decision window. The sampler retains errors, slow traces and a sample of healthy traffic. The log sender batches up to 1 MiB or five seconds. |
 | Grafana | 192 / 512 MiB | SQLite uses write-ahead logging. The file provider checks dashboard definitions every 30 seconds. |
 | Alertmanager | 32 / 128 MiB | A single instance uses the retained claim with cluster gossip disabled. |
 | PostgreSQL exporter | 32 / 96 MiB | Queries the `database` and `stat_database` collectors. The live scrape retains database size, sessions, deadlocks, transactions, block reads/hits and availability. [Exporter collectors](https://github.com/prometheus-community/postgres_exporter#flags) |
@@ -96,7 +107,7 @@ With disposable fixtures, the pinned Prometheus returned a normal query and reje
 
 ## Read an API burst in Grafana
 
-Open **Application → Requests and dependencies** on the invited workstation or **API and infrastructure** in the synthetic stack. Compare admission refusals by request lane with the highest in-flight count on any replica. Then use **Application → Databases and connection pools**, or the corresponding synthetic panels, to compare Hikari and PgDog waiters. The admission panels begin showing data when the API publishes the metrics. The production Helm profile samples 10% of API traces through `tracing.sampleRate`, while the synthetic chart defaults to full sampling when trace export is enabled. Successful and failed API request log coverage stays the same.
+Open **Application → Requests and dependencies** on the invited workstation or **API and infrastructure** in the synthetic stack. Compare admission refusals by replica and traffic type with the highest in-flight count on any replica. The `lane_limit` reason identifies a saturated read, ballot or ordinary-write lane. The `total_limit` reason identifies the shared per-replica limit. Then use **Application → Databases and connection pools**, or the corresponding synthetic panels, to compare Hikari and PgDog waiters. The admission panels begin showing data when the API publishes the metrics. The production Helm profile samples 10% of API traces through `tracing.sampleRate`, while the synthetic chart defaults to full sampling when trace export is enabled. Successful and failed API request log coverage stays the same.
 
 ## Find an event in Loki
 
@@ -117,12 +128,43 @@ Alloy reads allowlisted containers in the application namespace and the scoped E
 | --- | --- |
 | All invited-workstation Loki streams | 90 days on the HDD, including redacted API and sender records, Nginx timings, reduced infrastructure logs and optional Umami service signals. Choose a custom time range in Grafana to compare releases. |
 | Umami product events | 90-day window in the instance’s own PostgreSQL database. The hourly sweep starts at 89 days 23 hours. [Expiry and erasure](umami.md#raw-event-expiry) |
-| Original pod output and persistent system journal | HDD. Kubelet rotates original container files by size. The host journal rotates daily with a 90-day age limit and an 8 GiB size budget shared across all services. It can rotate earlier under pressure. Measure actual growth on the workstation. These raw, operator-only sources can contain more information than Loki. |
+| Original pod output and persistent system journal | The invited node’s pod files are on the HDD. The Fedora host journal still resolved to NVMe in the 7 December workstation mount audit. Verify `/var/log/journal` separately before applying the bundled journal policy, which rotates daily with a 90-day age limit and an 8 GiB shared budget. These raw, operator-only sources can contain more information than Loki. |
+| Standalone Docker stdout and stderr | Docker JSON logs stay under the NVMe-backed data root. [Deferred placement work](../../TODO.md#verify-public-beta-observability) |
 | OpenBao audit file | Separate private HDD claim, initially 2 GiB. Set and test restricted file rotation and `SIGHUP` per the secrets runbook. Loki retention applies only to Loki. |
 | Prometheus and Tempo | Separate HDD claims, up to 14 days or 1 GB for metrics and 72 hours for sampled traces. |
 | SeaweedFS media | Invited and synthetic media use separate credentials, buckets in separate instances, and separate retained SSD volumes. The invited claim requests 40 GiB and the synthetic claim requests 16 GiB. Both share the hard filesystem ceiling with the other SSD-backed Helm claims. |
 
-Loki places chunks, the write-ahead log, TSDB active index/cache and compactor state under `/loki` on the HDD. Its 24-hour index and persistent compactor enforce the 90-day workstation policy. A full-window search uses day-long query splits with up to four parallel TSDB subqueries per query to limit concurrent reads on the 5400 RPM disk. Deletion runs asynchronously. Retention changes apply to newly ingested logs. The initial 64 GiB claim is a sizing assumption. Local PV capacity describes scheduling and does not enforce a filesystem quota. Measure on-disk growth daily during the first week, including the audit file, journal and runtime. Reserve at least 20% free and allow for compaction and image imports. Loki's intake graph reports uncompressed bytes. Check retained blocks and actual free space on Fedora. [Loki retention](https://grafana.com/docs/loki/latest/operations/storage/retention/) · [Kubernetes local volumes](https://kubernetes.io/docs/concepts/storage/volumes/#local)
+Loki places chunks, the write-ahead log, TSDB active index/cache and compactor state under `/loki` on the HDD. Its 24-hour index and persistent compactor enforce the 90-day workstation policy. Loki uses day-long query splits with up to two parallel TSDB subqueries per query to limit concurrent reads on the 5400 RPM disk. Deletion runs asynchronously. Retention changes apply to newly ingested logs. The initial 64 GiB claim is a sizing assumption. Local PV capacity describes scheduling and does not enforce a filesystem quota. Measure on-disk growth daily during the first week, including the audit file, journal and runtime. Reserve at least 20% free and allow for compaction and image imports. Loki's intake graph reports uncompressed bytes. Check retained blocks and actual free space on Fedora. [Loki retention](https://grafana.com/docs/loki/latest/operations/storage/retention/) · [Kubernetes local volumes](https://kubernetes.io/docs/concepts/storage/volumes/#local)
+
+### Log delivery and recovery on the HDD
+
+Alloy’s log sender waits up to five seconds to fill a batch, sends immediately at 1 MiB, and uses a 30-second request timeout. It retries HTTP 429 responses and transient failures with bounded backoff up to 30 seconds between attempts. Keep the collector running while Loki restarts so the waiting batch can be delivered. A collector crash can still interrupt an unacknowledged batch. The raw pod log files are the retained source for recovery within their rotation window. [Alloy log delivery](https://grafana.com/docs/alloy/latest/reference/components/loki/loki.write/)
+
+Loki writes acknowledged entries to its HDD WAL and replays them before readiness. Each collector and Loki pod has a 90-second termination window and uses its existing persistent volume. After a restart, check Loki readiness and look up a recent known log record. Review `WorkstationLokiDeliveryDropped`, `WorkstationLokiWalCorruption`, the existing disk-full and retention alerts, and the HDD free-space panel. Loki keeps its 90-day retention window. Alloy holds up to 12,000 traces for tail sampling and decides after 30 seconds. [Loki WAL](https://grafana.com/docs/loki/latest/operations/storage/wal/)
+
+For the persistent beta, roll the collector while Loki is ready and verify a fresh log. Then roll Loki while the collector stays up. Query for the same log after restart, generate a fresh request, and verify a sampled error trace in Tempo. Check `/var/log/pods` and the Alloy, Loki and Tempo claim paths from the k3d node with `df -T`. On this workstation all four resolved to `/dev/sda1` during the rollout. Verify the device again after host or mount changes. [Production rollout evidence](../adr/done/workstation-release-evidence.md#hdd-logging-and-tracing-rollout-on-7-december-2026)
+
+For this rollout, return to Helm revision 28 if you need the previous monitoring configuration. Revision 29 already carries the updated shared ConfigMap. Rolling back to 28 restarts the affected monitoring pods. Let Alloy and Loki finish their termination windows, then repeat the checks above and the workstation cluster check.
+
+```sh
+helm --kube-context k3d-howuliking-beta -n howuliking-beta rollback app 28 --no-hooks --wait --timeout 5m
+```
+
+### Place local Compose logs on the HDD
+
+Use the [HDD log overlay](../../config/workstation/compose.hdd-logs.yaml) for a local Compose project. Point `OBS_HDD_LOG_ROOT` to a new private directory on the verified HDD. The API and sender write their structured files there. Alloy reads those directories with read-only mounts, and Alloy positions, Loki data and Tempo data use separate directories under the same root. PostgreSQL data, PostgreSQL WAL and media retain their configured paths.
+
+```sh
+export OBS_HDD_LOG_ROOT=/absolute/path/on/hdd/local-compose-logs
+install -d -m 0700 "$OBS_HDD_LOG_ROOT"
+for directory in api notifications alloy loki tempo; do
+  install -d -m 0777 "$OBS_HDD_LOG_ROOT/$directory"
+done
+docker compose -f compose.yaml -f compose.observability.yaml \
+  -f config/workstation/compose.hdd-logs.yaml --profile traces config --quiet
+```
+
+Use the same file set when starting the API, sender and collectors so producers and readers share the HDD paths. For an existing Compose project, stop the affected writers and collectors during an authorized window, copy their retained data to the prepared HDD directories with ownership and attributes preserved, and verify the copy before switching mounts. Keep the original volumes available for recovery. Docker’s `json-file` driver stores stdout and stderr separately under Docker’s data root. A host-wide journal or Docker log relocation needs a separate administrator cutover. For capacity-test reports, set `CAPACITY_REPORT_DIR` to a writable directory on the HDD. [Compose capacity tests](../../config/benchmarks/compose-capacity/README.md)
 
 ### Place the workstation filesystems before starting K3s
 

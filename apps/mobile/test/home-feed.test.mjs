@@ -54,6 +54,7 @@ function deferred() {
 async function openFeed(t, read, { connected = true, openInbox, claimInboxOpening } = {}) {
   let now = 0;
   t.mock.method(performance, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0.5);
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   fixture.read = read;
   fixture.openInbox = openInbox;
@@ -89,6 +90,7 @@ function inboxVisit() {
 async function openHome(t) {
   let now = 0;
   t.mock.method(performance, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0.5);
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const calls = [];
   let holdLastPage;

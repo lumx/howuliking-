@@ -131,6 +131,7 @@ spec:
       serviceAccountName: live-log-reader
       {{- end }}
       automountServiceAccountToken: {{ $live }}
+      terminationGracePeriodSeconds: 90
       {{- if $observabilityClass }}
       securityContext: {fsGroup: 473}
       {{- end }}
@@ -193,6 +194,7 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 90
       securityContext: {fsGroup: 10001}
       containers:
         - name: loki

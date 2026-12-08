@@ -21,12 +21,22 @@ schema_config:
       index:
         prefix: loki_index_
         period: 24h
+ingester:
+  concurrent_flushes: 2
+  wal:
+    enabled: true
+    dir: /loki/wal
+    replay_memory_ceiling: 128MB
+querier:
+  max_concurrent: 2
 compactor:
   working_directory: /loki/compactor
   retention_enabled: true
+  retention_delete_worker_count: 2
   delete_request_store: filesystem
 limits_config:
   retention_period: 336h
+  tsdb_max_query_parallelism: 2
   ingestion_rate_mb: 2
   ingestion_burst_size_mb: 4
 analytics:

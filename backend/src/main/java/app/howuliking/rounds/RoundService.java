@@ -51,6 +51,12 @@ public class RoundService {
                 join accounts viewer on viewer.id = :viewer and viewer.deleted_at is null and viewer.suspended_at is null
                 left join round_recipients rr on rr.round_id = r.id and rr.user_id = :viewer
             """;
+    private static final String ROUND_WITH_BALLOT = ROUND_ACCESS
+            + "left join ballots b on b.round_id = r.id and b.voter_id = :viewer\n";
+    private static final String RESULT_FLAGS = """
+                r.owner_id = :viewer as host, r.status = 'OPEN' and r.closes_at > clock_timestamp() as open,
+                b.id is not null as voted
+            """;
     private static final String VISIBLE_ROUND = """
                 where r.id = :id and r.status <> 'DELETED'
                     and (r.owner_id = :viewer or (rr.status in ('INVITED', 'DECLINED')
@@ -330,6 +336,15 @@ public class RoundService {
         return round;
     }
 
+    public RoundResultAccess resultAccess(UUID viewer, UUID id) {
+        return jdbc.sql("select " + RESULT_FLAGS + ROUND_WITH_BALLOT + VISIBLE_ROUND
+                + "and rr.status is distinct from 'DECLINED'\n")
+                .param("viewer", viewer).param("id", id)
+                .query((row, index) -> new RoundResultAccess(
+                        row.getBoolean("host"), row.getBoolean("open"), row.getBoolean("voted")))
+                .optional().orElseThrow(RoundService::missing);
+    }
+
     public RoundState locked(UUID id, UUID viewer) {
         return lockAndRead(id, viewer, "for update of r");
     }
@@ -508,11 +523,9 @@ public class RoundService {
 
     private RoundState state(UUID id, UUID viewer) {
         return jdbc.sql("""
-                select r.title, r.asset_id, r.hidden, r.created_at, r.closes_at, r.owner_id, r.owner_id = :viewer as host,
-                    r.status = 'OPEN' and r.closes_at > clock_timestamp() as open, r.reminded_count,
-                    rr.status = 'DECLINED' as declined, b.id is not null as voted,
-                    a.display_name, a.username
-                """ + ROUND_ACCESS + "left join ballots b on b.round_id = r.id and b.voter_id = :viewer\n" + VISIBLE_ROUND)
+                select r.title, r.asset_id, r.hidden, r.created_at, r.closes_at, r.owner_id, r.reminded_count,
+                    rr.status = 'DECLINED' as declined, a.display_name, a.username,
+                """ + RESULT_FLAGS + ROUND_WITH_BALLOT + VISIBLE_ROUND)
                 .param("viewer", viewer).param("id", id)
                 .query((row, index) -> new RoundState(
                         new Person(row.getObject("owner_id", UUID.class), row.getString("display_name"),
@@ -630,7 +643,13 @@ public class RoundService {
     }
 
     public record RoundState(Person owner, String title, UUID asset, boolean hidden, boolean host, boolean open,
-            boolean voted, boolean declined, OffsetDateTime openedAt, OffsetDateTime closesAt, Integer remindedCount) {}
+            boolean voted, boolean declined, OffsetDateTime openedAt, OffsetDateTime closesAt, Integer remindedCount) {
+        public RoundResultAccess resultAccess() {
+            return new RoundResultAccess(host, open, voted);
+        }
+    }
+
+    public record RoundResultAccess(boolean host, boolean open, boolean voted) {}
 
     private record Published(UUID id, String fingerprint) {}
     private record RankedRound(RoundCard card, BigDecimal rank) {}

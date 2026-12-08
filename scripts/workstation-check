@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Check the invited workstation release. Each PASS line is safe to retain."""
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import re
 from pathlib import Path
 import runpy
+import ssl
 import subprocess
 import sys
 import urllib.parse
@@ -19,11 +21,63 @@ ROOT = SCRIPT_DIR if (SCRIPT_DIR / "config").is_dir() else SCRIPT_DIR.parent
 release_settings = runpy.run_path(str(ROOT / "scripts/workstation-release-settings.py"))
 CERT = release_settings["read_fingerprint"](ROOT)
 NS = "howuliking-live"
+ORIGIN_CERTIFICATES = Path("/run/beta-tls/fullchain.pem")
+API_ADMISSION_LANES = {"total", "read", "ballot", "write"}
 
 
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def command(label, args, data=None):
+    result = subprocess.run(args, input=data, capture_output=True, timeout=90)
+    require(result.returncode == 0, label)
+    return result.stdout
+
+
+def kubectl(context, namespace):
+    return ["kubectl", "--context", context, "-n", namespace, "--request-timeout=20s"]
+
+
+def certificate_expiries(label, pem, deadline):
+    certificates = re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.S)
+    require(certificates and b"PRIVATE KEY-----" not in pem, f"{label} must contain public certificates only")
+    for certificate in certificates:
+        expiry = command(f"Could not parse {label}", ["openssl", "x509", "-noout", "-enddate"], certificate)
+        expires_at = datetime.fromtimestamp(ssl.cert_time_to_seconds(expiry.decode().strip().removeprefix("notAfter=")),
+                                            timezone.utc)
+        require(expires_at > deadline, f"{label} expires {expires_at.date()} UTC, on or before {deadline.date()} UTC")
+        print(f"PASS {label} expires {expires_at.date()} UTC", flush=True)
+
+
+def origin_tls(k, minimum_days, ca_file=None):
+    deadline = datetime.now(timezone.utc) + timedelta(days=minimum_days)
+    mounted_chain = command("Could not read the public certificate chain from the ingress",
+                            [*k, "exec", "deployment/ingress", "-c", "nginx", "--", "cat", ORIGIN_CERTIFICATES])
+    certificate_expiries("mounted origin certificate", mounted_chain, deadline)
+    if ca_file:
+        certificate_expiries("tunnel CA certificate", ca_file.read_bytes(), deadline)
+
+
+def api_admission(k, namespace):
+    pods = json.loads(command("Could not identify the current API pod",
+                              [*k, "get", "pods", "-l", "app=api", "-o", "json"]))
+    ready_addresses = [pod["status"]["podIP"] for pod in pods["items"]
+                       if not pod["metadata"].get("deletionTimestamp")
+                       and any(condition["type"] == "Ready" and condition["status"] == "True"
+                               for condition in pod["status"].get("conditions", []))]
+    require(len(ready_addresses) == 1, "Expected one ready API pod after rollout")
+    address = ready_addresses[0]
+    target = f"[{address}]:8080" if ":" in address else f"{address}:8080"
+    selector = "{job=\"spring\",instance=" + json.dumps(target) + "}"
+    query = "rating_api_admission_inflight" + selector + " and on (job, instance) (up" + selector + " == 1)"
+    path = (f"/api/v1/namespaces/{namespace}/services/http:prometheus:9090/proxy/api/v1/query?"
+            + urllib.parse.urlencode({"query": query}))
+    payload = json.loads(command("Could not query the private Prometheus instance", [*k, "get", "--raw", path]))
+    lanes = {series["metric"].get("traffic") for series in payload["data"]["result"]}
+    require(lanes == API_ADMISSION_LANES, "Live API admission metrics missing. Check the image and a fresh scrape.")
+    print("PASS live API admission metrics for total, reads, ballots and writes", flush=True)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -100,11 +154,7 @@ def verify_store_site(values, play_cert):
 
 
 def cluster(context, play_cert=None, expected_revision=None, namespace=NS, connector_container=None):
-    k = ["kubectl", "--context", context, "-n", namespace, "--request-timeout=20s"]
-    def command(label, args):
-        result = subprocess.run(args, capture_output=True, timeout=90)
-        require(result.returncode == 0, label)
-        return result.stdout
+    k = kubectl(context, namespace)
 
     if connector_container:
         state = command("Could not inspect the workstation connector", ["docker", "container", "inspect",
@@ -121,8 +171,8 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
     values = json.loads(command("Could not read release values", ["helm", "get", "values", "app",
                                 "--kube-context", context, "-n", namespace, "--all", "-o", "json"]))
     site = values["production"]
-    for setting in ("apiReplicas", "senderReplicas"):
-        require(site[setting] == 1, f"Production requires {setting}=1")
+    require(site["apiReplicas"] in (1, 2, 3), "Production requires one to three API replicas")
+    require(site["senderReplicas"] == 1, "Production requires one notification-service replica")
     sender_mode = site["senderMode"]
     require(sender_mode in ("firebase", "subscriptions-only"), "Unknown notification sender mode")
     firebase = sender_mode == "firebase"
@@ -161,6 +211,7 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
         d = json.loads(command("Cannot read deployment " + name, k + ["get", "deployment", name, "-o", "json"]))
         desired, status = d["spec"]["replicas"], d.get("status", {})
         if name == "api":
+            require(desired == site["apiReplicas"], "API replica count differs from the Helm release")
             api = next(c for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "api")
             env = {entry["name"]: entry.get("value") for entry in api["env"]}
             require(env.get("SPRING_PROFILES_ACTIVE") == "prod", "Live API requires the production profile")
@@ -184,7 +235,7 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
                     and any(item.get("key") == expected_key and item.get("path") == "alertmanager.yaml"
                             for item in secret.get("items", [])),
                     "Alertmanager Secret key does not match the selected route")
-        require((desired == 1 if name in ("api", "notification-service") else desired > 0)
+        require((desired == 1 if name == "notification-service" else desired > 0)
                 and status.get("observedGeneration") == d["metadata"]["generation"]
                 and all(status.get(key, 0) == desired for key in ("updatedReplicas", "availableReplicas", "replicas")),
                 name + " has not reached its intended replica count")
@@ -197,7 +248,7 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("public", "cluster", "store", "all"))
+    parser.add_argument("mode", choices=("public", "cluster", "store", "all", "origin-tls", "api-admission"))
     parser.add_argument("--namespace", default=NS, help="existing persistent application namespace")
     parser.add_argument("--connector-container", help="Docker container running the site tunnel for a k3d installation")
     parser.add_argument("--context", help="explicit workstation kube context")
@@ -208,23 +259,31 @@ if __name__ == "__main__":
     parser.add_argument("--rehearsal-cert", default=CERT, help="SHA-256 from the signed commissioning APK")
     parser.add_argument("--play-cert", help="verify the Play app-signing SHA-256 for the store package")
     parser.add_argument("--expect-revision", type=int, help="require the Helm revision recorded before promotion")
+    parser.add_argument("--origin-min-days", type=int, default=30, help="minimum remaining origin certificate lifetime")
+    parser.add_argument("--origin-ca-file", type=Path, help="public CA bundle used by the app tunnel")
     args = parser.parse_args()
     if not re.fullmatch(r"([0-9A-F]{2}:){31}[0-9A-F]{2}", args.rehearsal_cert):
         parser.error("--rehearsal-cert requires the uppercase colon-separated SHA-256 fingerprint")
     if args.play_cert and not re.fullmatch(r"([0-9A-F]{2}:){31}[0-9A-F]{2}", args.play_cert):
         parser.error("--play-cert requires the uppercase colon-separated SHA-256 fingerprint")
     if args.mode != "public" and not args.context:
-        parser.error("cluster, store and all require --context")
+        parser.error(f"{args.mode} requires --context")
     if args.mode == "store" and not args.play_cert:
         parser.error("store requires --play-cert from Play Console")
-    if args.mode == "public" and args.expect_revision is not None:
+    if args.mode not in ("cluster", "store", "all") and args.expect_revision is not None:
         parser.error("--expect-revision requires a cluster check")
+    if args.origin_min_days < 0:
+        parser.error("--origin-min-days must be nonnegative")
     if args.mode == "all" and not (args.avd and args.mailbox):
         parser.error("all requires --avd and --mailbox for the signed-in rehearsal")
     try:
-        if args.mode != "public":
+        if args.mode in ("cluster", "store", "all"):
             cluster(args.context, args.play_cert if args.mode == "store" else None, args.expect_revision, args.namespace, args.connector_container)
-        if args.mode != "cluster":
+        if args.mode in ("cluster", "store", "all", "origin-tls"):
+            origin_tls(kubectl(args.context, args.namespace), args.origin_min_days, args.origin_ca_file)
+        if args.mode == "api-admission":
+            api_admission(kubectl(args.context, args.namespace), args.namespace)
+        if args.mode in ("public", "store", "all"):
             public(args.admission, args.play_cert, args.rehearsal_cert)
         if args.mode == "all":
             cmd = [Path(__file__).with_name("workstation-android"), "--avd", args.avd, "--apk", args.apk]

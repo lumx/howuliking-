@@ -1349,6 +1349,63 @@ class AppFlowTest {
     }
 
     @Test
+    void activityFeedDistinguishesAnEmptyAccountFromAMissingAccount() throws Exception {
+        UUID empty = profile("activityempty");
+        UUID missing = UUID.randomUUID();
+        for (String view : List.of("NOTIFICATIONS", "SUBMITTED_VOTES")) {
+            http.perform(get("/v1/activity/feed").param("view", view).with(as(empty)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+            http.perform(get("/v1/activity/feed").param("view", view).with(as(missing)))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PROFILE_REQUIRED"));
+        }
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").param("cursor", "invalid").with(as(missing)))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PROFILE_REQUIRED"));
+    }
+
+    @Test
+    void activityCursorPagesTiedDatesAndRechecksVisibilityBeforeReturningNotModified() throws Exception {
+        UUID host = profile("activitycursorhost");
+        UUID viewer = profile("activitycursorviewer");
+        seedHostedRounds(host, 52);
+        jdbc.sql("""
+                insert into round_recipients(round_id, user_id)
+                select id, :viewer from rounds where owner_id = :host
+                """).param("viewer", viewer).param("host", host).update();
+        jdbc.sql("""
+                insert into activity_items(id, user_id, kind, entity_id, created_at)
+                select (left(replace(cast(:viewer as text), '-', ''), 20) || lpad(split_part(title, ' ', 2), 12, '0'))::uuid,
+                    :viewer, 'ROUND_INVITE', id, statement_timestamp()
+                from rounds where owner_id = :host
+                """).param("viewer", viewer).param("host", host).update();
+
+        String feed = "/v1/activity/feed";
+        var first = http.perform(get(feed).with(as(viewer)).param("view", "NOTIFICATIONS").param("q", "fixture"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(50))
+                .andExpect(jsonPath("$.items[0].label").value("Fixture 52"))
+                .andExpect(jsonPath("$.items[49].label").value("Fixture 3")).andReturn();
+        String cursor = field(first, "nextCursor");
+        var second = http.perform(get(feed).with(as(viewer)).param("view", "NOTIFICATIONS")
+                        .param("q", " fixture ").param("cursor", cursor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].label").value("Fixture 2"))
+                .andExpect(jsonPath("$.items[1].label").value("Fixture 1"))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist()).andReturn();
+        String tag = second.getResponse().getHeader("ETag");
+        assertThat(tag).isNotBlank();
+        http.perform(get(feed).with(as(viewer)).param("view", "NOTIFICATIONS")
+                        .param("q", "fixture").param("cursor", cursor).header("If-None-Match", tag))
+                .andExpect(status().isNotModified());
+
+        jdbc.sql("insert into blocks(blocker_id, blocked_id) values (:viewer, :host)")
+                .param("viewer", viewer).param("host", host).update();
+        http.perform(get(feed).with(as(viewer)).param("view", "NOTIFICATIONS")
+                        .param("q", "fixture").param("cursor", cursor).header("If-None-Match", tag))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        http.perform(get(feed).with(as(UUID.randomUUID())).param("view", "NOTIFICATIONS").param("cursor", cursor))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PROFILE_REQUIRED"));
+    }
+
+    @Test
     void submittedVotesFeedPagesBySubmissionTimeAndKeepsSharedVisibility() throws Exception {
         UUID host = profile("submittedfeedhost");
         UUID voter = profile("submittedfeedvoter");

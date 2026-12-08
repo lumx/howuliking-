@@ -122,7 +122,7 @@ def check_cluster_examples(path):
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
     parser.add_argument("--context")
     for line in commands.splitlines():
-        if not re.match(r"^\s*(?:\./)?(?:scripts/)?workstation-(?:check\s+(?:cluster|store|all)|admission\s+(?:open|closed))\b", line):
+        if not re.match(r"^\s*(?:\./)?(?:scripts/)?workstation-(?:check\s+(?:cluster|store|all|origin-tls|api-admission)|admission\s+(?:open|closed))\b", line):
             continue
         words = shlex.split(line, comments=True)
         if "--help" in words or "-h" in words:

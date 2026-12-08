@@ -104,6 +104,9 @@ rating:
     max-reads: ${RATING_API_MAX_READS:20}
     max-ballots: ${RATING_API_MAX_BALLOTS:8}
     max-writes: ${RATING_API_MAX_WRITES:12}
+    read-wait-ms: ${RATING_API_READ_WAIT_MS:0}
+    ballot-wait-ms: ${RATING_API_BALLOT_WAIT_MS:0}
+  round-summary-batch-size: ${RATING_ROUND_SUMMARY_BATCH_SIZE:24}
   # Conservative invite-only beta defaults. Each counter resets after one window.
   action-budgets:
     window: ${RATING_ACTION_BUDGET_WINDOW:PT24H}

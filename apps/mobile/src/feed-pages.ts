@@ -1,4 +1,4 @@
-import { privateViewTiming } from './client-policy.ts';
+import { privateViewTiming, staggeredPollMs } from './client-policy.ts';
 
 export function hasCurrentFeedAccess(verifiedAt: number | undefined, now = performance.now()) {
   return verifiedAt !== undefined && now - verifiedAt < privateViewTiming.maxAgeMs;
@@ -8,8 +8,8 @@ export function showNotificationDot(item: { unread?: boolean | null; readAt?: st
   return item.unread === true || (markedReadAt !== undefined && item.readAt === markedReadAt);
 }
 
-export function feedPollDelay(startedAt: number, now = performance.now()) {
-  return Math.max(0, startedAt + privateViewTiming.feedPollMs - now);
+export function feedPollDelay(startedAt: number, now = performance.now(), random = Math.random()) {
+  return Math.max(0, startedAt + staggeredPollMs(privateViewTiming.feedPollMs, random) - now);
 }
 
 export type FeedPage<T> = { items: T[]; next?: string; tag?: string; verifiedAt?: number };

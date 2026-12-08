@@ -1,0 +1,43 @@
+# Overlay for local Compose projects with pre-created, writable HDD directories.
+x-hdd-bind: &hdd-bind
+  type: bind
+  bind:
+    create_host_path: false
+    selinux: z
+
+services:
+  api:
+    environment:
+      RATING_LOG_FILE: /app-logs/api-$${HOSTNAME}.log
+    volumes:
+      - <<: *hdd-bind
+        source: ${OBS_HDD_LOG_ROOT:?Set OBS_HDD_LOG_ROOT to a private directory on the log HDD}/api
+        target: /app-logs
+  notification-service:
+    volumes:
+      - <<: *hdd-bind
+        source: ${OBS_HDD_LOG_ROOT:?}/notifications
+        target: /notification-logs
+  alloy:
+    volumes:
+      - <<: *hdd-bind
+        source: ${OBS_HDD_LOG_ROOT:?}/api
+        target: /app-logs
+        read_only: true
+      - <<: *hdd-bind
+        source: ${OBS_HDD_LOG_ROOT:?}/notifications
+        target: /notification-logs
+        read_only: true
+      - <<: *hdd-bind
+        source: ${OBS_HDD_LOG_ROOT:?}/alloy
+        target: /var/lib/alloy
+  loki:
+    volumes:
+      - <<: *hdd-bind
+        source: ${OBS_HDD_LOG_ROOT:?}/loki
+        target: /loki
+  tempo:
+    volumes:
+      - <<: *hdd-bind
+        source: ${OBS_HDD_LOG_ROOT:?}/tempo
+        target: /var/tempo

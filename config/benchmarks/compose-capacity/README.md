@@ -42,6 +42,8 @@ Set `CAPACITY_CPUSET=none CAPACITY_RUNNER_CPUSET=none` on a machine without the 
 
 The [abrupt profile](profiles/abrupt.conf) goes directly from 1× to 8× with four API replicas and two senders, then returns to 1× to check recovery. The [sustained burst profile](profiles/abrupt-sustained.conf) holds 8× for three minutes with interleaved votes to measure tally queue age. The [photo burst profile](profiles/photo-burst.conf) schedules 60 signed dual-variant photos per minute alongside 4× mixed traffic. Use the same profile to compare saved API JARs. The default per-replica caps are 32 total requests, 20 reads, and eight ballot submissions. Set `CAPACITY_API_MAX_IN_FLIGHT`, `CAPACITY_API_MAX_READS`, `CAPACITY_API_MAX_BALLOTS` or `CAPACITY_API_MAX_WRITES` to test another allocation. The ordinary-write cap defaults to 12.
 
+To test bounded waiting before JDBC, set `CAPACITY_API_READ_WAIT_MS` and `CAPACITY_API_BALLOT_WAIT_MS`. Both default to zero. Use `CAPACITY_ROUND_SUMMARY_BATCH_SIZE` to change how many distinct rounds the worker claims in a transaction. The default is 24. Use 16 to reproduce the prior control. Set `CAPACITY_REPORT_DIR` to a directory on the HDD to store the phase logs, metrics and reports there.
+
 Set `CAPACITY_REPLAY_BUSY_BALLOTS=true` to replay explicitly refused ballots after each phase. The runner waits for the response delay, uses the original scores, and paces the replay at the baseline ballot rate. It keeps first-attempt outcomes separate and verifies the final saved tally after replay.
 
 ## Initial round opens and warming
@@ -49,6 +51,35 @@ Set `CAPACITY_REPLAY_BUSY_BALLOTS=true` to replay explicitly refused ballots aft
 Run the [round-open profile](profiles/round-open.conf) with `CAPACITY_ROUND_OPEN=separate` and again with `CAPACITY_ROUND_OPEN=bundled`. These modes replace closed-results polls with cold screen opens for already-voted recipients. The runner verifies the receipt and tally, and counts the actual requests used per batch of opens.
 
 Compare the [direct abrupt profile](profiles/abrupt.conf) with [pre-warmed abrupt](profiles/abrupt-prewarmed.conf) on the same artifacts and runner. The latter runs a 4× warm-up before returning to 1× and then jumping to 8×. Use the first ten-second window and 1× recovery to evaluate the effect of warming.
+
+## Replica headroom with a populated feed
+
+The [replica-headroom profile](profiles/replica-headroom.conf) compares fixed-load phases and an abrupt step after warming. Run it in two fresh projects with the same API, migration and sender JARs and the same CPU allocation.
+
+```sh
+CAPACITY_REPLICAS=4 CAPACITY_REPLAY_BUSY_BALLOTS=true scripts/workstation-capacity config/benchmarks/compose-capacity/profiles/replica-headroom.conf
+CAPACITY_REPLICAS=6 CAPACITY_REPLAY_BUSY_BALLOTS=true scripts/workstation-capacity config/benchmarks/compose-capacity/profiles/replica-headroom.conf
+```
+
+Set `CAPACITY_API_JAR`, `CAPACITY_MIGRATION_JAR` and `CAPACITY_SENDER_JAR` to compare pinned release artifacts. The runner records all three SHA-256 values. `CAPACITY_ACTIVITY_HISTORY` controls how many older closed invitations each synthetic viewer receives. It defaults to 48 in this profile and zero in other profiles.
+
+## Conditional Activity reads
+
+Use the [Activity revalidation profile](profiles/activity-revalidation.conf) to compare API artifacts with populated feeds and conditional requests. The driver holds the last ETag for each viewer and sends it on subsequent reads with the mobile feed options. It tracks 200, 304, transferred bytes and other request outcomes separately. Set `CAPACITY_ACTIVITY_REVALIDATE=true` to enable this traffic in other profiles.
+
+```sh
+CAPACITY_REPLAY_BUSY_BALLOTS=true scripts/workstation-capacity config/benchmarks/compose-capacity/profiles/activity-revalidation.conf
+```
+
+Run once per API JAR and keep the migration and sender JARs fixed.
+
+## Repeated 4× transitions
+
+The [Activity transition profile](profiles/activity-transition.conf) repeats the same short jump from 1× to 4× with populated feeds, conditional mobile reads and a shared PgDog pool of 16. Use the same API and sender JARs when comparing database migrations. `CAPACITY_SAMPLE_SECONDS` sets the pause between resource samples. The profile uses one second and other profiles default to four. Compare per-replica refusal counters by `traffic` and `reason`, the gateway's upstream address, PgDog waiters and the sampled WAL sync counters. The WAL sync time divided by the completed syncs over an interval gives its mean in milliseconds.
+
+```sh
+CAPACITY_REPLAY_BUSY_BALLOTS=true scripts/workstation-capacity config/benchmarks/compose-capacity/profiles/activity-transition.conf
+```
 
 ## Reports
 

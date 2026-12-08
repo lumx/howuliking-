@@ -120,7 +120,9 @@
         "rehearsalSigningSha256": {"type": "string", "pattern": "^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},
         "playSigningSha256": {"type": "string", "pattern": "^$|^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},
         "apiReplicas": {
-          "const": 1
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
         },
         "deferModeration": {
           "type": "boolean"

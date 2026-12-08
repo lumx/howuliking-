@@ -29,6 +29,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import software.amazon.awssdk.core.exception.SdkException;
 import tools.jackson.databind.ObjectMapper;
@@ -163,18 +164,17 @@ class MediaUploads {
         return reservation.status();
     }
 
+    @Transactional
     void cancel(UUID owner, UUID id) {
-        transactions.executeWithoutResult(transaction -> {
-            // Hold the account lock before taking the job lock, as publication and deletion do.
-            lockActiveAccount(owner);
-            if (jdbc.sql("""
-                    update media_uploads set status = 'CANCELLED', claim_id = null, payload = null
-                    where id = :id and owner_id = :owner and status in ('UPLOADING', 'PROCESSING')
-                    """).param("id", id).param("owner", owner).update() == 0
-                    && get(owner, id).getStatus() == StatusEnum.SUCCEEDED) {
-                throw new ApiFailure(HttpStatus.CONFLICT, "UPLOAD_COMPLETED", "This photo already finished processing.");
-            }
-        });
+        // Hold the account lock before taking the job lock, as publication and deletion do.
+        lockActiveAccount(owner);
+        if (jdbc.sql("""
+                update media_uploads set status = 'CANCELLED', claim_id = null, payload = null
+                where id = :id and owner_id = :owner and status in ('UPLOADING', 'PROCESSING')
+                """).param("id", id).param("owner", owner).update() == 0
+                && get(owner, id).getStatus() == StatusEnum.SUCCEEDED) {
+            throw new ApiFailure(HttpStatus.CONFLICT, "UPLOAD_COMPLETED", "This photo already finished processing.");
+        }
     }
 
     private Reservation find(UUID owner, UUID key, boolean byKey) {
@@ -245,41 +245,40 @@ class MediaUploads {
                 """, claim).param("thumbnail", thumbnail).update() == 1;
     }
 
+    @Transactional
     void publish(Claim claim, Payload payload, Map<String, Object> observation) {
-        transactions.executeWithoutResult(transaction -> {
-            lockAccountWithTerms(claim.owner());
-            if (owned("select id from media_uploads where ", claim, " for update")
-                    .query(UUID.class).optional().isEmpty()) return;
-            if (jdbc.sql("delete from media_upload_attempts where id = :id and not purging")
-                    .param("id", claim.token()).update() == 0) return;
+        lockAccountWithTerms(claim.owner());
+        if (owned("select id from media_uploads where ", claim, " for update")
+                .query(UUID.class).optional().isEmpty()) return;
+        if (jdbc.sql("delete from media_upload_attempts where id = :id and not purging")
+                .param("id", claim.token()).update() == 0) return;
 
-            jdbc.sql("""
-                    insert into media_assets(id, owner_id, kind, approved_upload, moderation_result, moderation_due_at)
-                    values (:id, :owner, :kind, true, cast(:observation as jsonb),
-                            case when :observe then clock_timestamp() end)
-                    """).param("id", claim.token()).param("owner", claim.owner())
-                    .param("kind", payload.input().getKind().name()).param("observe", observation != null)
-                    .param("observation", observation == null ? null : json.writeValueAsString(observation)).update();
+        jdbc.sql("""
+                insert into media_assets(id, owner_id, kind, approved_upload, moderation_result, moderation_due_at)
+                values (:id, :owner, :kind, true, cast(:observation as jsonb),
+                        case when :observe then clock_timestamp() end)
+                """).param("id", claim.token()).param("owner", claim.owner())
+                .param("kind", payload.input().getKind().name()).param("observe", observation != null)
+                .param("observation", observation == null ? null : json.writeValueAsString(observation)).update();
 
-            var intention = payload.input().getRound();
-            UUID roundId = null;
-            if (intention != null) {
-                var request = new PublishRoundRequest(intention.getTitle(), claim.token(),
-                        intention.getQuestions(), intention.getRecipients()).sourceEditionId(intention.getSourceEditionId())
-                        .measurementRevision(intention.getMeasurementRevision()).closesAt(intention.getClosesAt())
-                        .votingDurationMinutes(intention.getVotingDurationMinutes());
-                var round = rounds.publishQueued(claim.owner(), intention.getPublishKey(), request, payload.audience());
-                if (!claim.token().equals(round.getAssetId())) {
-                    throw new ApiFailure(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH", "This round was already sent.");
-                }
-                roundId = round.getId();
+        var intention = payload.input().getRound();
+        UUID roundId = null;
+        if (intention != null) {
+            var request = new PublishRoundRequest(intention.getTitle(), claim.token(),
+                    intention.getQuestions(), intention.getRecipients()).sourceEditionId(intention.getSourceEditionId())
+                    .measurementRevision(intention.getMeasurementRevision()).closesAt(intention.getClosesAt())
+                    .votingDurationMinutes(intention.getVotingDurationMinutes());
+            var round = rounds.publishQueued(claim.owner(), intention.getPublishKey(), request, payload.audience());
+            if (!claim.token().equals(round.getAssetId())) {
+                throw new ApiFailure(HttpStatus.CONFLICT, "IDEMPOTENCY_MISMATCH", "This round was already sent.");
             }
-            // The locked row cannot be reclaimed during publication, even if its lease expires here.
-            jdbc.sql("""
-                    update media_uploads set status = 'SUCCEEDED', asset_id = :asset, round_id = :round,
-                        claim_id = null, payload = null where id = :id
-                    """).param("asset", claim.token()).param("round", roundId).param("id", claim.id()).update();
-        });
+            roundId = round.getId();
+        }
+        // The locked row cannot be reclaimed during publication, even if its lease expires here.
+        jdbc.sql("""
+                update media_uploads set status = 'SUCCEEDED', asset_id = :asset, round_id = :round,
+                    claim_id = null, payload = null where id = :id
+                """).param("asset", claim.token()).param("round", roundId).param("id", claim.id()).update();
     }
 
     private JdbcClient.StatementSpec owned(String prefix, Claim claim) {

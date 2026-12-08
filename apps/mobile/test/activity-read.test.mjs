@@ -29,6 +29,7 @@ registerProvider('/activity-read.tsx', {
     } }) };
     export const isApiSessionCurrent = () => true;
   `,
+  '@/client-policy': `export * from ${JSON.stringify(import.meta.resolve('../src/client-policy.ts'))};`,
   '@/api-errors': `
     export const describeApiError = async error => ({ status: error.status, retryAfterSeconds: error.retryAfterSeconds });
     export { writeOutcomeUncertain } from ${JSON.stringify(import.meta.resolve('../src/client-policy.ts'))};
@@ -53,6 +54,7 @@ async function openActivity(t, read, count) {
   fixture.appState.currentState = 'active';
   fixture.visit = 0;
   fixture.session = 'session';
+  t.mock.method(Math, 'random', () => 0.5);
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
   function Session({ children }) {
     const [session, switchSession] = useState('session');
@@ -226,15 +228,15 @@ test('unread badge bursts and refocus honor the current session’s Retry-After'
   await app.advance(500);
   await app.focus(true);
   await app.push();
-  await app.advance(3_499);
+  await app.advance(3_999);
   assert.equal(reads.length, 1);
   await app.advance(1);
-  assert.deepEqual(reads[1], { session: 'session', at: 4_000 });
+  assert.deepEqual(reads[1], { session: 'session', at: 4_500 });
   await app.push();
-  await app.advance(4_999);
+  await app.advance(5_499);
   assert.equal(reads.length, 2);
   await act(async () => fixture.switchSession('different-session'));
-  assert.deepEqual(reads[2], { session: 'different-session', at: 8_999 });
+  assert.deepEqual(reads[2], { session: 'different-session', at: 9_999 });
   await app.advance(1);
   assert.equal(reads.length, 3);
   assert.equal(app.state.count, 1);
