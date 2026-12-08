@@ -121,7 +121,8 @@ class OwnerModerationTest {
         http.perform(post(review + "/resolve").with(owner).cookie(cookie).param("_csrf", csrf)
                 .param("decision", "REMOVE")).andExpect(status().isBadRequest());
         http.perform(post(review + "/resolve").with(owner).cookie(cookie).param("_csrf", csrf)
-                .param("decision", "REMOVE").param("confirmRemoval", "true")).andExpect(status().is3xxRedirection());
+                .param("decision", "REMOVE").param("confirmRemoval", "true"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", path));
         assertThat(jdbc.sql("select status from rounds where id=:id").param("id", round).query(String.class).single())
                 .isEqualTo("DELETED");
 

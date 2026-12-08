@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.ModelAndView;
+import org.springframework.web.servlet.view.RedirectView;
 import tools.jackson.databind.ObjectMapper;
 
 import static app.howuliking.ModerationWebAccess.PATH;
@@ -63,8 +64,8 @@ class ModerationWebController {
     }
 
     @PostMapping("/flags/{id}/review")
-    String openFlag(@PathVariable UUID id) {
-        return "redirect:" + PATH + "/cases/" + moderation.openModerationFlag(id).getBody().getId();
+    ModelAndView openFlag(@PathVariable UUID id) {
+        return afterPost(PATH + "/cases/" + moderation.openModerationFlag(id).getBody().getId());
     }
 
     @GetMapping("/cases/{id}")
@@ -88,13 +89,13 @@ class ModerationWebController {
     }
 
     @PostMapping("/cases/{id}/resolve")
-    String resolve(@PathVariable UUID id, @RequestParam ReportResolution.ActionEnum decision,
-                   @RequestParam(defaultValue = "false") boolean confirmRemoval) {
+    ModelAndView resolve(@PathVariable UUID id, @RequestParam ReportResolution.ActionEnum decision,
+                         @RequestParam(defaultValue = "false") boolean confirmRemoval) {
         if (decision == ReportResolution.ActionEnum.REMOVE && !confirmRemoval) {
             throw invalid("Confirm the removal before submitting your decision.");
         }
         moderation.resolveReport(id, new ReportResolution(decision));
-        return "redirect:" + PATH;
+        return afterPost(PATH);
     }
 
     @GetMapping("/rules")
@@ -106,10 +107,10 @@ class ModerationWebController {
     }
 
     @PostMapping("/rules")
-    String editRules(@RequestParam long revision, @RequestParam int rows, @RequestParam String action,
-                     @RequestParam(defaultValue = "ROUND") ModerationRuleSurface surface,
-                     @RequestParam(defaultValue = "") String wording, @RequestParam MultiValueMap<String, String> form,
-                     Model model) {
+    ModelAndView editRules(@RequestParam long revision, @RequestParam int rows, @RequestParam String action,
+                           @RequestParam(defaultValue = "ROUND") ModerationRuleSurface surface,
+                           @RequestParam(defaultValue = "") String wording, @RequestParam MultiValueMap<String, String> form,
+                           Model model) {
         if (rows < 0 || rows > MAX_RULES || wording.length() > 2000) throw invalid("Check the draft fields.");
         var active = moderation.getModerationRules(null).getBody();
         var draft = readRules(form, rows);
@@ -130,7 +131,7 @@ class ModerationWebController {
                 }
                 case "activate" -> {
                     moderation.activateModerationRules(new ModerationRulesUpdate(revision, draft));
-                    return "redirect:" + PATH + "/rules";
+                    return afterPost(PATH + "/rules");
                 }
                 default -> throw invalid("Choose a rule action.");
             }
@@ -138,7 +139,16 @@ class ModerationWebController {
             if (failure.status() != HttpStatus.BAD_REQUEST && failure.status() != HttpStatus.CONFLICT) throw failure;
             model.addAttribute("error", failure.getMessage());
         }
-        return rulesView(model, active, revision, draft, wording, surface);
+        return new ModelAndView(rulesView(model, active, revision, draft, wording, surface));
+    }
+
+    private static ModelAndView afterPost(String path) {
+        var view = new RedirectView(path);
+        // A relative Location keeps browser form submissions on the Cloudflare HTTPS origin.
+        view.setStatusCode(HttpStatus.SEE_OTHER);
+        view.setHttp10Compatible(false);
+        view.setExposeModelAttributes(false);
+        return new ModelAndView(view);
     }
 
     private static String rulesView(Model model, ModerationRulesState active, long revision,
