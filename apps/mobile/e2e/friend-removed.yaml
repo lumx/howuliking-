@@ -1,0 +1,6 @@
+appId: com.howuliking.app.local
+name: Observe removal without leaving Your friends
+---
+- extendedWaitUntil:
+    notVisible: Options for Morgan
+    timeout: 25000

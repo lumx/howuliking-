@@ -61,13 +61,13 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
   const requestsPage = useDirectory('requests', requestId ? '' : search, view === 'requests' && !adding, undefined, { requestId });
   const page = view === 'friends' ? friendsPage : requestsPage;
   useMarkActivityAfterLoad(readNotificationId, !adding && !page.loading && !page.error);
-  const [recentFriend, setRecentFriend] = useState<Person>();
+  const [recentFriendId, setRecentFriendId] = useState<string>();
   const people = useMemo(() => {
     const friends = friendsPage.items;
-    if (!recentFriend || search.trim() || friendsPage.error) return friends;
-    return [friends.find(friend => friend.id === recentFriend.id) ?? recentFriend,
-      ...friends.filter(friend => friend.id !== recentFriend.id)];
-  }, [friendsPage.items, friendsPage.error, recentFriend, search]);
+    if (!recentFriendId || search.trim() || friendsPage.error) return friends;
+    const recent = friends.find(friend => friend.id === recentFriendId);
+    return recent ? [recent, ...friends.filter(friend => friend.id !== recentFriendId)] : friends;
+  }, [friendsPage.items, friendsPage.error, recentFriendId, search]);
   const requests = requestsPage.items;
   const { sessionId, user, demoMode } = useSession();
   const { width, fontScale } = useWindowDimensions();
@@ -86,6 +86,9 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     && (match.relationship === relationshipError.expected || match.relationship === 'FRIENDS'));
   const visibleRelationshipError = relationshipConfirmed ? undefined : relationshipError;
   const [notice, setNotice] = useState('');
+  const [sentRequestId, setSentRequestId] = useState<string>();
+  const visibleNotice = notice || (requestId && requestId === sentRequestId
+    && (page.loading || requests.some(request => request.id === sentRequestId)) ? 'Friend request sent.' : '');
   const [noticeError, setNoticeError] = useState('');
   const [friendDialog, setFriendDialog] = useState<{ person: Person; action: 'options' | 'block' | 'remove' | 'report'; current: () => boolean }>();
   const [declineDialog, setDeclineDialog] = useState<{ id: string; current: () => boolean }>();
@@ -103,10 +106,10 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
   const { capture, invalidate } = useFocusedActionScope(JSON.stringify([adding, view, requestId, openLookup]), resetActions);
 
   useFocusEffect(useCallback(() => {
-    if (Platform.OS === 'ios' && notice && !adding) {
-      AccessibilityInfo.announceForAccessibilityWithOptions(notice, { queue: true });
+    if (Platform.OS === 'ios' && visibleNotice && !adding) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(visibleNotice, { queue: true });
     }
-  }, [notice, adding]));
+  }, [visibleNotice, adding]));
 
   const closeAddFriends = useCallback(() => {
     invalidate();
@@ -121,7 +124,8 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     setShareError('');
     setFriendDialog(undefined);
     setNotice('');
-    setRecentFriend(undefined);
+    setRecentFriendId(undefined);
+    setSentRequestId(undefined);
     setNoticeError('');
     setRequestError(undefined);
     setRequestNotice('');
@@ -161,7 +165,10 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
         : await api.sendFriendRequest(match.id, sessionId);
       if (!current()) return;
       if (request.state === 'ACCEPTED') showAcceptedFriend(match);
-      else finishLookup('requests', 'Friend request sent.', request.id);
+      else {
+        finishLookup('requests', '', request.id);
+        setSentRequestId(request.id);
+      }
     } catch (failure) {
       const problem = await describeApiError(failure, 'Couldn’t update the request. Try again.');
       if (!current()) return;
@@ -190,7 +197,8 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     setSearching(false);
     setAdding(false);
     setNotice(message);
-    setRecentFriend(undefined);
+    setRecentFriendId(undefined);
+    setSentRequestId(undefined);
     setRelationshipError(undefined);
     setNoticeError('');
     setRequestError(undefined);
@@ -200,7 +208,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
 
   function showAcceptedFriend(person: Person) {
     finishLookup('friends', `Added ${person.displayName} to your friends.`);
-    setRecentFriend(person);
+    setRecentFriendId(person.id);
   }
 
   async function decide(id: string, decision: FriendDecision['decision'], current: () => boolean) {
@@ -210,6 +218,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     setRequestError(undefined);
     setRequestNotice('');
     setNotice('');
+    setSentRequestId(undefined);
     setNoticeError('');
     try {
       const result = await api.decideFriendRequest(id, decision, sessionId);
@@ -259,7 +268,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
       if (!current()) return;
       setFriendDialog(undefined);
       friendsPage.remove(person.id);
-      setRecentFriend(undefined);
+      setRecentFriendId(undefined);
       setNotice('');
     } catch (cause) {
       const failure = await describeApiError(cause, 'Couldn’t update this friend. Try again.');
@@ -267,7 +276,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
       if (failure.status === 404) {
         setFriendDialog(undefined);
         friendsPage.remove(person.id);
-        setRecentFriend(undefined);
+        setRecentFriendId(undefined);
         setNotice('');
         setNoticeError('This friend is no longer available.');
       } else {
@@ -309,7 +318,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
   async function refreshFriends() {
     const current = capture();
     setRefreshing(true);
-    setRecentFriend(undefined);
+    setRecentFriendId(undefined);
     try {
       await page.refresh();
     } finally {
@@ -383,7 +392,8 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
                   invalidate();
                   setSearch('');
                   setNotice('');
-                  setRecentFriend(undefined);
+                  setRecentFriendId(undefined);
+                  setSentRequestId(undefined);
                   setNoticeError('');
                   setRequestError(undefined);
                   setRequestNotice('');
@@ -392,7 +402,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
               </View>
               {!requestId && searching && <SearchField autoFocus label={view === 'friends' ? 'Search your friends' : 'Search requests'} value={search} onChangeText={setSearch} />}
               <Button label="Add friends" onPress={openAddFriends} />
-              {!!notice && <Text style={styles.status} accessibilityLiveRegion="polite">{notice}</Text>}
+              {!!visibleNotice && <Text style={styles.status} accessibilityLiveRegion="polite">{visibleNotice}</Text>}
               <Notice message={noticeError} />
               <Notice message={requestNotice} tone="info" />
               <PageControls page={page} placement="header" />
@@ -406,14 +416,14 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
               working={working} onDecision={(decision) => chooseDecision(item.request.id, decision)} />
           ) : (
             <View style={styles.friend}>
-              <OptionsButton disabled={!sessionId || working} label={item.person.id === recentFriend?.id
+              <OptionsButton disabled={!sessionId || working} label={item.person.id === recentFriendId
                 ? `Options for ${item.person.displayName}, @${item.person.username}` : `Options for ${item.person.displayName}`}
                 onPress={() => {
                   Keyboard.dismiss();
                   setFriendError('');
                   setFriendDialog({ person: item.person, action: 'options', current: capture() });
                 }}>
-                <FriendRow {...item.person} sessionId={sessionId} showHandle={item.person.id === recentFriend?.id} />
+                <FriendRow {...item.person} sessionId={sessionId} showHandle={item.person.id === recentFriendId} />
               </OptionsButton>
             </View>
           )}

@@ -1,0 +1,11 @@
+appId: com.howuliking.app.local
+name: Observe acceptance without leaving Requests
+---
+- extendedWaitUntil:
+    visible: This friend request is no longer pending.
+    timeout: 25000
+- assertNotVisible: Requested
+- tapOn: Your friends
+- extendedWaitUntil:
+    visible: Options for Morgan
+    timeout: 10000

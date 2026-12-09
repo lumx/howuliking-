@@ -1,16 +1,25 @@
-import { searchDebounceMs } from '@/client-policy';
+import { backgroundRetryAt, searchDebounceMs, staggeredPollMs } from '@/client-policy';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { addNetworkStateListener } from 'expo-network';
 import type { FriendRequest, GroupSummary, Person as ApiPerson, PersonLookup, Template as ApiTemplate } from '@howuliking/api-client';
 import { api, type Template } from '@/api';
 import { useData, useSession } from '@/state';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { Button, ErrorState, Notice } from '@/components/ui';
+import { foregroundPush } from '@/foreground-notifications';
 
 type Page<T> = { items: T[]; nextCursor?: string | null };
 type DirectoryErrorKind = 'initial' | 'refresh' | 'more';
-type Window<T> = Page<T> & { key: string; loading?: boolean; error?: string; errorKind?: DirectoryErrorKind };
+type Window<T> = Page<T> & { key: string; pageCount?: number; loading?: boolean; error?: string; errorKind?: DirectoryErrorKind; retryAt?: number };
 type Rows = { people: PersonLookup; friends: ApiPerson; requests: FriendRequest; groups: GroupSummary; blocks: ApiPerson; templates: ApiTemplate };
+
+// Relationship state can change on another phone while this directory remains open.
+// Keep the live lists fresh without adding background traffic to the other directories.
+const liveDirectoryKinds = new Set<keyof Rows>(['people', 'friends', 'requests', 'groups']);
+const directoryPollMs = 15_000;
+type ReadMode = 'explicit' | 'background';
 
 export function useDirectory<K extends keyof Rows>(kind: K, search: string, enabled = true, groupId?: string,
   { membersOnly, requestId, onRefresh }: {
@@ -22,25 +31,26 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   const key = JSON.stringify([sessionId, kind, q, groupId, membersOnly, requestId, enabled]);
   type Row = Rows[K];
   const [window, setWindow] = useState<Window<Row>>();
-  const active = useRef<AbortController | undefined>(undefined);
-  const pending = useRef<AbortController | undefined>(undefined);
+  const active = useRef(false);
+  const pending = useRef<{ request: AbortController; mode: ReadMode } | undefined>(undefined);
   const latest = useRef<Window<Row> | undefined>(undefined);
   const demoRef = useRef(demo);
   useLayoutEffect(() => { demoRef.current = demo; }, [demo]);
 
-  const read = useCallback(async (cursor?: string) => {
+  const read = useCallback(async (cursor?: string, mode: ReadMode = 'explicit') => {
     if (!enabled || !active.current || (!sessionId && !demoMode)) return false;
-    if (cursor && pending.current) return false;
-    pending.current?.abort();
-    const request = new AbortController();
-    pending.current = request;
     const cached = latest.current?.key === key ? latest.current : undefined;
+    if (mode === 'background' && (pending.current || (cached?.retryAt ?? 0) > Date.now())) return false;
+    if (cursor && pending.current?.mode === 'explicit') return false;
+    // An explicit read after a mutation must replace any pre-mutation snapshot.
+    pending.current?.request.abort();
+    const request = new AbortController();
+    pending.current = { request, mode };
     const save = (next: Window<Row>) => { latest.current = next; setWindow(next); };
-    save({ ...cached, items: cached?.items ?? [], key, loading: true, error: undefined });
-    try {
+    if (mode === 'explicit' || !cached) save({ ...cached, items: cached?.items ?? [], key, loading: true, error: undefined });
+    const loadPage = async (cursor?: string): Promise<Page<Rows[keyof Rows]>> => {
       const params = { q, cursor, groupId, membersOnly, requestId };
       const options = { signal: request.signal };
-      let page: Page<Rows[keyof Rows]>;
       if (demoMode) {
         const { people, groups, templates } = demoRef.current;
         const memberIds = groups.find(g => g.id === groupId)?.memberIds;
@@ -52,23 +62,33 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
           : kind === 'groups' ? groups.map(g => ({ ...g, memberCount: g.members.length }))
           : kind === 'templates' ? templates.map(t => ({ ...t, editRevision: t.editRevision ?? 1, tagIds: new Set(t.tagIds), shareId: t.shareId ?? undefined, name: t.title, questions: t.questions.map(v => v.prompt), builtIn: t.id.startsWith('t-') }))
           : [];
-        page = { items: kind === 'people' ? items : items.filter(item => JSON.stringify(item).toLowerCase().includes(q.toLowerCase())) };
-      } else {
-        const clients = api.clients(sessionId!);
-        switch (kind) {
-          case 'people': page = { items: await clients.people.searchPeople({ q }, options) }; break;
-          case 'friends': page = await clients.people.pageFriends(params, options); break;
-          case 'requests': page = await clients.people.pageRequests(params, options); break;
-          case 'groups': page = await clients.groups.pageGroups(params, options); break;
-          case 'blocks': page = await clients.people.pageBlocks(params, options); break;
-          case 'templates': page = await clients.templates.pageTemplates(params, options); break;
-          default: throw new Error('Unknown directory');
-        }
+        return { items: kind === 'people' ? items : items.filter(item => JSON.stringify(item).toLowerCase().includes(q.toLowerCase())) };
       }
-      if (request.signal.aborted) return false;
+      const clients = api.clients(sessionId!);
+      switch (kind) {
+        case 'people': return { items: await clients.people.searchPeople({ q }, options) };
+        case 'friends': return clients.people.pageFriends(params, options);
+        case 'requests': return clients.people.pageRequests(params, options);
+        case 'groups': return clients.groups.pageGroups(params, options);
+        case 'blocks': return clients.people.pageBlocks(params, options);
+        case 'templates': return clients.templates.pageTemplates(params, options);
+        default: throw new Error('Unknown directory');
+      }
+    };
+    try {
       const rows = new Map((cursor ? cached?.items ?? [] : []).map(row => [row.id, row]));
-      for (const row of page.items) rows.set(row.id, row as Row);
-      save({ key, items: [...rows.values()], nextCursor: page.nextCursor });
+      const pagesToRead = mode === 'background' ? cached?.pageCount ?? 1 : 1;
+      let nextCursor = cursor;
+      let pageCount = cursor ? cached?.pageCount ?? 1 : 0;
+      for (let index = 0; index < pagesToRead; index++) {
+        const page = await loadPage(nextCursor);
+        if (request.signal.aborted) return false;
+        for (const row of page.items) rows.set(row.id, row as Row);
+        pageCount++;
+        nextCursor = page.nextCursor ?? undefined;
+        if (!nextCursor) break;
+      }
+      save({ key, pageCount, items: [...rows.values()], nextCursor });
       return true;
     } catch (failure) {
       if (request.signal.aborted) return false;
@@ -78,10 +98,12 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       if (request.signal.aborted) return false;
       const items = denied ? [] : cached?.items ?? [];
       const errorKind = !items.length ? 'initial' : cursor ? 'more' : 'refresh';
-      save({ key, items, nextCursor: denied ? undefined : cursor, error: error.message, errorKind });
+      save({ key, items, pageCount: denied ? undefined : cached?.pageCount,
+        nextCursor: denied ? undefined : cursor ?? cached?.nextCursor, error: error.message, errorKind,
+        retryAt: error.retryAfterSeconds ? backgroundRetryAt(error.retryAfterSeconds) : undefined });
       return false;
     } finally {
-      if (pending.current === request) pending.current = undefined;
+      if (pending.current?.request === request) pending.current = undefined;
     }
   }, [enabled, sessionId, demoMode, kind, key, q, groupId, membersOnly, requestId]);
 
@@ -92,15 +114,62 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   }, [onRefresh, read]);
 
   useFocusEffect(useCallback(() => {
-    active.current = new AbortController();
-    const timer = setTimeout(() => void refresh(), q ? searchDebounceMs : 0);
+    if (!enabled || (!sessionId && !demoMode)) return;
+    active.current = true;
+    const live = !demoMode && liveDirectoryKinds.has(kind);
+    const foreground = () => AppState.currentState === null || AppState.currentState === 'active';
+    let initialTimer: ReturnType<typeof setTimeout> | undefined;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    let disconnected = false;
+    const revalidate = () => read(undefined, 'background');
+    const schedulePoll = () => {
+      if (!live || stopped || !foreground() || pollTimer !== undefined) return;
+      pollTimer = setTimeout(async () => {
+        pollTimer = undefined;
+        if (stopped) return;
+        if (foreground() && !disconnected) await revalidate();
+        schedulePoll();
+      }, staggeredPollMs(directoryPollMs));
+    };
+    const wake = () => {
+      if (foreground() && !disconnected) void revalidate();
+      schedulePoll();
+    };
+    initialTimer = setTimeout(() => {
+      if (!live || foreground()) void refresh();
+      schedulePoll();
+    }, q ? searchDebounceMs : 0);
+    const appState = live ? AppState.addEventListener('change', state => {
+      if (state === 'active') wake();
+      else {
+        if (pollTimer !== undefined) clearTimeout(pollTimer);
+        pollTimer = undefined;
+        pending.current?.request.abort();
+        pending.current = undefined;
+      }
+    }) : undefined;
+    const network = live ? addNetworkStateListener(state => {
+      if (state.isConnected === undefined) return;
+      const reconnected = disconnected && state.isConnected;
+      disconnected = !state.isConnected;
+      if (reconnected) wake();
+    }) : undefined;
+    const unsubscribe = live && sessionId ? foregroundPush.subscribe(sessionId, ({ notificationKind }) => {
+      if (notificationKind === 'FRIEND_REQUEST' || notificationKind === 'FRIEND_ACCEPTED') wake();
+    }) : undefined;
     return () => {
-      clearTimeout(timer);
-      active.current = undefined;
-      pending.current?.abort();
+      stopped = true;
+      if (initialTimer !== undefined) clearTimeout(initialTimer);
+      if (pollTimer !== undefined) clearTimeout(pollTimer);
+      appState?.remove();
+      network?.remove();
+      unsubscribe?.();
+      active.current = false;
+      pending.current?.request.abort();
       pending.current = undefined;
     };
-  }, [q, refresh]));
+  }, [demoMode, enabled, kind, q, read, refresh, sessionId]));
 
   const current = window?.key === key && enabled ? window : undefined;
   const more = () => {
@@ -108,7 +177,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   };
   const remove = (id: string) => {
     if (latest.current?.key !== key) return;
-    pending.current?.abort();
+    pending.current?.request.abort();
     pending.current = undefined;
     const next = { ...latest.current, loading: false, items: latest.current.items.filter(row => row.id !== id) };
     latest.current = next;
@@ -116,7 +185,7 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
   };
   return { items: current?.items ?? [], loading: enabled && (!current || Boolean(current.loading)),
     error: current?.error, errorKind: current?.errorKind, hasMore: Boolean(current?.nextCursor), more,
-    retry: () => { if (current?.nextCursor) void read(current.nextCursor); else void refresh(); },
+    retry: () => { if (current?.errorKind === 'more' && current.nextCursor) void read(current.nextCursor); else void refresh(); },
     refresh, remove };
 }
 

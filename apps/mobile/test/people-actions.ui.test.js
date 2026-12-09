@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
-import { act } from 'react';
+import { act, createElement } from 'react';
+import { render } from '@testing-library/react-native';
 import { mountProvider } from './mount-provider';
 
 jest.doMock("@/activity-read", () => ({ useMarkActivityAfterLoad: () => {} }));
@@ -12,9 +13,10 @@ jest.doMock("expo-router", () => {
 jest.doMock("react-native", () => {
   const { createElement, Fragment } = require("react");
   const container = ({ children }) => children ?? null;
-  return { AccessibilityInfo: { announceForAccessibilityWithOptions() {} }, ActivityIndicator: () => null, Platform: { OS: 'android' }, Text: ({ children }) => { if (typeof children === 'string') people.text.push(children); return null; }, View: container, Pressable: container, SectionList: ({ sections, renderItem, ListHeaderComponent }) =>
+  return { AccessibilityInfo: { announceForAccessibilityWithOptions() {} }, ActivityIndicator: () => null, Platform: { OS: 'android' }, Text: ({ children }) => { if (typeof children === 'string') people.text.push(children); return null; }, View: container, Pressable: container, SectionList: ({ sections, renderItem, ListHeaderComponent, ListFooterComponent }) =>
       createElement(Fragment, null, ListHeaderComponent,
-        sections.flatMap(({ data }) => data.map(item => createElement(Fragment, { key: item.request?.id ?? item.person?.id }, renderItem({ item }))))), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() { ++people.keyboardDismissed; } }, BackHandler: { addEventListener: (_event, callback) => {
+        sections.flatMap(({ data }) => data.map(item => createElement(Fragment, { key: item.request?.id ?? item.person?.id }, renderItem({ item })))),
+        ListFooterComponent), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) }, Keyboard: { dismiss() { ++people.keyboardDismissed; } }, BackHandler: { addEventListener: (_event, callback) => {
       people.back = callback;
       return { remove() { if (people.back === callback) people.back = undefined; } };
     } }, useWindowDimensions: () => ({ width: 400, fontScale: 1 }), Share: { share: ({ message }) => { people.shared.push(message); } } };
@@ -50,7 +52,7 @@ jest.doMock("@/components/gallery-art", () => ({ IconSticker: () => null, Bullet
 jest.doMock("@/components/profile-avatar", () => ({ ProfileAvatar: () => null }));
 jest.doMock("@/components/dialog", () => ({ Dialog: ({ children, ...props }) => { people.confirmation = props; return children; } }));
 jest.doMock("@/components/safety-report-dialog", () => ({ SafetyReportDialog: () => null }));
-jest.doMock("@/push-open", () => ({ isNotificationId: () => false }));
+jest.doMock("@/push-open", () => ({ isNotificationId: id => id === 'pending' }));
 const { default: Friends } = require('../app/friends.tsx');
 const { default: FriendLink } = require('../app/friend/[token].tsx');
 
@@ -195,12 +197,50 @@ test('request decisions use the active recipient and discard a confirmation from
   await act(async () => block());
   assert.deepEqual(people.decisions, []);
   people.currentSession = 'session';
+  people.friends = [sender];
   await act(async () => { people.buttons.get('Accept')(); });
   assert.deepEqual(people.decisions, [['pending', 'ACCEPT', 'session']]);
   assert.ok(people.text.includes('Added River to your friends.'));
   assert.ok(people.text.includes('River'));
   assert.equal(people.buttons.has('View friend'), false);
   assert.equal(people.params.view, 'friends');
+});
+
+test('a recently accepted friend disappears when the current directory drops that relationship', async () => {
+  screen();
+  people.params = { view: 'requests' };
+  const sender = { id: 'sender', username: 'river', displayName: 'River' };
+  people.request = { id: 'pending', sender, recipient: people.session.user };
+  people.friends = [sender];
+  const app = await render(createElement(Friends));
+  try {
+    await act(async () => people.buttons.get('Accept')());
+    await app.rerender(createElement(Friends));
+    assert.ok(people.buttons.has('Options for River, @river'));
+    people.friends = [];
+    people.buttons.clear();
+    await app.rerender(createElement(Friends));
+    assert.equal(people.buttons.has('Options for River, @river'), false);
+  } finally { await app.unmount(); }
+});
+
+test('a targeted outgoing request stops showing the sent notice once it is no longer pending', async () => {
+  screen();
+  const recipient = { id: 'river', displayName: 'River', username: 'river', relationship: 'NONE' };
+  people.matches = { riv: [recipient] };
+  people.request = { id: 'pending', sender: people.session.user, recipient };
+  const app = await render(createElement(Friends));
+  try {
+    await act(async () => people.field.onChangeText('riv'));
+    await act(async () => people.buttons.get('Send request')());
+    await app.rerender(createElement(Friends));
+    assert.ok(people.text.includes('Friend request sent.'));
+    people.request = undefined;
+    people.text = [];
+    await app.rerender(createElement(Friends));
+    assert.equal(people.text.includes('Friend request sent.'), false);
+    assert.ok(people.notices.some(({ message }) => message === 'This friend request is no longer pending.'));
+  } finally { await app.unmount(); }
 });
 
 test('a cancel request control names its recipient', async () => {

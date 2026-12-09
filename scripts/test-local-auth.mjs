@@ -174,7 +174,7 @@ async function seedSocialReview(voterToken, voterId, hostId) {
   }
 }
 
-async function runMobileSmoke(voterEmail, roundId) {
+async function runMobileSmoke(voterEmail, roundId, { voterToken, hostToken, outsiderId, outsiderToken }) {
   const work = await mkdtemp(join(tmpdir(), 'howuliking-mobile-smoke-'));
   const flow = (name, variables) => {
     const source = fileURLToPath(new URL('../apps/mobile/e2e/' + name + '.yaml', import.meta.url));
@@ -194,6 +194,36 @@ async function runMobileSmoke(voterEmail, roundId) {
     const code = await nextCode(emailSubjects.login, voterEmail);
     flow('save-ballot', { code });
     console.log('Mobile returned to the private invite, submitted zero, and recovered the saved ballot after relaunch.');
+
+    const deadline = performance.now() + 10_000;
+    let updated = false;
+    do {
+      const results = await jsonRequest(`/v1/rounds/${roundId}/results`, hostToken, 200);
+      const activity = await jsonRequest('/v1/activity?includeAllVotesIn=true', hostToken, 200);
+      updated = results.summary.votedCount === 1 && results.summary.average === 3
+        && activity.some(item => item.kind === 'ALL_VOTES_IN' && item.entityId === roundId);
+      if (!updated) await delay(150);
+    } while (!updated && performance.now() < deadline);
+    assert.ok(updated, 'The mobile ballot updates the host summary and produces the completion notification.');
+
+    const preview = () => jsonRequest('/v1/rounds/audience', voterToken, 200, 'POST', {
+      friendIds: [outsiderId], groupIds: [],
+    });
+    assert.equal((await preview()).newCount, 0, 'A non-friend cannot be selected as a recipient.');
+    const outgoing = await jsonRequest('/v1/friend-requests', voterToken, 200, 'POST', { recipientId: outsiderId });
+    flow('friend-request-open', { requestId: outgoing.id });
+    assert.equal((await preview()).newCount, 0, 'A pending request does not confer recipient eligibility.');
+    await jsonRequest(`/v1/friend-requests/${outgoing.id}/decision`, outsiderToken, 200, 'POST', { decision: 'ACCEPT' });
+    flow('friend-request-refreshed', {});
+    const activity = await jsonRequest('/v1/activity', voterToken, 200);
+    assert.ok(activity.some(item => item.kind === 'FRIEND_ACCEPTED' && item.entityId === outgoing.id),
+      'The sender receives an acceptance activity item for this request.');
+    assert.deepEqual((await preview()).recipients.map(person => person.id), [outsiderId]);
+
+    await jsonRequest(`/v1/friends/${voterIdentity}`, outsiderToken, 204, 'DELETE');
+    flow('friend-removed', {});
+    assert.equal((await preview()).newCount, 0, 'A removed friend loses recipient eligibility.');
+    console.log('Open mobile directories reconciled remote acceptance and removal, and the audience check followed the current relationship.');
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -401,7 +431,7 @@ try {
     profileTokens.set(outsiderIdentity, outsiderToken);
     await jsonRequest('/v1/me/terms', outsiderToken, 204, 'PUT', { version: 1 });
     await jsonRequest('/v1/me', outsiderToken, 200, 'PATCH', {
-      username: `fixture_${outsiderIdentity.slice(0, 8)}`, displayName: 'Alex',
+      username: `fixture_${outsiderIdentity.slice(0, 8)}`, displayName: 'Morgan',
     });
     assert.equal((await request(`/v1/rounds/${round.id}`, outsiderToken)).status, 404);
     assert.equal((await request(`/v1/media/${assetId}`, outsiderToken)).status, 404);
@@ -422,12 +452,14 @@ try {
       }
     }
     if (seedSocial) await seedSocialReview(voterToken, voterIdentity, identity);
+    if (mobileSmoke) {
+      await runMobileSmoke(voterEmail, pending, { voterToken, hostToken: accessToken, outsiderId: outsiderIdentity, outsiderToken });
+    }
     for (const session of [registered, voter, outsider]) {
       assert.equal((await revoke(session.session_token)).status, 204);
     }
     verifyIssuanceCacheHeaders();
-    if (mobileSmoke) await runMobileSmoke(voterEmail, pending);
-    else {
+    if (!mobileSmoke) {
       seeded = true;
       console.log(`Host ${email}\nVoter ${voterEmail}\nOutsider ${outsiderEmail}`);
       console.log(`Voted round ${api}/r/${round.id}\nOpen round ${api}/r/${pending}`);

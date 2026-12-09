@@ -3,12 +3,36 @@ import assert from 'node:assert/strict';
 import { act, createElement, Fragment } from 'react';
 import { mountProvider } from './mount-provider';
 
-jest.doMock("@/client-policy", () => ({ searchDebounceMs: 0 }));
+jest.doMock("@/client-policy", () => ({ ...jest.requireActual('@/client-policy'), searchDebounceMs: 0, staggeredPollMs: ms => ms }));
+const appStateListeners = [];
+const networkListeners = new Set();
+jest.doMock('expo-network', () => ({ addNetworkStateListener: listener => {
+  networkListeners.add(listener);
+  return { remove: () => networkListeners.delete(listener) };
+} }));
+const { foregroundPush } = require('../src/foreground-notifications');
+jest.doMock("react-native", () => ({
+  AppState: {
+    currentState: 'active',
+    addEventListener: (_event, listener) => {
+      appStateListeners.push(listener);
+      return { remove: () => { const index = appStateListeners.indexOf(listener); if (index >= 0) appStateListeners.splice(index, 1); } };
+    },
+  },
+}));
 jest.doMock("expo-router", () => {
   const { useEffect } = require("react");
   return { useFocusEffect: effect => useEffect(effect, [effect]) };
 });
-jest.doMock("@/api", () => ({ api: { clients: () => ({ people: { pageFriends: params => fixture.read(params.cursor) } }) } }));
+jest.doMock("@/api", () => ({ api: { clients: () => ({
+  people: {
+    pageFriends: (params, { signal }) => fixture.read(params.cursor, signal),
+    pageRequests: (params, { signal }) => fixture.read(params.cursor, signal),
+    searchPeople: () => fixture.read(),
+  },
+  groups: { pageGroups: params => fixture.read(params.cursor) },
+  templates: { pageTemplates: params => fixture.read(params.cursor) },
+}) } }));
 jest.doMock("@/state", () => ({ useData: () => ({}), useSession: () => ({ sessionId: "session" }) }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: cause => cause.status, describeApiError: async cause => ({ message: cause.message }) }));
 jest.doMock("@/components/ui", () => ({ Button: () => null, ErrorState: props => { fixture.feedback.push({ type: 'screen', ...props }); return null; }, Notice: props => { fixture.feedback.push({ type: 'banner', ...props }); return null; } }));
@@ -55,7 +79,8 @@ test('retry checks the failed cursor for pagination and the first page for refre
       createElement(PageControls, { page, placement: 'header' }),
       createElement(PageControls, { page, placement: 'footer' }));
   }
-  await mountProvider(Directory, () => {});
+  const screen = await mountProvider(Directory, () => {});
+  try {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   assert.deepEqual(fixture.page.items.map(item => item.id), ['first']);
   failed = true;
@@ -74,4 +99,146 @@ test('retry checks the failed cursor for pagination and the first page for refre
   await act(async () => fixture.page.retry());
   assert.deepEqual(calls, [undefined, 'next', 'next', undefined, undefined]);
   assert.deepEqual(fixture.page.items.map(item => item.id), ['first']);
+  } finally { await screen.close(); }
+});
+
+test('an accepted request disappears while the sender stays on Requests without push', async () => {
+  jest.useFakeTimers();
+  let items = [{ id: 'outgoing' }];
+  const fixture = globalThis.fixture = {
+    feedback: [],
+    read: async () => ({ items }),
+  };
+  function Directory() {
+    fixture.page = useDirectory('requests', '');
+    return null;
+  }
+  let screen;
+  try {
+    screen = await mountProvider(Directory, () => {});
+    await act(async () => { jest.advanceTimersByTime(0); await Promise.resolve(); });
+    assert.deepEqual(fixture.page.items, [{ id: 'outgoing' }]);
+    items = [];
+    await act(async () => { jest.advanceTimersByTime(15_000); await Promise.resolve(); });
+    assert.deepEqual(fixture.page.items, []);
+  } finally {
+    await screen?.close();
+    jest.useRealTimers();
+  }
+});
+
+test('foreground push revalidates the visible pages using the new cursor chain', async () => {
+  jest.useFakeTimers();
+  const calls = [];
+  let changed = false;
+  const fixture = globalThis.fixture = { read: async cursor => {
+    calls.push(cursor);
+    return cursor ? { items: [{ id: cursor }] }
+      : { items: [{ id: 'first' }], nextCursor: changed ? 'new-cursor' : 'old-cursor' };
+  } };
+  function Directory() {
+    fixture.page = useDirectory('friends', '');
+    return null;
+  }
+  let screen;
+  try {
+    screen = await mountProvider(Directory, () => {});
+    await act(async () => { jest.advanceTimersByTime(0); });
+    await act(async () => fixture.page.more());
+    assert.deepEqual(fixture.page.items.map(i => i.id), ['first', 'old-cursor']);
+    changed = true;
+    const id = '1c6be6ea-dba9-46d4-b35b-844af5834ce6';
+    await act(async () => {
+      await foregroundPush.receive('session', { kind: 'FRIEND_ACCEPTED', dispatchId: id, activityId: id, entityId: id });
+    });
+    assert.deepEqual(calls, [undefined, 'old-cursor', undefined, 'new-cursor']);
+    assert.deepEqual(fixture.page.items.map(i => i.id), ['first', 'new-cursor']);
+  } finally {
+    await screen?.close();
+    jest.useRealTimers();
+  }
+});
+
+test('resume supersedes an aborted read and an explicit refresh wins over an older snapshot', async () => {
+  jest.useFakeTimers();
+  const reads = [];
+  const fixture = globalThis.fixture = { read: (_cursor, signal) => new Promise(resolve => reads.push({ signal, resolve })) };
+  function Directory() {
+    fixture.page = useDirectory('requests', '');
+    return null;
+  }
+  let screen;
+  try {
+    screen = await mountProvider(Directory, () => {});
+    await act(async () => { jest.advanceTimersByTime(0); });
+    await act(async () => {
+      appStateListeners.at(-1)('background');
+      appStateListeners.at(-1)('active');
+    });
+    assert.equal(reads[0].signal.aborted, true);
+    assert.equal(reads.length, 2);
+    await act(async () => {
+      void fixture.page.refresh();
+      reads[2].resolve({ items: [] });
+      reads[1].resolve({ items: [{ id: 'stale' }] });
+      reads[0].resolve({ items: [{ id: 'older' }] });
+    });
+    assert.equal(reads[1].signal.aborted, true);
+    assert.deepEqual(fixture.page.items, []);
+  } finally {
+    await screen?.close();
+    jest.useRealTimers();
+  }
+});
+
+test('offline polling pauses and reconnect replaces cached relationship state', async () => {
+  jest.useFakeTimers();
+  let reads = 0;
+  const fixture = globalThis.fixture = {
+    read: async () => ({ items: ++reads === 1 ? [{ id: 'pending' }] : [] }),
+  };
+  function Directory() {
+    fixture.page = useDirectory('requests', '');
+    return null;
+  }
+  let screen;
+  try {
+    screen = await mountProvider(Directory, () => {});
+    await act(async () => { jest.advanceTimersByTime(0); });
+    await act(async () => {
+      for (const listener of networkListeners) listener({ isConnected: false });
+      jest.advanceTimersByTime(45_000);
+    });
+    assert.equal(reads, 1);
+    assert.deepEqual(fixture.page.items, [{ id: 'pending' }]);
+    await act(async () => { for (const listener of networkListeners) listener({ isConnected: true }); });
+    assert.equal(reads, 2);
+    assert.deepEqual(fixture.page.items, []);
+  } finally {
+    await screen?.close();
+    jest.useRealTimers();
+  }
+});
+
+test('non-relationship directories do not poll while active', async () => {
+  jest.useFakeTimers();
+  const calls = [];
+  const fixture = globalThis.fixture = {
+    feedback: [],
+    read: async () => { calls.push(calls.length + 1); return { items: [{ id: 'template' }] }; },
+  };
+  function Directory() {
+    fixture.page = useDirectory('templates', '');
+    return null;
+  }
+  let screen;
+  try {
+    screen = await mountProvider(Directory, () => {});
+    await act(async () => { jest.advanceTimersByTime(0); await Promise.resolve(); });
+    await act(async () => { jest.advanceTimersByTime(60_000); await Promise.resolve(); });
+    assert.deepEqual(calls, [1]);
+  } finally {
+    await screen?.close();
+    jest.useRealTimers();
+  }
 });

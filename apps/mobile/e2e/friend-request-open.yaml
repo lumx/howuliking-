@@ -1,0 +1,8 @@
+appId: com.howuliking.app.local
+name: Leave the outgoing request visible
+---
+- openLink: howuliking-local://friends?view=requests&requestId=${requestId}
+- extendedWaitUntil:
+    visible: Requested
+    timeout: 10000
+- assertVisible: Cancel friend request to Morgan

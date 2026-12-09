@@ -209,7 +209,7 @@ For the native smoke, install a release-mode Local build on a dedicated, unlocke
 MAESTRO_DEVICE=emulator-5554 node scripts/test-local-auth.mjs --mobile-smoke
 ```
 
-On macOS, substitute the booted iOS Simulator UUID. The script seeds a private invitation, reads the sign-in code from Mailpit, and checks that the saved zero is visible both immediately and after relaunch. Tear down the disposable stack when finished. Qualify handset push delivery using the signed release procedure. [Mobile verification evidence](docs/adr/done/mobile-rehearsal-evidence.md#test-harness-verification--8-december-2026) · [Handset checks](docs/runbooks/android-push-release-check.md#private-beta-release)
+On macOS, substitute the booted iOS Simulator UUID. The script seeds a private invitation, reads the sign-in code from Mailpit, and checks the saved zero immediately and after relaunch. It also checks the host summary and completion activity, then accepts a request and removes the friendship through the signed API while the corresponding native directories stay open. It verifies recipient eligibility at each stage. Tear down the disposable stack when finished. Qualify handset push delivery using the signed release procedure. [Mobile verification evidence](docs/adr/done/mobile-rehearsal-evidence.md#test-harness-verification--8-december-2026) · [Handset checks](docs/runbooks/android-push-release-check.md#private-beta-release)
 
 ## Architecture decisions and performance testing
 
