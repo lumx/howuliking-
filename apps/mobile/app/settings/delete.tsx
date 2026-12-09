@@ -7,6 +7,7 @@ import { Button, ErrorState, ScreenHeader, Notice, ScrollScreen, VerificationCod
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
 import { useColors } from '@/theme';
+import { useDataExport } from '@/use-data-export';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 
 export default function DeleteAccount() {
@@ -16,6 +17,7 @@ export default function DeleteAccount() {
   const styles = useSettingsStyles();
   const colors = useColors();
   const { busy, error, setError, perform } = useSettingsAction();
+  const { status: dataExport } = useDataExport(session.demoMode ? undefined : session.sessionId);
   const [code, setCode] = useState('');
   const [deletionStarted, setDeletionStarted] = useState(false);
   const [codeAccepted, setCodeAccepted] = useState(false);
@@ -69,6 +71,14 @@ export default function DeleteAccount() {
           action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />
         : <>
           <Text style={styles.detail}>Deleting your account removes your profile, rounds, and ballots.</Text>
+          {dataExport?.state === 'READY' && <Text style={styles.detail}>
+            Your download is ready. Save it before deleting your account.
+          </Text>}
+          {dataExport?.state === 'PREPARING' && <Text style={styles.detail}>
+            We’re preparing your download. Deleting your account will cancel it.
+          </Text>}
+          {!deletionStarted && dataExport?.state !== 'UNAVAILABLE' &&
+            <Button label="Download my data first" variant="ghost" disabled={busy} onPress={() => router.push('/data-download')} />}
           <Button label="Keep account" variant="secondary" disabled={busy} onPress={back} />
           {deletionStarted ? (
             <>
@@ -88,7 +98,8 @@ export default function DeleteAccount() {
               setDeletionStarted(true);
             }); }} />
         </>}
-      {confirmation && <Dialog title="Delete your account?" message="Your profile, rounds, and ballots will be removed."
+      {confirmation && <Dialog title="Delete your account?" message={'Your profile, rounds, and ballots will be removed.'
+          + (dataExport?.state === 'READY' || dataExport?.state === 'PREPARING' ? ' Your data download will also be removed.' : '')}
         onClose={() => setConfirmation(undefined)}>
         <Button label="Delete account" variant="danger" onPress={() => {
           setConfirmation(undefined);

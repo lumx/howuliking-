@@ -1,5 +1,8 @@
 package app.howuliking.media;
 
+import java.io.IOException;
+import java.io.OutputStream;
+
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -111,6 +114,15 @@ public class MediaService {
     public void removeAccountObjects(UUID account) {
         jdbc.sql("select id, kind = 'ROUND' as has_thumbnail, approved_upload from media_assets where owner_id = :account")
                 .param("account", account).query(MediaService::storedPhoto).list().forEach(this::removeObjects);
+    }
+
+    public void copyOwnedExportPhoto(UUID owner, UUID asset, OutputStream output) throws IOException {
+        var photo = jdbc.sql("""
+                select id, kind = 'ROUND' as has_thumbnail, approved_upload
+                from media_assets where id = :asset and owner_id = :owner and ready
+                """).param("asset", asset).param("owner", owner).query(MediaService::storedPhoto)
+                .optional().orElseThrow(MediaService::missing);
+        output.write(storage.get(asset, false, photo.approved()));
     }
 
     private record StoredPhoto(UUID id, boolean hasThumbnail, boolean approved) {}

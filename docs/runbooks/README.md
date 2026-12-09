@@ -48,6 +48,8 @@ Build the candidate bundle with [workstation-release](../../scripts/workstation-
 
 Use synthetic accounts, databases, storage and credentials. Follow the [benchmark procedure](workstation-benchmarks.md#single-api-compose-control) for local load tests. The [Android observability rehearsal](../adr/done/mobile-rehearsal-evidence.md#android-observability-rehearsal--9-december-2026) records verified paths from the app through Umami, Loki, Tempo, Grafana, GlitchTip, and Alertmanager. For Firebase delivery on a disposable native K3s workstation, follow the [isolated sender procedure](../adr/done/0013-workstation-acceptance-and-store-review.md#4-qualify-android-notifications-on-the-workstation). Its subscriptions-only reset applies to that rehearsal site. Use the existing beta check above to inspect the persistent sender.
 
+For a synthetic account export and erasure rehearsal, see the [GDPR request runbook](gdpr-requests.md).
+
 ## Cloud cutover
 
 Keep the workstation's backup material on private local storage. The [recovery inventory](production-secrets.md#workstation-recovery-inventory-29-november-2026) records which stores have been recovered. Follow the [OpenBao snapshot and restore procedure](production-secrets.md#rotation-and-recovery) and the [media backup procedure](application-chart.md#invited-workstation-media) for those stores.

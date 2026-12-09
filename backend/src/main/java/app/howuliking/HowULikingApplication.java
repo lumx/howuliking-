@@ -8,6 +8,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -39,11 +40,21 @@ public class HowULikingApplication {
     }
 
     @Bean
+    @Primary
     ThreadPoolTaskScheduler taskScheduler() {
         var scheduler = new ThreadPoolTaskScheduler();
         // Slow storage and identity cleanup jobs must leave a thread for database-only jobs.
         scheduler.setPoolSize(4);
         scheduler.setThreadNamePrefix("rating-scheduler-");
+        return scheduler;
+    }
+
+    @Bean
+    ThreadPoolTaskScheduler dataExportScheduler() {
+        var scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("data-export-");
+        scheduler.setThreadPriority(Thread.MIN_PRIORITY);
         return scheduler;
     }
 }

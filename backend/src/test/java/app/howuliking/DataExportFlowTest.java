@@ -1,0 +1,490 @@
+package app.howuliking;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.zip.ZipInputStream;
+
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import tools.jackson.databind.ObjectMapper;
+
+@Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SpringBootTest(properties = {
+        "rating.public-url=https://beta.example.test",
+        "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
+        "rating.data-export-bucket=fixture-exports",
+        "rating.data-export-from=privacy@example.test",
+        "rating.data-export-build-poll-ms=3600000",
+        "rating.data-export-poll-ms=3600000",
+        "logging.file.name="
+})
+@ActiveProfiles("local")
+class DataExportFlowTest {
+    private static final String PHOTOS = "fixture-photos";
+    private static final String EXPORTS = "fixture-exports";
+    private static final String MODERATION = "/v1/moderation/data-exports";
+    private static final String EXPORT = "/v1/me/data-export";
+    private static final UUID REVIEWER = UUID.fromString("11111111-1111-1111-1111-111111111111");
+
+    @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
+    @Container static final GenericContainer<?> objectStorage = new GenericContainer<>(BetaTestImages.S3MOCK)
+            .withEnv("COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS", PHOTOS + "," + EXPORTS)
+            .withExposedPorts(9090).waitingFor(Wait.forHttp("/" + PHOTOS));
+    @Container static final GenericContainer<?> mailpit = new GenericContainer<>(
+            "docker.io/axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e")
+            .withExposedPorts(1025, 8025).waitingFor(Wait.forHttp("/api/v1/messages").forPort(8025));
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry properties) {
+        properties.add("spring.datasource.url", postgres::getJdbcUrl);
+        properties.add("spring.datasource.username", postgres::getUsername);
+        properties.add("spring.datasource.password", postgres::getPassword);
+        properties.add("spring.flyway.url", postgres::getJdbcUrl);
+        properties.add("spring.flyway.user", postgres::getUsername);
+        properties.add("spring.flyway.password", postgres::getPassword);
+        properties.add("rating.storage-endpoint", () -> "http://" + objectStorage.getHost() + ":" + objectStorage.getMappedPort(9090));
+        properties.add("rating.storage-bucket", () -> PHOTOS);
+        properties.add("spring.mail.host", mailpit::getHost);
+        properties.add("spring.mail.port", () -> mailpit.getMappedPort(1025));
+    }
+
+    @Autowired WebApplicationContext context;
+    @Autowired DataExports jobs;
+    @Autowired JdbcClient jdbc;
+    @Autowired S3Client s3;
+    @Autowired ObjectMapper json;
+    private MockMvc http;
+
+    @BeforeEach
+    void setup() {
+        http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        jdbc.sql("truncate table accounts cascade").update();
+        releaseBuildSlot();
+        account(REVIEWER, "reviewer");
+    }
+
+    @Test
+    void ownerDownloadsReviewedArchiveAndDeletionRevokesAndRemovesIt() throws Exception {
+        UUID owner = account(UUID.randomUUID(), "export_owner");
+        UUID other = account(UUID.randomUUID(), "other_person");
+        UUID photo = addPhoto(owner);
+        UUID foreignPhoto = addPhoto(other);
+        UUID hosted = round(owner, "Hosted <round>", photo);
+        UUID voted = round(other, "A friend's round", foreignPhoto);
+        UUID pending = round(other, "Unanswered invitation", foreignPhoto);
+        invite(hosted, other);
+        invite(voted, owner);
+        invite(pending, owner);
+        vote(hosted, other, "Other person's rating", 5);
+        vote(voted, owner, "=1+2 <script>alert(1)</script>", 0);
+        UUID favourite = jdbc.sql("insert into templates(owner_id,name) values (:owner,'Fixture template') returning id")
+                .param("owner", other).query(UUID.class).single();
+        jdbc.sql("insert into template_favourites(account_id,template_id) values (:owner,:template)")
+                .param("owner", owner).param("template", favourite).update();
+
+        http.perform(get(EXPORT)).andExpect(status().isUnauthorized());
+        http.perform(post(EXPORT).with(actor(owner, false, false))).andExpect(status().isForbidden());
+        UUID request = request(owner);
+        assertThat(request(owner)).isEqualTo(request);
+        jobs.buildNext();
+
+        http.perform(get(MODERATION).with(actor(REVIEWER, false, false))).andExpect(status().isForbidden());
+        http.perform(get(MODERATION).with(actor(other, false, true))).andExpect(status().isForbidden());
+        http.perform(get(MODERATION).with(actor(REVIEWER, false, true)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(request.toString()));
+        http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isNotFound());
+        assertThat(mailCount()).isZero();
+
+        byte[] reviewed = http.perform(get(MODERATION + "/{id}", request).with(actor(REVIEWER, false, true)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        Map<String, byte[]> archive = zip(reviewed);
+        assertThat(archive.keySet()).containsExactly("index.html", "manifest.json", "personal-data.json",
+                "votes.csv", "media/" + photo + ".jpg");
+        var manifest = json.readTree(archive.get("manifest.json"));
+        assertThat(manifest.get("files").size()).isEqualTo(4);
+        assertThat(manifest.get("files").get(3).asText()).isEqualTo("media/" + photo + ".jpg");
+        var data = json.readTree(archive.get("personal-data.json"));
+        assertThat(data.get("Your votes").get(0).get("score").asInt()).isZero();
+        assertThat(data.get("Your votes").size()).isEqualTo(1);
+        assertThat(data.get("Account").get(0).get("email").asText()).isEqualTo(email(owner));
+        var interaction = data.get("Template interactions").get(0);
+        assertThat(interaction.get("template_id").asText()).isEqualTo(favourite.toString());
+        assertThat(interaction.get("favourite").asBoolean()).isTrue();
+        assertThat(interaction.get("saved").asBoolean()).isFalse();
+        assertThat(text(archive, "index.html")).contains("<dt>score</dt><dd>0 out of 5", "No ballot submitted",
+                "Hosted &lt;round&gt;", "media/" + photo + ".jpg", "Content-Security-Policy", favourite.toString())
+                .doesNotContain("<script>", "other_person");
+        assertThat(text(archive, "votes.csv")).contains("'=1+2", "\"0\",\"5\"");
+        assertThat(text(archive, "personal-data.json")).doesNotContain(foreignPhoto.toString(), email(other));
+
+        review(request, "APPROVE");
+        review(request, "APPROVE");
+        jobs.sendNextEmail();
+        jobs.sendNextEmail();
+
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("READY")).andExpect(jsonPath("$.expiresAt").isNotEmpty());
+        http.perform(get(EXPORT + "/{id}/file", request).with(actor(other, false, false))).andExpect(status().isNotFound());
+        byte[] downloaded = http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(content().contentType("application/zip"))
+                .andExpect(header().string("Cache-Control", "no-store, private"))
+                .andExpect(header().string("X-Accel-Buffering", "no"))
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(downloaded).isEqualTo(reviewed);
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").param("includeDataExports", "true")
+                .with(actor(owner, false, false))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.items[0].entityId").value(request.toString()))
+                .andExpect(jsonPath("$.items[0].kind").value("DATA_EXPORT_READY"));
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").param("includeDataExports", "true")
+                .with(actor(other, false, false))).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+
+        http.perform(get("/v1/activity/unread-count").with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.unreadCount").value(0));
+        http.perform(get("/v1/activity/unread-count").param("includeDataExports", "true").with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.unreadCount").value(1));
+        http.perform(post("/v1/activity/inbox/open").with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        http.perform(post("/v1/activity/inbox/open").param("includeDataExports", "true").with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].kind").value("DATA_EXPORT_READY"))
+                .andExpect(jsonPath("$.items[0].unread").value(false));
+
+        var mail = mailpit("/api/v1/messages");
+        assertThat(mail.get("total").asInt()).isEqualTo(1);
+        var message = mailpit("/api/v1/message/" + mail.get("messages").get(0).get("ID").asText());
+        assertThat(message.get("Subject").asText()).isEqualTo("Your data download is ready");
+        assertThat(message.get("To").get(0).get("Address").asText()).isEqualTo(email(owner));
+        assertThat(message.get("Text").asText()).contains("https://beta.example.test/data-download?request=" + request);
+        assertThat(message.get("Attachments").size()).isZero();
+        http.perform(get("/data-download").param("request", request.toString())).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/data-download?request=" + request)));
+
+        String key = storageKey(request);
+        http.perform(delete("/v1/me").with(actor(owner, true, false))).andExpect(status().isNoContent());
+        http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isForbidden());
+        jobs.cleanExpired();
+        missingInStorage(key);
+        assertThat(jdbc.sql("select count(*) from data_exports where id=:id")
+                .param("id", request).query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void expiredArchivesAreDeniedBeforeTheCleanupRunsAndCanBeRequestedAgain() throws Exception {
+        UUID owner = account(UUID.randomUUID(), "expiring_export");
+        UUID request = request(owner);
+        jobs.buildNext();
+        review(request, "APPROVE");
+        String key = storageKey(request);
+        jdbc.sql("update data_exports set expires_at=now()-interval '1 second' where id=:id").param("id", request).update();
+        jdbc.sql("update data_export_objects set purge_at=now() where export_id=:id").param("id", request).update();
+        http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isNotFound());
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(jsonPath("$.state").value("EXPIRED"));
+        UUID replacement = request(owner);
+        assertThat(replacement).isNotEqualTo(request);
+        assertThat(request(owner)).isEqualTo(replacement);
+        jobs.cleanExpired();
+        missingInStorage(key);
+
+        releaseBuildSlot();
+        jobs.buildNext();
+        review(replacement, "APPROVE");
+        jdbc.sql("update data_exports set expires_at=now()-interval '1 second' where id=:id").param("id", replacement).update();
+        http.perform(get(EXPORT).with(actor(owner, false, false)))
+                .andExpect(jsonPath("$.state").value("EXPIRED")).andExpect(jsonPath("$.nextRequestAt").isNotEmpty());
+        http.perform(post(EXPORT).with(actor(owner, true, false))).andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After")).andExpect(jsonPath("$.code").value("DATA_EXPORT_LIMIT"));
+        assertThat(jdbc.sql("select count(*) from data_exports where account_id=:owner")
+                .param("owner", owner).query(Integer.class).single()).isEqualTo(2);
+        jdbc.sql("update data_exports set requested_at=now()-interval '169 hours' where id=:id").param("id", request).update();
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(jsonPath("$.nextRequestAt").doesNotExist());
+        assertThat(request(owner)).isNotIn(request, replacement);
+    }
+
+    @Test
+    void competingWorkersShareOneBuildSlotAndPauseBeforeStartingTheNextArchive() throws Exception {
+        UUID first = request(account(UUID.randomUUID(), "first_export"));
+        UUID second = request(account(UUID.randomUUID(), "second_export"));
+        jdbc.sql("update data_exports set requested_at=now()-interval '1 minute' where id=:id").param("id", first).update();
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var start = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.Callable<Void> build = () -> {
+                start.await();
+                jobs.buildNext();
+                return null;
+            };
+            var firstWorker = workers.submit(build);
+            var secondWorker = workers.submit(build);
+            start.countDown();
+            firstWorker.get();
+            secondWorker.get();
+        }
+        jobs.buildNext();
+        assertThat(buildAttempts(first)).isEqualTo(1);
+        assertThat(buildAttempts(second)).isZero();
+
+        releaseBuildSlot();
+        jobs.buildNext();
+        assertThat(buildAttempts(second)).isEqualTo(1);
+    }
+
+    private int buildAttempts(UUID id) {
+        return jdbc.sql("select build_attempts from data_exports where id=:id")
+                .param("id", id).query(Integer.class).single();
+    }
+
+    private void releaseBuildSlot() {
+        jdbc.sql("update data_export_build_slot set lease_id=null, available_at=now()").update();
+    }
+
+    @Test
+    void reviewCanReferToSupportWithoutPublishingTheCandidate() throws Exception {
+        UUID owner = account(UUID.randomUUID(), "support_export");
+        UUID request = request(owner);
+        jobs.buildNext();
+        String key = storageKey(request);
+        review(request, "REFER_TO_SUPPORT");
+        jobs.cleanExpired();
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(jsonPath("$.state").value("CONTACT_SUPPORT"));
+        http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isNotFound());
+        missingInStorage(key);
+        http.perform(get(MODERATION).param("referrals", "true").with(actor(REVIEWER, false, true)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(request.toString()))
+                .andExpect(jsonPath("$[0].state").value("CONTACT_SUPPORT"));
+        http.perform(post(MODERATION + "/{id}", request).with(actor(owner, false, true))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"ALLOW_RETRY\"}"))
+                .andExpect(status().isForbidden());
+        assertThat(request(owner)).isEqualTo(request);
+        review(request, "ALLOW_RETRY");
+        review(request, "ALLOW_RETRY");
+        http.perform(get(MODERATION).param("referrals", "true").with(actor(REVIEWER, false, true)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        assertThat(request(owner)).isNotEqualTo(request);
+    }
+
+    @Test
+    void infrastructureFailureReleasesTheRequestAndRetainsItsQuotaSlot() throws Exception {
+        UUID owner = account(UUID.randomUUID(), "failed_export");
+        UUID first = request(owner);
+        failBuild(first);
+        jobs.cleanExpired();
+        UUID replacement = request(owner);
+        assertThat(replacement).isNotEqualTo(first);
+        failBuild(replacement);
+        jobs.cleanExpired();
+        http.perform(post(EXPORT).with(actor(owner, true, false))).andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("DATA_EXPORT_LIMIT"));
+    }
+
+    @Test
+    void capacityIsHeldUntilTheDownloadRequestFinishes() throws Exception {
+        UUID first = account(UUID.randomUUID(), "first_download");
+        UUID second = account(UUID.randomUUID(), "second_download");
+        UUID third = account(UUID.randomUUID(), "third_download");
+        UUID firstId = ready(first);
+        UUID secondId = ready(second);
+        UUID thirdId = ready(third);
+        var firstTransfer = holdDownload(firstId, first);
+        try {
+            http.perform(get(EXPORT + "/{id}/file", firstId).with(actor(first, false, false)))
+                    .andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "5"))
+                    .andExpect(jsonPath("$.code").value("DATA_EXPORT_TRANSFERS_BUSY"));
+            var secondTransfer = holdDownload(secondId, second);
+            try {
+                http.perform(get(EXPORT + "/{id}/file", thirdId).with(actor(third, false, false)))
+                        .andExpect(status().isTooManyRequests());
+            } finally {
+                secondTransfer.requestCompleted();
+            }
+            http.perform(get(EXPORT + "/{id}/file", thirdId).with(actor(third, false, false))).andExpect(status().isOk());
+            http.perform(get(EXPORT + "/{id}/file", thirdId).with(actor(third, false, false))).andExpect(status().isOk());
+        } finally {
+            firstTransfer.requestCompleted();
+        }
+    }
+
+    @Test
+    void deletionAndSuspensionCancelAlreadyClaimedEmails() throws Exception {
+        int before = mailCount();
+        UUID deleting = account(UUID.randomUUID(), "deleting_export");
+        UUID deleteId = ready(deleting);
+        var deleteClaim = jobs.claimReadyEmail().orElseThrow();
+        assertThat(deleteClaim.id()).isEqualTo(deleteId);
+        http.perform(delete("/v1/me").with(actor(deleting, true, false))).andExpect(status().isNoContent());
+        jobs.sendClaimedEmail(deleteClaim);
+
+        UUID suspended = account(UUID.randomUUID(), "suspended_export");
+        UUID suspendedId = ready(suspended);
+        var suspendClaim = jobs.claimReadyEmail().orElseThrow();
+        assertThat(suspendClaim.id()).isEqualTo(suspendedId);
+        jdbc.sql("update accounts set suspended_at=now() where id=:id").param("id", suspended).update();
+        jobs.sendClaimedEmail(suspendClaim);
+        assertThat(mailCount()).isEqualTo(before);
+    }
+
+    private UUID ready(UUID owner) throws Exception {
+        UUID id = request(owner);
+        releaseBuildSlot();
+        jobs.buildNext();
+        review(id, "APPROVE");
+        return id;
+    }
+
+    private void failBuild(UUID id) {
+        jdbc.sql("update data_exports set build_attempts=3 where id=:id").param("id", id).update();
+    }
+
+    private ServletRequestAttributes holdDownload(UUID id, UUID viewer) {
+        var request = new ServletRequestAttributes(new MockHttpServletRequest());
+        RequestContextHolder.setRequestAttributes(request);
+        try {
+            assertThat(jobs.download(id, viewer, false).getStatusCode().value()).isEqualTo(200);
+            return request;
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    private UUID request(UUID owner) throws Exception {
+        var response = http.perform(post(EXPORT).with(actor(owner, true, false))).andExpect(status().isAccepted())
+                .andReturn().getResponse();
+        return UUID.fromString(json.readTree(response.getContentAsByteArray()).get("id").asText());
+    }
+
+    private void review(UUID id, String decision) throws Exception {
+        http.perform(post(MODERATION + "/{id}", id).with(actor(REVIEWER, false, true))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("decision", decision))))
+                .andExpect(status().isNoContent());
+    }
+
+    private String storageKey(UUID id) {
+        return jdbc.sql("select object_id from data_exports where id=:id").param("id", id).query(UUID.class).single() + ".zip";
+    }
+
+    private void missingInStorage(String key) {
+        assertThatThrownBy(() -> s3.headObject(head -> head.bucket(EXPORTS).key(key)))
+                .isInstanceOfSatisfying(S3Exception.class, failure -> assertThat(failure.statusCode()).isEqualTo(404));
+    }
+
+    private UUID account(UUID id, String name) {
+        jdbc.sql("insert into accounts(id, auth_subject, username, display_name) values (:id, :subject, :name, :name)")
+                .param("id", id).param("subject", id.toString()).param("name", name).update();
+        return id;
+    }
+
+    private UUID addPhoto(UUID owner) throws Exception {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("insert into media_assets(id, owner_id, kind, approved_upload) values (:id, :owner, 'ROUND', true)")
+                .param("id", id).param("owner", owner).update();
+        var image = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "jpeg", image);
+        s3.putObject(put -> put.bucket(PHOTOS).key("approved/" + id + ".jpg").contentType("image/jpeg"),
+                RequestBody.fromBytes(image.toByteArray()));
+        return id;
+    }
+
+    private UUID round(UUID owner, String title, UUID photo) {
+        return jdbc.sql("""
+                insert into rounds(owner_id,title,asset_id,closes_at) values (:owner,:title,:photo,now()+interval '1 day')
+                returning id
+                """).param("owner", owner).param("title", title).param("photo", photo).query(UUID.class).single();
+    }
+
+    private void invite(UUID round, UUID voter) {
+        jdbc.sql("insert into round_recipients(round_id,user_id) values (:round,:voter)")
+                .param("round", round).param("voter", voter).update();
+    }
+
+    private void vote(UUID round, UUID voter, String prompt, int score) {
+        UUID question = jdbc.sql("""
+                insert into round_questions(round_id,position,prompt) values (:round,0,:prompt) returning id
+                """).param("round", round).param("prompt", prompt).query(UUID.class).single();
+        UUID ballot = jdbc.sql("insert into ballots(round_id,voter_id) values (:round,:voter) returning id")
+                .param("round", round).param("voter", voter).query(UUID.class).single();
+        jdbc.sql("insert into ballot_scores(ballot_id,question_id,score,round_id) values (:ballot,:question,:score,:round)")
+                .param("ballot", ballot).param("question", question).param("score", score).param("round", round).update();
+    }
+
+    private static RequestPostProcessor actor(UUID account, boolean fresh, boolean mfa) {
+        return jwt().jwt(token -> {
+            token.subject(account.toString()).claim("sid", account.toString()).claim("email", email(account))
+                    .claim("aal", mfa ? "aal2" : "aal1");
+            if (fresh) token.claim("email_code_at", List.of(Instant.now().toString()));
+        });
+    }
+
+    private static String email(UUID account) {
+        return account + "@example.test";
+    }
+
+    private int mailCount() throws Exception {
+        return mailpit("/api/v1/messages").get("total").asInt();
+    }
+
+    private tools.jackson.databind.JsonNode mailpit(String path) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://" + mailpit.getHost() + ":" + mailpit.getMappedPort(8025) + path))
+                .GET().build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        return json.readTree(response.body());
+    }
+
+    private static Map<String, byte[]> zip(byte[] bytes) throws Exception {
+        var entries = new LinkedHashMap<String, byte[]>();
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                entries.put(entry.getName(), zip.readAllBytes());
+            }
+        }
+        return entries;
+    }
+
+    private static String text(Map<String, byte[]> entries, String name) {
+        return new String(entries.get(name), StandardCharsets.UTF_8);
+    }
+}

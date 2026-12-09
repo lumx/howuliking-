@@ -94,7 +94,10 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
         action: 'VIEW',
         autoVerify: true,
         category: ['BROWSABLE', 'DEFAULT'],
-        data: ['/f/', '/r/', '/t/'].map((pathPrefix) => ({ scheme: 'https', host: api.hostname, pathPrefix })),
+        data: [
+          ...['/f/', '/r/', '/t/'].map((pathPrefix) => ({ scheme: 'https', host: api.hostname, pathPrefix })),
+          { scheme: 'https', host: api.hostname, path: '/data-download' },
+        ],
       }],
     },
     plugins: [

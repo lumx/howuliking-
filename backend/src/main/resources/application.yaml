@@ -1,4 +1,9 @@
 spring:
+  mail:
+    properties:
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.writetimeout]": 5000
   jackson:
     deserialization:
       accept-float-as-int: false
@@ -158,6 +163,8 @@ rating:
   app-scheme: howuliking
   install-url: ${RATING_INSTALL_URL:}
   support-email: ${RATING_SUPPORT_EMAIL:}
+  data-export-bucket: ${RATING_DATA_EXPORT_BUCKET:}
+  data-export-from: ${RATING_DATA_EXPORT_FROM:}
   operator-name: ${RATING_OPERATOR_NAME:how u liking?}
   ios-app-id: ${RATING_IOS_APP_ID:}
   android-package-id: ${RATING_ANDROID_PACKAGE_ID:}

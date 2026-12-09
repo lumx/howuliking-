@@ -134,6 +134,10 @@ test('only allowed in-app destinations are restored and a cold link takes preced
   assert.equal(profileReturnPath('/settings/blocked'), '/settings/blocked');
   assert.equal(profileReturnPath('/settings/email'), '/settings/email');
   assert.equal(profileReturnPath('/settings/email?verify=1'), '/settings/email?verify=1');
+  assert.equal(profileReturnPath('/data-download'), '/data-download');
+  const dataDownload = '/data-download?request=00000000-0000-4000-8000-000000000022';
+  assert.equal(profileReturnPath(dataDownload), dataDownload);
+  assert.equal(profileReturnPath(dataDownload + '&redirect=/settings'), undefined);
   assert.equal(profileReturnPath('/templates'), '/templates');
   for (const destination of ['/friends?view=requests&redirect=/settings', 'https://example.test/f/id', '//example.test', '/f/id?redirect=/settings', '/settings/email?verify=2', ['/r/example']]) {
     assert.equal(profileReturnPath(destination), undefined);

@@ -55,6 +55,7 @@ class ActivityController implements ActivityApi {
                 from visible_activity where user_id = :owner
                     and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
                     and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
+                    and kind <> 'DATA_EXPORT_READY'
                 order by created_at desc, id
                 limit 100
                 """).param("owner", owner).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
@@ -64,7 +65,7 @@ class ActivityController implements ActivityApi {
 
     @Override
     public ResponseEntity<ActivityPage> listActivityFeed(ActivityFeedView view, String cursor, String q, String ifNoneMatch,
-            Boolean includeAllVotesIn, Boolean includeRoundDelivery) {
+            Boolean includeAllVotesIn, Boolean includeRoundDelivery, Boolean includeDataExports) {
         UUID owner = CurrentAccount.id();
         PageAnchor anchor;
         try {
@@ -75,10 +76,12 @@ class ActivityController implements ActivityApi {
         }
         return conditional.of(view == ActivityFeedView.SUBMITTED_VOTES
                 ? submittedVotes(owner, anchor, q) : feedPage(owner, view, anchor, q,
-                        Boolean.TRUE.equals(includeAllVotesIn), Boolean.TRUE.equals(includeRoundDelivery)));
+                        Boolean.TRUE.equals(includeAllVotesIn), Boolean.TRUE.equals(includeRoundDelivery),
+                        view == ActivityFeedView.NOTIFICATIONS && Boolean.TRUE.equals(includeDataExports)));
     }
 
-    private ActivityPage feedPage(UUID owner, ActivityFeedView view, PageAnchor anchor, String q, boolean includeAllVotesIn, boolean includeRoundDelivery) {
+    private ActivityPage feedPage(UUID owner, ActivityFeedView view, PageAnchor anchor, String q,
+            boolean includeAllVotesIn, boolean includeRoundDelivery, boolean includeDataExports) {
         return jdbc.sql("""
                 with feed as (
                     select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
@@ -86,12 +89,14 @@ class ActivityController implements ActivityApi {
                     from visible_activity where user_id = :owner
                         and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
                         and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
+                        and (:includeDataExports or kind <> 'DATA_EXPORT_READY')
                         and (:q = '' or strpos(lower(concat_ws(' ', label, round_host_name,
                             case kind when 'ROUND_INVITE' then 'Round invite'
                             when 'ROUND_CLOSED' then 'Voting ended' when 'FIRST_BALLOT' then 'Your round has its first rating'
                             when 'ALL_VOTES_IN' then 'All votes in'
                             when 'ROUND_SENT' then 'Round sent' when 'ROUND_REMINDER' then 'Reminder to vote'
-                            when 'FRIEND_REQUEST' then 'Friend request' when 'FRIEND_ACCEPTED' then 'Friend request accepted' end)),
+                            when 'FRIEND_REQUEST' then 'Friend request' when 'FRIEND_ACCEPTED' then 'Friend request accepted'
+                            when 'DATA_EXPORT_READY' then 'Your data download is ready' end)),
                             lower(:q)) > 0)
                         and (:allStates or pending = :pending)
                         and (not :votingOnly or kind = 'ROUND_INVITE')
@@ -110,6 +115,7 @@ class ActivityController implements ActivityApi {
                 order by page.sort_at desc, page.id desc
                 """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", view != ActivityFeedView.HISTORY)
                 .param("includeAllVotesIn", includeAllVotesIn).param("includeRoundDelivery", includeRoundDelivery)
+                .param("includeDataExports", includeDataExports)
                 .param("allStates", view == ActivityFeedView.NOTIFICATIONS)
                 .param("votingOnly", view == ActivityFeedView.ACTIVE_VOTING)
                 .param("time", anchor == null ? null : anchor.time())
@@ -185,7 +191,7 @@ class ActivityController implements ActivityApi {
 
     @Override
     @Transactional
-    public ResponseEntity<ActivityPage> openActivityInbox(Boolean includeAllVotesIn, Boolean includeRoundDelivery) {
+    public ResponseEntity<ActivityPage> openActivityInbox(Boolean includeAllVotesIn, Boolean includeRoundDelivery, Boolean includeDataExports) {
         UUID owner = activeUser(true);
         boolean includeCompletion = Boolean.TRUE.equals(includeAllVotesIn);
         // Both candidate scans use the unread predicate. The write sees one statement snapshot.
@@ -197,24 +203,29 @@ class ActivityController implements ActivityApi {
                     where a.user_id = :owner and a.read_at is null
                         and (:includeAllVotesIn or a.kind <> 'ALL_VOTES_IN')
                         and (:includeRoundDelivery or a.kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
+                        and (:includeDataExports or a.kind <> 'DATA_EXPORT_READY')
                         and a.id in (select v.id from visible_activity v where v.user_id = :owner and v.read_at is null)
                 )
                 select read_at from opening
                 """).param("owner", owner).param("includeAllVotesIn", includeCompletion)
-                .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery)).query(OffsetDateTime.class).single();
+                .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery))
+                .param("includeDataExports", Boolean.TRUE.equals(includeDataExports)).query(OffsetDateTime.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(feedPage(owner, ActivityFeedView.NOTIFICATIONS, null, null, includeCompletion, Boolean.TRUE.equals(includeRoundDelivery))
+                .body(feedPage(owner, ActivityFeedView.NOTIFICATIONS, null, null, includeCompletion,
+                        Boolean.TRUE.equals(includeRoundDelivery), Boolean.TRUE.equals(includeDataExports))
                         .markedReadAt(markedAt.toString()));
     }
 
     @Override
-    public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount(Boolean includeAllVotesIn, Boolean includeRoundDelivery) {
+    public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount(Boolean includeAllVotesIn, Boolean includeRoundDelivery, Boolean includeDataExports) {
         long count = jdbc.sql("""
                 select count(*) from visible_activity where user_id = :owner and read_at is null
                     and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
                     and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
+                    and (:includeDataExports or kind <> 'DATA_EXPORT_READY')
                 """).param("owner", activeUser()).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
                 .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery))
+                .param("includeDataExports", Boolean.TRUE.equals(includeDataExports))
                 .query(Long.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ActivityUnreadCount(count));
     }

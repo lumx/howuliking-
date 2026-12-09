@@ -2,7 +2,7 @@ import { clearPhoneTemplates } from './phone-templates';
 import 'react-native-url-polyfill/auto';
 import { PropsWithChildren, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
-import { ResponseError, type Score } from '@howuliking/api-client';
+import { ResponseError, type DataExportStatus, type Score } from '@howuliking/api-client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
@@ -266,6 +266,8 @@ type SessionContextValue = {
   verifyEmailChange: (email: string, code: string, phase: 'current' | 'verification') => Promise<'invalid' | 'verified' | 'request-new-code'>;
   requestDeletionCode: () => Promise<void>;
   verifyAndDelete: (code: string) => Promise<void>;
+  requestExportCode: () => Promise<void>;
+  verifyAndRequestExport: (code: string) => Promise<DataExportStatus>;
   reloadProfile: () => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -336,6 +338,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const authFlow = useRef<FlowRef>(undefined);
   const authAttempt = useRef(0);
   const deletionFlow = useRef<DeletionFlow>(undefined);
+  const exportFlow = useRef<DeletionFlow>(undefined);
   const emailCurrentFlow = useRef<EmailChangeFlow>(undefined);
   const emailVerificationFlow = useRef<EmailVerificationFlow>(undefined);
   const cancelCode = useCallback(() => {
@@ -474,6 +477,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         emailCurrentFlow.current = undefined;
         emailVerificationFlow.current = undefined;
         deletionFlow.current = undefined;
+        exportFlow.current = undefined;
         setUser(null);
         setAccountBoundary((value) => value + 1);
       }
@@ -522,6 +526,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       authAttempt.current += 1;
       authFlow.current = undefined;
       deletionFlow.current = undefined;
+      exportFlow.current = undefined;
       emailCurrentFlow.current = undefined;
       emailVerificationFlow.current = undefined;
       if (storageError) throw storageError;
@@ -625,6 +630,18 @@ export function SessionProvider({ children }: PropsWithChildren) {
           if (!revoked && !scope.current && authAttempt.current === signedOutAttempt) setSignOutUnconfirmed(true);
         });
       }
+    }
+
+    async function requestPrivacyCode(target: typeof deletionFlow) {
+      if (demoMode) return;
+      const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
+      const current = latestSession.current;
+      if (!current || !email) throw new Error('Your session expired. Sign in again.');
+      const flow = await getFlow('/self-service/login/api?refresh=true', current.opaqueToken);
+      await submitCodeChallenge(`/self-service/login?flow=${encodeURIComponent(flow.id)}`,
+        { method: 'code', identifier: email.toLowerCase() }, current.opaqueToken);
+      requireCurrent(expected);
+      target.current = { id: flow.id, email: email.toLowerCase() };
     }
 
     return {
@@ -867,15 +884,40 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }
         return 'verified';
       },
-      async requestDeletionCode() {
-        if (demoMode) return;
-        const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
+      requestDeletionCode: () => requestPrivacyCode(deletionFlow),
+      requestExportCode: () => requestPrivacyCode(exportFlow),
+      async verifyAndRequestExport(code) {
+        const currentScope = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
         const current = latestSession.current;
-        if (!current || !email) throw new Error('Your session expired. Sign in again.');
-        const flow = await getFlow('/self-service/login/api?refresh=true', current.opaqueToken);
-        await submitCodeChallenge(`/self-service/login?flow=${encodeURIComponent(flow.id)}`, { method: 'code', identifier: email.toLowerCase() }, current.opaqueToken);
-        requireCurrent(expected);
-        deletionFlow.current = { id: flow.id, email: email.toLowerCase() };
+        const flow = exportFlow.current;
+        if (!current || !email || !flow || flow.email !== email.toLowerCase()) {
+          throw new CodeVerificationError('Request a new email code.');
+        }
+        if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
+        const token = await verifyRefreshCode(flow, code, current.opaqueToken);
+        try {
+          const fresh = flow.freshSession ?? await exchangeSessionToken(token);
+          requireCurrent(currentScope);
+          if (exportFlow.current !== flow || fresh.accountId !== currentScope.accountId) {
+            throw new CodeVerificationError('Use the code for the account requesting the download.', false, true);
+          }
+          flow.freshSession = fresh;
+          const result = await api.requestDataExport(currentScope.id, fresh.accessToken);
+          exportFlow.current = undefined;
+          return result;
+        } catch (cause) {
+          if (cause instanceof CodeVerificationError) throw cause;
+          const status = cause instanceof AuthError ? cause.status : cause instanceof ResponseError ? cause.response.status : 0;
+          if (cause instanceof ResponseError && status === 429) {
+            exportFlow.current = undefined;
+            throw cause;
+          }
+          if (status === 401 || status === 403) {
+            exportFlow.current = undefined;
+            throw new CodeVerificationError('This verification session expired. Request a new code.');
+          }
+          throw new CodeVerificationError('Couldn’t confirm the request. Try again when you’re connected.', true);
+        }
       },
       async verifyAndDelete(code) {
         if (!user) throw new Error('Your session expired. Sign in again.');

@@ -67,7 +67,7 @@ server {
         proxy_pass http://beta_api;
     }
     location = / { proxy_pass http://beta_api; }
-    location ~ ^/(child-safety|support|terms|privacy|delete-account|\.well-known/(assetlinks\.json|apple-app-site-association))$ {
+    location ~ ^/(child-safety|support|terms|privacy|delete-account|data-download|\.well-known/(assetlinks\.json|apple-app-site-association))$ {
         proxy_pass http://beta_api;
     }
     location / {

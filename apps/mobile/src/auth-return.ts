@@ -3,7 +3,7 @@ import { isNotificationId } from './push-open.ts';
 const plainPaths = new Set([
   '/activity', '/your-activity', '/templates', '/new-round', '/friends', '/friends?view=add', '/friends?view=requests',
   '/groups', '/notifications', '/profile', '/edit-profile', '/settings', '/settings/blocked', '/settings/analytics',
-  '/settings/email', '/settings/email?verify=1',
+  '/settings/email', '/settings/email?verify=1', '/data-download',
 ]);
 
 type NotificationParams = { source?: unknown; readNotificationId?: unknown; pushInvite?: unknown };
@@ -55,6 +55,8 @@ export function profileReturnPath(value: unknown) {
     source: params.get('source'), readNotificationId, pushInvite: params.get('pushInvite'),
   })) return value;
   if (path === '/activity' && value === activityReturnPath(readNotificationId)) return value;
+  const request = params.get('request');
+  if (path === '/data-download' && isNotificationId(request) && value === pathWithParams(path, { request })) return value;
   if (path === '/friends' && value === friendsReturnPath({
     view: params.get('view') ?? undefined, requestId: params.get('requestId'), readNotificationId,
   })) return value;

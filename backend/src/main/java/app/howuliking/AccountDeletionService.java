@@ -2,9 +2,6 @@ package app.howuliking;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.format.DateTimeParseException;
-import java.util.List;
 import java.util.UUID;
 
 import app.howuliking.media.MediaService;
@@ -33,15 +30,17 @@ public class AccountDeletionService {
     private final Clock clock;
     private final RestClient authAdmin;
     private final TransactionTemplate transactions;
+    private final DataExports exports;
 
     AccountDeletionService(JdbcClient jdbc, MediaService media, RoundSummaries summaries, Clock clock, TransactionTemplate transactions,
             @Value("${rating.auth-admin-url}") String url, @Value("${rating.auth-admin-token}") String token,
-            OutboundTimeouts timeouts) {
+            OutboundTimeouts timeouts, DataExports exports) {
         this.jdbc = jdbc;
         this.media = media;
         this.summaries = summaries;
         this.clock = clock;
         this.transactions = transactions;
+        this.exports = exports;
         if (url.isBlank()) {
             authAdmin = null;
             return;
@@ -56,7 +55,7 @@ public class AccountDeletionService {
 
     @Transactional
     public void delete(UUID account) {
-        if (!hasFreshCode()) {
+        if (!CurrentAccount.hasFreshEmailCode(clock.instant())) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "FRESH_CODE_REQUIRED", "Verify a new email code to delete your account.");
         }
         lockDeletion();
@@ -91,6 +90,7 @@ public class AccountDeletionService {
                 """, account) == 0) {
             return;
         }
+        exports.revoke(account);
         var affected = jdbc.sql("""
                 select r.id, r.owner_id from rounds r join (
                     select id as round_id from rounds where owner_id = :account
@@ -232,24 +232,4 @@ public class AccountDeletionService {
 
     private record AffectedRound(UUID id, UUID ownerId) {}
 
-    private boolean hasFreshCode() {
-        Object claim = CurrentAccount.jwt().getClaims().get("email_code_at");
-        if (!(claim instanceof List<?> timestamps)) {
-            return false;
-        }
-        Instant now = clock.instant();
-        Instant earliest = now.minusSeconds(300);
-        Instant latest = now.plusSeconds(30);
-        for (Object entry : timestamps) {
-            if (entry instanceof String timestamp) {
-                try {
-                    Instant verified = Instant.parse(timestamp);
-                    if (!verified.isBefore(earliest) && !verified.isAfter(latest)) return true;
-                } catch (DateTimeParseException ignored) {
-                    // A malformed timestamp cannot authorize deletion.
-                }
-            }
-        }
-        return false;
-    }
 }
