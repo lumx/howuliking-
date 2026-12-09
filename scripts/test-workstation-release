@@ -31,6 +31,41 @@ WORKSTATION_REHEARSAL_CERT=$(printf 'AB:%.0s' {1..31})AB scripts/workstation-rel
     test -s scripts/restore-push-audience.sql
 )
 
+# Verify that the invited release actually mounts every Courier template from source.
+courier_values=(-f "$work/bundle/values-production.yaml" -f "$work/bundle/values-invited.yaml"
+    -f "$work/bundle/release-values.yaml"
+    --set-string production.origin.connectorIP=10.42.0.1,production.origin.backendCIDR=10.42.0.0/24)
+for image in api migrate sender nginx kratos pgdog redis model; do
+    courier_values+=(--set-string "images.$image=registry.example.test/$image@sha256:$(printf '%064d' 1)")
+done
+helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
+    "${courier_values[@]}" > "$work/courier.yaml"
+python3 - "$work/courier.yaml" <<'PY'
+from pathlib import Path
+import sys
+
+import yaml
+
+with Path(sys.argv[1]).open() as manifest:
+    resources = {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(manifest) if doc}
+data = resources["ConfigMap", "identity-config"]["data"]
+pod = resources["Deployment", "kratos"]["spec"]["template"]["spec"]
+kratos = next(container for container in pod["containers"] if container["name"] == "kratos")
+mount = Path(next(volume["mountPath"] for volume in kratos["volumeMounts"] if volume["name"] == "config"))
+config = next(volume["configMap"] for volume in pod["volumes"] if volume["name"] == "config")
+assert config["name"] == "identity-config"
+assert yaml.safe_load(data["kratos.yaml"])["courier"]["template_override_path"] == str(mount / "courier")
+projected = {item["path"]: item["key"] for item in config["items"]}
+source = Path("config/auth")
+theme = (source / "courier/shared/email.body.theme.gotmpl").read_text()
+for flow in ("login", "registration", "verification"):
+    for template in ("subject", "body", "body.plaintext", "body.theme"):
+        path = f"courier/{flow}_code/valid/email.{template}.gotmpl"
+        expected = theme if template == "body.theme" else (source / path).read_text()
+        assert path in projected, f"Kratos does not mount {path}"
+        assert data[projected[path]] == expected, f"Kratos template differs: {path}"
+PY
+
 image=$(pinned_image blackbox)
 "$engine" run --rm --network none --entrypoint /bin/cat "$image" /bin/blackbox_exporter > "$work/blackbox_exporter"
 chmod 700 "$work/blackbox_exporter"

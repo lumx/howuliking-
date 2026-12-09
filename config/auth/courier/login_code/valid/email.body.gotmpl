@@ -1,46 +1,6 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <title>Your sign-in code</title>
-  <style>
-    :root { color-scheme: light dark; }
-    @media (prefers-color-scheme: dark) {
-      .email-background { background-color: #1C1C24 !important; }
-      .email-card { background-color: #282832 !important; border-color: #51505B !important; color: #FBF9EE !important; }
-      .email-muted { color: #C3C2CA !important; }
-      .email-accent { color: #FFDF28 !important; }
-      .email-code { background-color: #3D351B !important; border-color: #716033 !important; color: #FFDF28 !important; }
-      .email-footer { border-color: #51505B !important; }
-    }
-  </style>
-</head>
-<body class="email-background" style="margin:0;padding:0;background-color:#FAF9F3">
-  <table class="email-background" role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color:#FAF9F3">
-    <tr>
-      <td align="center" style="padding:28px 16px">
-        <table class="email-card" role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="max-width:520px;background-color:#FFFEF9;border:1px solid #CBC9C2;border-radius:20px;color:#191922;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif">
-          <tr>
-            <td style="padding:28px 24px">
-              <p style="margin:0 0 24px;font-size:20px;line-height:26px;font-weight:700">how u liking<span class="email-accent" style="color:#876500">?</span></p>
-              <h1 style="margin:0 0 10px;font-size:26px;line-height:32px;font-weight:700">Your sign-in code</h1>
-              <p class="email-muted" style="margin:0 0 20px;color:#565560;font-size:16px;line-height:24px">Enter this code in the app to sign in.</p>
-              <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0">
-                <tr>
-                  <td class="email-code" align="center" style="padding:16px 12px;background-color:#FFF5B8;border:1px solid #E5CF69;border-radius:12px;color:#211D13">
-                    <strong style="font-family:ui-monospace,SFMono-Regular,Consolas,'Courier New',monospace;font-size:32px;line-height:40px;font-weight:700;letter-spacing:4px">{{ .LoginCode }}</strong>
-                  </td>
-                </tr>
-              </table>
-              <p class="email-muted" style="margin:12px 0 0;color:#565560;font-size:14px;line-height:22px">This code expires in <strong>{{ .ExpiresInMinutes }} minutes</strong>.</p>
-              <p class="email-muted email-footer" style="margin:24px 0 0;padding-top:16px;border-top:1px solid #CBC9C2;color:#565560;font-size:14px;line-height:22px">If you didn’t request this code, you can ignore this email.</p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
+{{- template "email.layout" (dict
+  "Title" "Your sign-in code"
+  "Instruction" "Enter this code in the app to sign in."
+  "Code" .LoginCode
+  "ExpiresInMinutes" .ExpiresInMinutes
+) -}}

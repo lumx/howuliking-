@@ -84,6 +84,9 @@ async function nextCode(subject, address, requestedAt) {
       const code = details.Text?.match(/\b\d{6}\b/)?.[0];
       assert.ok(code, 'The plain-text email contains the six-digit code.');
       assert.ok(details.HTML?.includes(code), 'The HTML email contains the same code.');
+      const expiry = details.Text.match(/This code expires in (\d+ minutes)\./)?.[1];
+      assert.ok(expiry && details.HTML?.includes(`>${expiry}</strong>`),
+        'The HTML email emphasizes the same expiry duration as the plain text.');
       lastMessageByAddress.set(address, message.ID);
       if (requestedAt !== undefined) mailTimings.push(Math.round(observedAt - requestedAt));
       return code;
