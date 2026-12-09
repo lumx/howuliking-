@@ -66,6 +66,16 @@ site-telemetry:
     - {title: Span export failures in 15 minutes, expr: 'sum(increase(otelcol_exporter_send_failed_spans_total[15m]))'}
     - {title: Spans refused in 15 minutes, expr: 'sum(increase(otelcol_receiver_refused_spans_total[15m]))'}
     - {title: Free space by filesystem, hostDisk: true, expr: 'node_filesystem_avail_bytes{job="workstation-disk"} / node_filesystem_size_bytes{job="workstation-disk"}', legend: '{{mountpoint}}', unit: percentunit, wide: true}
+site-privacy:
+  folder: Diagnostics
+  title: GDPR workers
+  panels:
+    - {title: Worker scrape health, expr: 'max by (job) (up{job=~"privacy-.*worker"})', legend: '{{job}}'}
+    - {title: Queue snapshot age, expr: 'time() - max by (job) (rating_privacy_snapshot_timestamp_seconds{job=~"privacy-.*worker"})', legend: '{{job}}', unit: s}
+    - {title: Pending jobs, expr: 'max by (queue) (rating_privacy_queue_pending{job=~"privacy-.*worker"})', legend: '{{queue}}'}
+    - {title: Age of oldest pending job, expr: 'max by (queue) (rating_privacy_queue_oldest_seconds{job=~"privacy-.*worker"})', legend: '{{queue}}', unit: s}
+    - {title: Outcomes over 15 minutes, expr: 'sum by (outcome) (increase(rating_privacy_jobs_total{job=~"privacy-.*worker"}[15m]))', legend: '{{outcome}}'}
+    - {title: Mean job poll duration, expr: 'sum by (operation) (rate(rating_operation_seconds_sum{job=~"privacy-.*worker",operation=~"privacy[.].*"}[15m])) / sum by (operation) (rate(rating_operation_seconds_count{job=~"privacy-.*worker",operation=~"privacy[.].*"}[15m]))', legend: '{{operation}}', unit: s}
 site-logs:
   folder: Diagnostics
   title: Service logs

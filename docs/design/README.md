@@ -8,6 +8,7 @@ Use the gallery to compare populated screens and interactions. Open it directly 
 - Center Back and trailing actions vertically in the toolbar. Use the shared wordmark on Home and sign-in, with a separate padded question-mark tile on both backgrounds.
 - Keep the heading leading and the destination artwork trailing. Let the title wrap and drop decorative art when it runs out of room. Use the main banner on main destinations and the quieter tint on detail screens. [Banners](../../apps/mobile/src/components/gallery-art.tsx)
 - Apply `listRowInsets` once. Let the label and detail wrap in a flexible column and center trailing controls and thumbnails against that column. Reserve a consistent 48 dp target for icon-only actions. [Theme](../../apps/mobile/src/theme.ts) · [Rows](../../apps/mobile/src/components/action-row.tsx)
+- Use numbered gold, silver, and bronze medals beside the measured use counts on ranked templates. Announce the rank and count with the template preview action. [Medal artwork](icon-taxonomy.md#editing-and-delivery)
 
 ## Horizontal dividers
 
@@ -47,6 +48,13 @@ Pair a screen’s accent with its banner. Primary actions and active selections 
 
 Keep drafts, ratings and confirmed settings available during recoverable failures. Read back the saved result after an uncertain write. Clear private content when access ends. [Shared feedback](../../apps/mobile/src/components/feedback.tsx)
 
+### Filters and actions on new screens
+
+- Put a visible action label on the preview that opens the control. Include it in the accessible name of the preview and place the control before long supporting content, as in **Rate template** and **Your rating**. [Discover](screen-gallery.html#discover)
+- Keep the filter title and completion action visible when choices need to scroll. Use the same numeric precision in the results, the filter, and any in-place result updates. Apply the filter before pagination and keep the selected values in the search summary.
+- When a device save enables a server action, show which step succeeded. Keep the saved work and put a retry beside the pending action. Read back an uncertain write before retrying it. Use the same filtered result set for every continuation page.
+- If an action makes an item eligible for a sorted list, make it available on the next read. Check a rating just below a displayed cutoff, a failed save acknowledgement, and a first rating before any background refresh.
+
 ### Review error recovery
 
 Try a rejected code, a failed earlier page and an uncertain send in sequence. Check focus, the location of Retry and preservation of the original attempt. [Verify code](screen-gallery.html#verifyCode) · [Notifications](screen-gallery.html#bell) · [Interrupted send](screen-gallery.html#pendingSend)
@@ -56,7 +64,7 @@ Try a rejected code, a failed earlier page and an uncertain send in sequence. Ch
 - **Home.** Keep To vote and My rounds separate. Keep the brand, bell, and segment controls above the scrolling feed, and restore each segment's position when returning to it. Search, filters and send status scroll with the feed. Profile opens Your activity. In My rounds, place voting time left immediately after the participation count and center each thumbnail within its row. [Home](screen-gallery.html#home)
 - **Create and send.** Keep Change photo directly below the framing previews as a secondary action. Keep the focused title visible when the keyboard reduces the editor viewport. Show the unique audience in Send to. Let the footer scroll when keyboard or viewport size would hide the picker. Prepare detail and thumbnail JPEGs from the accepted framing, captions and drawings on the phone. [Composer](screen-gallery.html#draft) · [Photo editor](../../apps/mobile/src/components/round-photo-editor.tsx)
 - **Vote and results.** Keep each rating under its question and distinguish zero from unanswered. Lead results with participation and the overall average when allowed. Use score colour on the overall numeral. [Ballot and result](screen-gallery.html#result)
-- **Templates and people.** Keep artwork and actions consistent across the library, Discover, Favourites and previews. Use compact rows for search and selection. Use space for group cards and hairlines between plain friend or member rows. [Templates](screen-gallery.html#templates) · [People](screen-gallery.html#groups)
+- **Templates and people.** Use the same section heading style across My templates, Discover and Favourites. Give regular template rows 32 dp trailing thumbnails and use the shared heading and section type sizes for the first two highlight cards. Keep 48 dp action targets and let the cards grow for longer text. Use space for group cards and hairlines between plain friend or member rows. [Templates](screen-gallery.html#templates) · [People](screen-gallery.html#groups)
 
 ### Haptic feedback
 

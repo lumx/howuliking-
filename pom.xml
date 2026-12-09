@@ -16,6 +16,7 @@
     <properties>
         <java.version>25</java.version>
         <opentelemetry.version>1.67.0</opentelemetry.version>
+        <aws-sdk.version>2.59.2</aws-sdk.version>
     </properties>
     <dependencyManagement>
         <dependencies>
@@ -29,7 +30,9 @@
     <modules>
         <module>notification-events</module>
         <module>db-migrations</module>
+        <module>privacy-jobs</module>
         <module>backend</module>
         <module>notification-service</module>
+        <module>privacy-worker</module>
     </modules>
 </project>

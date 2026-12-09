@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 
 import { centeredPhotoFrame } from '../src/photo-framing.ts';
-import { activityReturnPath, friendsReturnPath, profileReturnPath, roundNotificationParams, roundReturnPath } from '../src/auth-return.ts';
+import { activityReturnPath, dataExportLink, friendsReturnPath, profileReturnPath, roundNotificationParams, roundReturnPath } from '../src/auth-return.ts';
+import { redirectSystemPath } from '../app/+native-intent.ts';
 
 const storage = new Map();
 const secureStorage = new Map();
@@ -134,6 +135,22 @@ test('only allowed in-app destinations are restored and a cold link takes preced
   assert.equal(profileReturnPath('/settings/blocked'), '/settings/blocked');
   assert.equal(profileReturnPath('/settings/email'), '/settings/email');
   assert.equal(profileReturnPath('/settings/email?verify=1'), '/settings/email?verify=1');
+  assert.equal(profileReturnPath('/data-download'), '/data-download');
+  const dataDownload = '/data-download?request=00000000-0000-4000-8000-000000000022';
+  assert.equal(profileReturnPath(dataDownload), dataDownload);
+  const token = 'A_0-'.repeat(10) + 'XYZ';
+  const emailLink = `${dataDownload}#${token}`;
+  assert.equal(profileReturnPath(emailLink), emailLink);
+  for (const scheme of ['howuliking', 'howuliking-local', 'howuliking-dev']) {
+    assert.equal(redirectSystemPath({ path: `${scheme}://${emailLink}` }), emailLink);
+    assert.equal(redirectSystemPath({ path: `${scheme}://${emailLink}#extra` }), '/data-download');
+  }
+  assert.equal(redirectSystemPath({ path: 'howuliking:///r/example' }), 'howuliking:///r/example');
+  assert.equal(profileReturnPath(emailLink + '#extra'), undefined);
+  assert.equal(profileReturnPath(emailLink + '&token=extra'), undefined);
+  assert.equal(dataExportLink(dataDownload.split('=')[1], [token, token]).token, undefined);
+  assert.equal(dataExportLink(dataDownload.split('=')[1], token).redirect, emailLink);
+  assert.equal(profileReturnPath(dataDownload + '&redirect=/settings'), undefined);
   assert.equal(profileReturnPath('/templates'), '/templates');
   for (const destination of ['/friends?view=requests&redirect=/settings', 'https://example.test/f/id', '//example.test', '/f/id?redirect=/settings', '/settings/email?verify=2', ['/r/example']]) {
     assert.equal(profileReturnPath(destination), undefined);

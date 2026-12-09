@@ -194,6 +194,10 @@ On the local Android APK, Settings showed one rule between peer rows and one bou
 
 All 239 mobile tests, TypeScript, targeted ESLint and `git diff --check` passed. Firefox rendered Notifications in both appearances and Saved round in light appearance. A Tk fixture exercised moderator report review with and without photo actions and verified one boundary before the decision buttons.
 
+## Templates layout and medals · 9 December 2026
+
+An Android 17 development client ran the updated working tree against a loopback sign-in and directory fixture. From **Profile → Templates → Discover**, the first three results showed the numbered gold, silver and bronze medals beside the expected 42, 28 and 13 measured uses in light and dark appearance. The first two medals and their use counts remained legible after restarting at 160% font scale. Tapping the first listing opened its questions, a second tap closed the preview, and adding and removing a favourite updated the control. [Templates design guide](../../design/README.md#banners-and-alignment)
+
 ## Populated workstation walkthroughs · 3 December 2026
 
 The Fedora workstation used the local Android 17 development client and the current working tree based on `36efe63`. The two walkthroughs used synthetic in-app data. The signed API runs used separate temporary Compose projects with the current API and migration JARs, Kratos, Mailpit, PostgreSQL and S3Mock. External delivery and product measurement were off.

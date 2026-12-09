@@ -108,11 +108,6 @@ public class MediaService {
                         new StoredPhoto(asset, rs.getString("kind").equals("ROUND"), rs.getBoolean("approved_upload"))).optional();
     }
 
-    public void removeAccountObjects(UUID account) {
-        jdbc.sql("select id, kind = 'ROUND' as has_thumbnail, approved_upload from media_assets where owner_id = :account")
-                .param("account", account).query(MediaService::storedPhoto).list().forEach(this::removeObjects);
-    }
-
     private record StoredPhoto(UUID id, boolean hasThumbnail, boolean approved) {}
 
     private static StoredPhoto storedPhoto(java.sql.ResultSet rs, int row) throws java.sql.SQLException {

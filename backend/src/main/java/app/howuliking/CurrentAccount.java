@@ -1,5 +1,8 @@
 package app.howuliking;
 
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -23,5 +26,23 @@ public final class CurrentAccount {
             return token;
         }
         throw new ApiFailure(HttpStatus.UNAUTHORIZED, "SIGN_IN_REQUIRED", "Sign in to continue.");
+    }
+
+    static boolean hasFreshEmailCode(Instant now) {
+        Object claim = jwt().getClaims().get("email_code_at");
+        if (!(claim instanceof List<?> timestamps)) return false;
+        Instant earliest = now.minusSeconds(300);
+        Instant latest = now.plusSeconds(30);
+        for (Object entry : timestamps) {
+            if (entry instanceof String timestamp) {
+                try {
+                    Instant verified = Instant.parse(timestamp);
+                    if (!verified.isBefore(earliest) && !verified.isAfter(latest)) return true;
+                } catch (DateTimeParseException ignored) {
+                    // A malformed claim cannot authorize a privacy action.
+                }
+            }
+        }
+        return false;
     }
 }

@@ -45,6 +45,7 @@ class MediaUploadJob {
 
     private final MediaUploads uploads;
     private final ObjectStore storage;
+    private final StagingCleanup stagingCleanup;
     private final ContentScreeningService screening;
     private final ShadowModeration shadow;
     private final VisualShadow visualShadow;
@@ -59,7 +60,7 @@ class MediaUploadJob {
     private final AtomicBoolean reconciling = new AtomicBoolean();
     private String continuation;
 
-    MediaUploadJob(MediaUploads uploads, ObjectStore storage, ContentScreeningService screening,
+    MediaUploadJob(MediaUploads uploads, ObjectStore storage, StagingCleanup stagingCleanup, ContentScreeningService screening,
                    ShadowModeration shadow, VisualShadow visualShadow, PublicationModerationService publicationModeration,
                    JdbcClient jdbc, Clock clock, BetaTelemetry telemetry,
                    @Value("${rating.photo-workers}") int workers,
@@ -68,6 +69,7 @@ class MediaUploadJob {
         this.observeOnly = observeOnly;
         this.uploads = uploads;
         this.storage = storage;
+        this.stagingCleanup = stagingCleanup;
         this.screening = screening;
         this.shadow = shadow;
         this.visualShadow = visualShadow;
@@ -298,23 +300,7 @@ class MediaUploadJob {
     }
 
     private void cleanup() {
-        var staging = jdbc.sql("""
-                with due as (
-                    select id from media_uploads where status not in ('UPLOADING', 'PROCESSING') and staging_purge_at <= now()
-                    order by staging_purge_at, id limit :batch for update skip locked
-                )
-                update media_uploads m set staging_purge_at = now() + interval '5 minutes'
-                from due where m.id = due.id returning m.id, m.kind = 'ROUND' as thumbnail
-                """).param("batch", CLEANUP_BATCH).query(MediaUploadJob::garbage).list();
-        for (var item : staging) {
-            try {
-                storage.deleteStaging(item.id(), false);
-                if (item.thumbnail()) storage.deleteStaging(item.id(), true);
-                jdbc.sql("update media_uploads set staging_purge_at = null where id = :id").param("id", item.id()).update();
-            } catch (RuntimeException failure) {
-                log.warn("Photo staging cleanup will retry (exception={})", failure.getClass().getSimpleName());
-            }
-        }
+        stagingCleanup.cleanActive(CLEANUP_BATCH);
 
         var candidates = jdbc.sql("""
                 with due as (

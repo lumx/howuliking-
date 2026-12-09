@@ -3,6 +3,7 @@ import {
   AccountsApi,
   ActivityApi,
   Configuration,
+  DataExportsApi,
   DiagnosticsApi,
   GroupsApi,
   MediaApi,
@@ -131,6 +132,16 @@ export const api = {
   deleteAccount: (sessionId: string, freshToken: string) => new AccountsApi(
     createApiConfiguration({ sessionId, freshToken }),
   ).deleteAccount(),
+  dataExport: (sessionId: string, signal?: AbortSignal) => new DataExportsApi(
+    createApiConfiguration({ sessionId }),
+  ).getDataExport({ signal }),
+  requestDataExport: (sessionId: string, freshToken: string) => new DataExportsApi(
+    createApiConfiguration({ sessionId, freshToken }),
+  ).requestDataExport(),
+  async downloadDataExport(sessionId: string, id: string, token: string, signal: AbortSignal) {
+    const client = new DataExportsApi(createApiConfiguration({ sessionId }));
+    return (await client.downloadDataExportRaw({ id, xDataExportToken: token }, { signal })).raw;
+  },
   revokeSession: (logoutToken: string, signal: AbortSignal) =>
     new AccountsApi(signOutConfiguration(logoutToken)).revokeCurrentSession({ signal }),
 

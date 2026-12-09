@@ -160,7 +160,13 @@ spec:
       ports: [{port: 8443}]
     - from: [{podSelector: {matchLabels: {app: api}}}]
       ports: [{port: 9443}]
-{{- range $target, $callers := dict "api" (list "ingress") "kratos" (list "ingress") "pgdog" (list "api" "notification-service") "redis" (list "api" "notification-service") "openmoderate" (list "api") }}
+    {{- if .Values.production.privacyWorkerImage }}
+    - from: [{podSelector: {matchExpressions: [{key: app, operator: In, values: [privacy-worker, privacy-archive-worker]}]}}]
+      ports: [{port: 9443}]
+    {{- end }}
+{{- $databaseClients := list "api" "notification-service" }}
+{{- if .Values.production.privacyWorkerImage }}{{- $databaseClients = concat $databaseClients (list "privacy-worker" "privacy-archive-worker") }}{{- end }}
+{{- range $target, $callers := dict "api" (list "ingress") "kratos" (list "ingress") "pgdog" $databaseClients "redis" (list "api" "notification-service") "openmoderate" (list "api") }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

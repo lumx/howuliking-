@@ -1,5 +1,6 @@
 package app.howuliking.templates;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -35,11 +36,31 @@ class TemplateDirectory {
                     select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=a.id)
                         or (b.blocked_id=:viewer and b.blocker_id=a.id)))
             """;
-    private static final String CARD_DELTAS = """
-            left join lateral (select sum(b.ratings) as ratings,sum(b.stars)::bigint as stars,
-                                      sum(b.favourites) as favourites
-                               from template_stat_buckets b where b.template_id=t.id) d on true
+    private static final String STAT_DELTAS = """
+            select sum(b.ratings) as ratings,sum(b.stars)::bigint as stars,sum(b.favourites) as favourites
+            from template_stat_buckets b where b.template_id=t.id
             """;
+    private static final String CARD_DELTAS = " left join lateral (" + STAT_DELTAS + ") d on true ";
+    private static final String RATING_COUNT = "(t.rating_count+coalesce(d.ratings,0))";
+    private static final String STAR_SUM = "(t.star_sum+coalesce(d.stars,0))";
+    // Compare the displayed one-decimal average using exact arithmetic.
+    private static final String MIN_RATING_FILTER = " and (select " + RATING_COUNT + ">0 and "
+            + STAR_SUM + "*20>=(ceil(:minRating*10)*2-1)*" + RATING_COUNT + " from (" + STAT_DELTAS + ") d)";
+    private static final String UNRANKED_RATINGS = """
+            join (
+                select id from (
+                    select id from templates where listed and rating_count>0
+                    union
+                    select template_id from template_stat_buckets where ratings>0
+                ) candidates
+                where not exists(select 1 from template_rankings rank where rank.id=candidates.id)
+            ) unranked on unranked.id=t.id
+            """;
+    private static final String RANKING_PRIOR = "select sum(" + STAR_SUM + ")/nullif(sum(" + RATING_COUNT + "),0) as mean"
+            + " from templates t " + AUTHORS + " left join template_stat_deltas d on d.template_id=t.id"
+            + " where t.listed and " + RATING_COUNT + ">0";
+    private static final String LIVE_RANK_SCORE = "round((" + STAR_SUM + "+5*(select mean from ranking_prior)"
+            + ")/(" + RATING_COUNT + "+5),8)";
     private static final String PORTFOLIO = """
             with editions as materialized (select id,rating_count,star_sum from templates
                     where listed and owner_id=(select id from author)),
@@ -52,7 +73,7 @@ class TemplateDirectory {
             """;
     private static final String SUMMARY = """
             t.id,t.name,t.description,t.public_token,t.listed,coalesce(a.username,'') as username,t.question_count,
-            t.rating_count+coalesce(d.ratings,0) as rating_count,t.star_sum+coalesce(d.stars,0) as star_sum,
+            """ + RATING_COUNT + " as rating_count," + STAR_SUM + " as star_sum," + """
             t.use_count,t.favourite_count+coalesce(d.favourites,0) as favourite_count,
             t.owner_id=:viewer as owned,
             (select c.id from templates c where c.owner_id=:viewer and c.source_id=t.id and c.borrowed) private_copy,
@@ -83,7 +104,8 @@ class TemplateDirectory {
                 .query((rs, n) -> new TemplateAuthorStats(rs.getInt("editions"), rs.getLong("ratings"), rs.getLong("stars"))).single();
     }
 
-    ListingPage search(UUID viewer, String q, String tags, TemplateSort sort, String author, boolean favourites, String cursor) {
+    ListingPage search(UUID viewer, String q, String tags, TemplateSort sort, String author, boolean favourites,
+            BigDecimal minRating, String cursor) {
         String term = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
         String handle = author == null ? "" : author.strip().toLowerCase(Locale.ROOT);
         if (term.startsWith("@")) {
@@ -107,35 +129,47 @@ class TemplateDirectory {
         args.put("viewer", viewer);
         args.put("term", term);
         args.put("handle", handle);
-        String scope = replay.fingerprint(viewer, term, filters, order.getValue(), handle, favourites);
+        String scope = minRating == null
+                ? replay.fingerprint(viewer, term, filters, order.getValue(), handle, favourites)
+                : replay.fingerprint(viewer, term, filters, order.getValue(), handle, favourites, minRating.stripTrailingZeros());
         var boundary = Boundary.decode(cursor, scope, order);
         if (boundary != null) {
             args.put("boundary", boundary.value());
             args.put("lastId", boundary.id());
         }
 
-        var eligibility = new StringBuilder();
-        if (handle.isEmpty()) eligibility.append(AUTHORS);
-        if (order == TemplateSort.rated) eligibility.append(" join template_rankings rank on rank.id=t.id ");
-        eligibility.append(" where t.listed and ").append(handle.isEmpty() ? VISIBLE : "t.owner_id=(select id from author)");
+        String from = " from templates t " + (handle.isEmpty() ? AUTHORS : "");
+        var eligibility = new StringBuilder(" where t.listed and ")
+                .append(handle.isEmpty() ? VISIBLE : "t.owner_id=(select id from author)");
         if (order == TemplateSort.rated) eligibility.append(" and exists(select 1 from template_ratings r where r.template_id=t.id) ");
         if (favourites) eligibility.append(" and exists(select 1 from template_favourites f where f.account_id=:viewer and f.template_id=t.id)");
 
-        String from = " from templates t " + eligibility;
         var filter = new StringBuilder();
         for (int i = 0; i < filters.size(); i++) {
             args.put("tag" + i, filters.get(i));
             filter.append(" and exists(select 1 from template_tag_memberships m where m.template_id=t.id and m.tag_id=:tag").append(i).append(")");
         }
-        String tagFilter = filter.toString();
+        if (minRating != null) {
+            args.put("minRating", minRating);
+            filter.append(MIN_RATING_FILTER);
+        }
+        String withoutTitle = filter.toString();
         if (!term.isEmpty()) filter.append(" and ").append(TITLE_MATCH);
         boolean unscoped = handle.isEmpty() && !favourites;
         String page;
-        if (order == TemplateSort.match && SIMPLE_WORD.matcher(term).matches()) {
+        if (order == TemplateSort.rated) {
+            boolean probe = unscoped && (!term.isEmpty() || filters.size() > 1);
+            String ranked = selectPage(key, from + " join template_rankings rank on rank.id=t.id " + eligibility
+                    + (boundary == null ? "" : boundary.predicate(key)), filter.toString(), probe);
+            String newlyRated = selectPage(LIVE_RANK_SCORE, from + UNRANKED_RATINGS + CARD_DELTAS + eligibility
+                    + (boundary == null ? "" : boundary.predicate(LIVE_RANK_SCORE)), filter.toString(), false);
+            page = "select * from (" + ranked + ") ranked union all select * from (" + newlyRated
+                    + ") newly_rated order by k desc,id desc limit 21";
+        } else if (order == TemplateSort.match && SIMPLE_WORD.matcher(term).matches()) {
             // For one word every non-exact match has rank 1. Give both tiers their own index order.
-            String exact = "select t.id,2 as k" + from + " and lower(t.name)=:term" + tagFilter
+            String exact = "select t.id,2 as k" + from + eligibility + " and lower(t.name)=:term" + withoutTitle
                     + tierBoundary(boundary, 2) + " order by t.id desc limit 21";
-            String remaining = selectPage("1", from + tierBoundary(boundary, 1),
+            String remaining = selectPage("1", from + eligibility + tierBoundary(boundary, 1),
                     filter + " and lower(t.name)<>:term", unscoped);
             page = "with exact_hits as materialized (" + exact + ") select * from exact_hits union all "
                     + "select * from (" + remaining + ") prefixes where (select count(*) from exact_hits)<21"
@@ -143,11 +177,12 @@ class TemplateDirectory {
         } else {
             String after = boundary == null ? "" : boundary.predicate(key);
             boolean probe = unscoped && order != TemplateSort.match && (!term.isEmpty() || filters.size() > 1);
-            page = selectPage(key, from + after, filter.toString(), probe);
+            page = selectPage(key, from + eligibility + after, filter.toString(), probe);
         }
 
         String cards = "select " + SUMMARY + ",page.k from page join templates t using(id) " + AUTHORS + CARD_DELTAS;
         String sql = "with " + (handle.isEmpty() ? "" : AUTHOR_CTE + ",")
+                + (order == TemplateSort.rated ? "ranking_prior as materialized (" + RANKING_PRIOR + ")," : "")
                 + "page as materialized (" + page + ") ";
         boolean totals = !handle.isEmpty() && cursor == null;
         if (totals) {
@@ -213,7 +248,7 @@ class TemplateDirectory {
                     case newest -> { java.time.OffsetDateTime.parse(parts[1]); yield "timestamptz"; }
                     case used -> { Long.parseLong(parts[1]); yield "bigint"; }
                     case match -> { Integer.parseInt(parts[1]); yield "integer"; }
-                    case rated -> { new java.math.BigDecimal(parts[1]); yield "numeric"; }
+                    case rated -> { new BigDecimal(parts[1]); yield "numeric"; }
                 };
                 return new Boundary(parts[1], UUID.fromString(parts[2]), cast);
             } catch (IllegalArgumentException | java.time.DateTimeException invalid) {

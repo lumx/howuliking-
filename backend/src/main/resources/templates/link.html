@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <title th:text="|${heading} · how u liking?|">how u liking?</title>
+    <script th:if="${exportLink == true}" src="/data-download-link.js" defer></script>
     <style>
         :root {
             color-scheme: light dark;
@@ -73,7 +74,8 @@
             <h2 th:text="${section.heading}"></h2>
             <p th:each="paragraph : ${section.paragraphs}" th:text="${paragraph}"></p>
         </section>
-        <a th:if="${action != null}" class="action" th:href="${action}" th:text="${actionLabel}"></a>
+        <a th:if="${action != null}" class="action" th:href="${action}" th:text="${actionLabel}"
+            th:attr="data-export-open=${exportLink == true ? 'true' : null}"></a>
         <p th:if="${installUrl != null}" class="install">
             <a th:href="${installUrl}">Install the app</a>, then go back to your message and tap the original link again.
         </p>

@@ -41,7 +41,7 @@ const journeys = [
   {name:'Profile & templates',start:['profile','templates','activity'],screens:[
     ['profile','Profile','Find a vote you cast or reopen a set of prompts.'],
     ['templates','Templates','Use an illustrated starter, preview a directory listing or create a question set.'],
-    ['discover','Discover templates','Open a template, save it and try the stars below the questions.'],
+    ['discover','Discover templates','Choose Rate template on a listing or filter the directory by minimum rating.'],
     ['activity','Your activity','Open your private saved ballot, then return to the history list.'],
     ['newTemplate','New template','Name your question set, edit its prompts and choose where to save it.'],
     ['templateOptions','Template options','Favourite a listed template or open the editor from its management buttons.'],
@@ -87,30 +87,36 @@ const summaryCards = (v, host, state) => {
 };
 function banner(label,art){return '<div class="bulletin destination-banner">'+sticker(art)+title(label)+'</div>';}
 function glyphBanner(label,glyph){return '<div class="bulletin destination-banner"><span class="banner-glyph">'+icon(glyph)+'</span>'+title(label)+'</div>';}
+const templateMedals=['gold-medal','silver-medal','bronze-medal'];
 function templateHighlight(pack,position,action,detail,attrs="",ranking){
- const rank=ranking?.label;
- const metadata=rank?[detail,questionCount(pack)].filter(Boolean).join(' · '):[questionCount(pack),detail].filter(Boolean).join(' · ');
+ const metadata=(ranking?[detail,questionCount(pack)]:[questionCount(pack),detail]).filter(Boolean).join(' · ');
  return '<button class="template-highlight" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy">'+
-   (rank?'<small class="highlight-rank">'+esc(rank)+'</small>':'')+'<strong>'+esc(pack.title)+'</strong><small>'+esc(metadata)+'</small>'+
+   (ranking?'<small class="highlight-rank"><span class="visually-hidden">Rank '+position+', </span>'+sticker(templateMedals[position-1])+
+    '<span>'+esc(ranking.uses)+'</span></small>':'')+'<strong>'+esc(pack.title)+'</strong><small>'+esc(metadata)+'</small>'+
    (ranking?.rating??'')+'</span><span class="highlight-art" aria-hidden="true">'+templateArt(pack)+'</span>'+
    (ranking?.edgeChevron?'<span class="directory-chevron">'+icon(ranking.expanded?'up':'chev')+'</span>':icon('chev'))+'</button>';
 }
 const directoryExamples=[
- {...directoryPack,author:'mika',art:'dice',uses:42,score:4.3,ratingCount:4,tags:['Games','Friends']},
+ {...directoryPack,author:'mika',art:'dice',uses:42,score:49/11,ratingCount:11,tags:['Games','Friends']},
  {...packs[1],id:'kitchen',title:'Kitchen experiment',author:'lou',uses:28,score:4.8,ratingCount:5,tags:['Cooking','Food']},
  {...packs[0],id:'karaoke',title:'Karaoke',author:'jo',uses:13,score:4.5,ratingCount:2,tags:['Friends']},
  {id:'brunch',title:'Sunday brunch',topic:'brunch',prompts:packs[1].prompts,uses:5,tags:['Brunch','Food']},
  {id:'impressions',title:'First impressions',topic:'friends',prompts:packs[2].prompts,uses:0,tags:['Friends']},
 ];
 const directorySorts=['Best match','Newest','Top rated','Most used'];
+const directoryMinimumRatings=[0,1,1.5,2,2.5,3,3.5,4,4.5,5];
 const currentTemplateSort=v=>v.query.trim()?(v.searchSort??(v.query.trim().startsWith('@')?1:0)):v.tab===2?v.favouriteSort:(v.discoverSort??v.defaultDirectorySort);
-const directoryFilterSummary=v=>[directorySorts[currentTemplateSort(v)],...v.directoryTags].join(' · ');
-const directoryFilterActive=v=>v.tab===2&&(v.directoryTags.length>0||currentTemplateSort(v)!==(v.query.trim()&&!v.query.trim().startsWith('@')?0:1));
+const directoryFilterSummary=v=>[directorySorts[currentTemplateSort(v)],v.directoryMinRating&&v.directoryMinRating+'+ stars',...v.directoryTags].filter(Boolean).join(' · ');
+const directoryFilterActive=v=>Boolean(v.directoryMinRating)||(v.tab===2&&(v.directoryTags.length>0||currentTemplateSort(v)!==(v.query.trim()&&!v.query.trim().startsWith('@')?0:1)));
 const directoryTagGroups=[['Activity',['Brunch','Cooking','Food','Games']],['Company',['Friends']]];
-function directoryRating(v,p){
+function directoryStats(v,p){
  const mine=v.directoryRatings.get(p.id), count=(p.ratingCount??0)+Number(Boolean(mine));
  const sum=Math.round((p.score??0)*(p.ratingCount??0))+(mine??0);
- return count?icon('star')+(sum/count).toFixed(1)+'/5 · '+count+' '+(count===1?'rating':'ratings'):'No ratings yet';
+ return {count,average:count?Math.round(sum*10/count)/10:0};
+}
+function directoryRating(v,p){
+ const {count,average}=directoryStats(v,p);
+ return count?icon('star')+average.toFixed(1)+'/5 · '+count+' '+(count===1?'rating':'ratings'):'No ratings yet';
 }
 function directoryRatingSection(v,p){
  if(p.id===v.personalTemplate?.id)return '';
@@ -119,10 +125,10 @@ function directoryRatingSection(v,p){
   '<div class="scale template-rating-stars">'+[1,2,3,4,5].map(n=>button(icon('star'),'rateDirectory-'+p.id+':'+n,n<=stars?'filled':'',
    'aria-label="'+n+' out of 5" aria-pressed="'+(n===stars)+'"')).join('')+'</div>'+
   (stars?button('Remove rating','removeDirectoryRating-'+p.id,'ghost'):''):
-  '<p class="sub">Save this template to leave a rating.</p>');
+  '<p class="sub">Save this template to leave a rating.</p>'+button('Save to phone to rate','saveDirectory-'+p.id,'secondary'));
 }
-function directoryPreviewActions(p){
- return button('Use template','useDirectory-'+p.id)+button('Save to phone','saveDirectory-'+p.id,'secondary');
+function directoryPreviewActions(v,p){
+ return button('Use template','useDirectory-'+p.id)+(v.directorySaves.has(p.id)?button('Save to phone','saveDirectory-'+p.id,'secondary'):'');
 }
 function galleryDirectory(v,q){
  const favourites=v.tab===2,sort=currentTemplateSort(v);
@@ -130,41 +136,51 @@ function galleryDirectory(v,q){
   (q.startsWith('@')?p.author===q.slice(1):p.title.toLowerCase().includes(q))&&v.directoryTags.every(tag=>p.tags.includes(tag)));
  if(favourites&&v.ownFavourite&&v.personalTemplate?.title.toLowerCase().includes(q)&&
   v.directoryTags.every(tag=>v.personalTemplate.tags?.includes(tag.toLowerCase())))entries=[{...v.personalTemplate,uses:0},...entries];
+ if(v.directoryMinRating)entries=entries.filter(item=>directoryStats(v,item).average>=v.directoryMinRating);
  if(sort===1)entries.reverse();
- if(sort===2)entries=entries.filter(item=>item.score).sort((a,b)=>b.score-a.score);
+ if(sort===2)entries=entries.filter(item=>directoryStats(v,item).count)
+  .sort((a,b)=>directoryStats(v,b).average-directoryStats(v,a).average);
  const results=entries.map((p,i)=>{
   const rank=i<3&&(!favourites||(!q&&sort===3&&p.uses>0))?i+1:undefined, uses=p.uses+' measured '+(p.uses===1?'use':'uses');
   const open=v.directoryPreview===p.id, attrs='aria-expanded="'+open+'"', action='previewDirectory-'+p.id;
   const heart=favouriteButton(p.id===v.personalTemplate?.id?v.ownFavourite:v.directoryFavourites.has(p.id),
    p.id===v.personalTemplate?.id?'toggleOwnFavourite':'favouriteDirectory-'+p.id);
   const rating='<small class="directory-rating">'+directoryRating(v,p)+'</small>';
+  const {count,average}=directoryStats(v,p);
+  const rateAction=open||p.id===v.personalTemplate?.id?'':v.directoryRatings.has(p.id)?'Edit your rating':'Rate template';
+  const rateCue=rateAction?'<small class="directory-rate-action">'+rateAction+'</small>':'';
   const compact='<button class="directory-compact" data-act="'+action+'" '+attrs+'><span><strong>'+esc(p.title)+'</strong><small>'+
-   questionCount(p)+' · '+uses+'</small>'+rating+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
+   questionCount(p)+' · '+uses+'</small>'+rating+rateCue+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
   const chevron=favourites||rank?'':button(icon(open?'up':'chev'),action,'directory-chevron','tabindex="-1" aria-hidden="true"');
   return '<article class="directory-card'+(rank?'':' plain-row')+'"><div class="template-listing" '+(rank?'data-rank="'+rank+'"':'')+'>'+
    (rank?templateHighlight(p,rank,action,p.author?'@'+p.author:'',attrs,{
-    label:['1st','2nd','3rd'][i]+' · '+uses,rating:favourites?'':rating,edgeChevron:true,expanded:open
-   }):favourites?smallPack(p,action,sort===3?uses:p.score?'Template rating '+p.score+' out of 5':'',attrs):compact)+heart+chevron+'</div>'+
-   (open?templateQuestions(p)+directoryRatingSection(v,p)+directoryPreviewActions(p):'')+'</article>';
+    uses,rating:(favourites?'':rating)+rateCue,edgeChevron:true,expanded:open
+   }):favourites?smallPack(p,action,[sort===3?uses:count?'Template rating '+average.toFixed(1)+' out of 5':'',rateAction].filter(Boolean).join(' · '),attrs):compact)+heart+chevron+'</div>'+
+   (open?directoryRatingSection(v,p)+templateQuestions(p)+directoryPreviewActions(v,p):'')+'</article>';
  }).join('');
- return results?'<p class="section">'+(favourites?'Favourited listings':'From the directory')+'</p>'+results:notice(favourites?'No matching favourites.':'No matching templates.');
+ return results?'<p class="section">'+(favourites?'Favourited listings':'From the directory')+'</p>'+results:
+  notice(favourites?'No matching favourites.':'No matching templates.')+
+  (q||v.directoryTags.length||v.directoryMinRating||directoryFilterActive(v)?button('Clear search and filters','clearDirectoryFilters','secondary'):'');
 }
 function templateSortDialog(v){
  const sort=currentTemplateSort(v),descriptions=['Exact title matches come first. Available only for title searches.','Shows the most recently listed templates first.',
   'Ranks rated templates by their average and number of ratings.','Shows templates with the most measured round uses first.'];
- return '<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Filter and sort">'+
-  '<header><h3>Filter and sort</h3></header><h4>Sort by</h4><div class="choice-list">'+directorySorts.map((label,i)=>
+ return '<div class="template-overlay"><div class="template-dialog directory-filter-dialog" role="dialog" aria-modal="true" aria-label="Filter and sort">'+
+  '<header><h3>Filter and sort</h3></header><div class="directory-filter-body"><h4>Sort by</h4><div class="choice-list">'+directorySorts.map((label,i)=>
    '<label class="pick"><span>'+label+(v.tab!==2&&i===v.defaultDirectorySort?' · Default':'')+
    (i===0?'<small class="sub">Available for title searches.</small>':'')+'</span><input type="radio" name="directory-sort-'+v.key+'" data-template-sort="'+i+'" '+
    (sort===i?'checked ':'')+(!i&&(!v.query.trim()||v.query.trim().startsWith('@'))?'disabled':'')+'></label>').join('')+'</div>'+
   '<p class="sub directory-sort-description">'+descriptions[sort]+'</p>'+
   (v.tab===2?'':button('Set as my default','saveDirectoryDefault','secondary',sort?'':'disabled'))+
+  '<section class="directory-tag-section"><h4>Minimum rating</h4><div class="mock-tags">'+directoryMinimumRatings.map(value=>
+   button(value?value+'+ stars':'Any rating','directoryMinRating-'+value,'secondary filter-chip',
+    'aria-pressed="'+(value===(v.directoryMinRating??0))+'"')).join('')+'</div></section>'+
   '<section class="directory-tag-section"><div class="spaced"><h4>Filter by tag</h4><span class="sub">'+v.directoryTags.length+' of 3 selected</span></div>'+
   directoryTagGroups.map(([group,tags])=>'<p class="sub">'+group+'</p><div class="mock-tags">'+tags.map(tag=>{
    const active=v.directoryTags.includes(tag);
    return button(icon(active?'check':tag.toLowerCase())+tag,'directoryTag-'+tag,'secondary filter-chip','aria-pressed="'+active+'"'+
     (!active&&v.directoryTags.length===3?' disabled':''));
-  }).join('')+'</div>').join('')+'</section>'+button('Done','closeDirectorySort','ghost')+'</div></div>';
+  }).join('')+'</div>').join('')+'</section></div>'+button('Done','closeDirectorySort','ghost')+'</div></div>';
 }
 function eventRow(person,label,detail,action,when){
   return '<button class="eventrow" data-act="'+action+'">'+avatar(person)+'<span><strong>'+esc(label)+'</strong><small>'+esc(detail)+'</small>'+
@@ -361,7 +377,7 @@ function galleryScreen(v,s){
  case 'sharedQuestions':{
   const p=v.sharedDirectoryTemplate??directoryExamples[0];
   return title('Shared template')+cover(p)+(p.author?'<p class="sub">@'+esc(p.author)+'</p>':'')+
-   '<p class="sub directory-rating">'+directoryRating(v,p)+'</p>'+templateQuestions(p)+directoryRatingSection(v,p)+directoryPreviewActions(p);
+   '<p class="sub directory-rating">'+directoryRating(v,p)+'</p>'+directoryRatingSection(v,p)+templateQuestions(p)+directoryPreviewActions(v,p);
  }
  case 'pendingSend':return title('Delivery unconfirmed')+'<img class="photo" src="'+photo+'" alt="Photo from the pending round"><h3>Friday night set</h3>'+notice('We couldn’t confirm whether your round was sent.')+button('Check delivery','checkSend');
  case 'sending':return title('Sending round')+'<div class="sending-photo"><img class="photo" src="'+photo+'" alt="Round photo">'+
@@ -527,6 +543,15 @@ function galleryAction(v,action){
  }
  if(action==='openDirectorySort'||action==='closeDirectorySort'){v.templateSortOpen=action==='openDirectorySort';render(v);return true;}
  if(action==='saveDirectoryDefault'){v.defaultDirectorySort=currentTemplateSort(v);v.discoverSort=undefined;render(v);return true;}
+ if(action.startsWith('directoryMinRating-')){
+   v.directoryMinRating=Number(action.slice('directoryMinRating-'.length))||undefined;
+   v.directoryPreview=null;render(v);
+   v.el.querySelector('[data-act="'+action+'"]')?.focus();return true;
+ }
+ if(action==='clearDirectoryFilters'){
+   v.query='';v.directoryTags=[];v.directoryMinRating=undefined;v.directoryPreview=null;
+   v.discoverSort=undefined;v.favouriteSort=1;v.searchSort=undefined;render(v);return true;
+ }
  if(action.startsWith('directoryTag-')){
    const tag=action.slice('directoryTag-'.length);
    v.directoryTags=v.directoryTags.includes(tag)?v.directoryTags.filter(value=>value!==tag):[...v.directoryTags,tag];

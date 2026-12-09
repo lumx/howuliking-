@@ -75,6 +75,7 @@ function SettingsContent() {
       </RowGroup>
       <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Privacy</Text>
       <RowGroup>
+        <ActionRow icon="mail-outline" label="Download my data" onPress={() => open('/data-download')} />
         <ActionRow icon="ban-outline" label="Blocked accounts" onPress={() => open('/settings/blocked')} />
         {appDiagnosticsAvailable || crashReportingAvailable
           ? <ActionRow icon="pulse-outline" label="Diagnostic sharing" onPress={() => open('/settings/diagnostics')} /> : null}

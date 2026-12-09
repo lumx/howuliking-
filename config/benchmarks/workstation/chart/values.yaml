@@ -118,6 +118,8 @@ production:
   umamiHealthURL: ""
   secretsOnly: false  # First production install, before the Flyway hook can use its credentials.
   apiReplicas: 1
+  privacyWorkerImage: ""  # Pin separately from images.api to keep jobs running through API rollouts.
+  privacyWorkerCaConfigMap: ""  # Optional public origin CA in root.crt.
   senderReplicas: 1
   senderMode: subscriptions-only
 device:

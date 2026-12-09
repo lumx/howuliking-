@@ -1,4 +1,12 @@
 spring:
+  mail:
+    properties:
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.writetimeout]": 5000
+      "[mail.smtp.auth]": ${RATING_PRIVACY_SMTP_AUTH:false}
+      "[mail.smtp.ssl.enable]": ${RATING_PRIVACY_SMTP_SSL:false}
+      "[mail.smtp.ssl.checkserveridentity]": true
   jackson:
     deserialization:
       accept-float-as-int: false
@@ -99,6 +107,10 @@ management:
         otlp:
           endpoint: ${RATING_OTLP_TRACES_URL:http://127.0.0.1:4318/v1/traces}
 rating:
+  privacy-jobs:
+    enabled: ${RATING_PRIVACY_JOBS_ENABLED:false}
+    archive-enabled: ${RATING_PRIVACY_ARCHIVE_ENABLED:true}
+    maintenance-enabled: ${RATING_PRIVACY_MAINTENANCE_ENABLED:true}
   api-admission:
     max-in-flight: ${RATING_API_MAX_IN_FLIGHT:32}
     max-reads: ${RATING_API_MAX_READS:20}
@@ -158,6 +170,9 @@ rating:
   app-scheme: howuliking
   install-url: ${RATING_INSTALL_URL:}
   support-email: ${RATING_SUPPORT_EMAIL:}
+  data-export-bucket: ${RATING_DATA_EXPORT_BUCKET:}
+  data-export-from: ${RATING_DATA_EXPORT_FROM:}
+  privacy-mail-from: ${RATING_PRIVACY_MAIL_FROM:${rating.data-export-from:}}
   operator-name: ${RATING_OPERATOR_NAME:how u liking?}
   ios-app-id: ${RATING_IOS_APP_ID:}
   android-package-id: ${RATING_ANDROID_PACKAGE_ID:}

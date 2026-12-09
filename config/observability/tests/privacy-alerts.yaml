@@ -1,0 +1,38 @@
+rule_files:
+  - ../alerts.yaml
+evaluation_interval: 1m
+tests:
+  - name: A waiting archive alerts after its queue age threshold
+    interval: 1m
+    input_series:
+      - series: 'rating_privacy_queue_oldest_seconds{job="privacy-archive-worker",queue="archive"}'
+        values: '1799 1801x7 0'
+      - series: 'rating_privacy_queue_oldest_seconds{job="privacy-worker",queue="review"}'
+        values: '3600x9'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PrivacyQueueOverdue
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: PrivacyQueueOverdue
+        exp_alerts:
+          - exp_labels: {queue: archive, severity: warning}
+            exp_annotations: {summary: "A privacy request has exceeded its queue age threshold"}
+      - eval_time: 9m
+        alertname: PrivacyQueueOverdue
+        exp_alerts: []
+  - name: A healthy scrape can expose a stopped database poll
+    interval: 1m
+    input_series:
+      - series: 'up{job="privacy-worker"}'
+        values: '1x19'
+      - series: 'rating_privacy_snapshot_timestamp_seconds{job="privacy-worker",lane="maintenance"}'
+        values: '60x19'
+      - series: 'rating_privacy_snapshot_timestamp_seconds{job="privacy-archive-worker",lane="archive"}'
+        values: '0+60x19'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: PrivacyQueueSnapshotStale
+        exp_alerts:
+          - exp_labels: {job: privacy-worker, severity: warning}
+            exp_annotations: {summary: "No recent privacy queue check on the primary"}

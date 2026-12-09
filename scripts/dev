@@ -29,7 +29,7 @@ compose() {
 }
 
 maven() {
-    backend/mvnw -q -ntp -f pom.xml -pl notification-events,db-migrations -am install -DskipTests
+    backend/mvnw -q -ntp -f pom.xml -pl notification-events,db-migrations,privacy-jobs -am install -DskipTests
     (cd backend && ./mvnw --batch-mode --no-transfer-progress "$@")
 }
 
@@ -67,7 +67,7 @@ prepare_local() {
 }
 
 build_apps() {
-    for spec in migrate:migrate api:api-local notification-service:notification-service; do
+    for spec in migrate:migrate api:api-local notification-service:notification-service privacy-worker:privacy-worker; do
         podman build -q --target "${spec#*:}" -t "localhost/howuliking-${spec%:*}:local" . >/dev/null
     done
 }
@@ -88,7 +88,7 @@ case "${1:-}" in
         if [[ "$1" == deps:up ]]; then
             bash scripts/observability app-targets host
             compose stop api
-            compose up -d --wait notification-service s3mock auth-ingress
+            compose up -d --wait notification-service privacy-worker privacy-archive-worker s3mock auth-ingress
         else
             bash scripts/observability app-targets compose
             moderator=$(compose --profile moderation ps --all --quiet openmoderate)
@@ -148,7 +148,7 @@ case "${1:-}" in
         ;;
     logs)
         load_local_env
-        compose logs --tail=30 -f api notification-service migrate postgres pgdog s3mock 2>&1 |
+        compose logs --tail=30 -f api privacy-worker privacy-archive-worker notification-service migrate postgres pgdog s3mock 2>&1 |
             awk 'tolower($0) ~ /(^|[^[:alpha:]])(error|fatal|panic)([^[:alpha:]]|$)/ { print; fflush() }'
         ;;
     api:generate)

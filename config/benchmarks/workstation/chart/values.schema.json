@@ -116,6 +116,8 @@
       "type": "object",
       "required": ["apiReplicas", "senderReplicas"],
       "properties": {
+        "privacyWorkerImage": {"type": "string", "pattern": "^$|^.+@sha256:[a-f0-9]{64}$"},
+        "privacyWorkerCaConfigMap": {"type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
         "productAnalytics": {
           "type": "object",
           "additionalProperties": false,

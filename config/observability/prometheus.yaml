@@ -22,6 +22,20 @@ scrape_configs:
     file_sd_configs:
       - files: [/etc/prometheus/targets/notifications.json]
         refresh_interval: 5s
+  - job_name: privacy-worker
+    metrics_path: /actuator/prometheus
+    authorization:
+      credentials_file: /etc/prometheus/scrape-token
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/privacy-worker.json]
+        refresh_interval: 5s
+  - job_name: privacy-archive-worker
+    metrics_path: /actuator/prometheus
+    authorization:
+      credentials_file: /etc/prometheus/scrape-token
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/privacy-archive-worker.json]
+        refresh_interval: 5s
   - job_name: redis
     scrape_interval: 30s
     scrape_timeout: 5s

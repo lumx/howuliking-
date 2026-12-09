@@ -13,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.ModelAndView;
 
 @Controller
@@ -59,7 +60,20 @@ class LinkPages {
         }
         return ResponseEntity.ok(Map.of("applinks", Map.of("details", List.of(
                 Map.of("appIDs", List.of(appId), "components", List.of(
-                        Map.of("/", "/f/*"), Map.of("/", "/r/*"), Map.of("/", "/t/*")))))));
+                        Map.of("/", "/f/*"), Map.of("/", "/r/*"), Map.of("/", "/t/*"),
+                        Map.of("/", "/data-download")))))));
+    }
+
+    @GetMapping("/data-download")
+    ModelAndView dataDownload(@RequestParam(name = "request", defaultValue = "") String request,
+            jakarta.servlet.http.HttpServletResponse response) {
+        privatePage(response);
+        boolean validRequest = request.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
+        String path = validRequest ? "/data-download?request=" + request : "/data-download";
+        response.setHeader("Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
+        return page("Download my data", "Open the app and sign in to check your download.",
+                appLink(path), "Open how u liking?").addObject("exportLink", validRequest);
     }
 
     @GetMapping("/f/{token:[a-zA-Z0-9_-]{8,128}}")
@@ -169,6 +183,11 @@ class LinkPages {
                                 You can delete your account from Settings or request deletion on this website. We use service
                                 providers for hosting, email delivery, photo screening and push notifications. Moderation reports
                                 are retained for 90 days after submission. Operational backups have a 30-day retention period.
+                                """),
+                        new Section("Access a copy of your data", """
+                                In the app, open Profile, Settings and privacy, then Download my data. After your copy
+                                is ready, you have 72 hours to download it. If you cannot sign in or need additional
+                                records, use Contact support on this page to request a copy.
                                 """),
                         new Section("Product analytics", """
                                 Where offered, optional beta product analytics helps us improve round creation, voting speed

@@ -81,7 +81,7 @@ json.dump([{"targets": addresses.split(",")}] if addresses else [], sys.stdout)'
 update_targets() {
     local group="${2:-metrics}" action="$1" name enabled=""
     [[ "$action" != up ]] || enabled=true
-    for name in redis postgres host alertmanager alloy; do
+    for name in redis postgres host alertmanager alloy privacy-worker privacy-archive-worker; do
         [[ -f "$OBS_SECRETS_DIR/targets/$name.json" ]] || write_target "$name" ""
     done
     if [[ "$group" == metrics || "$group" == full ]]; then
@@ -108,6 +108,8 @@ case "$1" in
         esac
         write_target spring "${APP_METRICS_TARGETS:-${APP_METRICS_TARGET:-$api}}"
         write_target notifications "${NOTIFICATION_METRICS_TARGETS-notification-service:8081}"
+        write_target privacy-worker privacy-worker:8082
+        write_target privacy-archive-worker privacy-archive-worker:8082
         exit ;;
     sender-target)
         case "$2" in

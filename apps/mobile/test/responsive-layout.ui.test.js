@@ -160,8 +160,12 @@ test('a podium card adapts to its own width in a narrower container', async () =
   assert.equal(fixture.thumbnail, true);
 });
 
-test('Discover podium cards show their ordinal and measured use count at large text sizes', async () => {
-  for (const [position, count, label] of [[1, 42, '1st · 42 measured uses'], [2, 28, '2nd · 28 measured uses'], [3, 1, '3rd · 1 measured use']]) {
+test('Discover podium cards retain their medals and measured use counts at large text sizes', async () => {
+  for (const [position, count, medal, label] of [
+    [1, 42, 'gold-medal', '42 measured uses'],
+    [2, 28, 'silver-medal', '28 measured uses'],
+    [3, 1, 'bronze-medal', '1 measured use'],
+  ]) {
     init(1.6);
     fixture.copy = new Set();
     const mounted = await mountProvider(TemplateHighlight, () => null, {
@@ -169,7 +173,7 @@ test('Discover podium cards show their ordinal and measured use count at large t
     });
     try {
       assert.ok(fixture.copy.has(label));
-      assert.equal(fixture.sticker, undefined);
+      assert.equal(fixture.sticker, medal);
       assert.equal(fixture.thumbnail, undefined);
     } finally { await mounted.close(); }
   }

@@ -49,7 +49,7 @@ For a release-mode check without Metro, run `./scripts/dev ios:release [simulato
 
 The Maven reactor packages the API, notification worker, shared event contract and one migration job. The root Dockerfile builds the `api-local`, `notification-service` and `migrate` targets from source. Build the hosted API with `docker build --target api .` and select `dev` or `prod` at runtime.
 
-Daily startup uses one PostgreSQL database and schema. The migration job validates its Flyway history and applies pending versions on the primary before either application starts. Both processes use PgDog and share Redis. Compose uses the fixture sender. To debug the API on the Mac, run `./scripts/dev deps:up`, then `./scripts/dev backend local`. Keep that terminal open while debugging. Stop the host process before returning to `./scripts/dev up`. Run `./scripts/dev migrate` to apply the same job independently. [Sender architecture](docs/adr/done/0005-push-notification-service.md)
+Daily startup uses one PostgreSQL database and schema. The migration job validates its Flyway history and applies pending versions on the primary. The API, notification service and privacy workers connect through PgDog. The API and notification service share Redis for push. Compose uses the fixture sender. To debug the API on the Mac, run `./scripts/dev deps:up`, then `./scripts/dev backend local`. Keep that terminal open while debugging. Stop the host process before returning to `./scripts/dev up`. Run `./scripts/dev migrate` to apply the same job independently. [Sender architecture](docs/adr/done/0005-push-notification-service.md) · [Privacy worker](docs/runbooks/privacy-worker.md)
 
 Local builds leave push delivery off. To exercise registration on the simulators, start the local backend with `RATING_PUSH_ENABLED=true ./scripts/dev up` and build with `LOCAL_PUSH_FIXTURE=true ./scripts/dev ios:release` or `LOCAL_PUSH_FIXTURE=true ./scripts/dev android:apk --prebuild`. The fixture uses the OS permission dialog and a synthetic token. The local backend never starts the Firebase worker. Omit the fixture flag to check push-unavailable behavior. Notification preferences and the Activity feed still work. Local backend logs rotate under `backend/.data/logs/backend.log`. To surface errors only in the terminal while keeping the full application log:
 
@@ -168,12 +168,17 @@ Open **Redis health and capacity** to see whether Prometheus can reach the expor
 
 For local Compose runs without a sender, leave `NOTIFICATION_METRICS_TARGETS` empty. The production Helm release requires one API and one notification-service replica and discovers their metrics automatically when site monitoring is enabled. For a multi-replica local rehearsal, configure one stable host and port per process, comma-separated. Rerun the metrics launcher after changing explicit targets. Hosted workers can set `RATING_LOG_FILE` to a stable per-replica path on the volume Alloy tails. Local Compose uses the container hostname to avoid concurrent writes to one file. Retire logs from decommissioned replicas according to the deployment’s retention policy.
 
+## GDPR worker
+
+The API records authenticated export and deletion requests in PostgreSQL. The standalone `privacy-worker` Maven project runs archive generation and maintenance in separate private processes, using the same queue records as the API. Both connect through PgDog. Deploy the worker image independently of the API image. [Build, recovery and monitoring](docs/runbooks/privacy-worker.md)
+
 ## Verify
 
 | Scope | Command | What it exercises |
 | --- | --- | --- |
 | App and services | `./scripts/dev check` | Generated API client, Java API and worker tests, UI icon assets, mobile types, lint, and both mobile suites |
 | API or worker | `./scripts/dev backend:verify -pl backend -am` or `./scripts/dev backend:verify -pl notification-service -am` | Spring integration with disposable dependencies. Add `-Dtest=RoundBallotApiTest` to the API command to target the ballot suite. |
+| GDPR worker | `backend/mvnw -pl privacy-worker -am package` and `./scripts/dev backend:verify -pl backend -am -Dtest=DataExportFlowTest,AccountLifecycleApiTest` | Standalone worker packaging, durable queue recovery, bounded archive cleanup, and deletion receipts. |
 | Pure mobile logic | `pnpm --filter @howuliking/mobile test:node` | Logic and tooling that run without Expo |
 | Expo behavior | `pnpm --filter @howuliking/mobile test:ui` | Rendered routes, components, providers, and native boundaries. Add a test path to focus the run or `--coverage` for a report in `apps/mobile/coverage/`. |
 | Moderation desktop | `python3 -m unittest discover -s apps/moderation -p 'test_*.py'` | Tk rule editing and report triage. On headless Linux, run through `xvfb-run -a`. |

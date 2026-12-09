@@ -23,8 +23,7 @@ type HighlightProps = PropsWithChildren<{
 }>;
 
 const medals = { 1: 'gold-medal', 2: 'silver-medal', 3: 'bronze-medal' } as const;
-const ordinals = { 1: '1st', 2: '2nd', 3: '3rd' } as const;
-const artworkSizes = { 1: 84, 2: 52, 3: 32 } as const;
+const artworkSizes = { 1: 64, 2: 48, 3: undefined } as const;
 const posterInk = '#211E28';
 const chevronSize = 16;
 
@@ -42,20 +41,17 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
   const trailingChevron = !libraryPreview && !inlineChevron && !edgeChevron;
   const banner = position !== 3;
   const rowStyle = position === 1 ? styles.first : position === 2 ? styles.second : styles.third;
-  const padding = position === 1 ? styles.firstPadding : position === 2 ? styles.secondPadding : styles.thirdPadding;
-  const discoveryStyle = position === 1 ? styles.discoveryFirst : position === 2 ? styles.discoverySecond : styles.discoveryThird;
-  const discoveryHero = discovery && position === 1;
   const chevron = <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'}
     size={chevronSize} color={banner ? posterInk : colors.muted} />;
 
   const content = <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     onLayout={preview ? onLayout : undefined}
-    style={[styles.content, padding, libraryPreview && styles.previewContent, edgeChevron && styles.withEdgeChevron]}>
+    style={[styles.content, banner ? styles.bannerPadding : styles.thirdPadding,
+      libraryPreview && styles.previewContent, edgeChevron && styles.withEdgeChevron]}>
     <View style={styles.copy}>
       {useCount !== undefined && <View style={styles.labelRow}>
-        {!discovery && <Sticker kind={medals[position]} size={34} />}
+        <Sticker kind={medals[position]} size={28} />
         <Text style={[styles.useCount, banner && styles.posterText]}>
-          {discovery ? `${ordinals[position]} · ` : ''}
           {useCount.toLocaleString()} measured {useCount === 1 ? 'use' : 'uses'}
         </Text>
         {inlineChevron && chevron}
@@ -68,12 +64,12 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
       {children}
     </View>
     {(!compact || trailingChevron) && <View style={styles.trailing}>
-      {!compact && <TemplateThumbnail template={template} size={discoveryHero ? 80 : artworkSizes[position]} />}
+      {!compact && <TemplateThumbnail template={template} size={artworkSizes[position]} />}
       {trailingChevron && chevron}
     </View>}
   </View>;
 
-  return <View onLayout={preview ? undefined : onLayout} style={[styles.row, rowStyle, discovery && discoveryStyle,
+  return <View onLayout={preview ? undefined : onLayout} style={[styles.row, rowStyle,
     cornerAction && position !== 1 && styles.rowWithCornerAction, libraryPreview && styles.libraryRow]}>
     {banner && <PosterHalftone />}
     {preview ? <Pressable accessibilityRole="button" accessibilityLabel={preview.label}
@@ -108,25 +104,21 @@ const useStyles = themedStyles(colors => ({
   cornerAction: { position: 'absolute', top: 0, end: 0, zIndex: 1 },
   pressed: { opacity: 0.7 },
   libraryRow: { paddingEnd: spacing.xs },
-  firstPadding: { padding: spacing.md },
-  secondPadding: { padding: 12 },
+  bannerPadding: { padding: 12 },
   thirdPadding: { paddingVertical: spacing.xs, paddingHorizontal: spacing.sm },
   previewContent: { paddingEnd: 0 },
   withEdgeChevron: { paddingEnd: spacing.xs },
-  first: { minHeight: 150, borderRadius: radius.surface, borderWidth: 1,
+  first: { minHeight: 128, borderRadius: radius.surface, borderWidth: 1,
     borderColor: posterInk, backgroundColor: colors.rose },
-  second: { minHeight: 98, borderRadius: radius.control, borderWidth: 1,
+  second: { minHeight: 96, borderRadius: radius.surface, borderWidth: 1,
     borderColor: posterInk, backgroundColor: colors.lavender },
-  third: { minHeight: 64, borderStartWidth: 3, borderStartColor: '#B87649' },
-  discoveryFirst: { minHeight: 148 },
-  discoverySecond: { minHeight: 98 },
-  discoveryThird: { minHeight: 74, borderRadius: 2 },
+  third: { minHeight: 64, borderRadius: 2, borderStartWidth: 3, borderStartColor: '#B87649' },
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   useCount: { ...typography.caption, color: colors.muted, fontWeight: '700', flex: 1 },
   copy: { minWidth: 0, flex: 1, gap: spacing.xs },
   title: { ...typography.item, color: colors.ink, flex: 1 },
-  heroTitle: { fontSize: 32, lineHeight: 35, letterSpacing: -1.5, fontWeight: '900', color: posterInk },
-  bannerTitle: { ...typography.heading, color: posterInk },
+  heroTitle: { ...typography.heading, fontWeight: '800', color: posterInk },
+  bannerTitle: { ...typography.section, color: posterInk },
   detail: { ...typography.caption, color: colors.muted },
   posterText: { color: posterInk },
   discoveryPosterDetail: { color: '#514450' },

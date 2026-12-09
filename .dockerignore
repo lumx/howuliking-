@@ -12,6 +12,12 @@
 !notification-service/
 !notification-service/pom.xml
 !notification-service/src/main/**
+!privacy-jobs/
+!privacy-jobs/pom.xml
+!privacy-jobs/src/main/**
+!privacy-worker/
+!privacy-worker/pom.xml
+!privacy-worker/src/main/**
 !db-migrations/
 !db-migrations/pom.xml
 !db-migrations/src/main/**

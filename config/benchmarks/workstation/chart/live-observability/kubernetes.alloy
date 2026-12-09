@@ -26,7 +26,7 @@ discovery.relabel "logs" {
   }
   rule {
     source_labels = ["__meta_kubernetes_pod_container_name"]
-    regex = "(api|notification-service|storage|kratos|nginx|openmoderate|pgdog|redis|openbao|external-secrets|cert-controller|webhook|grafana|alloy|loki|tempo|prometheus|alertmanager|redis-exporter|postgres-exporter|blackbox)"
+    regex = "(api|notification-service|privacy-worker|privacy-archive-worker|storage|kratos|nginx|openmoderate|pgdog|redis|openbao|external-secrets|cert-controller|webhook|grafana|alloy|loki|tempo|prometheus|alertmanager|redis-exporter|postgres-exporter|blackbox)"
     action = "keep"
   }
   rule {
@@ -88,6 +88,16 @@ loki.process "infrastructure" {
       stage.regex {
         source = "courier_message"
         expression = `^(?P<signal>Unable to (?:get email template from message|get email body from template|dial SMTP connection|send email using SMTP connection)\.)$`
+      }
+    }
+    stage.match {
+      selector = "{job=~\"privacy-(archive-)?worker\"}"
+      stage.json {
+        expressions = { message = "message" }
+      }
+      stage.regex {
+        source = "message"
+        expression = "^(?P<signal>Privacy queue snapshot unavailable|Data export generation deferred|Data export email deferred|Data export storage cleanup deferred|Data export temporary cleanup deferred|Account deletion cleanup failed|Account deletion completion email deferred)"
       }
     }
     stage.output {

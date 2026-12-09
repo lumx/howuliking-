@@ -67,7 +67,7 @@ server {
         proxy_pass http://beta_api;
     }
     location = / { proxy_pass http://beta_api; }
-    location ~ ^/(child-safety|support|terms|privacy|delete-account|\.well-known/(assetlinks\.json|apple-app-site-association))$ {
+    location ~ ^/(child-safety|support|terms|privacy|delete-account|data-download|data-download-link\.js|\.well-known/(assetlinks\.json|apple-app-site-association))$ {
         proxy_pass http://beta_api;
     }
     location / {
@@ -109,9 +109,12 @@ server {
         default_type application/json;
     }
     # WORKSTATION_PRIVATE_MEDIA
-    location ~ "^/admin/identities/[0-9a-fA-F-]{36}$" {
+    location ~ "^/admin/identities/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$" {
         include /run/beta-secrets/admin-authorization.conf;
-        limit_except DELETE { deny all; }
+        if ($args != "") { return 404; }
+        limit_except GET DELETE { deny all; }
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "private, no-store" always;
         proxy_pass_request_headers off;
         proxy_pass_request_body off;
         proxy_set_header Host $host;

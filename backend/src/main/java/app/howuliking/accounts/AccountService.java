@@ -28,7 +28,7 @@ public class AccountService {
                 "select exists (select 1 from accounts where auth_subject = ?)", Boolean.class, subject))) {
             jdbc.update("""
                     insert into accounts(id, auth_subject, display_name) values (?, ?, coalesce(?, ''))
-                    on conflict (auth_subject) do nothing
+                    on conflict do nothing
                     """, accountId, subject, initialName(token));
         }
         return accountId;

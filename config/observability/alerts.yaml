@@ -55,6 +55,29 @@ groups:
         for: 2m
         labels: {severity: warning}
         annotations: {summary: "No successful Umami reconciliation for the enabled exporter"}
+  - name: privacy
+    rules:
+      - alert: PrivacyQueueSnapshotStale
+        expr: time() - max by (job) (rating_privacy_snapshot_timestamp_seconds{job=~"privacy-.*worker"}) > 600
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "No recent privacy queue check on the primary"}
+      - alert: PrivacyQueueOverdue
+        expr: |
+          max by (queue) (rating_privacy_queue_oldest_seconds{job=~"privacy-.*worker",queue="archive"}) > 1800
+          or max by (queue) (rating_privacy_queue_oldest_seconds{job=~"privacy-.*worker",queue="review"}) > 86400
+          or max by (queue) (rating_privacy_queue_oldest_seconds{job=~"privacy-.*worker",queue="erasure"}) > 3600
+          or max by (queue) (rating_privacy_queue_oldest_seconds{job=~"privacy-.*worker",queue=~".*_email"}) > 7200
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "A privacy request has exceeded its queue age threshold"}
+      - alert: PrivacyWorkerRetries
+        expr: |
+          sum by (outcome) (increase(rating_privacy_jobs_total{job=~"privacy-.*worker",outcome=~".*_failed"}[30m])) >= 3
+          or sum by (operation) (increase(rating_operation_seconds_count{job=~"privacy-.*worker",operation=~"privacy[.].*",outcome="error"}[30m])) >= 3
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Recurring privacy worker failures"}
   - name: redis
     rules:
       - alert: RedisExporterScrapeUnavailable

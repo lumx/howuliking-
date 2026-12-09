@@ -5,14 +5,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DiscoveryApi, TemplatesApi, type Listing, type ListingPage, type PublicTemplate, type TemplateSort } from '@howuliking/api-client';
 import { apiBaseUrl, createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
-import { matchesPublicSnapshot, savePhoneCopy } from '@/phone-templates';
+import { matchesPublicSnapshot, savePhoneCopy, savePhoneSnapshot, syncReceipt, type PhoneTemplate } from '@/phone-templates';
 import { templateRow } from '@/use-directory';
 import { copyOrRetryTemplate } from '@/save-template';
-import { Button, ButtonRow, Divider, ErrorState, FormSection, KeyboardLayout, Notice, RowGroup, SearchField } from './ui';
+import { Button, ButtonRow, Divider, ErrorState, FormSection, iconButtonSize, KeyboardLayout, Notice, RowGroup, SearchField } from './ui';
 import { searchDebounceMs } from '@/client-policy';
 import { Dialog } from './dialog';
 import { SafetyReportDialog } from './safety-report-dialog';
 import { ChoiceRow } from './action-row';
+import { FilterChip } from './filter-chip';
 import { GalleryIcon } from './gallery-icon';
 import { TemplateHighlight, TemplatePreviewChevron, templatePositions, type TemplatePosition } from './listing-podium';
 import { StarPicker } from './star-score';
@@ -36,14 +37,18 @@ const sortDescriptions: Record<TemplateSort, string> = {
   used: 'Shows templates with the most measured round uses first.',
 };
 const sorts = Object.keys(sortLabels) as TemplateSort[];
+const minimumRatings = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 type DefaultSort = Exclude<TemplateSort, 'match'>;
 const defaultDiscoverSort: DefaultSort = 'used';
 
 function isDefaultSort(value: string | null): value is DefaultSort {
   return value !== null && value !== 'match' && Object.hasOwn(sortLabels, value);
 }
+function roundedRating(sum: number, count: number) {
+  return Math.round(sum * 10 / count) / 10;
+}
 function ratingSummary(subject: 'Template' | 'Portfolio', sum: number, count: number) {
-  return count ? `${subject} rating ${(sum / count).toFixed(1)} out of 5 (${count} ${count === 1 ? 'rating' : 'ratings'})`
+  return count ? `${subject} rating ${roundedRating(sum, count).toFixed(1)} out of 5 (${count} ${count === 1 ? 'rating' : 'ratings'})`
     : `No ${subject.toLowerCase()} ratings yet`;
 }
 
@@ -60,6 +65,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
   const [expanded, setExpanded] = useState(Boolean(initial));
   const [detail, setDetail] = useState(initial);
   const [confirmedInteraction, setConfirmedInteraction] = useState<Partial<Pick<Listing, 'favourited' | 'myRating'>>>();
+  const [pendingRatingCopy, setPendingRatingCopy] = useState<PhoneTemplate>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<{ message: string; retryRead?: boolean }>();
   const [notice, setNotice] = useState('');
@@ -144,6 +150,21 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
       await read();
     }
   }
+  async function saveForRating() {
+    const fresh = await read();
+    if (!fresh?.listing?.listed || fresh.listing.owned || !current()) return;
+    if (!fresh.listing.saved) {
+      const copy = pendingRatingCopy ?? savePhoneSnapshot(owner, fresh);
+      setPendingRatingCopy(copy);
+      await syncReceipt(owner, sessionId, copy, { signal });
+      if (!current()) return;
+      const saved = { ...fresh.listing, saved: true };
+      setDetail({ ...fresh, listing: saved });
+      onChange?.(saved);
+    } else if (!pendingRatingCopy) return;
+    setPendingRatingCopy(undefined);
+    setNotice('Saved in My templates.');
+  }
   function changeRating(value?: number) {
     void act(async () => {
       if (value) await directory.rateTemplate({ shareId, templateStars: { stars: value } });
@@ -167,23 +188,27 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
   </View>;
   const count = `${row.questionCount} ${row.questionCount === 1 ? 'question' : 'questions'}`;
   const rating = row.listed ? ratingSummary('Template', row.starSum, row.ratingCount) : undefined;
+  const canRate = row.listed && !row.owned;
+  const ratingAction = canRate && !expanded ? (row.myRating ? 'Edit your rating' : 'Rate template') : undefined;
+  const saveToRate = canRate && !row.saved;
   const uses = `${row.useCount.toLocaleString()} measured ${row.useCount === 1 ? 'use' : 'uses'}`;
   const listDetail = [count, showUses && uses, rating].filter(Boolean).join(' · ');
   const compactDetail = podiumList ? [count, uses].filter(Boolean).join(' · ') : listDetail;
   const highlightDetail = [row.author && '@' + row.author, count, !podiumList && showUses && uses, !podiumList && rating].filter(Boolean).join(' · ');
   const label = podiumList
-    ? [position && `Rank ${position}`, row.name, uses, highlightDetail, rating].filter(Boolean).join(', ')
-    : [row.name, row.description, listDetail, ...row.tagIds.map(templateTagLabel)].filter(Boolean).join(', ');
+    ? [position && `Rank ${position}`, row.name, uses, highlightDetail, rating, ratingAction].filter(Boolean).join(', ')
+    : [row.name, row.description, listDetail, ...row.tagIds.map(templateTagLabel), ratingAction].filter(Boolean).join(', ');
   const togglePreview = () => {
     setExpanded(!expanded);
     if (!expanded) void act(async () => { await read(); });
   };
   const poster = position === 1 || position === 2;
+  const ratingShortcut = ratingAction && <Text style={[styles.ratingAction, poster && styles.posterRating]}>{ratingAction}</Text>;
   const ratingBadge = discovery && row.listed ? <View style={styles.ratingBadge}>
     {row.ratingCount > 0 && <GalleryIcon name="star" size={14} color={poster ? bannerInk : colors.ink} />}
     <Text style={[styles.meta, styles.ratingText, poster && styles.posterRating]}>
       {row.ratingCount > 0
-        ? `${(row.starSum / row.ratingCount).toFixed(1)}/5 · ${row.ratingCount.toLocaleString()} ${row.ratingCount === 1 ? 'rating' : 'ratings'}`
+        ? `${roundedRating(row.starSum, row.ratingCount).toFixed(1)}/5 · ${row.ratingCount.toLocaleString()} ${row.ratingCount === 1 ? 'rating' : 'ratings'}`
         : 'No ratings yet'}
     </Text>
   </View> : null;
@@ -200,12 +225,11 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
       detail={highlightDetail} expanded={expanded} discovery={discovery}
       preview={{ label, onPress: togglePreview, disabled: working, trailingAction: favourite }}>
       {discovery ? ratingBadge : !podiumList && <TemplateTags ids={row.tagIds} />}
+      {ratingShortcut}
     </TemplateHighlight> : <View style={styles.summaryRow}>
       <Pressable accessibilityRole="button" accessibilityLabel={label}
         accessibilityHint={expanded ? 'Close preview' : 'Preview questions'} accessibilityState={{ expanded, disabled: working }}
-        disabled={working} style={({ pressed }) => [styles.summary, compact && styles.compactSummary,
-          discovery && compact && styles.discoverySummary, pressed && styles.pressed]} onPress={togglePreview}>
-        {!compact && <TemplateThumbnail template={row} />}
+        disabled={working} style={({ pressed }) => [styles.summary, pressed && styles.pressed]} onPress={togglePreview}>
         <View style={styles.fill}>
           <Text style={styles.heading}>{row.name}</Text>
           {compact ? <Text style={styles.meta}>{compactDetail}</Text> : <>
@@ -214,8 +238,9 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
             <TemplateTags ids={row.tagIds} />
           </>}
           {ratingBadge}
+          {ratingShortcut}
         </View>
-        {compact && <TemplateThumbnail template={row} size={26} />}
+        <TemplateThumbnail template={row} />
         {!discovery && <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'} size={16} color={colors.muted} />}
       </Pressable>
       {favourite}
@@ -234,25 +259,31 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
         disabled={working} onPress={() => { setNotice(''); setError(undefined); setReporting(true); }} />}
     </View>}
     {expanded && detail && <View style={styles.expandedContent}>
+      {canRate && <FormSection title="Your rating">
+        {saveToRate ? (pendingRatingCopy ? (
+          <Notice tone="info" message="Saved on this phone. Finish syncing to rate this template."
+            action={{ label: 'Retry sync', disabled: working, onPress: () => void act(saveForRating) }} />
+        ) : <>
+          <Text style={styles.body}>Save this template to leave a rating.</Text>
+          <Button label="Save to phone to rate" variant="secondary" disabled={working} onPress={() => void act(saveForRating)} />
+        </>) : <>
+          <StarPicker label={row.name} value={row.myRating} disabled={working} onChange={changeRating} />
+          {row.myRating && <Button label="Remove rating" variant="ghost" disabled={working} onPress={() => changeRating()} />}
+        </>}
+      </FormSection>}
       <FormSection title="Questions in this set"><View>
         {detail.questions.map((prompt, i) => <View key={i} style={[styles.prompt, i < detail.questions.length - 1 && styles.promptDivider]}
           accessible accessibilityLabel={`Question ${i + 1}, ${prompt}`}>
           <Text style={[styles.body, styles.fill]}>{prompt}</Text><Text style={styles.heading}>{i + 1}</Text>
         </View>)}
       </View></FormSection>
-      {row.listed && !row.owned && <FormSection title="Your rating">
-        {row.saved ? <>
-          <StarPicker label={row.name} value={row.myRating} disabled={working} onChange={changeRating} />
-          {row.myRating && <Button label="Remove rating" variant="ghost" disabled={working} onPress={() => changeRating()} />}
-        </> : <Text style={styles.body}>Save this template to leave a rating.</Text>}
-      </FormSection>}
       {row.listed && <Text style={styles.meta}>{[uses, `${row.favouriteCount} ${row.favouriteCount === 1 ? 'favourite' : 'favourites'}`].filter(Boolean).join(' · ')}</Text>}
       {detail.sourceShareId && <Button label={'Based on ' + detail.sourceTitle} variant="ghost"
         onPress={() => router.push({ pathname: '/t/[id]', params: { id: detail.sourceShareId! } })} />}
       <View style={styles.expandedActions}>
         <ButtonRow>
           <Button label="Use template" disabled={working} onPress={() => void act(() => save(true))} />
-          {!row.owned && <Button label="Save to phone" variant="secondary" disabled={working} onPress={() => void act(() => save(false))} />}
+          {!row.owned && !saveToRate && <Button label="Save to phone" variant="secondary" disabled={working} onPress={() => void act(() => save(false))} />}
         </ButtonRow>
         {!row.owned && !row.privateCopyId && <Button label="Save privately online" variant="secondary" disabled={working} onPress={() => void act(async () => {
           await copyOrRetryTemplate(new TemplatesApi(config), owner, shareId);
@@ -288,6 +319,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   const styles = useStyles();
   const [q, setQ] = useState(initialAuthor ? '@' + initialAuthor : '');
   const [tags, setTags] = useState<string[]>([]);
+  const [minRating, setMinRating] = useState<number>();
   const [browseSort, setBrowseSort] = useState<DefaultSort>();
   const [searchSort, setSearchSort] = useState<TemplateSort>();
   const [defaultSort, setDefaultSort] = useState<{ owner: string; sort: DefaultSort }>();
@@ -346,7 +378,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
     if (hasSearch) setSearchSort(next);
     else if (isDefaultSort(next)) setBrowseSort(next);
   }
-  const queryKey = JSON.stringify([sessionId, query, tags, sort, favourites]);
+  const queryKey = JSON.stringify([sessionId, query, tags, sort, favourites, minRating]);
   const [page, setPage] = useState<ListingPage & { queryKey: string }>();
   const [error, setError] = useState<{ message: string; cursor?: string }>();
   const [loading, setLoading] = useState(false);
@@ -361,7 +393,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
     setLoading(true); setError(undefined);
     try {
       const fresh = await new DiscoveryApi(createApiConfiguration({ sessionId })).searchListings(
-        { q: query, tags: tags.join(','), sort, favourites, cursor }, { signal });
+        { q: query, tags: tags.join(','), sort, favourites, minRating, cursor }, { signal });
       if (current()) setPage(previous => {
         if (!cursor) return { ...fresh, queryKey };
         if (!previous || previous.queryKey !== queryKey || previous.nextCursor !== cursor) return previous;
@@ -378,7 +410,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
     } finally {
       if (current()) { loadingPage.current = false; setLoading(false); }
     }
-  }, [sessionId, query, tags, sort, favourites, queryKey]);
+  }, [sessionId, query, tags, sort, favourites, minRating, queryKey]);
   const retry = useFocusedReload(useCallback(() => {
     if (!canLoad) return;
     const request = new AbortController();
@@ -420,8 +452,9 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
   const highlightList = !favourites || !hasSearch;
   const signal = active.current?.signal;
   const next = () => { if (active.current && currentPage?.nextCursor) void read(active.current.signal, currentPage.nextCursor); };
-  const filtersApplied = sort !== baseSort || tags.length > 0;
-  const filterSummary = [sortLabels[sort], ...tags.map(templateTagLabel)].join(' · ');
+  const filtersApplied = sort !== baseSort || tags.length > 0 || minRating !== undefined;
+  const filterSummary = [sortLabels[sort], minRating === undefined ? undefined : `${minRating}+ stars`, ...tags.map(templateTagLabel)]
+    .filter(Boolean).join(' · ');
   const heading = favourites ? (rankedFavourites ? 'Most-used templates' : 'Favourited listings') : 'From the directory';
   const emptyMessage = sort === 'rated'
     ? (favourites ? 'No rated favourites match.' : 'No rated templates match.')
@@ -433,7 +466,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
         keyboardShouldPersistTaps="handled" onEndReached={error ? undefined : next} ListHeaderComponent={<>{header}
           <SearchField label={favourites ? 'Search templates' : 'Search titles or @username'} value={q} onChangeText={changeQuery}
             filter={{ label: `Filter and sort · ${filterSummary}`, summary: filterSummary,
-              active: favourites && filtersApplied, onPress: openFilters }} />
+              active: minRating !== undefined || (favourites && filtersApplied), onPress: openFilters }} />
           {currentPage?.authorTemplateCount !== undefined && <Text style={styles.body}>
             {`@${author} · ${currentPage.authorTemplateCount} ${currentPage.authorTemplateCount === 1 ? 'template' : 'templates'} · ${ratingSummary('Portfolio', currentPage.authorStarSum ?? 0, currentPage.authorRatingCount ?? 0)}`}
           </Text>}
@@ -441,7 +474,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
             if (page) void refreshPortfolio(); else retry();
           } }} />}
           {Boolean(currentPage?.items.length) && <Text accessibilityRole="header" dynamicTypeRamp="title3"
-            style={[styles.section, rankedFavourites && styles.podiumHeading]}>
+            style={styles.section}>
             {heading}
           </Text>}
         </>}
@@ -465,7 +498,9 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
                 void refreshPortfolio();
               }}
               onChange={row => setPage(p => p && ({ ...p,
-                items: !row.listed || (favourites && !row.favourited) || (sort === 'rated' && row.ratingCount === 0)
+                items: !row.listed || (favourites && !row.favourited)
+                  || ((sort === 'rated' || minRating !== undefined) && row.ratingCount === 0)
+                  || (minRating !== undefined && roundedRating(row.starSum, row.ratingCount) < minRating)
                   ? p.items.filter(t => t.id !== row.id)
                   : p.items.map(t => t.id === row.id ? row : t),
               }))} />
@@ -475,7 +510,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
           : !error && !loading && !portfolioError && currentPage ? <View style={styles.card}>
             <Text style={styles.body}>{emptyMessage}</Text>
             {(filtersApplied || hasSearch) && <Button label="Clear search and filters" variant="secondary" onPress={() => {
-              changeQuery(''); setTags([]); setBrowseSort(undefined);
+              changeQuery(''); setTags([]); setBrowseSort(undefined); setMinRating(undefined);
             }} />}
           </View> : undefined}
         ListFooterComponent={error?.cursor ? <Notice message={error.message} action={{ label: 'Retry', onPress: () => {
@@ -497,6 +532,13 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
         onPress={() => { if (isDefaultSort(sort)) void saveDefault(sort); }} />}
       {defaultError && <Notice transient message={defaultError} />}
       {defaultNotice && <Notice message={defaultNotice} tone="success" />}
+      <FormSection title="Minimum rating">
+        <View accessibilityRole="radiogroup" accessibilityLabel="Minimum rating" style={styles.ratingFilters}>
+          <FilterChip label="Any rating" checked={minRating === undefined} onPress={() => setMinRating(undefined)} />
+          {minimumRatings.map(value => <FilterChip key={value} label={`${value}+ stars`} checked={minRating === value}
+            onPress={() => setMinRating(value)} />)}
+        </View>
+      </FormSection>
       <TagPicker inline sessionId={sessionId} value={tags} onChange={setTags} />
     </Dialog>}
   </>;
@@ -507,16 +549,15 @@ const useStyles = themedStyles(colors => ({
   card: { paddingVertical: spacing.sm, gap: spacing.xs },
   listCard: listRowInsets,
   summaryRow: { flexDirection: 'row', alignItems: 'center' },
-  summary: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 55 },
-  compactSummary: { minHeight: 48, gap: spacing.sm },
-  discoverySummary: { paddingStart: spacing.sm },
+  summary: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: iconButtonSize },
   pressed: { opacity: 0.72 },
-  section: { ...typography.caption, color: colors.ink, fontWeight: '800', marginTop: spacing.sm },
-  podiumHeading: { ...typography.section, marginTop: spacing.md },
+  section: { ...typography.section, color: colors.ink, marginTop: spacing.md },
   sortDescription: { ...typography.caption, color: colors.muted, marginTop: spacing.sm, minHeight: 2 * typography.caption.lineHeight },
   metadata: { gap: spacing.sm },
   ratingBadge: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   ratingText: { flexShrink: 1 },
+  ratingAction: { ...typography.caption, color: colors.action, fontWeight: '700' },
+  ratingFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   posterRating: { color: bannerInk },
   expandedContent: { gap: spacing.md, marginVertical: spacing.sm },
   expandedActions: { gap: spacing.xs },

@@ -449,9 +449,10 @@ class ActivityAndPushApiTest extends ActivityApiFixture {
         http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(owner.toString())
                 .claim("sid", UUID.randomUUID().toString()).claim("email_code_at", java.util.List.of(Instant.now().toString())))))
                 .andExpect(status().isNoContent());
-        assertThat(intentCount()).isZero();
         assertThat(jdbc.sql("select count(*) from push_deliveries").query(Long.class).single()).isZero();
         assertThat(jdbc.sql("select count(*) from push_devices").query(Long.class).single()).isZero();
+        erasures.finishDeletion();
+        assertThat(intentCount()).isZero();
         assertThat(jdbc.sql("select count(*) from notification_preferences").query(Long.class).single()).isZero();
         performJson(put("/v1/devices/{id}", second).with(newSession), "{\"fcmToken\":\"late-refresh\"}").andExpect(status().isForbidden());
     }

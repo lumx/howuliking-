@@ -1,0 +1,102 @@
+spring:
+  application:
+    name: privacy-worker
+  profiles:
+    default: local
+    group:
+      dev: deployed
+      prod: deployed
+  main:
+    keep-alive: true
+  flyway.enabled: false
+  datasource:
+    url: ${RATING_JDBC_URL}
+    username: ${RATING_DB_USER}
+    password: ${RATING_DB_PASSWORD}
+    hikari:
+      schema: ${RATING_DB_SCHEMA:howuliking}
+      maximum-pool-size: ${RATING_DB_POOL_SIZE:2}
+      minimum-idle: 0
+      connection-timeout: 3000
+      validation-timeout: 1000
+      data-source-properties:
+        connectTimeout: 3
+        socketTimeout: ${RATING_DB_SOCKET_TIMEOUT_SECONDS:8}
+  mail:
+    properties:
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.writetimeout]": 5000
+      "[mail.smtp.auth]": ${RATING_PRIVACY_SMTP_AUTH:false}
+      "[mail.smtp.ssl.enable]": ${RATING_PRIVACY_SMTP_SSL:false}
+      "[mail.smtp.ssl.checkserveridentity]": true
+
+server:
+  port: 8082
+  shutdown: graceful
+  tomcat:
+    threads:
+      min-spare: 1
+      max: 4
+management:
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health:
+    probes.enabled: true
+    group.readiness.include: readinessState,db
+    show-details: never
+  metrics.distribution.percentiles-histogram.rating.operation: true
+  otlp.metrics.export.enabled: false
+  logging.export.otlp.enabled: false
+  tracing:
+    sampling.probability: ${RATING_TRACING_SAMPLE_RATE:1.0}
+    export.otlp.enabled: ${RATING_TRACING_EXPORT:false}
+    baggage.enabled: false
+    propagation:
+      consume: []
+      produce: [w3c]
+  opentelemetry.tracing.export.otlp.endpoint: ${RATING_OTLP_TRACES_URL:http://127.0.0.1:4318/v1/traces}
+
+logging:
+  structured.format.console: ${RATING_LOG_CONSOLE_FORMAT:logstash}
+  file.name: ${RATING_LOG_FILE:}
+
+rating:
+  account-erasure-poll-ms: ${RATING_ACCOUNT_ERASURE_POLL_MS:10000}
+  public-url: ${RATING_PUBLIC_URL}
+  scrape-token: ${RATING_SCRAPE_TOKEN:}
+  data-export-bucket: ${RATING_DATA_EXPORT_BUCKET:}
+  privacy-mail-from: ${RATING_PRIVACY_MAIL_FROM:${RATING_DATA_EXPORT_FROM:}}
+  auth-admin-url: ${RATING_AUTH_ADMIN_URL:}
+  auth-admin-token: ${RATING_AUTH_ADMIN_TOKEN:}
+  storage-endpoint: ${RATING_STORAGE_ENDPOINT:}
+  storage-upload-endpoint: ${RATING_STORAGE_UPLOAD_ENDPOINT:}
+  storage-path-style: ${RATING_STORAGE_PATH_STYLE:false}
+  storage-region: ${RATING_STORAGE_REGION:}
+  storage-bucket: ${RATING_STORAGE_BUCKET:}
+  storage-access-key: ${RATING_STORAGE_ACCESS_KEY:}
+  storage-secret-key: ${RATING_STORAGE_SECRET_KEY:}
+  outbound:
+    storage-call-ms: ${RATING_STORAGE_CALL_MS:8000}
+    moderation-connect-ms: 3000
+    moderation-read-ms: 15000
+    auth-admin-connect-ms: ${RATING_AUTH_ADMIN_CONNECT_MS:5000}
+    auth-admin-read-ms: ${RATING_AUTH_ADMIN_READ_MS:10000}
+  privacy-jobs:
+    enabled: ${RATING_PRIVACY_JOBS_ENABLED:true}
+    archive-enabled: ${RATING_PRIVACY_ARCHIVE_ENABLED:true}
+    maintenance-enabled: ${RATING_PRIVACY_MAINTENANCE_ENABLED:true}
+
+---
+spring:
+  config.activate.on-profile: local
+  datasource:
+    url: ${RATING_JDBC_URL:jdbc:postgresql://127.0.0.1:${RATING_PGDOG_PORT:6432}/${RATING_DB_NAME:howuliking}}
+    username: ${RATING_DB_USER:howuliking}
+    password: ${RATING_DB_PASSWORD:local-development}
+rating:
+  public-url: ${RATING_PUBLIC_URL:http://localhost:8080}
+  storage-endpoint: ${RATING_STORAGE_ENDPOINT:http://127.0.0.1:9090}
+  storage-region: ${RATING_STORAGE_REGION:us-east-1}
+  storage-bucket: ${RATING_STORAGE_BUCKET:howuliking-local}
+  storage-access-key: ${RATING_STORAGE_ACCESS_KEY:local-development}
+  storage-secret-key: ${RATING_STORAGE_SECRET_KEY:local-development}

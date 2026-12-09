@@ -14,6 +14,17 @@ scrape_configs:
         port: {{ index $spec 1 }}
   {{- end }}
   {{- end }}
+  {{- if .Values.production.privacyWorkerImage }}
+  {{- range $name := list "privacy-worker" "privacy-archive-worker" }}
+  - job_name: {{ $name }}
+    metrics_path: /actuator/prometheus
+    authorization: {credentials_file: /run/bench/api}
+    dns_sd_configs:
+      - names: [{{ $name }}-pods.{{ $.Release.Namespace }}.svc.{{ $.Values.clusterDomain }}]
+        type: A
+        port: 8082
+  {{- end }}
+  {{- end }}
   - job_name: external-secrets
     dns_sd_configs:
       - names: [howuliking-eso-metrics.external-secrets.svc.{{ .Values.clusterDomain }}]

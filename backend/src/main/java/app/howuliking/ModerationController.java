@@ -9,6 +9,8 @@ import java.util.stream.Collectors;
 
 import app.howuliking.accounts.AccountService;
 import app.howuliking.generated.api.ModerationApi;
+import app.howuliking.generated.model.DataExportReview;
+import app.howuliking.generated.model.DataExportStatus;
 import app.howuliking.generated.model.ModerationCaseSource;
 import app.howuliking.generated.model.ModerationEvidence;
 import app.howuliking.generated.model.ModerationFlag;
@@ -51,6 +53,7 @@ class ModerationController implements ModerationApi {
     private final AccountDeletionService deletions;
     private final AccountService accounts;
     private final AccountActionBudget actionBudget;
+    private final DataExports exports;
     private final Set<UUID> moderators;
     private final boolean repeatedReportsOnly;
     private final boolean singleOwner;
@@ -71,7 +74,7 @@ class ModerationController implements ModerationApi {
             """;
 
     ModerationController(JdbcClient jdbc, AccountDeletionService deletions, AccountService accounts,
-            AccountActionBudget actionBudget, MediaService media, ModerationTextRules textRules, TransactionTemplate transactions,
+            AccountActionBudget actionBudget, DataExports exports, MediaService media, ModerationTextRules textRules, TransactionTemplate transactions,
             ObjectMapper json, @Value("${rating.moderation.single-owner:false}") boolean singleOwner,
             @Value("${rating.moderator-ids}") String moderators,
             @Value("${rating.repeated-reports-only:${rating.moderation-shadow.enabled}}") boolean repeatedReportsOnly) {
@@ -85,11 +88,33 @@ class ModerationController implements ModerationApi {
         this.deletions = deletions;
         this.accounts = accounts;
         this.actionBudget = actionBudget;
+        this.exports = exports;
         this.moderators = Arrays.stream(moderators.split(",")).map(String::strip).filter(id -> !id.isEmpty())
                 .map(UUID::fromString).collect(Collectors.toUnmodifiableSet());
         if (singleOwner && this.moderators.size() > 1) {
             throw new IllegalArgumentException("Private beta permits one moderator account.");
         }
+    }
+
+    @Override
+    public ResponseEntity<List<DataExportStatus>> listDataExportsForReview(Boolean referrals) {
+        requireModerator(true);
+        return ResponseEntity.ok().cacheControl(DataExports.privateResponse())
+                .body(exports.reviewQueue(Boolean.TRUE.equals(referrals)));
+    }
+
+    @Override
+    public ResponseEntity<Resource> previewDataExport(UUID id) {
+        return exports.downloadForReview(id, requireModerator(true));
+    }
+
+    @Override
+    @Transactional
+    public ResponseEntity<Void> reviewDataExport(UUID id, DataExportReview body) {
+        UUID reviewer = requireModerator(true);
+        lockActiveModerator(reviewer);
+        exports.review(id, reviewer, body.getDecision());
+        return ResponseEntity.noContent().build();
     }
 
     @Override

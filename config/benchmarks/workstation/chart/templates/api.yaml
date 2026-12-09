@@ -82,6 +82,7 @@ spec:
             {{- end }}
             {{- if $live }}
             - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            - {name: RATING_PRIVACY_JOBS_ENABLED, value: {{ empty $.Values.production.privacyWorkerImage | quote }}}
             - {name: RATING_PRODUCT_ANALYTICS_ENABLED, value: {{ default false $liveAnalytics.enabled | quote }}}
             - {name: RATING_PRODUCT_EXPORT_ENABLED, value: {{ default false $liveAnalytics.export | quote }}}
             {{- if $liveAnalytics.export }}

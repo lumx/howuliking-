@@ -4,6 +4,7 @@ kind: ConfigMap
 metadata: {name: live-dashboards}
 data:
 {{- range $uid, $board := .Files.Get "live-observability/dashboards.yaml" | fromYaml }}
+{{- if or (ne $uid "site-privacy") $.Values.production.privacyWorkerImage }}
   {{ $uid }}.json: |
     {{- $variables := list }}
     {{- range $name, $v := $board.variables }}
@@ -12,6 +13,9 @@ data:
     {{- end }}
     {{- if and (eq $uid "site-logs") (eq $name "service") $.Values.monitoring.umamiJournalEnvironment }}
     {{- $_ := set $v "values" (concat $v.values (list "umami-web" "umami-db" "umami-retention")) }}
+    {{- end }}
+    {{- if and (eq $uid "site-logs") (eq $name "service") $.Values.production.privacyWorkerImage }}
+    {{- $_ := set $v "values" (concat $v.values (list "privacy-worker" "privacy-archive-worker")) }}
     {{- end }}
     {{- if and (eq $uid "site-telemetry") (eq $name "component") $.Values.monitoring.hostTargets }}
     {{- $_ := set $v "values" (append $v.values "workstation-disk") }}
@@ -46,5 +50,6 @@ data:
     {{- end }}
     {{- $links := list (dict "type" "dashboards" "title" "Workstation dashboards" "tags" (list "workstation") "asDropdown" true "keepTime" true) }}
 {{ dict "uid" $uid "title" $board.title "tags" (list "workstation" $board.folder) "links" $links "schemaVersion" 39 "version" 2 "refresh" "1m" "time" (dict "from" "now-1h" "to" "now") "templating" (dict "list" $variables) "panels" $panels | toJson | indent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}

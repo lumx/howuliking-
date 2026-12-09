@@ -44,6 +44,7 @@ abstract class ActivityApiFixture extends ApiMvcFixture {
     @Autowired ActivityWriter activity;
     @Autowired PlatformTransactionManager transactions;
     @Autowired RoundSummaries roundSummaries;
+    @Autowired AccountErasureJobs erasures;
 
     @MockitoBean TaskScheduler scheduler;
 

@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { PosterHalftone, Sticker, type StickerKind } from '@/components/gallery-art';
 import { GalleryIcon, TopicIcon } from '@/components/gallery-icon';
-import { spacing, useColors } from '@/theme';
+import { radius, spacing, typography, useColors } from '@/theme';
 
 const karaokeId = '3ab566dd-2267-4b81-8cc6-324241ac64ab';
 const demoKaraokeId = 't-1';
@@ -59,7 +59,7 @@ export function TemplatePickerButton({ disabled = false, onPress }: { disabled?:
   </Pressable>;
 }
 
-export function TemplateThumbnail({ template, size = 51 }: {
+export function TemplateThumbnail({ template, size = 32 }: {
   template: TemplateIdentity; size?: number;
 }) {
   const { kind, topic } = artworkFor(template);
@@ -82,7 +82,7 @@ export function TemplateCover({ template, title, count, onPreview }: {
   const { width, fontScale } = useWindowDimensions();
   const available = width - 2 * spacing.md;
   const compact = available / fontScale < 275;
-  const size = Math.round(Math.min(118, available * (compact ? 0.26 : 0.34)));
+  const size = Math.round(Math.min(88, available * (compact ? 0.26 : 0.34)));
   const { kind } = artworkFor(template);
   const backgroundColor = kind === 'tape' ? colors.rose
     : kind === 'pizza' || kind === 'brunch-sticker' ? '#FFC582'
@@ -120,16 +120,16 @@ const styles = StyleSheet.create({
   thumbnail: { alignItems: 'center', justifyContent: 'center', borderColor: stickerPaper, transform: [{ rotate: '-6deg' }] },
   topicGlyph: { position: 'absolute' },
   cover: {
-    minHeight: 185, padding: 20, borderRadius: 13, borderColor: '#242332', borderWidth: 1, overflow: 'hidden',
+    minHeight: 144, padding: spacing.md, borderRadius: radius.surface, borderColor: '#242332', borderWidth: 1, overflow: 'hidden',
     justifyContent: 'center',
   },
   coverContent: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   compactCover: { flexDirection: 'column-reverse', alignItems: 'stretch' },
-  coverCopy: { minWidth: 0, gap: spacing.sm },
+  coverCopy: { minWidth: 0, gap: spacing.xs },
   wideCopy: { flex: 1 },
   compactArt: { alignSelf: 'flex-end' },
-  coverTitle: { fontSize: 38, color: posterInk, letterSpacing: -2.4, fontWeight: '900' },
-  coverDetail: { color: posterInk, fontSize: 13, fontWeight: '700' },
+  coverTitle: { ...typography.heading, color: posterInk, fontWeight: '800' },
+  coverDetail: { ...typography.caption, color: posterInk, flexShrink: 1 },
   coverMeta: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   pressed: { opacity: 0.75 },
 });

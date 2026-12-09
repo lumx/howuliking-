@@ -208,7 +208,7 @@ function handle(v,a){
  if(a.startsWith('entry-')){v.stack=a==='entry-profile'?['profile']:['profile','activity'];return render(v,true);}
  if(a.startsWith('tab-')){v.stack=[a.slice(4)];return render(v,true);}
  if(a.startsWith('pick-')){v.pack=packs.find(p=>p.id===a.slice(5));return go(v,'preview');}
- if(a.startsWith('lib-')){v.tab=Number(a.slice(4));v.query='';v.expandedListing=false;v.searchSort=undefined;v.directoryPreview=null;v.directoryTags=[];}
+ if(a.startsWith('lib-')){v.tab=Number(a.slice(4));v.query='';v.expandedListing=false;v.searchSort=undefined;v.directoryPreview=null;v.directoryTags=[];v.directoryMinRating=undefined;}
  else if(a==='toggleListing')v.expandedListing=!v.expandedListing;
  else if(a==='toggleDirectoryFavourite')v.directoryFavourite=v.directoryFavourite===false;
  else if(a==='useListing')return importPrompts(v,directoryPack);

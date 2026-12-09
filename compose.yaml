@@ -30,6 +30,11 @@ services:
     environment:
       <<: *application-env
       SPRING_PROFILES_ACTIVE: local,compose
+      RATING_PRIVACY_JOBS_ENABLED: "false"
+      RATING_DATA_EXPORT_BUCKET: ${RATING_DATA_EXPORT_BUCKET:-}
+      RATING_PRIVACY_MAIL_FROM: ${RATING_PRIVACY_MAIL_FROM:-}
+      SPRING_MAIL_HOST: mailpit
+      SPRING_MAIL_PORT: "1025"
       RATING_AUTH_ADMIN_URL: http://kratos:4434
       RATING_LOCAL_AUTH_JWKS_FILE: /run/keys/public.jwks.json
       RATING_STORAGE_ENDPOINT: http://s3mock:9090
@@ -67,6 +72,49 @@ services:
       interval: 5s
       timeout: 3s
       retries: 24
+  privacy-worker: &privacy-worker
+    image: localhost/howuliking-privacy-worker:local
+    build: {context: ., target: privacy-worker}
+    pull_policy: never
+    mem_limit: 384m
+    stop_grace_period: 250s
+    environment:
+      <<: *application-env
+      SPRING_PROFILES_ACTIVE: local,compose
+      RATING_PRIVACY_ARCHIVE_ENABLED: "false"
+      RATING_DB_POOL_SIZE: "2"
+      RATING_LOG_FILE: ""
+      RATING_AUTH_ADMIN_URL: http://kratos:4434
+      RATING_STORAGE_ENDPOINT: http://s3mock:9090
+      RATING_DATA_EXPORT_BUCKET: ${RATING_DATA_EXPORT_BUCKET:-}
+      RATING_PRIVACY_MAIL_FROM: ${RATING_PRIVACY_MAIL_FROM:-}
+      SPRING_MAIL_HOST: mailpit
+      SPRING_MAIL_PORT: "1025"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      pgdog: {condition: service_started}
+      s3mock: {condition: service_healthy}
+      auth-ingress: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, readiness, "8082"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+  privacy-archive-worker:
+    <<: *privacy-worker
+    environment:
+      <<: *application-env
+      SPRING_PROFILES_ACTIVE: local,compose
+      SPRING_APPLICATION_NAME: privacy-archive-worker
+      RATING_PRIVACY_MAINTENANCE_ENABLED: "false"
+      RATING_DB_POOL_SIZE: "2"
+      RATING_LOG_FILE: ""
+      RATING_STORAGE_ENDPOINT: http://s3mock:9090
+      RATING_DATA_EXPORT_BUCKET: ${RATING_DATA_EXPORT_BUCKET:-}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      pgdog: {condition: service_started}
+      s3mock: {condition: service_healthy}
   redis:
     image: localhost/howuliking-redis:8.10.1-r1
     build: ./config/images/redis
@@ -145,7 +193,7 @@ services:
     pull_policy: never
     environment:
       JAVA_TOOL_OPTIONS: "-Xmx384m"
-      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: howuliking-local
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: howuliking-local,howuliking-local-exports
       COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /s3mockroot
       COM_ADOBE_TESTING_S3MOCK_STORE_RETAIN_FILES_ON_EXIT: "true"
     ports:

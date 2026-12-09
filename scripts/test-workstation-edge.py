@@ -62,11 +62,11 @@ def render_origin():
     return engine, image, origin["data"]["nginx.conf"], origin["data"]["default.conf.template"]
 
 
-def fetch(engine, name, host, path, expected_status=None, method="GET", body=None, request_headers=()):
+def fetch(engine, name, host, path, expected_status=None, method="GET", body=None, port=8443, request_headers=()):
     command = [
         engine, "exec", "-i", name, "curl", "--silent", "--show-error", "--include",
         "--cacert", "/run/beta-tls/fullchain.pem",
-        "--resolve", f"{host}:8443:127.0.0.1",
+        "--resolve", f"{host}:{port}:127.0.0.1",
     ]
     if method != "GET":
         command += ["--request", method]
@@ -74,7 +74,7 @@ def fetch(engine, name, host, path, expected_status=None, method="GET", body=Non
         command += ["--data-binary", "@-"]
     for header in request_headers:
         command += ["--header", header]
-    command += [f"https://{host}:8443{path}"]
+    command += [f"https://{host}:{port}{path}"]
     result = run(command, input=body)
     header_text, separator, response_body = result.stdout.partition("\n\n")
     require(separator, f"curl returned no HTTP headers for {host}{path}")
@@ -171,7 +171,7 @@ server {
         (confd / "edge-fixture.conf").write_text(fixture)
         (keys / "public.jwks.json").write_text('{"keys":[]}\n')
         (temp / "admin-authorization.conf").write_text(
-            "if ($request_method = DELETE) { return 403; }\n"
+            'if ($http_authorization != "Bearer edge-fixture") { return 403; }\n'
         )
         run([
             "openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048",
@@ -199,7 +199,7 @@ server {
             "--env", "BETA_ADMIN_HOST=admin.edge.test",
             "--env", "BETA_MODERATION_HOST=review.edge.test",
             "--env", "BETA_TUNNEL_ADDRESS=127.0.0.1",
-            "--env", "BETA_BACKEND_CIDR=10.42.0.0/24",
+            "--env", "BETA_BACKEND_CIDR=127.0.0.1/32",
             "--env", "BETA_API_UPSTREAM=127.0.0.1:18080",
             "--env", "BETA_KRATOS_PUBLIC=127.0.0.1:18081",
             "--env", "BETA_KRATOS_ADMIN=127.0.0.1:18081",
@@ -247,6 +247,27 @@ server {
                 _, headers, _ = fetch(engine, name, host, path, status)
                 if cache is not None:
                     expect_cache(headers, cache)
+            fetch(engine, name, api, "/data-download", 200)
+            fetch(engine, name, api, "/data-download-link.js", 200)
+            identity = "/admin/identities/123e4567-e89b-12d3-a456-426614174000"
+            admin = "admin.edge.test"
+            admin_headers = ("Authorization: Bearer edge-fixture",)
+            fetch(engine, name, auth, identity, 404, request_headers=admin_headers)
+            fetch(engine, name, api, identity, 404, request_headers=admin_headers)
+            fetch(engine, name, admin, identity, 403, port=9443)
+            _, headers, _ = fetch(engine, name, admin, identity, 200, port=9443, request_headers=admin_headers)
+            expect_cache(headers, private)
+            fetch(engine, name, admin, identity, 200, port=9443, method="DELETE", request_headers=admin_headers)
+            fetch(engine, name, admin, identity, 403, port=9443, method="PATCH", request_headers=admin_headers)
+            fetch(engine, name, admin, "/admin/identities", 404, port=9443, request_headers=admin_headers)
+            fetch(engine, name, admin, identity + "?include_credential=password", 404, port=9443, request_headers=admin_headers)
+            archive = "/privacy-exports/12345678-1234-abcd-0000-123456789abc.zip"
+            fetch(engine, name, api, archive, 404)
+            fetch(engine, name, auth, archive, 404)
+            fetch(engine, name, admin, archive, 200, port=9443, method="PUT", body="fixture")
+            fetch(engine, name, admin, archive, 403, port=9443, method="POST")
+            fetch(engine, name, admin, "/privacy-exports/", 404, port=9443)
+
             for path, status in ((signed_photo, 200), (photo + "?unsigned=1", 403)):
                 _, headers, _ = fetch(engine, name, api, path, status, method="PUT", body="fixture")
                 expect_cache(headers, private)

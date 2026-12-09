@@ -1,0 +1,112 @@
+{{- $image := .Values.production.privacyWorkerImage }}
+{{- $ca := .Values.production.privacyWorkerCaConfigMap }}
+{{- if and (eq .Values.environment "production") (not .Values.production.secretsOnly) $image }}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $image) }}{{ fail "Pin production.privacyWorkerImage by digest" }}{{ end }}
+{{- range $name := list "privacy-worker" "privacy-archive-worker" }}
+{{- $archive := eq $name "privacy-archive-worker" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $name }}}
+spec:
+  replicas: 1
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app: {{ $name }}}}
+  template:
+    metadata: {labels: {app: {{ $name }}}}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 250
+      {{- if $ca }}
+      securityContext: {fsGroup: 10001}
+      initContainers:
+        - name: origin-ca
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              cp "$JAVA_HOME/lib/security/cacerts" /run/privacy-tls/cacerts
+              keytool -importcert -noprompt -trustcacerts -alias privacy-origin -keystore /run/privacy-tls/cacerts -storepass changeit -file /run/privacy-ca/root.crt
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          resources:
+            requests: {cpu: 25m, memory: 48Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          volumeMounts:
+            - {name: privacy-ca, mountPath: /run/privacy-ca, readOnly: true}
+            - {name: privacy-tls, mountPath: /run/privacy-tls}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          resources:
+            requests: {cpu: 50m, memory: 192Mi, ephemeral-storage: {{ ternary "96Mi" "16Mi" $archive }}}
+            limits: {cpu: {{ ternary "500m" "250m" $archive }}, memory: 384Mi, ephemeral-storage: {{ ternary "192Mi" "64Mi" $archive }}}
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: 8082}, periodSeconds: 5, failureThreshold: 24}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: 8082}, timeoutSeconds: 4}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: 8082}, timeoutSeconds: 4}
+          env:
+            - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            - {name: SPRING_APPLICATION_NAME, value: {{ $name }}}
+            - {name: RATING_PRIVACY_ARCHIVE_ENABLED, value: {{ $archive | quote }}}
+            - {name: RATING_PRIVACY_MAINTENANCE_ENABLED, value: {{ not $archive | quote }}}
+            - {name: RATING_DB_POOL_SIZE, value: "2"}
+            - {name: RATING_JDBC_URL, valueFrom: {secretKeyRef: {name: app-api, key: RATING_JDBC_URL}}}
+            - {name: RATING_DB_USER, valueFrom: {secretKeyRef: {name: app-api, key: RATING_DB_USER}}}
+            - {name: RATING_DB_PASSWORD, valueFrom: {secretKeyRef: {name: app-api, key: RATING_DB_PASSWORD}}}
+            - {name: RATING_PUBLIC_URL, value: "https://{{ $.Values.production.origin.apiHost }}"}
+            - {name: RATING_AUTH_ADMIN_URL, value: {{ ternary "" (printf "https://%s:9443" $.Values.production.origin.adminHost) $archive | quote }}}
+            {{- if $archive }}
+            - {name: RATING_AUTH_ADMIN_TOKEN, value: ""}
+            {{- else }}
+            - {name: RATING_AUTH_ADMIN_TOKEN, valueFrom: {secretKeyRef: {name: app-api, key: RATING_AUTH_ADMIN_TOKEN}}}
+            {{- end }}
+            {{- if $.Values.production.workstationMedia }}
+            - {name: RATING_STORAGE_ENDPOINT, value: "https://{{ $.Values.production.origin.adminHost }}:9443"}
+            - {name: RATING_STORAGE_REGION, value: us-east-1}
+            - {name: RATING_STORAGE_BUCKET, value: photos}
+            - {name: RATING_STORAGE_PATH_STYLE, value: "true"}
+            {{- else }}
+            {{- range $key := list "RATING_STORAGE_ENDPOINT" "RATING_STORAGE_REGION" "RATING_STORAGE_BUCKET" "RATING_STORAGE_PATH_STYLE" }}
+            - {name: {{ $key }}, valueFrom: {secretKeyRef: {name: app-api, key: {{ $key }}, optional: true}}}
+            {{- end }}
+            {{- end }}
+            {{- $keys := list "RATING_DB_SCHEMA" "RATING_STORAGE_ACCESS_KEY" "RATING_STORAGE_SECRET_KEY" "RATING_DATA_EXPORT_BUCKET" }}
+            {{- if not $archive }}
+            {{- $keys = concat $keys (list "RATING_PRIVACY_MAIL_FROM" "RATING_DATA_EXPORT_FROM" "RATING_PRIVACY_SMTP_AUTH" "RATING_PRIVACY_SMTP_SSL" "SPRING_MAIL_HOST" "SPRING_MAIL_PORT" "SPRING_MAIL_USERNAME" "SPRING_MAIL_PASSWORD" "SPRING_MAIL_PROTOCOL") }}
+            {{- end }}
+            {{- range $key := $keys }}
+            - {name: {{ $key }}, valueFrom: {secretKeyRef: {name: app-api, key: {{ $key }}, optional: true}}}
+            {{- end }}
+            {{- if $.Values.production.observability }}
+            - {name: RATING_SCRAPE_TOKEN, valueFrom: {secretKeyRef: {name: app-api, key: RATING_SCRAPE_TOKEN}}}
+            - {name: RATING_TRACING_EXPORT, value: "true"}
+            - {name: RATING_OTLP_TRACES_URL, value: "http://alloy:4318/v1/traces"}
+            {{- end }}
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=50 -XX:ActiveProcessorCount=1{{ if $ca }} -Djavax.net.ssl.trustStore=/run/privacy-tls/cacerts -Djavax.net.ssl.trustStorePassword=changeit{{ end }}"
+          volumeMounts:
+            - {name: db-ca, mountPath: /run/db-tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            {{- if $ca }}
+            - {name: privacy-tls, mountPath: /run/privacy-tls, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: db-ca, configMap: {name: app-db-ca}}
+        - {name: tmp, emptyDir: {sizeLimit: {{ ternary "144Mi" "16Mi" $archive }}}}
+        {{- if $ca }}
+        - {name: privacy-ca, configMap: {name: {{ $ca | quote }}}}
+        - {name: privacy-tls, emptyDir: {sizeLimit: 1Mi}}
+        {{- end }}
+{{- end }}
+{{- end }}

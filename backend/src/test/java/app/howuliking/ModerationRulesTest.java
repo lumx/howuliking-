@@ -70,6 +70,7 @@ class ModerationRulesTest {
 
     @Autowired WebApplicationContext context;
     @Autowired JdbcClient jdbc;
+    @Autowired AccountErasureJobs erasures;
     @Autowired ObjectMapper json;
     @MockitoBean TaskScheduler scheduler;
     @MockitoBean StringRedisTemplate redis;
@@ -295,6 +296,7 @@ class ModerationRulesTest {
         http.perform(delete("/v1/me").with(jwt().jwt(token -> token.subject(OWNER.toString()).claim("sid", OWNER.toString())
                         .claim("email_code_at", List.of(Instant.now().toString())))))
                 .andExpect(status().isNoContent());
+        erasures.finishDeletion();
         assertThat(jdbc.sql("select revision from moderation_text_rule_revisions where created_by is null order by revision")
                 .query(Long.class).list()).containsExactly(0L, 1L);
         assertThat(jdbc.sql("select rules #>> '{0,id}' from moderation_text_rule_revisions where revision=1")

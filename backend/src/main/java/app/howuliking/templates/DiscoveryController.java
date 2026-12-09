@@ -1,5 +1,6 @@
 package app.howuliking.templates;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 import app.howuliking.accounts.AccountService;
@@ -28,8 +29,8 @@ class DiscoveryController implements DiscoveryApi {
 
     @Override
     public ResponseEntity<ListingPage> searchListings(String q, String tags, TemplateSort sort, String author,
-            Boolean favourites, String cursor) {
-        return ResponseEntity.ok(directory.search(viewer(), q, tags, sort, author, Boolean.TRUE.equals(favourites), cursor));
+            Boolean favourites, BigDecimal minRating, String cursor) {
+        return ResponseEntity.ok(directory.search(viewer(), q, tags, sort, author, Boolean.TRUE.equals(favourites), minRating, cursor));
     }
 
     @Override

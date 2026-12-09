@@ -12,7 +12,6 @@
     <properties>
         <openapi-generator.version>7.27.0</openapi-generator.version>
         <mapstruct.version>1.6.3</mapstruct.version>
-        <aws-sdk.version>2.59.2</aws-sdk.version>
         <openapi.spec>${project.basedir}/openapi/openapi.yaml</openapi.spec>
     </properties>
     <dependencies>
@@ -23,6 +22,10 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-thymeleaf</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -71,6 +74,11 @@
         <dependency>
             <groupId>app.howuliking</groupId>
             <artifactId>notification-events</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>app.howuliking</groupId>
+            <artifactId>privacy-jobs</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

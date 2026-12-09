@@ -18,6 +18,7 @@ import { celebrateRound, localRoundCelebrations } from '@/local-round-celebratio
 import { confirmRoundCompletion } from '@/round-celebration';
 import { DataProvider, SessionProvider, useSession } from '@/state';
 import { restoreCrashReporting } from '@/crash-reporting';
+import { cleanInterruptedDataExports } from '@/data-export-cache';
 import { ProductAnalyticsProvider } from '@/product-analytics';
 import { DiagnosticsProvider } from '@/diagnostics-settings';
 import { clearPicker, hasExplicitLaunchPath, interruptedPicker, recoveredPhoto } from '@/picker-recovery';
@@ -189,6 +190,7 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
 }
 
 export default function RootLayout() {
+  useEffect(cleanInterruptedDataExports, []);
   useEffect(() => { void restoreCrashReporting().catch(() => {}); }, []);
   const dark = useColorScheme() === 'dark';
   const colors = useColors();

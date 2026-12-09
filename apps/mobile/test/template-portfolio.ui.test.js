@@ -67,7 +67,12 @@ jest.doMock("@howuliking/api-client", () => {
 });
 jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({}), isApiSessionCurrent: () => fixture.currentSession !== false }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: error => ({ message: error.message, status: error.status }) }));
-jest.doMock("@/phone-templates", () => ({ matchesPublicSnapshot: () => false, savePhoneCopy: (...args) => fixture.savePhoneCopy(...args) }));
+jest.doMock("@/phone-templates", () => ({
+  matchesPublicSnapshot: () => false,
+  savePhoneCopy: (...args) => fixture.savePhoneCopy(...args),
+  savePhoneSnapshot: (...args) => fixture.savePhoneSnapshot(...args),
+  syncReceipt: (...args) => fixture.syncReceipt(...args),
+}));
 jest.doMock("@/use-directory", () => ({ templateRow: row => row }));
 jest.doMock("@/save-template", () => ({ copyOrRetryTemplate: () => {} }));
 jest.doMock("../src/components/ui", () => {
@@ -81,7 +86,7 @@ jest.doMock("../src/components/ui", () => {
     }, Divider: () => null, ErrorState: () => null, Button: props => {
       if (props.label === 'Set as my default') fixture.saveDefault = props;
       if (props.label === 'Use template') fixture.useTemplate = props.onPress;
-      if (props.label === 'Save to phone') fixture.saveToPhone = props.onPress;
+      if (props.label === 'Save to phone to rate') fixture.saveToRate = props.onPress;
       if (props.label === 'Customize a copy') fixture.customize = props.onPress;
       if (props.label === 'Remove rating') fixture.removeRating = props.onPress;
       if (props.label === 'Report') {
@@ -133,6 +138,10 @@ jest.doMock("../src/components/action-row", () => ({ ChoiceRow: ({label, onPress
     fixture.sortAvailability?.set(label, !disabled);
     return null;
   } }));
+jest.doMock("../src/components/filter-chip", () => ({ FilterChip: props => {
+    fixture.ratingChoices?.set(props.label, props);
+    return null;
+  } }));
 jest.doMock("../src/components/gallery-icon", () => ({ TopicIcon: () => null, GalleryIcon: () => null }));
 jest.doMock("../src/components/star-score", () => ({ StarPicker: ({ onChange, value }) => { fixture.rateTemplate = onChange; fixture.myRating = value; return null; } }));
 jest.doMock("@/theme", () => {
@@ -152,10 +161,8 @@ test('the preview explains how to unlock ratings, then shows and updates the sav
   const fixture = globalThis.fixture = {
     sections: new Set(), text: new Set(),
     read: () => ({ ...template, listing: current }),
-    savePhoneCopy() {
-      current = { ...current, saved: true };
-      return 'phone-a';
-    },
+    savePhoneSnapshot: () => ({ id: 'phone-a' }),
+    syncReceipt() { current = { ...current, saved: true }; },
     rate(stars) {
       votes.push(stars);
       current = { ...current, myRating: stars, ratingCount: stars ? 1 : 0, starSum: stars ?? 0 };
@@ -166,10 +173,10 @@ test('the preview explains how to unlock ratings, then shows and updates the sav
     signal: new AbortController().signal, onUse() {}, onAuthor() {}, onUnavailable() {},
   });
   try {
-    assert.deepEqual([...fixture.sections], ['Questions in this set', 'Your rating']);
+    assert.deepEqual([...fixture.sections], ['Your rating', 'Questions in this set']);
     assert.ok(fixture.text.has('Save this template to leave a rating.'));
     assert.equal(fixture.rateTemplate, undefined);
-    await act(async () => fixture.saveToPhone());
+    await act(async () => fixture.saveToRate());
     await act(async () => fixture.rateTemplate(3));
     assert.equal(fixture.myRating, 3);
     assert.equal(fixture.notice.message, 'Rating submitted.');
@@ -186,32 +193,42 @@ test('the preview explains how to unlock ratings, then shows and updates the sav
   }
 });
 
-test('a saved phone copy is confirmed even if listing details fail to refresh', async () => {
+test.each([false, true])('a phone copy survives a failed receipt acknowledgement with committed=%s', async committed => {
   const unsaved = { ...listing, saved: false };
   let copies = 0;
-  let reads = 0;
+  let attempts = 0;
+  let saved = false;
+  const phoneCopy = { id: 'phone-a' };
   const fixture = globalThis.fixture = {
     notices: [],
-    async read() {
-      if (++reads === 2) throw new Error('Can’t refresh the listing right now.');
-      return { ...template, listing: { ...unsaved, saved: copies > 0 } };
+    read: () => ({ ...template, listing: { ...unsaved, saved } }),
+    savePhoneSnapshot() { copies++; return phoneCopy; },
+    syncReceipt(_owner, _session, copy) {
+      assert.equal(copy, phoneCopy);
+      if (++attempts === 1) {
+        saved = committed;
+        throw new Error('Couldn’t sync the saved template.');
+      }
+      saved = true;
     },
-    async savePhoneCopy() { copies++; return 'phone-a'; },
   };
   const screen = await mountProvider(ListingCard, () => null, {
     summary: unsaved, initial: { ...template, listing: unsaved }, sessionId: 'session', owner: 'viewer',
     signal: new AbortController().signal, onUse() {}, onAuthor() {}, onUnavailable() {},
   });
   try {
-    await act(async () => fixture.saveToPhone());
-    assert.ok(fixture.notices.some(({ message }) => message === 'Saved in My templates.'));
-    const failure = fixture.notices.find(({ message }) => message === 'Can’t refresh the listing right now.');
-    assert.equal(failure.action.label, 'Retry');
+    await act(async () => fixture.saveToRate());
+    assert.ok(fixture.notices.some(({ message }) => message === 'Couldn’t sync the saved template.'));
+    assert.ok(!fixture.notices.some(({ tone }) => tone === 'success'));
+    const pending = fixture.notices.findLast(({ action }) => action?.label === 'Retry sync');
+    assert.match(pending.message, /Saved on this phone/);
+    assert.equal(pending.action.disabled, false);
     assert.equal(fixture.rateTemplate, undefined);
-    await act(async () => failure.action.onPress());
+    await act(async () => pending.action.onPress());
     assert.equal(copies, 1);
-    assert.equal(reads, 3);
+    assert.equal(attempts, committed ? 1 : 2);
     assert.equal(typeof fixture.rateTemplate, 'function');
+    assert.equal(fixture.notice.message, 'Saved in My templates.');
   } finally {
     await screen.close();
     delete globalThis.fixture;
@@ -647,6 +664,7 @@ test('Discover displays a zero-use count in the same podium layout and keeps dir
     assert.deepEqual(fixture.list.data, [unusedListing]);
     assert.deepEqual(fixture.podium.get(unusedListing.id), { position: 1, useCount: 0, discovery: true, expanded: false });
     assert.ok(fixture.text.has('No ratings yet'));
+    assert.ok(fixture.text.has('Rate template'));
     assert.ok([...fixture.previews.keys()].some(label => label.includes('0 measured uses')));
 
     await act(async () => fixture.query('Karaoke'));
@@ -661,6 +679,59 @@ test('Discover displays a zero-use count in the same podium layout and keeps dir
     await act(async () => fixture.list.ListEmptyComponent.props.action.onPress());
     await settleSearch();
     assert.equal(fixture.list.ListEmptyComponent.props.children[0].props.children, 'No matching templates.');
+  } finally {
+    await screen.close();
+    delete globalThis.fixture;
+  }
+});
+
+test('a minimum rating filters favourites across pages and reacts when a rating changes', async () => {
+  let first = { ...listing, favourited: true, ratingCount: 11, starSum: 50, myRating: 5 };
+  const second = { ...first, id: 'b', shareId: 'b', name: 'Brunch', myRating: undefined };
+  const requests = [];
+  const fixture = globalThis.fixture = {
+    ratingChoices: new Map(), text: new Set(),
+    search(cursor, params) {
+      requests.push(params);
+      if (params.minRating === 5) return { items: [] };
+      return cursor ? { items: [second] } : { items: [first], nextCursor: 'next' };
+    },
+    read: () => ({ ...template, listing: first }),
+    rate(stars) { first = { ...first, myRating: stars, starSum: 45 + stars }; },
+  };
+  const screen = await mountProvider(DirectoryBrowser, () => null, {
+    sessionId: 'session', owner: 'viewer', favourites: true, onUse() {},
+  });
+  try {
+    await settleSearch();
+    assert.ok(fixture.text.has('Edit your rating'));
+    await act(async () => fixture.filter());
+    assert.equal(fixture.ratingChoices.get('Any rating').checked, true);
+    await act(async () => fixture.ratingChoices.get('4.5+ stars').onPress());
+    await settleSearch();
+    assert.equal(fixture.ratingChoices.get('4.5+ stars').checked, true);
+    assert.equal(fixture.filterSummary, 'Newest · 4.5+ stars');
+    assert.equal(fixture.filterButton.active, true);
+    await act(async () => fixture.done());
+    await act(async () => fixture.list.onEndReached());
+    assert.deepEqual(requests.slice(-2).map(({ minRating, cursor }) => [minRating, cursor]), [[4.5, undefined], [4.5, 'next']]);
+    await act(async () => fixture.expand());
+    await act(async () => fixture.rateTemplate(4));
+    assert.deepEqual(fixture.list.data.map(row => row.id), ['a', 'b']);
+    assert.match(fixture.listingLabel, /Template rating 4.5 out of 5/);
+    await act(async () => fixture.rateTemplate(3));
+    assert.deepEqual(fixture.list.data.map(row => row.id), ['b']);
+
+    await act(async () => fixture.filter());
+    await act(async () => fixture.ratingChoices.get('5+ stars').onPress());
+    await act(async () => fixture.done());
+    await settleSearch();
+    assert.deepEqual(fixture.list.data, []);
+    await act(async () => fixture.list.ListEmptyComponent.props.children[1].props.onPress());
+    await settleSearch();
+    assert.equal(requests.at(-1).minRating, undefined);
+    assert.equal(requests.at(-1).cursor, undefined);
+    assert.equal(fixture.filterButton.active, false);
   } finally {
     await screen.close();
     delete globalThis.fixture;
@@ -734,7 +805,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
     await act(async () => fixture.reports.get('Report template Karaoke')());
     assert.equal(fixture.reportDialog.target, 'z');
     await act(async () => fixture.reportDialog.onClose());
-    await act(async () => fixture.previews.get(winner)());
+    await act(async () => fixture.previews.get(winner.replace(', Rate template', ''))());
     assert.equal(fixture.podium.get('z').expanded, false);
 
     const fourthReport = 'Report template Brunch';
@@ -746,7 +817,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.ok(fixture.reports.has(fourthReport));
     await act(async () => fixture.useTemplate());
     assert.deepEqual(drafts, ['phone-z', 'phone-c']);
-    await act(async () => fixture.previews.get(fourthLabel)());
+    await act(async () => fixture.previews.get(fourthLabel.replace(', Rate template', ''))());
 
     fixture.previews.clear();
     fixture.reports.clear();

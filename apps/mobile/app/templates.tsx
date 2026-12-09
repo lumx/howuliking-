@@ -569,14 +569,13 @@ function Library() {
           ItemSeparatorComponent={selecting || search.trim() ? Divider : undefined}
           renderSectionHeader={({ section }) => section.key === 'personal' && !selecting ? <View style={styles.selection}>
             <Button label="Select" variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
-          </View> : section.key === 'starters' ? <Text accessibilityRole="header" style={styles.startersHeading}>Starter templates</Text> : null}
+          </View> : section.key === 'starters' ? <Text accessibilityRole="header" dynamicTypeRamp="title3" style={styles.startersHeading}>Starter templates</Text> : null}
           renderItem={({ item, index }) => selecting ? <ChoiceRow label={item.title}
             detail={libraryStatus(item)} checked={selected.includes(item.id)} disabled={saving}
             onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} />
             : <>
               {!search.trim() && index > templatePositions.length && <Divider />}
               <TemplateCard item={item} position={search.trim() ? undefined : templatePositions[index]}
-                compact={!search.trim() && index >= templatePositions.length}
                 onPreview={() => { Keyboard.dismiss(); setPreviewState({ mode: 'library', id: item.id }); }}
                 onManage={() => {
                   Keyboard.dismiss();
@@ -673,10 +672,9 @@ function SourceCredit({ sourceId, sessionId, onOpen, rateOriginal = false }: {
   return <Button label={'Based on ' + credit.title} variant="ghost" onPress={() => onOpen(credit.shareId)} />;
 }
 
-function TemplateCard({ item, position, compact, onPreview, onManage }: {
+function TemplateCard({ item, position, onPreview, onManage }: {
   item: TemplateRow;
   position?: TemplatePosition;
-  compact: boolean;
   onPreview: () => void;
   onManage: () => void;
 }) {
@@ -695,16 +693,16 @@ function TemplateCard({ item, position, compact, onPreview, onManage }: {
 
   return (
     <View style={styles.templateRow}>
-      <Pressable style={({ pressed }) => [styles.template, compact && styles.compactTemplate, pressed && styles.pressed]}
+      <Pressable style={({ pressed }) => [styles.template, pressed && styles.pressed]}
         accessibilityRole="button" accessibilityLabel={label}
         accessibilityHint="Preview questions" onPress={onPreview}>
         <View style={styles.templateSummary} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <TemplateThumbnail template={item} size={compact ? 32 : undefined} />
           <View style={styles.copyColumn}>
             <Text style={styles.cardTitle}>{item.title}</Text>
             <Text style={styles.count}>{detail}</Text>
             <TemplateTags ids={item.tagIds} />
           </View>
+          <TemplateThumbnail template={item} />
         </View>
         {builtIn && <View pointerEvents="none" style={styles.previewIndicator}>
           <GalleryIcon name="chevron-forward" size={16} color={colors.muted} />
@@ -771,12 +769,11 @@ const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
   loader: { marginVertical: spacing.lg },
   segments: { marginBottom: spacing.md },
-  startersHeading: { ...typography.caption, color: colors.ink, fontWeight: '700', marginTop: spacing.md, marginBottom: spacing.sm },
+  startersHeading: { ...typography.section, color: colors.ink, marginTop: spacing.md, marginBottom: spacing.sm },
   selection: { alignItems: 'flex-end' },
   highlightRow: { paddingVertical: spacing.sm },
-  compactTemplate: { minHeight: 48 },
-  template: { flex: 1, minHeight: 72, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center' },
-  templateSummary: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  template: { flex: 1, minHeight: iconButtonSize, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center' },
+  templateSummary: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   previewIndicator: { width: iconButtonSize, alignItems: 'center' },
   templateRow: { ...listRowInsets, flexDirection: 'row', alignItems: 'center' },
   pressed: { opacity: 0.7 },
@@ -791,7 +788,7 @@ const useStyles = themedStyles((colors) => ({
   promptDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line },
   promptText: { ...typography.body, flex: 1, color: colors.ink },
   promptNumber: { ...typography.body, color: colors.ink, fontWeight: '700' },
-  copyColumn: { flex: 1, minWidth: 0, gap: 2 },
+  copyColumn: { flex: 1, minWidth: 0, gap: spacing.xs },
   cardTitle: { color: colors.ink, ...typography.item },
   count: { ...typography.caption, color: colors.muted },
   empty: { ...typography.body, color: colors.muted, textAlign: 'center', padding: spacing.xl },

@@ -48,19 +48,24 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         http.perform(get(directory).with(as(reader)).param("q","karaoke ni").param("tags","friends,music"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].questionCount").value(2))
                 .andExpect(jsonPath("$.items[0].questions").doesNotExist());
+        http.perform(get(directory).with(as(reader)).param("q","karaoke ni").param("minRating","1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         http.perform(get(directory).with(as(reader)).param("q","Song choice")).andExpect(jsonPath("$.items").isEmpty());
         var rating = put(detail + "/rating").with(as(reader)).contentType(MediaType.APPLICATION_JSON);
         http.perform(rating.content("{\"stars\":5}")).andExpect(status().isForbidden());
         http.perform(put(detail + "/save").with(as(reader))).andExpect(status().isNoContent());
         for (int stars : new int[]{5,5,4}) http.perform(rating.content("{\"stars\":" + stars + "}")).andExpect(status().isNoContent());
         for (int i=0; i<2; i++) http.perform(put(detail + "/favourite").with(as(reader))).andExpect(status().isNoContent());
-        jdbc.sql("refresh materialized view template_rankings").update();
         http.perform(get(stats).with(as(reader))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.authorTemplateCount").value(1)).andExpect(jsonPath("$.authorRatingCount").value(1))
                 .andExpect(jsonPath("$.authorStarSum").value(4));
-        http.perform(get(directory).with(as(reader)).param("q","@edition_author").param("sort","rated").param("favourites","true"))
+        http.perform(get(directory).with(as(reader)).param("q","@edition_author").param("sort","rated")
+                        .param("favourites","true").param("minRating","4"))
                 .andExpect(jsonPath("$.authorRatingCount").value(1)).andExpect(jsonPath("$.authorStarSum").value(4))
                 .andExpect(jsonPath("$.items[0].myRating").value(4)).andExpect(jsonPath("$.items[0].favouriteCount").value(1));
+        http.perform(get(directory).with(as(reader)).param("q","@edition_author").param("favourites","true").param("minRating","4.5"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.authorRatingCount").value(1)).andExpect(jsonPath("$.authorStarSum").value(4));
         http.perform(put("/v1/templates/{id}",id).with(as(author)).contentType(MediaType.APPLICATION_JSON)
                 .content(body.replace("Sound","Timing"))).andExpect(status().isConflict());
         var copy = http.perform(post(detail + "/copy").with(as(reader))).andExpect(status().isOk())
@@ -103,6 +108,9 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
         }
         http.perform(get(discovery).with(as(viewer))).andExpect(status().isOk());
         http.perform(get(discovery).with(as(viewer)).param("sort", "RATED")).andExpect(status().isBadRequest());
+        for (String invalid : List.of("0.5", "5.5", "NaN")) {
+            http.perform(get(discovery).with(as(viewer)).param("minRating", invalid)).andExpect(status().isBadRequest());
+        }
 
         for (String view : List.of("ACTIVE_VOTING", "PENDING", "HISTORY", "NOTIFICATIONS", "SUBMITTED_VOTES")) {
             http.perform(get(activity).with(as(viewer)).param("view", view)).andExpect(status().isOk());
@@ -158,6 +166,62 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
         http.perform(get(path).with(as(viewer)).param("tags","games,family"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+
+        jdbc.sql("update templates set rating_count=11, star_sum=49 where owner_id=:owner").param("owner", owner).update();
+        var ratedPage = http.perform(get(path).with(as(viewer)).param("q","catalog").param("tags","games,friends")
+                        .param("minRating","4.5"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20)).andReturn();
+        String ratedCursor = json.readTree(ratedPage.getResponse().getContentAsString()).get("nextCursor").asString();
+        http.perform(get(path).with(as(viewer)).param("q","catalog").param("tags","games,friends")
+                        .param("minRating","4.50").param("cursor",ratedCursor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+        http.perform(get(path).with(as(viewer)).param("q","catalog").param("tags","games,friends")
+                        .param("minRating","4").param("cursor",ratedCursor))
+                .andExpect(status().isBadRequest());
+        http.perform(get(path).with(as(viewer)).param("q","catalog").param("tags","games,friends")
+                        .param("cursor",ratedCursor))
+                .andExpect(status().isBadRequest());
+        http.perform(get(path).with(as(viewer)).param("q","catalog").param("tags","games,friends").param("minRating","4.51"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        jdbc.sql("update templates set rating_count=20, star_sum=99 where id=:id").param("id", UUID.fromString(id)).update();
+        http.perform(get(path).with(as(viewer)).param("q","catalog").param("minRating","5"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(id));
+    }
+
+    @Test
+    void topRatedPaginatesNewRatingsTogetherWithCachedScores() throws Exception {
+        UUID author = profile(UUID.randomUUID(), "rank_author");
+        UUID viewer = profile(UUID.randomUUID(), "rank_viewer");
+        jdbc.sql("""
+                insert into templates(owner_id,name,description,visibility,public_token,listed,first_listed_at)
+                select :author,'Rating fixture ' || n,'Shared','PUBLIC',gen_random_uuid()::text,true,now()
+                from generate_series(1,21) n
+                """).param("author", author).update();
+        jdbc.sql("""
+                insert into template_saves(account_id,template_id)
+                select :viewer,id from templates where owner_id=:author
+                """).param("viewer", viewer).param("author", author).update();
+        jdbc.sql("""
+                insert into template_ratings(account_id,template_id,stars)
+                select :viewer,id,4 from templates where owner_id=:author and name<>'Rating fixture 21'
+                """).param("viewer", viewer).param("author", author).update();
+        jdbc.sql("refresh materialized view template_rankings").update();
+        String token = jdbc.sql("select public_token from templates where owner_id=:author and name='Rating fixture 21'")
+                .param("author", author).query(String.class).single();
+        performJson(put("/v1/public/templates/{id}/rating", token).with(as(viewer)), "{\"stars\":5}")
+                .andExpect(status().isNoContent());
+        String path = "/v1/template-directory";
+        var first = http.perform(get(path).with(as(viewer)).param("q","rating fixture").param("sort","rated").param("minRating","4"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(20))
+                .andExpect(jsonPath("$.items[0].name").value("Rating fixture 21")).andReturn();
+        var firstBody = json.readTree(first.getResponse().getContentAsString());
+        var last = http.perform(get(path).with(as(viewer)).param("q","rating fixture").param("sort","rated").param("minRating","4")
+                        .param("cursor", firstBody.get("nextCursor").asString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist()).andReturn();
+        var lastId = json.readTree(last.getResponse().getContentAsString()).get("items").get(0).get("id");
+        for (var item : firstBody.get("items")) assertThat(item.get("id")).isNotEqualTo(lastId);
     }
 
     @Test
@@ -416,13 +480,15 @@ class PublicTemplateDirectoryApiTest extends ActivityApiFixture {
                 .andExpect(jsonPath("$.listing.starSum").value(5)).andExpect(jsonPath("$.listing.favouriteCount").value(1));
         assertThat(jdbc.sql("select rating_count from templates where id=:id for share").param("id", UUID.fromString(edition.get("id").asString()))
                 .query(Integer.class).single()).isEqualTo(1);
-        jdbc.sql("refresh materialized view template_rankings").update();
-        var rated = get("/v1/template-directory").with(as(author)).param("sort","rated").param("q","@bucket_author");
+        var rated = get("/v1/template-directory").with(as(author)).param("sort","rated").param("q","@bucket_author").param("minRating","5");
+        var newest = get("/v1/template-directory").with(as(author)).param("sort","newest").param("q","@bucket_author").param("minRating","5");
         http.perform(rated).andExpect(jsonPath("$.items.length()").value(1));
+        jdbc.sql("refresh materialized view template_rankings").update();
         http.perform(delete(path + "/rating").with(as(second))).andExpect(status().isNoContent());
         http.perform(get(path).with(as(author))).andExpect(jsonPath("$.listing.ratingCount").value(0))
                 .andExpect(jsonPath("$.listing.starSum").value(0));
         http.perform(rated).andExpect(jsonPath("$.items").isEmpty()).andExpect(jsonPath("$.authorRatingCount").value(0));
+        http.perform(newest).andExpect(jsonPath("$.items").isEmpty());
     }
 
     @Test

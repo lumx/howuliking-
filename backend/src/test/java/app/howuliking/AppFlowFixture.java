@@ -89,7 +89,7 @@ abstract class AppFlowFixture extends ApiMvcFixture {
 
     @Autowired RoundSummaries roundSummaries;
     @Autowired RequestDiagnostics diagnostics;
-    @Autowired AccountDeletionService deletions;
+    @Autowired AccountErasureJobs deletions;
     @Autowired MediaService media;
     @LocalServerPort int port;
     @MockitoBean OpenModerateClient moderation;

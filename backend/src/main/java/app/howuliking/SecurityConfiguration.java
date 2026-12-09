@@ -1,16 +1,12 @@
 package app.howuliking;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.UUID;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
-import org.springframework.http.HttpHeaders;
 
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -37,20 +33,6 @@ import static app.howuliking.ApiErrors.writeProblem;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
-    @Bean
-    @Order(0)
-    SecurityFilterChain scrapeSecurity(HttpSecurity http, @Value("${rating.scrape-token}") String token) throws Exception {
-        var expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
-        return http.securityMatcher("/actuator/prometheus")
-                .csrf(AbstractHttpConfigurer::disable)
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(requests -> requests.anyRequest().access((authentication, context) -> {
-                    String supplied = context.getRequest().getHeader(HttpHeaders.AUTHORIZATION);
-                    return new AuthorizationDecision(!token.isBlank() && supplied != null
-                            && MessageDigest.isEqual(expected, supplied.getBytes(StandardCharsets.UTF_8)));
-                })).build();
-    }
-
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http, JdbcClient jdbc, ObjectMapper json, MeterRegistry metrics,
             @Value("${rating.api-admission.max-in-flight}") int inFlight,
@@ -83,7 +65,8 @@ class SecurityConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**",
-                                "/", "/child-safety", "/.well-known/*", "/f/*", "/r/*", "/t/*", "/support", "/privacy", "/terms", "/delete-account").permitAll()
+                                "/", "/child-safety", "/.well-known/*", "/f/*", "/r/*", "/t/*", "/support", "/privacy", "/terms", "/delete-account",
+                                "/data-download", "/data-download-link.js").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.DELETE, "/v1/me/session").authenticated()
                         .requestMatchers("/v1/**").access((authentication, context) -> {

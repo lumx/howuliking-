@@ -34,6 +34,31 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class AccountLifecycleApiTest extends AppFlowFixture {
     @Test
+    void simultaneousFirstRequestsInitializeTheSameAccount() throws Exception {
+        UUID account = UUID.randomUUID();
+        int requests = 8;
+        var ready = new CountDownLatch(requests);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var profileReads = new java.util.ArrayList<Future<?>>();
+            for (int request = 0; request < requests; request++) {
+                profileReads.add(executor.submit(() -> {
+                    ready.countDown();
+                    assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                    http.perform(get("/v1/me").with(as(account))).andExpect(status().isNotFound())
+                            .andExpect(jsonPath("$.code").value("PROFILE_REQUIRED"));
+                    return null;
+                }));
+            }
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (var read : profileReads) read.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.sql("select count(*) from accounts where id=:id")
+                .param("id", account).query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
     void onlyCurrentPreparedAvatarIsVisibleToAcceptedFriends() throws Exception {
         UUID owner = profile("avatarowner");
         UUID friend = profile("avatarfriend");
@@ -116,6 +141,26 @@ class AccountLifecycleApiTest extends AppFlowFixture {
         assertThat(deletionState(failing, "completed_at is not null")).isTrue();
         assertThatThrownBy(() -> storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(key)))
                 .isInstanceOfSatisfying(S3Exception.class, failure -> assertThat(failure.statusCode()).isEqualTo(404));
+    }
+
+    @Test
+    void largeAccountMediaCleanupAdvancesOneBoundedBatch() throws Exception {
+        UUID account = profile("mediaerasebatch");
+        jdbc.sql("""
+                insert into media_assets(id, owner_id)
+                select gen_random_uuid(), :account from generate_series(1,9)
+                """).param("account", account).update();
+        enqueueDeletion(account, "1970-01-01T00:00:00Z");
+
+        deletions.finishDeletion();
+        assertThat(jdbc.sql("select count(*) from media_assets where owner_id=:account")
+                .param("account", account).query(Integer.class).single()).isEqualTo(1);
+        assertThat(deletionState(account, "completed_at is null")).isTrue();
+
+        jdbc.sql("update account_deletions set next_attempt_at=now() where account_id=:account")
+                .param("account", account).update();
+        deletions.finishDeletion();
+        assertThat(deletionState(account, "completed_at is not null")).isTrue();
     }
 
     @Test

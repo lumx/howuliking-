@@ -22,6 +22,15 @@ data:
             labels: {severity: warning}
             annotations: {summary: "Fewer sender pods are reporting than the release expects"}
           {{- end }}
+          {{- if .Values.production.privacyWorkerImage }}
+          {{- range $name := list "privacy-worker" "privacy-archive-worker" }}
+          - alert: PrivacyWorkerUnavailable
+            expr: (count(up{job="{{ $name }}"} == 1) or vector(0)) < 1
+            for: 3m
+            labels: {severity: warning, worker: {{ $name }}}
+            annotations: {summary: "A configured privacy worker is missing or cannot be scraped"}
+          {{- end }}
+          {{- end }}
           {{- if .Values.monitoring.hostTargets }}
           - alert: WorkstationLogDiskLow
             expr: (node_filesystem_avail_bytes{job="workstation-disk"} / node_filesystem_size_bytes{job="workstation-disk"}) < 0.20

@@ -6,7 +6,9 @@
 {{- $folders := dict }}
 {{- if $live }}
 {{- range $uid, $board := .Files.Get "live-observability/dashboards.yaml" | fromYaml }}
+{{- if or (ne $uid "site-privacy") $.Values.production.privacyWorkerImage }}
 {{- $_ := set $folders $board.folder (append (default (list) (get $folders $board.folder)) $uid) }}
+{{- end }}
 {{- end }}
 {{- end }}
 apiVersion: v1
@@ -499,4 +501,16 @@ spec:
   clusterIP: None
   selector: {app: notification-service}
   ports: [{port: 8081}]
+{{- if and $live .Values.production.privacyWorkerImage }}
+{{- range $name := list "privacy-worker" "privacy-archive-worker" }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ $name }}-pods}
+spec:
+  clusterIP: None
+  selector: {app: {{ $name }}}
+  ports: [{port: 8082}]
+{{- end }}
+{{- end }}
 {{- end }}

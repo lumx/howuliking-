@@ -5,7 +5,7 @@ import { mountProvider } from './mount-provider';
 jest.doMock("react-native", () => ({ Text: () => null, Pressable: ({ children }) => children, View: ({ children }) => children, StyleSheet: { create: styles => styles }, useWindowDimensions: () => ({ width: 402, fontScale: 1 }) }));
 jest.doMock("@/components/gallery-art", () => ({ PosterHalftone: () => null, Sticker: ({ kind }) => { globalThis.templateArtwork.push(kind); return null; } }));
 jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: ({ name }) => { globalThis.templateArtwork.push(name); return null; }, TopicIcon: ({ id }) => { globalThis.templateArtwork.push(id); return null; } }));
-jest.doMock("@/theme", () => ({ spacing: { sm: 8, md: 16 }, useColors: () => ({ rose: '#FFC1D3', lavender: '#D8C5F9' }) }));
+jest.doMock("@/theme", () => ({ ...jest.requireActual("@/theme"), useColors: () => ({ rose: '#FFC1D3', lavender: '#D8C5F9' }) }));
 
 const { TemplateCover, TemplateThumbnail, isFeaturedStarter } = require('../src/components/template-art.tsx');
 

@@ -9,6 +9,10 @@ COPY notification-events/pom.xml notification-events/
 COPY notification-events/src/main/ notification-events/src/main/
 COPY notification-service/pom.xml notification-service/
 COPY notification-service/src/main/ notification-service/src/main/
+COPY privacy-jobs/pom.xml privacy-jobs/
+COPY privacy-jobs/src/main/ privacy-jobs/src/main/
+COPY privacy-worker/pom.xml privacy-worker/
+COPY privacy-worker/src/main/ privacy-worker/src/main/
 COPY db-migrations/pom.xml db-migrations/
 COPY db-migrations/src/main/ db-migrations/src/main/
 RUN --mount=type=cache,target=/root/.m2 backend/mvnw -B -ntp -Dmaven.test.skip=true package
@@ -45,3 +49,7 @@ EXPOSE 8080
 
 FROM api-local AS api
 ENV SPRING_PROFILES_INCLUDE=container
+
+FROM runtime AS privacy-worker
+COPY --from=build /build/privacy-worker/target/privacy-worker-*.jar app.jar
+EXPOSE 8082

@@ -26,6 +26,8 @@ import org.springframework.test.context.ActiveProfiles;
 @SpringBootTest(properties = {
         "rating.ios-app-id=TEST123456.com.howuliking.app.local",
         "rating.moderator-ids=11111111-1111-1111-1111-111111111111",
+        "rating.privacy-jobs.enabled=false",
+        "rating.round-summary-poll-ms=3600000",
         "logging.file.name="
 })
 @ActiveProfiles("local")
@@ -33,7 +35,7 @@ class PrivacyRetentionTest {
     @Autowired JdbcClient jdbc;
     @Autowired PeopleService people;
     @Autowired ModerationController moderation;
-    @Autowired AccountDeletionService deletions;
+    @Autowired AccountErasureJobs deletions;
 
     @BeforeEach
     void clean() {

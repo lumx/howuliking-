@@ -3,7 +3,7 @@ import { isNotificationId } from './push-open.ts';
 const plainPaths = new Set([
   '/activity', '/your-activity', '/templates', '/new-round', '/friends', '/friends?view=add', '/friends?view=requests',
   '/groups', '/notifications', '/profile', '/edit-profile', '/settings', '/settings/blocked', '/settings/analytics',
-  '/settings/email', '/settings/email?verify=1',
+  '/settings/email', '/settings/email?verify=1', '/data-download',
 ]);
 
 type NotificationParams = { source?: unknown; readNotificationId?: unknown; pushInvite?: unknown };
@@ -41,10 +41,21 @@ export function friendsReturnPath({ view, requestId, readNotificationId }: { vie
   });
 }
 
+export function dataExportLink(request: unknown, fragment: unknown) {
+  const requestId = isNotificationId(request) ? request : undefined;
+  const token = requestId && typeof fragment === 'string' && /^[A-Za-z0-9_-]{43}$/.test(fragment) ? fragment : undefined;
+  const path = pathWithParams('/data-download', { request: requestId });
+  return { requestId, token, redirect: token ? `${path}#${token}` as const : path };
+}
+
 export function profileReturnPath(value: unknown) {
   if (typeof value !== 'string') return;
   if (plainPaths.has(value) || /^\/(?:r|f|t)\/[\w-]{1,100}$/.test(value)) return value;
 
+  if (value.startsWith('/data-download?request=')) {
+    const [request, token] = value.slice('/data-download?request='.length).split('#');
+    return value === dataExportLink(request, token).redirect ? value : undefined;
+  }
   const [path, search, extra] = value.split('?');
   if (!search || extra !== undefined) return;
   const params = new URLSearchParams(search);

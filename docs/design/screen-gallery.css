@@ -64,21 +64,32 @@
 .step-list small{display:block;color:var(--sub);font-weight:400}
 .step-list .step-current{color:var(--ink);font-weight:700}
 .step-list .step-current>svg,.step-list .step-complete>svg{color:var(--blue)}
-.step-list .visually-hidden{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.template-highlight{position:relative;display:flex;align-items:center;gap:8px;width:100%;margin:7px 0;padding:14px;
+.gallery .visually-hidden{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.template-highlight{position:relative;display:flex;align-items:center;gap:8px;width:100%;margin:7px 0;padding:12px;
   min-height:64px;text-align:left;background:transparent;color:var(--ink);border:0;border-inline-start:3px solid #b87649}
 .template-highlight[data-position="1"],.template-highlight[data-position="2"]{
-  border:1px solid #211b2b;border-radius:12px;background:#ffc1d3;color:#211b2b;min-height:145px
+  border:1px solid #211b2b;border-radius:12px;background:#ffc1d3;color:#211b2b;min-height:128px
 }
 .template-highlight[data-position="2"]{background:var(--lav);min-height:96px}
 .template-highlight .highlight-copy{display:grid;flex:1;min-width:0;gap:4px;overflow-wrap:anywhere}
-.template-highlight strong{font-size:16px;line-height:1.12}
-.template-highlight[data-position="1"] strong{font-size:clamp(25px,9cqw,38px);letter-spacing:-.06em}
-.template-highlight[data-position="2"] strong{font-size:22px;letter-spacing:-.03em}
-.template-highlight small{font-size:13px}
+.template-highlight strong,.directory-compact strong{font-size:16px;line-height:22px;letter-spacing:-.35px}
+.template-highlight[data-position="1"] strong{font-size:22px;line-height:28px;font-weight:800;letter-spacing:-.2px}
+.template-highlight[data-position="2"] strong{font-size:19px;line-height:25px;letter-spacing:-.2px}
+.template-highlight small,.directory-compact small{font-size:14px;line-height:19px}
 .highlight-art{width:32px;height:32px;display:grid;place-items:center;flex-shrink:0;border-radius:8px;background:var(--lav);color:#211b2b}
-.template-highlight[data-position="1"] .highlight-art{width:76px;height:76px}
-.template-highlight[data-position="2"] .highlight-art{width:52px;height:52px}
+.template-highlight[data-position="1"] .highlight-art{width:64px;height:64px}
+.template-highlight[data-position="2"] .highlight-art{width:48px;height:48px}
+.gallery .template{min-height:48px;gap:8px;padding-inline:8px}
+.gallery .template > :nth-child(2){order:-1;flex:1;min-width:0;overflow-wrap:anywhere}
+.gallery .template small{font-size:14px;line-height:19px;margin-top:4px}
+.gallery .miniart{width:32px;height:32px;border-radius:6px}
+.gallery .miniart .sticker{width:28px}
+.gallery .cover{min-height:144px;padding:16px;justify-content:center;border-radius:12px}
+.gallery .cover .coverTitle{font-size:22px;line-height:28px;letter-spacing:-.2px;font-weight:800;margin-bottom:4px}
+.gallery .cover .sticker{width:min(34%,88px);top:50%;right:16px;transform:translateY(-50%) rotate(5deg)}
+.gallery .cover:has(.sticker) .coverTitle{max-width:calc(100% - min(34%,88px) - 16px)}
+.gallery .cover .meta{font-size:14px;line-height:19px}
+.gallery .phone [data-matches] > .section{font-size:19px;line-height:25px;font-weight:700;letter-spacing:-.2px}
 .directory-card{padding:8px 0}
 .directory-card.plain-row+.directory-card.plain-row{border-block-start:1px solid var(--line)}
 .directory-compact{display:flex;align-items:center;text-align:start;gap:8px;min-height:48px;
@@ -86,7 +97,6 @@
 .directory-compact > :first-child{flex:1;min-width:0;overflow-wrap:anywhere}
 .directory-compact strong,.directory-compact small{display:block}
 .directory-compact small{margin-top:4px;color:var(--sub)}
-.directory-compact .highlight-art{width:26px;height:26px}
 .directory-chevron{display:grid;place-items:center;align-self:stretch;min-height:48px;flex:0 0 48px;
  color:var(--sub);background:transparent;border:0}
 .directory-chevron .ico{width:16px;height:16px}
@@ -94,12 +104,16 @@
 .directory-card .template-listing:is([data-rank="1"],[data-rank="2"]) .directory-chevron{color:#211b2b}
 .directory-card .directory-rating{display:flex;align-items:center;gap:4px}
 .directory-rating .ico{width:14px;height:14px;fill:currentColor}
+.directory-card .directory-rate-action{color:var(--ink);font-weight:700}
+.directory-card .template-listing:is([data-rank="1"],[data-rank="2"]) .directory-rate-action{color:#211b2b}
 .gallery .template-rating-stars{grid-template-columns:repeat(5,minmax(0,1fr));margin:0}
 .gallery .phone :not(.template-form) > .template-form-section + .template-form-section{margin-top:16px}
 .gallery .phone .group-editor-members{border-block-start:1px solid var(--line);padding-block-start:16px}
 .gallery .phone .group-editor-members > .content-group{margin-top:0}
 .diagnostic-choice+.diagnostic-choice{margin-block-start:24px}
 .directory-sort-description{min-height:2lh}
+.directory-filter-dialog{grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+.directory-filter-body{overflow:auto}
 .directory-tag-section{display:grid;gap:8px;margin-top:8px;padding-top:16px;border-top:1px solid var(--line)}
 .gallery .phone .mock-tags .filter-chip{width:auto;min-height:48px;padding:4px 16px;border-radius:10px;
   color:var(--ink);font-size:.875em;font-weight:600;gap:8px}
@@ -132,8 +146,11 @@
 .directory-card .template-listing[data-rank="3"]{border-inline-start:3px solid #b87649}
 .directory-card .template-listing[data-rank] .template-highlight{background:transparent;border:0;margin:0;padding-inline-end:0}
 .directory-card .template-listing:is([data-rank="1"],[data-rank="2"]) .template-heart{color:#211b2b}
-.directory-card .highlight-rank{font-weight:750}
-.directory-card .template-highlight[data-position="1"] .highlight-art{width:clamp(54px,18cqw,76px);height:auto;aspect-ratio:1}
+.highlight-rank{display:flex;align-items:center;gap:4px;font-weight:700}
+.highlight-rank .sticker{width:28px}
+.highlight-rank .gold-medal{background-image:var(--art-gold-medal)}
+.highlight-rank .silver-medal{background-image:var(--art-silver-medal)}
+.highlight-rank .bronze-medal{background-image:var(--art-bronze-medal)}
 .highlight-art .sticker{width:100%;height:100%}
 .template-highlight>.chev{width:14px;flex-shrink:0}
 @container(max-width:240px){.highlight-art{display:none}}

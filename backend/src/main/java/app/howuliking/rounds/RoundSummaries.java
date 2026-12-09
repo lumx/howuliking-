@@ -29,6 +29,12 @@ public class RoundSummaries {
         jdbc.sql("select 1 from refresh_round_summary(:id)").param("id", id).query(Integer.class).single();
     }
 
+    public void refreshAll(UUID[] ids) {
+        if (ids.length == 0) return;
+        jdbc.sql("select 1 from refresh_round_summaries(:rounds::uuid[])")
+                .param("rounds", new SqlArrayValue("uuid", ids)).query(Integer.class).single();
+    }
+
     @Scheduled(fixedDelayString = "${rating.round-summary-poll-ms:200}",
             initialDelayString = "${rating.round-summary-poll-ms:200}")
     @Transactional
@@ -46,12 +52,11 @@ public class RoundSummaries {
                 for no key update of r skip locked for share of a skip locked
                 """).param("batchSize", batchSize).query(UUID.class).list();
         if (rounds.isEmpty()) return;
-        var ids = rounds.toArray();
+        var ids = rounds.toArray(UUID[]::new);
         // Drain before recomputing. A later enqueue still has a durable work item.
         jdbc.sql("delete from round_summary_work where round_id = any(:rounds::uuid[])")
                 .param("rounds", new SqlArrayValue("uuid", ids)).update();
-        jdbc.sql("select 1 from refresh_round_summaries(:rounds::uuid[])")
-                .param("rounds", new SqlArrayValue("uuid", ids)).query(Integer.class).single();
+        refreshAll(ids);
 
         var first = new ArrayList<ActivityWriter.Target>();
         var complete = new ArrayList<ActivityWriter.Target>();

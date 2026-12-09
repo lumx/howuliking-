@@ -98,18 +98,18 @@ export function clearPhoneTemplates(owner: string) {
   if (dir.exists) dir.delete();
 }
 
-export async function syncReceipt(owner: string, sessionId: string, item: PhoneTemplate) {
-  if (!item.pendingReceipt || !item.sourceShareId) return;
-  try { await new DiscoveryApi(createApiConfiguration({ sessionId })).recordTemplateSave({ shareId: item.sourceShareId }); }
+export async function syncReceipt(owner: string, sessionId: string, item: PhoneTemplate, confirmation?: { signal: AbortSignal }) {
+  if (!item.sourceShareId || (!item.pendingReceipt && !confirmation)) return;
+  try { await new DiscoveryApi(createApiConfiguration({ sessionId })).recordTemplateSave({ shareId: item.sourceShareId }, confirmation); }
   catch (cause) {
     // Revoked links cannot receive a new receipt. The saved snapshot still belongs to this account.
-    if (!(cause instanceof ResponseError && cause.response.status === 404)) throw cause;
+    if (confirmation || !(cause instanceof ResponseError && cause.response.status === 404)) throw cause;
   }
   const current = phoneTemplate(owner, item.id);
   if (current?.sourceShareId === item.sourceShareId) writePhoneTemplate(owner, { ...current, pendingReceipt: false });
 }
 
-export async function savePhoneCopy(owner: string, sessionId: string, source: PublicTemplate) {
+export function savePhoneSnapshot(owner: string, source: PublicTemplate) {
   const listing = source.listing;
   if (!listing) throw new Error('Open this template again.');
   let item = readPhoneLibrary(owner).items.find(t => t.borrowed && t.sourceId === listing.id && matchesPublicSnapshot(t, source));
@@ -123,6 +123,11 @@ export async function savePhoneCopy(owner: string, sessionId: string, source: Pu
     item = { ...item, sourceShareId: source.shareId, pendingReceipt: true };
     writePhoneTemplate(owner, item);
   }
+  return item;
+}
+
+export async function savePhoneCopy(owner: string, sessionId: string, source: PublicTemplate) {
+  const item = savePhoneSnapshot(owner, source);
   // Offline receipt delivery never prevents use of the saved questions.
   await syncReceipt(owner, sessionId, item).catch(() => {});
   return item.id;
