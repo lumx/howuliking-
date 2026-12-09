@@ -1,0 +1,16 @@
+# Use with a private network linking only the database and the API's workstation node.
+services:
+  db:
+    entrypoint: ["sh", "/etc/umami/postgres-tls-entrypoint.sh"]
+    volumes:
+      - ./config/umami/postgres-tls-entrypoint.sh:/etc/umami/postgres-tls-entrypoint.sh:ro,Z
+      - ${UMAMI_EXPORT_TLS_DIR:?Set the instance TLS directory}:/run/umami-export-inputs:ro,Z
+    networks:
+      default: {}
+      export:
+        ipv4_address: ${UMAMI_EXPORT_DB_IP:?Set the stable private database address}
+
+networks:
+  export:
+    external: true
+    name: ${UMAMI_EXPORT_NETWORK:?Set the dedicated internal Docker network}

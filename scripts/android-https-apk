@@ -19,6 +19,15 @@ if (origins[0].hostname === origins[1].hostname) {
 }' -- "$1" "$2"
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+if [[ ! -v CRASH_REPORTS_ENABLED ]]; then
+    EXPO_PUBLIC_CRASH_DSN=$(node -e '
+const profile = require(process.argv[1]).build.workstation.env;
+if (profile.CRASH_REPORTS_ENABLED === "true" && new URL(process.argv[2]).origin === profile.EXPO_PUBLIC_API_URL
+    && new URL(process.argv[3]).origin === profile.EXPO_PUBLIC_AUTH_URL) {
+    process.stdout.write(profile.EXPO_PUBLIC_CRASH_DSN ?? "");
+}' "$repo/apps/mobile/eas.json" "$1" "$2")
+    if [[ -n "$EXPO_PUBLIC_CRASH_DSN" ]]; then CRASH_REPORTS_ENABLED=true; fi
+fi
 if [[ ! -f "$repo/packages/api-client/generated/index.ts" ]]; then
     echo "Generate the mobile client first with ./scripts/dev api:generate." >&2
     exit 1
@@ -55,10 +64,17 @@ rsync -a --exclude=node_modules --exclude=.expo --exclude='.env*' --exclude=/and
     --exclude=build/ --exclude=.cxx/ "$repo/apps/mobile/" "$stage/apps/mobile/"
 rsync -a --exclude=node_modules "$repo/packages/" "$stage/packages/"
 cd "$stage"
-unset EXPO_PUBLIC_CRASH_DSN
+if [[ ${CRASH_REPORTS_ENABLED:-false} == true ]]; then
+    : "${EXPO_PUBLIC_CRASH_DSN:?Set the workstation crash-ingestion DSN}"
+    export CRASH_REPORTS_ENABLED EXPO_PUBLIC_CRASH_DSN
+else
+    unset EXPO_PUBLIC_CRASH_DSN
+    export CRASH_REPORTS_ENABLED=false SENTRY_DISABLE_AUTO_UPLOAD=true
+fi
+unset CRASH_REPORTS_SMOKE
 export MOBILE_PUSH_REQUIRED=true
 export APP_PROFILE=dev EXPO_NO_DOTENV=1 EXPO_PUBLIC_API_URL="$1" EXPO_PUBLIC_AUTH_URL="$2"
-export CRASH_REPORTS_ENABLED=false SENTRY_DISABLE_AUTO_UPLOAD=true SELF_REGISTRATION_OPEN=false
+export SELF_REGISTRATION_OPEN=false
 pnpm_cli=(pnpm)
 if ! command -v pnpm >/dev/null; then pnpm_cli=(corepack pnpm); fi
 "${pnpm_cli[@]}" install --frozen-lockfile --prod=false
@@ -70,7 +86,7 @@ cd android
 
 apk=app/build/outputs/apk/release/app-release.apk
 python3 - "$apk" "$1" "$2" <<'PY'
-import json, sys, zipfile
+import json, os, sys, zipfile
 from urllib.parse import urlsplit
 
 with zipfile.ZipFile(sys.argv[1]) as apk:
@@ -80,10 +96,13 @@ def https_origin(value):
     url = urlsplit(value)
     return (url.scheme, url.hostname, url.port or 443, url.path.rstrip("/"), url.query, url.fragment)
 
+crash_dsn = os.environ.get("EXPO_PUBLIC_CRASH_DSN")
+crash_config = {"smoke": False, **({"dsn": crash_dsn} if crash_dsn else {})}
 if (config["android"]["package"] != "com.howuliking.app.dev" or settings["profile"] != "dev"
         or settings["registrationOpen"] or settings["pushFixture"]
         or settings["firebasePush"] != {"android": True, "ios": False}
-        or settings["crashReporting"].get("dsn")
+        or settings["crashReporting"] != crash_config
+        or (crash_dsn and https_origin(crash_dsn)[:3] != https_origin(sys.argv[2])[:3])
         or any(https_origin(settings[key]) != https_origin(origin) for key, origin in
                zip(("apiBaseUrl", "authBaseUrl"), sys.argv[2:]))):
     sys.exit("The packaged Android configuration does not match the requested internal build.")

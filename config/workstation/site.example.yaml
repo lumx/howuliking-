@@ -1,9 +1,22 @@
 # Copy outside source control. Set these from the actual workstation network.
 production:
+  productAnalytics:
+    enabled: false  # Account-wide opt-in with the approved notice.
+    export: false   # Set after provisioning the dedicated beta Umami connection.
+  crashReporting:
+    enabled: false  # Set after provisioning the database and app-glitchtip Secret.
+    databaseNamespace: ""  # Set to howuliking-beta-data on the persistent workstation.
+    uploadStorageClass: ""  # Use a retained volume for debug symbols.
   moderationWeb:
     enabled: false  # Enable after creating the owner-only Cloudflare Access application.
     team: ""  # Team name before .cloudflareaccess.com
     audience: ""  # Access application AUD tag
+  observabilityAccess:
+    team: ""  # Cloudflare Access team
+    audience: ""  # Observability application AUD tag
+    grafanaHost: ""  # Owner-only dashboard for metrics, logs and traces
+    alertmanagerHost: ""  # Owner-only alert inbox and silences
+    glitchtipHost: ""  # Owner-only crash dashboard after configuring Cloudflare OIDC
   playSigningSha256: ""  # Play Console app-signing certificate before the first store-track install
   umamiHealthURL: ""  # Optional private Umami /api/heartbeat URL reachable from K3s
   origin:

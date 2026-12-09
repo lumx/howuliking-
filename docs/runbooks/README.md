@@ -28,11 +28,15 @@ helm --kube-context k3d-howuliking-beta -n howuliking-beta list --filter '^app$'
 
 For an application-only upgrade, verify a protected database backup, render the installed chart with the pinned image overrides, and confirm the intended resource diff. Run compatible Flyway migrations on the existing primary and refresh any runtime grants before starting the replacement workloads. For releases that first write all-votes-in, round-sent, or round-reminder events, apply the candidate migrations through V55 or V57 as appropriate. Start compatible sender workers before the upgraded API accepts writes. Check read permission for the migrated Activity view and the V57 device capability column. For the API with overload protection, apply V59 and check the new metrics on the running pod. [Notification rollout order](android-push-release-check.md#sign-off) · [API overload guard](workstation-production-tuning.md#api-burst-admission) · [Application chart](application-chart.md#checking-the-existing-fedora-private-beta)
 
-Use the [origin certificate check](workstation-observability.md#origin-certificate-expiry) for renewal. For public failures, follow [Cloudflare, tunnel and origin troubleshooting](../adr/done/0012-workstation-invited-release.md#cloudflare-tunnel-and-origin-troubleshooting). For firing alerts, open the [private alert inbox](workstation-observability.md#private-alert-inbox).
+Use the [origin certificate check](workstation-observability.md#origin-certificate-expiry) for renewal. For public failures, follow [Cloudflare, tunnel and origin troubleshooting](../adr/done/0012-workstation-invited-release.md#cloudflare-tunnel-and-origin-troubleshooting). Open the owner’s [Cloudflare dashboard links](workstation-observability.md#cloudflare-access) for logs, traces, product analytics and crashes, or go directly to the [private alert inbox](workstation-observability.md#private-alert-inbox).
+
+For consented beta product events, use the [live Umami export runbook](umami.md#live-beta-export) to check the private database link, exporter heartbeat, and withdrawal.
 
 The 7 December security closeout records the Cloudflare Free edge settings, the V59 rollout, and the local recovery and Android emulator results. [Private beta security closeout](../adr/done/workstation-release-evidence.md#private-beta-security-closeout-on-7-december-2026)
 
 For the browser moderation release, verify a protected database backup and check Flyway through V62 before switching the origin. Provision the owner in both Cloudflare and the private app configuration, then verify the moderation host and the public API boundary together. [Moderation rollout and verification](../../apps/moderation/README.md#cloudflare-setup) · [Invited beta deployment evidence](../adr/done/workstation-release-evidence.md#invited-beta-deployment)
+
+For iOS and Android crash reporting, provision GlitchTip through the production chart and verify delivery through the Cloudflare API hostname. [GlitchTip deployment](application-chart.md#glitchtip-crash-reporting) · [Mobile crash reporting](android-push-release-check.md#mobile-crash-reporting)
 
 ## Fresh native K3s workstation
 
@@ -42,7 +46,7 @@ Build the candidate bundle with [workstation-release](../../scripts/workstation-
 
 ## Disposable rehearsal
 
-Use synthetic accounts, databases, storage and credentials. Follow the [benchmark procedure](workstation-benchmarks.md#single-api-compose-control) for local load tests. For Firebase delivery on a disposable native K3s workstation, follow the [isolated sender procedure](../adr/done/0013-workstation-acceptance-and-store-review.md#4-qualify-android-notifications-on-the-workstation). Its subscriptions-only reset applies to that rehearsal site. Use the existing beta check above to inspect the persistent sender.
+Use synthetic accounts, databases, storage and credentials. Follow the [benchmark procedure](workstation-benchmarks.md#single-api-compose-control) for local load tests. The [Android observability rehearsal](../adr/done/mobile-rehearsal-evidence.md#android-observability-rehearsal--9-december-2026) records verified paths from the app through Umami, Loki, Tempo, Grafana, GlitchTip, and Alertmanager. For Firebase delivery on a disposable native K3s workstation, follow the [isolated sender procedure](../adr/done/0013-workstation-acceptance-and-store-review.md#4-qualify-android-notifications-on-the-workstation). Its subscriptions-only reset applies to that rehearsal site. Use the existing beta check above to inspect the persistent sender.
 
 ## Cloud cutover
 

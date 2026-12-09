@@ -56,10 +56,13 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
   const crashUrl = crashDsn ? URL.parse(crashDsn) : undefined;
   if (process.env.CRASH_REPORTS_ENABLED === 'true' && (!crashUrl?.hostname || !crashUrl.username
       || crashUrl.password || crashUrl.search || crashUrl.hash
+      || !/^\/(?:[^/]+\/)*[1-9][0-9]*\/?$/.test(crashUrl.pathname)
       || (crashUrl.protocol !== 'https:' && !(local && crashUrl.protocol === 'http:')))) {
     throw new Error('Configure a valid crash-ingestion DSN before enabling crash reporting.');
   }
   const crashSmoke = profile !== 'prod' && Boolean(crashDsn) && process.env.CRASH_REPORTS_SMOKE === 'true';
+  const uploadCrashSymbols = Boolean(crashDsn && process.env.SENTRY_URL && process.env.SENTRY_ORG
+    && process.env.SENTRY_PROJECT && process.env.SENTRY_AUTH_TOKEN && process.env.SENTRY_DISABLE_AUTO_UPLOAD !== 'true');
   const simulatorAppId = `SIMULATOR.${ios.bundleIdentifier}${variants.local.suffix}`;
   const iosEntitlements = local
     ? {
@@ -106,9 +109,11 @@ export default function appConfig({ config }: ConfigContext): ExpoConfig {
         url: process.env.SENTRY_URL ?? crashUrl?.origin,
         organization: process.env.SENTRY_ORG,
         project: process.env.SENTRY_PROJECT,
-        disableAutoUpload: !crashDsn,
+        disableAutoUpload: !uploadCrashSymbols,
         experimental_android: {
           enableAndroidGradlePlugin: Boolean(crashDsn),
+          autoUploadProguardMapping: uploadCrashSymbols,
+          autoUploadNativeSymbols: uploadCrashSymbols,
           includeNativeSources: false,
           includeSourceContext: false,
         },

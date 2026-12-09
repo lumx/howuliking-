@@ -189,6 +189,8 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
         secrets.append("storage")
     if monitoring:
         secrets.append("observability")
+    if site.get("crashReporting", {}).get("enabled", False):
+        secrets.append("glitchtip")
     if firebase:
         secrets.append("firebase")
     command("Credential synchronization incomplete", k + ["wait", "--for=condition=Ready", "--timeout=60s",

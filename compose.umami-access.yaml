@@ -1,0 +1,23 @@
+# Use only with the beta instance and the connector's dedicated internal Docker network.
+services:
+  dashboard:
+    image: docker.io/library/nginx:stable-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
+    environment:
+      UMAMI_ACCESS_CONNECTOR_IP: ${UMAMI_ACCESS_CONNECTOR_IP:?Set the connector IP on the access network}
+      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:?Set the beta website UUID}
+      UMAMI_SHARE_SLUG: ${UMAMI_SHARE_SLUG:?Set the beta dashboard share slug}
+    volumes:
+      - ./config/umami/access.conf.template:/etc/nginx/templates/default.conf.template:ro,Z
+    depends_on:
+      umami:
+        condition: service_healthy
+    networks:
+      default: {}
+      access:
+        aliases: [howuliking-umami-access]
+    restart: unless-stopped
+
+networks:
+  access:
+    external: true
+    name: howuliking-umami-beta-access

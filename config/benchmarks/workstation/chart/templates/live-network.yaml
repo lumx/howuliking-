@@ -57,6 +57,8 @@ spec:
         - {name: ca, configMap: {name: openbao-ca}}
 {{- $routes := dict "prometheus" (dict "9090" (list "grafana" "prometheus")) "alloy" (dict "12345" (list "prometheus") "4318" (list "api" "notification-service")) "tempo" (dict "4317" (list "alloy") "3200" (list "grafana" "prometheus")) "loki" (dict "3100" (list "grafana" "prometheus" "alloy")) "alertmanager" (dict "9093" (list "prometheus")) "grafana" (dict "3000" (list "prometheus")) "redis" (dict "6379" (list "redis-exporter")) "redis-exporter" (dict "9121" (list "prometheus")) "postgres-exporter" (dict "9187" (list "prometheus")) "blackbox" (dict "9115" (list "prometheus")) "api" (dict "8080" (list "prometheus")) "notification-service" (dict "8081" (list "prometheus")) "pgdog" (dict "9090" (list "prometheus")) "kratos" (dict "4433" (list "blackbox")) "openmoderate" (dict "8000" (list "blackbox")) }}
 {{- if .Values.production.workstationMedia }}{{- $_ := set $routes "storage" (dict "8333" (list "blackbox")) }}{{- end }}
+{{- if .Values.production.observabilityAccess.grafanaHost }}{{- $_ := set (index $routes "grafana") "3000" (list "prometheus" "ingress") }}{{- end }}
+{{- if .Values.production.observabilityAccess.alertmanagerHost }}{{- $_ := set (index $routes "alertmanager") "9093" (list "prometheus" "ingress") }}{{- end }}
 {{- range $name, $rules := $routes }}
 ---
 apiVersion: networking.k8s.io/v1

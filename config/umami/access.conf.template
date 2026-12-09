@@ -1,0 +1,28 @@
+server {
+    listen 8080;
+    server_name _;
+    absolute_redirect off;
+    access_log off;
+    error_log /dev/stderr crit;
+
+    if ($remote_addr != "${UMAMI_ACCESS_CONNECTOR_IP}") { return 403; }
+    if ($http_cf_access_jwt_assertion = "") { return 403; }
+    if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $umami http://umami:3000;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "private, no-store" always;
+
+    location = / { return 302 /share/${UMAMI_SHARE_SLUG}; }
+    location = /share/${UMAMI_SHARE_SLUG} { proxy_pass $umami; }
+    location = /share/${UMAMI_SHARE_SLUG}/events { proxy_pass $umami; }
+    location = /api/share/${UMAMI_SHARE_SLUG} { proxy_pass $umami; }
+    location = /api/websites/${UMAMI_WEBSITE_ID} { proxy_pass $umami; }
+    location ~ ^/api/websites/${UMAMI_WEBSITE_ID}/(active|annotations|breakdown|daterange|events(/(series|stats))?|event-data(/(events|fields|properties|stats|values))?|metrics(/expanded)?|pageviews|stats)$ {
+        proxy_pass $umami;
+    }
+    location ^~ /_next/static/ { proxy_pass $umami; }
+    location ~ ^/(datamaps\.world\.json|iso-3166-2\.json|favicon\.ico)$ { proxy_pass $umami; }
+    location / { return 404; }
+}

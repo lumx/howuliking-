@@ -151,14 +151,20 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             if float(enabled[0]["value"][1]) == 1:
                 probes.append("umami")
             checks.update({name: f'min(probe_success{{service="{name}"}})' for name in probes})
-            synced = 'sum(externalsecret_status_condition{namespace=%s,name=~"app-.*",condition="Ready",status="True"})' % json.dumps(namespace)
+            external_secrets = json.loads(read("externalsecret", "-l", "app.kubernetes.io/instance=app", "-o", "json"))["items"]
+            names = sorted(item["metadata"]["name"] for item in external_secrets)
+            if not names:
+                raise ValueError("No site ExternalSecrets are installed")
+            name_pattern = json.dumps("|".join(re.escape(name) for name in names))
+            synced = ('sum(externalsecret_status_condition{namespace=%s,name=~%s,condition="Ready",status="True"})'
+                      % (json.dumps(namespace), name_pattern))
             sender = json.loads(read("deploy/notification-service", "-o", "json"))["spec"]["template"]["spec"]["containers"][0]
             firebase = bool(replicas) and any(e["name"] == "RATING_PUSH_WORKER_ENABLED" and e.get("value") == "true"
                                               for e in sender["env"])
             if any("workstation_external_push_enabled" in dashboard for dashboard in config["data"].values()):
                 checks["external push mode matches the notification service"] = (
                     f"workstation_external_push_enabled == bool {int(firebase)}")
-            checks["synchronized site credentials"] = f"{synced} == bool {9 + int(media) + int(bool(replicas)) + int(firebase)}"
+            checks["synchronized site credentials"] = f"{synced} == bool {len(names)}"
             pending = checks.copy()
             deadline = time.monotonic() + 120
             while pending:

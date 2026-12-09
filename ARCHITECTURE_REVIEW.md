@@ -108,6 +108,8 @@ The production chart supports one to three Spring API replicas and one notificat
 
 ![Request paths from mobile and the moderator desktop through Cloudflare, the tunnel and NGINX to identity, API, storage and model services](docs/diagrams/cloud.png)
 
+With `production.crashReporting.enabled`, iOS and Android can send opted-in crash reports through the Cloudflare API hostname. Nginx passes envelope POSTs to the private GlitchTip service. GlitchTip uses a dedicated PostgreSQL database and retained debug-symbol volume. The owner opens the issue dashboard through Cloudflare Access and OIDC. Symbol uploads also have a private workstation path. [GlitchTip Helm and edge configuration](docs/runbooks/application-chart.md#glitchtip-crash-reporting)
+
 **Follow a photo from the phone to publication.**
 
 1. The app signs in through `howuliking-auth.zhaveli.com`. Cloudflare forwards the request through the workstation’s outbound tunnel. The connector verifies the certificate on the NGINX origin. Kratos uses its own database on the PostgreSQL primary. Spring validates the resulting signed token on API requests.
@@ -126,7 +128,7 @@ The values chain supplies the deployment profile, invited-site policy and privat
 
 Both nodes advertise 32 logical CPUs and 62.7 GiB RAM each. Their shared CPU mask allows 28 logical CPUs. Effective scheduled requests, including init containers, total **21.045 CPUs and 16.59 GiB RAM**. The remaining 6.955 CPUs are scheduling headroom at those requests. Pods can burst above CPU requests and the host GPU service shares the same CPU set. The diagram lists the largest beta reservations and key data services. The inventory lists every workload. [Editable capacity graph](docs/diagrams/beta-capacity.dot) · [Full CPU, memory and storage inventory](docs/runbooks/workstation-resource-budget.md)
 
-Private Grafana queries Prometheus for metrics, Loki for logs and Tempo for traces. Alloy forwards filtered logs and sampled traces. The HDD backs those services’ retained volumes, node logs and the OpenBao audit path. Photo objects live in the SSD-backed filesystem. Alertmanager routes firing alerts to the [private inbox](docs/runbooks/workstation-observability.md#private-alert-inbox). The live PostgreSQL primary has no standby or WAL archiving. [Observability runbook](docs/runbooks/workstation-observability.md) · [Database profile and recovery scope](docs/runbooks/workstation-postgres.md)
+Private Grafana queries Prometheus for metrics, Loki for logs and Tempo for traces. Alloy forwards filtered logs and sampled traces. The HDD backs those services’ retained volumes, node logs and the OpenBao audit path. Photo objects live in the SSD-backed filesystem. Cloudflare Access admits the owner to Grafana, the Alertmanager inbox and a read-only Umami dashboard. The tunnel reaches Umami’s dashboard proxy over an internal Docker network. The API reconciles consented product events over a separate private TLS link to Umami’s PostgreSQL database and dedicated volume. The live application PostgreSQL primary has no standby or WAL archiving. [Observability runbook](docs/runbooks/workstation-observability.md#cloudflare-access) · [Live analytics export](docs/runbooks/umami.md#live-beta-export) · [Database profile and recovery scope](docs/runbooks/workstation-postgres.md)
 
 ### Where the object-storage traffic goes
 

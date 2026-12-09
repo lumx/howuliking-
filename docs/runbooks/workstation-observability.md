@@ -1,4 +1,19 @@
-# Private Grafana on the invited workstation
+# Observability on the invited workstation
+
+## Cloudflare Access
+
+Open the **How u liking? Observability** application from the [Cloudflare Access launcher](https://zhaveli.cloudflareaccess.com) or use a direct link. Cloudflare sends a one-time PIN to the allowlisted owner email. The Access session lasts one hour and covers all four dashboard hostnames.
+
+| Dashboard | What to open |
+| --- | --- |
+| [Grafana](https://howuliking-grafana.zhaveli.com) | **Operations → Service overview** for metrics. Use **Diagnostics → Service logs** or **Explore → Loki** for logs, and **Explore → Tempo** or a log record’s **Trace** link for sampled traces. |
+| [Alertmanager](https://howuliking-alertmanager.zhaveli.com) | Firing alerts, labels and silences. |
+| [Umami](https://howuliking-umami.zhaveli.com) | Read-only **Overview** and **Events** for the separate beta website. [Analytics collection and local administration](umami.md#owner-dashboard-through-cloudflare) |
+| [GlitchTip](https://howuliking-glitchtip.zhaveli.com) | Mobile crash issues. Select **Continue with Cloudflare Access** if GlitchTip needs to start its app session. [Crash reporting](application-chart.md#glitchtip-crash-reporting) |
+
+Create the self-hosted application for the four complete hostnames and verify its single exact-email Allow policy before creating proxied DNS records. Each tunnel ingress rule requires the same Access audience and team. Route Grafana, Alertmanager and GlitchTip through the verified TLS ingress and use the covered API hostname as the origin TLS server name. Keep the corresponding dashboard HTTP hostnames for Nginx routing. Grafana also verifies the Access token’s signature, issuer and audience. Its browser user can query data in Explore. The local Grafana checker can continue using its existing service credential. [Access token validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/) · [Grafana JWT authentication](https://grafana.com/docs/grafana/latest/setup-grafana/configure-access/configure-authentication/jwt/)
+
+Carry the private `production.observabilityAccess` values into the next Helm render. Confirm the three dashboard origin routes, `GF_AUTH_JWT_ENABLED`, and the two ingress-to-dashboard network policy entries before applying the candidate. Keep Prometheus, Loki, Tempo, Alloy, telemetry ingestion and storage on their private paths. To withdraw dashboard access, revoke the owner’s Access sessions and remove the Allow policy or the corresponding tunnel rules. Check each published hostname signed out and verify the owner’s dashboard view after authenticating.
 
 The invited Grafana home page opens **Operations → Service overview** by default. The firing-alerts graph shows a zero line while the site rules are evaluating and no alert is firing. It leaves a gap when that evaluation signal is stale. Choose the affected endpoint and time range. The **Workstation dashboards** menu carries that time range into the next dashboard. Grafana has six dashboards with 36 panels by default. Configuring a private node exporter adds one capacity panel comparing the HDD and capped SSD filesystem.
 
@@ -23,7 +38,7 @@ Umami keeps product events in its own database and dashboard. For service health
 
 ## Private alert inbox
 
-Open **Grafana → Operations → Service overview → Firing alerts** for current and recent firing rules. **Diagnostics → Telemetry pipeline** shows alert counts held by Alertmanager and Prometheus handoff failures. For an alert’s labels, start time and silences, open the private Alertmanager UI through a loopback connection on the workstation.
+Open **Grafana → Operations → Service overview → Firing alerts** for current and recent firing rules. **Diagnostics → Telemetry pipeline** shows alert counts held by Alertmanager and Prometheus handoff failures. For an alert’s labels, start time and silences, open [Alertmanager](https://howuliking-alertmanager.zhaveli.com) through Cloudflare Access. The loopback connection is available for workstation recovery.
 
 ```sh
 kubectl --context k3d-howuliking-beta -n howuliking-beta port-forward --address 127.0.0.1 svc/alertmanager 9093:9093

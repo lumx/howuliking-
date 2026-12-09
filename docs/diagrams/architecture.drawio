@@ -317,7 +317,7 @@
     </mxGraphModel>
   </diagram>
   <diagram id="cloud" name="Invited beta · request paths">
-    <mxGraphModel grid="1" gridSize="10" page="1" pageScale="1" pageWidth="1360" pageHeight="955" background="#ffffff">
+    <mxGraphModel grid="1" gridSize="10" page="1" pageScale="1" pageWidth="1360" pageHeight="1240" background="#ffffff">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -374,6 +374,36 @@
         </mxCell>
         <mxCell id="outcome" value="The worker records model outcomes for owner review. Eligible uploads can publish when a model flags an image or is unavailable." vertex="1" parent="1" style="text;html=0;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;fontSize=15;fontStyle=0;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="30" y="903" width="1280" height="37" />
+        </mxCell>
+        <mxCell id="crash-apps" value="&lt;b&gt;iOS and Android crash reports&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Reports require opt-in on each installation&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#edf5ff;strokeColor=#719cc5;fontFamily=Helvetica;fontColor=#19344a;">
+          <mxGeometry as="geometry" x="30" y="965" width="310" height="88" />
+        </mxCell>
+        <mxCell id="crash-edge" value="&lt;b&gt;Cloudflare → cloudflared → NGINX&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;API hostname · rate-limited envelope POSTs&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#edf5ff;strokeColor=#719cc5;fontFamily=Helvetica;fontColor=#19344a;">
+          <mxGeometry as="geometry" x="461" y="965" width="330" height="88" />
+        </mxCell>
+        <mxCell id="crash-glitchtip" value="&lt;b&gt;GlitchTip · private dashboard&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Dedicated PostgreSQL database&lt;br&gt;Retained debug-symbol volume&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#eaf6ef;strokeColor=#82aa95;fontFamily=Helvetica;fontColor=#19344a;">
+          <mxGeometry as="geometry" x="956" y="965" width="348" height="88" />
+        </mxCell>
+        <mxCell id="observability-access" value="&lt;b&gt;Owner dashboard access&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Cloudflare Access · email PIN&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;fontSize=17;fontFamily=Helvetica;fontColor=#19344a;fillColor=#eef5fa;strokeColor=#557285;">
+          <mxGeometry as="geometry" x="30" y="1090" width="310" height="91" />
+        </mxCell>
+        <mxCell id="observability-origin" value="&lt;b&gt;Kubernetes dashboard origins&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Grafana · logs, traces and metrics&lt;br&gt;Alertmanager · alerts · GlitchTip · crashes&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;fontSize=17;fontFamily=Helvetica;fontColor=#19344a;fillColor=#eef5fa;strokeColor=#557285;">
+          <mxGeometry as="geometry" x="461" y="1090" width="330" height="91" />
+        </mxCell>
+        <mxCell id="observability-umami" value="&lt;b&gt;Umami beta project&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Read-only dashboard over the tunnel&lt;br&gt;Consented events from the API over private TLS&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;fontSize=17;fontFamily=Helvetica;fontColor=#19344a;fillColor=#eef5fa;strokeColor=#557285;">
+          <mxGeometry as="geometry" x="956" y="1090" width="348" height="91" />
+        </mxCell>
+        <mxCell id="observability-access-origin" value="TLS ingress" source="observability-access" target="observability-origin" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endSize=7;strokeWidth=1.5;strokeColor=#557285;fontSize=12;labelBackgroundColor=#ffffff;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="observability-access-umami" value="Tunnel" source="observability-access" target="observability-umami" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;exitX=0.5;exitY=1;entryX=0.5;entryY=1;endArrow=block;endSize=7;strokeWidth=1.5;strokeColor=#557285;fontSize=12;labelBackgroundColor=#ffffff;">
+          <mxGeometry as="geometry" relative="1"><Array as="points"><mxPoint x="185" y="1210" /><mxPoint x="1130" y="1210" /></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="crash-app-to-edge" value="HTTPS" source="crash-apps" target="crash-edge" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endSize=7;strokeWidth=1.5;strokeColor=#557285;fontColor=#284457;fontFamily=Helvetica;fontSize=13;labelBackgroundColor=#ffffff;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="crash-edge-to-glitchtip" value="" source="crash-edge" target="crash-glitchtip" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endSize=7;strokeWidth=1.5;strokeColor=#557285;fontColor=#284457;fontFamily=Helvetica;fontSize=13;labelBackgroundColor=#ffffff;">
+          <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="clients-to-edge" value="" source="clients" target="edge" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;endSize=7;strokeWidth=1.5;strokeColor=#557285;fontColor=#284457;fontFamily=Helvetica;fontSize=13;labelBackgroundColor=#ffffff;">
           <mxGeometry as="geometry" relative="1" />

@@ -1,6 +1,7 @@
 {{- if not .Values.production.secretsOnly }}
 {{- $live := eq .Values.environment "production" }}
 {{- $firebase := eq .Values.production.senderMode "firebase" }}
+{{- $liveAnalytics := .Values.production.productAnalytics | default dict }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: notification-service}
@@ -49,6 +50,7 @@ spec:
             - {name: NOTIFICATION_DB_POOL_SIZE, value: {{ .Values.sender.pool | quote }}}
             {{- if $live }}
             - {name: SPRING_PROFILES_ACTIVE, value: {{ ternary "prod" "prod,subscriptions-only" $firebase | quote }}}
+            - {name: RATING_PRODUCT_ANALYTICS_ENABLED, value: {{ default false $liveAnalytics.enabled | quote }}}
             {{- if $.Values.production.observability }}
             - {name: RATING_TRACING_EXPORT, value: "true"}
             - {name: RATING_OTLP_TRACES_URL, value: "http://alloy:4318/v1/traces"}

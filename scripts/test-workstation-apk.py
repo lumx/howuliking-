@@ -36,6 +36,13 @@ class ApkTest(unittest.TestCase):
                  "registrationOpen": False, "crashReporting": {"smoke": False}}
         verify = settings["verify_workstation_runtime"]
         verify(extra, origins, source_hash)
+        dsn = "https://publickey@api.example.test/42"
+        enabled = {**extra, "crashReporting": {"smoke": False, "dsn": dsn}}
+        verify(enabled, origins, source_hash, dsn)
+        with self.assertRaisesRegex(ValueError, "workstation API origin"):
+            verify(enabled, origins, source_hash, "https://publickey@wrong.example.test/42")
+        with self.assertRaisesRegex(ValueError, "requested project"):
+            verify(enabled, origins, source_hash, "https://publickey@api.example.test/43")
         for field, value in (("apiBaseUrl", "https://unintended.example.test"),
                              ("authBaseUrl", origins["EXPO_PUBLIC_AUTH_URL"] + "/wrong-path"),
                              ("serverAdmission", True), ("registrationOpen", True),

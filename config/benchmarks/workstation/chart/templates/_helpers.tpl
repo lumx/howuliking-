@@ -63,8 +63,26 @@ http {
 {{- if .Values.production.runtimeAdmission -}}
 {{- $base = $base | replace "# RUNTIME_ADMISSION" (.Files.Get "files/admission.conf") -}}
 {{- end -}}
+{{- if .Values.production.crashReporting.enabled -}}
+{{- $upstream := printf "glitchtip.%s.svc.%s:8000" .Release.Namespace .Values.clusterDomain -}}
+{{- $base = $base | replace "# CRASH_RATE_LIMIT" "limit_req_zone $binary_remote_addr zone=crash_ingest:1m rate=12r/m;" -}}
+{{- $base = $base | replace "# CRASH_INGEST" (.Files.Get "files/crash-ingest.conf" | replace "GLITCHTIP_SERVICE" $upstream) -}}
+{{- end -}}
 {{- if .Values.production.moderationWeb.enabled -}}
 {{- $base = $base | replace "# MODERATION_WEB" (.Files.Get "files/moderation-web.conf") -}}
+{{- end -}}
+{{- $access := .Values.production.observabilityAccess -}}
+{{- if .Values.production.observability -}}
+{{- $dashboards := dict "grafana" 3000 "alertmanager" 9093 -}}
+{{- if .Values.production.crashReporting.enabled -}}{{- $_ := set $dashboards "glitchtip" 8000 -}}{{- end -}}
+{{- range $host, $port := $dashboards -}}
+{{- with index $access (printf "%sHost" $host) -}}
+{{- $upstream := printf "%s.%s.svc.%s:%d" $host $.Release.Namespace $.Values.clusterDomain $port -}}
+{{- $login := ternary ($.Files.Get "files/glitchtip-access.conf") "location = /login { return 403; }" (eq $host "glitchtip") -}}
+{{- $server := $.Files.Get "files/observability-access.conf" | replace "OPERATOR_HOST" . | replace "OPERATOR_SERVICE" $upstream | replace "# OPERATOR_LOGIN" $login -}}
+{{- $base = printf "%s\n%s" $base $server -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- if .Values.production.playSigningSha256 -}}
 {{- $links := .Files.Get "files/store-links.conf" | replace "REHEARSAL_SIGNING_FINGERPRINT" .Values.production.rehearsalSigningSha256 | replace "PLAY_SIGNING_FINGERPRINT" .Values.production.playSigningSha256 -}}

@@ -116,6 +116,35 @@
       "type": "object",
       "required": ["apiReplicas", "senderReplicas"],
       "properties": {
+        "productAnalytics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "export": {"type": "boolean"}
+          }
+        },
+        "crashReporting": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "databaseNamespace": {"type": "string"},
+            "uploadStorageClass": {"type": "string"},
+            "uploadStorageSize": {"type": "string"}
+          }
+        },
+        "observabilityAccess": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "team": {"type": "string", "pattern": "^$|^[a-z0-9-]+$"},
+            "audience": {"type": "string", "pattern": "^$|^[a-f0-9]{64}$"},
+            "grafanaHost": {"type": "string", "pattern": "^$|^[a-z0-9-]+(\\.[a-z0-9-]+)+$"},
+            "alertmanagerHost": {"type": "string", "pattern": "^$|^[a-z0-9-]+(\\.[a-z0-9-]+)+$"},
+            "glitchtipHost": {"type": "string", "pattern": "^$|^[a-z0-9-]+(\\.[a-z0-9-]+)+$"}
+          }
+        },
         "runtimeAdmission": {"type": "boolean"},
         "rehearsalSigningSha256": {"type": "string", "pattern": "^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},
         "playSigningSha256": {"type": "string", "pattern": "^$|^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},

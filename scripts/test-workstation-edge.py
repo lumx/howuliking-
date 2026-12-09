@@ -43,6 +43,7 @@ def render_origin():
         "--set", "production.observability=false",
         "--set", "production.deferModeration=true",
         "--set", "production.secretsOnly=false",
+        "--set", "production.crashReporting.enabled=true",
         "--set-string", "production.origin.apiHost=api.edge.test",
         "--set-string", "production.origin.authHost=auth.edge.test",
         "--set-string", "production.origin.adminHost=admin.edge.test",
@@ -53,7 +54,8 @@ def render_origin():
         "--set-string", "production.origin.connectorIP=10.42.0.2",
         "--set-string", "production.origin.backendCIDR=10.42.0.0/24",
         "--set-string", "production.playSigningSha256=" + ":".join(["AA"] * 32),
-        release="edge-review", images=("api", "migrate", "sender", "nginx", "kratos", "redis", "pgdog", "storage"),
+        release="edge-review",
+        images=("api", "migrate", "sender", "nginx", "kratos", "redis", "pgdog", "storage", "glitchtip"),
     )
     origin = resource(resources(rendered), "ConfigMap", "origin-template")
     return engine, image, origin["data"]["nginx.conf"], origin["data"]["default.conf.template"]
@@ -61,16 +63,16 @@ def render_origin():
 
 def fetch(engine, name, host, path, expected_status=None, method="GET", body=None):
     command = [
-        engine, "exec", name, "curl", "--silent", "--show-error", "--include",
+        engine, "exec", "-i", name, "curl", "--silent", "--show-error", "--include",
         "--cacert", "/run/beta-tls/fullchain.pem",
         "--resolve", f"{host}:8443:127.0.0.1",
     ]
     if method != "GET":
         command += ["--request", method]
     if body is not None:
-        command += ["--data-binary", body]
+        command += ["--data-binary", "@-"]
     command += [f"https://{host}:8443{path}"]
-    result = run(command)
+    result = run(command, input=body)
     header_text, separator, response_body = result.stdout.partition("\n\n")
     require(separator, f"curl returned no HTTP headers for {host}{path}")
     lines = header_text.splitlines()
@@ -101,6 +103,9 @@ def main():
         origin_template,
     )
     require(replaced >= 2, "Could not redirect rendered media upstreams to loopback")
+    origin_template, replaced = re.subn(r"glitchtip\.[a-z0-9-]+\.svc\.[a-z0-9.-]+:8000",
+                                       "127.0.0.1:18083", origin_template)
+    require(replaced == 1, "Could not redirect the rendered crash upstream to loopback")
 
     fixture = """server {
     listen 127.0.0.1:18080;
@@ -135,6 +140,16 @@ server {
         add_header Cache-Control "public, max-age=600" always;
         return 200 "cacheable storage fixture";
     }
+}
+server {
+    listen 127.0.0.1:18083;
+    location = /api/42/envelope/ {
+        if ($http_cookie != "") { return 400; }
+        if ($arg_sentry_key != "fixture") { return 403; }
+        default_type application/json;
+        return 200 '{"id":"fixture"}';
+    }
+    location / { return 418; }
 }
 """
     name = f"edge-check-{os.getpid()}-{time.time_ns()}"
@@ -230,6 +245,15 @@ server {
                 expect_cache(headers, private)
 
             fetch(engine, name, api, "/v1/reports", 200, method="POST", body="report fixture")
+            envelope = "/api/42/envelope/?sentry_version=7&sentry_key=fixture"
+            _, headers, _ = fetch(engine, name, api, envelope, 200, method="POST", body="fixture")
+            expect_cache(headers, private)
+            fetch(engine, name, api, envelope, 405)
+            fetch(engine, name, api, envelope, 413, method="POST", body="x" * (1024 * 1024 + 1))
+            fetch(engine, name, auth, envelope, 404, method="POST", body="fixture")
+            fetch(engine, name, api, "/api/0/envelope/", 404, method="POST", body="fixture")
+            fetch(engine, name, api, "/api/0/projects/", 404)
+            fetch(engine, name, api, "/_health/", 404)
             _, redirect, _ = fetch(engine, name, review, "/", 302)
             require(redirect.get("location") == ["/moderation-console"], "Unexpected console redirect")
             _, headers, body = fetch(engine, name, api, "/.well-known/assetlinks.json", 200)

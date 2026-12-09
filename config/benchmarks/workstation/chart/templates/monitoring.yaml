@@ -287,6 +287,24 @@ spec:
             {{- if $live }}
             - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: "/var/lib/howuliking-dashboards/Operations/site-overview.json"}
             - {name: GF_SECURITY_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: app-observability, key: grafana-password}}}
+            {{- with .Values.production.observabilityAccess }}
+            {{- if .grafanaHost }}
+            {{- $issuer := printf "https://%s.cloudflareaccess.com" (required "Set observabilityAccess.team" .team) }}
+            {{- $claims := dict "iss" $issuer "aud" (list (required "Set observabilityAccess.audience" .audience)) }}
+            - {name: GF_SERVER_ROOT_URL, value: {{ printf "https://%s/" .grafanaHost | quote }}}
+            - {name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true"}
+            - {name: GF_AUTH_DISABLE_SIGNOUT_MENU, value: "true"}
+            - {name: GF_AUTH_JWT_ENABLED, value: "true"}
+            - {name: GF_AUTH_JWT_HEADER_NAME, value: "Cf-Access-Jwt-Assertion"}
+            - {name: GF_AUTH_JWT_USERNAME_CLAIM, value: "email"}
+            - {name: GF_AUTH_JWT_EMAIL_CLAIM, value: "email"}
+            - {name: GF_AUTH_JWT_JWK_SET_URL, value: {{ printf "%s/cdn-cgi/access/certs" $issuer | quote }}}
+            - {name: GF_AUTH_JWT_EXPECT_CLAIMS, value: {{ $claims | toJson | quote }}}
+            - {name: GF_AUTH_JWT_AUTO_SIGN_UP, value: "true"}
+            - {name: GF_USERS_VIEWERS_CAN_EDIT, value: "true"}
+            - {name: GF_SECURITY_COOKIE_SECURE, value: "true"}
+            {{- end }}
+            {{- end }}
             {{- else }}
             - {name: GRAFANA_DIAGNOSTICS_HOST, value: "postgres:5432"}
             - {name: GRAFANA_DIAGNOSTICS_DB, value: "howuliking"}

@@ -11,6 +11,7 @@ images:
   pgdog: ghcr.io/pgdogdev/pgdog:v0.1.65
   fixture: localhost/howuliking-benchmark-fixture:1
   storage: docker.io/chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+  glitchtip: ""
   mailpit: docker.io/axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
   prometheus: docker.io/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
   alertmanager: docker.io/prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
@@ -77,7 +78,7 @@ sender:
 analytics:
   enabled: false
   export: false
-  # Operator-created Secret containing RATING_PRODUCT_EXPORT_JDBC_URL, _WEBSITE and _PASSWORD.
+  # Synthetic exporter Secret containing the JDBC URL, website UUID and password.
   secret: synthetic-umami-export
 storageSize: 4Gi
 tracing:
@@ -88,10 +89,24 @@ tracing:
 # The default preserves existing disposable installations. Use values-production.yaml for live data.
 environment: workstation
 production:
+  productAnalytics:
+    enabled: false
+    export: false  # Use app-api exporter settings and the app-umami-ca ConfigMap.
+  crashReporting:
+    enabled: false
+    databaseNamespace: ""  # Set for the workstation PostgreSQL NetworkPolicy.
+    uploadStorageClass: ""
+    uploadStorageSize: 10Gi
   moderationWeb:
     enabled: false
     team: ""
     audience: ""
+  observabilityAccess:
+    team: ""
+    audience: ""
+    grafanaHost: ""
+    alertmanagerHost: ""
+    glitchtipHost: ""  # Configure the workstation-cloudflare GlitchTip OIDC provider first.
   observabilityStorageClass: ""
   runtimeAdmission: false
   rehearsalSigningSha256: "8C:05:7F:61:9C:7F:8B:61:F2:3A:1F:2A:63:86:7A:63:F7:30:E0:C3:26:24:EE:9A:2B:08:F6:70:1C:F9:46:56"

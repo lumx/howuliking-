@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"api": "api", "sender": "notification-service", "migrate": "migrate"}
 CONTEXTS = {"nginx": "config/images/auth-ingress", "redis": "config/images/redis",
             "kratos": "config/images/kratos", "model": "config/openmoderate", "ppocr": "config/images/ppocr",
-            "storage": "config/images/storage"}
+            "storage": "config/images/storage", "glitchtip": "config/images/glitchtip"}
 # Linux/amd64 manifest of the chart's PgDog v0.1.65.
 PGDOG = "ghcr.io/pgdogdev/pgdog@sha256:dc03f1e6c1b3b8da4df6fdf281e1fe8430dbbfb954a6b893a6e111d75569d296"
-NAMES = [*TARGETS, "nginx", "redis", "kratos", "model", "ppocr", "pgdog", "storage"]
+NAMES = [*TARGETS, "nginx", "redis", "kratos", "model", "ppocr", "pgdog", "storage", "glitchtip"]
 
 
 def run(*args):

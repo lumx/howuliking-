@@ -8,6 +8,7 @@
 {{- $images := list "api" "migrate" "sender" "nginx" "kratos" "redis" "pgdog" }}
 {{- if and (not .Values.production.deferModeration) (eq .Values.modelRuntime.device "cpu") }}{{- $images = append $images "model" }}{{- end }}
 {{- if .Values.production.workstationMedia }}{{- $images = append $images "storage" }}{{- end }}
+{{- if .Values.production.crashReporting.enabled }}{{- $images = append $images "glitchtip" }}{{- end }}
 {{- if .Values.production.observability }}
 {{- $images = concat $images (list "prometheus" "grafana" "loki" "tempo" "alloy" "alertmanager" "blackbox" "postgres-exporter" "redis-exporter") }}
 {{- end }}

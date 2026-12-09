@@ -20,6 +20,7 @@ upstream identity { zone identity 64k; server ${BETA_KRATOS_PUBLIC} resolve; }
 upstream identity_admin { zone identity_admin 64k; server ${BETA_KRATOS_ADMIN} resolve; }
 # Starting a native flow also allocates state in Kratos.
 limit_req_zone $binary_remote_addr zone=auth_flow:1m rate=30r/m;
+# CRASH_RATE_LIMIT
 limit_req_status 429;
 # Replace caller-supplied forwarding headers at the authenticated tunnel origin.
 client_max_body_size 12m;
@@ -51,6 +52,7 @@ server {
     real_ip_header CF-Connecting-IP;
     # STORE_APP_LINKS
     # WORKSTATION_PUBLIC_MEDIA
+    # CRASH_INGEST
     location = /v1/moderation {
         add_header Cache-Control "private, no-store" always;
         return 404;

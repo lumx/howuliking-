@@ -2,6 +2,12 @@
 
 These dated records cover the Mac, the disposable workstation benchmark, and the persistent private installation. Each environment has its own credentials, workloads, and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## Mobile crash reporting on 9 December 2026
+
+Helm revision 42 added GlitchTip 7.0.0, a retained 10 GiB debug-symbol volume and a rate-limited envelope route on the Cloudflare API hostname. The deployment uses a dedicated PostgreSQL database and credentials synced from OpenBao. Initial dashboard access used the private workstation connection.
+
+A synthetic Android-format report reached the workstation project, and a synthetic iOS-format report reached the store project. Both returned HTTP 200 through Cloudflare and were persisted by GlitchTip. A public GET to the envelope returned 405, and the private health path returned 404 over Cloudflare. [Deployment and dashboard access](../../runbooks/application-chart.md#glitchtip-crash-reporting) · [Mobile crash reporting](../../runbooks/android-push-release-check.md#mobile-crash-reporting)
+
 ## Browser moderation qualification on 8 December 2026
 
 On the workstation, `scripts/dev backend:verify` passed 216 tests. The browser flow used a disposable PostgreSQL database and a loopback signing-key endpoint. It verified a single tester report through owner review and removal, rejection of a wrong Access identity or audience, form protection, and text rule evaluation. The Helm-rendered Nginx fixture passed public/API separation and TLS configuration checks. All four desktop tests passed under a virtual display. The release package and its rendered moderation origin also passed. [Live rollout checks](../../../apps/moderation/README.md#cloudflare-setup)

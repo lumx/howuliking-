@@ -104,6 +104,7 @@ Packaged installs start here after `workstation-deploy bootstrap` has installed 
        case "$name" in
          app-storage) input="$PRIVATE_INPUT_DIR/media/app-storage.json" ;;
          app-observability) input="$PRIVATE_INPUT_DIR/app-observability.json" ;;
+         app-glitchtip) input="$PRIVATE_INPUT_DIR/app-glitchtip.json" ;;
          app-sender) input="${SENDER_CONFIG:?Set SENDER_CONFIG to the private app-sender JSON}" ;;
          app-firebase)
            [[ $sender_mode == firebase ]] || { echo 'Unexpected app-firebase target for the installed sender mode' >&2; exit 1; }

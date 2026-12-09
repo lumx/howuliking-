@@ -1,6 +1,7 @@
 {{- if not .Values.production.secretsOnly }}
 {{- $domain := default "bench.test" .Values.device.domain }}
 {{- $live := eq .Values.environment "production" }}
+{{- $liveAnalytics := .Values.production.productAnalytics | default dict }}
 {{- $beta := .Values.privateBetaModeration }}
 {{- if and $live (or $beta.observeOnly $beta.singleOwner) (not (and .Values.production.workstationMedia .Values.production.runtimeAdmission)) }}
 {{- fail "Private-beta moderation requires the invited workstation profile" }}
@@ -81,6 +82,15 @@ spec:
             {{- end }}
             {{- if $live }}
             - {name: SPRING_PROFILES_ACTIVE, value: prod}
+            - {name: RATING_PRODUCT_ANALYTICS_ENABLED, value: {{ default false $liveAnalytics.enabled | quote }}}
+            - {name: RATING_PRODUCT_EXPORT_ENABLED, value: {{ default false $liveAnalytics.export | quote }}}
+            {{- if $liveAnalytics.export }}
+            - {name: RATING_PRODUCT_EXPORT_USER, value: product_exporter}
+            {{- range $key := list "RATING_PRODUCT_EXPORT_JDBC_URL" "RATING_PRODUCT_EXPORT_WEBSITE" "RATING_PRODUCT_EXPORT_PASSWORD" }}
+            - name: {{ $key }}
+              valueFrom: {secretKeyRef: {name: app-api, key: {{ $key }}}}
+            {{- end }}
+            {{- end }}
             {{- if $.Values.production.moderationWeb.enabled }}
             - {name: RATING_MODERATION_WEB_ENABLED, value: "true"}
             - {name: RATING_MODERATION_WEB_ISSUER, value: "https://{{ $.Values.production.moderationWeb.team }}.cloudflareaccess.com"}
@@ -144,9 +154,15 @@ spec:
           {{- if $live }}
           volumeMounts:
             - {name: db-ca, mountPath: /run/db-tls, readOnly: true}
+            {{- if $liveAnalytics.export }}
+            - {name: umami-ca, mountPath: /run/umami-tls, readOnly: true}
+            {{- end }}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - {name: db-ca, configMap: {name: app-db-ca}}
+        {{- if $liveAnalytics.export }}
+        - {name: umami-ca, configMap: {name: app-umami-ca}}
+        {{- end }}
         - {name: tmp, emptyDir: {sizeLimit: {{ default "256Mi" $shadow.tmpSizeLimit | quote }}}}
           {{- else }}
           volumeMounts:

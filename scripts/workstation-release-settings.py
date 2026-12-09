@@ -10,6 +10,7 @@ import runpy
 import subprocess
 import tempfile
 import sys
+from urllib.parse import urlsplit
 
 FINGERPRINT = re.compile(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}\Z")
 EXCLUDED_SUFFIXES = {".apk", ".jks", ".keystore", ".p12", ".pem", ".p8", ".key"}
@@ -106,7 +107,7 @@ def mobile_source_hash(root):
     return digest.hexdigest()
 
 
-def verify_workstation_runtime(extra, origins, source_hash):
+def verify_workstation_runtime(extra, origins, source_hash, crash_dsn=None):
     if (extra.get("firebasePush") != {"android": True, "ios": False}
             or extra.get("profile") != "dev" or extra.get("pushFixture") is not False):
         raise ValueError("Expected the internal Android push configuration")
@@ -115,9 +116,19 @@ def verify_workstation_runtime(extra, origins, source_hash):
     if (extra.get("apiBaseUrl") != origins["EXPO_PUBLIC_API_URL"]
             or extra.get("authBaseUrl") != origins["EXPO_PUBLIC_AUTH_URL"]):
         raise ValueError("APK runtime API or sign-in address does not match the workstation profile")
-    if (extra.get("registrationOpen") is not False or extra.get("serverAdmission") is not False
-            or extra.get("crashReporting") != {"smoke": False}):
-        raise ValueError("Expected an invite-only APK with crash reporting disabled")
+    if extra.get("registrationOpen") is not False or extra.get("serverAdmission") is not False:
+        raise ValueError("Expected an invite-only APK")
+    crash_config = {"smoke": False}
+    if crash_dsn:
+        crash = urlsplit(crash_dsn)
+        api = urlsplit(origins["EXPO_PUBLIC_API_URL"])
+        if ((crash.scheme, crash.hostname, crash.port or 443) != (api.scheme, api.hostname, api.port or 443)
+                or not crash.username or crash.password or crash.query or crash.fragment
+                or not re.fullmatch(r"/[1-9][0-9]*/?", crash.path)):
+            raise ValueError("Expected a project DSN on the workstation API origin")
+        crash_config["dsn"] = crash_dsn
+    if extra.get("crashReporting") != crash_config:
+        raise ValueError("APK crash reporting does not match the requested project or is in smoke mode")
 
 
 def source_identity(root):
@@ -204,7 +215,7 @@ def create_evidence(root, stage):
         "androidVersionCode": app["android"]["versionCode"],
         "firebasePushRequired": eas["dev"].get("env", {}).get("MOBILE_PUSH_REQUIRED") == "true",
         "registrationOpen": env.get("SELF_REGISTRATION_OPEN") == "true",
-        "crashCapture": False,
+        "crashCapture": apk["crashCapture"] if apk else env.get("CRASH_REPORTS_ENABLED") == "true",
         "mobileSourceSha256": mobile_source_hash(root),
         "apiOrigin": env["EXPO_PUBLIC_API_URL"],
         "authOrigin": env["EXPO_PUBLIC_AUTH_URL"],

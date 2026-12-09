@@ -103,5 +103,14 @@ verified=$(psql_db postgres -Atc "select count(*) from pg_roles where rolname='h
 [[ $verified == 1 ]] || { echo 'Run sender on the intended primary first' >&2; exit 1; }
 psql_db postgres -c '\password howuliking_sender'
 ;;
-*) echo "Usage: workstation-db prepare|passwords|grants|metrics-password|sender|sender-password" >&2; exit 2 ;;
+analytics)
+# This is an explicit site choice. Ordinary grants leave the export projection private.
+readonly sql_dir="$(dirname "$0")/../config/workstation"
+{
+    printf '%s\n' 'BEGIN;' 'GRANT SELECT ON howuliking.product_export TO howuliking_api;'
+    if [[ ${2:-} == firebase ]]; then cat "$sql_dir/product-sender-grants.sql"; fi
+    printf '%s\n' 'COMMIT;'
+} | psql_db howuliking_live
+;;
+*) echo "Usage: workstation-db prepare|passwords|grants|metrics-password|sender|sender-password|analytics [firebase]" >&2; exit 2 ;;
 esac

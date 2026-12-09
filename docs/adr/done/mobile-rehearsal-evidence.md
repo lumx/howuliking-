@@ -2,6 +2,19 @@
 
 These engineering observations support ADRs 0006, 0008 and 0009. The participant protocol owns the unaided study and device checks. The [release checklist](../../../TODO.md#private-beta-follow-ups) owns candidate tuning and verification. [Participant protocol](../todo/0008-beta-user-testing-and-release-evidence.md) · [D01–D10](0009-mobile-redesign-and-photo-framing.md#implementation-checklist)
 
+## Android observability rehearsal · 9 December 2026
+
+Two Android 17 emulator sessions ran the Local release build against disposable application and Umami Compose projects. Synthetic accounts signed in with Kratos and a local Mailpit inbox. The test covered these paths.
+
+| Path | Observed result |
+| --- | --- |
+| Product analytics | Umami showed `APP_ACTIVE`, `BELL_OPEN`, and `COMPOSER_OPEN` after the app’s opt-in. Withdrawal on the second emulator removed the first emulator’s events and pseudonymous visitor record. The API rejected the previous grant revision. A separate signed API test rejected a pre-consent event, deduplicated a repeated submission, and exported a queued event exactly once after the Umami database restarted. |
+| App diagnostics, Loki, and Tempo | An inbox request returned a controlled 404. The diagnostic row, redacted Loki log, and Tempo trace shared the same correlation identifiers. Grafana read the diagnostics row through its read-only data source. The inbox subsequently returned 200. Withdrawing diagnostics on the second emulator erased the first emulator’s diagnostic row. |
+| GlitchTip | The app’s JavaScript and native crash fixtures each produced a report. Both reports omitted user, request, and breadcrumb fields. |
+| Prometheus, Alertmanager, and push worker | Seven scrape targets were healthy. Mailpit received firing and resolved emails for a temporary rule. A signed local push fixture produced an accepted delivery metric, a Loki record, and a linked Tempo worker trace. The test APK lacked the Android notification permission, so OS-level push delivery remained unverified. iOS was outside this Fedora run. |
+
+Separately, a read-only check of the invited beta reported 25 Umami events and successful reconciliation on all three API replicas. Grafana passed six dashboards, 50 panel queries, and 27 metric and endpoint checks. Each of the four dashboard hostnames redirected signed-out requests to Cloudflare Access. The disposable stacks and synthetic data were removed after the rehearsal. [Cloudflare dashboard access](../../runbooks/workstation-observability.md#cloudflare-access) · [Live Umami export](../../runbooks/umami.md#live-beta-export)
+
 ## Fedora Android 17 follow-up
 
 The physical voter saw group averages appear at three counted ballots and disappear again at two. The phone recovered a signed friend invitation, and a signed stranger was denied round, results and photo access. On the emulator the fixed Local build kept the invitation and review headings legible at 160% dark and at standard size in light mode. The commissioning build opened a verified public HTTPS link to neutral sign-in. The owner subsequently confirmed physical camera recovery after closing and reopening the app. Full TalkBack traversal and unaided use remain open. [Owner and engineering checks](../../runbooks/extended-device-rehearsal.md#usb-engineering-checks--30-november-2026) [Per-case results and build scope](../../runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)

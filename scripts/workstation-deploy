@@ -112,6 +112,9 @@ backend)
         # before rollout status waits for the replacement sender's readiness.
         ./workstation-db sender
     fi
+    if python3 -c 'import json,sys; values=json.load(sys.stdin)["production"].get("productAnalytics", {}); sys.exit(not (values.get("enabled") or values.get("export")))' <<<"$release_values"; then
+        ./workstation-db analytics "$sender_mode"
+    fi
     # An upgrade from backend-only creates the storage and monitoring ExternalSecrets here.
     "${k[@]}" wait --for=condition=Ready --timeout=3m externalsecret -l app.kubernetes.io/instance=app
     release_manifest=$(helm get manifest app --kube-context "$APP_CONTEXT" -n "$namespace")
