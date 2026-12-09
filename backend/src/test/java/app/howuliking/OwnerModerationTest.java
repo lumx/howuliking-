@@ -82,10 +82,15 @@ class OwnerModerationTest {
 
     @Test
     void accessOwnerReviewsSingleReportThroughHtmlWithCsrfAndCannotUseJsonApi() throws Exception {
-        UUID round = jdbc.sql("""
-                insert into rounds(owner_id,title,closes_at) values(:owner,'<script>Private fixture</script>',now()+interval '1 day')
-                returning id
+        UUID asset = jdbc.sql("""
+                insert into media_assets(id,owner_id,kind,ready,moderation_result) values(gen_random_uuid(),:owner,'ROUND',true,
+                    '{"version":1,"variants":{"main":{"singGuard":"gore","singGuardVerdictScore":0.93}}}') returning id
                 """).param("owner", OWNER).query(UUID.class).single();
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at,asset_id)
+                values(:owner,'<script>Private fixture</script>',now()+interval '1 day',:asset)
+                returning id
+                """).param("owner", OWNER).param("asset", asset).query(UUID.class).single();
         jdbc.sql("insert into round_recipients(round_id,user_id) values(:round,:reporter)")
                 .param("round", round).param("reporter", AUTHOR).update();
         http.perform(post("/v1/reports").with(session(AUTHOR, "aal1")).contentType(MediaType.APPLICATION_JSON)
@@ -111,7 +116,17 @@ class OwnerModerationTest {
         String review = path + "/cases/" + report;
         var page = http.perform(get(review).with(owner)).andExpect(status().isOk())
                 .andExpect(content().string(containsString("&lt;script&gt;Private fixture&lt;/script&gt;")))
+                .andExpect(content().string(containsString("aria-valuetext=\"93.0%\"")))
+                .andExpect(content().string(containsString("is-flagged is-high")))
                 .andExpect(content().string(containsString("Fixture report"))).andReturn().getResponse();
+        http.perform(get(review + "/view-photo")).andExpect(status().isUnauthorized());
+        http.perform(get(review + "/photo")).andExpect(status().isUnauthorized());
+        http.perform(get(review + "/view-photo").with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Back to case")))
+                .andExpect(content().string(containsString("src=\"" + review + "/photo\"")));
+        http.perform(get(review + "/view-photo").param("variant", "THUMBNAIL").with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("href=\"" + review + "\"")))
+                .andExpect(content().string(containsString("src=\"" + review + "/photo?variant=THUMBNAIL\"")));
         var cookie = page.getCookie("__Host-moderation-csrf");
         assertThat(cookie).isNotNull();
         String csrf = java.util.regex.Pattern.compile("name=\"_csrf\" value=\"([^\"]+)\"")

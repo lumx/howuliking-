@@ -47,7 +47,7 @@
         header .shell { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.5rem; padding-block: .6rem; }
         .brand { margin: 0; font-size: .95rem; font-weight: 750; }
         .brand span { color: var(--accent); }
-        nav, .actions, .signals, .item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+        nav, .actions, .item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
         nav { flex: 1; gap: .25rem; }
         nav a { padding-inline: .65rem; color: var(--muted); text-decoration: none; }
         nav a[aria-current="page"], nav a:hover { background: var(--accent-surface); color: var(--accent); }
@@ -82,13 +82,45 @@
         .tone-bad { color: var(--red); background: var(--red-surface); }
         .tone-muted { color: var(--muted); background: var(--canvas); }
         .badge { display: inline-block; padding: .2rem .55rem; border-radius: .45rem; font-size: .85rem; font-weight: 700; }
-        .signals { gap: .4rem; margin-block: .45rem; }
-        .confidence { font-variant-numeric: tabular-nums; }
+        .signals { margin-block: .55rem; }
+        .confidence-scale { width: min(100%, 22rem); margin-top: .55rem; --score-color: var(--green); }
+        .confidence-scale.is-high { --score-color: var(--red); }
+        .confidence-scale.is-flagged { --blend-start: calc(var(--guide) - 25%); }
+        @supports (color: color-mix(in srgb, red, green)) {
+            .confidence-scale.is-flagged {
+                --warmth: clamp(0%, calc((var(--score) - var(--blend-start)) * 4), 100%);
+                --score-color: color-mix(in srgb, var(--red) var(--warmth), var(--green));
+            }
+        }
+        .confidence-reading, .confidence-axis { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; }
+        .confidence-reading { color: var(--muted); font-size: .9rem; }
+        .confidence-value { color: var(--score-color); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+        .confidence-track {
+            position: relative; height: .4rem; margin: .55rem .4rem .3rem; border-radius: 1rem;
+            background: linear-gradient(to right, var(--green) var(--score), var(--line) var(--score));
+        }
+        .is-flagged .confidence-track {
+            background: linear-gradient(to right, var(--green) var(--blend-start), var(--red) var(--guide));
+        }
+        .confidence-marker, .confidence-guide { position: absolute; top: 50%; transform: translate(-50%, -50%); }
+        .confidence-marker {
+            left: var(--score); width: .85rem; height: .85rem; border-radius: 50%;
+            background: var(--surface); border: 2px solid var(--score-color); box-shadow: 0 0 0 2px var(--surface);
+        }
+        .confidence-guide { left: var(--guide); height: .7rem; border-left: 1px solid var(--ink); }
+        .confidence-axis, .confidence-missing { color: var(--muted); font-size: .8rem; }
+        .confidence-key { display: inline-flex; align-items: center; gap: .3rem; }
+        .confidence-key::before { content: ''; height: .6rem; border-left: 1px solid var(--ink); }
+        .confidence-missing { margin-top: .4rem; }
         .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 18rem); align-items: start; gap: 1rem; }
         .review-layout ul { padding-inline-start: 1.25rem; }
         .submission + .submission { border-top: 1px solid var(--line); padding-top: .7rem; }
         .submission .reason { margin-top: .25rem; }
         .photo-links { margin-block: .8rem; }
+        .photo-viewer h1 { margin-top: 1rem; }
+        .photo-back { gap: .4rem; }
+        .photo-stage { width: fit-content; max-width: 100%; margin-inline: auto; }
+        .photo-stage img { display: block; max-width: 100%; max-height: 72vh; width: auto; height: auto; margin: auto; }
         details { margin-top: .85rem; }
         summary { width: fit-content; color: var(--accent); cursor: pointer; font-weight: 650; }
         .decision details { padding-top: .75rem; border-top: 1px solid var(--line); }
@@ -194,15 +226,31 @@
                     <p class="reason" th:if="${!review.description.empty}" th:text="${review.description}"></p>
                     <ul th:if="${!review.questions.empty}"><li th:each="question : ${review.questions}" th:text="${question}"></li></ul>
                     <p class="muted" th:if="${review.recipientCount != null}" th:text="|Recorded round recipients · ${review.recipientCount}|"></p>
-                    <div class="actions photo-links" th:if="${review.hasPhoto or review.hasThumbnail}">
-                        <a class="button" th:if="${review.hasPhoto}" th:href="@{/moderation-console/cases/{id}/photo(id=${caseId})}">View main photo</a>
-                        <a class="button" th:if="${review.hasThumbnail}" th:href="@{/moderation-console/cases/{id}/photo(id=${caseId},variant='THUMBNAIL')}">View thumbnail</a>
-                    </div>
                     <div class="signals" th:fragment="photoSignal(signal)" th:if="${signal != null}">
                         <span class="badge" th:classappend="|tone-${signal.tone}|" th:text="|SingGuard · ${signal.verdict}|"></span>
-                        <span class="badge confidence" th:if="${signal.confidence != null}"
-                              th:classappend="${signal.highFlagConfidence()} ? 'tone-bad' : 'tone-good'"
-                              th:text="|${#numbers.formatDecimal(signal.percentage(), 1, 1)}% verdict confidence|"></span>
+                        <div class="confidence-scale" th:if="${signal.confidence != null}"
+                             th:with="score=${signal.percentage()}, formatted=${#numbers.formatDecimal(score, 1, 1)}"
+                             th:classappend="${signal.flagged() ? (score >= signal.flagGuide() ? 'is-flagged is-high' : 'is-flagged') : ''}"
+                             th:style="|--score: ${score}%; --guide: ${signal.flagGuide()}%|">
+                            <div class="confidence-reading" aria-hidden="true">
+                                <span>Verdict confidence</span><strong class="confidence-value" th:text="|${formatted}%|"></strong>
+                            </div>
+                            <div class="confidence-track" role="meter" aria-label="SingGuard verdict confidence"
+                                 aria-valuemin="0" aria-valuemax="100" th:attr="aria-valuenow=${score},aria-valuetext=|${formatted}%|">
+                                <span class="confidence-guide" aria-hidden="true" th:if="${signal.flagged()}"></span>
+                                <span class="confidence-marker" aria-hidden="true"></span>
+                            </div>
+                            <div class="confidence-axis">
+                                <span aria-hidden="true">0%</span>
+                                <span class="confidence-key" th:if="${signal.flagged()}" th:text="|${signal.flagGuide()}% flag guide|"></span>
+                                <span aria-hidden="true">100%</span>
+                            </div>
+                        </div>
+                        <p class="confidence-missing" th:if="${signal.confidence == null and signal.tone != 'muted'}">Confidence unavailable</p>
+                    </div>
+                    <div class="actions photo-links" th:if="${review.hasPhoto or review.hasThumbnail}">
+                        <a class="button" th:if="${review.hasPhoto}" th:href="@{/moderation-console/cases/{id}/view-photo(id=${caseId})}">View main photo</a>
+                        <a class="button" th:if="${review.hasThumbnail}" th:href="@{/moderation-console/cases/{id}/view-photo(id=${caseId},variant='THUMBNAIL')}">View thumbnail</a>
                     </div>
                     <details th:if="${evidence != null}"><summary>Technical details</summary><pre th:text="${evidence}"></pre></details>
                 </section>
@@ -217,6 +265,14 @@
                     </details>
                 </form>
             </section>
+        </div>
+    </section>
+    <section class="photo-viewer" th:if="${photoCaseId != null}">
+        <a class="button photo-back" th:href="@{/moderation-console/cases/{id}(id=${photoCaseId})}"><span aria-hidden="true">←</span> Back to case</a>
+        <h1 th:text="${photoThumbnail ? 'Thumbnail' : 'Main photo'}">Photo preview</h1>
+        <div class="panel photo-stage">
+            <img th:src="${photoThumbnail} ? @{/moderation-console/cases/{id}/photo(id=${photoCaseId},variant='THUMBNAIL')} : @{/moderation-console/cases/{id}/photo(id=${photoCaseId})}"
+                 th:alt="${photoThumbnail ? 'Thumbnail preview' : 'Main photo preview'}">
         </div>
     </section>
     <section th:if="${rules != null}">

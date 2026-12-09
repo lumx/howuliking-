@@ -46,7 +46,7 @@ import static app.howuliking.ModerationWebAccess.PATH;
 class ModerationWebController {
     private static final String VIEW = "moderation";
     private static final int MAX_RULES = 32;
-    private static final double HIGH_FLAG_CONFIDENCE = 0.80;
+    private static final int FLAG_CONFIDENCE_GUIDE = 80;
     private final ModerationController moderation;
     private final ObjectMapper json;
 
@@ -100,8 +100,8 @@ class ModerationWebController {
     private static SingGuardSignal singGuardSignal(JsonNode evidence) {
         var main = evidence.path("photo").path("variants").path("main");
         var score = main.path("singGuardVerdictScore");
-        Double confidence = score.isNumber() && score.asDouble() >= 0 && score.asDouble() <= 1
-                ? score.asDouble() : null;
+        double value = score.isNumber() ? score.asDouble() : Double.NaN;
+        Double confidence = value >= 0 && value <= 1 ? value : null;
         return switch (main.path("singGuard").asString(null)) {
             case null -> null;
             case "allow" -> new SingGuardSignal("Allowed", "good", confidence);
@@ -116,9 +116,19 @@ class ModerationWebController {
             return confidence == null ? null : confidence * 100;
         }
 
-        public boolean highFlagConfidence() {
-            return "bad".equals(tone) && confidence != null && confidence >= HIGH_FLAG_CONFIDENCE;
+        public boolean flagged() {
+            return "bad".equals(tone);
         }
+
+        public int flagGuide() {
+            return FLAG_CONFIDENCE_GUIDE;
+        }
+    }
+
+    @GetMapping("/cases/{id}/view-photo")
+    String photoViewer(@PathVariable UUID id, @RequestParam(required = false) MediaVariant variant, Model model) {
+        model.addAttribute("photoCaseId", id).addAttribute("photoThumbnail", variant == MediaVariant.THUMBNAIL);
+        return VIEW;
     }
 
     @GetMapping("/cases/{id}/photo")
