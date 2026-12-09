@@ -16,6 +16,9 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 
+import app.howuliking.generated.model.ModerationFlagPage;
+import app.howuliking.generated.model.ModerationFlagTargetType;
+import app.howuliking.generated.model.ReportReview;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -84,11 +87,19 @@ class OwnerModerationTest {
     void accessOwnerReviewsSingleReportThroughHtmlWithCsrfAndCannotUseJsonApi() throws Exception {
         UUID asset = jdbc.sql("""
                 insert into media_assets(id,owner_id,kind,ready,moderation_result) values(gen_random_uuid(),:owner,'ROUND',true,
-                    '{"version":1,"variants":{"main":{"singGuard":"gore","singGuardVerdictScore":0.93}}}') returning id
+                    '{"version":1,"mode":"observe","variants":{"main":{"singGuard":"gore","singGuardVerdictScore":0.93,"ocr":"read",
+                    "openModerate":{"outcome":"flag","categories":["gore"],
+                    "scores":{"gore":{"confidence":0.94,"threshold":0.725},"weapons":{"confidence":0.32,"threshold":0.65},
+                    "violence":{"confidence":0.62,"threshold":0.62}}}},
+                    "thumbnail":{"derivedFrom":"main"}},"fixture":"<script>Evidence fixture</script>"}')
+                    returning id
                 """).param("owner", OWNER).query(UUID.class).single();
         UUID round = jdbc.sql("""
-                insert into rounds(owner_id,title,closes_at,asset_id)
-                values(:owner,'<script>Private fixture</script>',now()+interval '1 day',:asset)
+                insert into rounds(owner_id,title,closes_at,asset_id,text_moderation_at,text_moderation_result)
+                values(:owner,'<script>Private fixture</script>',now()+interval '1 day',:asset,now(),
+                  '{"version":1,"provider":"configured_terms","outcome":"flag","ruleRevision":5,"matchedRules":[
+                    {"id":"11111111-1111-1111-1111-111111111111","name":"Fixture review rule","mode":"FLAG"},
+                    {"id":"22222222-2222-2222-2222-222222222222","name":"Fixture count rule","mode":"COUNT"}]}')
                 returning id
                 """).param("owner", OWNER).param("asset", asset).query(UUID.class).single();
         jdbc.sql("insert into round_recipients(round_id,user_id) values(:round,:reporter)")
@@ -116,8 +127,24 @@ class OwnerModerationTest {
         String review = path + "/cases/" + report;
         var page = http.perform(get(review).with(owner)).andExpect(status().isOk())
                 .andExpect(content().string(containsString("&lt;script&gt;Private fixture&lt;/script&gt;")))
-                .andExpect(content().string(containsString("aria-valuetext=\"93.0%\"")))
-                .andExpect(content().string(containsString("is-flagged is-high")))
+                .andExpect(content().string(containsString("aria-valuetext=\"93.0%, at or above 80% review guide\"")))
+                .andExpect(content().string(containsString("confidence-scale meets-threshold")))
+                .andExpect(content().string(containsString("80% review guide")))
+                .andExpect(content().string(containsString("OpenModerate flagged main photo · gore")))
+                .andExpect(content().string(containsString("More details")))
+                .andExpect(content().string(containsString("OpenModerate category scores")))
+                .andExpect(content().string(containsString("aria-valuetext=\"94.0%, at or above 72.5% cutoff\"")))
+                .andExpect(content().string(containsString("aria-valuetext=\"32.0%, below 65.0% cutoff\"")))
+                .andExpect(content().string(containsString("aria-valuetext=\"62.0%, at or above 62.0% cutoff\"")))
+                .andExpect(content().string(containsString("Text in image")))
+                .andExpect(content().string(containsString("Generated from the main photo")))
+                .andExpect(content().string(containsString("Configured phrases")))
+                .andExpect(content().string(containsString("Sent to review")))
+                .andExpect(content().string(containsString("Count only")))
+                .andExpect(content().string(containsString("Observation mode")))
+                .andExpect(content().string(containsString("Full evidence JSON")))
+                .andExpect(content().string(containsString("singGuardVerdictScore")))
+                .andExpect(content().string(containsString("&lt;script&gt;Evidence fixture&lt;/script&gt;")))
                 .andExpect(content().string(containsString("Fixture report"))).andReturn().getResponse();
         http.perform(get(review + "/view-photo")).andExpect(status().isUnauthorized());
         http.perform(get(review + "/photo")).andExpect(status().isUnauthorized());
@@ -143,6 +170,10 @@ class OwnerModerationTest {
 
         String rules = path + "/rules";
         http.perform(get(rules).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Imported matching can find phrases inside words.")))
+                .andExpect(content().string(containsString("Draft rules")))
+                .andExpect(content().string(containsString("Live · Evaluation")))
+                .andExpect(content().string(containsString("Live · Enabled")))
                 .andExpect(content().string(containsString("Evaluate filters")));
         String revision = json.readTree(http.perform(get("/v1/moderation/rules").with(session(OWNER, "aal1")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("revision").asString();
@@ -150,7 +181,8 @@ class OwnerModerationTest {
                 .param("revision", revision).param("rows", "1").param("action", "evaluate")
                 .param("name0", "Draft fixture").param("phrases0", "sample dangerous phrase")
                 .param("surface0", "ROUND").param("mode0", "FLAG"))
-                .andExpect(status().isOk()).andExpect(content().string(containsString("Missed reviews")));
+                .andExpect(status().isOk()).andExpect(content().string(containsString("Missed reviews")))
+                .andExpect(content().string(containsString("Draft · Enabled")));
         jdbc.sql("update accounts set suspended_at=now() where id=:owner").param("owner", OWNER).update();
         http.perform(get(path).with(owner)).andExpect(status().isForbidden());
     }
@@ -198,7 +230,9 @@ class OwnerModerationTest {
                 .andReturn().getResponse().getContentAsString();
         assertThat(response).doesNotContain("Private fixture wording");
         assertThat(jdbc.sql("select count(*) from reports").query(Integer.class).single()).isZero();
-        UUID flag = UUID.fromString(json.readTree(response).at("/items/0/id").asString());
+        var listedFlag = json.readValue(response, ModerationFlagPage.class).getItems().getFirst();
+        assertThat(listedFlag.getTargetType()).isEqualTo(ModerationFlagTargetType.ROUND);
+        UUID flag = listedFlag.getId();
         Callable<String> open = () -> http.perform(post("/v1/moderation/flags/{id}/review",flag).with(session(OWNER,"aal1")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String report;
@@ -208,12 +242,16 @@ class OwnerModerationTest {
             report = json.readTree(first.get()).get("id").asString();
             assertThat(json.readTree(second.get()).get("id").asString()).isEqualTo(report);
         }
-        http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(OWNER,"aal1")))
+        var reviewResponse = http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(OWNER,"aal1")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Private fixture wording"))
                 .andExpect(jsonPath("$.source").value("MODEL_FLAG"))
                 .andExpect(jsonPath("$.recipientCount").value(0))
                 .andExpect(jsonPath("$.evidence.text.outcome").value("flag"))
-                .andExpect(jsonPath("$.evidence.photo.status").value("pending"));
+                .andExpect(jsonPath("$.evidence.photo.status").value("pending"))
+                .andExpect(jsonPath("$.evidence.photo.variants").doesNotExist())
+                .andExpect(jsonPath("$.evidence.text.matchedRules").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json.readValue(reviewResponse, ReportReview.class).getEvidence()).isEqualTo(listedFlag.getResult());
         http.perform(patch("/v1/moderation/reports/{id}",report).with(session(OWNER,"aal1"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"DISMISS\"}")).andExpect(status().isNoContent());
         http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1"))).andExpect(jsonPath("$.items").isEmpty());

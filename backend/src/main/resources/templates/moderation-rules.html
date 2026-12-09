@@ -1,0 +1,139 @@
+<section th:fragment="editor" th:with="stale=${revision != rules.revision}">
+    <h1>Text rules</h1>
+    <p class="item-meta" th:text="|Active revision ${rules.revision}|"></p>
+    <p class="notice" th:if="${stale}">The active rules changed. Reload the latest version before activating a draft.</p>
+    <div class="actions rule-tools">
+        <a href="/moderation-console/rules?previous=true" th:if="${rules.previousRevision != null}">Load previous as draft</a>
+        <a href="/moderation-console/rules" th:if="${stale or !editedRules.empty or draftSize != rules.rules.size()}">Reload active rules</a>
+        <a class="rule-test-link" href="#test-draft">Test draft</a>
+    </div>
+
+    <section class="panel" th:if="${preview != null}">
+        <h2>Wording test</h2>
+        <div class="rule-preview">
+            <section th:replace="~{moderation-rules :: previewResult('Active', ${preview.active})}"></section>
+            <section th:replace="~{moderation-rules :: previewResult('Draft', ${preview.draft})}"></section>
+        </div>
+    </section>
+    <section class="panel" th:if="${evaluation != null}"
+             th:with="active=${evaluation.activeSummary}, proposed=${evaluation.draftSummary}">
+        <h2>Filter evaluation</h2>
+        <p class="muted" th:text="|${examples.size()} synthetic examples|"></p>
+        <table class="rule-metrics">
+            <thead><tr><th scope="col">Outcome</th><th scope="col">Active</th><th scope="col">Draft</th></tr></thead>
+            <tbody>
+                <tr><th scope="row">Matched</th><td th:text="${active.matched}"></td><td th:text="${proposed.matched}"></td></tr>
+                <tr><th scope="row">Would enter review</th><td th:text="${active.wouldReview}"></td><td th:text="${proposed.wouldReview}"></td></tr>
+                <tr><th scope="row">Missed reviews</th><td th:text="${active.missedReviews}"></td><td th:text="${proposed.missedReviews}"></td></tr>
+                <tr><th scope="row">Benign sent to review</th><td th:text="${active.benignReviews}"></td><td th:text="${proposed.benignReviews}"></td></tr>
+            </tbody>
+        </table>
+        <details>
+            <summary>Examples</summary>
+            <article class="rule-example" th:each="sample : ${examples}">
+                <p class="item-meta">
+                    <span th:text="${surfaceLabels.get(sample.surface)}"></span>
+                    <span th:text="${sample.expectedReview ? '· Review expected' : sample.expectedMatch ? '· Match expected' : '· No match expected'}"></span>
+                    <span class="badge" th:if="${sample.active != sample.draft}">Changed</span>
+                </p>
+                <p th:text="${sample.text}"></p>
+                <p class="actions">
+                    <span>Active</span><span th:replace="~{moderation-rules :: outcome(${sample.active})}"></span>
+                    <span>Draft</span><span th:replace="~{moderation-rules :: outcome(${sample.draft})}"></span>
+                </p>
+            </article>
+        </details>
+    </section>
+
+    <form method="post" th:action="@{/moderation-console/rules}">
+        <input type="hidden" name="revision" th:value="${revision}">
+        <input type="hidden" name="rows" th:value="${draft.size()}">
+        <div class="review-layout">
+            <section>
+                <h2>Draft rules</h2>
+                <p class="muted" th:text="|${draftSize} of 32 rules|"></p>
+                <details class="rule-mode-help">
+                    <summary>What the modes do</summary>
+                    <p class="muted">Disabled skips the filter. Evaluation records matches for measurement. Only Enabled sends matches to Model flags.</p>
+                </details>
+                <details class="panel rule-card" th:each="rule, row : ${draft}"
+                         th:open="${rule.id != null and editedRules.contains(rule.id)}"
+                         th:with="title=${rule.id == null ? 'New rule' : #strings.isEmpty(rule.name) ? 'Unnamed rule' : rule.name},
+                                  liveMode=${activeRules.get(rule.id)?.mode},
+                                  legacy=${rule.matchStrategy.name() == 'LEGACY_SUBSTRING'}">
+                    <summary>
+                        <span th:text="${title}"></span>
+                        <span class="badge rule-outcome" th:if="${liveMode != null}" th:attr="data-action=${liveMode}"
+                              th:text="|Live · ${modeLabels.get(liveMode)}|"></span>
+                        <span class="badge rule-outcome" th:if="${rule.id != null and rule.mode != liveMode}"
+                              th:attr="data-action=${rule.mode}" th:text="|Draft · ${modeLabels.get(rule.mode)}|"></span>
+                        <span class="muted rule-meta" th:if="${rule.id != null}">
+                            <span th:each="scope, entry : ${rule.surfaces}"
+                                  th:text="|${surfaceLabels.get(scope)}${entry.last ? ' · ' : ', '}|"></span>
+                            <span th:text="|${rule.phrases.size()} ${rule.phrases.size() == 1 ? 'phrase' : 'phrases'}|"></span>
+                            <span th:if="${counts.containsKey(rule.id)}" th:text="|· ${counts.get(rule.id)} live matches in 7 days|"></span>
+                        </span>
+                    </summary>
+                    <fieldset class="rule-editor">
+                        <legend th:text="${title}"></legend>
+                        <input type="hidden" th:name="|id${row.index}|" th:value="${rule.id}">
+                        <div class="rule-fields">
+                            <label>Name <input th:name="|name${row.index}|" maxlength="60" th:value="${rule.name}"></label>
+                            <label>Draft mode
+                                <select th:name="|mode${row.index}|">
+                                    <option th:each="mode : ${ruleModes}" th:value="${mode}" th:selected="${mode == rule.mode}"
+                                            th:text="${modeLabels.get(mode)}"></option>
+                                </select>
+                            </label>
+                        </div>
+                        <div class="choice-list">
+                            <label th:each="scope : ${ruleSurfaces}">
+                                <input type="checkbox" th:name="|surface${row.index}|" th:value="${scope}"
+                                       th:checked="${rule.surfaces.contains(scope)}">
+                                <span th:text="|${surfaceLabels.get(scope)} wording|"></span>
+                            </label>
+                        </div>
+                        <label>Phrases, one per line
+                            <textarea th:name="|phrases${row.index}|" rows="3" maxlength="16000"
+                                      th:text="${#strings.listJoin(rule.phrases, newline)}"></textarea>
+                        </label>
+                        <p class="muted rule-meta" th:text="${legacy ? 'Imported matching can find phrases inside words.' : 'Matches whole phrases.'}"></p>
+                        <label th:if="${rule.id != null}"><input type="checkbox" th:name="|remove${row.index}|" value="true"> Remove from draft</label>
+                    </fieldset>
+                </details>
+                <p th:if="${starterCount > 0}"><button name="action" value="add-starters">Add starter rules</button></p>
+            </section>
+            <div class="rule-side">
+                <section class="panel" id="test-draft">
+                    <h2>Test draft</h2>
+                    <label>Synthetic wording <textarea name="wording" rows="3" maxlength="2000" th:text="${wording}"></textarea></label>
+                    <label>Test surface
+                        <select name="surface">
+                            <option th:each="scope : ${ruleSurfaces}" th:value="${scope}" th:selected="${scope == surface}"
+                                    th:text="${surfaceLabels.get(scope)}"></option>
+                        </select>
+                    </label>
+                    <div class="actions rule-actions">
+                        <button name="action" value="test">Test wording</button>
+                        <button name="action" value="evaluate">Evaluate filters</button>
+                    </div>
+                </section>
+                <section class="panel">
+                    <h2>Publish rules</h2>
+                    <p class="muted">Activation applies this draft to future submissions.</p>
+                    <button class="primary" name="action" value="activate" th:disabled="${stale}">Activate draft</button>
+                </section>
+            </div>
+        </div>
+    </form>
+</section>
+
+<section th:fragment="previewResult(label, result)">
+    <h3 th:text="${label}"></h3>
+    <span th:replace="~{moderation-rules :: outcome(${result.action})}"></span>
+    <ul th:unless="${result.matches.empty}">
+        <li th:each="match : ${result.matches}" th:text="|${match.name} · ${modeLabels.get(match.mode)}|"></li>
+    </ul>
+</section>
+
+<span class="badge rule-outcome" th:fragment="outcome(action)" th:attr="data-action=${action}" th:text="${actionLabels.get(action)}"></span>

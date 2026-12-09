@@ -77,6 +77,30 @@ class ModerationRuleCacheTest {
     }
 
     @Test
+    void preexistingJsonRulesLoadAndResponseEditsCannotChangeThePublicationCache() {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                insert into moderation_text_rule_revisions(revision, rules, created_by)
+                values (1, jsonb_build_array(jsonb_build_object('id', :id, 'name', 'Existing rule',
+                    'mode', 'FLAG', 'surfaces', jsonb_build_array('ROUND'), 'phrases', jsonb_build_array(:phrase))), :owner)
+                """).param("id", id).param("phrase", WORDING).param("owner", OWNER).update();
+        try (var reader = replica(LONG_REFRESH_MS, false)) {
+            assertThat(observe(reader).result().getAction()).isEqualTo(ModerationRuleAction.FLAG);
+            var rule = reader.rules().state(null).getRules().getFirst();
+            assertThat(rule.getId()).isEqualTo(id);
+            rule.setMode(ModerationRuleMode.OFF);
+            rule.getSurfaces().clear();
+            rule.getPhrases().clear();
+
+            var active = reader.rules().state(null).getRules().getFirst();
+            assertThat(active.getMode()).isEqualTo(ModerationRuleMode.FLAG);
+            assertThat(active.getSurfaces()).containsExactly(ModerationRuleSurface.ROUND);
+            assertThat(active.getPhrases()).containsExactly(WORDING);
+            assertThat(observe(reader).result().getAction()).isEqualTo(ModerationRuleAction.FLAG);
+        }
+    }
+
+    @Test
     void concurrentPublicationsShareARefreshAndOnlyCommittedActivationInvalidatesBothReplicas() throws Exception {
         try (var writer = replica(LONG_REFRESH_MS, false); var reader = replica(LONG_REFRESH_MS, true)) {
             try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {

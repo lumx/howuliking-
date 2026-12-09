@@ -60,7 +60,7 @@
         .muted, time { color: var(--muted); }
         a { color: var(--accent); text-underline-offset: .15em; }
         a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
-        textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        textarea:focus-visible, summary:focus-visible, pre:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
         nav a, .button, button { display: inline-flex; align-items: center; min-height: 2.75rem; border-radius: .55rem; font-weight: 650; }
         .button, button, input, select, textarea { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); }
         .button, button { padding: .45rem .8rem; font-weight: 650; cursor: pointer; text-decoration: none; }
@@ -82,36 +82,41 @@
         .tone-bad { color: var(--red); background: var(--red-surface); }
         .tone-muted { color: var(--muted); background: var(--canvas); }
         .badge { display: inline-block; padding: .2rem .55rem; border-radius: .45rem; font-size: .85rem; font-weight: 700; }
+        .flag-reasons { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .55rem; }
         .signals { margin-block: .55rem; }
-        .confidence-scale { width: min(100%, 22rem); margin-top: .55rem; --score-color: var(--green); }
-        .confidence-scale.is-high { --score-color: var(--red); }
-        .confidence-scale.is-flagged { --blend-start: calc(var(--guide) - 25%); }
-        @supports (color: color-mix(in srgb, red, green)) {
-            .confidence-scale.is-flagged {
-                --warmth: clamp(0%, calc((var(--score) - var(--blend-start)) * 4), 100%);
-                --score-color: color-mix(in srgb, var(--red) var(--warmth), var(--green));
-            }
-        }
+        .confidence-scale { --score-color: var(--green); }
+        .confidence-scale.meets-threshold { --score-color: var(--red); }
+        .signals .confidence-scale { width: min(100%, 22rem); margin-top: .55rem; }
         .confidence-reading, .confidence-axis { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; }
         .confidence-reading { color: var(--muted); font-size: .9rem; }
         .confidence-value { color: var(--score-color); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
         .confidence-track {
             position: relative; height: .4rem; margin: .55rem .4rem .3rem; border-radius: 1rem;
-            background: linear-gradient(to right, var(--green) var(--score), var(--line) var(--score));
-        }
-        .is-flagged .confidence-track {
-            background: linear-gradient(to right, var(--green) var(--blend-start), var(--red) var(--guide));
+            background: linear-gradient(to right, var(--score-color) var(--score), var(--line) var(--score));
         }
         .confidence-marker, .confidence-guide { position: absolute; top: 50%; transform: translate(-50%, -50%); }
         .confidence-marker {
             left: var(--score); width: .85rem; height: .85rem; border-radius: 50%;
-            background: var(--surface); border: 2px solid var(--score-color); box-shadow: 0 0 0 2px var(--surface);
+            background: var(--surface); border: 2px solid var(--score-color); box-shadow: 0 0 0 1px var(--surface);
         }
-        .confidence-guide { left: var(--guide); height: .7rem; border-left: 1px solid var(--ink); }
+        .confidence-guide { left: var(--guide); height: 1.2rem; border-left: 2px solid var(--ink); }
         .confidence-axis, .confidence-missing { color: var(--muted); font-size: .8rem; }
         .confidence-key { display: inline-flex; align-items: center; gap: .3rem; }
-        .confidence-key::before { content: ''; height: .6rem; border-left: 1px solid var(--ink); }
+        .confidence-key::before { content: ''; height: .6rem; border-left: 2px solid var(--ink); }
         .confidence-missing { margin-top: .4rem; }
+        .evidence-section { margin-top: .85rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+        .evidence-section h3 { margin: 0 0 .4rem; font-size: 1rem; }
+        .evidence-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .75rem; margin-block: .6rem; }
+        .evidence-fields dt { color: var(--muted); }
+        .evidence-fields dd { margin: 0; }
+        .evidence-scores caption { text-align: left; font-weight: 650; padding-block: .35rem; }
+        .evidence-scores td, .evidence-scores th { padding-inline: .35rem; }
+        .evidence-scores th[scope="row"] { width: 34%; }
+        .evidence-scores th .badge { margin-top: .2rem; }
+        .evidence-scores .confidence-reading { flex-wrap: wrap; gap: .15rem .35rem; font-size: .85rem; }
+        .evidence-scores .confidence-value { font-size: .95rem; }
+        .evidence-rules li + li { margin-top: .4rem; }
+        .evidence-metadata { margin-block: .85rem 0; font-size: .85rem; }
         .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 18rem); align-items: start; gap: 1rem; }
         .review-layout ul { padding-inline-start: 1.25rem; }
         .submission + .submission { border-top: 1px solid var(--line); padding-top: .7rem; }
@@ -134,17 +139,42 @@
         .rule-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: .75rem; }
         .choice-list { display: flex; flex-wrap: wrap; gap: 0 1rem; }
         .rule-actions { margin-top: .75rem; }
+        .rule-tools { margin-bottom: .85rem; }
+        .rule-card { margin-top: 0; }
+        .rule-card summary { width: auto; color: var(--ink); }
+        .rule-card summary .badge { margin-inline-start: .4rem; }
+        .rule-meta { margin-block: .4rem 0; font-size: .85rem; }
+        .rule-card summary .rule-meta { display: block; padding-inline-start: 1.05rem; font-weight: 400; }
+        .rule-mode-help { margin: 0 0 .85rem; }
+        .rule-mode-help p { margin: .4rem 0 0; }
+        .rule-test-link { display: none; }
+        .rule-editor { margin: .75rem 0 0; padding: .5rem 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+        .rule-editor legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        .rule-editor > :last-child { margin-bottom: 0; }
+        .rule-side .button, .rule-side button { width: 100%; justify-content: center; }
+        .rule-outcome { color: var(--muted); background: var(--canvas); }
+        .rule-outcome[data-action="COUNT"] { color: var(--accent); background: var(--accent-surface); }
+        .rule-outcome[data-action="FLAG"] { color: var(--red); background: var(--red-surface); }
+        .rule-preview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .85rem; }
+        .rule-preview h3 { margin: 0 0 .35rem; font-size: 1rem; }
+        .rule-preview ul { padding-inline-start: 1.15rem; margin-block: .4rem 0; }
+        .rule-metrics td { font-variant-numeric: tabular-nums; }
+        .rule-metrics th[scope="col"] { white-space: nowrap; }
+        .rule-example { margin-top: .6rem; padding-top: .6rem; border-top: 1px solid var(--line); }
+        .rule-example p:last-child { margin: 0; }
         table { border-collapse: collapse; width: 100%; font-size: .9rem; }
         th, td { padding: .5rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
         thead { background: var(--canvas); }
         .scroll { overflow-x: auto; }
-        .reason, pre { white-space: pre-wrap; }
-        pre { padding: .75rem; background: var(--canvas); border-radius: .5rem; font-size: .85rem; }
+        .reason { white-space: pre-wrap; }
+        pre { padding: .75rem; background: var(--canvas); border-radius: .5rem; font-size: .85rem;
+              max-height: 55vh; overflow: auto; }
         .notice { background: var(--red-surface); color: var(--red); border-radius: .5rem; padding: .75rem 1rem; }
         @media (max-width: 42rem) {
             header .shell { gap: .2rem; }
             .brand, nav { flex-basis: 100%; }
             .review-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+            .rule-test-link { display: inline; }
         }
         @media (max-width: 33rem) {
             .queue-item { grid-template-columns: minmax(0, 1fr); }
@@ -193,14 +223,14 @@
     <section th:if="${flags != null}">
         <h1>Model flags</h1>
         <p class="panel muted" th:if="${flags.items.empty}">No open flags.</p>
-        <article class="queue-item" th:each="flag : ${flags.items}" th:with="signal=${flagSignals.get(flag.id)}">
+        <article class="queue-item" th:each="flag : ${flags.items}" th:with="verdict=${flagVerdicts.get(flag.id)}">
             <div>
                 <div class="item-title">
-                    <h2 th:text="${#strings.capitalize(flag.targetType.toLowerCase())}"></h2>
-                    <span class="badge tone-bad" th:if="${signal == null or signal.tone != 'bad'}">Flagged for review</span>
+                    <h2 th:text="${#strings.capitalize(flag.targetType.value.toLowerCase())}"></h2>
+                    <span class="badge tone-bad" th:unless="${verdict.flagged()}">Flagged for review</span>
                 </div>
                 <time class="item-meta" th:attr="datetime=${flag.observedAt}" th:text="${#temporals.format(flag.observedAt, 'MMM d, HH:mm O')}"></time>
-                <div th:replace="~{::photoSignal(${signal})}"></div>
+                <div th:replace="~{::verdictSummary(${verdict})}"></div>
             </div>
             <form class="actions" method="post" th:action="@{/moderation-console/flags/{id}/review(id=${flag.id})}">
                 <button>Open review case</button>
@@ -221,38 +251,33 @@
                     </article>
                     <p class="muted" th:if="${review.moreSubmissions}">Further reports will stay open for follow-up.</p>
                 </section>
-                <section class="panel" th:if="${review.available or evidence != null}" th:with="signal=${singGuard}">
-                    <h2>Content and evidence</h2>
+                <section class="panel" th:if="${review.available}">
+                    <h2>Content</h2>
                     <p class="reason" th:if="${!review.description.empty}" th:text="${review.description}"></p>
                     <ul th:if="${!review.questions.empty}"><li th:each="question : ${review.questions}" th:text="${question}"></li></ul>
                     <p class="muted" th:if="${review.recipientCount != null}" th:text="|Recorded round recipients · ${review.recipientCount}|"></p>
-                    <div class="signals" th:fragment="photoSignal(signal)" th:if="${signal != null}">
-                        <span class="badge" th:classappend="|tone-${signal.tone}|" th:text="|SingGuard · ${signal.verdict}|"></span>
-                        <div class="confidence-scale" th:if="${signal.confidence != null}"
-                             th:with="score=${signal.percentage()}, formatted=${#numbers.formatDecimal(score, 1, 1)}"
-                             th:classappend="${signal.flagged() ? (score >= signal.flagGuide() ? 'is-flagged is-high' : 'is-flagged') : ''}"
-                             th:style="|--score: ${score}%; --guide: ${signal.flagGuide()}%|">
-                            <div class="confidence-reading" aria-hidden="true">
-                                <span>Verdict confidence</span><strong class="confidence-value" th:text="|${formatted}%|"></strong>
-                            </div>
-                            <div class="confidence-track" role="meter" aria-label="SingGuard verdict confidence"
-                                 aria-valuemin="0" aria-valuemax="100" th:attr="aria-valuenow=${score},aria-valuetext=|${formatted}%|">
-                                <span class="confidence-guide" aria-hidden="true" th:if="${signal.flagged()}"></span>
-                                <span class="confidence-marker" aria-hidden="true"></span>
-                            </div>
-                            <div class="confidence-axis">
-                                <span aria-hidden="true">0%</span>
-                                <span class="confidence-key" th:if="${signal.flagged()}" th:text="|${signal.flagGuide()}% flag guide|"></span>
-                                <span aria-hidden="true">100%</span>
-                            </div>
-                        </div>
-                        <p class="confidence-missing" th:if="${signal.confidence == null and signal.tone != 'muted'}">Confidence unavailable</p>
-                    </div>
                     <div class="actions photo-links" th:if="${review.hasPhoto or review.hasThumbnail}">
                         <a class="button" th:if="${review.hasPhoto}" th:href="@{/moderation-console/cases/{id}/view-photo(id=${caseId})}">View main photo</a>
                         <a class="button" th:if="${review.hasThumbnail}" th:href="@{/moderation-console/cases/{id}/view-photo(id=${caseId},variant='THUMBNAIL')}">View thumbnail</a>
                     </div>
-                    <details th:if="${evidence != null}"><summary>Technical details</summary><pre th:text="${evidence}"></pre></details>
+                </section>
+                <section class="panel" th:if="${evidence != null}" th:with="verdict=${verdictDetails}">
+                    <h2>Verdict details</h2>
+                    <p class="muted" th:if="${verdict.singGuard == null and verdict.flags.empty}">No automated flags recorded.</p>
+                    <div th:fragment="verdictSummary(verdict)" th:with="signal=${verdict.singGuard}">
+                        <div class="flag-reasons" th:unless="${verdict.flags.empty}">
+                            <span class="badge tone-bad" th:each="reason : ${verdict.flags}" th:text="${reason}"></span>
+                        </div>
+                        <div class="signals" th:if="${signal != null}">
+                            <span class="badge" th:classappend="|tone-${signal.tone}|" th:text="|SingGuard · ${signal.verdict}|"></span>
+                            <th:block th:if="${signal.confidence != null}">
+                                <div th:replace="~{moderation-evidence :: meter('SingGuard verdict confidence',
+                                        ${signal.percentage()}, ${signal.flagGuide()}, true)}"></div>
+                            </th:block>
+                            <p class="confidence-missing" th:if="${signal.confidence == null and signal.tone != 'muted'}">Confidence unavailable</p>
+                        </div>
+                    </div>
+                    <details th:replace="~{moderation-evidence :: details(${review.evidence}, ${evidence}, ${verdict})}"></details>
                 </section>
             </div>
             <section class="panel decision">
@@ -275,84 +300,9 @@
                  th:alt="${photoThumbnail ? 'Thumbnail preview' : 'Main photo preview'}">
         </div>
     </section>
-    <section th:if="${rules != null}">
-        <h1>Text rules</h1>
-        <p class="item-meta" th:text="|Active revision ${rules.revision}|"></p>
-        <p class="notice" th:if="${revision != rules.revision}">The active rules changed. Reload the latest version before activating a draft.</p>
-        <p th:if="${rules.previousRevision != null}"><a href="/moderation-console/rules?previous=true">Load previous as draft</a></p>
-        <section class="panel" th:if="${preview != null}">
-            <h2>Wording test</h2>
-            <p th:text="|Active · ${preview.active.action} · Draft · ${preview.draft.action}|"></p>
-        </section>
-        <section class="panel" th:if="${evaluation != null}">
-            <h2>Filter evaluation</h2>
-            <div class="scroll"><table>
-                <thead><tr><th scope="col">Rules</th><th scope="col">Matched</th><th scope="col">Would review</th>
-                    <th scope="col">Missed reviews</th><th scope="col">Benign reviews</th></tr></thead>
-                <tbody>
-                    <tr><th scope="row">Active</th><td th:text="${activeResults.matched}"></td><td th:text="${activeResults.queued}"></td>
-                        <td th:text="${activeResults.missed}"></td><td th:text="${activeResults.extra}"></td></tr>
-                    <tr><th scope="row">Draft</th><td th:text="${draftResults.matched}"></td><td th:text="${draftResults.queued}"></td>
-                        <td th:text="${draftResults.missed}"></td><td th:text="${draftResults.extra}"></td></tr>
-                </tbody>
-            </table></div>
-            <details><summary>Examples</summary><div class="scroll"><table>
-                <thead><tr><th scope="col">Wording</th><th scope="col">Expected review</th><th scope="col">Active</th><th scope="col">Draft</th></tr></thead>
-                <tbody><tr th:each="sample : ${evaluation.samples}">
-                    <td th:text="${sample.text}"></td><td th:text="${sample.expectedReview ? 'Yes' : 'No'}"></td>
-                    <td th:text="${sample.active}"></td><td th:text="${sample.draft}"></td>
-                </tr></tbody>
-            </table></div></details>
-        </section>
-        <form method="post" th:action="@{/moderation-console/rules}">
-            <input type="hidden" name="revision" th:value="${revision}">
-            <input type="hidden" name="rows" th:value="${draft.size()}">
-            <fieldset th:each="rule, row : ${draft}">
-                <legend th:text="${rule.id == null ? 'New rule' : rule.name}"></legend>
-                <input type="hidden" th:name="|id${row.index}|" th:value="${rule.id}">
-                <p class="muted" th:if="${counts.containsKey(rule.id)}" th:text="|${counts.get(rule.id)} matches in the past seven days|"></p>
-                <div class="rule-fields">
-                    <label>Name <input th:name="|name${row.index}|" maxlength="60" th:value="${rule.name}"></label>
-                    <label>Action
-                        <select th:name="|mode${row.index}|">
-                            <option value="COUNT" th:selected="${rule.mode.name() == 'COUNT'}">Count matches</option>
-                            <option value="FLAG" th:selected="${rule.mode.name() == 'FLAG'}">Send to review</option>
-                            <option value="OFF" th:selected="${rule.mode.name() == 'OFF'}">Off</option>
-                        </select>
-                    </label>
-                </div>
-                <div class="choice-list">
-                    <label><input type="checkbox" th:name="|surface${row.index}|" value="ROUND"
-                                  th:checked="${rule.surfaces.?[name() == 'ROUND'].size() > 0}"> Round wording</label>
-                    <label><input type="checkbox" th:name="|surface${row.index}|" value="TEMPLATE"
-                                  th:checked="${rule.surfaces.?[name() == 'TEMPLATE'].size() > 0}"> Public template wording</label>
-                </div>
-                <label>Phrases, one per line
-                    <textarea th:name="|phrases${row.index}|" rows="3" maxlength="16000" th:text="${#strings.listJoin(rule.phrases, newline)}"></textarea>
-                </label>
-                <label th:if="${rule.id != null}"><input type="checkbox" th:name="|remove${row.index}|" value="true"> Remove from draft</label>
-            </fieldset>
-            <p th:unless="${rules.starterRules.empty}"><button name="action" value="add-starters">Add starter rules</button></p>
-            <div class="panel">
-                <div class="rule-fields">
-                    <label>Synthetic wording
-                        <textarea name="wording" rows="2" maxlength="2000" th:text="${wording}"></textarea>
-                    </label>
-                    <label>Test surface
-                        <select name="surface">
-                            <option value="ROUND" th:selected="${surface.name() == 'ROUND'}">Round</option>
-                            <option value="TEMPLATE" th:selected="${surface.name() == 'TEMPLATE'}">Public template</option>
-                        </select>
-                    </label>
-                </div>
-                <div class="actions rule-actions">
-                    <button name="action" value="test">Test wording</button>
-                    <button name="action" value="evaluate">Evaluate filters</button>
-                    <button class="primary" name="action" value="activate" th:disabled="${revision != rules.revision}">Activate draft</button>
-                </div>
-            </div>
-        </form>
-    </section>
+    <th:block th:if="${rules != null}">
+        <section th:replace="~{moderation-rules :: editor}"></section>
+    </th:block>
 </main>
 </body>
 </html>

@@ -19,6 +19,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import app.howuliking.generated.model.ModerationCategoryScore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,7 +49,7 @@ class ShadowModeration {
     boolean enabled() { return shadowEnabled && text.enabled(); }
 
     private static final Set<String> SEVERE_IMAGE_LABELS = Set.of("sexual_activity", "gore", "self_harm");
-    record Check(String source, String outcome, List<String> reasons, Map<String, ImageObservation.Score> scores, Boolean providerSafe) {
+    record Check(String source, String outcome, List<String> reasons, Map<String, ModerationCategoryScore> scores, Boolean providerSafe) {
         Check(String source, String outcome, List<String> reasons) { this(source, outcome, reasons, Map.of(), null); }
     }
     record Ocr(String content, String outcome) {}

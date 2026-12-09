@@ -340,7 +340,9 @@ paths:
     put:
       tags: [Moderation]
       operationId: activateModerationRules
-      description: Activate a new version of the text rules for future beta publications. Owner access only.
+      description: >
+        Activate a complete text ruleset for future beta publications. Set each rule's mode in the
+        draft and send the current revision as expectedRevision. Owner access only.
       requestBody:
         required: true
         content:
@@ -2349,17 +2351,84 @@ components:
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/ModerationFlag'}}
         nextCursor: {$ref: "#/components/schemas/NextCursor"}
+    ModerationFlagTargetType:
+      type: string
+      enum: [ROUND, TEMPLATE, AVATAR]
     ModerationFlag:
       type: object
       required: [id, targetType, observedAt, result]
       properties:
         id: {type: string, format: uuid, description: Identifies the current observation version.}
-        targetType: {type: string}
+        targetType: {$ref: '#/components/schemas/ModerationFlagTargetType'}
         observedAt: {type: string, format: date-time}
-        result:
+        result: {$ref: '#/components/schemas/ModerationEvidence'}
+    ModerationEvidence:
+      type: object
+      description: Stored moderation observations. Additional fields preserve older records and provider details.
+      additionalProperties: true
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+      properties:
+        photo: {$ref: '#/components/schemas/ModerationPhotoEvidence'}
+        text: {$ref: '#/components/schemas/ModerationTextEvidence'}
+    ModerationTextOutcome:
+      type: string
+      enum: [allow, flag]
+    ModerationTextEvidence:
+      type: object
+      additionalProperties: true
+      required: [outcome]
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+      properties:
+        version: {type: integer}
+        provider: {type: string}
+        outcome: {$ref: '#/components/schemas/ModerationTextOutcome'}
+        ruleRevision: {type: integer, format: int64}
+        matchedRules: {type: array, nullable: true, default: null, items: {$ref: '#/components/schemas/ModerationRuleMatch'}}
+    ModerationPhotoEvidence:
+      type: object
+      additionalProperties: true
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+      properties:
+        version: {type: integer}
+        mode: {type: string}
+        variants:
           type: object
-          additionalProperties: true
-          description: Versioned photo and text-rule outcomes for the selected item.
+          nullable: true
+          default: null
+          description: Versioned image checks keyed by variant, typically main and thumbnail.
+          additionalProperties: {$ref: '#/components/schemas/ModerationPhotoVariantEvidence'}
+    ModerationPhotoVariantEvidence:
+      type: object
+      additionalProperties: true
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+      properties:
+        openModerate: {$ref: '#/components/schemas/ModerationImageEvidence'}
+        singGuard: {type: string, description: Recorded SingGuard verdict or check state.}
+        singGuardVerdictScore: {type: number, format: double, minimum: 0, maximum: 1}
+        ocr: {type: string, description: Recorded text detection outcome.}
+        outcome: {type: string, description: Variant state such as not_checked for an unchecked thumbnail.}
+        derivedFrom: {type: string}
+        sameAs: {type: string}
+    ModerationImageEvidence:
+      type: object
+      additionalProperties: true
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+      properties:
+        outcome: {type: string, description: Recorded image verdict or check state.}
+        categories: {type: array, nullable: true, default: null, items: {type: string}}
+        scores:
+          type: object
+          nullable: true
+          default: null
+          additionalProperties: {$ref: '#/components/schemas/ModerationCategoryScore'}
+    ModerationCategoryScore:
+      type: object
+      additionalProperties: true
+      required: [confidence, threshold]
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+      properties:
+        confidence: {type: number, format: double, minimum: 0, maximum: 1}
+        threshold: {type: number, format: double, minimum: 0, maximum: 1}
     ReportPage:
       type: object
       required: [items]
@@ -2371,12 +2440,17 @@ components:
     ModerationRuleMode:
       type: string
       enum: ['OFF', COUNT, FLAG]
+      description: OFF skips the rule, COUNT records matching observations for evaluation, and FLAG sends matches to moderator review.
     ModerationRuleSurface:
       type: string
       enum: [ROUND, TEMPLATE]
+      description: The text publication surface used by rule configuration, preview, and publication moderation.
     ModerationRuleAction:
       type: string
       enum: [NONE, COUNT, FLAG]
+    ModerationRuleMatchStrategy:
+      type: string
+      enum: [WHOLE_PHRASE, LEGACY_SUBSTRING]
     ModerationTextRule:
       type: object
       required: [id, name, mode, surfaces, phrases]
@@ -2386,6 +2460,12 @@ components:
         mode: {$ref: '#/components/schemas/ModerationRuleMode'}
         surfaces: {type: array, maxItems: 2, items: {$ref: '#/components/schemas/ModerationRuleSurface'}}
         phrases: {type: array, maxItems: 128, items: {type: string, minLength: 1, maxLength: 120}}
+        matchStrategy:
+          allOf:
+            - $ref: '#/components/schemas/ModerationRuleMatchStrategy'
+          readOnly: true
+          description: The server derives phrase matching behavior from the rule identity.
+          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
     ModerationRuleCount:
       type: object
       required: [id, count]
@@ -2429,6 +2509,7 @@ components:
         text: {type: string, maxLength: 2000, description: Synthetic wording to test.}
     ModerationRuleMatch:
       type: object
+      additionalProperties: true
       required: [id, name, mode]
       properties:
         id: {type: string, format: uuid}
@@ -2453,6 +2534,16 @@ components:
       properties:
         revision: {type: integer, format: int64, minimum: 0}
         samples: {type: array, items: {$ref: '#/components/schemas/ModerationRulesEvaluationSample'}}
+        activeSummary: {$ref: '#/components/schemas/ModerationRulesEvaluationSummary'}
+        draftSummary: {$ref: '#/components/schemas/ModerationRulesEvaluationSummary'}
+    ModerationRulesEvaluationSummary:
+      type: object
+      required: [matched, wouldReview, missedReviews, benignReviews]
+      properties:
+        matched: {type: integer, format: int64, minimum: 0, description: Examples with a count or review match.}
+        wouldReview: {type: integer, format: int64, minimum: 0, description: Examples sent to the review queue.}
+        missedReviews: {type: integer, format: int64, minimum: 0, description: Examples expected in the queue that were not sent.}
+        benignReviews: {type: integer, format: int64, minimum: 0, description: Examples labeled for no match that were sent to review.}
     ModerationRulesEvaluationSample:
       type: object
       required: [surface, text, expectedMatch, active, draft]
@@ -2517,10 +2608,10 @@ components:
           description: Number of recorded round recipients, including those who have since lost access. Omitted for other targets.
           x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
         evidence:
-          type: object
-          additionalProperties: true
+          allOf:
+            - $ref: '#/components/schemas/ModerationEvidence'
           description: Recorded photo and text checks for this target, when available. Model findings are informational.
-          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)"
+          x-field-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
     QueueReport:
       type: object
       required: [id, targetType, targetId, reason, createdAt]

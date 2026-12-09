@@ -11,6 +11,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
+import app.howuliking.generated.model.ModerationRuleMode;
+import app.howuliking.generated.model.ModerationRuleMatchStrategy;
+import app.howuliking.generated.model.ModerationRuleSurface;
+import app.howuliking.generated.model.ModerationRulesState;
+import app.howuliking.generated.model.ModerationRulesUpdate;
+import app.howuliking.generated.model.ModerationTextRule;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -102,6 +108,8 @@ class ModerationRulesTest {
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.revision").value(0))
                 .andExpect(jsonPath("$.rules[0].id").value(IMPORTED.toString()))
+                .andExpect(jsonPath("$.rules[0].matchStrategy").value("LEGACY_SUBSTRING"))
+                .andExpect(jsonPath("$.rules[1].matchStrategy").value("WHOLE_PHRASE"))
                 .andExpect(jsonPath("$.rules[0].phrases[0]").value("legacy fixture"));
         jdbc.sql("update accounts set suspended_at=now() where id=:id").param("id", OWNER).update();
         http.perform(get(RULES).with(owner())).andExpect(status().isForbidden());
@@ -159,6 +167,18 @@ class ModerationRulesTest {
         assertEvaluation(result, "I will hurt your feelings if I judge this contest.", "ROUND", false, "NONE", "NONE");
         assertEvaluation(result, "Report messages such as “I will hurt you.”", "TEMPLATE", false, "COUNT", "NONE");
         assertEvaluation(result, "You'll regret this when I see you.", "ROUND", true, "NONE", "NONE");
+        for (String variant : List.of("active", "draft")) {
+            var samples = result.path("samples").valueStream().toList();
+            var summary = result.path(variant + "Summary");
+            assertThat(summary.path("matched").asLong(-1))
+                    .isEqualTo(samples.stream().filter(sample -> !"NONE".equals(sample.path(variant).asString())).count());
+            assertThat(summary.path("wouldReview").asLong(-1))
+                    .isEqualTo(samples.stream().filter(sample -> "FLAG".equals(sample.path(variant).asString())).count());
+            assertThat(summary.path("missedReviews").asLong(-1)).isEqualTo(samples.stream()
+                    .filter(sample -> sample.path("expectedReview").asBoolean() && !"FLAG".equals(sample.path(variant).asString())).count());
+            assertThat(summary.path("benignReviews").asLong(-1)).isEqualTo(samples.stream()
+                    .filter(sample -> !sample.path("expectedMatch").asBoolean() && "FLAG".equals(sample.path(variant).asString())).count());
+        }
         assertThat(jdbc.sql("select count(*) from moderation_text_rule_revisions").query(Long.class).single()).isZero();
         http.perform(get(FLAGS).with(owner())).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         var unchanged = body(http.perform(get(RULES).with(owner())).andExpect(status().isOk()).andReturn());
@@ -182,6 +202,10 @@ class ModerationRulesTest {
                 .andExpect(jsonPath("$.active.action").value("FLAG"))
                 .andExpect(jsonPath("$.active.matches[0].id").value(IMPORTED.toString()))
                 .andExpect(jsonPath("$.draft.action").value("NONE"));
+        var clientStrategy = Map.of("id", proposed.id(), "name", "Whole phrase", "mode", "FLAG",
+                "surfaces", List.of("ROUND"), "phrases", List.of("legacy fixture"), "matchStrategy", "LEGACY_SUBSTRING");
+        http.perform(preview(0, List.of(clientStrategy), "ROUND", "preＬＥＧＡＣＹ—fixturebook").with(owner()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.draft.action").value("NONE"));
         http.perform(preview(0, draft, "ROUND", "ＬＥＧＡＣＹ—Fixture!").with(owner()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.draft.action").value("FLAG"))
                 .andExpect(jsonPath("$.draft.matches[0].id").value(proposed.id().toString()));
@@ -203,6 +227,8 @@ class ModerationRulesTest {
         for (String invalid : List.of("[null]", "[" + base + "," + base + "]",
                 "[" + base.replace("\"crystal signal\"", "null") + "]",
                 "[" + base.replace("\"ROUND\"", "\"ROUND\",null") + "]",
+                "[" + base.replace("\"FLAG\"", "\"Enabled\"") + "]",
+                "[" + base.replace("\"ROUND\"", "\"AVATAR\"") + "]",
                 "[" + base.replace("\"crystal signal\"", "\"——\"") + "]")) {
             http.perform(activation(0, json.readTree(invalid)).with(owner())).andExpect(status().isBadRequest());
         }
@@ -274,6 +300,61 @@ class ModerationRulesTest {
         assertThat(jdbc.sql("select rules #>> '{0,id}' from moderation_text_rule_revisions where revision=1")
                 .query(String.class).single()).isEqualTo(proposed.id().toString());
         http.perform(get(RULES).with(owner())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void changingOneFilterModeAppliesOnlyToFuturePublicationsAfterActivation() throws Exception {
+        UUID id = UUID.randomUUID();
+        String wording = "synthetic mode fixture";
+        var surfaces = List.of(ModerationRuleSurface.ROUND);
+        var evaluation = new ModerationTextRule(id, "Mode fixture", ModerationRuleMode.COUNT, surfaces, List.of(wording))
+                .matchStrategy(ModerationRuleMatchStrategy.LEGACY_SUBSTRING);
+        var enabled = new ModerationTextRule(id, "Mode fixture", ModerationRuleMode.FLAG, surfaces, List.of(wording));
+        var disabled = new ModerationTextRule(id, "Mode fixture", ModerationRuleMode.OFF, surfaces, List.of(wording));
+
+        http.perform(activationRequest(new ModerationRulesUpdate(0L, List.of(evaluation))).with(owner()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rules[0].mode").value("COUNT"))
+                .andExpect(jsonPath("$.rules[0].matchStrategy").value("WHOLE_PHRASE"));
+        var stored = json.readTree(jdbc.sql("select rules::text from moderation_text_rule_revisions where revision=1")
+                .query(String.class).single());
+        assertThat(stored).isEqualTo(json.valueToTree(List.of(Map.of(
+                "id", id.toString(), "name", "Mode fixture", "mode", "COUNT",
+                "surfaces", List.of("ROUND"), "phrases", List.of(wording)))));
+        http.perform(preview(1, List.of(enabled), "ROUND", wording).with(owner()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.active.action").value("COUNT"))
+                .andExpect(jsonPath("$.draft.action").value("FLAG"));
+        UUID evaluated = round("Evaluation fixture", List.of(wording), "mode-evaluation");
+        var evaluationEvidence = evidence("rounds", evaluated);
+        assertThat(evaluationEvidence.path("outcome").asString()).isEqualTo("allow");
+        assertThat(evaluationEvidence.at("/matchedRules/0/mode").asString()).isEqualTo("COUNT");
+        assertThat(ruleIds(evaluationEvidence)).containsExactly(id.toString());
+        http.perform(get(FLAGS).with(owner())).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+
+        http.perform(activationRequest(new ModerationRulesUpdate(1L, List.of(enabled))).with(owner()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rules[0].mode").value("FLAG"));
+        UUID flagged = round("Enabled fixture", List.of(wording), "mode-enabled");
+        var enabledEvidence = evidence("rounds", flagged);
+        assertThat(enabledEvidence.path("outcome").asString()).isEqualTo("flag");
+        assertThat(enabledEvidence.at("/matchedRules/0/mode").asString()).isEqualTo("FLAG");
+        http.perform(preview(2, List.of(disabled), "ROUND", wording).with(owner()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.active.action").value("FLAG"))
+                .andExpect(jsonPath("$.draft.action").value("NONE"));
+
+        http.perform(activationRequest(new ModerationRulesUpdate(2L, List.of(disabled))).with(owner()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rules[0].mode").value("OFF"));
+        UUID skipped = round("Disabled fixture", List.of(wording), "mode-disabled");
+        var disabledEvidence = evidence("rounds", skipped);
+        assertThat(disabledEvidence.path("outcome").asString()).isEqualTo("allow");
+        assertThat(ruleIds(disabledEvidence)).isEmpty();
+        assertThat(evidence("rounds", evaluated)).isEqualTo(evaluationEvidence);
+        assertThat(evidence("rounds", flagged)).isEqualTo(enabledEvidence);
+        http.perform(get(FLAGS).with(owner())).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].result.text.ruleRevision").value(2));
+        var response = http.perform(get(RULES).with(owner())).andExpect(status().isOk()).andReturn().getResponse();
+        var state = json.readValue(response.getContentAsString(), ModerationRulesState.class);
+        assertThat(state.getRules().getFirst().getMode()).isEqualTo(ModerationRuleMode.OFF);
+        assertThat(state.getRules().getFirst().getSurfaces()).containsExactly(ModerationRuleSurface.ROUND);
+        assertThat(state.getCounts7d().getFirst().getCount()).isEqualTo(2);
     }
 
     @Test
@@ -372,8 +453,12 @@ class ModerationRulesTest {
     }
 
     private MockHttpServletRequestBuilder activation(long expectedRevision, Object rules) {
+        return activationRequest(Map.of("expectedRevision", expectedRevision, "rules", rules));
+    }
+
+    private MockHttpServletRequestBuilder activationRequest(Object body) {
         return put(RULES).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("expectedRevision", expectedRevision, "rules", rules)));
+                .content(json.writeValueAsString(body));
     }
 
     private MockHttpServletRequestBuilder evaluation(long expectedRevision, Object rules) {

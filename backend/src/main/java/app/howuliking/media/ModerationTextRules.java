@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -21,10 +22,12 @@ import app.howuliking.ApiFailure;
 import app.howuliking.generated.model.ModerationRuleAction;
 import app.howuliking.generated.model.ModerationRuleCount;
 import app.howuliking.generated.model.ModerationRuleMatch;
+import app.howuliking.generated.model.ModerationRuleMatchStrategy;
 import app.howuliking.generated.model.ModerationRuleMode;
 import app.howuliking.generated.model.ModerationRuleSurface;
 import app.howuliking.generated.model.ModerationRulesEvaluation;
 import app.howuliking.generated.model.ModerationRulesEvaluationSample;
+import app.howuliking.generated.model.ModerationRulesEvaluationSummary;
 import app.howuliking.generated.model.ModerationRulesMatch;
 import app.howuliking.generated.model.ModerationRulesPreview;
 import app.howuliking.generated.model.ModerationRulesPreviewInput;
@@ -47,7 +50,7 @@ public class ModerationTextRules {
     private static final Pattern SEPARATORS = Pattern.compile("[^\\p{L}\\p{N}]+");
     private static final List<ModerationRuleSurface> PUBLICATION_SURFACES =
             List.of(ModerationRuleSurface.ROUND, ModerationRuleSurface.TEMPLATE);
-    private static final TypeReference<List<Rule>> SAVED_RULES = new TypeReference<>() {};
+    private static final TypeReference<List<ModerationTextRule>> SAVED_RULES = new TypeReference<>() {};
     private static final TypeReference<List<String>> STARTER_PHRASES = new TypeReference<>() {};
     private static final TypeReference<List<EvaluationExample>> EVALUATION_EXAMPLES = new TypeReference<>() {};
 
@@ -58,7 +61,7 @@ public class ModerationTextRules {
     private final long refreshNanos;
     private final List<String> configuredTerms;
     private final List<EvaluationExample> examples;
-    private final Rule importedRule;
+    private final ModerationTextRule importedRule;
     private final AtomicReference<PublicationRules> publicationRules =
             new AtomicReference<>(new PublicationRules(null, 0, true));
     private volatile Bootstrap bootstrap;
@@ -78,7 +81,7 @@ public class ModerationTextRules {
         var terms = Arrays.stream(configuredTerms.split(",")).map(String::strip)
                 .filter(term -> !normalize(term).isEmpty()).toList();
         this.configuredTerms = terms.stream().map(ModerationTextRules::normalize).toList();
-        this.importedRule = new Rule(IMPORTED, "Imported phrase rules",
+        this.importedRule = new ModerationTextRule(IMPORTED, "Imported phrase rules",
                 terms.isEmpty() ? ModerationRuleMode.OFF : ModerationRuleMode.FLAG,
                 PUBLICATION_SURFACES, terms);
     }
@@ -134,7 +137,25 @@ public class ModerationTextRules {
                     .active(match(current, example.surface(), wholeFields, fields).getAction())
                     .draft(match(draft, example.surface(), wholeFields, fields).getAction());
         }).toList();
-        return new ModerationRulesEvaluation().revision(current.revision()).samples(samples);
+        return new ModerationRulesEvaluation().revision(current.revision()).samples(samples)
+                .activeSummary(summarize(samples, ModerationRulesEvaluationSample::getActive))
+                .draftSummary(summarize(samples, ModerationRulesEvaluationSample::getDraft));
+    }
+
+    private static ModerationRulesEvaluationSummary summarize(List<ModerationRulesEvaluationSample> samples,
+            Function<ModerationRulesEvaluationSample, ModerationRuleAction> action) {
+        long matched = 0, queued = 0, missed = 0, benign = 0;
+        for (var sample : samples) {
+            var result = action.apply(sample);
+            if (result != ModerationRuleAction.NONE) matched++;
+            if (result == ModerationRuleAction.FLAG) {
+                queued++;
+                if (!Boolean.TRUE.equals(sample.getExpectedMatch())) benign++;
+            } else if (Boolean.TRUE.equals(sample.getExpectedReview())) {
+                missed++;
+            }
+        }
+        return new ModerationRulesEvaluationSummary(matched, queued, missed, benign);
     }
 
     private static List<EvaluationExample> loadExamples(ObjectMapper json) {
@@ -178,12 +199,12 @@ public class ModerationTextRules {
         var matches = new ArrayList<ModerationRuleMatch>();
         var action = ModerationRuleAction.NONE;
         for (var candidate : snapshot.compiled()) {
-            Rule rule = candidate.rule();
-            if (!rule.surfaces().contains(surface)) continue;
+            var rule = candidate.rule();
+            if (!rule.getSurfaces().contains(surface)) continue;
             var targets = candidate.substring() ? importedFields : wholeFields;
             if (!containsMatch(targets, candidate.needles())) continue;
-            matches.add(new ModerationRuleMatch().id(rule.id()).name(rule.name()).mode(rule.mode()));
-            if (rule.mode() == ModerationRuleMode.FLAG) action = ModerationRuleAction.FLAG;
+            matches.add(new ModerationRuleMatch().id(rule.getId()).name(rule.getName()).mode(rule.getMode()));
+            if (rule.getMode() == ModerationRuleMode.FLAG) action = ModerationRuleAction.FLAG;
             else if (action == ModerationRuleAction.NONE) action = ModerationRuleAction.COUNT;
         }
         return new ModerationRulesMatch().action(action).matches(matches);
@@ -206,10 +227,10 @@ public class ModerationTextRules {
     private synchronized Bootstrap loadBootstrap() {
         if (bootstrap == null) {
             var starters = jdbc.sql("select id, name, phrases::text from moderation_text_rule_starters order by id")
-                    .query((row, i) -> new Rule(row.getObject("id", UUID.class), row.getString("name"),
+                    .query((row, i) -> new ModerationTextRule(row.getObject("id", UUID.class), row.getString("name"),
                             ModerationRuleMode.COUNT, PUBLICATION_SURFACES,
                             json.readValue(row.getString("phrases"), STARTER_PHRASES))).list();
-            var rules = new ArrayList<Rule>(starters.size() + 1);
+            var rules = new ArrayList<ModerationTextRule>(starters.size() + 1);
             rules.add(importedRule);
             rules.addAll(starters);
             bootstrap = new Bootstrap(snapshot(0, List.copyOf(rules)), List.copyOf(starters));
@@ -270,7 +291,7 @@ public class ModerationTextRules {
                 });
     }
 
-    private void insert(long revision, List<Rule> rules, UUID owner) {
+    private void insert(long revision, List<ModerationTextRule> rules, UUID owner) {
         jdbc.sql("""
                 insert into moderation_text_rule_revisions(revision, rules, created_by)
                 values (:revision, cast(:rules as jsonb), :owner)
@@ -278,22 +299,28 @@ public class ModerationTextRules {
     }
 
     private ModerationRulesState state(Snapshot snapshot, boolean counts) {
-        var result = new ModerationRulesState().revision(snapshot.revision()).rules(ruleModels(snapshot.rules()));
+        var result = new ModerationRulesState().revision(snapshot.revision()).rules(responseRules(snapshot.rules()));
         if (snapshot.revision() > 0) result.previousRevision(snapshot.revision() - 1);
         if (counts) {
             var recent = recentCounts();
             result.counts7d(snapshot.rules().stream().map(rule -> new ModerationRuleCount()
-                    .id(rule.id()).count(recent.getOrDefault(rule.id(), 0L))).toList());
-            result.starterRules(ruleModels(bootstrap().starters()));
+                    .id(rule.getId()).count(recent.getOrDefault(rule.getId(), 0L))).toList());
+            result.starterRules(responseRules(bootstrap().starters()));
         } else {
             result.counts7d(null);
         }
         return result;
     }
 
-    private static List<ModerationTextRule> ruleModels(List<Rule> rules) {
-        return rules.stream().map(rule -> new ModerationTextRule().id(rule.id()).name(rule.name())
-                .mode(rule.mode()).surfaces(rule.surfaces()).phrases(rule.phrases())).toList();
+    private static List<ModerationTextRule> responseRules(List<ModerationTextRule> rules) {
+        // Generated models are mutable. Keep the cached rules and their lists private.
+        return rules.stream().map(rule -> new ModerationTextRule(rule.getId(), rule.getName(), rule.getMode(),
+                new ArrayList<>(rule.getSurfaces()), new ArrayList<>(rule.getPhrases()))
+                .matchStrategy(matchStrategy(rule.getId()))).toList();
+    }
+
+    public static ModerationRuleMatchStrategy matchStrategy(UUID ruleId) {
+        return IMPORTED.equals(ruleId) ? ModerationRuleMatchStrategy.LEGACY_SUBSTRING : ModerationRuleMatchStrategy.WHOLE_PHRASE;
     }
 
     private Map<UUID, Long> recentCounts() {
@@ -314,12 +341,12 @@ public class ModerationTextRules {
                 .list().stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
-    private static List<Rule> validate(List<ModerationTextRule> input) {
+    private static List<ModerationTextRule> validate(List<ModerationTextRule> input) {
         if (input == null || input.isEmpty() || input.size() > MAX_RULES) {
             throw invalid("Keep between 1 and 32 rules. Turn a rule off to stop it matching.");
         }
         Set<UUID> ids = new HashSet<>();
-        var rules = new ArrayList<Rule>(input.size());
+        var rules = new ArrayList<ModerationTextRule>(input.size());
         int phraseCount = 0;
         for (var item : input) {
             if (item == null || item.getId() == null || item.getMode() == null || item.getName() == null
@@ -341,7 +368,7 @@ public class ModerationTextRules {
             }
             phraseCount += phrases.size();
             if (phraseCount > MAX_TOTAL_PHRASES) throw invalid("Use at most 256 phrases across all rules.");
-            rules.add(new Rule(item.getId(), name, item.getMode(), surfaces, phrases));
+            rules.add(new ModerationTextRule(item.getId(), name, item.getMode(), surfaces, phrases));
         }
         return List.copyOf(rules);
     }
@@ -355,11 +382,11 @@ public class ModerationTextRules {
                 "The active rules changed. Reload them before continuing.");
     }
 
-    private static Snapshot snapshot(long revision, List<Rule> rules) {
-        return new Snapshot(revision, rules, rules.stream().filter(rule -> rule.mode() != ModerationRuleMode.OFF)
+    private static Snapshot snapshot(long revision, List<ModerationTextRule> rules) {
+        return new Snapshot(revision, rules, rules.stream().filter(rule -> rule.getMode() != ModerationRuleMode.OFF)
                 .map(rule -> {
-                    boolean substring = IMPORTED.equals(rule.id());
-                    return new CompiledRule(rule, substring, rule.phrases().stream().map(ModerationTextRules::normalize)
+                    boolean substring = matchStrategy(rule.getId()) == ModerationRuleMatchStrategy.LEGACY_SUBSTRING;
+                    return new CompiledRule(rule, substring, rule.getPhrases().stream().map(ModerationTextRules::normalize)
                             .distinct().map(phrase -> substring ? phrase : pad(phrase)).toList());
                 }).toList());
     }
@@ -375,14 +402,12 @@ public class ModerationTextRules {
     }
 
     record TextObservation(long revision, ModerationRulesMatch result) {}
-    private record Rule(UUID id, String name, ModerationRuleMode mode, List<ModerationRuleSurface> surfaces,
-                        List<String> phrases) {}
-    private record CompiledRule(Rule rule, boolean substring, List<String> needles) {}
-    private record Snapshot(long revision, List<Rule> rules, List<CompiledRule> compiled) {}
+    private record CompiledRule(ModerationTextRule rule, boolean substring, List<String> needles) {}
+    private record Snapshot(long revision, List<ModerationTextRule> rules, List<CompiledRule> compiled) {}
     record Activated(long revision) {}
     private record StoredSnapshot(OffsetDateTime createdAt, Snapshot snapshot) {}
     private record PublicationRules(StoredSnapshot rules, long checkedAt, boolean invalidated) {}
-    private record Bootstrap(Snapshot snapshot, List<Rule> starters) {}
+    private record Bootstrap(Snapshot snapshot, List<ModerationTextRule> starters) {}
     private record EvaluationExample(ModerationRuleSurface surface, String text, boolean expectedMatch,
                                      boolean expectedReview) {}
 }

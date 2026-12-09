@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -16,6 +15,7 @@ import app.howuliking.generated.model.MediaUploadInput;
 import app.howuliking.generated.model.MediaUploadKind;
 import app.howuliking.generated.model.MediaUploadStatus;
 import app.howuliking.generated.model.MediaUploadStatus.StatusEnum;
+import app.howuliking.generated.model.ModerationPhotoEvidence;
 import app.howuliking.generated.model.PublishRoundRequest;
 import app.howuliking.generated.model.QueuedRoundInput;
 import app.howuliking.generated.model.RecipientSelection;
@@ -251,7 +251,7 @@ class MediaUploads {
     }
 
     @Transactional
-    void publish(Claim claim, Payload payload, Map<String, Object> observation) {
+    void publish(Claim claim, Payload payload, ModerationPhotoEvidence observation) {
         lockAccountWithTerms(claim.owner());
         if (owned("select id from media_uploads where ", claim, " for update")
                 .query(UUID.class).optional().isEmpty()) return;

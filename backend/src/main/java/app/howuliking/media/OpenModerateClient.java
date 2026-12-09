@@ -12,6 +12,7 @@ import java.util.Set;
 
 import app.howuliking.ApiFailure;
 import app.howuliking.OutboundTimeouts;
+import app.howuliking.generated.model.ModerationCategoryScore;
 import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.context.Context;
 import org.springframework.beans.factory.annotation.Value;
@@ -118,8 +119,8 @@ public class OpenModerateClient {
         }
     }
 
-    private static Map<String, ImageObservation.Score> collectScores(JsonNode labels) {
-        var scores = new LinkedHashMap<String, ImageObservation.Score>();
+    private static Map<String, ModerationCategoryScore> collectScores(JsonNode labels) {
+        var scores = new LinkedHashMap<String, ModerationCategoryScore>();
         if (labels == null || !labels.isArray()) return scores;
         for (JsonNode label : labels) {
             if (label == null || !label.isObject()) continue;
@@ -128,10 +129,10 @@ public class OpenModerateClient {
             JsonNode threshold = label.path("threshold");
             if (!name.isString() || !ImageObservation.CANONICAL_CATEGORIES.contains(name.textValue())
                     || !confidence.isNumber() || !threshold.isNumber()) continue;
-            try {
-                scores.put(name.textValue(), new ImageObservation.Score(confidence.doubleValue(), threshold.doubleValue()));
-            } catch (IllegalArgumentException ignored) {
-                // Discard invalid numeric telemetry while preserving the provider verdict.
+            double score = confidence.doubleValue();
+            double cutoff = threshold.doubleValue();
+            if (score >= 0 && score <= 1 && cutoff >= 0 && cutoff <= 1) {
+                scores.put(name.textValue(), new ModerationCategoryScore(score, cutoff));
             }
         }
         return scores;

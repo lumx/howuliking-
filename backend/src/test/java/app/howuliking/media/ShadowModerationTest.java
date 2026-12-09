@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import app.howuliking.generated.model.MediaUploadFile;
 import app.howuliking.generated.model.MediaUploadInput;
 import app.howuliking.generated.model.MediaUploadKind;
+import app.howuliking.generated.model.ModerationCategoryScore;
 import app.howuliking.generated.model.QueuedRoundInput;
 import com.sun.net.httpserver.HttpServer;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -119,7 +120,7 @@ class ShadowModerationTest {
                 new QueuedRoundInput().title("Private fixture text").questions(List.of("Who has the worst face?")));
         var payload = new MediaUploads.Payload(input, Set.of());
         var image = new ImageObservation(false, true, List.of("tobacco"),
-                Map.of("tobacco", new ImageObservation.Score(0.82, 0.6)));
+                Map.of("tobacco", new ModerationCategoryScore(0.82, 0.6)));
         doReturn(new ShadowModeration.Ocr("Fixture OCR material", "read")).when(moderation).readOcr(any());
         Path path = Path.of("fixture.jpg");
         moderation.observe(claim, payload, path, path, image, image);

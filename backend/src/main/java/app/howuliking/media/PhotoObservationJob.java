@@ -10,6 +10,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import app.howuliking.BetaTelemetry;
+import app.howuliking.generated.model.ModerationImageEvidence;
+import app.howuliking.generated.model.ModerationPhotoEvidence;
+import app.howuliking.generated.model.ModerationPhotoVariantEvidence;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -46,27 +49,25 @@ class PhotoObservationJob {
         this.telemetry = telemetry;
     }
 
-    enum ThumbnailEvidence {
-        DERIVED(Map.of("derivedFrom", "main")),
-        IDENTICAL(Map.of("sameAs", "main")),
-        UNCHECKED(Map.of("outcome", "not_checked"));
-
-        private final Map<String, String> evidence;
-        ThumbnailEvidence(Map<String, String> evidence) { this.evidence = evidence; }
-    }
+    enum ThumbnailEvidence { DERIVED, IDENTICAL, UNCHECKED }
 
     record Claim(UUID id, boolean round, ThumbnailEvidence thumbnail, OffsetDateTime lease) {}
 
-    static Map<String, Object> pending(boolean round) {
-        var pending = Map.of("openModerate", Map.of("outcome", "pending"), "singGuard", "pending", "ocr", "pending");
+    static ModerationPhotoEvidence pending(boolean round) {
+        var pending = new ModerationPhotoVariantEvidence().openModerate(new ModerationImageEvidence().outcome("pending"))
+                .singGuard("pending").ocr("pending");
         return snapshot(round, ThumbnailEvidence.DERIVED, pending);
     }
 
-    private static Map<String, Object> snapshot(boolean round, ThumbnailEvidence thumbnail, Object main) {
-        var variants = new LinkedHashMap<String, Object>();
+    private static ModerationPhotoEvidence snapshot(boolean round, ThumbnailEvidence thumbnail, ModerationPhotoVariantEvidence main) {
+        var variants = new LinkedHashMap<String, ModerationPhotoVariantEvidence>();
         variants.put("main", main);
-        if (round) variants.put("thumbnail", thumbnail.evidence);
-        return Map.of("version", 1, "mode", "observe", "variants", variants);
+        if (round) variants.put("thumbnail", switch (thumbnail) {
+            case DERIVED -> new ModerationPhotoVariantEvidence().derivedFrom("main");
+            case IDENTICAL -> new ModerationPhotoVariantEvidence().sameAs("main");
+            case UNCHECKED -> new ModerationPhotoVariantEvidence().outcome("not_checked");
+        });
+        return new ModerationPhotoEvidence().version(1).mode("observe").variants(variants);
     }
 
     @Scheduled(fixedDelayString = "${rating.photo-observation-poll-ms:500}")
@@ -117,16 +118,14 @@ class PhotoObservationJob {
                 .optional().orElse(null);
     }
 
-    record Gate(String outcome, List<String> categories, Map<String, ImageObservation.Score> scores) {}
-    record Variant(Gate openModerate, String singGuard, Double singGuardVerdictScore, String ocr) {
-        boolean incomplete() {
-            return "unavailable".equals(openModerate.outcome()) || !List.of("allow", "gore", "sexual_activity").contains(singGuard)
-                    || !List.of("empty", "read").contains(ocr);
-        }
+    private static boolean incomplete(ModerationPhotoVariantEvidence variant) {
+        return "unavailable".equals(variant.getOpenModerate().getOutcome())
+                || !List.of("allow", "gore", "sexual_activity").contains(variant.getSingGuard())
+                || !List.of("empty", "read").contains(variant.getOcr());
     }
 
     void record(Claim claim) {
-        Variant main = checkMain(claim);
+        var main = checkMain(claim);
         if (Thread.currentThread().isInterrupted()) return; // A replacement process will reclaim the asset.
         var result = snapshot(claim.round(), claim.thumbnail(), main);
         var flagged = jdbc.sql("""
@@ -136,17 +135,19 @@ class PhotoObservationJob {
                 """).param("result", json.writeValueAsString(result)).param("id", claim.id()).param("lease", claim.lease())
                 .query(Boolean.class).optional();
         if (flagged.isPresent()) {
-            String outcome = flagged.get() ? "flag" : main.incomplete() ? "incomplete" : "allow";
+            String outcome = flagged.get() ? "flag" : incomplete(main) ? "incomplete" : "allow";
             log.atInfo().addKeyValue("surface", "PHOTO").addKeyValue("outcome", outcome).log("Moderation observation recorded");
         }
     }
 
-    private Variant checkMain(Claim claim) {
+    private ModerationPhotoVariantEvidence checkMain(Claim claim) {
         byte[] bytes;
         try {
             bytes = storage.observationBytes(claim.id(), false, PreparedJpeg.detail(claim.round()));
         } catch (RuntimeException failure) {
-            return new Variant(new Gate("unavailable", List.of(), Map.of()), "unavailable", null, "unavailable");
+            return new ModerationPhotoVariantEvidence()
+                    .openModerate(new ModerationImageEvidence().outcome("unavailable").categories(List.of()).scores(Map.of()))
+                    .singGuard("unavailable").ocr("unavailable");
         }
         ImageObservation image;
         try {
@@ -157,8 +158,9 @@ class PhotoObservationJob {
         String outcome = !image.checked() ? "unavailable" : image.safe() ? "allow" : "flag";
         telemetry.count("rating.photo.image.checks", outcome);
         var other = visual.check("main", bytes, image);
-        return new Variant(new Gate(outcome, image.categories(), image.scores()), other.singGuard().verdict(),
-                other.singGuard().score(), other.ocr());
+        return new ModerationPhotoVariantEvidence()
+                .openModerate(new ModerationImageEvidence().outcome(outcome).categories(image.categories()).scores(image.scores()))
+                .singGuard(other.singGuard().verdict()).singGuardVerdictScore(other.singGuard().score()).ocr(other.ocr());
     }
 
     @PreDestroy

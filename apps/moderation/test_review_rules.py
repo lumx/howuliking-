@@ -50,7 +50,9 @@ class RulesFixture:
         self.evaluations.append((expected_revision, deepcopy(rules)))
         if expected_revision != self.active['revision']:
             raise review.RequestFailure(409, 'MODERATION_RULES_CHANGED')
-        return {'revision': expected_revision, 'samples': [
+        return {'revision': expected_revision,
+                'draftSummary': {'matched': 1, 'wouldReview': 0, 'missedReviews': 1, 'benignReviews': 0},
+                'samples': [
             {'surface': 'ROUND', 'text': 'Synthetic detection example', 'expectedMatch': True, 'expectedReview': True,
              'active': 'NONE', 'draft': 'COUNT'},
             {'surface': 'TEMPLATE', 'text': 'Synthetic clean example', 'expectedMatch': False, 'expectedReview': False,
@@ -137,6 +139,7 @@ class RulesDeskRecoveryTest(unittest.TestCase):
         self.assertTrue(self.editor.evaluate_button.winfo_ismapped())
         self.click(self.editor.starters_button)
         self.assertEqual(self.editor.draft[STARTER]['mode'], 'COUNT')
+        self.assertEqual(self.editor.table.item(STARTER, 'values')[1], 'Evaluation')
         self.assertNotIn(STARTER, self.editor.active_rules)
         self.assertTrue(self.editor.starters_button.instate(['disabled']))
         self.click(self.editor.evaluate_button)

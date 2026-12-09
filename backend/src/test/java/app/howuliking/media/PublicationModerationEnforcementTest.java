@@ -2,13 +2,13 @@ package app.howuliking.media;
 
 import org.springframework.context.annotation.Import;
 import app.howuliking.PostgresTestConfiguration;
+import app.howuliking.generated.model.ModerationRuleSurface;
 import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
-import app.howuliking.media.ContentScreeningService.TextSurface;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -86,26 +86,26 @@ class PublicationModerationEnforcementTest {
         var fields = Map.of("title", "Who has the worst face?",
                 "questions", List.of("Who has the worst face?"));
 
-        publication.prepareText(TextSurface.ROUND, fields);
+        publication.prepareText(ModerationRuleSurface.ROUND, fields);
 
         assertThat(jdbc.sql("select decision from moderation_enforcement_decisions")
                 .query(String.class).single()).isEqualTo("would_allow");
-        publication.requireTextAllowed(TextSurface.ROUND, fields);
+        publication.requireTextAllowed(ModerationRuleSurface.ROUND, fields);
     }
 
     @Test
     void incompleteChecksWithholdPublicationAndRecoverOnRetry() {
         var fields = Map.of("title", "Fixture round", "questions", List.of("Fixture question"));
         REPLY.set("offline");
-        publication.prepareText(TextSurface.ROUND, fields);
-        assertThatThrownBy(() -> publication.requireTextAllowed(TextSurface.ROUND, fields))
+        publication.prepareText(ModerationRuleSurface.ROUND, fields);
+        assertThatThrownBy(() -> publication.requireTextAllowed(ModerationRuleSurface.ROUND, fields))
                 .isInstanceOfSatisfying(app.howuliking.ApiFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("CONTENT_MODERATION_UNAVAILABLE"));
         assertThat(jdbc.sql("select reason from moderation_enforcement_decisions").query(String.class).single())
                 .isEqualTo("model_unavailable");
         REPLY.set("allow");
-        publication.prepareText(TextSurface.ROUND, fields);
-        publication.requireTextAllowed(TextSurface.ROUND, fields);
+        publication.prepareText(ModerationRuleSurface.ROUND, fields);
+        publication.requireTextAllowed(ModerationRuleSurface.ROUND, fields);
         assertThat(jdbc.sql("select count(*) from moderation_enforcement_decisions").query(Integer.class).single()).isOne();
     }
 
@@ -122,9 +122,9 @@ class PublicationModerationEnforcementTest {
         var fields = Map.of("name", "Fixture template", "description", "Fixture description",
                 "questions", List.of("Fixture question"));
 
-        publication.prepareText(TextSurface.TEMPLATE, fields);
+        publication.prepareText(ModerationRuleSurface.TEMPLATE, fields);
 
-        assertThatThrownBy(() -> publication.requireTextAllowed(TextSurface.TEMPLATE, fields))
+        assertThatThrownBy(() -> publication.requireTextAllowed(ModerationRuleSurface.TEMPLATE, fields))
                 .isInstanceOfSatisfying(app.howuliking.ApiFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("CONTENT_MODERATION_BLOCKED"));
         assertThat(jdbc.sql("select reason from moderation_enforcement_decisions")

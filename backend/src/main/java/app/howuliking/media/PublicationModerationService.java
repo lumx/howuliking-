@@ -8,9 +8,9 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
-import app.howuliking.rounds.RoundText;
+import app.howuliking.generated.model.ModerationRuleSurface;
 import app.howuliking.generated.model.QueuedRoundInput;
-import app.howuliking.media.ContentScreeningService.TextSurface;
+import app.howuliking.rounds.RoundText;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -23,7 +23,7 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * Synchronous publication gate for the severe-content prototype.
  *
- * Model calls happen in {@link #prepareText(TextSurface, Map)} while any
+ * Model calls happen in {@link #prepareText(ModerationRuleSurface, Map)} while any
  * caller transaction is suspended. The publication transaction only checks
  * the bounded decision recorded for the exact content key. Consequently a
  * changed template revision, replay, or stale upload cannot reuse a decision
@@ -60,27 +60,27 @@ public class PublicationModerationService {
      * reason; only the bounded reason is retained for operations.
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public void prepareText(TextSurface surface, Map<String, ?> fields) {
+    public void prepareText(ModerationRuleSurface surface, Map<String, ?> fields) {
         if (!enabled) return;
         String key = contentKey(fields);
         var prior = jdbc.sql("""
                 select decision from moderation_enforcement_decisions
                 where surface=:surface and subject_key=:subject and policy_version=:policy
-                """).param("surface", surface.name()).param("subject", key).param("policy", textPolicy())
+                """).param("surface", surface.getValue()).param("subject", key).param("policy", textPolicy())
                 .query(String.class).optional();
         // Stable allow/block receipts avoid reloading a saturated provider on retries.
         if (prior.isPresent() && !prior.get().equals("incomplete")) return;
         ShadowTextClient.Result result = text.enabled()
-                ? metrics.check(surface == TextSurface.ROUND ? "round_publication_text" : "template_publication_text",
+                ? metrics.check(surface == ModerationRuleSurface.ROUND ? "round_publication_text" : "template_publication_text",
                         () -> text.classify(fields), ShadowTextClient.Result::metricOutcome)
                 : ShadowTextClient.Result.incomplete("provider_disabled");
         recordText(surface, key, result);
     }
 
     /** Require a decision prepared for this exact content. Call from the write transaction. */
-    public void requireTextAllowed(TextSurface surface, Map<String, ?> fields) {
+    public void requireTextAllowed(ModerationRuleSurface surface, Map<String, ?> fields) {
         if (!enabled) return;
-        requireDecision(surface.name(), contentKey(fields), textPolicy());
+        requireDecision(surface.getValue(), contentKey(fields), textPolicy());
     }
 
     /**
@@ -163,7 +163,7 @@ public class PublicationModerationService {
         }
     }
 
-    private void recordText(TextSurface surface, String key, ShadowTextClient.Result result) {
+    private void recordText(ModerationRuleSurface surface, String key, ShadowTextClient.Result result) {
         String reason = boundedReason(result.reason());
         int written = jdbc.sql("""
                 insert into moderation_enforcement_decisions
@@ -174,9 +174,9 @@ public class PublicationModerationService {
                     details='{}'::jsonb, recorded_at=clock_timestamp()
                 where moderation_enforcement_decisions.decision = 'incomplete'
                    or excluded.decision = 'would_block'
-                """).param("surface", surface.name()).param("subject", key).param("policy", textPolicy())
+                """).param("surface", surface.getValue()).param("subject", key).param("policy", textPolicy())
                 .param("model", text.model()).param("decision", result.decision()).param("reason", reason).update();
-        if (written == 1) count(surface.name(), result.decision(), reason);
+        if (written == 1) count(surface.getValue(), result.decision(), reason);
     }
 
     private void requireDecision(String surface, String key, String policy) {

@@ -3,7 +3,6 @@ package app.howuliking;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -11,8 +10,10 @@ import java.util.stream.Collectors;
 import app.howuliking.accounts.AccountService;
 import app.howuliking.generated.api.ModerationApi;
 import app.howuliking.generated.model.ModerationCaseSource;
+import app.howuliking.generated.model.ModerationEvidence;
 import app.howuliking.generated.model.ModerationFlag;
 import app.howuliking.generated.model.ModerationFlagPage;
+import app.howuliking.generated.model.ModerationFlagTargetType;
 import app.howuliking.generated.model.ModerationRulesEvaluation;
 import app.howuliking.generated.model.ModerationRulesPreview;
 import app.howuliking.generated.model.ModerationRulesPreviewInput;
@@ -42,7 +43,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 @RestController
@@ -276,8 +276,8 @@ class ModerationController implements ModerationApi {
                 order by f.observed_at desc, f.id desc limit :limit
                 """).param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
                 .param("limit", PageSizes.REPORTS + 1).query((row, i) -> new ModerationFlag(
-                        row.getObject(1, UUID.class), row.getString(2), row.getObject(3, OffsetDateTime.class),
-                        json.readValue(row.getString(4), new TypeReference<Map<String,Object>>() {}))).list();
+                        row.getObject(1, UUID.class), ModerationFlagTargetType.fromValue(row.getString(2)),
+                        row.getObject(3, OffsetDateTime.class), json.readValue(row.getString(4), ModerationEvidence.class))).list();
         var size = Math.min(results.size(), PageSizes.REPORTS);
         var page = new ModerationFlagPage(results.subList(0, size));
         if (size < results.size()) {
@@ -424,7 +424,7 @@ class ModerationController implements ModerationApi {
         lockActiveModerator(moderator);
         var material = reviewMaterial(id, true);
         if (material.evidence() != null) {
-            material.preview().evidence(json.readValue(material.evidence(), new TypeReference<Map<String, Object>>() {}));
+            material.preview().evidence(json.readValue(material.evidence(), ModerationEvidence.class));
         }
         if (singleOwner && material.preview().getSource() == ModerationCaseSource.REPORT) {
             includeReportSubmissions(material.preview(), id, moderator);

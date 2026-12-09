@@ -22,6 +22,7 @@ import app.howuliking.WriteReplay;
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.generated.model.Person;
 import app.howuliking.generated.model.AudiencePreview;
+import app.howuliking.generated.model.ModerationRuleSurface;
 import app.howuliking.generated.model.PublishRoundRequest;
 import app.howuliking.generated.model.Question;
 import app.howuliking.generated.model.RecipientSelection;
@@ -30,7 +31,6 @@ import app.howuliking.generated.model.RoundCard;
 import app.howuliking.generated.model.RoundPage;
 import app.howuliking.generated.model.RoundSort;
 import app.howuliking.media.ContentScreeningService;
-import app.howuliking.media.ContentScreeningService.TextSurface;
 import app.howuliking.media.MediaService;
 import app.howuliking.media.PublicationModerationService;
 import org.springframework.beans.factory.annotation.Value;
@@ -99,7 +99,7 @@ public class RoundService {
 
     public Round publish(UUID owner, String key, PublishRoundRequest request) {
         var text = new RoundText(request.getTitle(), request.getQuestions());
-        publicationModeration.prepareText(TextSurface.ROUND,
+        publicationModeration.prepareText(ModerationRuleSurface.ROUND,
                 Map.of("title", text.title(), "questions", text.questions()));
         return transactions.execute(tx -> publish(owner, key, request,
                 confirmedAudience(request.getRecipients(), request.getAudienceConfirmed()), false));
@@ -113,7 +113,7 @@ public class RoundService {
     public List<UUID> queuedAudience(UUID owner, String title, List<String> questions, RecipientSelection selection,
             Boolean audienceConfirmed) {
         requireProfile(owner);
-        screening.checkText(TextSurface.ROUND, title, String.join(" ", questions));
+        screening.checkText(ModerationRuleSurface.ROUND, title, String.join(" ", questions));
         var confirmed = confirmedAudience(selection, audienceConfirmed);
         var recipients = eligible(owner, selection, null, null);
         requirePublicationAudience(recipients, confirmed);
@@ -138,7 +138,7 @@ public class RoundService {
             fingerprint = replay.fingerprint(fingerprint, requestedClose.toInstant().toString());
         if (votingDurationMinutes != null)
             fingerprint = replay.fingerprint(fingerprint, "votingDurationMinutes", votingDurationMinutes);
-        screening.checkText(TextSurface.ROUND, title, String.join(" ", questions));
+        screening.checkText(ModerationRuleSurface.ROUND, title, String.join(" ", questions));
         var existing = published(owner, key);
         if (existing.isPresent()) {
             return replayRound(owner, existing.get(), fingerprint);
@@ -152,7 +152,7 @@ public class RoundService {
         }
         media.requireOwnedPhoto(owner, request.getAssetId());
         var fields = Map.of("title", title, "questions", questions);
-        if (!queued) publicationModeration.requireTextAllowed(TextSurface.ROUND, fields);
+        if (!queued) publicationModeration.requireTextAllowed(ModerationRuleSurface.ROUND, fields);
         publicationModeration.requirePhotoAsset(request.getAssetId(), queued ? fields : null);
         // Hold every relationship lock before creating the round. A concurrent
         // block then waits for this transaction and removes the invitation after
@@ -183,7 +183,7 @@ public class RoundService {
             return replayRound(owner, published(owner, key).orElseThrow(), fingerprint);
         }
         UUID id = created.get();
-        screening.recordText(TextSurface.ROUND, id, questions, title);
+        screening.recordText(ModerationRuleSurface.ROUND, id, questions, title);
         jdbc.sql("""
                 insert into round_questions(round_id, position, prompt)
                 select :id, position-1, prompt from unnest(:questions::text[]) with ordinality as q(prompt,position)

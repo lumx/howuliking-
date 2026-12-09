@@ -1,23 +1,28 @@
 package app.howuliking;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import app.howuliking.generated.model.MediaVariant;
+import app.howuliking.generated.model.ModerationEvidence;
+import app.howuliking.generated.model.ModerationPhotoVariantEvidence;
 import app.howuliking.generated.model.ModerationRuleAction;
 import app.howuliking.generated.model.ModerationRuleCount;
 import app.howuliking.generated.model.ModerationRuleMode;
 import app.howuliking.generated.model.ModerationRuleSurface;
-import app.howuliking.generated.model.ModerationRulesEvaluationSample;
 import app.howuliking.generated.model.ModerationRulesPreviewInput;
 import app.howuliking.generated.model.ModerationRulesState;
 import app.howuliking.generated.model.ModerationRulesUpdate;
+import app.howuliking.generated.model.ModerationTextOutcome;
 import app.howuliking.generated.model.ModerationTextRule;
 import app.howuliking.generated.model.ReportResolution;
+import app.howuliking.media.ModerationTextRules;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
@@ -35,7 +40,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.view.RedirectView;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static app.howuliking.ModerationWebAccess.PATH;
@@ -47,6 +51,16 @@ class ModerationWebController {
     private static final String VIEW = "moderation";
     private static final int MAX_RULES = 32;
     private static final int FLAG_CONFIDENCE_GUIDE = 80;
+    private static final List<ModerationRuleMode> RULE_MODES =
+            List.of(ModerationRuleMode.OFF, ModerationRuleMode.COUNT, ModerationRuleMode.FLAG);
+    private static final Map<ModerationRuleMode, String> MODE_LABELS = Map.of(
+            ModerationRuleMode.OFF, "Disabled", ModerationRuleMode.COUNT, "Evaluation",
+            ModerationRuleMode.FLAG, "Enabled");
+    private static final Map<ModerationRuleAction, String> ACTION_LABELS = Map.of(
+            ModerationRuleAction.NONE, "No match", ModerationRuleAction.COUNT, "Count matches",
+            ModerationRuleAction.FLAG, "Send to review");
+    private static final Map<ModerationRuleSurface, String> SURFACE_LABELS = Map.of(
+            ModerationRuleSurface.ROUND, "Round", ModerationRuleSurface.TEMPLATE, "Public template");
     private final ModerationController moderation;
     private final ObjectMapper json;
 
@@ -71,12 +85,11 @@ class ModerationWebController {
     @GetMapping("/flags")
     String flags(@RequestParam(required = false) String cursor, Model model) {
         var page = moderation.pageModerationFlags(cursor).getBody();
-        var signals = new HashMap<UUID, SingGuardSignal>();
+        var verdicts = new HashMap<UUID, VerdictDetails>();
         for (var flag : page.getItems()) {
-            var signal = singGuardSignal(json.valueToTree(flag.getResult()));
-            if (signal != null) signals.put(flag.getId(), signal);
+            verdicts.put(flag.getId(), verdictDetails(flag.getResult()));
         }
-        model.addAttribute("flags", page).addAttribute("flagSignals", signals);
+        model.addAttribute("flags", page).addAttribute("flagVerdicts", verdicts);
         return VIEW;
     }
 
@@ -89,24 +102,60 @@ class ModerationWebController {
     String report(@PathVariable UUID id, Model model) {
         var review = moderation.reviewReport(id).getBody();
         model.addAttribute("caseId", id).addAttribute("review", review);
-        if (review.getEvidence() != null) {
-            var evidence = json.valueToTree(review.getEvidence());
-            model.addAttribute("singGuard", singGuardSignal(evidence));
+        var evidence = review.getEvidence();
+        if (evidence != null) {
+            model.addAttribute("verdictDetails", verdictDetails(evidence));
             model.addAttribute("evidence", json.writerWithDefaultPrettyPrinter().writeValueAsString(evidence));
         }
         return VIEW;
     }
 
-    private static SingGuardSignal singGuardSignal(JsonNode evidence) {
-        var main = evidence.path("photo").path("variants").path("main");
-        var score = main.path("singGuardVerdictScore");
-        double value = score.isNumber() ? score.asDouble() : Double.NaN;
-        Double confidence = value >= 0 && value <= 1 ? value : null;
-        return switch (main.path("singGuard").asString(null)) {
+    private static VerdictDetails verdictDetails(ModerationEvidence evidence) {
+        var photo = evidence.getPhoto();
+        var variants = photo == null ? null : photo.getVariants();
+        var main = variants == null ? null : variants.get("main");
+        var thumbnail = variants == null ? null : variants.get("thumbnail");
+        var flags = new ArrayList<String>();
+        addOpenModerateFlag(flags, main, "main photo");
+        addOpenModerateFlag(flags, thumbnail, "thumbnail");
+        var thumbnailVerdict = singGuardSignal(thumbnail);
+        if (thumbnailVerdict != null && thumbnailVerdict.flagged()) {
+            flags.add("SingGuard · Thumbnail · " + thumbnailVerdict.verdict());
+        }
+        if (evidence.getText() != null && evidence.getText().getOutcome() == ModerationTextOutcome.FLAG) {
+            flags.add("Text rules flagged the wording");
+        }
+        return new VerdictDetails(flags, singGuardSignal(main), thumbnailVerdict);
+    }
+
+    private static void addOpenModerateFlag(List<String> flags, ModerationPhotoVariantEvidence variant, String photo) {
+        var gate = variant == null ? null : variant.getOpenModerate();
+        if (gate != null && "flag".equals(gate.getOutcome())) {
+            var categories = gate.getCategories() == null ? "" : gate.getCategories().stream()
+                    .filter(Objects::nonNull).map(category -> category.replace('_', ' ')).collect(Collectors.joining(", "));
+            var label = "OpenModerate flagged " + photo;
+            flags.add(categories.isEmpty() ? label : label + " · " + categories);
+        }
+    }
+
+    record VerdictDetails(List<String> flags, SingGuardSignal singGuard, SingGuardSignal thumbnailSingGuard) {
+        public boolean flagged() {
+            return !flags.isEmpty() || (singGuard != null && singGuard.flagged());
+        }
+    }
+
+    private static SingGuardSignal singGuardSignal(ModerationPhotoVariantEvidence variant) {
+        if (variant == null) return null;
+        var score = variant.getSingGuardVerdictScore();
+        Double confidence = score != null && score >= 0 && score <= 1 ? score : null;
+        return switch (variant.getSingGuard()) {
             case null -> null;
             case "allow" -> new SingGuardSignal("Allowed", "good", confidence);
             case "gore" -> new SingGuardSignal("Flagged · Graphic injury", "bad", confidence);
             case "sexual_activity" -> new SingGuardSignal("Flagged · Sexual activity", "bad", confidence);
+            case "pending" -> new SingGuardSignal("Pending", "muted", null);
+            case "disabled" -> new SingGuardSignal("Disabled", "muted", null);
+            case "incomplete" -> new SingGuardSignal("Incomplete", "muted", null);
             default -> new SingGuardSignal("Unavailable", "muted", null);
         };
     }
@@ -156,26 +205,23 @@ class ModerationWebController {
 
     @PostMapping("/rules")
     ModelAndView editRules(@RequestParam long revision, @RequestParam int rows, @RequestParam String action,
-                           @RequestParam(defaultValue = "ROUND") ModerationRuleSurface surface,
+                           @RequestParam(name = "surface", defaultValue = "ROUND") String surfaceValue,
                            @RequestParam(defaultValue = "") String wording, @RequestParam MultiValueMap<String, String> form,
                            Model model) {
         if (rows < 0 || rows > MAX_RULES || wording.length() > 2000) throw invalid("Check the draft fields.");
+        var surface = ModerationRuleSurface.fromValue(surfaceValue);
         var active = moderation.getModerationRules(null).getBody();
         var draft = readRules(form, rows);
         try {
             switch (action) {
-                case "add-starters" -> {
-                    var ids = draft.stream().map(ModerationTextRule::getId).collect(Collectors.toSet());
-                    active.getStarterRules().stream().filter(rule -> !ids.contains(rule.getId()))
-                            .limit(MAX_RULES - draft.size()).forEach(draft::add);
-                }
+                case "add-starters" -> draft.addAll(availableStarters(active, draft));
                 case "test" -> model.addAttribute("preview", moderation.previewModerationRules(
                         new ModerationRulesPreviewInput(revision, draft, surface, wording)).getBody());
                 case "evaluate" -> {
                     var evaluation = moderation.evaluateModerationRules(new ModerationRulesUpdate(revision, draft)).getBody();
-                    model.addAttribute("evaluation", evaluation);
-                    model.addAttribute("activeResults", tally(evaluation.getSamples(), ModerationRulesEvaluationSample::getActive));
-                    model.addAttribute("draftResults", tally(evaluation.getSamples(), ModerationRulesEvaluationSample::getDraft));
+                    var examples = evaluation.getSamples().stream()
+                            .sorted(Comparator.comparing(sample -> sample.getActive() == sample.getDraft())).toList();
+                    model.addAttribute("evaluation", evaluation).addAttribute("examples", examples);
                 }
                 case "activate" -> {
                     moderation.activateModerationRules(new ModerationRulesUpdate(revision, draft));
@@ -202,13 +248,29 @@ class ModerationWebController {
     private static String rulesView(Model model, ModerationRulesState active, long revision,
                                     List<ModerationTextRule> draft, String wording, ModerationRuleSurface surface) {
         var counts = active.getCounts7d().stream().collect(Collectors.toMap(ModerationRuleCount::getId, ModerationRuleCount::getCount));
+        var activeRules = active.getRules().stream().collect(Collectors.toMap(ModerationTextRule::getId, rule -> rule));
+        var edited = draft.stream().filter(rule -> !rule.equals(activeRules.get(rule.getId())))
+                .map(ModerationTextRule::getId).collect(Collectors.toSet());
         var editor = new ArrayList<>(draft);
         if (editor.size() < MAX_RULES) editor.add(new ModerationTextRule(null, "", ModerationRuleMode.COUNT,
-                List.of(ModerationRuleSurface.ROUND, ModerationRuleSurface.TEMPLATE), List.of()));
+                List.of(ModerationRuleSurface.ROUND, ModerationRuleSurface.TEMPLATE), List.of())
+                .matchStrategy(ModerationTextRules.matchStrategy(null)));
         model.addAttribute("rules", active).addAttribute("draft", editor).addAttribute("counts", counts)
+                .addAttribute("activeRules", activeRules)
+                .addAttribute("draftSize", draft.size()).addAttribute("editedRules", edited)
+                .addAttribute("starterCount", availableStarters(active, draft).size())
+                .addAttribute("ruleModes", RULE_MODES).addAttribute("modeLabels", MODE_LABELS)
+                .addAttribute("actionLabels", ACTION_LABELS).addAttribute("surfaceLabels", SURFACE_LABELS)
+                .addAttribute("ruleSurfaces", ModerationRuleSurface.values())
                 .addAttribute("revision", revision).addAttribute("wording", wording).addAttribute("surface", surface)
                 .addAttribute("newline", "\n");
         return VIEW;
+    }
+
+    private static List<ModerationTextRule> availableStarters(ModerationRulesState active, List<ModerationTextRule> draft) {
+        var ids = draft.stream().map(ModerationTextRule::getId).collect(Collectors.toSet());
+        return active.getStarterRules().stream().filter(rule -> !ids.contains(rule.getId()))
+                .limit(MAX_RULES - draft.size()).toList();
     }
 
     private static List<ModerationTextRule> readRules(MultiValueMap<String, String> form, int rows) {
@@ -226,23 +288,12 @@ class ModerationWebController {
             if ((id == null || id.isBlank()) && name.isBlank() && lines.isEmpty()) continue;
             String mode = form.getFirst("mode" + i);
             if (mode == null) throw invalid("Choose a rule action.");
-            var surfaces = form.getOrDefault("surface" + i, List.of()).stream().map(ModerationRuleSurface::valueOf).toList();
-            draft.add(new ModerationTextRule(id == null || id.isBlank() ? UUID.randomUUID() : UUID.fromString(id),
-                    name.strip(), ModerationRuleMode.valueOf(mode), surfaces, lines));
+            var surfaces = form.getOrDefault("surface" + i, List.of()).stream().map(ModerationRuleSurface::fromValue).toList();
+            UUID ruleId = id == null || id.isBlank() ? UUID.randomUUID() : UUID.fromString(id);
+            draft.add(new ModerationTextRule(ruleId, name.strip(), ModerationRuleMode.fromValue(mode), surfaces, lines)
+                    .matchStrategy(ModerationTextRules.matchStrategy(ruleId)));
         }
         return draft;
-    }
-
-    record Results(long matched, long queued, long missed, long extra) {}
-
-    private static Results tally(List<ModerationRulesEvaluationSample> samples,
-                                 Function<ModerationRulesEvaluationSample, ModerationRuleAction> result) {
-        return new Results(samples.stream().filter(sample -> result.apply(sample) != ModerationRuleAction.NONE).count(),
-                samples.stream().filter(sample -> result.apply(sample) == ModerationRuleAction.FLAG).count(),
-                samples.stream().filter(sample -> Boolean.TRUE.equals(sample.getExpectedReview())
-                        && result.apply(sample) != ModerationRuleAction.FLAG).count(),
-                samples.stream().filter(sample -> !Boolean.TRUE.equals(sample.getExpectedMatch())
-                        && result.apply(sample) == ModerationRuleAction.FLAG).count());
     }
 
     private static ApiFailure invalid(String message) {

@@ -23,7 +23,8 @@ REPORT_CATEGORIES = {'SAFETY_THREAT': 'Threat or immediate safety concern',
 OUTCOMES = {'allow': 'Allowed', 'flag': 'Flagged', 'gore': 'Graphic injury',
             'sexual_activity': 'Sexual activity', 'pending': 'Pending', 'unavailable': 'Unavailable',
             'incomplete': 'Incomplete', 'disabled': 'Disabled', 'empty': 'No text found', 'read': 'Text found'}
-RULE_MODES = {'FLAG': 'Send to review', 'COUNT': 'Count matches', 'OFF': 'Off'}
+RULE_MODES = {'OFF': 'Disabled', 'COUNT': 'Evaluation', 'FLAG': 'Enabled'}
+RULE_ACTIONS = {'NONE': 'No match', 'COUNT': 'Count matches', 'FLAG': 'Send to review'}
 RULE_SURFACES = {'ROUND': 'Round wording', 'TEMPLATE': 'Public template wording'}
 
 
@@ -705,7 +706,7 @@ class RulesEditor:
         self.remove_button = self.desk.button(controls, 'Remove from draft', self.remove_rule)
         self.table = ttk.Treeview(listing, columns=('name', 'action', 'count'), show='headings',
                                   selectmode='browse', height=5)
-        for key, label, width in [('name', 'Rule', 116), ('action', 'On match', 99), ('count', '7 days', 50)]:
+        for key, label, width in [('name', 'Rule', 116), ('action', 'Draft mode', 99), ('count', '7 days', 50)]:
             self.table.heading(key, text=label)
             self.table.column(key, width=width, minwidth=width, stretch=key == 'name',
                               anchor='e' if key == 'count' else 'w')
@@ -723,7 +724,7 @@ class RulesEditor:
         editor.columnconfigure(1, weight=2)
         editor.rowconfigure(4, weight=1)
         ttk.Label(editor, text='Rule name').grid(row=0, column=0, sticky='w')
-        ttk.Label(editor, text='On match').grid(row=0, column=1, sticky='w', padx=(8, 0))
+        ttk.Label(editor, text='Draft mode').grid(row=0, column=1, sticky='w', padx=(8, 0))
         self.name_entry = ttk.Entry(editor, textvariable=self.name, width=12)
         self.name_entry.grid(row=1, column=0, sticky='ew')
         mode = ttk.Combobox(editor, textvariable=self.mode, values=tuple(RULE_MODES.values()),
@@ -903,7 +904,7 @@ class RulesEditor:
         self.draft.update((rule['id'], rule) for rule in starters)
         self.selected = starters[0]['id']
         self.show_rules()
-        self.desk.status.set('Starter rules added to the draft as Count matches.')
+        self.desk.status.set('Starter rules added to the draft in Evaluation mode.')
 
     def remove_rule(self):
         del self.draft[self.selected]
@@ -1033,7 +1034,7 @@ class RulesEditor:
             labels = []
             for key, label in [('active', 'Active'), ('draft', 'Draft')]:
                 check = result[key]
-                action = RULE_MODES.get(check['action'], 'No match')
+                action = RULE_ACTIONS.get(check['action'], 'No match')
                 matches = check['matches']
                 if matches:
                     representative = next((match for match in matches if match['mode'] == check['action']), matches[0])
@@ -1073,18 +1074,25 @@ class RulesEditor:
         benign = sum(not sample['expectedMatch'] for sample in samples)
         summary = []
         for key, label in [('active', f'Active v{result["revision"]}'), ('draft', 'Draft')]:
-            matched = sum(sample[key] != 'NONE' for sample in samples)
-            queued = sum(sample[key] == 'FLAG' for sample in samples)
-            missed = sum(expected and sample[key] != 'FLAG' for sample, expected in zip(samples, expected_review))
-            benign_queued = sum(not sample['expectedMatch'] and sample[key] == 'FLAG' for sample in samples)
+            counts = result.get(f'{key}Summary')
+            if counts is None:
+                # Older servers return the examples without summary counts.
+                counts = {
+                    'matched': sum(sample[key] != 'NONE' for sample in samples),
+                    'wouldReview': sum(sample[key] == 'FLAG' for sample in samples),
+                    'missedReviews': sum(expected and sample[key] != 'FLAG' for sample, expected in zip(samples, expected_review)),
+                    'benignReviews': sum(not sample['expectedMatch'] and sample[key] == 'FLAG' for sample in samples),
+                }
+            matched, queued = counts['matched'], counts['wouldReview']
+            missed, benign_queued = counts['missedReviews'], counts['benignReviews']
             summary.append((label, f'Matched {matched}/{len(samples)} · Would enter review {queued}\n'
                                    f'Missed for review {missed}/{review_count} · '
                                    f'Benign sent to review {benign_queued}/{benign}'))
         examples = []
         for sample, needs_review in zip(samples, expected_review):
             expected = 'review' if needs_review else 'match' if sample['expectedMatch'] else 'no match'
-            active = RULE_MODES.get(sample['active'], 'No match')
-            draft = RULE_MODES.get(sample['draft'], 'No match')
+            active = RULE_ACTIONS.get(sample['active'], 'No match')
+            draft = RULE_ACTIONS.get(sample['draft'], 'No match')
             examples.append((f'{RULE_SURFACES[sample["surface"]]} · {sample["text"]}',
                              f'Expected {expected} · Active {active.lower()} · Draft {draft.lower()}'))
 
@@ -1096,7 +1104,7 @@ class RulesEditor:
         pane = ttk.Frame(dialog, padding=16)
         pane.pack(fill='both', expand=True)
         ttk.Label(pane, text=f'{len(samples)} synthetic examples', font=('TkDefaultFont', 14, 'bold')).pack(anchor='w')
-        ttk.Label(pane, text='Count matches contributes to matches. Send to review also adds a case.',
+        ttk.Label(pane, text='Evaluation counts matches. Enabled sends matching submissions for review.',
                   wraplength=360).pack(anchor='w', pady=(3, 10))
         footer = ttk.Frame(pane)
         footer.pack(side='bottom', fill='x', pady=(8, 0))

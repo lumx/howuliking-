@@ -7,8 +7,8 @@ import java.util.*;
 import app.howuliking.ApiFailure;
 import app.howuliking.WriteReplay;
 import app.howuliking.DirectoryPage;
+import app.howuliking.generated.model.ModerationRuleSurface;
 import app.howuliking.media.ContentScreeningService;
-import app.howuliking.media.ContentScreeningService.TextSurface;
 import app.howuliking.media.PublicationModerationService;
 import app.howuliking.rounds.RoundText;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -169,7 +169,7 @@ public class TemplateService {
             var edited = get(owner, id);
             requirePrepared(edited);
             if (textChanged && previous.shareId() != null && screening.observingText()) {
-                screening.recordText(TextSurface.TEMPLATE, id, edited.questions(), edited.name(), edited.description());
+                screening.recordText(ModerationRuleSurface.TEMPLATE, id, edited.questions(), edited.name(), edited.description());
             }
         }
         if (visibilityChanged) return setVisibility(owner, id, request.visibility());
@@ -212,7 +212,7 @@ public class TemplateService {
         }
         var template = get(owner, id);
         if (template.borrowed()) throw new ApiFailure(HttpStatus.CONFLICT,"BORROWED_COPY","Customize this copy before sharing it.");
-        screening.checkText(TextSurface.TEMPLATE, template.name(), template.description(),
+        screening.checkText(ModerationRuleSurface.TEMPLATE, template.name(), template.description(),
                 String.join(" ", template.questions()));
         requirePrepared(template);
         if (template.shareId() != null) {
@@ -220,7 +220,7 @@ public class TemplateService {
         }
         String share = UUID.randomUUID().toString();
         jdbc.update("update templates set visibility='PUBLIC',public_token=?,updated_at=now() where id=?", share, id);
-        screening.recordText(TextSurface.TEMPLATE, id, template.questions(), template.name(), template.description());
+        screening.recordText(ModerationRuleSurface.TEMPLATE, id, template.questions(), template.name(), template.description());
         return get(owner, id);
     }
 
@@ -389,17 +389,17 @@ public class TemplateService {
                 || request.tagIds().stream().anyMatch(tag -> tag == null || tag.isBlank()))) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TAG", "Choose up to three available tags.");
         }
-        screening.checkText(TextSurface.TEMPLATE, request.name(),request.description(), String.join(" ", request.questions()));
+        screening.checkText(ModerationRuleSurface.TEMPLATE, request.name(),request.description(), String.join(" ", request.questions()));
     }
 
     private void prepare(String name, String description, List<String> questions) {
-        publicationModeration.prepareText(TextSurface.TEMPLATE,
+        publicationModeration.prepareText(ModerationRuleSurface.TEMPLATE,
                 Map.of("name", name.trim(), "description", description == null ? "" : description,
                         "questions", questions.stream().map(String::trim).toList()));
     }
 
     private void requirePrepared(TemplateView template) {
-        publicationModeration.requireTextAllowed(TextSurface.TEMPLATE,
+        publicationModeration.requireTextAllowed(ModerationRuleSurface.TEMPLATE,
                 Map.of("name", template.name(), "description", template.description() == null ? "" : template.description(),
                         "questions", template.questions()));
     }
