@@ -8,6 +8,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -117,15 +118,22 @@ abstract class AppFlowFixture extends ApiMvcFixture {
     }
 
     List<UUID> seedFriends(UUID owner, int count) {
-        return jdbc.sql("""
-                with created as (
-                    insert into accounts(id, auth_subject, username, display_name)
-                    select id, id::text, left(cast(:owner as text),8) || '_fixture' || n, 'Same name' from
-                        (select n, gen_random_uuid() id from generate_series(1, :count) n) seed
-                    returning id
-                )
-                insert into friendships(user_id, friend_id) select :owner, id from created returning friend_id
-                """).param("owner", owner).param("count", count).query(UUID.class).list();
+        int batchSize = 1_000;
+        var friends = new ArrayList<UUID>();
+        for (int seeded = 0; seeded < count;) {
+            int end = seeded + Math.min(batchSize, count - seeded);
+            friends.addAll(jdbc.sql("""
+                    with created as (
+                        insert into accounts(id, auth_subject, username, display_name)
+                        select id, id::text, left(cast(:owner as text),8) || '_fixture' || n, 'Same name' from
+                            (select n, gen_random_uuid() id from generate_series(:start, :end) n) seed
+                        returning id
+                    )
+                    insert into friendships(user_id, friend_id) select :owner, id from created returning friend_id
+                    """).param("owner", owner).param("start", seeded + 1).param("end", end).query(UUID.class).list());
+            seeded = end;
+        }
+        return friends;
     }
 
     void seedHostedRounds(UUID host, int count) {
