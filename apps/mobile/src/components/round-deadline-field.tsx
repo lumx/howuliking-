@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Platform, Text, View, useColorScheme } from 'react-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import {
-  deadlineIssue, deadlineLabel, defaultVotingDurationMinutes, futureDeadlineMinute, localDateTimeValue, parseLocalDateTime,
+  deadlineIssue, deadlineLabel, defaultVotingDurationMinutes, futureDeadlineMinute, isVotingDurationMinutes, localDateTimeValue, parseLocalDateTime,
   splitVotingDuration, votingDurationFromParts,
 } from '@/round-deadline';
 import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
-import { Button, ButtonRow, FieldError, FormField, Segments, TextField, useContentWidth } from './ui';
+import { ActionFooter, Button, ButtonRow, FieldError, FormField, FormSection, Segments, TextField, useContentWidth } from './ui';
 import { Dialog } from './dialog';
 
 const modes = [{ key: 'timer', label: 'Timer' }, { key: 'date', label: 'Date and time' }] as const;
@@ -14,11 +14,15 @@ const formatDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const formatTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 const units = ['days', 'hours', 'minutes'] as const;
 const unitLabels = { days: 'Days', hours: 'Hours', minutes: 'Minutes' };
-const quickClosingMinutes = [5, 10, 15];
-const presetRows = [
-  [{ label: '15 min', minutes: 15 }, { label: '1 hour', minutes: 60 }],
-  [{ label: '1 day', minutes: 24 * 60 }, { label: '14 days', minutes: defaultVotingDurationMinutes }],
+const timerShortcutRows = [
+  [{ label: '5 min', minutes: 5 }, { label: '15 min', minutes: 15 }],
+  [{ label: '1 hour', minutes: 60 }, { label: '3 hours', minutes: 180 }],
 ] as const;
+const dateShortcutRows = [
+  [{ label: '15 min', minutes: 15 }, { label: '1 hour', minutes: 60 }],
+  [{ label: '1 day', minutes: 24 * 60 }, { label: '7 days', minutes: 7 * 24 * 60 }],
+] as const;
+const timerRangeMessage = 'Choose a timer from 1 minute to 14 days, with up to 23 hours and 59 minutes per day.';
 const webDateTimeStyle = {
   borderRadius: radius.control, minHeight: 48, minWidth: 0, paddingInline: spacing.sm, font: 'inherit',
 };
@@ -48,6 +52,17 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
     setPickerError(undefined);
   }
 
+  function addDuration(minutes: number) {
+    const empty = units.every(unit => Number(duration[unit]) === 0);
+    const current = empty ? 0 : timer;
+    const next = current === undefined ? undefined : current + minutes;
+    if (!isVotingDurationMinutes(next)) {
+      setPickerError(timerRangeMessage);
+      return;
+    }
+    chooseDuration(next);
+  }
+
   function chooseClosingTime(date: Date) {
     setPickedDate(date);
     setWebInput(localDateTimeValue(date));
@@ -56,7 +71,7 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
 
   function open() {
     chooseClosingTime(value && !deadlineIssue(value) ? new Date(value) : futureDeadlineMinute(defaultVotingDurationMinutes));
-    chooseDuration(durationMinutes ?? defaultVotingDurationMinutes);
+    chooseDuration(durationMinutes ?? 0);
     setMode(value ? 'date' : 'timer');
   }
 
@@ -64,7 +79,7 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
     if (disabled) return;
     if (mode === 'timer') {
       if (timer === undefined) {
-        setPickerError('Choose a timer from 1 minute to 14 days, with up to 23 hours and 59 minutes per day.');
+        setPickerError(timerRangeMessage);
         return;
       }
       onChange(undefined, timer === defaultVotingDurationMinutes ? undefined : timer);
@@ -111,17 +126,6 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
         }} />
         {mode === 'timer' ? <>
           <Text style={styles.hint}>The timer starts when the round is published.</Text>
-          <View style={styles.presets}>
-            {presetRows.map(row => <ButtonRow key={row[0].minutes} minButtonWidth={104}>
-              {row.map(({ label, minutes }) => {
-                const selected = timer === minutes;
-                return <Button key={minutes} label={label} icon={selected ? 'checkmark' : undefined}
-                  accessibilityLabel={`${deadlineLabel(undefined, minutes)}${selected ? ', selected' : ''}`}
-                  variant={selected && !disabled ? 'primary' : 'secondary'} disabled={disabled}
-                  onPress={() => chooseDuration(minutes)} />;
-              })}
-            </ButtonRow>)}
-          </View>
           <View style={[styles.units, textWidth < 248 && styles.stackedUnits]}>
             {units.map(unit => <View key={unit} style={styles.unit}>
               <TextField label={unitLabels[unit]} value={duration[unit]} placeholder="0" keyboardType="number-pad" spaceAfter={false}
@@ -132,8 +136,25 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
                 }} />
             </View>)}
           </View>
+          <FormSection>
+            <View style={styles.shortcuts}>
+              {timerShortcutRows.map(row => <ButtonRow key={row[0].minutes} minButtonWidth={104}>
+                {row.map(({ label, minutes }) => <Button key={minutes} label={`+${label}`} accessibilityLabel={`Add ${label}`}
+                  variant="secondary" disabled={disabled} onPress={() => addDuration(minutes)} />)}
+              </ButtonRow>)}
+            </View>
+          </FormSection>
         </> : <>
-          {Platform.OS === 'ios' ? <DateTimePicker accessibilityLabel="Local closing date and time"
+          <FormField label="Close in" spaceAfter={false}>
+            <View style={styles.shortcuts}>
+              {dateShortcutRows.map(row => <ButtonRow key={row[0].minutes} minButtonWidth={104}>
+                {row.map(({ label, minutes }) => <Button key={minutes} label={label}
+                  accessibilityLabel={`Set closing time ${label} from now`} variant="secondary" disabled={disabled}
+                  onPress={() => chooseClosingTime(futureDeadlineMinute(minutes))} />)}
+              </ButtonRow>)}
+            </View>
+          </FormField>
+          <FormSection>{Platform.OS === 'ios' ? <DateTimePicker accessibilityLabel="Local closing date and time"
             mode="datetime" display={availableWidth >= 322 ? 'inline' : 'spinner'} minimumDate={futureDeadlineMinute()}
             minuteInterval={1} disabled={disabled} value={pickedDate} onValueChange={(_, date) => chooseClosingTime(date)} />
             : Platform.OS === 'android' ? <View style={styles.dateFields}>
@@ -155,17 +176,10 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
                   colorScheme: colorScheme ?? 'light', backgroundColor: colors.paper, color: colors.ink,
                   border: `1px solid ${colors.line}`,
                 }} />
-            </FormField>}
-          <FormField label="Close in" spaceAfter={false}>
-            <ButtonRow minButtonWidth={76}>
-              {quickClosingMinutes.map(minutes => <Button key={minutes} label={`${minutes} min`}
-                accessibilityLabel={`Set closing time ${minutes} minutes from now`}
-                variant="secondary" disabled={disabled} onPress={() => chooseClosingTime(futureDeadlineMinute(minutes))} />)}
-            </ButtonRow>
-          </FormField>
+            </FormField>}</FormSection>
         </>}
         {pickerError && <FieldError message={pickerError} />}
-        <Button label={mode === 'timer' ? 'Set timer' : 'Set closing time'} onPress={save} disabled={disabled} />
+        <ActionFooter><Button label={mode === 'timer' ? 'Set timer' : 'Set closing time'} onPress={save} disabled={disabled} /></ActionFooter>
       </View>
     </Dialog>}
   </View>;
@@ -176,7 +190,7 @@ const useStyles = themedStyles(colors => ({
   label: { ...typography.item, color: colors.ink },
   picker: { gap: spacing.md },
   hint: { ...typography.caption, color: colors.muted },
-  presets: { gap: spacing.sm },
+  shortcuts: { gap: spacing.sm },
   units: { flexDirection: 'row', gap: spacing.sm },
   stackedUnits: { flexDirection: 'column' },
   unit: { flex: 1, minWidth: 0 },

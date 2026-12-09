@@ -1333,6 +1333,11 @@ paths:
           description: "Limit results to hosted rounds still accepting votes."
           schema:
             type: "boolean"
+        - name: status
+          in: query
+          description: Hosted round status. When supplied, takes precedence over openOnly.
+          schema:
+            $ref: "#/components/schemas/RoundStatusFilter"
         -
           name: "month"
           in: "query"
@@ -1731,12 +1736,22 @@ paths:
         -
           name: "cursor"
           in: "query"
-          description: "Use the previous page cursor with the same view and search."
+          description: "Use the previous page cursor with the same view, search, filters and sort."
           schema:
             type: "string"
             maxLength: 128
         - $ref: "#/components/parameters/ListSearch"
         - $ref: "#/components/parameters/IfNoneMatch"
+        - name: status
+          in: query
+          description: Status of unsubmitted invitations. Applies to ACTIVE_VOTING, which defaults to OPEN.
+          schema:
+            $ref: "#/components/schemas/RoundStatusFilter"
+        - name: votingSort
+          in: query
+          description: Invitation order for ACTIVE_VOTING. Defaults to NEWEST.
+          schema:
+            $ref: "#/components/schemas/VotingSort"
         - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
         - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
         - {name: includeDataExports, in: query, description: Include data export notifications on clients that can display them., schema: {type: boolean, default: false}}
@@ -1985,6 +2000,13 @@ components:
       type: string
       description: Hosted round order. Defaults to DATE when omitted.
       enum: [DATE, COMPLETION, AVERAGE]
+    RoundStatusFilter:
+      type: string
+      enum: [ALL, OPEN, CLOSED]
+    VotingSort:
+      type: string
+      description: DEADLINE lists open invitations before closed invitations and orders each group by scheduled deadline, earliest first.
+      enum: [NEWEST, OLDEST, DEADLINE]
     TemplateSort:
       type: string
       description: Discover order. Omission selects best match for a title search and newest otherwise.

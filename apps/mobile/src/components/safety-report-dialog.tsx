@@ -7,7 +7,7 @@ import { submitSafetyReport } from '@/report-submission';
 import { useSession } from '@/state';
 import { ChoiceRow } from './action-row';
 import { Dialog } from './dialog';
-import { ActionFooter, Button, Notice, RowGroup, TextField } from './ui';
+import { ActionFooter, Button, FormSection, Notice, RowGroup, TextField } from './ui';
 
 const reasons: { category: ReportCategory; label: string }[] = [
   { category: 'SAFETY_THREAT', label: 'Threat or immediate safety concern' },
@@ -64,8 +64,10 @@ export function SafetyReportDialog({ type, target, onClose, onSent, onUnavailabl
           checked={category === option.category} onPress={() => setCategory(option.category)} disabled={busy || uncertain} />)}
       </RowGroup>
     </View>
-    <TextField label="Add details (optional)" value={reason} onChangeText={setReason}
-      editable={!busy && !uncertain} maxLength={400 - photoPrefix.length} multiline />
+    <FormSection>
+      <TextField label="Add details (optional)" value={reason} onChangeText={setReason}
+        editable={!busy && !uncertain} maxLength={400 - photoPrefix.length} multiline />
+    </FormSection>
     <ActionFooter>
       {uncertain && <Notice message="We couldn’t confirm whether your report was sent." action={{
         label: 'Contact support', onPress: () => { void Linking.openURL(`${apiBaseUrl}/support`).catch(() => {

@@ -12,7 +12,7 @@ jest.doMock("../src/components/dialog", () => ({ Dialog: ({children}) => childre
 jest.doMock("../src/components/action-row", () => ({ ChoiceRow: props => { fixture.options.set(props.label, props); return null; } }));
 jest.doMock("../src/components/ui", () => {
   const Notice = () => null, ActionFooter = ({children}) => children, RowGroup = ActionFooter;
-  return { Button: props => { fixture.button = props; return null; }, TextField: props => { fixture.field = props; return null; }, Notice, ActionFooter, RowGroup };
+  return { Button: props => { fixture.button = props; return null; }, TextField: props => { fixture.field = props; return null; }, Notice, ActionFooter, RowGroup, FormSection: ActionFooter };
 });
 
 const { SafetyReportDialog } = require('../src/components/safety-report-dialog.tsx');

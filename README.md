@@ -172,11 +172,16 @@ For local Compose runs without a sender, leave `NOTIFICATION_METRICS_TARGETS` em
 
 The API records authenticated export and deletion requests in PostgreSQL. The standalone `privacy-worker` Maven project runs archive generation and maintenance in separate private processes, using the same queue records as the API. Both connect through PgDog. Deploy the worker image independently of the API image. [Build, recovery and monitoring](docs/runbooks/privacy-worker.md)
 
+## GitHub Actions
+
+The Checks workflow runs for pull requests, pushes to `main`, and manual runs. Backend tests, mobile checks, and release validation run in parallel. The `verify` check requires both the backend and mobile jobs to pass. The `release` check validates the Helm chart, operator documentation, and release fixtures. A new commit cancels older checks for the same pull request. Build and deploy release candidates using the [workstation runbook](docs/runbooks/README.md).
+
 ## Verify
 
 | Scope | Command | What it exercises |
 | --- | --- | --- |
 | App and services | `./scripts/dev check` | Generated API client, Java API and worker tests, UI icon assets, mobile types, lint, and both mobile suites |
+| Mobile checks | `./scripts/dev mobile:verify` | Generated API client, UI icon assets, types, lint, and both mobile suites |
 | API or worker | `./scripts/dev backend:verify -pl backend -am` or `./scripts/dev backend:verify -pl notification-service -am` | Spring integration with disposable dependencies. Add `-Dtest=RoundBallotApiTest` to the API command to target the ballot suite. |
 | GDPR worker | `backend/mvnw -pl privacy-worker -am package` and `./scripts/dev backend:verify -pl backend -am -Dtest=DataExportFlowTest,AccountLifecycleApiTest` | Standalone worker packaging, durable queue recovery, bounded archive cleanup, and deletion receipts. |
 | Pure mobile logic | `pnpm --filter @howuliking/mobile test:node` | Logic and tooling that run without Expo |

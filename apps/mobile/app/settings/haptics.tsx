@@ -3,7 +3,7 @@ import { useRouter } from 'expo-router';
 import { ActivityIndicator, Platform, Text, View } from 'react-native';
 import { ActionRow } from '@/components/action-row';
 import { exitScreen } from '@/components/done-button';
-import { Button, Notice, RowGroup, ScreenHeader, ScrollScreen, Segments, ToggleRow } from '@/components/ui';
+import { Button, Divider, Notice, RowGroup, ScreenHeader, ScrollScreen, Segments, ToggleRow } from '@/components/ui';
 import {
   hapticSettingsAvailable, loadHapticPreferences, previewHaptic, saveHapticPreference, useHapticPreferences,
   type HapticKind, type HapticStrength,
@@ -43,11 +43,13 @@ export default function HapticSettings() {
             style={listRowInsets} disabled={Boolean(saving) && saving !== 'enabled'} busy={saving === 'enabled'}
             onChange={value => { setPreviewed(undefined); void saveHapticPreference('enabled', value); }} />
           <View style={rowStyles.group}>
+            <Divider />
             <Text accessibilityRole="header" style={rowStyles.heading}>Intensity</Text>
             <Segments options={strengths} value={preferences.strength} disabled={disabled} minOptionWidth={84}
               onChange={strength => { void saveHapticPreference('strength', strength); }} />
           </View>
           <View style={rowStyles.group}>
+            <Divider />
             <Text accessibilityRole="header" style={rowStyles.heading}>Haptic patterns</Text>
             <RowGroup>
               {categories.map(({ key, label, tryLabel, preview }) => (
@@ -69,7 +71,8 @@ export default function HapticSettings() {
         </> : !hapticSettingsAvailable ? <Text style={styles.detail}>Haptic feedback is unavailable on this device.</Text>
           : error ? <Notice message={error} action={{ label: 'Retry', onPress: () => { void loadHapticPreferences(); } }} />
           : <ActivityIndicator accessibilityLabel="Loading haptic settings" />}
-        {Platform.OS === 'ios' || Platform.OS === 'android' ? <View>
+        {Platform.OS === 'ios' || Platform.OS === 'android' ? <View style={rowStyles.group}>
+          {preferences && <Divider />}
           <ActionRow icon="notifications-outline" label="System notification settings" detail="Manage alerts when the app is in the background." onPress={() => {
             setPhoneError(false);
             void openPushSettings().catch(() => setPhoneError(true));

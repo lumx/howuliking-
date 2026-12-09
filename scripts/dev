@@ -2,6 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+case "${1:-}" in
+    api:generate|backend:verify|check|release:check)
+        if [[ $OSTYPE == linux* && -z ${RAM_BUILD_SCRATCH_DIR:-} && -x "$HOME/.local/bin/ram-build" ]]; then
+            exec "$HOME/.local/bin/ram-build" maven bash scripts/dev "$@"
+        fi
+        ;;
+esac
+
 load_local_env() {
     if [[ -f .env ]]; then
         set -a
@@ -56,6 +64,13 @@ backend_verify() {
         export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
     fi
     backend/mvnw -B -ntp -f pom.xml verify -Dsurefire.failIfNoSpecifiedTests=false "$@"
+}
+
+mobile_verify() {
+    python3 scripts/export-ui-icons.py --check
+    pnpm typecheck
+    pnpm --filter @howuliking/mobile lint
+    pnpm --filter @howuliking/mobile test
 }
 
 prepare_local() {
@@ -194,17 +209,18 @@ case "${1:-}" in
         fi
         ;;
     release:check) exec bash scripts/test-workstation-release ;;
+    mobile:verify)
+        api_generate client
+        mobile_verify
+        ;;
     check)
         "$0" api:generate client
         "$0" backend:verify
-        python3 scripts/export-ui-icons.py --check
-        pnpm typecheck
-        pnpm --filter @howuliking/mobile lint
-        pnpm --filter @howuliking/mobile test
+        mobile_verify
         ;;
     *)
         cat >&2 <<EOF
-Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|backend:verify|check|release:check}
+Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|backend:verify|mobile:verify|check|release:check}
        $0 api:generate [java|client]
        $0 {notifications|moderation}:{up|down}
        $0 {backend|mobile|ios|android} [local|dev|prod]

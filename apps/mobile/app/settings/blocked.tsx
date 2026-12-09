@@ -101,6 +101,7 @@ function BlockedDirectory() {
               back={{ onPress: () => exitScreen(router, '/settings') }} />
             <SearchField label="Search blocked accounts" value={search} onChangeText={setSearch} maxLength={120} />
             <PageControls page={blocks} placement="header" />
+            {blocks.items.length > 0 && <Divider />}
           </>}
           ListFooterComponent={<PageControls page={blocks} placement="footer" />}
           ListEmptyComponent={blocks.loading ? <ActivityIndicator accessibilityLabel="Loading blocked accounts" color={colors.action} />

@@ -26,7 +26,7 @@ import { RatingScoreboard, RatingSummary, RoundBallot, RoundHighlight } from '@/
 import { maxScore } from '@/components/star-score';
 import { AllVotesSticker } from '@/components/all-votes-sticker';
 import { RoundUnavailable } from '@/components/round-unavailable';
-import { ActionFooter, Button, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScreenToolbar, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, Divider, ErrorState, FieldError, Header, IconButton, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScreenToolbar, ScrollScreen } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import { SafetyReportDialog } from '@/components/safety-report-dialog';
 import { AudienceCount, RecipientPicker, useAudience } from '@/components/recipient-picker';
@@ -948,6 +948,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           ) : null}
           {canSeeResults && !summary && !error ? <Text accessibilityLiveRegion="polite" style={styles.note}>Loading results…</Text> : null}
           {canVote ? <View style={styles.ballotBody} onLayout={() => { if (!busy && !reviewing) ballotOutcome(false); }}>
+            <Divider />
             <RoundBallot questions={round.questions} scores={scores} reviewing={reviewing} disabled={busy} onScore={selectScore} />
             {reviewing ? <View style={styles.ballotNote}>
               <Text style={styles.deadline}>{hostName} can see your name and scores.</Text>

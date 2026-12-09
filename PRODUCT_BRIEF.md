@@ -12,7 +12,7 @@ The host creates and shares the round from the mobile app. Only the host and sig
 
 ## Navigation
 
-- **Home** separates open invitations in **To vote** from rounds you started in **My rounds**. Keep **Sort** and **Include hidden** together under **Filters**. The center tab opens **New round**.
+- **Home** separates invitations in **To vote** from rounds you started in **My rounds**. Each list has its own search, status filter, and sort. **To vote** defaults to **Open** and can show closed invitations where you did not vote. **My rounds** defaults to **All** and also filters by date or hidden status. The center tab opens **New round**.
 - **Notifications** opens from Home’s top-right bell and shows round invites, friend requests, and round updates.
 - **Profile** shows your name, username, profile picture, and **Edit profile**, with entries for **Your activity**, **Friends**, **Groups**, **Templates**, **Notification settings**, and **Settings and privacy**. Open past votes and their results from **Your activity**.
 

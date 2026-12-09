@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { ActivityIndicator, Text } from 'react-native';
 import { exitScreen } from '@/components/done-button';
-import { Button, Card, ScreenHeader, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
+import { Button, Card, Divider, ScreenHeader, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
 import { crashReportingAvailable, crashReportSmokeTest, crashSmokeAvailable,
   restoreCrashReporting, setCrashReporting } from '@/crash-reporting';
 import { useDiagnosticSettings } from '@/diagnostics-settings';
@@ -48,6 +48,7 @@ export default function DiagnosticSharing() {
           action={{ label: 'Retry', onPress: diagnostics.refresh }} />
           : !diagnostics.ready ? <ActivityIndicator accessibilityLabel="Checking app diagnostics preference" /> : null}
       </Card> : null}
+      {appDiagnosticsAvailable && crashReportingAvailable && <Divider />}
       {crashReportingAvailable ? (
         <Card>
           <ToggleRow label="Crash reports" value={crashEnabled ?? false} disabled={crashEnabled === undefined} busy={crashSave.busy}

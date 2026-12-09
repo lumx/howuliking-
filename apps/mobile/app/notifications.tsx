@@ -3,7 +3,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { AppState, Text, View } from 'react-native';
 import { AccountScreen } from '@/components/account-screen';
 import { exitScreen } from '@/components/done-button';
-import { Button, Notice, RowGroup, ScreenHeader, ScrollScreen, ToggleRow } from '@/components/ui';
+import { Button, Divider, Notice, RowGroup, ScreenHeader, ScrollScreen, ToggleRow } from '@/components/ui';
 import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { api } from '@/api';
 import { openPushSettings, pushEnabled } from '@/push-platform';
@@ -200,6 +200,7 @@ function NotificationPreferences() {
         void openPushSettings().catch(() => setPhoneError('Open Settings on your phone to allow notifications.'));
       }} /> : null}
       {phoneError ? <Notice message={phoneError} /> : null}
+      <View style={styles.categoriesBreak}><Divider /></View>
       <Text accessibilityRole="header" style={[styles.section, styles.categoriesHeading]}>Which alerts to send to your phones</Text>
       <Text style={styles.note}>These choices apply to every phone where you turn on alerts for this account.</Text>
       {preferences ? (
@@ -224,7 +225,8 @@ function NotificationPreferences() {
 
 const useStyles = themedStyles((colors) => ({
   section: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.sm },
-  categoriesHeading: { marginTop: spacing.lg },
+  categoriesBreak: { marginTop: spacing.md },
+  categoriesHeading: { marginTop: spacing.sm },
   row: { ...listRowInsets, minHeight: 56, paddingVertical: spacing.sm },
   unavailableCategory: { ...typography.body, ...listRowInsets, color: colors.muted, paddingVertical: spacing.sm },
   intro: { ...typography.caption, color: colors.muted, marginBottom: spacing.lg },

@@ -4,6 +4,7 @@ import { act, useState } from 'react';
 import { afterTest, mountProvider } from './mount-provider';
 import { hasCurrentFeedAccess } from '../src/feed-pages.ts';
 import { seedDemoRounds, submitDemoBallot } from '../src/demo-data.ts';
+import { defaultRoundFilters, defaultVotingFilters } from '../src/home-filters.ts';
 
 const fixture = {};
 
@@ -30,7 +31,6 @@ jest.doMock("@howuliking/api-client", () => {
 });
 jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}) }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: cause => cause.response?.status === 403 ? 403 : undefined, describeApiError: (...args) => fixture.describe(...args) }));
-jest.doMock("@/components/feed-filters", () => ({ defaultRoundFilters: { sort: "DATE", includeHidden: false } }));
 jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session", demoMode: Boolean(fixture.demoRounds) }), useData: () => ({ demoRounds: fixture.demoRounds, hideDemoRound: fixture.hideDemoRound }) }));
 jest.doMock("@/round-upload", () => ({ useRoundUpload: () => ({}) }));
 const { useHomeFeed } = require('../src/use-home-feed.ts');
@@ -87,8 +87,8 @@ async function openHome() {
   const calls = [];
   let holdLastPage;
   const read = async (view, params, { signal }) => {
-    const { cursor, q, includeHidden } = params;
-    calls.push({ view, cursor, q, includeHidden, signal });
+    const { cursor, q, includeHidden, status, votingSort, sort, month } = params;
+    calls.push({ view, cursor, q, includeHidden, status, votingSort, sort, month, signal });
     if (view === 'active' && cursor === 'third' && holdLastPage) return holdLastPage.promise;
     const number = cursor === 'third' ? 3 : cursor === 'second' ? 2 : 1;
     const nextCursor = number === 1 ? 'second' : number === 2 ? 'third' : undefined;
@@ -103,7 +103,7 @@ async function openHome() {
   fixture.describe = async (_cause, fallback) => ({ message: fallback });
   const app = await mountProvider(({ children }) => children, () => {
     const [view, setView] = useState('active');
-    const [filters, setFilters] = useState({ sort: 'DATE', includeHidden: false });
+    const [filters, setFilters] = useState(defaultRoundFilters);
     return { feed: useHomeFeed(view, filters), setView, setFilters };
   });
 
@@ -153,11 +153,21 @@ test('Home keeps each segment’s loaded pages and visible rows, with independen
   await home.switchTo('rounds');
   assert.equal(home.feed.scrollKey, rounds);
   assert.deepEqual(home.visible(), ['rounds-1', 'rounds-2']);
-  await home.setFilters({ sort: 'DATE', includeHidden: true });
+  await home.setFilters({ ...defaultRoundFilters, status: 'CLOSED', includeHidden: true, sort: 'AVERAGE', year: 2026, month: 11 });
   assert.notEqual(home.feed.scrollKey, rounds);
   assert.deepEqual(home.visible(), []);
   await home.advance(3);
-  assert.equal(home.calls.at(-1).includeHidden, true);
+  assert.deepEqual(home.calls.slice(-1).map(({ includeHidden, status, sort, month }) => ({ includeHidden, status, sort, month })), [
+    { includeHidden: true, status: 'CLOSED', sort: 'AVERAGE', month: '2026-12' },
+  ]);
+  await home.switchTo('active');
+  await home.setFilters({ ...defaultVotingFilters, status: 'ALL', sort: 'DEADLINE' });
+  assert.notEqual(home.feed.scrollKey, votes);
+  assert.deepEqual(home.visible(), []);
+  await home.advance(4);
+  await act(async () => home.feed.loadMore());
+  assert.deepEqual(home.calls.slice(-2).map(({ cursor, status, votingSort }) => [cursor, status, votingSort]),
+    [[undefined, 'ALL', 'DEADLINE'], ['second', 'ALL', 'DEADLINE']]);
 });
 
 test('Home rechecks an expired hidden viewport only when revisited and clears both windows on denial', async () => {

@@ -6,7 +6,7 @@ import { apiBaseUrl, termsVersion } from '@/api';
 import { AccountScreen } from '@/components/account-screen';
 import { ActionRow } from '@/components/action-row';
 import { TermsConsent } from '@/components/terms-consent';
-import { ActionFooter, Button, Notice, RowGroup, ScreenHeader, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, Divider, Notice, RowGroup, ScreenHeader, ScrollScreen } from '@/components/ui';
 import { crashReportingAvailable } from '@/crash-reporting';
 import { hapticSettingsAvailable } from '@/haptics';
 import { useProductAnalytics } from '@/product-analytics';
@@ -73,6 +73,7 @@ function SettingsContent() {
         <ActionRow icon="notifications-outline" label="Notification settings" onPress={() => open('/notifications')} />
         {hapticSettingsAvailable ? <ActionRow icon="vibrate" label="Haptic feedback" onPress={() => open('/settings/haptics')} /> : null}
       </RowGroup>
+      <View style={layout.sectionBreak}><Divider /></View>
       <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Privacy</Text>
       <RowGroup>
         <ActionRow icon="mail-outline" label="Download my data" onPress={() => open('/data-download')} />
@@ -82,6 +83,7 @@ function SettingsContent() {
         {analytics.choice?.available || analytics.choice?.enabled || analytics.pending || analytics.error
           ? <ActionRow icon="bar-chart-outline" label="Product analytics" onPress={() => open('/settings/analytics')} /> : null}
       </RowGroup>
+      <View style={layout.sectionBreak}><Divider /></View>
       <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Support</Text>
       <RowGroup>
         <>
@@ -122,7 +124,8 @@ function SettingsContent() {
 
 const layout = StyleSheet.create({
   signedInEmail: { marginBottom: spacing.lg },
-  heading: { marginTop: spacing.lg, marginBottom: spacing.sm },
+  sectionBreak: { marginTop: spacing.md },
+  heading: { marginTop: spacing.sm, marginBottom: spacing.sm },
   firstHeading: { marginTop: 0 },
   accountActions: { marginTop: spacing.lg },
 });

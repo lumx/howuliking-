@@ -5,7 +5,7 @@ import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from '
 import { CommonActions } from 'expo-router/react-navigation';
 import { createURL } from 'expo-linking';
 import { type FriendDecision, type FriendRequest, type PersonLookup } from '@howuliking/api-client';
-import { Button, ButtonRow, Divider, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScrollScreen, SearchEmpty, SearchField, SearchToggleButton, SectionHeading, Segments } from '@/components/ui';
+import { ActionFooter, Button, ButtonRow, Divider, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, ScrollScreen, SearchEmpty, SearchField, SearchToggleButton, SectionHeading, Segments } from '@/components/ui';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { exitScreen } from '@/components/done-button';
 import { IconSticker } from '@/components/gallery-art';
@@ -344,6 +344,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     {matches.loading && <ActivityIndicator accessibilityLabel="Searching accounts" color={colors.action} />}
     {canSearch && !matches.loading && !matches.error && !matches.items.length &&
       <SearchEmpty message="No matching accounts." onClear={() => setPeopleSearch('')} />}
+    {matches.items.length > 0 && <Divider />}
     {matches.items.map((person, index) => <Fragment key={person.id}>
       {index > 0 && <Divider />}
       <View style={styles.result}>
@@ -364,8 +365,10 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     </Fragment>)}
     {visibleRelationshipError && <Notice message={visibleRelationshipError.message} />}
     <PageControls page={matches} section />
-    <Button label="Share invite link" variant="ghost" busy={sharing} disabled={sharing || working} onPress={shareFriendLink} />
-    {shareError ? <Notice message={shareError} /> : null}
+    <ActionFooter>
+      <Button label="Share invite link" variant="ghost" busy={sharing} disabled={sharing || working} onPress={shareFriendLink} />
+      {shareError ? <Notice message={shareError} /> : null}
+    </ActionFooter>
   </ScrollScreen>;
 
   return (
@@ -409,7 +412,8 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
             </>
           }
           onEndReached={page.more}
-          renderSectionHeader={({ section }) => section.title ? <SectionHeading title={section.title} /> : null}
+          renderSectionHeader={({ section }) => section.title
+            ? <SectionHeading title={section.title} divided={section === sections[1]} /> : null}
           renderItem={({ item }) => 'request' in item ? (
             <FriendRequestCard request={item.request} incoming={item.request.recipient.id === user?.id}
               error={requestError?.id === item.request.id ? requestError.message : undefined}

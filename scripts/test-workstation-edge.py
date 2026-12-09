@@ -160,7 +160,10 @@ server {
 }
 """
     name = f"edge-check-{os.getpid()}-{time.time_ns()}"
-    with tempfile.TemporaryDirectory(prefix="workstation-edge-") as temp_name:
+    # Docker resolves bind paths from the host, outside the build mount namespace.
+    with tempfile.TemporaryDirectory(
+        prefix="workstation-edge-", dir=os.environ.get("RAM_BUILD_HOST_TMPDIR")
+    ) as temp_name:
         temp = Path(temp_name)
         tls, keys = temp / "tls", temp / "keys"
         confd, templates = temp / "conf.d", temp / "templates"
@@ -169,7 +172,11 @@ server {
         (temp / "nginx.conf").write_text(nginx_conf)
         (templates / "default.conf.template").write_text(origin_template)
         (confd / "edge-fixture.conf").write_text(fixture)
-        (keys / "public.jwks.json").write_text('{"keys":[]}\n')
+        # The container worker serves this public fixture under a different UID.
+        keys.chmod(0o755)
+        public_keys = keys / "public.jwks.json"
+        public_keys.write_text('{"keys":[]}\n')
+        public_keys.chmod(0o644)
         (temp / "admin-authorization.conf").write_text(
             'if ($http_authorization != "Bearer edge-fixture") { return 403; }\n'
         )

@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
 import type { Round, RoundResults } from '@howuliking/api-client';
 import { GalleryBack } from './gallery-art';
-import { Divider, ErrorState, Header, Notice, Screen, ScrollScreen } from './ui';
+import { Divider, ErrorState, Header, Notice, Screen, ScreenModal, ScrollScreen } from './ui';
 import { ActionRow } from './action-row';
 import { IndividualRating } from './round-ratings';
 import { themedStyles, useColors } from '@/theme';
@@ -15,7 +15,7 @@ export function SubmittedBallots({ round, ballots, error, onRetry, onClose }: {
   const back = selected ? () => setVoterId(undefined) : onClose;
   const styles = useStyles();
   const colors = useColors();
-  return <Modal visible onRequestClose={back} presentationStyle="fullScreen">
+  return <ScreenModal visible onRequestClose={back} presentationStyle="fullScreen">
     <View style={styles.fill}>
       <View collapsable={false} style={[styles.fill, selected && styles.hidden]} pointerEvents={selected ? 'none' : 'auto'}
         importantForAccessibility={selected ? 'no-hide-descendants' : 'auto'}
@@ -40,7 +40,7 @@ export function SubmittedBallots({ round, ballots, error, onRetry, onClose }: {
         </ScrollScreen>
       </View>}
     </View>
-  </Modal>;
+  </ScreenModal>;
 }
 const useStyles = themedStyles(colors => ({
   fill: { flex: 1 },

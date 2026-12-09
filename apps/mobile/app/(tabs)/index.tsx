@@ -4,11 +4,12 @@ import { Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { CommonActions } from 'expo-router/react-navigation';
 import { FeedList } from '@/components/feed-cards';
-import { defaultRoundFilters, FeedFilters, feedViews, roundFilterSummary, type HomeView } from '@/components/feed-filters';
+import { FeedFilters } from '@/components/feed-filters';
+import { defaultHomeFilters, feedViews, homeFilterSummary, type HomeFilters, type HomeView } from '@/home-filters';
 import { Bulletin, IconSticker, Wordmark } from '@/components/gallery-art';
 import { GalleryIcon } from '@/components/gallery-icon';
 import { ActionRow } from '@/components/action-row';
-import { Button, Card, IconButton, KeyboardLayout, Notice, Screen, SearchToggleButton, Segments } from '@/components/ui';
+import { Button, Card, IconButton, KeyboardLayout, Notice, Screen, Segments } from '@/components/ui';
 import { roundPhotoProgress, useRoundUpload } from '@/round-upload';
 import { PhotoProgressBar } from '@/components/photo-progress-bar';
 import { readRoundDraft, type RoundDraft } from '@/round-draft';
@@ -36,31 +37,30 @@ function HomeScreen({ accountId }: { accountId?: string }) {
   const styles = useStyles();
   const { view: viewParam } = useLocalSearchParams<{ view?: string }>();
   const [view, setView] = useState<HomeView>(viewParam === 'rounds' ? 'rounds' : 'active');
-  const [roundFilters, setRoundFilters] = useState(defaultRoundFilters);
+  const [homeFilters, setHomeFilters] = useState(defaultHomeFilters);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [searchState, setSearchState] = useState<'closed' | 'open' | 'focus'>('closed');
-  const searchOpen = searchState !== 'closed';
-  const feed = useHomeFeed(view, roundFilters);
+  const filters = homeFilters[view];
+  const feed = useHomeFeed(view, filters);
   const upload = useRoundUpload();
   const [draft, setDraft] = useState<RoundDraft>();
   const photoProgress = roundPhotoProgress(upload.progress);
   const showingRounds = view === 'rounds';
   const resumableDraft = showingRounds && !upload.pending && !upload.loading ? draft : undefined;
-  const summary = showingRounds ? roundFilterSummary(roundFilters) : '';
+  const summary = homeFilterSummary(filters);
   const emptyHome = feed.ready && !feed.error && !feed.sections.length && !feed.hasMore && !feed.search.trim() && !summary;
   const friends = useDirectory('friends', '', emptyHome);
   const noFriends = emptyHome && !friends.loading && !friends.error && !friends.items.length && !friends.hasMore;
-  const searchFilter = showingRounds ? {
+  const searchFilter = {
     label: summary ? 'Filters applied' : 'Filters', active: Boolean(summary), summary,
     testID: testIds.home.filters, onPress: () => setFiltersOpen(true),
-  } : undefined;
+  };
+  const applyFilters = (next: HomeFilters) => setHomeFilters(current => ({ ...current, [next.view]: next }));
 
   useFocusEffect(useCallback(() => {
     if (viewParam === 'todo' || viewParam === 'history') {
       navigation.dispatch(CommonActions.setParams({ view }));
       router.push('/activity');
     } else if (viewParam === 'active' || viewParam === 'rounds') {
-      if (viewParam === 'rounds') setSearchState(current => current === 'focus' ? 'open' : current);
       setView(viewParam);
     }
   }, [navigation, router, view, viewParam]));
@@ -99,8 +99,7 @@ function HomeScreen({ accountId }: { accountId?: string }) {
       </> : undefined}
       feed={feed}
       view={view}
-      searchVisible={showingRounds || searchOpen}
-      focusSearch={!showingRounds && searchState === 'focus'}
+      searchVisible
       searchFilter={searchFilter}
       afterSearch={!emptyHome && resumableDraft ? (
         <ActionRow icon={resumableDraft.publishPending ? 'time-outline' : 'pencil-outline'}
@@ -110,8 +109,9 @@ function HomeScreen({ accountId }: { accountId?: string }) {
       ) : undefined}
       emptyContent={emptyHome ? (showingRounds && upload.pending ? <></>
         : <HomeEmpty view={view} noFriends={noFriends} draft={resumableDraft} />) : undefined}
-      emptyAction={summary ? { label: 'Clear filters', onPress: () => setRoundFilters(defaultRoundFilters) } : undefined}
-      emptyTitle={showingRounds ? 'No matching rounds' : 'Nothing to vote on yet'}
+      emptyAction={summary ? { label: 'Clear filters', onPress: () => applyFilters(defaultHomeFilters[view]) } : undefined}
+      emptyTitle={showingRounds ? 'No matching rounds' : filters.status === 'CLOSED' ? 'No closed invitations'
+        : summary ? 'No matching invitations' : 'Nothing to vote on yet'}
       emptyDetail={summary ? 'Try changing your filters.' : undefined}
     />
   );
@@ -120,10 +120,6 @@ function HomeScreen({ accountId }: { accountId?: string }) {
       <View style={styles.header}>
         <Wordmark />
         <View style={styles.headerActions}>
-          {!showingRounds && <SearchToggleButton label="Search rounds" open={searchOpen} onPress={() => {
-              if (searchOpen) feed.setSearch('');
-              setSearchState(searchOpen ? 'closed' : 'focus');
-            }} />}
           <View style={styles.bell}>
             <IconButton label={bellLabel} icon="notifications-outline" testID={testIds.home.activity}
               onPress={() => {
@@ -148,9 +144,9 @@ function HomeScreen({ accountId }: { accountId?: string }) {
         </View>
       </KeyboardLayout>
 
-      {filtersOpen && showingRounds ? (
-        <FeedFilters filters={roundFilters} onClose={() => setFiltersOpen(false)} onApply={(nextFilters) => {
-          setRoundFilters(nextFilters);
+      {filtersOpen ? (
+        <FeedFilters key={view} filters={filters} onClose={() => setFiltersOpen(false)} onApply={(nextFilters) => {
+          applyFilters(nextFilters);
           setFiltersOpen(false);
         }} />
       ) : null}

@@ -1,6 +1,6 @@
 const journeys = [
   {name:'Rounds', start:['home','bell','result'], screens:[
-    ['home','Home','The bell stays at the top right in both Home views. Open it to find Jules’s invite.'],
+    ['home','Home','Try Closed or All in the voting filters. Switch to My rounds to filter the rounds you hosted.'],
     ['bell','Notifications','Open an invite or friend request. To try a failed page, load earlier notifications, then retry.'],
     ['result','Saved round','Read the average and say how many people voted, then find the score you personally gave.'],
     ['ballot','Vote','Try a zero and leave another question unanswered. Review becomes available after every answer.'],
@@ -83,7 +83,7 @@ const summaryCards = (v, host, state) => {
     '</div></div></article>'+
     (host?'<h3>Live results</h3>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join('')+row('View ballots','3 submitted','namedBallots','friends'):
      '<h3>Your ratings</h3>'+prompts.map((q,i)=>read(q,values[i]+' / 5')).join('')+'<p class="hint">Jules can see your name and scores.</p>'+
-     (visible?'<p class="section">Group averages</p>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join(''):''));
+     (visible?'<h3 class="section section-break">Group averages</h3>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join(''):''));
 };
 function banner(label,art){return '<div class="bulletin destination-banner">'+sticker(art)+title(label)+'</div>';}
 function glyphBanner(label,glyph){return '<div class="bulletin destination-banner"><span class="banner-glyph">'+icon(glyph)+'</span>'+title(label)+'</div>';}
@@ -158,7 +158,7 @@ function galleryDirectory(v,q){
    }):favourites?smallPack(p,action,[sort===3?uses:count?'Template rating '+average.toFixed(1)+' out of 5':'',rateAction].filter(Boolean).join(' · '),attrs):compact)+heart+chevron+'</div>'+
    (open?directoryRatingSection(v,p)+templateQuestions(p)+directoryPreviewActions(v,p):'')+'</article>';
  }).join('');
- return results?'<p class="section">'+(favourites?'Favourited listings':'From the directory')+'</p>'+results:
+ return results?'<p class="section section-break">'+(favourites?'Favourited listings':'From the directory')+'</p>'+results:
   notice(favourites?'No matching favourites.':'No matching templates.')+
   (q||v.directoryTags.length||v.directoryMinRating||directoryFilterActive(v)?button('Clear search and filters','clearDirectoryFilters','secondary'):'');
 }
@@ -180,7 +180,7 @@ function templateSortDialog(v){
    const active=v.directoryTags.includes(tag);
    return button(icon(active?'check':tag.toLowerCase())+tag,'directoryTag-'+tag,'secondary filter-chip','aria-pressed="'+active+'"'+
     (!active&&v.directoryTags.length===3?' disabled':''));
-  }).join('')+'</div>').join('')+'</section></div>'+button('Done','closeDirectorySort','ghost')+'</div></div>';
+  }).join('')+'</div>').join('')+'</section></div><div class="form-actions">'+button('Done','closeDirectorySort','ghost')+'</div></div></div>';
 }
 function eventRow(person,label,detail,action,when){
   return '<button class="eventrow" data-act="'+action+'">'+avatar(person)+'<span><strong>'+esc(label)+'</strong><small>'+esc(detail)+'</small>'+
@@ -203,15 +203,75 @@ function hostedRound(title, count, invited, time, action){
     button(icon('down'),'roundOptions-'+action,'hosted-options','aria-label="Options for '+esc(title)+'"')+
     '<img class="hosted-thumbnail" src="'+photo+'" alt=""></article>';
 }
+const homeStatuses = ['Open','Closed','All'];
+const homeSorts = [['Newest first','Oldest first','Earliest deadline'],['Newest first','Highest participation','Highest average']];
+const homeDefaults = [{status:'Open',sort:0},{status:'All',sort:0,period:'',hidden:false}];
+const homePeriods = ['','2026','November 2026','December 2026'];
+function homeFilterSummary(v){
+  const {status,sort,period,hidden}=v.homeFilters[v.homeTab];
+  return [status!==homeDefaults[v.homeTab].status?(status==='All'?'Open and closed':status+' only'):'',
+    sort?homeSorts[v.homeTab][sort]:'',period,hidden?'Includes hidden':''].filter(Boolean).join(' · ');
+}
+function homeFilterDialog(v){
+  const draft=v.homeFilterDraft, title=v.homeTab?'Round filters':'Voting filters';
+  return '<div class="template-overlay home-filter-overlay"><div class="template-dialog home-filter-dialog" role="dialog" aria-modal="true" aria-label="'+title+'">'+
+    '<header><h3>'+title+'</h3>'+button(icon('close'),'closeHomeFilters','ghost','aria-label="Close filters"')+'</header><div class="home-filter-body">'+
+    '<h4>Voting status</h4><div class="mock-tags">'+homeStatuses.map(status=>button(status,'homeStatus-'+status,
+      'secondary filter-chip','aria-pressed="'+(status===draft.status)+'"')).join('')+'</div>'+
+    '<h4 class="filter-break">Sort by</h4><div class="choice-list">'+homeSorts[v.homeTab].map((sort,index)=>
+      '<label class="pick"><span>'+sort+'</span><input type="radio" name="home-sort-'+v.key+'" data-home-sort="'+index+'" '+(index===draft.sort?'checked':'')+'></label>').join('')+'</div>'+
+    (v.homeTab?'<h4 class="filter-break">Date</h4><div class="mock-tags">'+homePeriods.map((period,index)=>
+      button(period||'All years','homePeriod-'+index,'secondary filter-chip','aria-pressed="'+(period===draft.period)+'"')).join('')+'</div>'+
+      '<div class="filter-break"><label class="pick"><span>Include hidden rounds</span><input type="checkbox" data-home-hidden '+(draft.hidden?'checked':'')+'></label></div>':'')+
+    '</div><div class="home-filter-actions filter-break">'+button('Reset','resetHomeFilters','ghost')+button('Apply filters','applyHomeFilters')+'</div></div></div>';
+}
+function homeResults(v){
+  const {status,sort,period,hidden}=v.homeFilters[v.homeTab];
+  const title=v.committed?.title??'Karaoke encore';
+  const closedTitle='Friday night karaoke with friends';
+  const entries=v.homeTab?[
+    {title,status:'Open',period:'December 2026',participation:v.committed?0:0.6,average:v.committed?0:4.2,action:'hostresult',
+      html:hostedRound(title,v.committed?0:3,v.committed?.to.length??5,'2d 4h left','hostresult')},
+    {title:closedTitle,status:'Closed',period:'November 2026',participation:0.4,average:4.5,action:'closed',
+      html:hostedRound(closedTitle,2,5,undefined,'closed')},
+  ]:[
+    ...(!v.submitted?[{title:'Friday night set',host:'Jules',status:'Open',html:invite(v)}]:[]),
+    {title:'Throwback playlist',host:'Jules',status:'Closed',html:eventRow('Jules','Throwback playlist','Hosted by Jules · Voting ended','missed')},
+  ];
+  const query=v.homeSearches[v.homeTab].trim().toLowerCase();
+  const matches=entries.filter(entry=>(status==='All'||entry.status===status)&&
+    (!v.homeTab||((!period||entry.period.endsWith(period))&&(hidden||!v.hiddenHosted.has(entry.action))))&&
+    (entry.title+' '+(entry.host??'')).toLowerCase().includes(query));
+  if(v.homeTab&&sort)matches.sort((a,b)=>sort===1?b.participation-a.participation:b.average-a.average);
+  if(!v.homeTab&&sort===1)matches.reverse();
+  if(v.homeTab&&matches.length){
+    let previous;
+    return matches.map(entry=>{
+      const percent=Math.floor(entry.participation*10)*10;
+      const average=Math.floor(entry.average*2)/2;
+      const heading=sort===1?percent+'–'+(percent+9)+'%':sort===2?(average?
+        average.toFixed(1)+'–'+(average+0.4).toFixed(1)+' stars':'No ratings yet'):
+        homePeriods.indexOf(period)>1?'':entry.period;
+      const boundary=heading===previous?'':heading?'<h3 class="section section-break">'+esc(heading)+'</h3>':'<div class="section-break"></div>';
+      previous=heading;
+      return boundary+entry.html;
+    }).join('');
+  }
+  const plainInvitations=!v.homeTab&&matches.length&&(v.submitted||status==='Closed'||v.homeSearches[v.homeTab].trim());
+  return (plainInvitations?'<div class="section-break"></div>':'')+matches.map(entry=>entry.html).join('') || notice(query?'No matching results.':status==='Closed'&&!v.homeTab?'No closed invitations.':'No matching rounds.')+
+    (homeFilterSummary(v)?button('Clear filters','clearHomeFilters','secondary'):'');
+}
 function home(v){
   const title=v.committed?.title??'Karaoke encore';
   const closedTitle='Friday night karaoke with friends';
-  const hosted=(!v.hiddenHosted.has('hostresult')?hostedRound(title,v.committed?0:3,v.committed?.to.length??5,'2d 4h left','hostresult'):'')+
-    (!v.hiddenHosted.has('closed')?hostedRound(closedTitle,2,5,undefined,'closed'):'');
   const options=v.roundOptions?'<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Hide round?">'+
     '<h3>Hide round?</h3><p class="sub">'+esc(v.roundOptions==='closed'?closedTitle:title)+' will be hidden from My rounds.</p>'+
     button('Hide round','hideHostedRound')+button('Cancel','cancelRoundOptions','ghost')+'</div></div>':'';
-  return v.homeTab?hosted+options:v.submitted?notice('You’re all caught up. Find your saved ratings in Profile → Your activity.'):invite(v);
+  const summary=homeFilterSummary(v);
+  return searchControls(v.homeTab?'Search rounds':'Search invitations','homeSearch',v.homeSearches[v.homeTab],
+    button(icon('settings'),'openHomeFilters','search-filter','aria-label="'+(summary?'Filters applied':'Filters')+'" aria-pressed="'+Boolean(summary)+'"'),
+    summary?'<p class="search-summary">'+esc(summary)+'</p>':'')+
+    '<div data-home-results>'+homeResults(v)+'</div>'+options+(v.homeFilterDraft?homeFilterDialog(v):'');
 }
 function notifications(v){
   return banner('Notifications','bell-sticker')+'<p class="section">Today</p>'+eventRow('Jules','Friday night set',v.submitted?'Jules · Ratings saved':'Jules invited you to vote',v.submitted?'result':'ballot','10:42 AM')+
@@ -223,7 +283,7 @@ function warningCopy(message,attributes=''){
 }
 function earlierNotifications(v){
  const messageId=v.key+'-earlier-error';
- if(v.earlierPage==='loaded')return '<p class="section">Earlier</p>'+eventRow('Sam','Karaoke encore','Your round · A friend voted','hostresult','Nov 18');
+ if(v.earlierPage==='loaded')return '<p class="section section-break">Earlier</p>'+eventRow('Sam','Karaoke encore','Your round · A friend voted','hostresult','Nov 18');
  if(v.earlierPage==='failed')return warningCopy('Couldn’t load earlier notifications.','id="'+messageId+'"')+
    button('Try again','loadEarlier','secondary','aria-describedby="'+messageId+'"');
  return button('Load earlier notifications','loadEarlier','secondary');
@@ -244,7 +304,7 @@ function showFieldErrors(v,errors){
 }
 function voting(v,review){
   const complete=v.votes.every(x=>x!==null);
-  return title(review?'Review your ratings':'Friday night set')+'<div class="hrow" style="gap:10px"><img class="tinyphoto" src="'+photo+'" alt="Microphone from the round"><p class="sub">'+(review?'Friday night set · ':'')+'Hosted by Jules</p></div>'+
+  return title(review?'Review your ratings':'Friday night set')+'<div class="hrow" style="gap:10px"><img class="tinyphoto" src="'+photo+'" alt="Microphone from the round"><p class="sub">'+(review?'Friday night set · ':'')+'Hosted by Jules</p></div><div class="form-break"></div>'+
     prompts.map((q,i)=>{
       const val=v.votes[i];
       if(review)return read(q,val===null?'Unanswered':val+' / 5');
@@ -275,7 +335,7 @@ function lookupResult(v){
 }
 function requests(v){
  const received=v.request==='pending'?eventRow('River','River','@river · Friend request','requestDetail'):notice('No incoming requests.');
- const sent=v.sentRequest?'<p class="section">Sent</p>'+items(['Casey'])+button('Cancel request','cancelRequest','secondary'):'';
+ const sent=v.sentRequest?'<p class="section'+(v.request==='pending'?' section-break':'')+'">Sent</p>'+items(['Casey'])+button('Cancel request','cancelRequest','secondary'):'';
  return '<p class="section">Received</p>'+received+sent;
 }
 const storageOptions=[['On this phone','On this phone'],['Private online','Private online'],['Anyone signed in with the link','Link access'],['Public directory','Listed publicly']];
@@ -330,25 +390,32 @@ function linkLanding(isFriend){
  return identityCard()+title(isFriend?'Friend invitation':'Shared template')+notice(isFriend?'Sign in to open this friend invitation.':'Sign in to see the questions and use them in a round.')+button('Continue with email','signIn');
 }
 const defaultClosingMinutes=14*24*60;
+const timerRangeMessage='Choose a timer from 1 minute to 14 days, with up to 23 hours and 59 minutes per day.';
 const closingParts=minutes=>[Math.floor(minutes/1440),Math.floor(minutes%1440/60),minutes%60];
 const closingDateInput=date=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
 const closingShortcut=minutes=>closingDateInput(new Date(Math.ceil((Date.now()+Math.max(1,minutes*60000))/60000)*60000));
+function closingTimer(v){
+ if([...v.el.querySelectorAll('[data-closing-part]')].some(input=>!input.validity.valid))return NaN;
+ return v.closingParts[0]*1440+v.closingParts[1]*60+Number(v.closingParts[2]);
+}
 function closingLabel(v){
  if(v.roundDeadline)return new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(v.roundDeadline));
- const duration=closingParts(v.roundTimer);
+ const duration=closingParts(v.roundTimer??defaultClosingMinutes);
  return duration.map((value,i)=>value?value+' '+['day','hour','minute'][i]+(value===1?'':'s'):'').filter(Boolean).join(' ')+' after publication';
 }
 function closingDialog(v){
  const date=v.closingChoice==='date';
  return '<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Voting closes">'+
   '<header><h3>Voting closes</h3></header>'+switcher(['Timer','Date and time'],Number(date),'closingMode-')+
-  (date?'<label class="field">Local date and time<input type="datetime-local" data-closing-date value="'+esc(v.closingDate)+'" min="'+closingShortcut(0)+'" required></label>'+
-   '<p class="sub">Close in</p><div class="closing-shortcuts date-shortcuts">'+[5,10,15].map(n=>button(n+' min','closingShortcut-'+n,'secondary')).join('')+'</div>':
-   '<p class="sub">The timer starts when the round publishes.</p><div class="closing-shortcuts">'+
-   [[15,'15 min'],[60,'1 hour'],[1440,'1 day'],[defaultClosingMinutes,'14 days']].map(([n,label])=>button(label,'closingPreset-'+n,'secondary')).join('')+
-   '</div><div class="closing-fields">'+v.closingParts.map((n,i)=>'<label class="field">'+['Days','Hours','Minutes'][i]+
-    '<input type="number" min="0" max="'+[14,23,59][i]+'" step="1" value="'+esc(n)+'" data-closing-part="'+i+'"></label>').join('')+'</div>')+
-  '<p class="sub" data-closing-error></p>'+button(date?'Set closing time':'Set timer','saveClosing')+button('Cancel','cancelClosing','ghost')+'</div></div>';
+  (date?'<p class="sub">Close in</p><div class="closing-shortcuts">'+
+   [[15,'15 min'],[60,'1 hour'],[1440,'1 day'],[10080,'7 days']].map(([n,label])=>button(label,'closingShortcut-'+n,'secondary')).join('')+'</div>'+
+   '<label class="field filter-break">Local date and time<input type="datetime-local" data-closing-date value="'+esc(v.closingDate)+'" min="'+closingShortcut(0)+'" required></label>':
+   '<p class="sub">The timer starts when the round is published.</p><div class="closing-fields">'+
+   v.closingParts.map((n,i)=>'<label class="field">'+['Days','Hours','Minutes'][i]+
+    '<input type="number" min="0" max="'+[14,23,59][i]+'" step="1" value="'+esc(n)+'" data-closing-part="'+i+'"></label>').join('')+
+   '</div><div class="closing-shortcuts filter-break">'+
+   [[5,'5 min'],[15,'15 min'],[60,'1 hour'],[180,'3 hours']].map(([n,label])=>button('+'+label,'addClosingTime-'+n,'secondary')).join('')+'</div>')+
+  '<p class="sub" data-closing-error></p><div class="form-actions">'+button(date?'Set closing time':'Set timer','saveClosing')+'</div>'+button('Cancel','cancelClosing','ghost')+'</div></div>';
 }
 function galleryScreen(v,s){
  switch(s){
@@ -364,7 +431,7 @@ function galleryScreen(v,s){
  case 'friends':return banner('Friends','friend-sticker')+switcher(['Your friends','Requests'],v.friendsTab,'fr-')+button('Add friends','addFriend')+(v.friendsTab?requests(v):items(eligiblePeople(v)));
  case 'requestDetail':return title('Friend request')+avatar('River')+'<h3>River</h3><p class="sub">@river</p>'+button('Accept request','resolve-accept')+button('Decline request','resolve-decline','secondary');
  case 'addFriend':return banner('Add friends','friend-sticker')+searchControls('Name or username','lookup',v.lookup)+'<div data-lookup-result aria-live="polite">'+lookupResult(v)+'</div>'+
-    button('Share invite link','shareFriendLink','share-link')+'<div data-share-feedback role="status"></div>';
+    '<div class="form-actions">'+button('Share invite link','shareFriendLink','share-link')+'<div data-share-feedback role="status"></div></div>';
  case 'groups':return banner('Groups','group-sticker')+button('New group','newGroup')+v.savedGroups.map((g,i)=>'<button class="groupTile" data-act="group-'+i+'"><span><strong>'+esc(g.name)+'</strong><small>'+g.members.length+' members</small></span>'+icon('chev')+'</button>').join('');
  case 'members':return groupDetail(v,false);
  case 'editGroup':return groupDetail(v,true);
@@ -384,30 +451,30 @@ function galleryScreen(v,s){
   '<div class="sending-ring" role="progressbar" aria-label="Round progress" aria-valuenow="65"></div></div>'+
   stepList([{label:'Prepare photo'},{label:'Upload and send round',detail:'Uploading photo'}],1);
  case 'landing':return identityCard()+title('Round invitation')+'<p class="sub">Sign in to open this invitation.</p>'+button('Continue with email','signIn');
- case 'signIn':return identityCard()+title('Sign in')+field('Email address',v.email,'sampleEmail')+button('Email me a code','requestSampleCode');
- case 'verifyCode':return title('Check your email')+'<p class="sub">Enter the six-digit code for '+esc(v.email)+'.</p>'+formField(v,'Verification code',v.code,'sampleCode')+button('Verify email','verifySample')+button('Use a different email','signIn','secondary');
- case 'setup':return title('Set up your profile')+avatar(v.name)+'<p class="hint">A profile photo is optional.</p>'+formField(v,'Display name',v.name,'setupName')+formField(v,'Username',v.username,'setupHandle')+button('Continue to invitation','finishSetup');
+ case 'signIn':return identityCard()+title('Sign in')+field('Email address',v.email,'sampleEmail')+'<div class="form-actions">'+button('Email me a code','requestSampleCode')+'</div>';
+ case 'verifyCode':return title('Check your email')+'<p class="sub">Enter the six-digit code for '+esc(v.email)+'.</p>'+formField(v,'Verification code',v.code,'sampleCode')+'<div class="form-actions">'+button('Verify email','verifySample')+button('Use a different email','signIn','secondary')+'</div>';
+ case 'setup':return title('Set up your profile')+avatar(v.name)+'<p class="hint">A profile photo is optional.</p><div class="form-break"></div>'+formField(v,'Display name',v.name,'setupName')+formField(v,'Username',v.username,'setupHandle')+'<div class="form-actions">'+button('Continue to invitation','finishSetup')+'</div>';
  case 'unavailable':return title('Round unavailable')+'<div class="error-recovery">'+
    warningCopy('Open the link with the account your friend invited, or ask them for a new invitation.')+
    button('Go to Home','tab-home','secondary')+'</div>';
  case 'settings':return title('Settings and privacy')+(v.emailChanged?notice('Email changed.'):'')+
   contentGroup('Account',row('Edit profile','','edit','person')+row('Change email','','changeEmail')+row('Notification settings','','preferences','bell'))+
-  contentGroup('Privacy',row('Blocked accounts','','blocked')+row('Diagnostic sharing','','diagnostics')+row('Product analytics','','analytics'))+
+  contentGroup('Privacy',row('Blocked accounts','','blocked')+row('Diagnostic sharing','','diagnostics')+row('Product analytics','','analytics'),true)+
   '<div class="form-actions">'+button('Delete account','deleteAccount','warnBtn','data-danger')+'</div>';
  case 'blocked':return title('Blocked accounts')+(v.unblocked?notice('No blocked accounts.'):eventRow('Kai','Kai','@kai · Blocked','unblockConfirm'));
  case 'unblockConfirm':return title('Unblock Kai?')+notice('Either of you can send a new friend request after unblocking.')+button('Unblock','unblockSample')+button('Keep blocked','back','secondary');
- case 'changeEmail':return title('Change email')+formField(v,'New email address',v.nextEmail,'nextEmail')+button('Send verification codes','changeCodes');
+ case 'changeEmail':return title('Change email')+formField(v,'New email address',v.nextEmail,'nextEmail')+'<div class="form-actions">'+button('Send verification codes','changeCodes')+'</div>';
  case 'currentEmailCode':
  case 'newEmailCode':{
    const current=s==='currentEmailCode';
    return title('Change email')+stepList([{label:'Verify current email',detail:current?'':v.email},{label:'Verify new email'}],current?0:1)+
      '<p class="sub">Enter the code sent to '+esc(current?v.email:v.nextEmail)+'.</p>'+
      formField(v,current?'Code for current email':'Code for new email',v.addressCode,'addressCode')+
-     (v.resentEmailCode?notice('A new code is on its way.'):'')+
-     button('Verify email','verifyAddress')+button('Send another code','resendAddressCode','secondary');
+     '<div class="form-actions">'+(v.resentEmailCode?notice('A new code is on its way.'):'')+
+     button('Verify email','verifyAddress')+button('Send another code','resendAddressCode','secondary')+'</div>';
  }
  case 'diagnostics':return title('Diagnostic sharing')+['App diagnostics','Crash reports'].map((x,i)=>'<div class="diagnostic-choice"><label class="pick"><span>'+x+'</span><input type="checkbox" data-localtoggle="'+i+'" '+(v.diag[i]?'checked':'')+'></label></div>').join('');
- case 'analytics':return title('Product analytics')+notice('Allow measurement of product use for this account. Turn it off to erase linked measurements.')+button(v.analytics?'Turn off and erase analytics':'Allow analytics','toggleAnalytics','secondary');
+ case 'analytics':return title('Product analytics')+notice('Allow measurement of product use for this account. Turn it off to erase linked measurements.')+'<div class="form-actions">'+button(v.analytics?'Turn off and erase analytics':'Allow analytics','toggleAnalytics','secondary')+'</div>';
  case 'deleteAccount':return title('Delete account')+notice('Deleting your account removes your profile, rounds and ratings. The app asks you to verify your identity first.')+button('Keep account','settings','secondary')+'<p class="hint">Identity verification and deletion are outside this sample.</p>';
  case 'activity':return glyphBanner('Your activity','time')+eventRow('Jules','Friday night set','Jules · Your ratings saved','result');
  default:return undefined;
@@ -416,26 +483,28 @@ function galleryScreen(v,s){
 function galleryAction(v,action){
  if(action==='openClosing'||action==='cancelClosing'||action.startsWith('closingMode-')){
    if(action==='openClosing'){
-     v.closingChoice=v.roundDeadline?'date':'timer';v.closingParts=closingParts(v.roundTimer);
+     v.closingChoice=v.roundDeadline?'date':'timer';v.closingParts=closingParts(v.roundTimer??0);
      v.closingDate=v.roundDeadline??closingShortcut(defaultClosingMinutes);
    }else if(action==='cancelClosing')v.closingChoice=undefined;
    else v.closingChoice=action==='closingMode-1'?'date':'timer';
    render(v);return true;
  }
- if(action.startsWith('closingPreset-')||action.startsWith('closingShortcut-')){
+ if(action.startsWith('addClosingTime-')||action.startsWith('closingShortcut-')){
    const [kind,minutes]=action.split('-');
-   if(kind==='closingPreset')v.closingParts=closingParts(Number(minutes));
-   else v.closingDate=closingShortcut(Number(minutes));
+   if(kind==='addClosingTime'){
+     const timer=closingTimer(v)+Number(minutes);
+     if(!(timer<=defaultClosingMinutes)){v.el.querySelector('[data-closing-error]').textContent=timerRangeMessage;return true;}
+     v.closingParts=closingParts(timer);
+   }else v.closingDate=closingShortcut(Number(minutes));
    render(v);return true;
  }
  if(action==='saveClosing'){
-   const timer=v.closingParts[0]*1440+v.closingParts[1]*60+Number(v.closingParts[2]);
+   const timer=closingTimer(v);
    const error=v.closingChoice==='date'?(!(Date.parse(v.closingDate)>Date.now())?'Choose a closing date and time in the future.':''):
-    (timer<1||timer>defaultClosingMinutes||[...v.el.querySelectorAll('[data-closing-part]')].some(input=>!input.validity.valid)?
-     'Set a voting timer between 1 minute and 14 days.':'');
+    (!(timer>=1&&timer<=defaultClosingMinutes)?timerRangeMessage:'');
    if(error){v.el.querySelector('[data-closing-error]').textContent=error;return true;}
-   if(v.closingChoice==='date')v.roundDeadline=v.closingDate;
-   else{v.roundTimer=timer;v.roundDeadline=undefined;}
+   v.roundDeadline=v.closingChoice==='date'?v.closingDate:undefined;
+   v.roundTimer=v.closingChoice==='timer'&&timer!==defaultClosingMinutes?timer:undefined;
    v.closingChoice=undefined;render(v);return true;
  }
  if(action==='shareFriendLink'){
@@ -456,6 +525,22 @@ function galleryAction(v,action){
  if(action.startsWith('personBallot-')){
    const i=Number(action.split('-')[1]);v.selectedPerson=['Milo Park','Sam','Noor'][i];
    v.personScores=[[4,5,4],[4,5,5],[4,4,3]][i];go(v,'individual');return true;
+ }
+ if(action==='openHomeFilters'){
+   v.homeFilterDraft={...v.homeFilters[v.homeTab]};render(v);
+   v.el.querySelector('[data-act="closeHomeFilters"]').focus({preventScroll:true});return true;
+ }
+ if(['applyHomeFilters','closeHomeFilters','clearHomeFilters'].includes(action)){
+   if(action==='applyHomeFilters')v.homeFilters[v.homeTab]=v.homeFilterDraft;
+   if(action==='clearHomeFilters')v.homeFilters[v.homeTab]={...homeDefaults[v.homeTab]};
+   v.homeFilterDraft=undefined;render(v);
+   v.el.querySelector('[data-act="openHomeFilters"]').focus({preventScroll:true});return true;
+ }
+ if(action==='resetHomeFilters'||action.startsWith('homeStatus-')||action.startsWith('homePeriod-')){
+   if(action==='resetHomeFilters')v.homeFilterDraft={...homeDefaults[v.homeTab]};
+   if(action.startsWith('homeStatus-'))v.homeFilterDraft.status=action.slice('homeStatus-'.length);
+   if(action.startsWith('homePeriod-'))v.homeFilterDraft.period=homePeriods[Number(action.slice('homePeriod-'.length))];
+   render(v);v.el.querySelector('[data-act="'+action+'"]').focus({preventScroll:true});return true;
  }
  if(action.startsWith('roundOptions-')){v.roundOptions=action.slice('roundOptions-'.length);render(v);return true;}
  if(action==='hideHostedRound'||action==='cancelRoundOptions'){
@@ -632,6 +717,13 @@ function galleryAction(v,action){
 }
 function galleryInput(v,target){
  const {field,pick,localtoggle}=target.dataset;
+ if(field==='homeSearch'){
+   v.homeSearches[v.homeTab]=target.value;
+   v.el.querySelector('[data-home-results]').innerHTML=homeResults(v);
+   return true;
+ }
+ if(target.dataset.homeSort!==undefined){v.homeFilterDraft.sort=Number(target.dataset.homeSort);return true;}
+ if(target.dataset.homeHidden!==undefined){v.homeFilterDraft.hidden=target.checked;return true;}
  if(target.dataset.closingPart!==undefined){v.closingParts[Number(target.dataset.closingPart)]=target.value;return true;}
  if(target.dataset.closingDate!==undefined){v.closingDate=target.value;return true;}
  if(field && v.fieldErrors[field]){
@@ -671,7 +763,8 @@ function setScreen(index,key){
    directoryFavourites:new Set(),directoryPreview:null,directoryTags:[],defaultDirectorySort:3,discoverSort:undefined,
    directorySaves:new Set(),directoryRatings:new Map(),savedDirectoryCopy:undefined,sharedDirectoryTemplate:undefined,
    favouriteSort:1,searchSort:undefined,templateSortOpen:false,
-   roundTimer:defaultClosingMinutes,roundDeadline:undefined,closingChoice:undefined,hiddenHosted:new Set(),roundOptions:undefined,
+   homeFilters:homeDefaults.map(filters=>({...filters})),homeSearches:['',''],homeFilterDraft:undefined,
+   roundTimer:undefined,roundDeadline:undefined,closingChoice:undefined,hiddenHosted:new Set(),roundOptions:undefined,
    groupName:key==='newGroup'?'':groups[0].name,groupEdits:new Set(key==='newGroup'?[]:groups[0].members),draftPrompts:[...prompts],
    committed:key==='sent'?{title:'Friday night set',to:['Jules','Sam']}:null
  });

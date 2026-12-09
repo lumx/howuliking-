@@ -57,7 +57,7 @@ test('demo fixtures and saved edits survive a cold restart with scores, counts a
   assert.equal(saved.templates.some(item => item.id === initial.templates[0].id), false);
   assert.deepEqual(saved.profile, profile);
   assert.equal(saved.notificationPreferences.roundInvites, false);
-  const feed = demoFeedItems(saved.rounds, 'submitted', '', { sort: 'DATE', includeHidden: false });
+  const feed = demoFeedItems(saved.rounds, 'submitted', '');
   assert.equal(feed[0].entityId, warmup.round.id);
 });
 
@@ -130,8 +130,8 @@ test('a local publication persists the photos’ key, exact audience and deadlin
   assert.equal(saved.round.closesAt.getTime(), now + 120_000);
   assert.equal(currentDemoRound(saved, now + 119_999).round.status, 'OPEN');
   assert.equal(currentDemoRound(saved, now + 120_000).round.status, 'CLOSED');
-  assert.equal(demoFeedItems([saved], 'active', '', { sort: 'DATE', includeHidden: false }).length, 0);
-  assert.equal(demoFeedItems([saved], 'rounds', '', { sort: 'DATE', includeHidden: false })[0].id, id);
+  assert.equal(demoFeedItems([saved], 'active', '').length, 0);
+  assert.equal(demoFeedItems([saved], 'rounds', '')[0].id, id);
   assert.throws(() => createDemoPublishedRound({ ...input, closesAt: new Date(now - 1).toISOString() }, now), /future/);
   assert.throws(() => createDemoPublishedRound({ ...input, friendIds: ['unknown'] }, now), /demo friend/);
 });

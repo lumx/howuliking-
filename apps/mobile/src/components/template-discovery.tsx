@@ -8,7 +8,7 @@ import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy, savePhoneSnapshot, syncReceipt, type PhoneTemplate } from '@/phone-templates';
 import { templateRow } from '@/use-directory';
 import { copyOrRetryTemplate } from '@/save-template';
-import { Button, ButtonRow, Divider, ErrorState, FormSection, iconButtonSize, KeyboardLayout, Notice, RowGroup, SearchField } from './ui';
+import { Button, ButtonRow, Divider, ErrorState, FormSection, iconButtonSize, KeyboardLayout, Notice, RowGroup, SearchField, SectionHeading } from './ui';
 import { searchDebounceMs } from '@/client-policy';
 import { Dialog } from './dialog';
 import { SafetyReportDialog } from './safety-report-dialog';
@@ -473,10 +473,7 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
           {portfolioError && <Notice message={portfolioError} action={{ label: 'Retry', onPress: () => {
             if (page) void refreshPortfolio(); else retry();
           } }} />}
-          {Boolean(currentPage?.items.length) && <Text accessibilityRole="header" dynamicTypeRamp="title3"
-            style={styles.section}>
-            {heading}
-          </Text>}
+          {Boolean(currentPage?.items.length) && <SectionHeading title={heading} divided />}
         </>}
         renderItem={({ item, index }) => {
           if (!signal) return null;
@@ -551,7 +548,6 @@ const useStyles = themedStyles(colors => ({
   summaryRow: { flexDirection: 'row', alignItems: 'center' },
   summary: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: iconButtonSize },
   pressed: { opacity: 0.72 },
-  section: { ...typography.section, color: colors.ink, marginTop: spacing.md },
   sortDescription: { ...typography.caption, color: colors.muted, marginTop: spacing.sm, minHeight: 2 * typography.caption.lineHeight },
   metadata: { gap: spacing.sm },
   ratingBadge: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },

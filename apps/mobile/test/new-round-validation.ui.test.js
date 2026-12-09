@@ -112,7 +112,7 @@ jest.doMock("@/components/round-send-footer", () => ({ RoundSendFooter: props =>
 jest.doMock("@/components/ui", () => {
   const { createElement, Fragment, useEffect, useImperativeHandle, useState } = require("react");
   const container = ({children}) => children;
-  const Screen=container, ActionFooter=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null, ScreenHeader=Header;
+  const Screen=container, ActionFooter=container, FormSection=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null, ScreenHeader=Header;
   function useFooterLayout({ minimumContentHeight = 144, scrollWithKeyboard = false } = {}) {
       const [viewport, setViewport] = useState(), [footer, setFooter] = useState(0);
       const [keyboard, setKeyboard] = useState(false);
@@ -133,7 +133,7 @@ jest.doMock("@/components/ui", () => {
       return null;
     }
   const FieldError = ({message}) => { fixture.errors.push(message); return null; };
-  return { Screen, ActionFooter, ButtonRow, ErrorState, Header, ScreenHeader, KeyboardLayout: ({children, keyboardVerticalOffset}) => { fixture.keyboardOffset = keyboardVerticalOffset; return children; }, Notice: ({message, action}) => { if (action) fixture.noticeAction = action; if (message) fixture.errors.push(message); return null; }, useFooterLayout, ScrollScreen: ({children, footer}) => createElement(Fragment, null, children, footer), SectionHeading: ({action}) => action ?? null, Input, IconButton: props => { fixture.buttons.set(props.label, props); return null; }, FormField: ({children, error}) => createElement(Fragment, null, children, error && createElement(FieldError, {message:error})), TextField: props => {
+  return { Screen, ActionFooter, FormSection, ButtonRow, Divider: () => null, ErrorState, Header, ScreenHeader, KeyboardLayout: ({children, keyboardVerticalOffset}) => { fixture.keyboardOffset = keyboardVerticalOffset; return children; }, Notice: ({message, action}) => { if (action) fixture.noticeAction = action; if (message) fixture.errors.push(message); return null; }, useFooterLayout, ScrollScreen: ({children, footer}) => createElement(Fragment, null, children, footer), SectionHeading: ({action}) => action ?? null, Input, IconButton: props => { fixture.buttons.set(props.label, props); return null; }, FormField: ({children, error}) => createElement(Fragment, null, children, error && createElement(FieldError, {message:error})), TextField: props => {
       useImperativeHandle(props.ref, () => fixture.titleInput);
       fixture.fields.set(props.label,props);
       return props.error ? createElement(FieldError, {message:props.error}) : null;

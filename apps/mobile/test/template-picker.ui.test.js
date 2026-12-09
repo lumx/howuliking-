@@ -9,8 +9,8 @@ jest.doMock("expo-router", () => {
 });
 jest.doMock("react-native", () => {
   const { createElement, Fragment } = require("react");
-  const View = ({ children }) => children, Modal = View, Pressable = View, Text = () => null, Share = {};
-  return { AccessibilityInfo: {}, ActivityIndicator: () => null, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, View, Modal, Pressable, Text, Share, SectionList: ({ ListHeaderComponent, ListFooterComponent }) =>
+  const View = ({ children }) => children, Pressable = View, Text = () => null, Share = {};
+  return { AccessibilityInfo: {}, ActivityIndicator: () => null, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, View, Pressable, Text, Share, SectionList: ({ ListHeaderComponent, ListFooterComponent }) =>
       createElement(Fragment, null, ListHeaderComponent, ListFooterComponent) };
 });
 jest.doMock("expo-crypto", () => ({ randomUUID: () => `template-${++fixture.nextId}` }));
@@ -39,7 +39,7 @@ jest.doMock("@/components/template-tags", () => {
 jest.doMock("@/components/ui", () => {
   const Screen = ({ children }) => children, ScrollScreen = Screen, KeyboardLayout = Screen, FormSection = Screen, ActionFooter = Screen, RowGroup = Screen;
   const Notice = () => null, Divider = Notice, ErrorState = Notice, FieldError = Notice, OptionsButton = Notice;
-  return { Screen, ScrollScreen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenHeader: Notice, Segments: Notice, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
+  return { Screen, ScrollScreen, ScreenModal: Screen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenHeader: Notice, Segments: Notice, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
 });
 jest.doMock("@/components/dialog", () => ({ Dialog: ({ children }) => children }));
 jest.doMock("@/components/question-editor", () => {

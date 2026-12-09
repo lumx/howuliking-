@@ -76,6 +76,7 @@ jest.doMock("@/phone-templates", () => ({
 jest.doMock("@/use-directory", () => ({ templateRow: row => row }));
 jest.doMock("@/save-template", () => ({ copyOrRetryTemplate: () => {} }));
 jest.doMock("../src/components/ui", () => {
+  const { createElement } = require('react');
   const ButtonRow = ({ children }) => children, KeyboardLayout = ButtonRow, RowGroup = ButtonRow;
   return { SearchField: ({ onChangeText, filter }) => {
     fixture.query = onChangeText;
@@ -83,7 +84,8 @@ jest.doMock("../src/components/ui", () => {
     fixture.filter = filter?.onPress;
     fixture.filterButton = filter;
     return null;
-    }, Divider: () => null, ErrorState: () => null, Button: props => {
+    }, Divider: () => null, SectionHeading: ({ title }) => createElement(require('react-native').Text,
+      { accessibilityRole: 'header', dynamicTypeRamp: 'title3' }, title), ErrorState: () => null, Button: props => {
       if (props.label === 'Set as my default') fixture.saveDefault = props;
       if (props.label === 'Use template') fixture.useTemplate = props.onPress;
       if (props.label === 'Save to phone to rate') fixture.saveToRate = props.onPress;

@@ -36,7 +36,7 @@ jest.doMock("@/components/ui", () => {
       useCaptured(props.label === 'Round invites' ? 'toggle' : props.label === 'Phone alerts' ? 'phone' : props.label, props);
       return null;
     }
-  return { Button, ScreenHeader, ScrollScreen, RowGroup, Notice, FieldError, ToggleRow };
+  return { Button, Divider: () => null, ScreenHeader, ScrollScreen, RowGroup, Notice, FieldError, ToggleRow };
 });
 jest.doMock("@/api-errors", () => ({ describeApiError: async cause => cause, accessDenialStatus: cause => [401, 403, 404].includes(cause?.status) ? cause.status : undefined, writeOutcomeUncertain: status => !status || status === 408 || status >= 500 }));
 jest.doMock("@/api", () => ({ api: {notificationPreferences: () => fixture.read(), updateNotificationPreference: (...args) => fixture.patch(...args)} }));

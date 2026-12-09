@@ -1,5 +1,5 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Platform, SectionList, Text } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Platform, SectionList, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { ChoiceRow } from '@/components/action-row';
 import { ProfileAvatar } from '@/components/profile-avatar';
@@ -101,7 +101,10 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
       ListFooterComponentStyle={footer ? styles.footerSpacing : undefined}
       renderSectionHeader={({ section }) => (section.title === 'Saved groups' && !section.data.length && !groups.error)
         || (section.title === 'Friends' && searching && noFriends) ? null
-        : <Text accessibilityRole="header" style={styles.label}>{section.title}</Text>}
+        : <View style={styles.section}>
+          {section.data.length > 0 && <Divider />}
+          <Text accessibilityRole="header" style={styles.label}>{section.title}</Text>
+        </View>}
       renderSectionFooter={({ section }) => section.title === 'Saved groups' ? <>
         <PageControls page={groups} label="Show more groups" section />
         {groups.loading && !groups.items.length && !people.loading && <ActivityIndicator accessibilityLabel="Loading groups" color={colors.action} />}
@@ -133,6 +136,7 @@ const useStyles = themedStyles((colors) => ({
   expanded: { flex: 1 },
   list: { maxHeight: 360, flexGrow: 0, flexShrink: 1 },
   footerSpacing: { paddingBottom: spacing.md },
-  label: { ...typography.item, color: colors.ink, marginTop: spacing.sm },
+  section: { paddingTop: spacing.sm, gap: spacing.sm },
+  label: { ...typography.item, color: colors.ink },
   detail: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
 }));

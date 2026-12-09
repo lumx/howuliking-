@@ -3,7 +3,7 @@ import { useNavigation, useRouter } from 'expo-router';
 import { AccountScreen } from '@/components/account-screen';
 import { exitScreen } from '@/components/done-button';
 import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
-import { Button, ScreenHeader, Notice, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, ScreenHeader, Notice, ScrollScreen } from '@/components/ui';
 import { ProfileIdentityFields, useProfileIdentity } from '@/components/profile-identity-fields';
 import { useSession } from '@/state';
 
@@ -58,8 +58,10 @@ function ProfileForm() {
         back={{ label: "Cancel editing", disabled: saving, onPress: () => exitScreen(router, '/(tabs)/profile') }} />
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
       <ProfileIdentityFields identity={identity} editable={!saving && !photo.choosing} clearNotice={() => setError('')} />
-      <Notice message={error ?? ''} />
-      <Button label={saving ? 'Saving…' : 'Save changes'} onPress={save} disabled={saving || photo.choosing} />
+      <ActionFooter>
+        <Notice message={error ?? ''} />
+        <Button label={saving ? 'Saving…' : 'Save changes'} onPress={save} disabled={saving || photo.choosing} />
+      </ActionFooter>
     </ScrollScreen>
   );
 }

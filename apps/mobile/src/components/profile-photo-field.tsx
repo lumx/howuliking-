@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
@@ -9,7 +9,7 @@ import { isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { CropPreview, PhotoFramingEditor, usePhotoSize } from '@/components/photo-framing-editor';
-import { Button, ButtonRow, Notice, useContentWidth } from '@/components/ui';
+import { Button, ButtonRow, Notice, ScreenModal, useContentWidth } from '@/components/ui';
 import { spacing, themedStyles, typography } from '@/theme';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { centeredPhotoFrame, frameRectangles, photoSizeAfterRotation, type PhotoFrame } from '@/photo-framing';
@@ -198,12 +198,12 @@ export function ProfilePhotoField({ label, photo, disabled }: {
         </View>
       </View>
       {photo.error ? <Notice message={photo.error} /> : null}
-      {framing ? <Modal onRequestClose={photo.cancelFraming}>
+      {framing ? <ScreenModal onRequestClose={photo.cancelFraming}>
         <GestureHandlerRootView>
           <PhotoFramingEditor key={framing.frame.sourceRevision} mode="avatar" uri={framing.uri} initialFrame={framing.frame}
             busy={false} onCancel={photo.cancelFraming} onApply={photo.applyFraming} />
         </GestureHandlerRootView>
-      </Modal> : null}
+      </ScreenModal> : null}
     </>
   );
 }

@@ -18,6 +18,9 @@ if (origins[0].hostname === origins[1].hostname) {
     process.exit(2);
 }' -- "$1" "$2"
 
+if [[ $OSTYPE == linux* && -z ${RAM_BUILD_SCRATCH_DIR:-} && -x "$HOME/.local/bin/ram-build" ]]; then
+    exec "$HOME/.local/bin/ram-build" gradle bash "$0" "$@"
+fi
 repo=$(cd "$(dirname "$0")/.." && pwd)
 workstation_crash_dsn=$(node -e '
 const profile = require(process.argv[1]).build.workstation.env;
@@ -57,9 +60,14 @@ password_file=$(realpath "$password_file")
 firebase_config=$(realpath "$firebase_config")
 
 umask 077
-mkdir -p "$repo/.dev/mobile"
-stage=$(mktemp -d "$repo/.dev/mobile/https-build.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
+output_dir="$repo/.dev/mobile"
+mkdir -p "$output_dir"
+stage_root=${TMPDIR:-"$output_dir"}
+if [[ "$stage_root" == "${RAM_BUILD_SCRATCH_DIR:-}" ]]; then stage_root=$output_dir; fi
+stage_root=${MOBILE_ANDROID_STAGE_ROOT:-$stage_root}
+stage=$(mktemp -d "$stage_root/https-build.XXXXXXXX")
+publish_temp=
+trap 'rm -rf -- "$stage"; if [[ -n "$publish_temp" ]]; then rm -f -- "$publish_temp"; fi' EXIT
 cp "$repo"/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml} "$stage/"
 mkdir -p "$stage/apps/mobile" "$stage/packages"
 rsync -a --exclude=node_modules --exclude=.expo --exclude='.env*' --exclude=/android/ --exclude=/ios/ \
@@ -73,18 +81,26 @@ else
     unset EXPO_PUBLIC_CRASH_DSN
     export CRASH_REPORTS_ENABLED=false SENTRY_DISABLE_AUTO_UPLOAD=true
 fi
-unset CRASH_REPORTS_SMOKE
-export MOBILE_PUSH_REQUIRED=true
+unset CRASH_REPORTS_SMOKE SELF_REGISTRATION_POLICY
+export MOBILE_PUSH_REQUIRED=true MOBILE_FIREBASE_ANDROID_ENABLED=true
 export APP_PROFILE=dev EXPO_NO_DOTENV=1 EXPO_PUBLIC_API_URL="$1" EXPO_PUBLIC_AUTH_URL="$2"
 export SELF_REGISTRATION_OPEN=false
 pnpm_cli=(pnpm)
 if ! command -v pnpm >/dev/null; then pnpm_cli=(corepack pnpm); fi
-"${pnpm_cli[@]}" install --frozen-lockfile --prod=false
+pnpm_install_options=(--frozen-lockfile --prod=false --prefer-offline)
+if [[ -n ${MOBILE_PNPM_STORE_DIR:-} ]]; then
+    pnpm_install_options+=(--store-dir "$MOBILE_PNPM_STORE_DIR")
+fi
+"${pnpm_cli[@]}" install "${pnpm_install_options[@]}"
 export NODE_ENV=production
 cd apps/mobile
 GOOGLE_SERVICES_ANDROID="$firebase_config" "${pnpm_cli[@]}" exec expo prebuild --platform android --no-install
 cd android
-./gradlew app:assembleRelease "-PreactNativeArchitectures=${MOBILE_ANDROID_ABI:-arm64-v8a,x86_64}"
+gradle_options=()
+if [[ -n ${RAM_BUILD_SCRATCH_DIR:-} && $CRASH_REPORTS_ENABLED == true ]]; then
+    gradle_options+=("-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:ActiveProcessorCount=2")
+fi
+./gradlew "${gradle_options[@]}" app:assembleRelease "-PreactNativeArchitectures=${MOBILE_ANDROID_ABI:-arm64-v8a,x86_64}"
 
 apk=app/build/outputs/apk/release/app-release.apk
 python3 - "$apk" "$1" "$2" <<'PY'
@@ -113,5 +129,7 @@ signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
 "$signer" sign --ks "$keystore" --ks-key-alias beta-dev \
     --ks-pass "file:$password_file" --out "$stage/signed.apk" "$apk"
 "$signer" verify "$stage/signed.apk"
-mv -f -- "$stage/signed.apk" "$repo/.dev/mobile/android-dev-https.apk"
+publish_temp=$(mktemp "$output_dir/android-dev-https.XXXXXXXX")
+mv -f -- "$stage/signed.apk" "$publish_temp"
+mv -f -- "$publish_temp" "$output_dir/android-dev-https.apk"
 echo "APK: .dev/mobile/android-dev-https.apk"

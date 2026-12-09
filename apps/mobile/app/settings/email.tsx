@@ -4,7 +4,7 @@ import { Text, TextInput } from 'react-native';
 import { AccountScreen } from '@/components/account-screen';
 import { exitScreen } from '@/components/done-button';
 import { StepList } from '@/components/step-list';
-import { Button, ScreenHeader, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
+import { ActionFooter, Button, ScreenHeader, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
 
@@ -131,15 +131,17 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
                 editable={!busy && !accepted} /> : null}
             </>
           )}
-          {error ? <Notice message={error} /> : <Notice message={resent ? 'A new code is on its way.' : ''} tone="success" />}
-          {!needsCode ? (
-            <Button label={busy ? 'Working…' : step === 'address' ? 'Send verification codes' : accepted ? 'Continue verification' : 'Verify email'}
-              onPress={submit} disabled={busy || (step !== 'address' && !verificationAddress)} />
-          ) : null}
-          {step !== 'address' && verificationAddress && !accepted ? (
-            <Button label={needsCode ? 'Send a code' : 'Send another code'} variant={needsCode ? 'primary' : 'secondary'}
-              disabled={busy} onPress={resend} />
-          ) : null}
+          <ActionFooter>
+            {error ? <Notice message={error} /> : <Notice message={resent ? 'A new code is on its way.' : ''} tone="success" />}
+            {!needsCode ? (
+              <Button label={busy ? 'Working…' : step === 'address' ? 'Send verification codes' : accepted ? 'Continue verification' : 'Verify email'}
+                onPress={submit} disabled={busy || (step !== 'address' && !verificationAddress)} />
+            ) : null}
+            {step !== 'address' && verificationAddress && !accepted ? (
+              <Button label={needsCode ? 'Send a code' : 'Send another code'} variant={needsCode ? 'primary' : 'secondary'}
+                disabled={busy} onPress={resend} />
+            ) : null}
+          </ActionFooter>
         </>}
     </ScrollScreen>
   );

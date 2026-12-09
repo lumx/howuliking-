@@ -30,6 +30,7 @@ import app.howuliking.generated.model.Round;
 import app.howuliking.generated.model.RoundCard;
 import app.howuliking.generated.model.RoundPage;
 import app.howuliking.generated.model.RoundSort;
+import app.howuliking.generated.model.RoundStatusFilter;
 import app.howuliking.media.ContentScreeningService;
 import app.howuliking.media.MediaService;
 import app.howuliking.media.PublicationModerationService;
@@ -397,7 +398,7 @@ public class RoundService {
         }
     }
 
-    public RoundPage list(UUID owner, RoundSort sort, boolean includeHidden, boolean openOnly, String month, Integer year,
+    public RoundPage list(UUID owner, RoundSort sort, boolean includeHidden, RoundStatusFilter status, String month, Integer year,
             String timeZone, String cursor, String q) {
         OffsetDateTime start = null;
         OffsetDateTime end = null;
@@ -438,20 +439,21 @@ public class RoundService {
         List<RankedRound> rows = jdbc.sql("""
                 with filtered as (
                 select r.id, r.title, r.asset_id, r.hidden, r.created_at, r.closes_at,
-                    r.status = 'OPEN' and r.closes_at > clock_timestamp() as open, r.reminded_count,
+                    r.status = 'OPEN' and r.closes_at > now() as open, r.reminded_count,
                     s.invited_count, s.voted_count, round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 average,
                     %s as sort_rank
                 from rounds r join round_summaries s on s.round_id = r.id
                 where r.owner_id = :owner and r.status <> 'DELETED'
                     and strpos(lower(r.title),lower(:q)) > 0 and (:includeHidden or not r.hidden)
-                    and (not :openOnly or r.status = 'OPEN' and r.closes_at > now())
                     and (cast(:start as timestamptz) is null or r.created_at >= :start and r.created_at < :end)
                 )
                 select * from filtered
-                where cast(:time as timestamptz) is null or (sort_rank, created_at, id) < (:rank, :time, :id)
+                where (:allStates or open = :open)
+                    and (cast(:time as timestamptz) is null or (sort_rank, created_at, id) < (:rank, :time, :id))
                 order by sort_rank desc, created_at desc, id desc limit :limit offset :offset
                 """.formatted(order)).param("q", DirectoryPage.search(q)).param("owner", owner).param("includeHidden", includeHidden)
-                .param("openOnly", openOnly).param("start", start).param("end", end)
+                .param("allStates", status == RoundStatusFilter.ALL).param("open", status == RoundStatusFilter.OPEN)
+                .param("start", start).param("end", end)
                 .param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
                 .param("rank", rank).param("limit", PageSizes.ROUNDS + 1).param("offset", legacyOffset)
                 .query((row, index) -> new RankedRound(new RoundCard(row.getObject("id", UUID.class), row.getString("title"),

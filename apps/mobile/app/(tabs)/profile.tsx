@@ -5,7 +5,7 @@ import { AccountLoadingScreen } from '@/components/account-loading-screen';
 import { ActionRow } from '@/components/action-row';
 import { PosterHalftone, Sticker } from '@/components/gallery-art';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { RowGroup, ScrollScreen } from '@/components/ui';
+import { Divider, RowGroup, ScrollScreen } from '@/components/ui';
 import { useSession } from '@/state';
 import { bannerFills, bannerInk, spacing, themedStyles, typography, useColors } from '@/theme';
 
@@ -79,6 +79,7 @@ export default function Profile() {
 
       {sections.map(({ label, rows }) => (
         <View key={label} style={styles.section}>
+          <Divider />
           <Text accessibilityRole="header" style={styles.sectionTitle}>{label}</Text>
           <RowGroup>
             {rows.map(row => <ActionRow key={row.href} label={row.label} icon={row.icon} onPress={() => router.push(row.href)} />)}
@@ -122,5 +123,5 @@ const useStyles = themedStyles(colors => ({
   historyTitle: { color: '#22202A' },
   historyDetail: { color: '#433A50' },
   section: { marginTop: spacing.lg },
-  sectionTitle: { ...typography.caption, color: colors.ink, fontWeight: '800', marginBottom: spacing.sm },
+  sectionTitle: { ...typography.caption, color: colors.ink, fontWeight: '800', marginVertical: spacing.sm },
 }));

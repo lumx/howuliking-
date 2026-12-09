@@ -3,7 +3,7 @@ import { Redirect, useNavigation, useRouter } from 'expo-router';
 import { ActivityIndicator, Keyboard, Text, type TextInput } from 'react-native';
 import { Dialog } from '@/components/dialog';
 import { exitScreen } from '@/components/done-button';
-import { Button, ErrorState, ScreenHeader, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
+import { ActionFooter, Button, ErrorState, FormSection, ScreenHeader, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
 import { useColors } from '@/theme';
@@ -81,22 +81,24 @@ export default function DeleteAccount() {
             <Button label="Download my data first" variant="ghost" disabled={busy} onPress={() => router.push('/data-download')} />}
           <Button label="Keep account" variant="secondary" disabled={busy} onPress={back} />
           {deletionStarted ? (
-            <>
+            <FormSection>
               <Text style={styles.detail}>Enter the verification code sent to {session.email}.</Text>
               <VerificationCodeField ref={codeRef} autoFocus error={codeError} value={code}
                 onChangeText={(value) => { setCode(value); setCodeError(''); setError(undefined); }} editable={!busy && !codeAccepted} />
-              <Notice message={error ?? ''} />
-              <Button label={busy ? 'Working…' : codeAccepted ? 'Retry deletion' : 'Delete account'} variant="danger"
-                onPress={confirmDeletion} disabled={busy} />
-            </>
-          ) : <Notice message={error ?? ''} />}
-          <Button label={deletionStarted ? 'Resend code' : 'Email me a code'} variant={deletionStarted ? 'ghost' : 'primary'}
-            disabled={busy || codeAccepted} onPress={() => { void perform(async () => {
-              await session.requestDeletionCode();
-              setCode('');
-              setCodeError('');
-              setDeletionStarted(true);
-            }); }} />
+            </FormSection>
+          ) : null}
+          <ActionFooter>
+            <Notice message={error ?? ''} />
+            {deletionStarted && <Button label={busy ? 'Working…' : codeAccepted ? 'Retry deletion' : 'Delete account'} variant="danger"
+              onPress={confirmDeletion} disabled={busy} />}
+            <Button label={deletionStarted ? 'Resend code' : 'Email me a code'} variant={deletionStarted ? 'ghost' : 'primary'}
+              disabled={busy || codeAccepted} onPress={() => { void perform(async () => {
+                await session.requestDeletionCode();
+                setCode('');
+                setCodeError('');
+                setDeletionStarted(true);
+              }); }} />
+          </ActionFooter>
         </>}
       {confirmation && <Dialog title="Delete your account?" message={'Your profile, rounds, and ballots will be removed.'
           + (dataExport?.state === 'READY' || dataExport?.state === 'PREPARING' ? ' Your data download will also be removed.' : '')}

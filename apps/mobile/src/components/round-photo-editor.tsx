@@ -3,7 +3,7 @@ import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { GestureDetector, useExclusiveGestures, usePanGesture, usePinchGesture, useRotationGesture,
   useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
-import { Button, IconButton, Input, RowGroup, Segments, useContentWidth, useSelectionColors } from '@/components/ui';
+import { ActionFooter, Button, IconButton, Input, RowGroup, Segments, useContentWidth, useSelectionColors } from '@/components/ui';
 import { CropPreview, usePhotoSize } from '@/components/photo-framing-editor';
 import { Dialog } from '@/components/dialog';
 import { ChoiceRow } from '@/components/action-row';
@@ -374,10 +374,12 @@ export function RoundPhotoEditor({ uri, initialFrame, initialOverlays = defaultL
         {layers.map(layer => <ChoiceRow key={layer.id} label={layerLabel(layer)} checked={selected === layer.id} role="radio"
           onPress={() => { editLayer(layer); setMenu(undefined); }} />)}
       </RowGroup>
-      <Button label="Take a new photo" variant="ghost" onPress={() => { setMenu(undefined); onTakePhoto(); }} />
-      <Button label="Add emoji" variant="ghost" disabled={layers.length >= maxPhotoOverlays} onPress={() => setMenu('emoji')} />
-      {namedLayer && namedLayer.kind !== 'text' && <Button label="Remove selected layer" variant="ghost"
-        onPress={() => { removeLayer(namedLayer.id); setMenu(undefined); }} />}
+      <ActionFooter>
+        <Button label="Take a new photo" variant="ghost" onPress={() => { setMenu(undefined); onTakePhoto(); }} />
+        <Button label="Add emoji" variant="ghost" disabled={layers.length >= maxPhotoOverlays} onPress={() => setMenu('emoji')} />
+        {namedLayer && namedLayer.kind !== 'text' && <Button label="Remove selected layer" variant="ghost"
+          onPress={() => { removeLayer(namedLayer.id); setMenu(undefined); }} />}
+      </ActionFooter>
     </Dialog>}
     {menu === 'emoji' && <Dialog title="Choose an emoji" onClose={() => setMenu(undefined)}>
       <View style={styles.palette}>

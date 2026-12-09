@@ -1,6 +1,6 @@
 import type { ActivityItem, Ballot, BallotDetails, Round, RoundCard, RoundResults, Score } from '@howuliking/api-client';
 import type { Group, Person, Question, Template } from './api';
-import type { RoundFilters } from './components/feed-filters';
+import { defaultRoundFilters, defaultVotingFilters, type HomeFilters } from './home-filters.ts';
 import { defaultVotingDurationMinutes, deadlineIssue } from './round-deadline.ts';
 
 export const demoPeople = [
@@ -159,26 +159,38 @@ export function submitDemoBallot(entry: DemoRoundEntry, scores: Score[]): DemoRo
 }
 
 export function demoFeedItems(rounds: DemoRoundEntry[], view: 'rounds' | 'active' | 'submitted' | 'notifications',
-  q: string, { includeHidden, sort, year, month }: RoundFilters,
+  q: string, filters?: HomeFilters,
 ): (DemoRoundCard | ActivityItem)[] {
   const search = q.toLowerCase();
   if (view !== 'rounds') {
+    const voting = filters?.view === 'active' ? filters : defaultVotingFilters;
     return rounds.filter(({ round }) => round.role === 'VOTER' && !round.declined
+      && (view !== 'active' || (!round.voted && (voting.status === 'ALL' || round.status === voting.status)))
       && [round.title, round.host.displayName, 'Round invite'].some(value => value.toLowerCase().includes(search)))
       .map(({ round, ownBallot }): ActivityItem => ({
         id: `demo-invite-${round.id}`, entityId: round.id, kind: 'ROUND_INVITE', label: round.title,
         createdAt: round.openedAt, pending: round.status === 'OPEN' && !round.voted, submittedAt: ownBallot?.submittedAt,
         roundHostName: round.host.displayName, roundQuestionCount: round.questions.length,
         roundAssetId: round.assetId, roundClosesAt: round.closesAt ?? undefined,
-      })).filter(item => view === 'notifications' || (view === 'active' ? item.pending : item.submittedAt))
-      .sort((a, b) => view === 'submitted' ? (b.submittedAt ?? b.createdAt).getTime() - (a.submittedAt ?? a.createdAt).getTime()
-        : b.createdAt.getTime() - a.createdAt.getTime());
+      })).filter(item => view !== 'submitted' || item.submittedAt)
+      .sort((a, b) => {
+        const newest = b.createdAt.getTime() - a.createdAt.getTime();
+        if (view === 'submitted') return (b.submittedAt ?? b.createdAt).getTime() - (a.submittedAt ?? a.createdAt).getTime();
+        if (view !== 'active' || voting.sort === 'NEWEST') return newest;
+        if (voting.sort === 'OLDEST') return -newest;
+        return Number(b.pending) - Number(a.pending)
+          || (a.roundClosesAt?.getTime() ?? Infinity) - (b.roundClosesAt?.getTime() ?? Infinity) || newest;
+      });
   }
-  const rank = (round: DemoRoundCard) => sort === 'COMPLETION' ? round.votedCount / round.invitedCount : round.average ?? -1;
+  const { includeHidden, sort, status, year, month } = filters?.view === 'rounds' ? filters : defaultRoundFilters;
+  const rank = (round: DemoRoundCard) => sort === 'COMPLETION'
+    ? round.invitedCount ? round.votedCount / round.invitedCount : -1
+    : round.average ?? -1;
   return rounds.filter(({ round }) => round.role === 'HOST' && (includeHidden || !round.hidden)
     && round.title.toLowerCase().includes(search)
-    && (sort !== 'DATE' || ((year === undefined || round.openedAt.getFullYear() === year)
-      && (month === undefined || round.openedAt.getMonth() === month))))
+    && (status === 'ALL' || round.status === status)
+    && (year === undefined || round.openedAt.getFullYear() === year)
+    && (month === undefined || round.openedAt.getMonth() === month))
     .map((entry): DemoRoundCard => {
       const { id, title, assetId, status, openedAt, closesAt, hidden } = entry.round;
       const { average, invitedCount, votedCount } = demoRoundResults(entry).summary;

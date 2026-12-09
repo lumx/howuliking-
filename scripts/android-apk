@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/../apps/mobile"
 
 gradle_options=(app:assembleRelease)
 prebuild=false
@@ -12,10 +11,17 @@ for option in "$@"; do
     esac
 done
 
+if [[ $OSTYPE == linux* && -z ${RAM_BUILD_SCRATCH_DIR:-} && -x "$HOME/.local/bin/ram-build" ]]; then
+    exec "$HOME/.local/bin/ram-build" gradle bash "$0" "$@"
+fi
+cd "$(dirname "$0")/../apps/mobile"
+
 # Keep the diagnostic APK tied to this checkout's local services.
 export APP_PROFILE=local EXPO_NO_DOTENV=1
 export EXPO_PUBLIC_API_URL=http://localhost:8080 EXPO_PUBLIC_AUTH_URL=http://127.0.0.1:4433
-export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+default_android_sdk="$HOME/Library/Android/sdk"
+if [[ $OSTYPE == linux* ]]; then default_android_sdk="$HOME/Android/Sdk"; fi
+export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_android_sdk}}"
 if [[ ! -d "$ANDROID_HOME" ]]; then
     echo "Android SDK unavailable. Set ANDROID_HOME to your Android SDK directory." >&2
     exit 1

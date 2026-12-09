@@ -1,13 +1,13 @@
 import { GalleryIcon } from '@/components/gallery-icon';
 import { useRouter } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { I18nManager, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bannerFills, bannerInk, spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
 import { useKeyboardVisible } from '@/use-keyboard-visible';
 
-const barEdges = { bottom: 'maximum', left: 'maximum', right: 'maximum' } as const;
+const barGutter = 6;
 const labelScaleLimit = 1.8;
 
 const destinations = [
@@ -22,8 +22,10 @@ function DestinationBar({ active, onPress, onLongPress, disabled = false }: {
 }) {
   const styles = useStyles();
   const colors = useColors();
+  const { bottom, left, right } = useSafeAreaInsets();
+  const [start, end] = I18nManager.isRTL ? [right, left] : [left, right];
   const fills = { index: colors.goldSurface, newRound: bannerFills.newRound.main, profile: bannerFills.profile.main };
-  return <SafeAreaView edges={barEdges} style={styles.bar}>
+  return <View style={[styles.bar, { paddingBottom: bottom, paddingStart: Math.max(barGutter, start), paddingEnd: Math.max(barGutter, end) }]}>
     {destinations.map(({ key, label, icon, activeIcon, testID }) => {
       const selected = key === active;
       return <Pressable key={key} accessibilityRole="tab" testID={testID} accessibilityLabel={label}
@@ -36,7 +38,7 @@ function DestinationBar({ active, onPress, onLongPress, disabled = false }: {
         <Text maxFontSizeMultiplier={labelScaleLimit} style={[styles.label, selected && styles.activeLabel]}>{label}</Text>
       </Pressable>;
     })}
-  </SafeAreaView>;
+  </View>;
 }
 
 export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
@@ -65,7 +67,7 @@ export function ComposerTabBar({ disabled }: { disabled: boolean }) {
 
 const useStyles = themedStyles((colors) => ({
   bar: {
-    flexDirection: 'row', alignItems: 'stretch', paddingHorizontal: 6,
+    flexDirection: 'row', alignItems: 'stretch',
     backgroundColor: colors.paper, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line,
   },
   iconTile: { minWidth: 38, height: 24, borderRadius: 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },

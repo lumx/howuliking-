@@ -8,7 +8,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { clearPicker, pickForEditor, recoveredPhoto } from '@/picker-recovery';
 import { phoneTemplate } from '@/phone-templates';
 import { useFocusEffect, Redirect, useRouter, useLocalSearchParams } from 'expo-router';
-import { ActionFooter, Button, ButtonRow, ErrorState, FieldError, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading, TextField, useFooterLayout } from '@/components/ui';
+import { ActionFooter, Button, ButtonRow, Divider, ErrorState, FieldError, FormSection, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading, TextField, useFooterLayout } from '@/components/ui';
 import { AccountLoadingScreen } from '@/components/account-loading-screen';
 import { TemplatePickerButton } from '@/components/template-art';
 import { ComposerTabBar } from '@/components/main-tab-bar';
@@ -729,13 +729,16 @@ function RoundComposer({ accountId }: { accountId: string }) {
                 ? photoIssue : undefined}
               titleFeedback={draft.textRejected ? rejectedTextMessage : showMomentErrors ? titleIssue : undefined} busy={busy}
               setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} />
-            <RoundDeadlineField value={draft.closesAt} durationMinutes={draft.votingDurationMinutes}
-              error={deadlineError ?? (showMomentErrors ? closingIssue : undefined)}
-              disabled={busy || publishPending} onChange={(closesAt, votingDurationMinutes) => {
-                setDeadlineError(undefined);
-                update({ closesAt, votingDurationMinutes });
-              }} />
+            <FormSection>
+              <RoundDeadlineField value={draft.closesAt} durationMinutes={draft.votingDurationMinutes}
+                error={deadlineError ?? (showMomentErrors ? closingIssue : undefined)}
+                disabled={busy || publishPending} onChange={(closesAt, votingDurationMinutes) => {
+                  setDeadlineError(undefined);
+                  update({ closesAt, votingDurationMinutes });
+                }} />
+            </FormSection>
             <View style={styles.questionsSection}>
+              <Divider />
               <View style={styles.questionsHeading}>
                 <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
                 {!questions.length && !draft.pendingPrompt && <Text style={styles.caption}>Choose a set of prompts or write your own.</Text>}
@@ -952,7 +955,7 @@ function MomentPreview({ title, image, questions, closesAt, votingDurationMinute
         {momentActions}
       </View>
       <View style={styles.previewQuestions}>
-        <SectionHeading title="Questions" action={questionsAction} />
+        <SectionHeading title="Questions" action={questionsAction} divided />
         {questions.map((question) => <Text style={styles.question} key={question.id}>{question.prompt}</Text>)}
       </View>
     </View>

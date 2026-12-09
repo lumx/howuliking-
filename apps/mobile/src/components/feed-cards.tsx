@@ -15,7 +15,7 @@ import type { DemoRoundCard } from '@/demo-data';
 import { demoRoundPhoto } from '@/demo-photos';
 import { Button, ErrorState, Divider, IconButton, iconButtonSize, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, SearchField, SearchToggleButton, SectionHeading, type SearchFilter } from '@/components/ui';
 import { AuthenticatedImage } from '@/media';
-import { votingTimeLeft } from '@/round-deadline';
+import { formatVotingDeadline, votingTimeLeft } from '@/round-deadline';
 import { useSession } from '@/state';
 import { listRowInsets, radius, spacing, themedStyles, typography, useColors } from '@/theme';
 import { useHomeFeed, type ActivityView, type FeedItem, type FeedSection } from '@/use-home-feed';
@@ -195,9 +195,11 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
   const loadingLabel = view === 'notifications' ? 'Loading notifications' : view === 'submitted' ? 'Loading submitted votes' : 'Loading feed';
   const moreLabel = view === 'notifications' ? 'Load earlier notifications' : view === 'submitted' ? 'Load earlier votes' : 'Load more';
   const canView = useCallback((id: string) => feed.demoMode || hasCurrentFeedAccess(feed.verified.get(id)), [feed.demoMode, feed.verified]);
-  const featuredId = view === 'active' && !feed.search.trim()
-    ? feed.sections.flatMap(section => section.data).find(item => 'kind' in item && item.kind === 'ROUND_INVITE')?.id
-    : undefined;
+  const sections = view === 'notifications' ? notificationSections(feed) : feed.sections;
+  const hasToday = view === 'notifications' && sections.some(section => section.title === 'Today');
+  const firstItem = sections[0]?.data[0];
+  const featuredId = view === 'active' && !searching && firstItem && 'kind' in firstItem
+    && firstItem.kind === 'ROUND_INVITE' && firstItem.pending ? firstItem.id : undefined;
   const activeSeparator = useCallback(({ leadingItem }: { leadingItem?: ActivityItem }) =>
     leadingItem?.id === featuredId ? null : <Divider />, [featuredId]);
   const [visibleIds, setVisibleIds] = useState<Set<string>>(() => new Set());
@@ -242,7 +244,7 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
         }}
         onViewableItemsChanged={onVisible}
         key={view}
-        sections={view === 'notifications' ? notificationSections(feed) : feed.sections}
+        sections={sections}
         keyExtractor={(item) => `${'kind' in item ? 'activity' : 'round'}:${item.id}`}
         ItemSeparatorComponent={view === 'active' ? activeSeparator : Divider}
         stickySectionHeadersEnabled={false}
@@ -256,7 +258,8 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
         }}
         ListHeaderComponent={<FeedAdornment name="header">
           {header}
-          {searchVisible && <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes' : 'Search rounds'}
+          {searchVisible && <SearchField label={view === 'notifications' ? 'Search notifications' : view === 'submitted' ? 'Search submitted votes'
+            : view === 'active' ? 'Search invitations' : 'Search rounds'}
             value={feed.search} onChangeText={feed.setSearch} autoFocus={focusSearch} filter={searchFilter} />}
           {afterSearch ? <View style={styles.afterSearch}>{afterSearch}</View> : null}
           {showHeaderError && feed.error ? <Notice transient message={feed.error}
@@ -279,9 +282,17 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
           </View>
         )}
         ListFooterComponent={isActivity ? footer : <FeedAdornment name="footer">{footer}</FeedAdornment>}
-        renderSectionHeader={({ section }) => !suspended && section.title && section.data.some(item => canView(item.id))
-          ? view === 'notifications' ? <Text accessibilityRole="header" style={styles.dayHeading}>{section.title}</Text>
-            : <SectionHeading title={section.title} /> : null}
+        renderSectionHeader={({ section }) => {
+          if (suspended || !section.data.some(item => canView(item.id))) return null;
+          if (view === 'notifications' && section.title) {
+            return <View style={styles.daySection}>
+              {hasToday && section.title === 'Earlier' && <Divider />}
+              <Text accessibilityRole="header" style={styles.dayHeading}>{section.title}</Text>
+            </View>;
+          }
+          if (view === 'rounds' && section.title) return <SectionHeading title={section.title} divided />;
+          return view === 'rounds' || (view === 'active' && !featuredId) ? <Divider /> : null;
+        }}
         renderItem={({ item, section }) => {
           if (suspended) return null;
           if (!canView(item.id)) {
@@ -330,7 +341,8 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPhoto }: {
   const readMessage = readStatus === 'pending' ? 'Marking as read…' : readStatus === 'failed' ? 'Couldn’t mark as read.' : undefined;
   const readNotificationId = unread ? item.id : undefined;
   let detail: string;
-  if (active) detail = host ? `${host} · Vote now` : 'Vote now';
+  if (active) detail = [host, !item.pending ? 'Voting ended'
+    : item.roundClosesAt ? `Closes ${formatVotingDeadline(item.roundClosesAt)}` : 'Vote now'].filter(Boolean).join(' · ');
   else if (item.submittedAt || view === 'submitted') detail = person ? `${person} · Your ratings saved` : 'Your ratings saved';
   else if (item.kind === 'ROUND_INVITE' && !item.pending) detail = 'Voting ended';
   else if (item.kind === 'ROUND_REMINDER' && person) detail = `You still have time to vote on ${person}’s round`;
@@ -508,6 +520,7 @@ const useStyles = themedStyles((colors) => ({
   list: { flexGrow: 1, paddingBottom: spacing.md },
   afterSearch: { marginBottom: spacing.sm },
   spinner: { marginTop: spacing.xl },
+  daySection: { gap: spacing.sm },
   dayHeading: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.xs },
   pageFooter: { marginTop: spacing.md },
   sessionLoading: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg },

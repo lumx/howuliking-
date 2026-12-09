@@ -5,10 +5,10 @@ import { ButtonControl, type ButtonProps } from '@/components/button';
 import type { ComponentProps, ComponentRef, PropsWithChildren, ReactNode, Ref } from 'react';
 import { Children, createContext, useContext, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions,
+  I18nManager, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions,
   type LayoutChangeEvent, type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bannerInk, themedStyles, useColors, radius, spacing, typography } from '@/theme';
 import { useKeyboardVisible } from '@/use-keyboard-visible';
 
@@ -18,10 +18,18 @@ const segmentGap = 3;
 export const iconButtonSize = 48;
 const controlIconSize = 22;
 const fieldBorderWidth = 1;
+const dividerWidth = 1;
 const screenEdges = ['top', 'left', 'right', 'bottom'] as const;
 const tabEdges = ['top', 'left', 'right'] as const;
 
 const ScreenAccent = createContext<string | undefined>(undefined);
+const ScreenInModal = createContext(false);
+
+export function ScreenModal({ children, ...props }: ComponentProps<typeof Modal>) {
+  return <Modal {...props}>
+    <ScreenInModal.Provider value>{children}</ScreenInModal.Provider>
+  </Modal>;
+}
 
 export function useSelectionColors() {
   const accent = useContext(ScreenAccent);
@@ -42,14 +50,22 @@ export function Screen({ children, style, tab, bottomActions, accent, mainAccent
   const styles = useStyles();
   const colors = useColors();
   const inheritedAccent = useContext(ScreenAccent);
+  const inModal = useContext(ScreenInModal);
+  const { top, bottom, left, right } = useSafeAreaInsets();
+  const [start, end] = I18nManager.isRTL ? [right, left] : [left, right];
   const fill = accent === 'home' ? colors.goldSurface : accent ? sectionFill(accent, mainAccent) : inheritedAccent;
+  const content = <View style={[styles.screenContent, bottomActions && styles.bottomActions, style]}>
+    <FeedbackScope>{children}</FeedbackScope>
+  </View>;
+
+  // Use the navigator's measured insets in the first layout of every route. Native modals have their own window.
   return <ScreenAccent.Provider value={fill}>
-    <SafeAreaView edges={tab ? tabEdges : screenEdges} accessibilityViewIsModal={accessibilityViewIsModal}
-      style={[styles.screen, bottomActions && styles.bottomActions, style]}>
-      <View style={styles.fill}>
-        <FeedbackScope>{children}</FeedbackScope>
-      </View>
-    </SafeAreaView>
+    {inModal ? <SafeAreaView edges={tab ? tabEdges : screenEdges} accessibilityViewIsModal={accessibilityViewIsModal} style={styles.screen}>
+      {content}
+    </SafeAreaView> : <View accessibilityViewIsModal={accessibilityViewIsModal}
+      style={[styles.screen, { paddingTop: top, paddingBottom: tab ? 0 : bottom, paddingStart: start, paddingEnd: end }]}>
+      {content}
+    </View>}
   </ScreenAccent.Provider>;
 }
 
@@ -144,14 +160,17 @@ export function ScreenHeader({ back, actions, ...heading }: Omit<ComponentProps<
   </>;
 }
 
-export function SectionHeading({ title, action }: { title: string; action?: ReactNode }) {
+export function SectionHeading({ title, action, divided }: { title: string; action?: ReactNode; divided?: boolean }) {
   const styles = useStyles();
   const { onLayout, textWidth } = useContentWidth();
   const stack = Boolean(action) && textWidth < 270;
-  return <View onLayout={action ? onLayout : undefined} style={[styles.sectionHeading, stack && styles.sectionStack]}>
-    <Text accessibilityRole="header" dynamicTypeRamp="title3" style={[styles.sectionTitle, !stack && styles.fill]}>{title}</Text>
-    {action}
-  </View>;
+  return <>
+    {divided && <Divider />}
+    <View onLayout={action ? onLayout : undefined} style={[styles.sectionHeading, stack && styles.sectionStack]}>
+      <Text accessibilityRole="header" dynamicTypeRamp="title3" style={[styles.sectionTitle, !stack && styles.fill]}>{title}</Text>
+      {action}
+    </View>
+  </>;
 }
 
 export function FormSection({ title, divided = true, children }: PropsWithChildren<{ title?: string; divided?: boolean }>) {
@@ -402,7 +421,8 @@ export function Card({ children, style }: PropsWithChildren<{ style?: StyleProp<
 }
 
 const useStyles = themedStyles((colors) => ({
-  screen: { flex: 1, backgroundColor: colors.canvas, paddingHorizontal: spacing.md },
+  screen: { flex: 1, backgroundColor: colors.canvas },
+  screenContent: { flex: 1, minWidth: 0, paddingHorizontal: spacing.md },
   fill: { flex: 1, minWidth: 0 },
   bottomActions: { paddingBottom: spacing.sm },
   scrollContent: { paddingBottom: spacing.lg },
@@ -424,7 +444,7 @@ const useStyles = themedStyles((colors) => ({
   buttonRow: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
   stackedButtonRow: { flexDirection: 'column', gap: 0 },
   buttonCell: { flex: 1, minWidth: 0 },
-  actionFooter: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line, paddingTop: spacing.md, gap: spacing.xs },
+  actionFooter: { borderTopWidth: dividerWidth, borderTopColor: colors.line, paddingTop: spacing.md, gap: spacing.xs },
   pinnedFooter: { paddingBottom: spacing.sm },
   pressed: { opacity: 0.72 },
   disabled: { opacity: 0.4 },
@@ -455,7 +475,7 @@ const useStyles = themedStyles((colors) => ({
   segmentLabel: { ...typography.button, fontSize: 13, color: colors.muted, textAlign: 'center' },
   filledSegmentLabel: { color: bannerInk },
   selectedLabel: { color: colors.ink, fontWeight: '700' },
-  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line },
+  divider: { height: dividerWidth, backgroundColor: colors.line },
   toggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   toggleTrack: { width: 48, height: 28, borderRadius: 14, borderWidth: 1, paddingHorizontal: 3,
     justifyContent: 'center', alignItems: 'flex-start' },

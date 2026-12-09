@@ -396,6 +396,34 @@ Acknowledged ballots and expected fixture deliveries reconciled, and the measure
 
 The raw workstation evidence is under `.dev/optimization-pass.ttDR5yTU/`, with `lab/profile-summary.json`, the Activity plans in `activity/`, `burst/paired-summary.json`, `photo/paired-summary.json`, and `sender/queue-capacity.json`. The broader capacity work still tracks the native Mac comparison and qualification on the intended deployment. [Public beta release gate](../adr/in-progress/0001-workstation-beta-and-performance-testing.md#public-beta-release-gate)
 
+## RAM-backed builds on Fedora
+
+On Fedora, `./scripts/dev android:apk`, `./scripts/android-device-apk` and `./scripts/android-https-apk` automatically use the installed `~/.local/bin/ram-build` launcher. It allows one build at a time and sets its cgroup ceiling to the smaller of 8 GiB and the host's available memory minus 4 GiB. If available memory drops below 4 GiB during the run, the launcher stops its own build scope. The budget already accounts for the running emulator, Kubernetes and other host processes.
+
+Both k3d clusters share logical CPUs `2-15,18-31` across 14 physical cores. The launcher places builds on `0-1,16-17` across two physical cores and gives them lower scheduling priority. It normally caps their combined CPU time to two logical CPUs. Use `MOBILE_ANDROID_CPUSET` for controlled placement experiments. Add the two clusters' workload requests when planning capacity for this workstation because they share the same Kubernetes CPU pool.
+
+The GitHub Actions `verify` and `release` jobs use GitHub-hosted Ubuntu runners. On Fedora, local runs of `./scripts/dev check`, `./scripts/dev release:check`, `./scripts/dev backend:verify`, and `./scripts/dev api:generate` use the installed launcher and share its lock with APK builds. Set `JAVA_HOME` to a complete JDK 25 for backend compilation and verification. The workstation JDK is under `~/.local/opt/jdk-25.0.5.1`.
+
+The scope caps the check process and its descendants. Docker starts test containers in separate cgroups. Their memory use counts toward the host headroom tracked by the guard. The edge release check puts Docker bind fixtures in a host-visible directory on the user's runtime tmpfs. The launcher removes that directory when the check ends.
+
+Maven uses two reactor threads, a 4 GiB default heap per JVM, and a 4 GiB scratch mount. Regular Gradle builds use a 2 GiB heap and a 2 GiB scratch mount. Gradle and SDK Ninja each use one worker, Kotlin runs in the Gradle JVM, and Metro uses two workers. Crash-enabled signed APKs request a 4 GiB Gradle heap for R8 inside the same build ceiling.
+
+On the Fedora workstation, `MOBILE_ANDROID_FAST_BUILD=true ./scripts/android-device-apk workstation` enables the faster Android profile. With the full 8 GiB build budget available, the launcher allows two native Ninja jobs and up to four CPU threads on the same two physical cores. A smaller budget uses one Ninja job and the regular CPU quota. The profile uses one Gradle worker and the normal signed R8 heap. If `ccache` is installed, it keeps up to 2 GB of Android compiler outputs in the NVMe cache for reuse across signed staging directories.
+
+On 9 December 2026, fresh builds of the Worklets native targets for ARM64 and x86_64 took 97 seconds with one Ninja job and 65 seconds with two jobs. The two-job run peaked at 2.20 GiB under the same 8 GiB limit. A repeat in a fresh staging directory reused four compiler outputs and took 66 seconds overall. The full signed APK still needs timing with the faster profile.
+
+Each guarded build mounts its private RAM disk under `/run/user/$(id -u)` and points `TMPDIR`, `TMP`, and `TEMP` to it. Its used memory counts toward the build's cgroup ceiling and the mount is released when the build ends. The shared `/tmp` has its own mount and includes emulator and desktop temporary files. Use `findmnt -T /tmp` and `df -h /tmp` to check its separate limit and usage.
+
+Gradle, Maven, and pnpm reuse their disk caches. Guarded Android builds also reuse the Node compile and Expo Metro caches under `${XDG_CACHE_HOME:-$HOME/.cache}/howuliking`.
+
+The local APK build keeps Gradle's incremental outputs in the checkout for the next build. Signed APK builds create a disposable native staging directory on NVMe under the cache directory so the full tree fits within the build's memory ceiling. Set `MOBILE_ANDROID_STAGE_ROOT` to an existing directory to choose its parent. The launcher cleans up its staging directory on completion, failure, or cancellation. Finished APKs are published under `.dev/mobile`.
+
+For local native checks, boot one Android emulator and wait for it to finish starting before building. Set `MOBILE_ANDROID_JAVA_HOME` to an installed JDK 17. Run `./scripts/dev android:apk --offline` once the Gradle dependencies are cached, then `./scripts/dev android:install`. This builds only the emulator ABI and keeps the emulator outside the build scope. Use this sequence for guarded builds while the emulator is running.
+
+For JavaScript and TypeScript changes, reuse the installed development client with `pnpm --filter @howuliking/mobile exec expo start --dev-client --max-workers 2`.
+
+On 9 December 2026, the cached local APK build in the older release checkout completed in 4m 23s with one read-only API 37 emulator running and the beta k3d node Ready. The build peaked at 3.20 GiB, the emulator scope peaked at 8.13 GiB including its temporary images, and the host had at least 15.6 GiB available. Gradle reported 1,130 up-to-date tasks.
+
 ## Single-API Compose control
 
 On the MacBook, measure the current candidate with one Spring API container before the USB Android session. Use a clean checkout with the default local settings, no project dotenv overrides, a running Podman machine and the Compose ports free. Use a new project and signing directory so the seed lands on a disposable primary. Run from the repository root in Bash.

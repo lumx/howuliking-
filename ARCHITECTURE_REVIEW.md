@@ -130,6 +130,10 @@ Both nodes advertise 32 logical CPUs and 62.7 GiB RAM each. Their shared CPU mas
 
 Private Grafana queries Prometheus for metrics, Loki for logs and Tempo for traces. Alloy forwards filtered logs and sampled traces. The HDD backs those services’ retained volumes, node logs and the OpenBao audit path. Photo objects live in the SSD-backed filesystem. Cloudflare Access admits the owner to Grafana, the Alertmanager inbox and a read-only Umami dashboard. The tunnel reaches Umami’s dashboard proxy over an internal Docker network. The API reconciles consented product events over a separate private TLS link to Umami’s PostgreSQL database and dedicated volume. The live application PostgreSQL primary has no standby or WAL archiving. [Observability runbook](docs/runbooks/workstation-observability.md#cloudflare-access) · [Live analytics export](docs/runbooks/umami.md#live-beta-export) · [Database profile and recovery scope](docs/runbooks/workstation-postgres.md)
 
+### Privacy job ownership
+
+The API authorizes requests and commits their state to PostgreSQL. A private archive worker builds ZIPs under a shared lease. A separate maintenance worker completes erasures, delivers email and cleans expired archives. Each worker has a single scheduler and two database connections. The API can roll independently. The workers expose authenticated queue metrics, redacted job logs and operation traces. [Worker setup and monitoring](docs/runbooks/privacy-worker.md)
+
 ### Where the object-storage traffic goes
 
 | Caller | Synthetic workstation | First live beta |

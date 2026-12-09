@@ -223,7 +223,9 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
           : error ? <ErrorState message={error} action={{ label: 'Retry', onPress: retry }} />
           : (!current || members.loading) && <ActivityIndicator accessibilityLabel="Loading members" color={colors.action} />}
         {!unavailable && !error && <PageControls page={members} label="Load more members" placement="footer" section />}
-        {current && <View style={styles.actions}><Button label="Edit group" variant="secondary" onPress={() => onEdit(current)} /></View>}
+        {current && <View style={styles.actions}>
+          <ActionFooter><Button label="Edit group" variant="secondary" onPress={() => onEdit(current)} /></ActionFooter>
+        </View>}
       </>}
     />
   </Screen>;

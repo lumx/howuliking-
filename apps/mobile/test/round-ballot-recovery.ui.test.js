@@ -100,7 +100,7 @@ jest.doMock("@/components/recipient-picker", () => ({ AudienceCount: () => null,
 jest.doMock("@/components/ui", () => {
   const container = ({children}) => children;
   const empty = () => null;
-  return { Screen: container, ScrollScreen: container, KeyboardLayout: container, ActionFooter: container, IconButton: empty, FieldError: empty, Header: empty, ScreenHeader: empty, ScreenToolbar: ({actions}) => actions, OptionsButton: props => { fixture.buttons.set(props.label, props); return null; }, ErrorState: props => { fixture.errorState = props; return null; }, Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice: ({message, action}) => { if (message) fixture.notices.set(message, action); return null; } };
+  return { Screen: container, ScrollScreen: container, KeyboardLayout: container, ActionFooter: container, Divider: empty, IconButton: empty, FieldError: empty, Header: empty, ScreenHeader: empty, ScreenToolbar: ({actions}) => actions, OptionsButton: props => { fixture.buttons.set(props.label, props); return null; }, ErrorState: props => { fixture.errorState = props; return null; }, Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice: ({message, action}) => { if (message) fixture.notices.set(message, action); return null; } };
 });
 
 const { default: RoundScreen } = require('../app/round/[id].tsx');

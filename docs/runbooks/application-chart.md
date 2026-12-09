@@ -189,7 +189,11 @@ The beta uses the Nginx limits as its crash-upload policy. An optional Cloudflar
 
 ## Authentication email delivery
 
-Compose and Helm mount the same Kratos templates for sign-in, sign-up and email verification. Kratos queues the message and checks for work every 500 ms. In a local comparison with the same branded templates, request-to-Mailpit P95 was 510 ms at 500 ms and 1,023 ms at the previous one-second interval. Each sample contained 36 sign-in messages. Run `node scripts/test-local-auth.mjs` with local Kratos, Mailpit and Spring to check both email formats, code submission and request-to-inbox timing. [Courier configuration](../../config/auth/kratos.yaml) · [Local auth check](../../scripts/test-local-auth.mjs)
+Kratos sends sign-in codes, sign-up codes while registration is open, and verification codes for confirming an email address. Round invites, reminders, and friend requests appear in Activity and can use push notifications. Cloudflare Access sends the owner’s PIN for the moderation console. [App notifications](../adr/done/0005-push-notification-service.md) · [Moderation sign-in](../../apps/moderation/README.md)
+
+Each flow supplies its copy and fields in `email.body.gotmpl` and links the shared theme into the same directory so Courier loads both files. Compose and Helm load the same templates, and the release check verifies each mounted copy. [Shared HTML theme](../../config/auth/courier/shared/email.body.theme.gotmpl)
+
+The shared Courier configuration checks its queue every 500 ms. In a local comparison with the same branded templates, request-to-Mailpit P95 was 510 ms at 500 ms and 1,023 ms at the previous one-second interval. Each sample contained 36 sign-in messages. Run `node scripts/test-local-auth.mjs` with local Kratos, Mailpit and Spring to check both email formats, code submission and request-to-inbox timing. [Courier configuration](../../config/auth/kratos.yaml) · [Local auth check](../../scripts/test-local-auth.mjs)
 
 For delayed mail, check Loki with `{job="kratos"} |= "Unable to"`. The filter preserves known Courier template, SMTP connection and SMTP send failures as fixed messages. Investigate template errors in the deployed revision and use the private relay's acceptance, deferral and bounce records for transport failures. A template body error can fall back to plain text. Check the recipient inbox separately after SMTP acceptance. Record only timings and outcomes in shared evidence. [Kratos SMTP behavior](https://github.com/ory/kratos/blob/v26.2.0/courier/smtp_channel.go#L89-L149)
 

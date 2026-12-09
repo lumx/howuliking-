@@ -40,7 +40,7 @@ jest.doMock("@/state", () => ({ useSession: () => people.session, useData: () =>
 jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), useColors: () => ({}), spacing: {}, listRowInsets: {}, typography: {} }));
 jest.doMock("@/components/ui", () => {
   const container = ({ children }) => children ?? null;
-  return { Button: ({ label, accessibilityLabel, onPress }) => {
+  return { ActionFooter: container, Button: ({ label, accessibilityLabel, onPress }) => {
       people.buttons.set(label, onPress);
       people.buttonLabels.set(label, accessibilityLabel);
       return null;
@@ -148,7 +148,7 @@ test('lookup puts a rule only between matching accounts', async () => {
   ] };
   await mountProvider(Friends, () => {});
   await act(async () => people.field.onChangeText('sam'));
-  assert.equal(people.dividers, 1);
+  assert.equal(people.dividers, 2);
   assert.ok(people.buttons.has('Share invite link'));
 });
 

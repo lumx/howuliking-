@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Redirect, useFocusEffect, useRouter, useLocalSearchParams, type Href } from 'expo-router';
 import { AccountLoadingScreen } from '@/components/account-loading-screen';
-import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
+import { ActionFooter, Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
 import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
 import { TermsLink } from '@/components/terms-consent';
 import { profileReturnPath } from '@/auth-return';
@@ -78,11 +78,13 @@ function ProfileSetupForm({ redirect }: { redirect?: string }) {
       <Header banner="profile" title="Set up your profile" subtitle={next ? `After setup, you’ll return to ${next}.` : 'Friends can find you by your username.'} />
       <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
       <ProfileIdentityFields identity={identity} editable={!saving && !photo.choosing} clearNotice={() => setError('')} />
-      <TermsLink />
-      <Notice message={error} />
-      <Button label={saving ? 'Saving…' : next ? `Agree and continue to ${next}` : 'Agree to terms and save profile'} onPress={finish} disabled={saving || photo.choosing} />
-      <Button label="Delete account" variant="ghost" disabled={saving}
-        onPress={() => router.push('/settings/delete')} />
+      <ActionFooter>
+        <TermsLink />
+        <Notice message={error} />
+        <Button label={saving ? 'Saving…' : next ? `Agree and continue to ${next}` : 'Agree to terms and save profile'} onPress={finish} disabled={saving || photo.choosing} />
+        <Button label="Delete account" variant="ghost" disabled={saving}
+          onPress={() => router.push('/settings/delete')} />
+      </ActionFooter>
     </ScrollScreen>
   );
 }

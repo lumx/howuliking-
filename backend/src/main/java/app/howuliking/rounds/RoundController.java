@@ -15,6 +15,7 @@ import app.howuliking.generated.model.RoundInviteResult;
 import app.howuliking.generated.model.RoundReminderResult;
 import app.howuliking.generated.model.RoundPage;
 import app.howuliking.generated.model.RoundSort;
+import app.howuliking.generated.model.RoundStatusFilter;
 import app.howuliking.voting.BallotService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -51,10 +52,11 @@ class RoundController implements RoundsApi {
     }
 
     @Override
-    public ResponseEntity<RoundPage> listRounds(RoundSort sort, Boolean includeHidden, Boolean openOnly,
+    public ResponseEntity<RoundPage> listRounds(RoundSort sort, Boolean includeHidden, Boolean openOnly, RoundStatusFilter status,
             String month, Integer year, String timeZone, String cursor, String q, String ifNoneMatch) {
+        var filter = status != null ? status : Boolean.TRUE.equals(openOnly) ? RoundStatusFilter.OPEN : RoundStatusFilter.ALL;
         return conditional.of(rounds.list(CurrentAccount.id(), sort, Boolean.TRUE.equals(includeHidden),
-                Boolean.TRUE.equals(openOnly), month, year, timeZone, cursor, q));
+                filter, month, year, timeZone, cursor, q));
     }
 
     @Override

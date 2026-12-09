@@ -2,7 +2,7 @@ import { type ComponentRef, type PropsWithChildren, type ReactNode, useEffect, u
 import { useIsFocused } from 'expo-router';
 import { AccessibilityInfo, Modal, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, KeyboardLayout, TextField } from '@/components/ui';
+import { ActionFooter, Button, KeyboardLayout, TextField } from '@/components/ui';
 import { FeedbackScope } from '@/components/feedback';
 import { radius, spacing, themedStyles, typography } from '@/theme';
 
@@ -42,6 +42,7 @@ export function AppDialog({ title, titleAction, message, onClose, onDismiss, vis
     </View>
     {message ? <Text style={styles.message} accessibilityLiveRegion={fixedHeader ? 'polite' : undefined}>{message}</Text> : null}
   </>;
+  const close = <Button label={closeLabel} variant="ghost" onPress={onClose} />;
   return (
     <Modal transparent visible={visible} onRequestClose={onClose} onDismiss={onDismiss} onShow={() => {
       if (heading.current) {
@@ -59,7 +60,7 @@ export function AppDialog({ title, titleAction, message, onClose, onDismiss, vis
                   {!fixedHeader && header}
                   {children}
                 </Content>
-                <Button label={closeLabel} variant="ghost" onPress={onClose} />
+                {fixedHeader ? <ActionFooter>{close}</ActionFooter> : close}
               </View>
             </KeyboardLayout>
           </FeedbackScope>
@@ -87,7 +88,7 @@ export function DialogPrompt({ label, submitLabel, maxLength, multiline, initial
   return <>
     <TextField label={label} autoFocus={autoFocus} value={value} onChangeText={setValue} maxLength={maxLength} editable={!disabled}
       multiline={multiline} onSubmitEditing={multiline ? undefined : submit} returnKeyType={multiline ? undefined : 'done'} />
-    <Button label={submitLabel} onPress={submit} disabled={disabled || !trimmed} />
+    <ActionFooter><Button label={submitLabel} onPress={submit} disabled={disabled || !trimmed} /></ActionFooter>
   </>;
 }
 

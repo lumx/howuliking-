@@ -12,16 +12,28 @@ Use the gallery to compare populated screens and interactions. Open it directly 
 
 ## Horizontal dividers
 
-**The group owns the line.** Rows and controls provide their padding and touch target. Group boundaries use a heading and space. Cards use their own surface and space.
+**The group owns the line.** Rows and controls provide their padding and touch target. Use a horizontal rule at a change in content or task, such as from search controls to hosted rounds, between result groups, or between account settings sections. Keep an unruled heading for a subsection within the same task.
 
 | When | Use |
 | --- | --- |
-| Adjacent plain rows in one group | Use `RowGroup` for a short set of actions, choices or scores. Use `ItemSeparatorComponent={Divider}` for a plain virtualized list or section. Draw one hairline between actual peers. A group with one row has no row divider. |
-| A section ends or the role of the content changes | Let headings and spacing mark the change. Use `FormSection` for the deliberate ruled breaks in a long editor. A subsection within the same task can use an unruled heading. |
+| Adjacent plain rows in one group | Use `RowGroup` for a short set of actions, choices or scores. Use `ItemSeparatorComponent={Divider}` for a plain virtualized list or section. Draw one rule between actual peers. A group with one row has no row divider. |
+| A section ends or the role of the content changes | Use `SectionHeading` with `divided` at a list boundary, `FormSection` in a long editor, or `Divider` when the screen already has a heading or layout. Put the line above the next section. |
 | A distinct group of actions follows the content | Use one `ActionFooter` above the group. Keep inline actions such as **Use template** with the card they act on. |
 | Adjacent boxed cards or rows with their own surface | Use a shared gap between cards. Keep the card outline and skip the additional row divider. |
 
-Use the theme’s line colour and the native hairline. Keep a divider out of the accessibility order. In a review, count the lines in a singleton, a group with optional rows, and a multi-section list. Verify the last row, the first row under a heading, and the transition to the footer. [Shared divider, groups and footer](../../apps/mobile/src/components/ui.tsx) · [Layout tests](../../apps/mobile/test/responsive-layout.ui.test.js)
+Use the theme’s line colour at 1 dp so the rule remains visible on high-density screens. Keep a divider out of the accessibility order. In a review, count the lines in a singleton, a group with optional rows, and a multi-section list. Verify the last row, the first row under a heading, and the transition to the footer. [Shared divider, groups and footer](../../apps/mobile/src/components/ui.tsx) · [Layout tests](../../apps/mobile/test/responsive-layout.ui.test.js)
+
+### Form and filter review
+
+| Area | Boundaries to check |
+| --- | --- |
+| Home filters | Check Voting filters and Round filters. Separate status, sort, the date choices, and visibility. Keep Year and its optional Month choices together. Check the Reset and Apply footer with the filter sheet scrolled. |
+| Templates | In Discover and Favourites, check sort, minimum rating, tags, and the Done footer. In new, edit, and customize, check name, questions, save location, description and tags, and save. Check the standalone tag picker, the listing rating form, and template selection. |
+| Rounds and photos | Check photo and title, voting deadline, questions, preview, audience selection, and Send. In the deadline dialog, compare timer fields and shortcuts with the date shortcuts and manual picker. In photo and avatar editors, check the text prompt, layer choices, and apply actions. In voting and ballot review, check the break after the round context and before submission. |
+| People | Check friend lookup results and the share-link footer, the group name and member selector, and saved groups and friends in both recipient pickers. Check populated, empty, and filtered lists. |
+| Sign-in and profile | Check the email and code forms, sign-up, profile setup and editing, and terms consent. Keep related fields together and separate the main actions. |
+| Account preferences | Check phone and account notification settings, haptic controls, blocked-account search, diagnostic sharing, and analytics. Follow current-email verification, both change-email code steps, and the deletion confirmation. |
+| Reports and confirmations | Check reason choices, optional details, and submit for account, round, photo, and template reports. Check decision dialogs and simple option menus for a single clear action group. |
 
 ## Shared button, icon, and step layouts
 
@@ -61,8 +73,9 @@ Try a rejected code, a failed earlier page and an uncertain send in sequence. Ch
 
 ## Vertical layout in the round flow
 
-- **Home.** Keep To vote and My rounds separate. Keep the brand, bell, and segment controls above the scrolling feed, and restore each segment's position when returning to it. Search, filters and send status scroll with the feed. Profile opens Your activity. In My rounds, place voting time left immediately after the participation count and center each thumbnail within its row. [Home](screen-gallery.html#home)
+- **Home.** Keep To vote and My rounds separate. Keep the brand, bell, and segment controls above the scrolling feed, and restore each segment's position when returning to it. Keep search and filters together on both feeds. Offer Open, Closed, and All with Open as the default for invitations and All as the default for hosted rounds. Show the applied selections below search. Keep submitted ballots in Profile → Your activity. In My rounds, place voting time left immediately after the participation count and center each thumbnail within its row. [Home](screen-gallery.html#home)
 - **Create and send.** Keep Change photo directly below the framing previews as a secondary action. Keep the focused title visible when the keyboard reduces the editor viewport. Show the unique audience in Send to. Let the footer scroll when keyboard or viewport size would hide the picker. Prepare detail and thumbnail JPEGs from the accepted framing, captions and drawings on the phone. [Composer](screen-gallery.html#draft) · [Photo editor](../../apps/mobile/src/components/round-photo-editor.tsx)
+- **Voting deadline.** Timer shortcuts add 5 or 15 minutes or 1 or 3 hours to the duration. Under Date and time, show shortcuts for 15 minutes, 1 hour, 1 day and 7 days from now above the editable picker. [Composer](screen-gallery.html#draft)
 - **Vote and results.** Keep each rating under its question and distinguish zero from unanswered. Lead results with participation and the overall average when allowed. Use score colour on the overall numeral. [Ballot and result](screen-gallery.html#result)
 - **Templates and people.** Use the same section heading style across My templates, Discover and Favourites. Give regular template rows 32 dp trailing thumbnails and use the shared heading and section type sizes for the first two highlight cards. Keep 48 dp action targets and let the cards grow for longer text. Use space for group cards and hairlines between plain friend or member rows. [Templates](screen-gallery.html#templates) · [People](screen-gallery.html#groups)
 

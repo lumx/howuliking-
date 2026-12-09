@@ -53,6 +53,67 @@ class RoundBallotApiTest extends AppFlowFixture {
     }
 
     @Test
+    void votingFiltersUseEffectiveStatusAndPageByDeadlineAcrossOpenAndClosedInvites() throws Exception {
+        UUID host = profile("votingfilterhost");
+        UUID voter = profile("votingfiltervoter");
+        seedHostedRounds(host, 55);
+        jdbc.sql("""
+                update rounds set
+                    closes_at = case title when 'Fixture 2' then now() + interval '1 minute'
+                        when 'Fixture 51' then now() - interval '1 second' else closes_at end,
+                    status = case when title in ('Fixture 52', 'Fixture 53') then 'CLOSED'
+                        when title = 'Fixture 55' then 'DELETED' else status end,
+                    hidden = title = 'Fixture 52'
+                where owner_id = :host
+                """).param("host", host).update();
+        jdbc.sql("""
+                insert into round_recipients(round_id, user_id, status)
+                select id, :voter, case when title = 'Fixture 54' then 'DECLINED' else 'INVITED' end
+                from rounds where owner_id = :host
+                """).param("host", host).param("voter", voter).update();
+        jdbc.sql("""
+                insert into activity_items(id, user_id, kind, entity_id, created_at)
+                select (left(replace(cast(:voter as text), '-', ''), 20) || lpad(split_part(title, ' ', 2), 12, '0'))::uuid,
+                    :voter, 'ROUND_INVITE', id, created_at
+                from rounds where owner_id = :host
+                """).param("host", host).param("voter", voter).update();
+        jdbc.sql("""
+                insert into ballots(round_id, voter_id)
+                select id, :voter from rounds where owner_id = :host and title = 'Fixture 53'
+                """).param("host", host).param("voter", voter).update();
+
+        String feed = "/v1/activity/feed";
+        http.perform(get(feed).with(as(voter)).param("view", "ACTIVE_VOTING"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(50))
+                .andExpect(jsonPath("$.items[0].label").value("Fixture 1"));
+        http.perform(get(feed).with(as(voter)).param("view", "ACTIVE_VOTING").param("status", "CLOSED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[*].label").value(contains("Fixture 51", "Fixture 52")))
+                .andExpect(jsonPath("$.items[*].pending").value(contains(false, false)));
+        http.perform(get(feed).with(as(voter)).param("view", "ACTIVE_VOTING").param("votingSort", "OLDEST").param("q", "fixture 5"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[*].label").value(contains("Fixture 50", "Fixture 5")));
+
+        var first = http.perform(get(feed).with(as(voter)).param("view", "ACTIVE_VOTING")
+                        .param("status", "ALL").param("votingSort", "DEADLINE").param("q", "fixture"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(50))
+                .andExpect(jsonPath("$.items[0].label").value("Fixture 2"))
+                .andExpect(jsonPath("$.items[1].label").value("Fixture 1"))
+                .andExpect(jsonPath("$.items[49].label").value("Fixture 50")).andReturn();
+        http.perform(get(feed).with(as(voter)).param("view", "ACTIVE_VOTING").param("status", "ALL")
+                        .param("votingSort", "DEADLINE").param("q", "fixture").param("cursor", field(first, "nextCursor")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[*].label").value(contains("Fixture 51", "Fixture 52")))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+        http.perform(get("/v1/me/rounds").with(as(host)).param("status", "CLOSED").param("sort", "AVERAGE"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[*].title").value(contains("Fixture 51", "Fixture 53")));
+        http.perform(get("/v1/me/rounds").with(as(host)).param("status", "CLOSED").param("includeHidden", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[*].title").value(contains("Fixture 51", "Fixture 52", "Fixture 53")));
+
+        jdbc.sql("insert into blocks(blocker_id, blocked_id) values (:host, :voter)")
+                .param("host", host).param("voter", voter).update();
+        http.perform(get(feed).with(as(voter)).param("view", "ACTIVE_VOTING").param("status", "ALL"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
     void competingFinalInvitesRespectCapacityAndWithdrawnRecipientsStayWithdrawn() throws Exception {
         UUID host = profile("capacityhost");
         var friends = seedFriends(host, 101);

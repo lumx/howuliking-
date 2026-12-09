@@ -2,9 +2,17 @@
 
 These dated records cover the Mac, the disposable workstation benchmark, and the persistent private installation. Each environment has its own credentials, workloads, and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## GDPR backend on 9 December 2026
+
+The persistent beta runs the API from `07ebc75` with image digest `sha256:84573fb734a563424870729de2c88f78808e5e960ceeb82f4da2263995ab5e7f`. An encrypted primary backup passed the checksum and archive inventory checks before Flyway applied V63–V66. PostgreSQL verified API grants on all four privacy tables. A scoped workload update applied the API image and origin changes on top of Helm revision 42. The next Helm release needs to carry the GDPR image, landing-page routes and private storage and identity proxy rules. The previous API digest is `sha256:4e6926c36a8afc2cefc29213c0415ab066f5ae02a68c253635acb61b866d1a54` and is compatible with the forward migrations.
+
+The 92-test backend regression suite and seven focused mobile tests passed. A final 17-test backend run used the release SMTP configuration defaults and captured both messages in Mailpit. The isolated origin test passed, including denial of direct public ZIP access and Kratos credential queries. A disposable SeaweedFS using the beta settings accepted a 64 MiB archive. On the live site, the app credential wrote, read and deleted a synthetic object in the private unversioned bucket. The seven-day expiry rule, 27 cluster metric and endpoint checks, signed-out access denials, download landing page and Android association passed. The iOS association route returned 404.
+
+The three API replicas passed full health with deletion receipts configured, and the transactional relay accepted TLS and authentication. End-to-end delivery to a live mailbox remains outstanding. The export bucket is provisioned and its API setting is empty until the allowlisted moderator enrolls an authenticator and demonstrates an MFA review session. A signed mobile build with the download screen still needs a received-link check. [GDPR operations](../../runbooks/gdpr-requests.md)
+
 ## Mobile crash reporting on 9 December 2026
 
-Helm revision 42 added GlitchTip 7.0.0, a retained 10 GiB debug-symbol volume and a rate-limited envelope route on the Cloudflare API hostname. The deployment uses a dedicated PostgreSQL database and credentials synced from OpenBao. Initial dashboard access used the private workstation connection.
+Helm revision 42 added GlitchTip 7.0.0, a retained 10 GiB debug-symbol volume and a rate-limited envelope route on the Cloudflare API hostname. The deployment uses a dedicated PostgreSQL database and credentials synced from OpenBao. The existing moderation operator has access to the private GlitchTip dashboard. Its login is stored at `secret/howuliking-beta/app-glitchtip-operator` in OpenBao.
 
 A synthetic Android-format report reached the workstation project, and a synthetic iOS-format report reached the store project. Both returned HTTP 200 through Cloudflare and were persisted by GlitchTip. A public GET to the envelope returned 405, and the private health path returned 404 over Cloudflare. [Deployment and dashboard access](../../runbooks/application-chart.md#glitchtip-crash-reporting) · [Mobile crash reporting](../../runbooks/android-push-release-check.md#mobile-crash-reporting)
 
@@ -21,6 +29,16 @@ The archived invited Android APK for version 0.1.19 build 21 has no DSN in its p
 At 16:01 UTC, an opted-in, signed-out Local release-mode build on the Android 17 emulator triggered a native crash. The process exited and the app relaunched. Live GlitchTip stored a new `sentry.java.android` event in the workstation project for `com.howuliking.app.local@0.1.17+19`. The follow-up covers Android capture and live delivery. The iOS device check and release symbol verification remain pending. [Mobile crash reporting and device verification](../../runbooks/android-push-release-check.md#mobile-crash-reporting)
 
 Release verification now requires the workstation project in the compiled Android manifest and Expo configuration. The `workstation` and `live-store` Expo profiles resolved to their separate GlitchTip projects on both platforms. The release fixture passed with the Android SDK and rejected an APK configuration missing crash reporting. The configuration applies when a new release is built and installed.
+
+## Authentication emails on 9 December 2026
+
+The site-specific chart in Helm revision 38 omitted the Courier settings and template files, so Kratos sent its built-in emails. Revision 39 adds the Courier configuration and mounts the branded sign-in, sign-up and verification templates. The rollout updated the identity ConfigMap and restarted Kratos with its existing image. Revision 38 is the rollback point.
+
+The running Kratos pod matched all nine source template checksums, and the public sign-in endpoint opened a native flow. On disposable Kratos and Mailpit, all three flows delivered matching codes in HTML and plain text and accepted the received codes. The verification email also included its link. The release suite checks the template path and file contents in the packaged chart.
+
+Revision 40 simplified the three HTML bodies with the mobile app’s system font stack and light and dark colors. The rollout updated the three HTML bodies and the Kratos restart checksum. The running pod matched all nine source checksums, all three codes passed in Mailpit, and the rendered emails fit a 320 px viewport in both appearances.
+
+Revision 41 moved all three HTML bodies to one shared theme and emphasized the expiry duration. The release suite verified the template projections from the packaged chart. All three messages passed the local Mailpit checks for matching codes and expiry in both formats, and verification retained its link. The running Kratos pod matched all twelve mounted files, and the public sign-in endpoint opened a native flow.
 
 ## Browser moderation qualification on 8 December 2026
 

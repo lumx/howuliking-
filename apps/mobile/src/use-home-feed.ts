@@ -5,11 +5,11 @@ import { useFocusEffect } from 'expo-router';
 import { addNetworkStateListener, getNetworkStateAsync } from 'expo-network';
 import {
   ActivityApi, FetchError, ResponseError, RoundsApi, type ActivityFeedView, type ActivityItem, type ActivityPage,
-  type ApiResponse, type ListRoundsRequest, type RoundCard, type RoundPage,
+  type ApiResponse, type ListActivityFeedRequest, type ListRoundsRequest, type RoundCard, type RoundPage,
 } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
-import { defaultRoundFilters, type HomeView, type RoundFilters } from '@/components/feed-filters';
+import { defaultRoundFilters, defaultVotingFilters, type HomeFilters, type HomeView, type RoundFilters } from '@/home-filters';
 import { FeedPageError, feedItems, feedPollDelay, hasCurrentFeedAccess, updateFeedPages, type FeedPage } from '@/feed-pages';
 import { demoFeedItems, type DemoRoundCard } from './demo-data.ts';
 import { useData, useSession } from '@/state';
@@ -44,7 +44,7 @@ const activityViews: Record<ActivityView, ActivityFeedView> = {
   submitted: 'SUBMITTED_VOTES',
 };
 
-export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, claimInboxOpening?: () => (() => void) | undefined) {
+export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInboxOpening?: () => (() => void) | undefined) {
   const [searches, setSearches] = useState<Partial<Record<FeedView, string>>>({});
   const search = searches[view] ?? '';
   const setSearch = (value: string) => setSearches(current => ({ ...current, [view]: value }));
@@ -70,17 +70,22 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
   const showingRounds = view === 'rounds';
   const showingActivity = view === 'notifications' || view === 'submitted';
 
-  const effectiveFilters = showingRounds ? roundFilters : defaultRoundFilters;
-  const { sort, includeHidden, year, month } = effectiveFilters;
-  const filters = useMemo<ListRoundsRequest>(() => ({
+  const { sort, includeHidden, status, year, month } = homeFilters?.view === 'rounds' ? homeFilters : defaultRoundFilters;
+  const voting = homeFilters?.view === 'active' ? homeFilters : defaultVotingFilters;
+  const roundQuery = useMemo<ListRoundsRequest>(() => ({
     sort,
     includeHidden,
-    month: sort === 'DATE' && year !== undefined && month !== undefined
+    status: status === 'ALL' ? undefined : status,
+    month: year !== undefined && month !== undefined
       ? `${year}-${String(month + 1).padStart(2, '0')}` : undefined,
-    year: sort === 'DATE' && month === undefined ? year : undefined,
+    year: month === undefined ? year : undefined,
     timeZone,
-  }), [sort, includeHidden, year, month]);
-  const key = JSON.stringify([sessionId, demoMode, view, q, showingRounds ? filters : undefined]);
+  }), [sort, includeHidden, status, year, month]);
+  const votingQuery = useMemo<Pick<ListActivityFeedRequest, 'status' | 'votingSort'>>(() => ({
+    status: voting.status === 'OPEN' ? undefined : voting.status,
+    votingSort: voting.sort === 'NEWEST' ? undefined : voting.sort,
+  }), [voting.status, voting.sort]);
+  const key = JSON.stringify([sessionId, demoMode, view, q, showingRounds ? roundQuery : view === 'active' ? votingQuery : undefined]);
   const clients = useMemo(() => {
     const configuration = createApiConfiguration({ sessionId });
     return { rounds: new RoundsApi(configuration), activity: new ActivityApi(configuration) };
@@ -127,7 +132,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
     try {
       let openingTimestamp: string | undefined;
       const pages = await updateFeedPages<FeedItem>(previous ?? [], mode, async (cursor, ifNoneMatch) => {
-        if (showingRounds) return fetchPage(() => clients.rounds.listRoundsRaw({ ...filters, q, cursor, ifNoneMatch }, { signal }));
+        if (showingRounds) return fetchPage(() => clients.rounds.listRoundsRaw({ ...roundQuery, q, cursor, ifNoneMatch }, { signal }));
         if (openInbox && !cursor) {
           const network = await getNetworkStateAsync().catch(() => undefined);
           if (signal.aborted) throw signal.reason;
@@ -161,6 +166,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
         return fetchPage(() => clients.activity.listActivityFeedRaw({
           view: activityViews[view], q, cursor, ifNoneMatch, includeAllVotesIn: true, includeRoundDelivery: true,
           includeDataExports: view === 'notifications' || undefined,
+          ...(view === 'active' && votingQuery),
         }, { signal }));
       }, viewports.current[view]?.visible ?? new Set());
       if (isCurrent()) {
@@ -224,7 +230,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
         }
       }
     }
-  }, [claimInboxOpening, clients, demoMode, filters, q, key, saveWindow, sessionId, showingActivity, showingRounds, view]);
+  }, [claimInboxOpening, clients, demoMode, roundQuery, votingQuery, q, key, saveWindow, sessionId, showingActivity, showingRounds, view]);
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
@@ -333,7 +339,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
   }, [current?.pages]));
 
   const sections = useMemo<FeedSection[]>(() => {
-    const items = demoMode ? demoFeedItems(demoRounds, view, q, { sort, includeHidden, year, month })
+    const items = demoMode ? demoFeedItems(demoRounds, view, q, homeFilters)
       : feedItems(current?.pages ?? []);
     if (!items.length) return [];
     if (!showingRounds || (sort === 'DATE' && month !== undefined)) return [{ title: '', data: items }];
@@ -346,7 +352,7 @@ export function useHomeFeed(view: FeedView, roundFilters = defaultRoundFilters, 
       else groups.set(label, [round]);
     }
     return [...groups].map(([title, data]) => ({ title, data }));
-  }, [current, demoMode, demoRounds, includeHidden, month, q, showingRounds, sort, view, year]);
+  }, [current, demoMode, demoRounds, homeFilters, month, q, showingRounds, sort, view]);
 
   const verified = useMemo(() => {
     const times = new Map<string, number>();

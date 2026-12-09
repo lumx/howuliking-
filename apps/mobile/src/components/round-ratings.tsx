@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Platform, Text, View, useWindowDimensions } from 'react-native';
 import type { Round, RoundResults } from '@howuliking/api-client';
 import { maxScore, StarPicker } from '@/components/star-score';
@@ -24,14 +25,17 @@ export function RoundBallot({ questions, scores, reviewing, disabled, onScore }:
     {questions.map(({ id, label }, index) => {
       const score = scores[id];
       return (
-        <View key={id} style={styles.questionControls}>
-          <View style={styles.questionHeading}>
-            <Text accessibilityRole="header" style={[styles.label, styles.flex]}>{label}</Text>
-            {score === undefined ? <Text style={[styles.selection, styles.selectionColumn]}>Unanswered</Text> : null}
+        <Fragment key={id}>
+          {index > 0 && <Divider />}
+          <View style={styles.questionControls}>
+            <View style={styles.questionHeading}>
+              <Text accessibilityRole="header" style={[styles.label, styles.flex]}>{label}</Text>
+              {score === undefined ? <Text style={[styles.selection, styles.selectionColumn]}>Unanswered</Text> : null}
+            </View>
+            <StarPicker label={label} allowZero testID={(value) => testIds.ballot.score(index + 1, value)} value={score} disabled={disabled}
+              onChange={(value) => onScore(id, value)} />
           </View>
-          <StarPicker label={label} allowZero testID={(value) => testIds.ballot.score(index + 1, value)} value={score} disabled={disabled}
-            onChange={(value) => onScore(id, value)} />
-        </View>
+        </Fragment>
       );
     })}
   </View>;
@@ -154,6 +158,7 @@ export function RatingSummary({ questions, summary, ownBallot, hostName, isHost,
       <Text style={styles.note}>{hostName} can see your name and scores.</Text>
     </View> : null}
     {showAverages ? <View style={styles.results}>
+      {!isHost && ownBallot ? <Divider /> : null}
       <Text accessibilityRole="header" style={styles.heading}>
         {isHost ? closed ? 'Final results' : 'Live results' : 'Group averages'}
       </Text>
@@ -176,7 +181,7 @@ export function IndividualRating({ questions, ballot }: {
 
 const useStyles = themedStyles((colors) => ({
   highlight: { backgroundColor: colors.actionSoft, borderRadius: radius.surface, padding: spacing.md, gap: spacing.xs },
-  ballotQuestions: { gap: spacing.md },
+  ballotQuestions: { gap: spacing.sm },
   questionControls: { gap: spacing.sm },
   questionHeading: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
   label: { ...typography.item, fontSize: 16, lineHeight: 20, fontWeight: '700', color: colors.ink },

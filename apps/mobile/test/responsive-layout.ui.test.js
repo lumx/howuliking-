@@ -28,21 +28,25 @@ jest.doMock("react-native", () => {
       }
       return props.children;
     }
-  function View({children, onLayout, style, pointerEvents, importantForAccessibility}) {
-      if (importantForAccessibility === 'no' && style?.height === 1) {
+  function View({children, onLayout, style, pointerEvents, importantForAccessibility, accessibilityViewIsModal}) {
+      if (importantForAccessibility === 'no' && style?.height !== undefined) {
         fixture.rowOrder?.push('divider');
         fixture.dividers?.push({style, pointerEvents});
       }
       if (onLayout) fixture.layouts.set(onLayout.name, {onLayout, style: [style].flat().filter(Boolean)});
+      if (accessibilityViewIsModal) fixture.screenFrames?.push(Object.assign({}, ...[style].flat()));
       if (children?.props?.name === 'search-outline') fixture.searchGlyph = { icon: children.props, style, pointerEvents };
       return children;
     }
-  return { AccessibilityInfo: {}, ActivityIndicator: () => null, KeyboardAvoidingView: ({children}) => children, Modal: ({children}) => children, Platform: { OS: 'android' }, StyleSheet: { create: styles => styles, hairlineWidth: 1 }, Switch: () => null, useColorScheme: () => 'light', useWindowDimensions: () => fixture.dimensions, Keyboard: { isVisible: () => Boolean(fixture.keyboardVisible), addListener(name, callback) {
+  return { AccessibilityInfo: {}, ActivityIndicator: () => null, I18nManager: { get isRTL() { return Boolean(fixture.rtl); } }, KeyboardAvoidingView: ({children}) => children, Modal: ({children}) => children, Platform: { OS: 'android' }, StyleSheet: { create: styles => styles, hairlineWidth: 0.4 }, Switch: () => null, useColorScheme: () => 'light', useWindowDimensions: () => fixture.dimensions, Keyboard: { isVisible: () => Boolean(fixture.keyboardVisible), addListener(name, callback) {
       fixture.keyboard.set(name, callback);
       return { remove() { fixture.keyboard.delete(name); } };
     } }, TextInput, Text, ScrollView, Pressable, View };
 });
-jest.doMock("react-native-safe-area-context", () => ({ SafeAreaView: ({children}) => children }));
+jest.doMock("react-native-safe-area-context", () => ({
+  SafeAreaView: ({ children, edges }) => { fixture.nativeEdges = edges; return children; },
+  useSafeAreaInsets: () => fixture.insets ?? { top: 0, bottom: 0, left: 0, right: 0 },
+}));
 jest.doMock("@/theme", () => {
   const bannerInk = "#211B2B", themedStyles = factory => () => factory(useColors()),
     useColors = () => ({ goldSurface: '#FFDF28', action: '#BBC4FF', actionSoft: '#253958', onAction: '#171D44', ink: '#FBF9EE',
@@ -52,16 +56,39 @@ jest.doMock("@/theme", () => {
   return { bannerInk, themedStyles, useColors, listRowInsets, radius, spacing, typography };
 });
 
-const { Button, ButtonRow, IconButton, Input, OptionsButton, RowGroup, Screen, ScreenHeader, ScrollScreen, SearchField, SearchToggleButton, Segments } = require('../src/components/ui.tsx');
+const { Button, ButtonRow, IconButton, Input, OptionsButton, RowGroup, Screen, ScreenHeader, ScreenModal, ScrollScreen, SearchField, SearchToggleButton, SectionHeading, Segments } = require('../src/components/ui.tsx');
 
 const { TemplateHighlight } = require('../src/components/listing-podium.tsx');
 
-const { FeedFilters, defaultRoundFilters } = require('../src/components/feed-filters.tsx');
+const { FeedFilters } = require('../src/components/feed-filters.tsx');
+const { defaultRoundFilters } = require('../src/home-filters.ts');
 const { ActionRow, ChoiceRow } = require('../src/components/action-row.tsx');
 const layoutEvent = (layout) => ({ nativeEvent: { layout } });
 const init = (fontScale = 1) => {
   globalThis.fixture = { dimensions: { width: 400, fontScale }, buttons: new Map(), layouts: new Map(), keyboard: new Map() };
 };
+
+test('new screen shells get the measured insets on their first render', async () => {
+  init();
+  fixture.insets = { top: 29, bottom: 21, left: 6, right: 11 };
+  async function firstPadding(Shell, props) {
+    fixture.screenFrames = [];
+    const mounted = await mountProvider(Shell, () => null, { accessibilityViewIsModal: true, ...props });
+    await mounted.close();
+    const [{ paddingTop, paddingBottom, paddingStart, paddingEnd }] = fixture.screenFrames;
+    return [paddingTop, paddingBottom, paddingStart, paddingEnd];
+  }
+
+  assert.deepEqual(await firstPadding(ScrollScreen), [29, 21, 6, 11]);
+  assert.deepEqual(await firstPadding(Screen), [29, 21, 6, 11]);
+  assert.deepEqual(await firstPadding(Screen, { tab: true }), [29, 0, 6, 11]);
+  fixture.rtl = true;
+  assert.deepEqual(await firstPadding(Screen), [29, 21, 11, 6]);
+  assert.equal(fixture.nativeEdges, undefined);
+
+  await mountProvider(() => createElement(ScreenModal, null, createElement(Screen)), () => null);
+  assert.deepEqual(fixture.nativeEdges, ['top', 'left', 'right', 'bottom']);
+});
 
 test('search shares the form field frame and aligns its icons on the same row', async () => {
   init(1.6);
@@ -115,10 +142,11 @@ test('row groups divide only visible peers and standalone rows draw no boundarie
     createElement(RowGroup, null, null, false),
     createElement(RowGroup, null, action('Singleton'), false),
     createElement(RowGroup, null, action('First'), null, selected, false, action('Last')),
+    createElement(SectionHeading, { title: 'Separate section', divided: true }),
     action('Standalone'),
   ), () => null);
-  assert.deepEqual(fixture.rowOrder, ['Singleton', 'First', 'divider', 'Selected', 'divider', 'Last', 'Standalone']);
-  assert.deepEqual(fixture.dividers, Array(2).fill({ style: { height: 1, backgroundColor: '#51505B' }, pointerEvents: 'none' }));
+  assert.deepEqual(fixture.rowOrder, ['Singleton', 'First', 'divider', 'Selected', 'divider', 'Last', 'divider', 'Standalone']);
+  assert.deepEqual(fixture.dividers, Array(3).fill({ style: { height: 1, backgroundColor: '#51505B' }, pointerEvents: 'none' }));
   for (const props of fixture.buttons.values()) {
     const row = Object.assign({}, ...props.style({ pressed: false }).filter(Boolean));
     assert.equal(row.borderBottomWidth, undefined);
@@ -250,6 +278,8 @@ test('primary buttons and enabled selections use the screen fill while neutral a
 
 test('Home filter selections and the active toolbar button use gold inside the modal and on Home', async () => {
   init();
+  fixture.dividers = [];
+  fixture.copy = new Set();
   await mountProvider(() => createElement(Screen, { accent: 'home' },
     createElement(IconButton, { label: 'Filters applied', icon: 'options-outline', accent: true, onPress() {} }),
     createElement(IconButton, { label: 'Filters', icon: 'options-outline', onPress() {} }),
@@ -266,12 +296,20 @@ test('Home filter selections and the active toolbar button use gold inside the m
   assert.equal(styleFor('Filters').backgroundColor, undefined);
   assert.equal(styleFor('All years').backgroundColor, '#FFDF28');
   assert.equal(styleFor('All years').paddingHorizontal, 16);
-  assert.equal(sortIndicator('Recent').backgroundColor, '#FFDF28');
+  assert.equal(styleFor('All').backgroundColor, '#FFDF28');
+  assert.equal(sortIndicator('Newest first').backgroundColor, '#FFDF28');
   assert.equal(styleFor('Apply filters').backgroundColor, '#FFDF28');
-  await act(async () => propsFor('Average').onPress());
-  assert.equal(sortIndicator('Average').backgroundColor, '#FFDF28');
-  assert.equal(sortIndicator('Recent').backgroundColor, undefined);
-  assert.equal(propsFor('Average').accessibilityState.checked, true);
+  assert.equal(fixture.dividers.length, 5);
+  assert.equal(fixture.copy.has('Month'), false);
+  await act(async () => propsFor('Highest average').onPress());
+  assert.equal(sortIndicator('Highest average').backgroundColor, '#FFDF28');
+  assert.equal(sortIndicator('Newest first').backgroundColor, undefined);
+  assert.equal(propsFor('Highest average').accessibilityState.checked, true);
+  assert.equal(propsFor('All years').accessibilityState.checked, true);
+  fixture.dividers.length = 0;
+  await act(async () => propsFor(String(new Date().getFullYear())).onPress());
+  assert.equal(fixture.copy.has('Month'), true);
+  assert.equal(fixture.dividers.length, 5);
 });
 
 test('choice rows tint only the checked indicator and keep disabled controls legible', async () => {

@@ -2,7 +2,7 @@ import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import Constants from 'expo-constants';
 import { Redirect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { AppState, Text, TextInput } from 'react-native';
-import { Button, ErrorState, Header, Notice, ScrollScreen, TextField } from '@/components/ui';
+import { ActionFooter, Button, ErrorState, Header, Notice, ScrollScreen, TextField } from '@/components/ui';
 import { AccountLoadingScreen } from '@/components/account-loading-screen';
 import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
 import { exitScreen } from '@/components/done-button';
@@ -96,13 +96,15 @@ export default function SignIn() {
       <TextField ref={emailRef} error={emailError} testID={testIds.auth.email} label="Email address" value={email} onChangeText={(value) => { setEmail(value); setError(''); setEmailError(''); }} autoCapitalize="none"
         autoCorrect={false} autoComplete="email" keyboardType="email-address" placeholder="you@example.com"
         returnKeyType="done" onSubmitEditing={continueWithEmail} editable={!sending} />
-      <Notice message={codeRequestCoolingDown ? 'Wait before requesting another code.' : error} />
-      <Button testID={testIds.auth.requestCode} label={sending ? 'Sending…' : mode === 'sign-in' ? 'Email me a code' : 'Create account'}
-        onPress={continueWithEmail} disabled={sending || codeRequestCoolingDown} />
-      {registrationOpen ? <Button label={mode === 'sign-in' ? 'Create an account' : 'Sign in instead'} variant="secondary"
-        onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} /> : <Text style={styles.intro}>Sign in with your invited email address.</Text>}
-      {crashReportingAvailable ? <Button label="Crash report settings" variant="ghost"
-        onPress={() => router.push('/settings/diagnostics')} /> : null}
+      <ActionFooter>
+        <Notice message={codeRequestCoolingDown ? 'Wait before requesting another code.' : error} />
+        <Button testID={testIds.auth.requestCode} label={sending ? 'Sending…' : mode === 'sign-in' ? 'Email me a code' : 'Create account'}
+          onPress={continueWithEmail} disabled={sending || codeRequestCoolingDown} />
+        {registrationOpen ? <Button label={mode === 'sign-in' ? 'Create an account' : 'Sign in instead'} variant="secondary"
+          onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} /> : <Text style={styles.intro}>Sign in with your invited email address.</Text>}
+        {crashReportingAvailable ? <Button label="Crash report settings" variant="ghost"
+          onPress={() => router.push('/settings/diagnostics')} /> : null}
+      </ActionFooter>
     </ScrollScreen>
   );
 }

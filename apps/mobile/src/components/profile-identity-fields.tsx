@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, type ComponentRef } from 'react';
 import type { TextInput } from 'react-native';
 import { usernameHint, usernamePattern } from '@/api';
 import type { ProfilePickerDraft } from '@/picker-recovery';
-import { TextField } from './ui';
+import { FormSection, TextField } from './ui';
 
 export function useProfileIdentity(initialName = '', initialUsername = '') {
   const [name, setName] = useState(initialName);
@@ -39,11 +39,11 @@ export function useProfileIdentity(initialName = '', initialUsername = '') {
 export function ProfileIdentityFields({ identity, editable, clearNotice }: {
   identity: ReturnType<typeof useProfileIdentity>; editable: boolean; clearNotice: () => void;
 }) {
-  return <>
+  return <FormSection>
     <TextField label="Display name" required {...identity.nameProps} onChangeText={value => { identity.nameProps.onChangeText(value); clearNotice(); }}
-      placeholder="Jules" autoCapitalize="words" autoComplete="name" maxLength={80} returnKeyType="next"
+      placeholder="Jules" autoCapitalize="words" autoComplete="name" maxLength={80} returnKeyType="next" spaceAfter={false}
       onSubmitEditing={() => identity.usernameProps.ref.current?.focus()} editable={editable} />
     <TextField label="Username" required hint={usernameHint} {...identity.usernameProps} onChangeText={value => { identity.usernameProps.onChangeText(value); clearNotice(); }}
       placeholder="jules" autoCapitalize="none" autoCorrect={false} autoComplete="username" maxLength={25} editable={editable} />
-  </>;
+  </FormSection>;
 }

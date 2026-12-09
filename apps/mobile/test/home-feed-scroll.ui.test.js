@@ -84,6 +84,8 @@ test('a suspended grouped feed keeps its native viewport and reserves row height
   }, () => undefined);
 
   const viewport = native.viewport;
+  assert.deepEqual(native.list.sections.map(section => native.list.renderSectionHeader({ section }).props),
+    [{ title: 'December', divided: true }, { title: 'November', divided: true }]);
   viewport.y = 8_819;
   await act(async () => {
     native.rows.get('round-3').onLayout(layout(8_800));
@@ -96,6 +98,7 @@ test('a suspended grouped feed keeps its native viewport and reserves row height
   assert.strictEqual(native.viewport, viewport);
   assert.equal(viewport.y, 8_819);
   assert.equal(native.privateRows.size, 0);
+  assert.equal(native.list.renderSectionHeader({ section: rows[0] }), null);
   assert.deepEqual(native.rows.get('round-3').style.at(-1), { height: 68 });
   assert.equal(native.list.onEndReached, undefined);
   native.list.onRefresh();
@@ -107,6 +110,7 @@ test('a suspended grouped feed keeps its native viewport and reserves row height
   assert.strictEqual(native.viewport, viewport);
   assert.equal(viewport.y, 8_819);
   assert.equal(native.privateRows.size, 0);
+  assert.equal(native.list.renderSectionHeader({ section: rows[0] }), null);
   assert.deepEqual(native.rows.get('round-3').style.at(-1), { height: 68 });
 
   await act(async () => setScreen({ feed: makeFeed('all', 40_000), suspended: false }));

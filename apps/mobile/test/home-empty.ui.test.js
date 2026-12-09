@@ -16,7 +16,7 @@ jest.doMock("@/components/feed-cards", () => {
   return { FeedList: props => { home.panes.set(props.view, props); if (props.suspended) return null; home.list = props; if (props.searchVisible && props.searchFilter) home.actions.set(props.searchFilter.label, props.searchFilter.onPress); return createElement(Fragment, null, props.header, props.afterSearch, props.emptyContent); } };
 });
 jest.doMock("@/components/action-row", () => ({ ActionRow: ({ label, onPress }) => { home.actions.set(label, onPress); return null; } }));
-jest.doMock("@/components/feed-filters", () => ({ defaultRoundFilters: { includeHidden: false }, feedViews: { active: 'To vote', rounds: 'My rounds' }, roundFilterSummary: filters => filters.includeHidden ? 'Includes hidden' : '', FeedFilters: props => { home.filters = props; return null; } }));
+jest.doMock("@/components/feed-filters", () => ({ FeedFilters: props => { home.filters = props; return null; } }));
 jest.doMock("@/components/gallery-art", () => ({ Bulletin: ({title}) => { home.text.push(title); return null; }, IconSticker: () => null, Wordmark: () => null }));
 jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
 jest.doMock("@/components/ui", () => {
@@ -106,7 +106,7 @@ test('empty My rounds can start a draft and still offers access to hidden rounds
   home.actions.get('Start a draft')();
   assert.deepEqual(home.links, ['/new-round']);
   await act(async () => home.actions.get('Filters')());
-  await act(async () => home.filters.onApply({ includeHidden: true }));
+  await act(async () => home.filters.onApply({ ...home.filters.filters, includeHidden: true }));
   assert.equal(home.readFriends, false);
   assert.equal(home.list.emptyContent, undefined);
   assert.equal(home.list.searchVisible, true);
@@ -127,26 +127,30 @@ test('My rounds keeps search and filters together as the feed loads, fills, and 
   assertToolbar();
 });
 
-test('To vote keeps search available before results arrive and opens the search field on tap', async () => {
+test('To vote exposes search and filters while loading and can clear an empty filtered list', async () => {
   await screen({ feed: { ready: false } });
-  assert.equal(home.list.searchVisible, false);
-  await act(async () => home.actions.get('Search rounds')());
   assert.equal(home.list.searchVisible, true);
-  assert.equal(home.list.focusSearch, true);
-  await act(async () => home.updateFeed({ ready: true, sections: [], search: '', setSearch() {} }));
-  await act(async () => home.actions.get('Close search')());
-  assert.equal(home.list.searchVisible, false);
+  await act(async () => home.actions.get('Filters')());
+  assert.equal(home.filters.filters.status, 'OPEN');
+  await act(async () => home.filters.onApply({ ...home.filters.filters, status: 'CLOSED', sort: 'OLDEST' }));
+  await act(async () => home.updateFeed({ ready: true, sections: [], search: '' }));
+  assert.equal(home.list.emptyTitle, 'No closed invitations');
+  assert.equal(home.list.searchFilter.summary, 'Closed only · Oldest first');
+  await act(async () => home.list.emptyAction.onPress());
+  assert.equal(home.list.searchFilter.label, 'Filters');
 });
 
-test('switching Home sections updates the mounted screen’s params', async () => {
+test('switching Home sections preserves the selected filters for each list', async () => {
   await screen();
-  await act(async () => home.actions.get('Search rounds')());
+  await act(async () => home.actions.get('Filters')());
+  await act(async () => home.filters.onApply({ ...home.filters.filters, status: 'CLOSED' }));
   await act(async () => {
     home.segments.onChange('rounds');
     home.updateFeed({ ...home.feed });
   });
   assert.equal(home.params.view, 'rounds');
   assert.equal(home.list.view, 'rounds');
+  assert.equal(home.list.searchFilter.summary, '');
   assert.equal(home.panes.get('active').suspended, true);
   await act(async () => {
     home.segments.onChange('active');
@@ -155,20 +159,21 @@ test('switching Home sections updates the mounted screen’s params', async () =
   assert.equal(home.params.view, 'active');
   assert.equal(home.list.view, 'active');
   assert.equal(home.list.searchVisible, true);
-  assert.equal(home.list.focusSearch, false);
+  assert.equal(home.list.searchFilter.summary, 'Closed only');
   assert.equal(home.panes.get('rounds').suspended, true);
 });
 
-test('switching accounts resets local Home search controls', async () => {
+test('switching accounts resets local Home filters', async () => {
   await screen();
-  await act(async () => home.actions.get('Search rounds')());
-  assert.equal(home.list.searchVisible, true);
+  await act(async () => home.actions.get('Filters')());
+  await act(async () => home.filters.onApply({ ...home.filters.filters, status: 'CLOSED' }));
+  assert.equal(home.list.searchFilter.label, 'Filters applied');
   await act(async () => {
     home.accountId = 'other-account';
     home.sessionId = 'other-session';
     home.rerenderSession();
   });
-  assert.equal(home.list.searchVisible, false);
+  assert.equal(home.list.searchFilter.label, 'Filters');
 });
 
 test('populated, searching, and failed feeds skip onboarding', async () => {

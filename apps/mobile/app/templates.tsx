@@ -1,7 +1,7 @@
 import { AccountScreen } from '@/components/account-screen';
 import { GalleryIcon } from '@/components/gallery-icon';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, ActivityIndicator, BackHandler, Keyboard, Modal, Pressable, SectionList, Share, StyleSheet, Text, type TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, BackHandler, Keyboard, Pressable, SectionList, Share, StyleSheet, Text, type TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { PageControls, templateRow as mapTemplate, useDirectory } from '@/use-directory';
@@ -9,7 +9,7 @@ import { ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { ChoiceRow } from '@/components/action-row';
 import { TemplateCover, TemplateThumbnail, isFeaturedStarter } from '@/components/template-art';
 import { TemplateHighlight, templatePositions, type TemplatePosition } from '@/components/listing-podium';
-import { ActionFooter, Button, Divider, ErrorState, FieldError, FormSection, iconButtonSize, KeyboardLayout, Notice, OptionsButton, RowGroup, Screen, ScreenHeader, ScrollScreen, Segments, SearchEmpty, SearchField, TextField } from '@/components/ui';
+import { ActionFooter, Button, Divider, ErrorState, FieldError, FormSection, iconButtonSize, KeyboardLayout, Notice, OptionsButton, RowGroup, Screen, ScreenHeader, ScreenModal, ScrollScreen, Segments, SearchEmpty, SearchField, TextField } from '@/components/ui';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { exitScreen } from '@/components/done-button';
 import { GalleryBack } from '@/components/gallery-art';
@@ -569,7 +569,10 @@ function Library() {
           ItemSeparatorComponent={selecting || search.trim() ? Divider : undefined}
           renderSectionHeader={({ section }) => section.key === 'personal' && !selecting ? <View style={styles.selection}>
             <Button label="Select" variant="ghost" onPress={() => { Keyboard.dismiss(); setSelecting(true); setNotice(undefined); }} />
-          </View> : section.key === 'starters' ? <Text accessibilityRole="header" dynamicTypeRamp="title3" style={styles.startersHeading}>Starter templates</Text> : null}
+          </View> : section.key === 'starters' ? <View style={styles.startersHeader}>
+            {sections[0]?.key === 'personal' && <Divider />}
+            <Text accessibilityRole="header" dynamicTypeRamp="title3" style={styles.startersHeading}>Starter templates</Text>
+          </View> : null}
           renderItem={({ item, index }) => selecting ? <ChoiceRow label={item.title}
             detail={libraryStatus(item)} checked={selected.includes(item.id)} disabled={saving}
             onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])} />
@@ -728,7 +731,7 @@ function TemplatePreview({ item, sessionId, latest, saved, error, onRetry, onUse
   const colors = useColors();
   const title = useRef<ComponentRef<typeof Text>>(null);
   const [shown, setShown] = useState(false);
-  return <Modal onRequestClose={onClose} onShow={() => {
+  return <ScreenModal onRequestClose={onClose} onShow={() => {
     if (title.current) AccessibilityInfo.sendAccessibilityEvent(title.current, 'focus');
     setShown(true);
   }}>
@@ -762,14 +765,15 @@ function TemplatePreview({ item, sessionId, latest, saved, error, onRetry, onUse
           : <ActivityIndicator accessibilityLabel="Loading template" color={colors.action} />}
       </View>
     </ScrollScreen>
-  </Modal>;
+  </ScreenModal>;
 }
 
 const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
   loader: { marginVertical: spacing.lg },
   segments: { marginBottom: spacing.md },
-  startersHeading: { ...typography.section, color: colors.ink, marginTop: spacing.md, marginBottom: spacing.sm },
+  startersHeader: { marginTop: spacing.md, gap: spacing.sm, marginBottom: spacing.sm },
+  startersHeading: { ...typography.section, color: colors.ink },
   selection: { alignItems: 'flex-end' },
   highlightRow: { paddingVertical: spacing.sm },
   template: { flex: 1, minHeight: iconButtonSize, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center' },
