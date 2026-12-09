@@ -35,11 +35,19 @@ case "$profile" in
         ;;
     workstation)
         unset SELF_REGISTRATION_POLICY
-        export SELF_REGISTRATION_OPEN=false CRASH_REPORTS_ENABLED=false
-        profile_value() { node -p 'require(process.argv[1]).build.workstation.env[process.argv[2]]' "$repo/apps/mobile/eas.json" "$1"; }
+        export SELF_REGISTRATION_OPEN=false CRASH_REPORTS_ENABLED=true CRASH_REPORTS_SMOKE=false
+        profile_value() {
+            node -e '
+const name = process.argv[2];
+const value = require(process.argv[1]).build.workstation.env[name];
+if (typeof value !== "string" || !value) throw new Error(`Missing workstation setting ${name}`);
+process.stdout.write(value);
+' "$repo/apps/mobile/eas.json" "$1"
+        }
         EXPO_PUBLIC_API_URL=$(profile_value EXPO_PUBLIC_API_URL)
         EXPO_PUBLIC_AUTH_URL=$(profile_value EXPO_PUBLIC_AUTH_URL)
-        export EXPO_PUBLIC_API_URL EXPO_PUBLIC_AUTH_URL
+        EXPO_PUBLIC_CRASH_DSN=$(profile_value EXPO_PUBLIC_CRASH_DSN)
+        export EXPO_PUBLIC_API_URL EXPO_PUBLIC_AUTH_URL EXPO_PUBLIC_CRASH_DSN
         architectures=arm64-v8a,x86_64
         filename=android-workstation.apk
         stage_root=${TMPDIR:-"$output_dir"}

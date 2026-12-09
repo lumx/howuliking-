@@ -1,7 +1,7 @@
 # Synthetic workstation data. Install with the chart version pinned in the benchmark runbook.
 image:
   repository: localhost/howuliking-umami
-  tag: "3.5.0-r1"
+  tag: "3.5.1-r1"
 
 postgresql:
   enabled: true

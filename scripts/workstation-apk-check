@@ -110,11 +110,8 @@ with ZipFile(candidate) as apk:
     extra = app_config.get("extra", {})
     origins = workstation["env"]
     try:
-        crash_enabled = os.environ.get("CRASH_REPORTS_ENABLED", origins.get("CRASH_REPORTS_ENABLED")) == "true"
-        crash_dsn = os.environ.get("EXPO_PUBLIC_CRASH_DSN", origins.get("EXPO_PUBLIC_CRASH_DSN")) if crash_enabled else None
-        if crash_enabled and not crash_dsn:
-            raise ValueError("Set the expected workstation crash-ingestion DSN before verifying the APK")
-        settings["verify_workstation_runtime"](extra, origins, source_hash, crash_dsn)
+        settings["verify_workstation_runtime"](extra, origins, source_hash)
+        settings["verify_workstation_native_crash"](xml, origins["EXPO_PUBLIC_CRASH_DSN"])
     except ValueError as error:
         sys.exit(str(error))
     if not {"x86_64", "arm64-v8a"} <= abis:
@@ -129,7 +126,7 @@ apk_evidence = {
     "firebaseProject": project,
     "apiOrigin": extra["apiBaseUrl"],
     "authOrigin": extra["authBaseUrl"],
-    "crashCapture": crash_dsn is not None,
+    "crashCapture": True,
     "mobileSourceSha256": source_hash,
     "abis": sorted(abis),
     "nativePush": True,

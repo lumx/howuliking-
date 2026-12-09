@@ -65,8 +65,10 @@ http {
 {{- end -}}
 {{- if .Values.production.crashReporting.enabled -}}
 {{- $upstream := printf "glitchtip.%s.svc.%s:8000" .Release.Namespace .Values.clusterDomain -}}
-{{- $base = $base | replace "# CRASH_RATE_LIMIT" "limit_req_zone $binary_remote_addr zone=crash_ingest:1m rate=12r/m;" -}}
-{{- $base = $base | replace "# CRASH_INGEST" (.Files.Get "files/crash-ingest.conf" | replace "GLITCHTIP_SERVICE" $upstream) -}}
+{{- $projects := .Values.production.crashReporting.projectIDs -}}
+{{- if not $projects -}}{{- fail "Set production.crashReporting.projectIDs to the deployed mobile project IDs" -}}{{- end -}}
+{{- $base = $base | replace "# CRASH_RATE_LIMIT" "limit_req_zone $binary_remote_addr zone=crash_ingest:1m rate=12r/m;\nlimit_req_zone $server_name zone=crash_ingest_total:1m rate=120r/m;\nlimit_req_zone $crash_project zone=crash_ingest_project:1m rate=60r/m;" -}}
+{{- $base = $base | replace "# CRASH_INGEST" (.Files.Get "files/crash-ingest.conf" | replace "GLITCHTIP_SERVICE" $upstream | replace "GLITCHTIP_PROJECTS" (join "|" $projects)) -}}
 {{- end -}}
 {{- if .Values.production.moderationWeb.enabled -}}
 {{- $base = $base | replace "# MODERATION_WEB" (.Files.Get "files/moderation-web.conf") -}}

@@ -107,7 +107,7 @@ def mobile_source_hash(root):
     return digest.hexdigest()
 
 
-def verify_workstation_runtime(extra, origins, source_hash, crash_dsn=None):
+def verify_workstation_runtime(extra, origins, source_hash):
     if (extra.get("firebasePush") != {"android": True, "ios": False}
             or extra.get("profile") != "dev" or extra.get("pushFixture") is not False):
         raise ValueError("Expected the internal Android push configuration")
@@ -118,17 +118,27 @@ def verify_workstation_runtime(extra, origins, source_hash, crash_dsn=None):
         raise ValueError("APK runtime API or sign-in address does not match the workstation profile")
     if extra.get("registrationOpen") is not False or extra.get("serverAdmission") is not False:
         raise ValueError("Expected an invite-only APK")
-    crash_config = {"smoke": False}
-    if crash_dsn:
-        crash = urlsplit(crash_dsn)
-        api = urlsplit(origins["EXPO_PUBLIC_API_URL"])
-        if ((crash.scheme, crash.hostname, crash.port or 443) != (api.scheme, api.hostname, api.port or 443)
-                or not crash.username or crash.password or crash.query or crash.fragment
-                or not re.fullmatch(r"/[1-9][0-9]*/?", crash.path)):
-            raise ValueError("Expected a project DSN on the workstation API origin")
-        crash_config["dsn"] = crash_dsn
-    if extra.get("crashReporting") != crash_config:
-        raise ValueError("APK crash reporting does not match the requested project or is in smoke mode")
+    crash_dsn = origins.get("EXPO_PUBLIC_CRASH_DSN")
+    if not crash_dsn:
+        raise ValueError("Set the workstation crash-ingestion DSN in the workstation EAS profile")
+    crash = urlsplit(crash_dsn)
+    api = urlsplit(origins["EXPO_PUBLIC_API_URL"])
+    if ((crash.scheme, crash.hostname, crash.port or 443) != (api.scheme, api.hostname, api.port or 443)
+            or not crash.username or crash.password or crash.query or crash.fragment
+            or not re.fullmatch(r"/[1-9][0-9]*/?", crash.path)):
+        raise ValueError("Expected a project DSN on the workstation API origin")
+    if extra.get("crashReporting") != {"smoke": False, "dsn": crash_dsn}:
+        raise ValueError("The APK must use the workstation crash project with smoke controls disabled")
+
+
+def verify_workstation_native_crash(manifest, crash_dsn):
+    metadata = dict(re.findall(
+        r'E: meta-data[^\n]*\n[ \t]+A: android:name\([^)]*\)="([^"]+)"[^\n]*\n'
+        r'[ \t]+A: android:value\([^)]*\)="([^"]*)"', manifest,
+    ))
+    if (metadata.get("app.howuliking.crash_dsn") != crash_dsn
+            or metadata.get("app.howuliking.crash_environment") != "dev"):
+        raise ValueError("The compiled Android manifest must configure native crash reporting for the workstation project")
 
 
 def source_identity(root):
@@ -215,7 +225,7 @@ def create_evidence(root, stage):
         "androidVersionCode": app["android"]["versionCode"],
         "firebasePushRequired": eas["dev"].get("env", {}).get("MOBILE_PUSH_REQUIRED") == "true",
         "registrationOpen": env.get("SELF_REGISTRATION_OPEN") == "true",
-        "crashCapture": apk["crashCapture"] if apk else env.get("CRASH_REPORTS_ENABLED") == "true",
+        "crashCapture": apk["crashCapture"] if apk else bool(env.get("EXPO_PUBLIC_CRASH_DSN")),
         "mobileSourceSha256": mobile_source_hash(root),
         "apiOrigin": env["EXPO_PUBLIC_API_URL"],
         "authOrigin": env["EXPO_PUBLIC_AUTH_URL"],

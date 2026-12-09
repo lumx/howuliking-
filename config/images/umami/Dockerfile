@@ -1,4 +1,4 @@
-FROM ghcr.io/umami-software/umami:3.5.0@sha256:b64f40400d77bcadd39cf5c62a1e368c99524ca442024f96e1133355a19a5dbc
+FROM ghcr.io/umami-software/umami:3.5.1@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0
 USER root
 # Prisma uses this external package through pnpm's existing links. Its dependencies are unchanged.
 RUN set -eu; \

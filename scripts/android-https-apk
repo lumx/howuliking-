@@ -19,14 +19,16 @@ if (origins[0].hostname === origins[1].hostname) {
 }' -- "$1" "$2"
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-if [[ ! -v CRASH_REPORTS_ENABLED ]]; then
-    EXPO_PUBLIC_CRASH_DSN=$(node -e '
+workstation_crash_dsn=$(node -e '
 const profile = require(process.argv[1]).build.workstation.env;
-if (profile.CRASH_REPORTS_ENABLED === "true" && new URL(process.argv[2]).origin === profile.EXPO_PUBLIC_API_URL
+if (new URL(process.argv[2]).origin === profile.EXPO_PUBLIC_API_URL
     && new URL(process.argv[3]).origin === profile.EXPO_PUBLIC_AUTH_URL) {
-    process.stdout.write(profile.EXPO_PUBLIC_CRASH_DSN ?? "");
+    if (!profile.EXPO_PUBLIC_CRASH_DSN) throw new Error("Missing workstation crash-ingestion DSN");
+    process.stdout.write(profile.EXPO_PUBLIC_CRASH_DSN);
 }' "$repo/apps/mobile/eas.json" "$1" "$2")
-    if [[ -n "$EXPO_PUBLIC_CRASH_DSN" ]]; then CRASH_REPORTS_ENABLED=true; fi
+if [[ -n "$workstation_crash_dsn" ]]; then
+    EXPO_PUBLIC_CRASH_DSN=$workstation_crash_dsn
+    CRASH_REPORTS_ENABLED=true
 fi
 if [[ ! -f "$repo/packages/api-client/generated/index.ts" ]]; then
     echo "Generate the mobile client first with ./scripts/dev api:generate." >&2

@@ -13,16 +13,20 @@
     "dev": {
       "environment": "preview",
       "distribution": "internal",
-      "env": { "APP_PROFILE": "dev", "EXPO_NO_DOTENV": "1", "MOBILE_PUSH_REQUIRED": "true" }
+      "env": {
+        "APP_PROFILE": "dev",
+        "EXPO_NO_DOTENV": "1",
+        "MOBILE_PUSH_REQUIRED": "true",
+        "CRASH_REPORTS_ENABLED": "true",
+        "CRASH_REPORTS_SMOKE": "false"
+      }
     },
     "workstation": {
       "extends": "dev",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://howuliking-api.zhaveli.com",
         "EXPO_PUBLIC_AUTH_URL": "https://howuliking-auth.zhaveli.com",
-        "CRASH_REPORTS_ENABLED": "true",
         "EXPO_PUBLIC_CRASH_DSN": "https://b672b08b125e4e14a32e722ba062d449@howuliking-api.zhaveli.com/1",
-        "CRASH_REPORTS_SMOKE": "false",
         "SELF_REGISTRATION_OPEN": "false"
       }
     },
@@ -32,16 +36,20 @@
       "env": {
         "EXPO_PUBLIC_API_URL": "https://howuliking-api.zhaveli.com",
         "EXPO_PUBLIC_AUTH_URL": "https://howuliking-auth.zhaveli.com",
-        "CRASH_REPORTS_ENABLED": "true",
         "EXPO_PUBLIC_CRASH_DSN": "https://940426db246d49e3948c2ff5330ab657@howuliking-api.zhaveli.com/2",
-        "CRASH_REPORTS_SMOKE": "false",
         "SELF_REGISTRATION_POLICY": "server"
       }
     },
     "prod": {
       "environment": "production",
       "distribution": "store",
-      "env": { "APP_PROFILE": "prod", "EXPO_NO_DOTENV": "1", "MOBILE_PUSH_REQUIRED": "true" }
+      "env": {
+        "APP_PROFILE": "prod",
+        "EXPO_NO_DOTENV": "1",
+        "MOBILE_PUSH_REQUIRED": "true",
+        "CRASH_REPORTS_ENABLED": "true",
+        "CRASH_REPORTS_SMOKE": "false"
+      }
     }
   }
 }

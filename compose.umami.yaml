@@ -19,7 +19,7 @@ services:
     restart: unless-stopped
 
   umami:
-    image: localhost/howuliking-umami:3.5.0-r1
+    image: localhost/howuliking-umami:3.5.1-r1
     build: ./config/images/umami
     pull_policy: never
     environment:

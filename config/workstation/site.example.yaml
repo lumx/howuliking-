@@ -5,6 +5,7 @@ production:
     export: false   # Set after provisioning the dedicated beta Umami connection.
   crashReporting:
     enabled: false  # Set after provisioning the database and app-glitchtip Secret.
+    projectIDs: []  # Set to the GlitchTip project IDs in the shipped mobile DSNs.
     databaseNamespace: ""  # Set to howuliking-beta-data on the persistent workstation.
     uploadStorageClass: ""  # Use a retained volume for debug symbols.
   moderationWeb:

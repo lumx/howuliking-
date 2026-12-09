@@ -94,6 +94,7 @@ production:
     export: false  # Use app-api exporter settings and the app-umami-ca ConfigMap.
   crashReporting:
     enabled: false
+    projectIDs: []  # Public envelope routes for the deployed mobile projects.
     databaseNamespace: ""  # Set for the workstation PostgreSQL NetworkPolicy.
     uploadStorageClass: ""
     uploadStorageSize: 10Gi

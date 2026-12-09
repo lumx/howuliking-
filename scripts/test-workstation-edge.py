@@ -44,6 +44,7 @@ def render_origin():
         "--set", "production.deferModeration=true",
         "--set", "production.secretsOnly=false",
         "--set", "production.crashReporting.enabled=true",
+        "--set", "production.crashReporting.projectIDs={42,77}",
         "--set-string", "production.origin.apiHost=api.edge.test",
         "--set-string", "production.origin.authHost=auth.edge.test",
         "--set-string", "production.origin.adminHost=admin.edge.test",
@@ -61,7 +62,7 @@ def render_origin():
     return engine, image, origin["data"]["nginx.conf"], origin["data"]["default.conf.template"]
 
 
-def fetch(engine, name, host, path, expected_status=None, method="GET", body=None):
+def fetch(engine, name, host, path, expected_status=None, method="GET", body=None, request_headers=()):
     command = [
         engine, "exec", "-i", name, "curl", "--silent", "--show-error", "--include",
         "--cacert", "/run/beta-tls/fullchain.pem",
@@ -71,6 +72,8 @@ def fetch(engine, name, host, path, expected_status=None, method="GET", body=Non
         command += ["--request", method]
     if body is not None:
         command += ["--data-binary", "@-"]
+    for header in request_headers:
+        command += ["--header", header]
     command += [f"https://{host}:8443{path}"]
     result = run(command, input=body)
     header_text, separator, response_body = result.stdout.partition("\n\n")
@@ -149,6 +152,10 @@ server {
         default_type application/json;
         return 200 '{"id":"fixture"}';
     }
+    location = /api/77/envelope/ {
+        if ($http_x_sentry_auth != "Sentry sentry_key=fixture-native") { return 403; }
+        return 200 '{"id":"fixture-native"}';
+    }
     location / { return 418; }
 }
 """
@@ -191,7 +198,7 @@ server {
             "--env", "BETA_AUTH_HOST=auth.edge.test",
             "--env", "BETA_ADMIN_HOST=admin.edge.test",
             "--env", "BETA_MODERATION_HOST=review.edge.test",
-            "--env", "BETA_TUNNEL_ADDRESS=10.42.0.2",
+            "--env", "BETA_TUNNEL_ADDRESS=127.0.0.1",
             "--env", "BETA_BACKEND_CIDR=10.42.0.0/24",
             "--env", "BETA_API_UPSTREAM=127.0.0.1:18080",
             "--env", "BETA_KRATOS_PUBLIC=127.0.0.1:18081",
@@ -252,6 +259,7 @@ server {
             fetch(engine, name, api, envelope, 413, method="POST", body="x" * (1024 * 1024 + 1))
             fetch(engine, name, auth, envelope, 404, method="POST", body="fixture")
             fetch(engine, name, api, "/api/0/envelope/", 404, method="POST", body="fixture")
+            fetch(engine, name, api, "/api/43/envelope/", 404, method="POST", body="fixture")
             fetch(engine, name, api, "/api/0/projects/", 404)
             fetch(engine, name, api, "/_health/", 404)
             _, redirect, _ = fetch(engine, name, review, "/", 302)
@@ -259,6 +267,24 @@ server {
             _, headers, body = fetch(engine, name, api, "/.well-known/assetlinks.json", 200)
             require('"com.howuliking.app"' in body, "Android association response did not render")
             expect_cache(headers, [])
+
+            transfers = [f'''url = "https://{api}:8443{envelope}"
+cacert = "/run/beta-tls/fullchain.pem"
+resolve = "{api}:8443:127.0.0.1"
+header = "CF-Connecting-IP: 192.0.2.{client}"
+data = "fixture"
+output = "/dev/null"
+write-out = "%{{http_code}}\\n"
+''' for client in range(1, 49)]
+            statuses = run([
+                engine, "exec", "-i", name, "curl", "--silent", "--show-error", "--parallel",
+                "--parallel-max", str(len(transfers)), "--config", "-",
+            ], input="next\n".join(transfers)).stdout.splitlines()
+            require(len(statuses) == len(transfers) and set(statuses) == {"200", "429"}
+                    and statuses.count("200") > 13,
+                    f"Expected the project crash intake limit across separate IPs, got {statuses}")
+            fetch(engine, name, api, "/api/77/envelope/", 200, method="POST", body="fixture",
+                  request_headers=("X-Sentry-Auth: Sentry sentry_key=fixture-native",))
         finally:
             subprocess.run([engine, "rm", "--force", name], capture_output=True, text=True)
 

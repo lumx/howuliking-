@@ -129,6 +129,7 @@
           "additionalProperties": false,
           "properties": {
             "enabled": {"type": "boolean"},
+            "projectIDs": {"type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
             "databaseNamespace": {"type": "string"},
             "uploadStorageClass": {"type": "string"},
             "uploadStorageSize": {"type": "string"}

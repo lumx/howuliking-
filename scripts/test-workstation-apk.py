@@ -27,26 +27,27 @@ class ApkTest(unittest.TestCase):
             self.assertNotEqual(original, settings["mobile_source_hash"](inputs))
 
     def test_workstation_runtime_requires_exact_origins_and_private_settings(self):
+        dsn = "https://publickey@api.example.test/42"
         origins = {"EXPO_PUBLIC_API_URL": "https://api.example.test",
-                   "EXPO_PUBLIC_AUTH_URL": "https://auth.example.test"}
+                   "EXPO_PUBLIC_AUTH_URL": "https://auth.example.test",
+                   "EXPO_PUBLIC_CRASH_DSN": dsn}
         source_hash = "1" * 64
         extra = {"profile": "dev", "firebasePush": {"android": True, "ios": False}, "pushFixture": False,
                  "mobileSourceSha256": source_hash, "apiBaseUrl": origins["EXPO_PUBLIC_API_URL"],
                  "authBaseUrl": origins["EXPO_PUBLIC_AUTH_URL"], "serverAdmission": False,
-                 "registrationOpen": False, "crashReporting": {"smoke": False}}
+                 "registrationOpen": False, "crashReporting": {"smoke": False, "dsn": dsn}}
         verify = settings["verify_workstation_runtime"]
         verify(extra, origins, source_hash)
-        dsn = "https://publickey@api.example.test/42"
-        enabled = {**extra, "crashReporting": {"smoke": False, "dsn": dsn}}
-        verify(enabled, origins, source_hash, dsn)
+        with self.assertRaisesRegex(ValueError, "crash-ingestion DSN"):
+            verify(extra, {**origins, "EXPO_PUBLIC_CRASH_DSN": ""}, source_hash)
         with self.assertRaisesRegex(ValueError, "workstation API origin"):
-            verify(enabled, origins, source_hash, "https://publickey@wrong.example.test/42")
-        with self.assertRaisesRegex(ValueError, "requested project"):
-            verify(enabled, origins, source_hash, "https://publickey@api.example.test/43")
+            verify(extra, {**origins, "EXPO_PUBLIC_CRASH_DSN": "https://publickey@wrong.example.test/42"}, source_hash)
         for field, value in (("apiBaseUrl", "https://unintended.example.test"),
                              ("authBaseUrl", origins["EXPO_PUBLIC_AUTH_URL"] + "/wrong-path"),
                              ("serverAdmission", True), ("registrationOpen", True),
-                             ("crashReporting", {"smoke": False, "dsn": "https://example.test/1"}),
+                             ("crashReporting", {"smoke": False}),
+                             ("crashReporting", {"smoke": True, "dsn": dsn}),
+                             ("crashReporting", {"smoke": False, "dsn": "https://publickey@api.example.test/43"}),
                              ("pushFixture", True), ("mobileSourceSha256", "2" * 64)):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 verify({**extra, field: value}, origins, source_hash)
@@ -69,9 +70,17 @@ class ApkTest(unittest.TestCase):
             (cwd / "AndroidManifest.xml").write_text(
                 '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.fixture">'
                 '<uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>'
-                '<application android:hasCode="false"/></manifest>')
+                '<application android:hasCode="false">'
+                '<meta-data android:name="app.howuliking.crash_dsn" android:value="https://publickey@api.example.test/42"/>'
+                '<meta-data android:name="app.howuliking.crash_environment" android:value="dev"/>'
+                '</application></manifest>')
             run(signer.with_name("aapt2"), "link", "-I", platforms[-1],
                 "--manifest", "AndroidManifest.xml", "-o", "unsigned.apk")
+            manifest = run(signer.with_name("aapt"), "dump", "xmltree", "unsigned.apk", "AndroidManifest.xml").decode()
+            verify_crash = settings["verify_workstation_native_crash"]
+            verify_crash(manifest, "https://publickey@api.example.test/42")
+            with self.assertRaisesRegex(ValueError, "compiled Android manifest"):
+                verify_crash(manifest.replace("app.howuliking.crash_dsn", "unused"), "https://publickey@api.example.test/42")
             certificates = []
             for alias in ("current", "untrusted"):
                 run("keytool", "-genkeypair", "-alias", alias, "-dname", "CN=Disposable fixture",

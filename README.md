@@ -146,7 +146,7 @@ Roll out the new backend and mobile builds together. The mobile upload API now u
 
 Signed URLs expire 15 minutes after reservation. An unused URL creates no object. The worker gives in-flight transfers five extra minutes to finish before expiring incomplete jobs, then sweeps staging keys for expired, cancelled, failed, and completed jobs. Verify hosted signed PUTs with matching and mismatched lengths, content types, and checksums, plus staging reads and deletes, before enabling the beta deployment. Configure a lifecycle rule to expire keys under `staging/` after two days as a fallback. Keep approved media outside that rule. [Hetzner lifecycle policies](https://docs.hetzner.com/storage/object-storage/howto-protect-objects/manage-lifecycle/)
 
-In EAS, set HTTPS URLs for `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_AUTH_URL` separately for `preview` and `production`. Run `eas build --platform ios --profile dev` or `eas build --platform ios --profile prod` from `apps/mobile`. Store only public client settings in Expo.
+In EAS, set HTTPS URLs for `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_AUTH_URL` and a matching public `EXPO_PUBLIC_CRASH_DSN` separately for `preview` and `production`. Run `eas build --platform ios --profile dev` or `eas build --platform ios --profile prod` from `apps/mobile`. Use `workstation` and `live-store` for the configured beta site and its separate crash projects. Store only public client settings in Expo.
 
 Use the `local` profile for day-to-day Xcode and Metro work. Release-profile commands skip local Expo dotenv files. Regenerate the iOS project after an Expo SDK upgrade or before switching profiles with `APP_PROFILE=local pnpm --filter @howuliking/mobile exec expo prebuild --clean --platform ios`. Substitute the target profile and set `EXPO_NO_DOTENV=1` for dev or prod. This replaces the generated iOS directory.
 
@@ -261,7 +261,7 @@ psql -X -d "${RESTORED_DATABASE:?set the restored database}" -v schema=howulikin
 
 The mobile app keeps unfinished round photos on the device. iOS excludes the app's Documents directory from backup, and Android disables app backup. On upgrade, the app keeps both prepared JPEGs for each pending round in their original locations so background transfers can resume. It removes abandoned avatar preparations at startup. New avatar preparations use the app cache.
 
-Crash reporting requires consent on each installation. The first upgrade from a build that saved consent in ordinary preferences requires users who previously opted in to enable crash reporting again in Settings and privacy. Later in-place upgrades keep the choice.
+Android and iOS release builds include crash reporting. Turn on **Crash reports** in **Settings and privacy → Diagnostic sharing** to start capture on that installation. The first upgrade from a build that saved consent in ordinary preferences requires a fresh opt-in. Later in-place upgrades keep the choice. Devices with older builds that omitted the crash project need an app update. [Release verification](docs/runbooks/android-push-release-check.md#mobile-crash-reporting)
 
 At schema V29 and later use the application and Umami logical backup wrappers, which exclude raw product analytics. Keep both exporters and dashboard access closed during recovery and reconcile from the current authoritative choices before enabling them. [Analytics backup and restore](docs/runbooks/umami.md#backup-and-restore-rehearsal)
 

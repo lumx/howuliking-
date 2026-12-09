@@ -40,6 +40,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 stage = Path(sys.argv[1])
 rules = json.loads((stage / "tunnel.json").read_text())["config"]["ingress"]
@@ -54,6 +55,20 @@ if (store["extends"] != "prod" or profiles["prod"]["distribution"] != "store"
 if (profiles["workstation"]["extends"] != "dev"
         or any(profiles[profile]["env"].get("MOBILE_PUSH_REQUIRED") != "true" for profile in ("dev", "prod"))):
     sys.exit("The workstation and store mobile profiles must require Firebase push")
+if any(profiles[profile]["env"].get("CRASH_REPORTS_ENABLED") != "true"
+       or profiles[profile]["env"].get("CRASH_REPORTS_SMOKE") != "false" for profile in ("dev", "prod")):
+    sys.exit("Internal and store builds must enable crash reporting and disable smoke controls")
+crash_projects = set()
+for profile in ("workstation", "live-store"):
+    release_env = profiles[profile]["env"]
+    crash = urlsplit(release_env.get("EXPO_PUBLIC_CRASH_DSN", ""))
+    if (crash.scheme != "https" or crash.hostname != hosts[0] or crash.port not in (443, None)
+            or not crash.username or crash.password or crash.query or crash.fragment
+            or not re.fullmatch(r"/[1-9][0-9]*/?", crash.path)):
+        sys.exit(f"Expected a crash project on the workstation API origin for {profile}")
+    crash_projects.add(crash.path.strip("/"))
+if len(crash_projects) != 2:
+    sys.exit("Workstation and store builds must use separate crash projects")
 if len(set(hosts)) != 2 or [rule.get("hostname") for rule in rules] != [*hosts, None]:
     sys.exit("Mobile and tunnel hostnames must agree")
 if rules[-1] != {"service": "http_status:404"}:
