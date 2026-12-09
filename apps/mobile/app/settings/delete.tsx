@@ -72,7 +72,7 @@ export default function DeleteAccount() {
         : <>
           <Text style={styles.detail}>Deleting your account removes your profile, rounds, and ballots.</Text>
           {dataExport?.state === 'READY' && <Text style={styles.detail}>
-            Your download is ready. Save it before deleting your account.
+            Your download is ready. Use the link in your email to save it before deleting your account.
           </Text>}
           {dataExport?.state === 'PREPARING' && <Text style={styles.detail}>
             We’re preparing your download. Deleting your account will cancel it.

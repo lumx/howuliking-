@@ -337,7 +337,7 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPhoto }: {
   else if (item.kind === 'ROUND_INVITE' && person) detail = `${person} invited you to vote`;
   else if (item.kind === 'FRIEND_REQUEST' && person && item.pending) detail = `${person} wants to be friends`;
   else if (item.kind === 'FRIEND_ACCEPTED' && person) detail = `${person} accepted your friend request`;
-  else if (item.kind === 'DATA_EXPORT_READY') detail = 'View download';
+  else if (item.kind === 'DATA_EXPORT_READY') detail = 'Check your email for the link';
   else detail = (friend ? person : label) || dateTime.format(timestamp);
 
   return (

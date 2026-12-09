@@ -1,23 +1,19 @@
 package app.howuliking;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.util.UUID;
 
 import app.howuliking.media.MediaService;
 import app.howuliking.rounds.RoundSummaries;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.client.RestClient;
 
 @Service
 public class AccountDeletionService {
@@ -28,29 +24,19 @@ public class AccountDeletionService {
     private final MediaService media;
     private final RoundSummaries summaries;
     private final Clock clock;
-    private final RestClient authAdmin;
+    private final IdentityAdmin authAdmin;
     private final TransactionTemplate transactions;
     private final DataExports exports;
 
     AccountDeletionService(JdbcClient jdbc, MediaService media, RoundSummaries summaries, Clock clock, TransactionTemplate transactions,
-            @Value("${rating.auth-admin-url}") String url, @Value("${rating.auth-admin-token}") String token,
-            OutboundTimeouts timeouts, DataExports exports) {
+            IdentityAdmin authAdmin, DataExports exports) {
         this.jdbc = jdbc;
         this.media = media;
         this.summaries = summaries;
         this.clock = clock;
         this.transactions = transactions;
         this.exports = exports;
-        if (url.isBlank()) {
-            authAdmin = null;
-            return;
-        }
-        var factory = new JdkClientHttpRequestFactory(java.net.http.HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(timeouts.authAdminConnectMs())).build());
-        factory.setReadTimeout(Duration.ofMillis(timeouts.authAdminReadMs()));
-        var client = RestClient.builder().baseUrl(url).requestFactory(factory);
-        if (!token.isBlank()) client.defaultHeaders(headers -> headers.setBearerAuth(token));
-        authAdmin = client.build();
+        this.authAdmin = authAdmin;
     }
 
     @Transactional
@@ -219,11 +205,7 @@ public class AccountDeletionService {
 
     private void removeExternalData(UUID account) {
         media.removeAccountObjects(account);
-        if (authAdmin != null) {
-            authAdmin.delete().uri("/admin/identities/{id}", account).retrieve()
-                    .onStatus(status -> status.value() == 404, (request, response) -> {})
-                    .toBodilessEntity();
-        }
+        authAdmin.delete(account);
     }
 
     private int update(String sql, UUID account) {

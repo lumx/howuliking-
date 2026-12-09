@@ -105,7 +105,7 @@ class ModerationController implements ModerationApi {
 
     @Override
     public ResponseEntity<Resource> previewDataExport(UUID id) {
-        return exports.download(id, requireModerator(true), true);
+        return exports.downloadForReview(id, requireModerator(true));
     }
 
     @Override

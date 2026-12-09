@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -22,9 +23,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import java.util.zip.ZipInputStream;
 
+import com.sun.net.httpserver.HttpServer;
 import javax.imageio.ImageIO;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -69,6 +75,10 @@ class DataExportFlowTest {
     private static final String EXPORTS = "fixture-exports";
     private static final String MODERATION = "/v1/moderation/data-exports";
     private static final String EXPORT = "/v1/me/data-export";
+    private static final String TOKEN_HEADER = "X-Data-Export-Token";
+    private static final Map<UUID, VerifiedEmailFixture> CURRENT_EMAILS = new ConcurrentHashMap<>();
+    private static final AtomicReference<Runnable> DURING_IDENTITY_LOOKUP = new AtomicReference<>();
+    private static HttpServer identityAdmin;
     private static final UUID REVIEWER = UUID.fromString("11111111-1111-1111-1111-111111111111");
 
     @Container static final PostgreSQLContainer postgres = BetaTestImages.postgres();
@@ -80,7 +90,29 @@ class DataExportFlowTest {
             .withExposedPorts(1025, 8025).waitingFor(Wait.forHttp("/api/v1/messages").forPort(8025));
 
     @DynamicPropertySource
-    static void properties(DynamicPropertyRegistry properties) {
+    static void properties(DynamicPropertyRegistry properties) throws Exception {
+        identityAdmin = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        identityAdmin.createContext("/admin/identities/", exchange -> {
+            try (exchange) {
+                if ("DELETE".equals(exchange.getRequestMethod())) {
+                    exchange.sendResponseHeaders(204, -1);
+                    return;
+                }
+                UUID id = UUID.fromString(exchange.getRequestURI().getPath().substring("/admin/identities/".length()));
+                var current = CURRENT_EMAILS.getOrDefault(id, new VerifiedEmailFixture(email(id), true));
+                var interleaving = DURING_IDENTITY_LOOKUP.getAndSet(null);
+                if (interleaving != null) interleaving.run();
+                byte[] body = new ObjectMapper().writeValueAsBytes(Map.of("id", id, "traits", Map.of("email", current.address()),
+                        "verifiable_addresses", List.of(
+                                Map.of("value", email(id), "via", "email", "verified", true),
+                                Map.of("value", current.address(), "via", "email", "verified", current.verified()))));
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        identityAdmin.start();
+        properties.add("rating.auth-admin-url", () -> "http://127.0.0.1:" + identityAdmin.getAddress().getPort());
         properties.add("spring.datasource.url", postgres::getJdbcUrl);
         properties.add("spring.datasource.username", postgres::getUsername);
         properties.add("spring.datasource.password", postgres::getPassword);
@@ -93,6 +125,11 @@ class DataExportFlowTest {
         properties.add("spring.mail.port", () -> mailpit.getMappedPort(1025));
     }
 
+    @AfterAll
+    static void stopIdentityAdmin() {
+        if (identityAdmin != null) identityAdmin.stop(0);
+    }
+
     @Autowired WebApplicationContext context;
     @Autowired DataExports jobs;
     @Autowired JdbcClient jdbc;
@@ -101,7 +138,12 @@ class DataExportFlowTest {
     private MockMvc http;
 
     @BeforeEach
-    void setup() {
+    void setup() throws Exception {
+        CURRENT_EMAILS.clear();
+        DURING_IDENTITY_LOOKUP.set(null);
+        var deleteMail = HttpRequest.newBuilder(mailUrl("/api/v1/messages")).DELETE().build();
+        var cleared = HttpClient.newHttpClient().send(deleteMail, HttpResponse.BodyHandlers.discarding());
+        assertThat(cleared.statusCode()).isBetween(200, 299);
         http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         jdbc.sql("truncate table accounts cascade").update();
         releaseBuildSlot();
@@ -164,13 +206,24 @@ class DataExportFlowTest {
 
         review(request, "APPROVE");
         review(request, "APPROVE");
+        String currentEmail = "changed_export_owner@example.test";
+        CURRENT_EMAILS.put(owner, new VerifiedEmailFixture(currentEmail, true));
         jobs.sendNextEmail();
         jobs.sendNextEmail();
 
+        var message = readyMail(currentEmail);
+        String token = emailedToken(request, message);
         http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.state").value("READY")).andExpect(jsonPath("$.expiresAt").isNotEmpty());
-        http.perform(get(EXPORT + "/{id}/file", request).with(actor(other, false, false))).andExpect(status().isNotFound());
-        byte[] downloaded = http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false)))
+                .andExpect(jsonPath("$.state").value("READY")).andExpect(jsonPath("$.expiresAt").isNotEmpty())
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(token))));
+        http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isNotFound());
+        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, "A".repeat(43))
+                .with(actor(owner, false, false))).andExpect(status().isNotFound());
+        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)).andExpect(status().isUnauthorized());
+        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
+                .with(actor(other, false, false))).andExpect(status().isNotFound());
+        byte[] downloaded = http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false)))
                 .andExpect(status().isOk()).andExpect(content().contentType("application/zip"))
                 .andExpect(header().string("Cache-Control", "no-store, private"))
                 .andExpect(header().string("X-Accel-Buffering", "no"))
@@ -195,19 +248,20 @@ class DataExportFlowTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].kind").value("DATA_EXPORT_READY"))
                 .andExpect(jsonPath("$.items[0].unread").value(false));
 
-        var mail = mailpit("/api/v1/messages");
-        assertThat(mail.get("total").asInt()).isEqualTo(1);
-        var message = mailpit("/api/v1/message/" + mail.get("messages").get(0).get("ID").asText());
+        assertThat(mailCount()).isEqualTo(1);
         assertThat(message.get("Subject").asText()).isEqualTo("Your data download is ready");
-        assertThat(message.get("To").get(0).get("Address").asText()).isEqualTo(email(owner));
-        assertThat(message.get("Text").asText()).contains("https://beta.example.test/data-download?request=" + request);
         assertThat(message.get("Attachments").size()).isZero();
         http.perform(get("/data-download").param("request", request.toString())).andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/data-download?request=" + request)));
+                .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/data-download?request=" + request)))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-export-open")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(token))));
+        http.perform(get("/data-download-link.js")).andExpect(status().isOk());
 
         String key = storageKey(request);
         http.perform(delete("/v1/me").with(actor(owner, true, false))).andExpect(status().isNoContent());
-        http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isForbidden());
+        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isForbidden());
         jobs.cleanExpired();
         missingInStorage(key);
         assertThat(jdbc.sql("select count(*) from data_exports where id=:id")
@@ -220,10 +274,13 @@ class DataExportFlowTest {
         UUID request = request(owner);
         jobs.buildNext();
         review(request, "APPROVE");
+        jobs.sendNextEmail();
+        String token = emailedToken(request, readyMail(email(owner)));
         String key = storageKey(request);
         jdbc.sql("update data_exports set expires_at=now()-interval '1 second' where id=:id").param("id", request).update();
         jdbc.sql("update data_export_objects set purge_at=now() where export_id=:id").param("id", request).update();
-        http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isNotFound());
+        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isNotFound());
         http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(jsonPath("$.state").value("EXPIRED"));
         UUID replacement = request(owner);
         assertThat(replacement).isNotEqualTo(request);
@@ -329,20 +386,26 @@ class DataExportFlowTest {
         UUID firstId = ready(first);
         UUID secondId = ready(second);
         UUID thirdId = ready(third);
-        var firstTransfer = holdDownload(firstId, first);
+        jobs.sendNextEmail();
+        jobs.sendNextEmail();
+        jobs.sendNextEmail();
+        String firstToken = emailedToken(firstId, readyMail(email(first)));
+        String secondToken = emailedToken(secondId, readyMail(email(second)));
+        String thirdToken = emailedToken(thirdId, readyMail(email(third)));
+        var firstTransfer = holdDownload(firstId, first, firstToken);
         try {
-            http.perform(get(EXPORT + "/{id}/file", firstId).with(actor(first, false, false)))
+            http.perform(get(EXPORT + "/{id}/file", firstId).header(TOKEN_HEADER, firstToken).with(actor(first, false, false)))
                     .andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "5"))
                     .andExpect(jsonPath("$.code").value("DATA_EXPORT_TRANSFERS_BUSY"));
-            var secondTransfer = holdDownload(secondId, second);
+            var secondTransfer = holdDownload(secondId, second, secondToken);
             try {
-                http.perform(get(EXPORT + "/{id}/file", thirdId).with(actor(third, false, false)))
+                http.perform(get(EXPORT + "/{id}/file", thirdId).header(TOKEN_HEADER, thirdToken).with(actor(third, false, false)))
                         .andExpect(status().isTooManyRequests());
             } finally {
                 secondTransfer.requestCompleted();
             }
-            http.perform(get(EXPORT + "/{id}/file", thirdId).with(actor(third, false, false))).andExpect(status().isOk());
-            http.perform(get(EXPORT + "/{id}/file", thirdId).with(actor(third, false, false))).andExpect(status().isOk());
+            http.perform(get(EXPORT + "/{id}/file", thirdId).header(TOKEN_HEADER, thirdToken).with(actor(third, false, false))).andExpect(status().isOk());
+            http.perform(get(EXPORT + "/{id}/file", thirdId).header(TOKEN_HEADER, thirdToken).with(actor(third, false, false))).andExpect(status().isOk());
         } finally {
             firstTransfer.requestCompleted();
         }
@@ -362,9 +425,32 @@ class DataExportFlowTest {
         UUID suspendedId = ready(suspended);
         var suspendClaim = jobs.claimReadyEmail().orElseThrow();
         assertThat(suspendClaim.id()).isEqualTo(suspendedId);
-        jdbc.sql("update accounts set suspended_at=now() where id=:id").param("id", suspended).update();
+        DURING_IDENTITY_LOOKUP.set(() -> jdbc.sql("update accounts set suspended_at=now() where id=:id")
+                .param("id", suspended).update());
         jobs.sendClaimedEmail(suspendClaim);
+        assertThat(DURING_IDENTITY_LOOKUP.get()).isNull();
         assertThat(mailCount()).isEqualTo(before);
+    }
+
+    @Test
+    void keepsActivityAvailableWhileTheCurrentEmailIsUnverified() throws Exception {
+        UUID owner = account(UUID.randomUUID(), "export_pending_email");
+        UUID id = ready(owner);
+        String currentEmail = "verify_me@example.test";
+        CURRENT_EMAILS.put(owner, new VerifiedEmailFixture(currentEmail, false));
+        jobs.sendNextEmail();
+        assertThat(mailCount()).isZero();
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").param("includeDataExports", "true")
+                .with(actor(owner, false, false))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].kind").value("DATA_EXPORT_READY"));
+        http.perform(get(EXPORT + "/{id}/file", id).with(actor(owner, false, false))).andExpect(status().isNotFound());
+
+        CURRENT_EMAILS.put(owner, new VerifiedEmailFixture(currentEmail, true));
+        jdbc.sql("update data_exports set email_after=now() where id=:id").param("id", id).update();
+        jobs.sendNextEmail();
+        String token = emailedToken(id, readyMail(currentEmail));
+        http.perform(get(EXPORT + "/{id}/file", id).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isOk());
     }
 
     private UUID ready(UUID owner) throws Exception {
@@ -379,11 +465,11 @@ class DataExportFlowTest {
         jdbc.sql("update data_exports set build_attempts=3 where id=:id").param("id", id).update();
     }
 
-    private ServletRequestAttributes holdDownload(UUID id, UUID viewer) {
+    private ServletRequestAttributes holdDownload(UUID id, UUID viewer, String token) {
         var request = new ServletRequestAttributes(new MockHttpServletRequest());
         RequestContextHolder.setRequestAttributes(request);
         try {
-            assertThat(jobs.download(id, viewer, false).getStatusCode().value()).isEqualTo(200);
+            assertThat(jobs.download(id, viewer, token).getStatusCode().value()).isEqualTo(200);
             return request;
         } finally {
             RequestContextHolder.resetRequestAttributes();
@@ -467,12 +553,34 @@ class DataExportFlowTest {
     }
 
     private tools.jackson.databind.JsonNode mailpit(String path) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://" + mailpit.getHost() + ":" + mailpit.getMappedPort(8025) + path))
+        var request = HttpRequest.newBuilder(mailUrl(path))
                 .GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).isEqualTo(200);
         return json.readTree(response.body());
     }
+
+    private static URI mailUrl(String path) {
+        return URI.create("http://" + mailpit.getHost() + ":" + mailpit.getMappedPort(8025) + path);
+    }
+
+    private tools.jackson.databind.JsonNode readyMail(String address) throws Exception {
+        for (var message : mailpit("/api/v1/messages").get("messages")) {
+            if (address.equals(message.get("To").get(0).get("Address").asText())) {
+                return mailpit("/api/v1/message/" + message.get("ID").asText());
+            }
+        }
+        throw new AssertionError("Ready email missing for the expected fixture address");
+    }
+
+    private static String emailedToken(UUID id, tools.jackson.databind.JsonNode message) {
+        var matcher = Pattern.compile("https://beta[.]example[.]test/data-download[?]request=" + id
+                + "#([A-Za-z0-9_-]{43})").matcher(message.get("Text").asText());
+        assertThat(matcher.find()).isTrue();
+        return matcher.group(1);
+    }
+
+    private record VerifiedEmailFixture(String address, boolean verified) {}
 
     private static Map<String, byte[]> zip(byte[] bytes) throws Exception {
         var entries = new LinkedHashMap<String, byte[]>();

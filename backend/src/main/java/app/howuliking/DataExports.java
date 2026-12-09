@@ -2,20 +2,27 @@ package app.howuliking;
 
 import java.io.FilterInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
+import java.util.regex.Pattern;
 
 import app.howuliking.generated.model.DataExportReview.DecisionEnum;
 import app.howuliking.generated.model.DataExportStatus;
@@ -49,6 +56,8 @@ import software.amazon.awssdk.services.s3.S3Client;
 class DataExports {
     private static final Logger log = LoggerFactory.getLogger(DataExports.class);
     private static final String ZIP = "application/zip";
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Pattern DOWNLOAD_TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
     private static final String FILE_NAME = "how-u-liking-data.zip";
     private static final String TEMP_PREFIX = "howuliking-data-export-";
     private static final Duration BUILD_LEASE = Duration.ofMinutes(10);
@@ -59,6 +68,7 @@ class DataExports {
     private final DataExportArchive archive;
     private final S3Client storage;
     private final Clock clock;
+    private final IdentityAdmin identityAdmin;
     private final JavaMailSender mail;
     private final String bucket;
     private final String from;
@@ -67,7 +77,7 @@ class DataExports {
     private final Set<UUID> transferring = ConcurrentHashMap.newKeySet();
 
     DataExports(JdbcClient jdbc, TransactionTemplate transactions, DataExportArchive archive, S3Client storage,
-            Clock clock, ObjectProvider<JavaMailSender> mail,
+            Clock clock, IdentityAdmin identityAdmin, ObjectProvider<JavaMailSender> mail,
             @Value("${rating.data-export-bucket}") String bucket, @Value("${rating.storage-bucket}") String photoBucket,
             @Value("${rating.data-export-from}") String from, @Value("${rating.public-url}") String publicUrl) {
         this.jdbc = jdbc;
@@ -75,6 +85,7 @@ class DataExports {
         this.archive = archive;
         this.storage = storage;
         this.clock = clock;
+        this.identityAdmin = identityAdmin;
         this.mail = mail.getIfAvailable();
         this.bucket = bucket.strip();
         if (!this.bucket.isEmpty() && this.bucket.equals(photoBucket)) {
@@ -85,7 +96,7 @@ class DataExports {
     }
 
     private boolean enabled() {
-        return !bucket.isEmpty() && !from.isEmpty() && mail != null;
+        return !bucket.isEmpty() && !from.isEmpty() && mail != null && identityAdmin.configured();
     }
 
     DataExportStatus latest(UUID owner) {
@@ -133,7 +144,7 @@ class DataExports {
                     "You’ve reached the self-service download limit. Contact support if you need your data sooner.", headers);
         }
         jdbc.sql("""
-                update data_exports set state='EXPIRED', recipient_email=null, email_after=null
+                update data_exports set state='EXPIRED', recipient_email=null, email_after=null, download_token_hash=null
                 where account_id=:owner and state='READY' and expires_at<=now()
                 """).param("owner", owner).update();
         jdbc.sql("insert into data_exports (account_id, state, recipient_email) values (:owner, 'QUEUED', :email)")
@@ -153,9 +164,18 @@ class DataExports {
                 .id(r.getObject("id", UUID.class)).requestedAt(r.getObject("requested_at", OffsetDateTime.class))).list();
     }
 
-    ResponseEntity<Resource> download(UUID id, UUID viewer, boolean forReview) {
+    ResponseEntity<Resource> download(UUID id, UUID viewer, String token) {
+        if (token == null || !DOWNLOAD_TOKEN.matcher(token).matches()) throw missing();
+        return download(id, viewer, tokenHash(token), false);
+    }
+
+    ResponseEntity<Resource> downloadForReview(UUID id, UUID viewer) {
+        return download(id, viewer, null, true);
+    }
+
+    private ResponseEntity<Resource> download(UUID id, UUID viewer, String tokenHash, boolean forReview) {
         if (!enabled()) throw missing();
-        UUID object = availableObject(id, viewer, forReview);
+        UUID object = availableObject(id, viewer, tokenHash, forReview);
         if (!transferring.add(viewer)) throw transfersBusy();
         if (!transfers.tryAcquire()) {
             transferring.remove(viewer);
@@ -165,7 +185,7 @@ class DataExports {
         try {
             var stream = storage.getObject(get -> get.bucket(bucket).key(key(object)));
             try {
-                if (!object.equals(availableObject(id, viewer, forReview))) throw missing();
+                if (!object.equals(availableObject(id, viewer, tokenHash, forReview))) throw missing();
                 ResponseEntity<Resource> attachment = ResponseEntity.ok().cacheControl(PRIVATE)
                         .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(FILE_NAME).build().toString())
                         .header("X-Accel-Buffering", "no")
@@ -206,14 +226,14 @@ class DataExports {
                 "Downloads are busy. Try again in a few seconds.", headers);
     }
 
-    private UUID availableObject(UUID id, UUID viewer, boolean forReview) {
+    private UUID availableObject(UUID id, UUID viewer, String tokenHash, boolean forReview) {
         return jdbc.sql("""
                 select e.object_id from data_exports e join accounts a on a.id=e.account_id
                 where e.id=:id and e.expires_at>now() and a.deleted_at is null and a.suspended_at is null
                     and ((:review and e.state='REVIEW' and exists (
                         select 1 from accounts where id=:viewer and deleted_at is null and suspended_at is null))
-                    or (not :review and e.account_id=:viewer and e.state='READY'))
-                """).param("id", id).param("review", forReview).param("viewer", viewer)
+                    or (not :review and e.account_id=:viewer and e.state='READY' and e.download_token_hash=:tokenHash))
+                """).param("id", id).param("review", forReview).param("viewer", viewer).param("tokenHash", tokenHash, java.sql.Types.VARCHAR)
                 .query(UUID.class).optional().orElseThrow(DataExports::missing);
     }
 
@@ -228,8 +248,7 @@ class DataExports {
         var job = jdbc.sql("""
                 update data_exports e set state=:state, reviewed_by=:reviewer, reviewed_at=now(),
                     expires_at=case when :approve then now() + interval '72 hours' else now() end,
-                    email_after=case when :approve then now() end,
-                    recipient_email=case when :approve then e.recipient_email end
+                    email_after=case when :approve then now() end
                 from accounts a where e.id=:id and e.account_id=a.id and e.state='REVIEW' and e.expires_at>now()
                     and a.deleted_at is null and a.suspended_at is null
                 returning e.account_id, e.object_id, e.expires_at
@@ -277,7 +296,7 @@ class DataExports {
                     and e.state<>'QUEUED'
                 """).param("owner", owner).update();
         jdbc.sql("""
-                update data_exports set state='REVOKED', recipient_email=null, email_after=null
+                update data_exports set state='REVOKED', recipient_email=null, email_after=null, download_token_hash=null
                 where account_id=:owner
                 """).param("owner", owner).update();
     }
@@ -326,7 +345,7 @@ class DataExports {
                 storage.putObject(put -> put.bucket(bucket).key(key(object)).contentType(ZIP), RequestBody.fromFile(file));
                 transactions.executeWithoutResult(ignored -> {
                     var expiry = jdbc.sql("""
-                            update data_exports e set state='REVIEW', expires_at=now() + interval '72 hours'
+                            update data_exports e set state='REVIEW', expires_at=now() + interval '72 hours', recipient_email=null
                             from accounts a where e.id=:id and e.object_id=:object and a.id=e.account_id
                                 and e.state='QUEUED' and e.build_after>now() and a.deleted_at is null and a.suspended_at is null
                             returning e.expires_at
@@ -373,33 +392,38 @@ class DataExports {
                 with due as (
                     select e.id from data_exports e join accounts a on a.id=e.account_id
                     where e.state='READY' and e.expires_at>now() and e.email_after<=now() and e.email_sent_at is null
-                        and e.recipient_email is not null and a.deleted_at is null and a.suspended_at is null
+                        and a.deleted_at is null and a.suspended_at is null
                     order by e.email_after, e.id limit 1 for update of e skip locked
                 )
                 update data_exports e set email_after=now()+interval '5 minutes'
-                from due where e.id=due.id returning e.id, e.email_after
+                from due where e.id=due.id returning e.id, e.account_id, e.email_after
                 """).query((r, n) -> new ReadyEmail(r.getObject("id", UUID.class),
-                        r.getObject("email_after", OffsetDateTime.class))).optional();
+                        r.getObject("account_id", UUID.class), r.getObject("email_after", OffsetDateTime.class))).optional();
     }
 
     void sendClaimedEmail(ReadyEmail ready) {
         try {
-            var recipient = jdbc.sql("""
-                    select e.recipient_email from data_exports e join accounts a on a.id=e.account_id
-                    where e.id=:id and e.state='READY' and e.expires_at>now() and e.email_after=:claim
-                        and e.email_after>now() and e.email_sent_at is null and e.recipient_email is not null
-                        and a.deleted_at is null and a.suspended_at is null
-                    """).param("id", ready.id()).param("claim", ready.claim()).query(String.class).optional();
+            var recipient = identityAdmin.verifiedEmail(ready.owner());
             if (recipient.isEmpty()) return;
+            byte[] secret = new byte[32];
+            RANDOM.nextBytes(secret);
+            String token = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
             var message = new SimpleMailMessage();
             message.setFrom(from);
             message.setTo(recipient.get());
             message.setSubject("Your data download is ready");
-            message.setText("Sign in to how u liking? to view the expiry date and download your data.\n\n"
-                    + downloadPage + "?request=" + ready.id());
+            message.setText("Open this link and sign in to how u liking? to view the expiry date and download your data.\n\n"
+                    + downloadPage + "?request=" + ready.id() + "#" + token);
+            int issued = jdbc.sql("""
+                    update data_exports e set download_token_hash=:hash
+                    from accounts a where e.id=:id and e.account_id=a.id and e.state='READY'
+                        and e.expires_at>now() and e.email_after=:claim and e.email_after>now()
+                        and e.email_sent_at is null and a.deleted_at is null and a.suspended_at is null
+                    """).param("id", ready.id()).param("claim", ready.claim()).param("hash", tokenHash(token)).update();
+            if (issued == 0) return;
             mail.send(message);
             jdbc.sql("""
-                    update data_exports set email_sent_at=now(), email_after=null, recipient_email=null
+                    update data_exports set email_sent_at=now(), email_after=null
                     where id=:id and state='READY' and email_after=:claim
                     """).param("id", ready.id()).param("claim", ready.claim()).update();
         } catch (RuntimeException failure) {
@@ -444,7 +468,7 @@ class DataExports {
                 """).update();
         jdbc.sql("""
                 update data_exports set state=case when state='READY' then 'EXPIRED' else 'CONTACT_SUPPORT' end,
-                    recipient_email=null, email_after=null
+                    recipient_email=null, email_after=null, download_token_hash=null
                 where state in ('REVIEW','READY') and expires_at<=now()
                 """).update();
         for (int count = 0; count < 10; count++) {
@@ -486,6 +510,15 @@ class DataExports {
         return object + ".zip";
     }
 
+    private static String tokenHash(String token) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(StandardCharsets.US_ASCII)));
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
+    }
+
     static ApiFailure missing() {
         return new ApiFailure(HttpStatus.NOT_FOUND, "EXPORT_UNAVAILABLE", "This download is no longer available.");
     }
@@ -496,5 +529,5 @@ class DataExports {
 
     private record Publication(UUID owner, UUID object, OffsetDateTime expires) {}
     private record Build(UUID id, UUID owner, String email, int attempts) {}
-    record ReadyEmail(UUID id, OffsetDateTime claim) {}
+    record ReadyEmail(UUID id, UUID owner, OffsetDateTime claim) {}
 }

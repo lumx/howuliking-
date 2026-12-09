@@ -41,10 +41,21 @@ export function friendsReturnPath({ view, requestId, readNotificationId }: { vie
   });
 }
 
+export function dataExportLink(request: unknown, fragment: unknown) {
+  const requestId = isNotificationId(request) ? request : undefined;
+  const token = requestId && typeof fragment === 'string' && /^[A-Za-z0-9_-]{43}$/.test(fragment) ? fragment : undefined;
+  const path = pathWithParams('/data-download', { request: requestId });
+  return { requestId, token, redirect: token ? `${path}#${token}` as const : path };
+}
+
 export function profileReturnPath(value: unknown) {
   if (typeof value !== 'string') return;
   if (plainPaths.has(value) || /^\/(?:r|f|t)\/[\w-]{1,100}$/.test(value)) return value;
 
+  if (value.startsWith('/data-download?request=')) {
+    const [request, token] = value.slice('/data-download?request='.length).split('#');
+    return value === dataExportLink(request, token).redirect ? value : undefined;
+  }
   const [path, search, extra] = value.split('?');
   if (!search || extra !== undefined) return;
   const params = new URLSearchParams(search);
@@ -55,8 +66,6 @@ export function profileReturnPath(value: unknown) {
     source: params.get('source'), readNotificationId, pushInvite: params.get('pushInvite'),
   })) return value;
   if (path === '/activity' && value === activityReturnPath(readNotificationId)) return value;
-  const request = params.get('request');
-  if (path === '/data-download' && isNotificationId(request) && value === pathWithParams(path, { request })) return value;
   if (path === '/friends' && value === friendsReturnPath({
     view: params.get('view') ?? undefined, requestId: params.get('requestId'), readNotificationId,
   })) return value;

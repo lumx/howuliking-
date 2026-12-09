@@ -68,9 +68,12 @@ class LinkPages {
     ModelAndView dataDownload(@RequestParam(name = "request", defaultValue = "") String request,
             jakarta.servlet.http.HttpServletResponse response) {
         privatePage(response);
-        String path = request.matches("[0-9a-fA-F-]{36}") ? "/data-download?request=" + request : "/data-download";
+        boolean validRequest = request.matches("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
+        String path = validRequest ? "/data-download?request=" + request : "/data-download";
+        response.setHeader("Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
         return page("Download my data", "Open the app and sign in to check your download.",
-                appLink(path), "Open how u liking?");
+                appLink(path), "Open how u liking?").addObject("exportLink", validRequest);
     }
 
     @GetMapping("/f/{token:[a-zA-Z0-9_-]{8,128}}")

@@ -138,9 +138,9 @@ export const api = {
   requestDataExport: (sessionId: string, freshToken: string) => new DataExportsApi(
     createApiConfiguration({ sessionId, freshToken }),
   ).requestDataExport(),
-  async downloadDataExport(sessionId: string, id: string, signal: AbortSignal) {
+  async downloadDataExport(sessionId: string, id: string, token: string, signal: AbortSignal) {
     const client = new DataExportsApi(createApiConfiguration({ sessionId }));
-    return (await client.downloadDataExportRaw({ id }, { signal })).raw;
+    return (await client.downloadDataExportRaw({ id, xDataExportToken: token }, { signal })).raw;
   },
   revokeSession: (logoutToken: string, signal: AbortSignal) =>
     new AccountsApi(signOutConfiguration(logoutToken)).revokeCurrentSession({ signal }),

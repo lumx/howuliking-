@@ -29,7 +29,7 @@ class DataExportsController implements DataExportsApi {
     }
 
     @Override
-    public ResponseEntity<Resource> downloadDataExport(UUID id) {
-        return exports.download(id, CurrentAccount.id(), false);
+    public ResponseEntity<Resource> downloadDataExport(UUID id, String xDataExportToken) {
+        return exports.download(id, CurrentAccount.id(), xDataExportToken);
     }
 }

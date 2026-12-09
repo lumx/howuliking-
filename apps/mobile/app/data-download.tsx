@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, Text, type TextInput } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { api, apiBaseUrl, isApiSessionCurrent } from '@/api';
+import { dataExportLink } from '@/auth-return';
 import { ResponseError } from '@howuliking/api-client';
 import { Button, ErrorState, Notice, ScreenHeader, ScrollScreen, VerificationCodeField } from '@/components/ui';
 import { withDataExportFile } from '@/data-export-cache';
@@ -13,14 +14,12 @@ import { useDataExport } from '@/use-data-export';
 import { useColors } from '@/theme';
 
 const expiryDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const requestPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 export default function DataDownload() {
   const session = useSession();
   const router = useRouter();
-  const { request } = useLocalSearchParams<{ request?: string }>();
-  const requestId = typeof request === 'string' && requestPattern.test(request) ? request : undefined;
-  const redirect = requestId ? `/data-download?request=${requestId}` : '/data-download';
+  const { request, '#': fragment } = useLocalSearchParams<{ request?: string; '#'?: string }>();
+  const { requestId, token, redirect } = dataExportLink(request, fragment);
   const back = () => exitScreen(router, session.user?.username ? '/settings' : '/(auth)/sign-in');
 
   if (session.sessionError) return (
@@ -33,10 +32,10 @@ export default function DataDownload() {
   if (session.loading) return <ScrollScreen><ScreenHeader title="Download my data" back={{ onPress: back }} /><ActivityIndicator /></ScrollScreen>;
   if (!session.user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect } }} />;
   if (!session.user.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
-  return <ExportScreen key={session.sessionId ?? session.user.id} requestId={requestId} onBack={back} />;
+  return <ExportScreen key={session.sessionId ?? session.user.id} requestId={requestId} token={token} onBack={back} />;
 }
 
-function ExportScreen({ requestId, onBack }: { requestId?: string; onBack: () => void }) {
+function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?: string; onBack: () => void }) {
   const router = useRouter();
   const session = useSession();
   const { sessionId } = session;
@@ -93,7 +92,7 @@ function ExportScreen({ requestId, onBack }: { requestId?: string; onBack: () =>
   }
 
   function download() {
-    if (!sessionId || !status?.id) return;
+    if (!sessionId || !status?.id || !token || status.id !== requestId) return;
     const id = status.id;
     void perform(async () => {
       if (!await isAvailableAsync()) throw new Error('Open the app on your phone to save the ZIP.');
@@ -102,7 +101,7 @@ function ExportScreen({ requestId, onBack }: { requestId?: string; onBack: () =>
       const timer = setTimeout(() => controller.abort(), 120_000);
       try {
         await withDataExportFile(async file => {
-          const response = await api.downloadDataExport(sessionId, id, controller.signal);
+          const response = await api.downloadDataExport(sessionId, id, token, controller.signal);
           const body = response.body;
           if (!body) throw new Error('Couldn’t open the download. Try again.');
           await body.pipeTo(file.writableStream(), { signal: controller.signal });
@@ -127,12 +126,19 @@ function ExportScreen({ requestId, onBack }: { requestId?: string; onBack: () =>
     <ScrollScreen keyboard>
       <ScreenHeader title="Download my data" back={{ onPress: onBack, disabled: busy }} />
       {oldLink ? <>
-        <Text style={styles.detail}>This download is no longer available.</Text>
+        <Text style={styles.detail}>Open the link while signed in to the account that requested the download.</Text>
         <Button label="Check my downloads" onPress={() => router.replace('/data-download')} />
       </> : state === 'READY' ? <>
         <Text style={styles.detail}>Your data download is ready.</Text>
         {status?.expiresAt && <Text style={styles.detail}>Available until {expiryDate.format(status.expiresAt)}.</Text>}
-        <Button label={busy ? 'Downloading…' : 'Download ZIP'} onPress={download} disabled={busy} />
+        {token ? <Button label={busy ? 'Downloading…' : 'Download ZIP'} onPress={download} disabled={busy} />
+          : session.needsEmailVerification ? <>
+            <Text style={styles.detail}>Verify your current email so we can send your download link.</Text>
+            <Button label="Verify email" onPress={() => router.push('/settings/email?verify=1')} />
+          </> : <>
+            <Text style={styles.detail}>Open the download link we send to your verified email address.</Text>
+            <Button label="Contact support" variant="ghost" onPress={contactSupport} />
+          </>}
       </> : state === 'PREPARING' ? <>
         <Text style={styles.detail}>We’re preparing your download. We’ll email you and notify you here when it’s ready.</Text>
         <Button label="Check status" variant="secondary" onPress={() => void refresh()} />

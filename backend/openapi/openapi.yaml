@@ -82,9 +82,13 @@ paths:
       operationId: downloadDataExport
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: X-Data-Export-Token
+          in: header
+          description: Secret from the ready email. A missing or invalid secret returns 404.
+          schema: {type: string}
       responses:
         "200":
-          description: Private ZIP for the requesting account
+          description: Private ZIP for the requesting account with the emailed download secret
           content:
             application/zip:
               schema: {type: string, format: binary}

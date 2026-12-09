@@ -84,7 +84,7 @@ class SecurityConfiguration {
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**",
                                 "/", "/child-safety", "/.well-known/*", "/f/*", "/r/*", "/t/*", "/support", "/privacy", "/terms", "/delete-account",
-                                "/data-download").permitAll()
+                                "/data-download", "/data-download-link.js").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers(HttpMethod.DELETE, "/v1/me/session").authenticated()
                         .requestMatchers("/v1/**").access((authentication, context) -> {
