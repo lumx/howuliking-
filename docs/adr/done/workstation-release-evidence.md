@@ -2,6 +2,12 @@
 
 These dated records cover the Mac, the disposable workstation benchmark, and the persistent private installation. Each environment has its own credentials, workloads, and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## Photo storage cleanup on 10 December 2026
+
+The invited beta deployed `b10a623` in Helm revision 56 with Flyway V76. Revision 57 retained the scanned images. The encrypted pre-migration archive passed checksum and decryption checks and contained 604 entries. The API runtime role had SELECT and UPDATE on the sweep cursor. A live Prometheus scrape recorded successful approved-object listings, and admission checks passed on both ready API pods in revision 57. Public registration remained closed.
+
+Before adding synthetic probes, the inventory matched all 22 photo objects and both export archives to database records. Both buckets reported unversioned storage. The enabled lifecycle rules covered photos under `staging/` after two days and the dedicated export bucket after seven days. The workstation recorded a successful initial read of one synthetic object in each bucket and scheduled twice-daily expiry observations through 21 December. The initial reads establish the baseline for the later expiry checks.
+
 ## Report confirmation and multi-replica checks on 10 December 2026
 
 Revision 51 deployed the API built from `5aa7a37`. Its manifest digest is `sha256:e11605e7db47668829500da3078b0f1cb77ab0f55d2b775c0419a2256d9a58f7`. The Helm preflight compared 120 resources. Only the API Deployment image changed. The chart remained at 0.15.10 and the database at V73, so revision 50 remains compatible. The backup checksum, decryption and 552-entry archive inventory passed. Trivy 0.76.2 found zero high or critical vulnerabilities in the candidate using the 9 December database.
