@@ -39,6 +39,8 @@ public class PublicationModerationService {
     private final MeterRegistry meters;
     private final ShadowMetrics metrics;
     private final boolean enabled;
+    @Value("${rating.moderation.async:false}")
+    private boolean async;
 
     PublicationModerationService(JdbcClient jdbc, ObjectMapper json, ShadowTextClient text, MeterRegistry meters, ShadowMetrics metrics,
             @Value("${rating.moderation-enforcement.enabled:false}") boolean enabled) {
@@ -51,7 +53,7 @@ public class PublicationModerationService {
     }
 
     public boolean enabled() {
-        return enabled;
+        return !async && enabled;
     }
 
     /**
@@ -61,7 +63,7 @@ public class PublicationModerationService {
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void prepareText(ModerationRuleSurface surface, Map<String, ?> fields) {
-        if (!enabled) return;
+        if (!enabled()) return;
         String key = contentKey(fields);
         var prior = jdbc.sql("""
                 select decision from moderation_enforcement_decisions
@@ -79,7 +81,7 @@ public class PublicationModerationService {
 
     /** Require a decision prepared for this exact content. Call from the write transaction. */
     public void requireTextAllowed(ModerationRuleSurface surface, Map<String, ?> fields) {
-        if (!enabled) return;
+        if (!enabled()) return;
         requireDecision(surface.getValue(), contentKey(fields), textPolicy());
     }
 
@@ -89,7 +91,7 @@ public class PublicationModerationService {
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public boolean recordPhoto(UUID uploadId, UUID claimToken, ShadowModeration.PhotoEvaluation evaluation, QueuedRoundInput intention) {
-        if (!enabled) return true;
+        if (!enabled()) return true;
         String decision = evaluation.decision();
         String reason = boundedReason(evaluation.reason());
         String details;
@@ -124,7 +126,7 @@ public class PublicationModerationService {
 
     /** The image veto remains the existing PHOTO_FLAGGED contract. */
     public void requirePhotoTextAllowed(ShadowModeration.PhotoEvaluation evaluation) {
-        if (!enabled) return;
+        if (!enabled()) return;
         if (evaluation.imageVeto()) return;
         if (evaluation.decision().equals("would_block")) {
             throw blocked();
@@ -136,7 +138,7 @@ public class PublicationModerationService {
 
     /** Require a completed enforcement decision for a previously approved asset. */
     public void requirePhotoAsset(UUID assetId, Map<String, ?> queuedFields) {
-        if (!enabled) return;
+        if (!enabled()) return;
         var result = jdbc.sql("""
                 select decision, details->>'roundTextKey' as round_key from moderation_enforcement_decisions
                 where surface='PHOTO' and subject_key=:asset and policy_version=:policy

@@ -27,7 +27,7 @@ class TemplateAccess {
     // A withdrawn link can still have a successful private-copy replay.
     UUID lockActorAndFindAuthor(UUID actor, String token) {
         return jdbc.sql("""
-                select t.owner_id from accounts a left join templates t on t.public_token=:token and t.visibility='PUBLIC'
+                select t.owner_id from accounts a left join moderation_visible_templates t on t.public_token=:token and t.visibility='PUBLIC'
                 where a.id=:actor and a.deleted_at is null and a.suspended_at is null for share of a
                 """).param("actor", actor).param("token", token).query(rs -> {
             if (!rs.next()) throw inactive();

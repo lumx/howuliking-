@@ -8,6 +8,7 @@ import org.testcontainers.utility.DockerImageName;
 /** Exercise the same patched services as the development stack, including on a fresh checkout. */
 public final class BetaTestImages {
     private static final ImageFromDockerfile POSTGRES = image("postgres");
+    static final ImageFromDockerfile REDIS = image("redis");
     static final ImageFromDockerfile S3MOCK = image("s3mock");
 
     private BetaTestImages() {}

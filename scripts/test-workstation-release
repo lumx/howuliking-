@@ -40,6 +40,35 @@ for image in api migrate sender nginx kratos pgdog redis model; do
 done
 helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
     "${courier_values[@]}" > "$work/courier.yaml"
+# Render the optional worker with its own secret, private CA and separate enforcement switch.
+helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
+    "${courier_values[@]}" --set asyncModeration.enabled=true,asyncModeration.autoRemove=true \
+    --set-string asyncModeration.originCaConfigMap=fixture-origin-ca > "$work/moderation.yaml"
+test -s "$work/bundle/config/workstation/moderation-worker.sql"
+python3 - "$work/moderation.yaml" "$work/courier.yaml" <<'PYTHON'
+import sys
+import yaml
+
+def resources(path):
+    with open(path) as manifest:
+        return {(doc["kind"], doc["metadata"]["name"]): doc for doc in yaml.safe_load_all(manifest) if doc}
+
+enabled, defaults = map(resources, sys.argv[1:])
+key = ("Deployment", "moderation-worker")
+assert key not in defaults
+pod = enabled[key]["spec"]["template"]["spec"]
+worker = pod["containers"][0]
+assert worker["args"] == ["moderation-worker"]
+assert worker["envFrom"] == [{"secretRef": {"name": "app-moderation"}}]
+assert enabled["ExternalSecret", "app-moderation"]
+assert worker["readinessProbe"]["httpGet"]["port"] == 8083
+assert any(v.get("configMap", {}).get("name") == "fixture-origin-ca" for v in pod["volumes"])
+worker_env = {v["name"]: v.get("value") for v in worker["env"]}
+assert worker_env["RATING_MODERATION_AUTO_REMOVE"] == "true"
+api_env = {v["name"]: v.get("value") for v in enabled["Deployment","api"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+assert api_env["RATING_MODERATION_ASYNC"] == "true"
+assert "RATING_MODERATION_AUTO_REMOVE" not in api_env
+PYTHON
 python3 - "$work/courier.yaml" <<'PY'
 from pathlib import Path
 import sys

@@ -355,7 +355,16 @@ try {
   assert.deepEqual(Buffer.from(await photo.arrayBuffer()), picture);
   const preview = await request(`/v1/media/${assetId}?variant=THUMBNAIL`, voterToken);
   assert.equal(preview.status, 200);
-  assert.deepEqual(Buffer.from(await preview.arrayBuffer()), thumbnail);
+  const previewBytes = Buffer.from(await preview.arrayBuffer());
+  if (!previewBytes.equals(thumbnail)) {
+    // Asynchronous and observe-only publication derive a bounded 160px JPEG from the detail.
+    assert.equal(previewBytes.readUInt16BE(0), 0xffd8);
+    assert.ok(previewBytes.length <= 32 * 1024);
+    const frame = previewBytes.indexOf(Buffer.from([0xff, 0xc0]));
+    assert.ok(frame >= 0);
+    assert.equal(previewBytes.readUInt16BE(frame + 5), 160);
+    assert.equal(previewBytes.readUInt16BE(frame + 7), 160);
+  }
   const activity = await jsonRequest('/v1/activity', voterToken, 200);
   assert.ok(activity.some((item) => item.kind === 'ROUND_INVITE' && item.entityId === round.id && item.pending));
   const sampleScores = [0, 5, 4];

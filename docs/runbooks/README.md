@@ -38,6 +38,8 @@ The 7 December security closeout records the Cloudflare Free edge settings, the 
 
 For a release that includes V73, run Flyway on the existing primary and check that the runtime and sender roles retain read access to `visible_activity`. The migration preserves the view columns and grants. An application rollback can retain V73. An export-ready Activity item is visible only to its owner while the referenced ZIP is ready and unexpired. [Export lifecycle](gdpr-requests.md#download-first)
 
+For V74, provision the moderation worker, observe decisions, then enable automatic removals after the updated API and appeals client are available. [Asynchronous moderation rollout](asynchronous-moderation.md)
+
 For the browser moderation release, verify a protected database backup and check Flyway through V62 before switching the origin. Provision the owner in both Cloudflare and the private app configuration, then verify the moderation host and the public API boundary together. [Moderation rollout and verification](../../apps/moderation/README.md#cloudflare-setup) · [Invited beta deployment evidence](../adr/done/workstation-release-evidence.md#invited-beta-deployment)
 
 For iOS and Android crash reporting, provision GlitchTip through the production chart and verify delivery through the Cloudflare API hostname. [GlitchTip deployment](application-chart.md#glitchtip-crash-reporting) · [Mobile crash reporting](android-push-release-check.md#mobile-crash-reporting)

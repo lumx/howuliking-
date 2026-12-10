@@ -64,16 +64,19 @@ spec:
             - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
             - {name: RATING_TRACING_SAMPLE_RATE, value: {{ $.Values.tracing.sampleRate | quote }}}
             - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}
+            - {name: RATING_MODERATION_ASYNC, value: {{ $.Values.asyncModeration.enabled | quote }}}
             - {name: RATING_MODERATION_OBSERVE_ONLY, value: {{ $beta.observeOnly | quote }}}
             - {name: RATING_MODERATION_SINGLE_OWNER, value: {{ $beta.singleOwner | quote }}}
             - {name: RATING_VISUAL_SHADOW_OCR, value: {{ $.Values.ppocr.observeOnly | quote }}}
+            {{- if not $.Values.asyncModeration.enabled }}
             {{- with $.Values.visualShadow.privateIP }}
             - {name: RATING_VISUAL_SHADOW_IP, value: {{ . | quote }}}
             - name: RATING_VISUAL_SHADOW_KEY
               valueFrom: {secretKeyRef: {name: {{ ternary "app-api" "singguard-shadow" $live }}, key: {{ ternary "RATING_VISUAL_SHADOW_KEY" "api-key" $live }}}}
             {{- end }}
-            - {name: RATING_MODERATION_ENFORCEMENT_ENABLED, value: {{ $.Values.moderationEnforcement.enabled | quote }}}
-            - {name: RATING_MODERATION_SHADOW_ENABLED, value: {{ default false $shadow.enabled | quote }}}
+            {{- end }}
+            - {name: RATING_MODERATION_ENFORCEMENT_ENABLED, value: {{ and (not $.Values.asyncModeration.enabled) $.Values.moderationEnforcement.enabled | quote }}}
+            - {name: RATING_MODERATION_SHADOW_ENABLED, value: {{ and (not $.Values.asyncModeration.enabled) (default false $shadow.enabled) | quote }}}
             {{- if or $shadow.enabled $.Values.moderationEnforcement.enabled }}
             - {name: RATING_MODERATION_SHADOW_PPOCR, value: {{ $.Values.ppocr.enabled | quote }}}
             - {name: RATING_MODERATION_SHADOW_TEXT_URL, value: {{ $shadow.textURL | quote }}}

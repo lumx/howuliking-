@@ -11,6 +11,45 @@ security:
   -
     bearerAuth: []
 paths:
+  /v1/me/moderation-decisions:
+    get:
+      operationId: listMyModerationDecisions
+      tags: [CreatorModeration]
+      responses:
+        '200':
+          description: Recent decisions for the signed-in creator, newest first
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/CreatorDecision'}}
+  /v1/me/moderation-decisions/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getMyModerationDecision
+      tags: [CreatorModeration]
+      responses:
+        '200':
+          description: Decision and current appeal status
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreatorDecision'}
+  /v1/me/moderation-decisions/{id}/appeal:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: appealMyModerationDecision
+      tags: [CreatorModeration]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreatorAppealInput'}
+      responses:
+        '200':
+          description: Current decision after the appeal request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreatorDecision'}
   "/v1/me":
     get:
       tags:
@@ -1767,6 +1806,7 @@ paths:
         - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
         - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
         - {name: includeDataExports, in: query, description: Include data export notifications on clients that can display them., schema: {type: boolean, default: false}}
+        - {name: includeModeration, in: query, description: Include moderation decisions on clients that can display them., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Activity page"
@@ -1789,6 +1829,7 @@ paths:
         - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
         - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
         - {name: includeDataExports, in: query, description: Include data export notifications on clients that can display them., schema: {type: boolean, default: false}}
+        - {name: includeModeration, in: query, description: Include moderation decisions on clients that can display them., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Marks currently visible notifications read and returns the first inbox page with the timestamp of this update."
@@ -1806,6 +1847,7 @@ paths:
         - {name: includeAllVotesIn, in: query, description: Include the all-votes-in notification on clients that can display it., schema: {type: boolean, default: false}}
         - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
         - {name: includeDataExports, in: query, description: Include data export notifications on clients that can display them., schema: {type: boolean, default: false}}
+        - {name: includeModeration, in: query, description: Include moderation decisions on clients that can display them., schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Unread notifications visible to the signed-in account."
@@ -2005,6 +2047,21 @@ components:
       description: Pass the previous page cursor unchanged with the same filters.
       schema: {type: string, maxLength: 512}
   schemas:
+    CreatorAppealInput:
+      type: object
+      properties:
+        explanation: {type: string, maxLength: 1000}
+    CreatorDecision:
+      type: object
+      required: [id, surface, reason, decidedAt, appealUntil, state]
+      properties:
+        id: {type: string, format: uuid}
+        surface: {type: string, enum: [ROUND, TEMPLATE, PHOTO, AVATAR]}
+        reason: {type: string}
+        decidedAt: {type: string, format: date-time}
+        appealUntil: {type: string, format: date-time}
+        state: {type: string, enum: [REMOVED, PENDING, UPHELD, OVERTURNED]}
+        resolution: {type: string}
     NextCursor:
       type: string
       description: Opaque cursor for the next page. Absence indicates the final page.
@@ -2708,6 +2765,7 @@ components:
       required: [action]
       properties:
         action: {type: string, enum: [DISMISS, REMOVE]}
+        policyReason: {type: string, maxLength: 500, description: Explanation shown to the creator of removed content.}
     ModerationCaseSource:
       type: string
       enum: [REPORT, MODEL_FLAG]
@@ -3306,6 +3364,8 @@ components:
             - "ROUND_REMINDER"
             - "FRIEND_ACCEPTED"
             - "DATA_EXPORT_READY"
+            - "MODERATION_DECISION"
+            - "MODERATION_APPEAL_RESULT"
         entityId:
           type: "string"
           format: "uuid"

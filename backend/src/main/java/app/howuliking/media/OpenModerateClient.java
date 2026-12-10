@@ -45,7 +45,8 @@ public class OpenModerateClient {
                        OutboundTimeouts timeouts, ObjectMapper json) {
         this.replyReader = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         boolean local = environment.matchesProfiles("local & !deployed");
-        if (local && url.isBlank()) {
+        if ((local && url.isBlank()) || (environment.getProperty("rating.moderation.async", Boolean.class, false)
+                && !environment.matchesProfiles("moderation-worker"))) {
             http = null;
             endpoint = null;
             return;
@@ -75,6 +76,8 @@ public class OpenModerateClient {
     public ImageObservation observe(Path jpeg) {
         return observeResource(new FileSystemResource(jpeg));
     }
+
+    boolean configured() { return endpoint != null; }
 
     ImageObservation observeBytes(byte[] jpeg) {
         return observeResource(new ByteArrayResource(jpeg));

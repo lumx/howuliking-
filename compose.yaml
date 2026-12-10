@@ -30,6 +30,7 @@ services:
     environment:
       <<: *application-env
       SPRING_PROFILES_ACTIVE: local,compose
+      RATING_MODERATION_ASYNC: ${RATING_MODERATION_ASYNC:-true}
       RATING_PRIVACY_JOBS_ENABLED: "false"
       RATING_DATA_EXPORT_BUCKET: ${RATING_DATA_EXPORT_BUCKET:-}
       RATING_PRIVACY_MAIL_FROM: ${RATING_PRIVACY_MAIL_FROM:-}
@@ -69,6 +70,30 @@ services:
       auth-ingress: {condition: service_healthy}
     healthcheck:
       test: [CMD, readiness, "8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+  moderation-worker:
+    image: localhost/howuliking-api:local
+    build: {context: ., target: api-local}
+    pull_policy: never
+    command: [moderation-worker]
+    mem_limit: 384m
+    environment:
+      <<: *application-env
+      SPRING_PROFILES_ACTIVE: local,compose
+      RATING_DB_POOL_SIZE: "2"
+      RATING_MODERATION_ASYNC: ${RATING_MODERATION_ASYNC:-true}
+      RATING_MODERATION_AUTO_REMOVE: ${RATING_MODERATION_AUTO_REMOVE:-false}
+      RATING_MODERATION_URL: ${COMPOSE_MODERATION_URL:-}
+      RATING_MODERATION_API_KEY: ${RATING_MODERATION_API_KEY:-local-moderation}
+      RATING_STORAGE_ENDPOINT: http://s3mock:9090
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      pgdog: {condition: service_started}
+      s3mock: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, readiness, "8083"]
       interval: 5s
       timeout: 3s
       retries: 24

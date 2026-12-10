@@ -23,7 +23,7 @@
         <mxCell id="id" value="SQLite identities&#10;Mailpit email codes" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="765" y="155" width="235" height="72" as="geometry" />
         </mxCell>
-        <mxCell id="api" value="Spring Boot API&#10;photo workers" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
+        <mxCell id="api" value="Spring Boot API&#10;validate + publish" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
           <mxGeometry x="305" y="265" width="225" height="72" as="geometry" />
         </mxCell>
         <mxCell id="db" value="PgDog → PostgreSQL&#10;rounds, Activity, jobs" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
@@ -34,6 +34,12 @@
         </mxCell>
         <mxCell id="sender" value="Sender + Redis&#10;Device rehearsal → FCM" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
           <mxGeometry x="765" y="385" width="235" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="moderation-worker" value="Moderation worker&#10;leases review events" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
+          <mxGeometry x="825" y="495" width="235" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="review-db" value="" edge="1" source="moderation-worker" target="db" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;exitX=1;exitY=0.5;entryX=1;entryY=0.5;endArrow=block;strokeColor=#546b80;">
+          <mxGeometry relative="1" as="geometry"/>
         </mxCell>
         <mxCell id="e12" value="4433" edge="1" source="phone" target="auth" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;exitX=1;exitY=0.25;entryX=0;entryY=0.25;endArrow=block;endFill=1;strokeColor=#546b80;strokeWidth=1.5;fontSize=12;fontColor=#263c50;labelBackgroundColor=#ffffff;">
           <mxGeometry relative="1" x="0.65" as="geometry">
@@ -124,10 +130,10 @@
         <mxCell id="obs" value="Private metrics, logs, traces" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="784" y="272" width="265" height="56" as="geometry" />
         </mxCell>
-        <mxCell id="api" value="API A (+ B)&#10;photo workers" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
+        <mxCell id="api" value="API A (+ B)&#10;validate + publish" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
           <mxGeometry x="306" y="433" width="179" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="worker" value="Notification sender A (+ B)&#10;primary claims + Redis" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
+        <mxCell id="worker" value="Sender and review worker&#10;primary claims + Redis" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
           <mxGeometry x="780" y="433" width="269" height="74" as="geometry" />
         </mxCell>
         <mxCell id="fcm" value="Firebase / FCM" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#ac8039;fillColor=#fff2da;" vertex="1" parent="1">
@@ -263,7 +269,7 @@
         <mxCell id="pg" value="PgDog → primary&#10;Redis · standby" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="796" y="199" width="244" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="worker" value="Fixture sender pods" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
+        <mxCell id="worker" value="Sender and optional&#10;moderation worker" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
           <mxGeometry x="475" y="397" width="215" height="57" as="geometry" />
         </mxCell>
         <mxCell id="obs" value="Prometheus, Alloy,&#10;Grafana, Loki (HDD), Tempo" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
@@ -345,7 +351,7 @@
         <mxCell id="kratos" value="&lt;b&gt;Kratos&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Auth hostname · email-code flows&lt;br&gt;Issues the signed API token&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#e9f5f0;strokeColor=#77a890;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="30" y="305" width="311" height="95" />
         </mxCell>
-        <mxCell id="api" value="&lt;b&gt;Spring API&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Renders moderation pages for the owner&lt;br&gt;Keeps moderation API routes private&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#e9f5f0;strokeColor=#77a890;fontFamily=Helvetica;fontColor=#19344a;">
+        <mxCell id="api" value="&lt;b&gt;Spring API&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Commits publication and review events&lt;br&gt;Serves creator appeals and the private desk&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#e9f5f0;strokeColor=#77a890;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="461" y="305" width="330" height="95" />
         </mxCell>
         <mxCell id="storage" value="&lt;b&gt;SeaweedFS · S3&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Two signed PUTs for detail + thumbnail&lt;br&gt;40 GiB claim on SSD-backed storage&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#fff5e4;strokeColor=#be985e;fontFamily=Helvetica;fontColor=#19344a;">
@@ -354,16 +360,16 @@
         <mxCell id="postgres" value="&lt;b&gt;PostgreSQL 17 · one primary&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Separate identity and app databases&lt;br&gt;Rounds, jobs, Activity and JSONB flags&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#fff5e4;strokeColor=#be985e;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="30" y="482" width="311" height="96" />
         </mxCell>
-        <mxCell id="pgdog" value="&lt;b&gt;PgDog&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Transaction pooling on the primary&lt;br&gt;API: up to 8 · notification: 3 · privacy: 2 per worker&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#fff5e4;strokeColor=#be985e;fontFamily=Helvetica;fontColor=#19344a;">
+        <mxCell id="pgdog" value="&lt;b&gt;PgDog&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Transaction pooling on the primary&lt;br&gt;API 8 · sender 3 · privacy and review 2 each&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#fff5e4;strokeColor=#be985e;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="461" y="482" width="330" height="96" />
         </mxCell>
-        <mxCell id="redis" value="&lt;b&gt;Redis&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Push wake-up hints&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#fff5e4;strokeColor=#be985e;fontFamily=Helvetica;fontColor=#19344a;">
+        <mxCell id="redis" value="&lt;b&gt;Redis&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Push and moderation wake-ups&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#fff5e4;strokeColor=#be985e;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="956" y="482" width="348" height="96" />
         </mxCell>
         <mxCell id="notifications" value="&lt;b&gt;Notification service&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Health and metrics in subscriptions-only mode&lt;br&gt;Firebase mode claims work on the primary&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#e9f5f0;strokeColor=#77a890;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="956" y="637" width="348" height="88" />
         </mxCell>
-        <mxCell id="worker" value="&lt;b&gt;API photo worker&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;One leased job per worker&lt;br&gt;Observes the main JPEG&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#e9f5f0;strokeColor=#77a890;fontFamily=Helvetica;fontColor=#19344a;">
+        <mxCell id="worker" value="&lt;b&gt;Moderation worker (optional)&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Leases reviews on the primary&lt;br&gt;Checks photos and wording&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#e9f5f0;strokeColor=#77a890;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="461" y="647" width="330" height="79" />
         </mxCell>
         <mxCell id="visual" value="&lt;b&gt;OpenModerate&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;CPU image classification&lt;br&gt;Four inference threads&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#f2effb;strokeColor=#9d90c1;fontFamily=Helvetica;fontColor=#19344a;">
@@ -375,7 +381,7 @@
         <mxCell id="shadow" value="&lt;b&gt;SingGuard 8B · host service&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Shadow model on the RTX 3090&lt;br&gt;One GPU slot&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#f2effb;strokeColor=#9d90c1;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="956" y="785" width="348" height="91" />
         </mxCell>
-        <mxCell id="outcome" value="The worker records model outcomes for owner review. Eligible uploads can publish when a model flags an image or is unavailable." vertex="1" parent="1" style="text;html=0;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;fontSize=15;fontStyle=0;fontFamily=Helvetica;fontColor=#19344a;">
+        <mxCell id="outcome" value="Uploads publish immediately. Enforcement hides flagged content and pauses voting. Creators can appeal." vertex="1" parent="1" style="text;html=0;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;fontSize=15;fontStyle=0;fontFamily=Helvetica;fontColor=#19344a;">
           <mxGeometry as="geometry" x="30" y="903" width="1280" height="37" />
         </mxCell>
         <mxCell id="crash-apps" value="&lt;b&gt;iOS and Android crash reports&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;Reports require opt-in on each installation&lt;/span&gt;" vertex="1" parent="1" style="rounded=1;arcSize=10;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=12;spacingRight=8;fontSize=18;strokeWidth=1.5;fillColor=#edf5ff;strokeColor=#719cc5;fontFamily=Helvetica;fontColor=#19344a;">
@@ -456,13 +462,8 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="api-to-worker" value="" source="api" target="worker" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;exitX=0;exitY=0.77;entryX=0;entryY=0.5;endArrow=block;endSize=7;strokeWidth=1.5;strokeColor=#557285;fontColor=#284457;fontFamily=Helvetica;fontSize=13;labelBackgroundColor=#ffffff;">
-          <mxGeometry as="geometry" relative="1">
-            <Array as="points">
-              <mxPoint x="398" y="378" />
-              <mxPoint x="398" y="686" />
-            </Array>
-          </mxGeometry>
+        <mxCell id="worker-to-pgdog" value="Lease review" source="worker" target="pgdog" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;exitX=0.25;exitY=0;entryX=0.25;entryY=1;endArrow=block;endSize=7;strokeWidth=1.5;strokeColor=#557285;fontSize=12;labelBackgroundColor=#ffffff;">
+          <mxGeometry as="geometry" relative="1"/>
         </mxCell>
         <mxCell id="notifications-to-redis" value="Firebase mode" source="notifications" target="redis" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;exitX=0.68;exitY=0;entryX=0.68;entryY=1;endArrow=block;endSize=7;strokeWidth=1.5;strokeColor=#557285;fontColor=#284457;fontFamily=Helvetica;fontSize=13;labelBackgroundColor=#ffffff;">
           <mxGeometry as="geometry" relative="1" />

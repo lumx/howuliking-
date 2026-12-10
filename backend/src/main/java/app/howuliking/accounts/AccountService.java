@@ -3,6 +3,7 @@ package app.howuliking.accounts;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.media.ReviewEvents;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -16,7 +17,10 @@ public class AccountService {
     public static final int TERMS_VERSION = 1;
     private final JdbcTemplate jdbc;
 
-    public AccountService(JdbcTemplate jdbc) {
+    private final ReviewEvents reviews;
+
+    public AccountService(JdbcTemplate jdbc, ReviewEvents reviews) {
+        this.reviews = reviews;
         this.jdbc = jdbc;
     }
 
@@ -57,7 +61,7 @@ public class AccountService {
     public AccountProfile profile(UUID id) {
         try {
             return jdbc.queryForObject("""
-            select id, username, display_name, avatar_id, accepted_terms_version
+            select id, username, display_name, case when moderation_asset_visible(avatar_id) then avatar_id end as avatar_id, accepted_terms_version
             from active_profiles where id = ?
             """, (rs, n) -> new AccountProfile(
                 rs.getObject("id", UUID.class), rs.getString("username"), rs.getString("display_name"),
@@ -114,6 +118,7 @@ public class AccountService {
         } catch (DuplicateKeyException e) {
             throw new ApiFailure(HttpStatus.CONFLICT, "USERNAME_TAKEN", "That username is already taken.");
         }
+        if (request.avatarId() != null) reviews.enqueue("AVATAR", request.avatarId(), 1, id);
         return profile(id);
     }
 
@@ -123,7 +128,7 @@ public class AccountService {
             """, UUID.class, account).isEmpty() && !jdbc.queryForList("""
             select m.id from media_assets m join accounts a on a.id = m.owner_id
             where m.id = ? and m.owner_id = ? and m.ready
-                and (m.kind = 'AVATAR' or (m.kind = 'LEGACY' and a.avatar_id = m.id))
+                and moderation_asset_visible(m.id) and (m.kind = 'AVATAR' or (m.kind = 'LEGACY' and a.avatar_id = m.id))
             for update of m
             """, UUID.class, avatar, account).isEmpty();
     }

@@ -14,6 +14,12 @@ scrape_configs:
         port: {{ index $spec 1 }}
   {{- end }}
   {{- end }}
+  {{- if .Values.asyncModeration.enabled }}
+  - job_name: moderation-worker
+    metrics_path: /actuator/prometheus
+    authorization: {credentials_file: /run/bench/api}
+    static_configs: [{targets: ["moderation-worker:8083"]}]
+  {{- end }}
   {{- if .Values.production.privacyWorkerImage }}
   {{- range $name := list "privacy-worker" "privacy-archive-worker" }}
   - job_name: {{ $name }}

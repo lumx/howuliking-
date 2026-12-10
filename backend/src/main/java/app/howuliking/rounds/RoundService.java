@@ -34,6 +34,7 @@ import app.howuliking.generated.model.RoundStatusFilter;
 import app.howuliking.media.ContentScreeningService;
 import app.howuliking.media.MediaService;
 import app.howuliking.media.PublicationModerationService;
+import app.howuliking.media.ReviewEvents;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -59,12 +60,13 @@ public class RoundService {
                 b.id is not null as voted
             """;
     private static final String VISIBLE_ROUND = """
-                where r.id = :id and r.status <> 'DELETED'
+                where r.id = :id and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id)
                     and (r.owner_id = :viewer or (rr.status in ('INVITED', 'DECLINED')
                         and not exists (select 1 from blocks z
                             where (z.blocker_id = r.owner_id and z.blocked_id = :viewer)
                                or (z.blocker_id = :viewer and z.blocked_id = r.owner_id))))
             """;
+    private final ReviewEvents reviews;
     private final TransactionTemplate transactions;
     private final JdbcClient jdbc;
     private final MediaService media;
@@ -79,7 +81,7 @@ public class RoundService {
     private final boolean measure;
 
     RoundService(TransactionTemplate transactions, JdbcClient jdbc, MediaService media, ContentScreeningService screening,
-            PublicationModerationService publicationModeration, ActivityWriter activity,
+            ReviewEvents reviews, PublicationModerationService publicationModeration, ActivityWriter activity,
             RoundSummaries summaries, WriteReplay replay, RelationshipLocks locks,
             AccountActionBudget actionBudget,
             @Value("${rating.public-url}") String publicUrl,
@@ -88,6 +90,7 @@ public class RoundService {
         this.measure = measure;
         this.jdbc = jdbc;
         this.media = media;
+        this.reviews = reviews;
         this.screening = screening;
         this.publicationModeration = publicationModeration;
         this.activity = activity;
@@ -160,7 +163,7 @@ public class RoundService {
         // commit; a block that won the lock is observed by the fresh recheck.
         UUID sourceAuthor = null;
         if (measure && request.getSourceEditionId() != null && request.getMeasurementRevision() != null)
-            sourceAuthor = jdbc.sql("select owner_id from templates where id=:edition and listed")
+            sourceAuthor = jdbc.sql("select owner_id from moderation_visible_templates where id=:edition and listed")
                     .param("edition", request.getSourceEditionId()).query(UUID.class).optional().orElse(null);
         locks.lockAll(owner, selectedAtSend == null ? candidates : selectedAtSend, sourceAuthor);
         // A replay can arrive while the original transaction still holds these locks.
@@ -184,6 +187,8 @@ public class RoundService {
             return replayRound(owner, published(owner, key).orElseThrow(), fingerprint);
         }
         UUID id = created.get();
+        reviews.enqueue("PHOTO", request.getAssetId(), 1, owner);
+        reviews.enqueue("ROUND", id, 1, owner);
         screening.recordText(ModerationRuleSurface.ROUND, id, questions, title);
         jdbc.sql("""
                 insert into round_questions(round_id, position, prompt)
@@ -201,7 +206,7 @@ public class RoundService {
         // returns before this method and withdrawal deletes the total in its own transaction.
         jdbc.sql("""
                 with eligible as materialized (
-                    select c.audience_id,t.id from product_consent c join templates t on t.id=:edition
+                    select c.audience_id,t.id from product_consent c join moderation_visible_templates t on t.id=:edition
                     join accounts author on author.id=t.owner_id and author.deleted_at is null and author.suspended_at is null
                     where c.account_id=:host and c.enabled and c.notice_version=3 and c.revision=:revision and t.listed
                     and (t.owner_id=:host or exists(select 1 from template_saves s where s.account_id=:host and s.template_id=t.id))
@@ -443,7 +448,7 @@ public class RoundService {
                     s.invited_count, s.voted_count, round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 average,
                     %s as sort_rank
                 from rounds r join round_summaries s on s.round_id = r.id
-                where r.owner_id = :owner and r.status <> 'DELETED'
+                where r.owner_id = :owner and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id)
                     and strpos(lower(r.title),lower(:q)) > 0 and (:includeHidden or not r.hidden)
                     and (cast(:start as timestamptz) is null or r.created_at >= :start and r.created_at < :end)
                 )
@@ -489,7 +494,9 @@ public class RoundService {
 
     @Transactional
     public void delete(UUID owner, UUID id) {
-        requireHost(owner, id);
+        requireProfile(owner);
+        jdbc.sql("select id from rounds where owner_id=:owner and id=:id and status <> 'DELETED' for update")
+                .param("id",id).param("owner",owner).query(UUID.class).optional().orElseThrow(RoundService::missing);
         jdbc.sql("update rounds set status = 'DELETED', updated_at = now() where id = :id")
                 .param("id", id).update();
         jdbc.sql("delete from activity_items where entity_id = :id and kind in ('ROUND_INVITE', 'FIRST_BALLOT', 'ALL_VOTES_IN', 'ROUND_CLOSED', 'ROUND_SENT', 'ROUND_REMINDER')")

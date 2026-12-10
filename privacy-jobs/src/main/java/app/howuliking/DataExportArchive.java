@@ -60,6 +60,10 @@ class DataExportArchive {
         account.getFirst().put("email", verifiedEmail);
         var sections = new LinkedHashMap<String, List<Map<String, Object>>>();
         sections.put("Account", account);
+        sections.put("Moderation decisions and appeals", rows(owner, """
+                select id,surface,reason,decided_at,appeal_until,appealed_at,explanation,resolution,resolution_note,resolved_at
+                from moderation_reviews where owner_id=:owner and state='REMOVED' order by decided_at,id
+                """));
         sections.put("Hosted rounds", rows(owner, """
                 select id, title, status, hidden, created_at, closes_at, asset_id
                 from rounds where owner_id=:owner and status <> 'DELETED' order by created_at, id

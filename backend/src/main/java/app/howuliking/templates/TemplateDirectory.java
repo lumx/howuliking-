@@ -49,7 +49,7 @@ class TemplateDirectory {
     private static final String UNRANKED_RATINGS = """
             join (
                 select id from (
-                    select id from templates where listed and rating_count>0
+                    select id from moderation_visible_templates where listed and rating_count>0
                     union
                     select template_id from template_stat_buckets where ratings>0
                 ) candidates
@@ -57,12 +57,12 @@ class TemplateDirectory {
             ) unranked on unranked.id=t.id
             """;
     private static final String RANKING_PRIOR = "select sum(" + STAR_SUM + ")/nullif(sum(" + RATING_COUNT + "),0) as mean"
-            + " from templates t " + AUTHORS + " left join template_stat_deltas d on d.template_id=t.id"
+            + " from moderation_visible_templates t " + AUTHORS + " left join template_stat_deltas d on d.template_id=t.id"
             + " where t.listed and " + RATING_COUNT + ">0";
     private static final String LIVE_RANK_SCORE = "round((" + STAR_SUM + "+5*(select mean from ranking_prior)"
             + ")/(" + RATING_COUNT + "+5),8)";
     private static final String PORTFOLIO = """
-            with editions as materialized (select id,rating_count,star_sum from templates
+            with editions as materialized (select id,rating_count,star_sum from moderation_visible_templates
                     where listed and owner_id=(select id from author)),
                 balances as (select count(*) as editions,coalesce(sum(rating_count),0) as ratings,
                     coalesce(sum(star_sum),0) as stars from editions),
@@ -76,7 +76,7 @@ class TemplateDirectory {
             """ + RATING_COUNT + " as rating_count," + STAR_SUM + " as star_sum," + """
             t.use_count,t.favourite_count+coalesce(d.favourites,0) as favourite_count,
             t.owner_id=:viewer as owned,
-            (select c.id from templates c where c.owner_id=:viewer and c.source_id=t.id and c.borrowed) private_copy,
+            (select c.id from moderation_visible_templates c where c.owner_id=:viewer and c.source_id=t.id and c.borrowed) private_copy,
             exists(select 1 from template_favourites f where f.template_id=t.id and f.account_id=:viewer) favourited,
             exists(select 1 from template_saves s where s.template_id=t.id and s.account_id=:viewer) saved,
             (select r.stars from template_ratings r where r.template_id=t.id and r.account_id=:viewer) my_rating,
@@ -138,7 +138,7 @@ class TemplateDirectory {
             args.put("lastId", boundary.id());
         }
 
-        String from = " from templates t " + (handle.isEmpty() ? AUTHORS : "");
+        String from = " from moderation_visible_templates t " + (handle.isEmpty() ? AUTHORS : "");
         var eligibility = new StringBuilder(" where t.listed and ")
                 .append(handle.isEmpty() ? VISIBLE : "t.owner_id=(select id from author)");
         if (order == TemplateSort.rated) eligibility.append(" and exists(select 1 from template_ratings r where r.template_id=t.id) ");
@@ -180,7 +180,7 @@ class TemplateDirectory {
             page = selectPage(key, from + eligibility + after, filter.toString(), probe);
         }
 
-        String cards = "select " + SUMMARY + ",page.k from page join templates t using(id) " + AUTHORS + CARD_DELTAS;
+        String cards = "select " + SUMMARY + ",page.k from page join moderation_visible_templates t using(id) " + AUTHORS + CARD_DELTAS;
         String sql = "with " + (handle.isEmpty() ? "" : AUTHOR_CTE + ",")
                 + (order == TemplateSort.rated ? "ranking_prior as materialized (" + RANKING_PRIOR + ")," : "")
                 + "page as materialized (" + page + ") ";
@@ -220,7 +220,7 @@ class TemplateDirectory {
         // Bound ordered index probes for broad terms. If the sample is insufficient,
         // materialize the complete filtered set so selective terms can use their GIN/tag indexes.
         return "with sample as materialized (" + candidates + ordered + " limit 128),"
-                + " quick as materialized (select s.id,s.k from sample s join templates t on t.id=s.id where true"
+                + " quick as materialized (select s.id,s.k from sample s join moderation_visible_templates t on t.id=s.id where true"
                 + filter + " order by s.k desc,s.id desc limit 21),"
                 + " matches as materialized (" + candidates + filter + " and (select count(*) from quick)<21)"
                 + " select * from quick where (select count(*) from quick)=21 union all "
@@ -270,10 +270,10 @@ class TemplateDirectory {
         String sql = "select " + SUMMARY + """
                 ,array(select q.prompt from template_questions q where q.template_id=t.id order by q.position) as questions,
                 source.name as source_name, source.public_token as source_token
-                from templates t
+                from moderation_visible_templates t
                 """ + AUTHORS + CARD_DELTAS + """
                 left join lateral (
-                    select p.name, p.public_token from templates p
+                    select p.name, p.public_token from moderation_visible_templates p
                     join accounts pa on pa.id=p.owner_id and pa.suspended_at is null and pa.deleted_at is null
                     where p.id=t.source_id and p.listed and not exists(
                         select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=p.owner_id)
@@ -296,7 +296,7 @@ class TemplateDirectory {
     public void interact(UUID viewer,UUID token,Action action,Integer stars) {
         UUID author = access.lockActorAndFindAuthor(viewer, token.toString());
         access.lockSharingPair(viewer, author);
-        var t=jdbc.sql("select t.id,t.owner_id,t.listed from templates t "+AUTHORS+
+        var t=jdbc.sql("select t.id,t.owner_id,t.listed from moderation_visible_templates t "+AUTHORS+
                 " where t.public_token=:token and t.visibility='PUBLIC' and "+VISIBLE+" for share of t")
                 .param("viewer",viewer).param("token",token.toString()).query((r,i)->new Target(r.getObject(1,UUID.class),
                         r.getObject(2,UUID.class),r.getBoolean(3))).optional().orElseThrow(TemplateService::unavailable);

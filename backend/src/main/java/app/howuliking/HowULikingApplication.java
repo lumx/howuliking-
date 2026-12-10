@@ -13,7 +13,14 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 @EnableConfigurationProperties(OutboundTimeouts.class)
 public class HowULikingApplication {
     public static void main(String[] args) {
-        SpringApplication.run(HowULikingApplication.class, args);
+        if (args.length > 0 && args[0].equals("moderation-worker")) {
+            new org.springframework.boot.builder.SpringApplicationBuilder(
+                    app.howuliking.media.ReviewWorkerConfiguration.class)
+                    .profiles("moderation-worker")
+                    .run(args);
+        } else {
+            SpringApplication.run(HowULikingApplication.class, args);
+        }
     }
 
     @Bean

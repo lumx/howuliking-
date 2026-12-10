@@ -35,6 +35,8 @@ const activityLabels = {
   FIRST_BALLOT: { label: 'Your round has its first rating', icon: 'star-outline' },
   ALL_VOTES_IN: { label: 'All votes in', icon: 'star-outline' },
   ROUND_CLOSED: { label: 'Voting ended', icon: 'checkmark-circle-outline' },
+  MODERATION_DECISION: { label: 'Content removed', icon: 'information-outline' },
+  MODERATION_APPEAL_RESULT: { label: 'Moderation appeal reviewed', icon: 'information-outline' },
   DATA_EXPORT_READY: { label: 'Your data download is ready', icon: 'mail-outline' },
   ROUND_SENT: { label: 'Round sent', icon: 'checkmark-circle-outline' },
   ROUND_REMINDER: { label: 'Reminder to vote', icon: 'mail-outline' },
@@ -349,6 +351,8 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPhoto }: {
   else if (item.kind === 'ROUND_INVITE' && person) detail = `${person} invited you to vote`;
   else if (item.kind === 'FRIEND_REQUEST' && person && item.pending) detail = `${person} wants to be friends`;
   else if (item.kind === 'FRIEND_ACCEPTED' && person) detail = `${person} accepted your friend request`;
+  else if (item.kind === 'MODERATION_DECISION') detail = 'View the reason and appeal options';
+  else if (item.kind === 'MODERATION_APPEAL_RESULT') detail = 'View the reviewer’s decision';
   else if (item.kind === 'DATA_EXPORT_READY') detail = 'Check your email for the link';
   else detail = (friend ? person : label) || dateTime.format(timestamp);
 
@@ -363,6 +367,9 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPhoto }: {
             view: 'requests', requestId: item.entityId, readNotificationId,
           } });
           else if (friend) router.push({ pathname: '/friends', params: { readNotificationId } });
+          else if (item.kind === 'MODERATION_DECISION' || item.kind === 'MODERATION_APPEAL_RESULT') {
+            router.push({ pathname: '/moderation-decisions', params: { id: item.entityId, readNotificationId } });
+          }
           else if (item.kind === 'DATA_EXPORT_READY') {
             if (readNotificationId) markRead(readNotificationId);
             router.push({ pathname: '/data-download', params: { request: item.entityId } });

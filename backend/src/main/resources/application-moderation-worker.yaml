@@ -1,0 +1,24 @@
+server:
+  port: 8083
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.OAuth2ResourceServerAutoConfiguration
+      - org.springframework.boot.security.oauth2.server.resource.autoconfigure.web.OAuth2ResourceServerWebSecurityAutoConfiguration
+  application:
+    name: moderation-worker
+  flyway:
+    enabled: false
+management:
+  metrics:
+    distribution:
+      percentiles-histogram:
+        rating.moderation.publication.to.takedown: true
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db,moderationPrimary
+logging:
+  file:
+    name: ""

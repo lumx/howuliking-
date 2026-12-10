@@ -134,8 +134,12 @@ public class MediaStorageConfiguration {
         }
 
         byte[] observationBytes(UUID id, boolean thumbnail, PreparedJpeg variant) {
+            return observationBytes(id, thumbnail, variant, true);
+        }
+
+        byte[] observationBytes(UUID id, boolean thumbnail, PreparedJpeg variant, boolean approved) {
             return telemetry.measure("s3.get", () -> {
-                try (var body = client.getObject(request -> request.bucket(bucket).key(key(id, thumbnail, true)))) {
+                try (var body = client.getObject(request -> request.bucket(bucket).key(key(id, thumbnail, approved)))) {
                     long length = body.response().contentLength();
                     if (length <= 0 || length > Integer.MAX_VALUE) {
                         body.abort();

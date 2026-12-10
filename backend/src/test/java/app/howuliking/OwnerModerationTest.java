@@ -85,6 +85,77 @@ class OwnerModerationTest {
     }
 
     @Test
+    void creatorAppealIsPrivateIdempotentAndReviewerCanRestoreVoting() throws Exception {
+        jdbc.sql("update accounts set username='author_test',display_name='Author' where id=:author").param("author",AUTHOR).update();
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at) values(:owner,'Fixture',now()+interval '1 hour') returning id
+                """).param("owner",AUTHOR).query(UUID.class).single();
+        jdbc.sql("insert into round_recipients(round_id,user_id) values(:round,:recipient)")
+                .param("round",round).param("recipient",OWNER).update();
+        http.perform(post("/v1/reports").with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(java.util.Map.of("targetType","ROUND","targetId",round,"reason","Check wording"))))
+                .andExpect(status().isNoContent());
+        UUID report = jdbc.sql("select id from reports where target_id=:id").param("id",round).query(UUID.class).single();
+        http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(OWNER,"aal1"))).andExpect(status().isOk());
+        var controller = context.getBean(ModerationController.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"async",true);
+        try {
+            http.perform(patch("/v1/moderation/reports/{id}",report).with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(java.util.Map.of("action","REMOVE","policyReason","Fixture finding"))))
+                    .andExpect(status().isNoContent());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(controller,"async",false);
+        }
+        UUID decision = jdbc.sql("select id from moderation_reviews where source_report=:id").param("id",report).query(UUID.class).single();
+        String path="/v1/me/moderation-decisions/"+decision;
+        http.perform(get(path).with(session(OWNER,"aal1"))).andExpect(status().isNotFound());
+        http.perform(get(path).with(session(AUTHOR,"aal1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("Fixture finding"));
+        for (int i=0;i<2;i++)
+            http.perform(post(path+"/appeal").with(session(AUTHOR,"aal1")).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"explanation\":\"Please recheck\"}")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.state").value("PENDING"));
+        String page="/moderation-console/appeals/"+decision;
+        http.perform(get(page)).andExpect(status().isUnauthorized());
+        var reviewer=access("owner@example.test","moderation-fixture");
+        var review=http.perform(get(page).with(reviewer)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Please recheck"))).andReturn().getResponse();
+        String formToken = java.util.regex.Pattern.compile("name=\"_csrf\" value=\"([^\"]+)\"")
+                .matcher(review.getContentAsString()).results().findFirst().orElseThrow().group(1);
+        var csrf=review.getCookie("__Host-moderation-csrf");
+        http.perform(post(page+"/resolve").with(reviewer).cookie(csrf)
+                .param("_csrf",formToken).param("outcome","OVERTURNED").param("reason","Permitted wording"))
+                .andExpect(status().is3xxRedirection());
+        http.perform(get(path).with(session(AUTHOR,"aal1"))).andExpect(jsonPath("$.state").value("OVERTURNED"))
+                .andExpect(jsonPath("$.resolution").value("Permitted wording"));
+        assertThat(jdbc.sql("select moderation_round_visible(id,asset_id) from rounds where id=:round")
+                .param("round",round).query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
+    void retentionPurgesExpiredEvidenceAndPreservesOpenAppealsAndHolds() {
+        for (boolean openAppeal : java.util.List.of(false,true)) {
+            UUID round = jdbc.sql("""
+                    insert into rounds(owner_id,title,created_at,closes_at,text_moderation_at,text_moderation_result)
+                    values(:owner,'Fixture',now()-interval '92 days',now()-interval '91 days',now()-interval '91 days','{"outcome":"flag"}') returning id
+                    """).param("owner",AUTHOR).query(UUID.class).single();
+            jdbc.sql("""
+                    insert into moderation_reviews(owner_id,surface,target_id,revision,rule_revision,state,reason,evidence,
+                        reviewed_text,decided_at,appeal_until,appealed_at)
+                    values(:owner,'ROUND',:round,1,0,'REMOVED','Fixture finding','{"outcome":"flag"}','{"title":"Fixture"}',
+                        now()-interval '91 days',now()-interval '1 day',case when :appeal then now()-interval '3 days' end)
+                    """).param("owner",AUTHOR).param("round",round).param("appeal",openAppeal).update();
+            context.getBean(CreatorDecisions.class).purgeExpiredEvidence();
+            assertThat(jdbc.sql("""
+                    select num_nonnulls(v.evidence,v.reviewed_text,r.text_moderation_result)
+                    from moderation_reviews v join rounds r on r.id=v.target_id where r.id=:round
+                    """).param("round",round).query(Integer.class).single()).isEqualTo(openAppeal ? 3 : 0);
+            assertThat(jdbc.sql("select moderation_round_visible(:round,null)").param("round",round)
+                    .query(Boolean.class).single()).isFalse();
+        }
+    }
+
+    @Test
     void accessOwnerReviewsSingleReportThroughHtmlWithCsrfAndCannotUseJsonApi() throws Exception {
         UUID asset = jdbc.sql("""
                 insert into media_assets(id,owner_id,kind,ready,moderation_result) values(gen_random_uuid(),:owner,'ROUND',true,

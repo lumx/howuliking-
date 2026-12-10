@@ -91,12 +91,15 @@ class VisualShadow {
         var ocr = new FutureTask<>(() -> checkOcr(variant, bytes));
         Thread.startVirtualThread(ocr);
         try {
-            return new Result(checkSingGuard(variant, bytes, gate), ocr.get());
+            var result = checkSingGuard(variant, bytes, gate);
+            try {
+                return new Result(result, ocr.get());
+            } catch (ExecutionException unavailable) {
+                return new Result(result, "ocr_failed");
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return new Result(new SingGuardResult("incomplete", null), "interrupted");
-        } catch (ExecutionException failed) {
-            throw new IllegalStateException("OCR observation failed", failed.getCause());
         } finally {
             ocr.cancel(true);
         }

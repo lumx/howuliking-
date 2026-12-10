@@ -173,6 +173,14 @@ public class ModerationTextRules {
     TextObservation observe(ModerationRuleSurface surface, List<String> questions, String... otherFields) {
         var cached = publicationRules.get();
         var active = fresh(cached) ? cached.rules().snapshot() : refreshPublicationRules();
+        return observe(active, surface, questions, otherFields);
+    }
+
+    TextObservation observeRevision(long revision, ModerationRuleSurface surface, List<String> questions, String... otherFields) {
+        return observe(historical(revision), surface, questions, otherFields);
+    }
+
+    private TextObservation observe(Snapshot active, ModerationRuleSurface surface, List<String> questions, String... otherFields) {
         var fields = new ArrayList<String>(otherFields.length + questions.size());
         for (String field : otherFields) {
             if (field != null) fields.add(normalize(field));

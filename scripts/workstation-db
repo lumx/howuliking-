@@ -56,6 +56,12 @@ SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO howuliking
 FROM pg_tables WHERE schemaname='howuliking' AND tablename NOT IN ('flyway_schema_history','push_firebase_cooldowns') \gexec
 SELECT format('GRANT SELECT ON %I.%I TO howuliking_api',schemaname,viewname)
 FROM pg_views WHERE schemaname='howuliking' AND viewname NOT IN ('mobile_diagnostics_operator','product_export') \gexec
+-- Public template reads acquire row locks through the filtered view.
+DO $grant$ BEGIN
+    IF to_regclass('howuliking.moderation_visible_templates') IS NOT NULL THEN
+        GRANT UPDATE (id) ON howuliking.moderation_visible_templates TO howuliking_api;
+    END IF;
+END $grant$;
 GRANT SELECT, MAINTAIN ON howuliking.template_rankings TO howuliking_api;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA howuliking TO howuliking_api;
 COMMIT;

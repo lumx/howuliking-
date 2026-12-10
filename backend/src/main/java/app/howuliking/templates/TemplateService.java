@@ -10,6 +10,7 @@ import app.howuliking.DirectoryPage;
 import app.howuliking.generated.model.ModerationRuleSurface;
 import app.howuliking.media.ContentScreeningService;
 import app.howuliking.media.PublicationModerationService;
+import app.howuliking.media.ReviewEvents;
 import app.howuliking.rounds.RoundText;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -34,6 +35,7 @@ public class TemplateService {
             """.formatted(sourceColumn);
     }
     private static final String SELECT_TEMPLATE = selectTemplate("t.source_id");
+    private final ReviewEvents reviews;
     private final TransactionTemplate transactions;
     private final JdbcTemplate jdbc;
     private final ContentScreeningService screening;
@@ -44,9 +46,10 @@ public class TemplateService {
     private final TemplateAccess access;
 
     public TemplateService(TransactionTemplate transactions, JdbcTemplate jdbc, ContentScreeningService screening,
-            PublicationModerationService publicationModeration, WriteReplay replay, TemplateAccess access) {
+            PublicationModerationService publicationModeration, WriteReplay replay, TemplateAccess access, ReviewEvents reviews) {
         this.transactions = transactions;
         this.access = access;
+        this.reviews = reviews;
         this.replay = replay;
         this.jdbc = jdbc;
         this.screening = screening;
@@ -71,7 +74,7 @@ public class TemplateService {
     public TemplateView create(UUID owner, TemplateRequest request, String key) {
         validate(request);
         if (shared(request.visibility())) prepare(request.name(), request.description(), request.questions());
-        return transactions.execute(tx -> createLocked(owner, request, key));
+        return transactions.execute(tx -> enqueueShared(owner, createLocked(owner, request, key)));
     }
 
     private TemplateView createLocked(UUID owner, TemplateRequest request, String key) {
@@ -90,7 +93,7 @@ public class TemplateService {
             UUID source = jdbc.query("""
                     select t.id from templates t where t.id=? and (t.owner_id=? or exists
                       (select 1 from template_saves s where s.account_id=? and s.template_id=t.id)
-                      or (t.listed and exists(select 1 from active_profiles p where p.id=t.owner_id)
+                      or (t.listed and not exists(select from moderation_holds h where h.surface='TEMPLATE' and h.target_id=t.id and h.revision=t.edit_revision) and exists(select 1 from active_profiles p where p.id=t.owner_id)
                         and not exists(select 1 from blocks b where (b.blocker_id=? and b.blocked_id=t.owner_id)
                           or (b.blocked_id=? and b.blocker_id=t.owner_id)))) for key share
                     """, (row, index) -> row.getObject(1, UUID.class), request.sourceId(), owner, owner, owner, owner)
@@ -135,7 +138,7 @@ public class TemplateService {
                         request.questions());
             }
         }
-        return transactions.execute(tx -> updateLocked(owner, id, request, expectedRevision));
+        return transactions.execute(tx -> enqueueShared(owner, updateLocked(owner, id, request, expectedRevision)));
     }
 
     private TemplateView updateLocked(UUID owner, UUID id, TemplateRequest request, Long expectedRevision) {
@@ -191,7 +194,7 @@ public class TemplateService {
 
     public TemplateView get(UUID owner, UUID id) {
         return jdbc.query(selectTemplate("case when t.owner_id=? then t.source_id end") + """
-            and t.id=? and (t.owner_id=? or t.owner_id is null or (t.listed and not exists(select 1 from blocks b where (b.blocker_id=? and b.blocked_id=t.owner_id) or (b.blocked_id=? and b.blocker_id=t.owner_id))))
+            and t.id=? and (t.owner_id=? or t.owner_id is null or (t.listed and not exists(select from moderation_holds h where h.surface='TEMPLATE' and h.target_id=t.id and h.revision=t.edit_revision) and not exists(select 1 from blocks b where (b.blocker_id=? and b.blocked_id=t.owner_id) or (b.blocked_id=? and b.blocker_id=t.owner_id))))
             """, this::template, owner, id, owner,owner,owner).stream().findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template is unavailable"));
     }
@@ -200,7 +203,7 @@ public class TemplateService {
         prepareExisting(owner, id);
         return transactions.execute(tx -> {
             own(owner, id);
-            return publishLocked(owner, id);
+            return enqueueShared(owner, publishLocked(owner, id));
         });
     }
 
@@ -242,8 +245,13 @@ public class TemplateService {
         if (shared(visibility)) prepareExisting(owner, id);
         return transactions.execute(tx -> {
             own(owner, id);
-            return setVisibility(owner, id, visibility);
+            return enqueueShared(owner, setVisibility(owner, id, visibility));
         });
+    }
+
+    private TemplateView enqueueShared(UUID owner, TemplateView template) {
+        if (template.shareId() != null) reviews.enqueue("TEMPLATE", template.id(), template.editRevision(), owner);
+        return template;
     }
 
     private void prepareExisting(UUID owner, UUID id) {
@@ -285,7 +293,7 @@ public class TemplateService {
 
     private TemplateView sourceForCopy(UUID viewer, String shareId) {
         String eligible = """
-                t.public_token=? and t.visibility='PUBLIC' and not t.moderation_removed
+                not exists(select from moderation_holds h where h.surface='TEMPLATE' and h.target_id=t.id and h.revision=t.edit_revision) and t.public_token=? and t.visibility='PUBLIC' and not t.moderation_removed
                 and not exists(select 1 from blocks b where (b.blocker_id=? and b.blocked_id=t.owner_id)
                     or (b.blocked_id=? and b.blocker_id=t.owner_id))
                 """;

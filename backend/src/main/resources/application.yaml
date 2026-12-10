@@ -147,6 +147,8 @@ rating:
   gdpr:
     support-case-retention-days: ${RATING_GDPR_SUPPORT_CASE_RETENTION_DAYS:90}
   moderation:
+    async: ${RATING_MODERATION_ASYNC:false}
+    auto-remove: ${RATING_MODERATION_AUTO_REMOVE:false}
     observe-only: ${RATING_MODERATION_OBSERVE_ONLY:false}
     single-owner: ${RATING_MODERATION_SINGLE_OWNER:false}
     text-rules-refresh-ms: ${RATING_MODERATION_TEXT_RULES_REFRESH_MS:5000}

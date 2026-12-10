@@ -55,6 +55,11 @@ ppocr:
   privateIP: ""  # Optional CUDA container on the isolated k3d network.
   device: cpu
   image: ""
+asyncModeration:
+  enabled: false
+  autoRemove: false
+  secret: app-moderation
+  originCaConfigMap: ""  # Optional public storage CA in root.crt.
 moderationEnforcement:
   enabled: false
 moderationShadow:

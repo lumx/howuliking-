@@ -42,6 +42,7 @@ class MediaUploads {
                  OffsetDateTime processingUntil, int retries, String traceId, String spanId) {}
     private record Reservation(MediaUploadStatus status, String fingerprint) {}
 
+    private final ReviewEvents reviews;
     private final JdbcClient jdbc;
     private final TransactionTemplate transactions;
     private final AccountService accounts;
@@ -52,7 +53,7 @@ class MediaUploads {
     private final Clock clock;
 
     MediaUploads(JdbcClient jdbc, TransactionTemplate transactions, AccountService accounts,
-                 RoundService rounds, WriteReplay replay, ObjectMapper json, ObjectStore storage, Clock clock) {
+                 RoundService rounds, WriteReplay replay, ObjectMapper json, ObjectStore storage, Clock clock, ReviewEvents reviews) {
         this.jdbc = jdbc;
         this.transactions = transactions;
         this.accounts = accounts;
@@ -61,6 +62,7 @@ class MediaUploads {
         this.json = json;
         this.storage = storage;
         this.clock = clock;
+        this.reviews = reviews;
     }
 
     MediaUploadStatus reserve(UUID owner, UUID key, MediaUploadInput input) {
@@ -263,9 +265,11 @@ class MediaUploads {
                 values (:id, :owner, :kind, true, cast(:observation as jsonb),
                         case when :observe then clock_timestamp() end)
                 """).param("id", claim.token()).param("owner", claim.owner())
-                .param("kind", payload.input().getKind().name()).param("observe", observation != null)
+                .param("kind", payload.input().getKind().name()).param("observe", observation != null && !reviews.enabled())
                 .param("observation", observation == null ? null : json.writeValueAsString(observation)).update();
 
+        reviews.enqueue(payload.input().getKind() == MediaUploadKind.ROUND ? "PHOTO" : "AVATAR",
+                claim.token(), 1, claim.owner());
         var intention = payload.input().getRound();
         UUID roundId = null;
         if (intention != null) {

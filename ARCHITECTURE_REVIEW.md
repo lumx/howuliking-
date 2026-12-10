@@ -4,6 +4,12 @@ The [invited beta architecture](#persistent-workstation-for-invited-and-public-r
 
 The Fedora 45 follow-up exercised the authorization boundary from a physical Android voter. Group averages disappeared when participation dropped below three, and the removed voter lost access to the round, results and both photo sizes. [Handset and primary-database evidence](docs/runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
 
+## Asynchronous publication review
+
+With asynchronous moderation enabled, a signed upload publishes as soon as the API validates the image. Publication and the durable review events share one PostgreSQL transaction. A private worker receives Redis wake-ups and independently polls the primary. It evaluates round photos, avatars, round wording and public template revisions. A removal hides affected content and voting while preserving ballots and deadlines. Creators can appeal in the app and receive the reviewer’s decision in Activity. [Rollout and measurements](docs/runbooks/asynchronous-moderation.md)
+
+A signed local Android build exercised the creator and reviewer flow against a disposable database. The creator opened the removal from Notifications, saw the reason, submitted an explanation and saw the pending appeal. The private reviewer overturned it. The app showed the reviewer’s explanation and the original round activity returned. The separate worker also booted with the deployed profile and its restricted database login. Both health probes reported UP and the worker denied the mobile API route. The iOS JavaScript bundle exported on Linux. Native iOS rehearsal requires a Mac.
+
 ## Invited beta review on 10 December 2026
 
 | Area | Finding and change |

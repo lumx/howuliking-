@@ -164,9 +164,19 @@ spec:
     - from: [{podSelector: {matchExpressions: [{key: app, operator: In, values: [privacy-worker, privacy-archive-worker]}]}}]
       ports: [{port: 9443}]
     {{- end }}
-{{- $databaseClients := list "api" "notification-service" }}
+    {{- if .Values.asyncModeration.enabled }}
+    - from: [{podSelector: {matchLabels: {app: moderation-worker}}}]
+      ports: [{port: 9443}]
+    {{- end }}
+{{- $redisClients := list "api" "notification-service" }}
+{{- $modelClients := list "api" }}
+{{- if .Values.asyncModeration.enabled }}
+{{- $redisClients = append $redisClients "moderation-worker" }}
+{{- $modelClients = list "moderation-worker" }}
+{{- end }}
+{{- $databaseClients := $redisClients }}
 {{- if .Values.production.privacyWorkerImage }}{{- $databaseClients = concat $databaseClients (list "privacy-worker" "privacy-archive-worker") }}{{- end }}
-{{- range $target, $callers := dict "api" (list "ingress") "kratos" (list "ingress") "pgdog" $databaseClients "redis" (list "api" "notification-service") "openmoderate" (list "api") }}
+{{- range $target, $callers := dict "api" (list "ingress") "kratos" (list "ingress") "pgdog" $databaseClients "redis" $redisClients "openmoderate" $modelClients }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

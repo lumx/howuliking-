@@ -26,6 +26,8 @@ public class ContentScreeningService {
     private static final Logger log = LoggerFactory.getLogger(ContentScreeningService.class);
     private final boolean logShadowRejections;
     private final boolean observeOnly;
+    @Value("${rating.moderation.async:false}")
+    private boolean async;
     private final JdbcClient jdbc;
     private final OpenModerateClient scanner;
     private final ObjectMapper json;
@@ -43,7 +45,7 @@ public class ContentScreeningService {
     }
 
     public void checkText(ModerationRuleSurface surface, String... values) {
-        if (observeOnly) return;
+        if (async || observeOnly) return;
         int match = rules.configuredMatch(values);
         if (match < 0) return;
         if (logShadowRejections) {
@@ -55,12 +57,12 @@ public class ContentScreeningService {
     }
 
     public boolean observingText() {
-        return observeOnly;
+        return !async && observeOnly;
     }
 
     /** Participates in the publication or shared-template edit transaction. */
     public void recordText(ModerationRuleSurface surface, UUID id, List<String> questions, String... otherFields) {
-        if (!observeOnly) return;
+        if (async || !observeOnly) return;
         boolean flagged;
         var evidence = new ModerationTextEvidence().version(1).provider("configured_terms");
         if (rules.enabled()) {

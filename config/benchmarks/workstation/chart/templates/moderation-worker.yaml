@@ -1,0 +1,134 @@
+{{- if and .Values.asyncModeration.enabled (not .Values.production.secretsOnly) }}
+{{- $live := eq .Values.environment "production" }}
+{{- $ca := and $live .Values.asyncModeration.originCaConfigMap }}
+{{- $domain := default "bench.test" .Values.device.domain }}
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: moderation-worker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: moderation-worker}}
+  template:
+    metadata: {labels: {app: moderation-worker, component: moderation-worker}}
+    spec:
+      automountServiceAccountToken: false
+      {{- if $ca }}
+      securityContext: {fsGroup: 10001}
+      initContainers:
+        - name: origin-ca
+          image: {{ .Values.images.api | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              cp "$JAVA_HOME/lib/security/cacerts" /run/moderation-tls/cacerts
+              keytool -importcert -noprompt -trustcacerts -alias moderation-origin -keystore /run/moderation-tls/cacerts -storepass changeit -file /run/moderation-ca/root.crt
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          resources:
+            requests: {cpu: 25m, memory: 48Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          volumeMounts:
+            - {name: moderation-ca, mountPath: /run/moderation-ca, readOnly: true}
+            - {name: moderation-tls, mountPath: /run/moderation-tls}
+      {{- else if not $live }}
+      initContainers:
+        - name: private-dns
+          image: {{ .Values.images.nginx }}
+          resources: {{- toYaml (index .Values.resources "init") | nindent 12 }}
+          command: [sh, -ec]
+          args:
+            - 'cat /etc/hosts > /names/hosts; echo "${PRIVATE_STORAGE_SERVICE_HOST:?} objects.{{ $domain }} photos.objects.{{ $domain }}" >> /names/hosts'
+          volumeMounts: [{name: names, mountPath: /names}]
+      {{- end }}
+      containers:
+        - name: moderation-worker
+          image: {{ .Values.images.api | quote }}
+          args: [moderation-worker]
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {cpu: "1", memory: 384Mi}
+          {{- if $live }}
+          envFrom: [{secretRef: {name: {{ .Values.asyncModeration.secret | quote }}}}]
+          {{- end }}
+          env:
+            - {name: SPRING_PROFILES_ACTIVE, value: {{ ternary "prod" "dev,workstation-synthetic" $live | quote }}}
+            {{- if not $live }}
+            - {name: RATING_JDBC_URL, value: "jdbc:postgresql://pgdog:6432/howuliking?options=-c%20pgdog.role%3Dprimary"}
+            - {name: RATING_DB_USER, value: bench}
+            - {name: RATING_REDIS_URL, value: "redis://redis:6379"}
+            - {name: RATING_STORAGE_ENDPOINT, value: "https://objects.{{ $domain }}:8445"}
+            - {name: RATING_STORAGE_REGION, value: us-east-1}
+            - {name: RATING_STORAGE_BUCKET, value: photos}
+            - {name: RATING_STORAGE_ACCESS_KEY, value: bench}
+            - {name: RATING_MODERATION_URL, value: "http://{{ ternary "openmoderate" "moderation-fixture" (eq .Values.moderation "model") }}:8000"}
+            {{- range $key,$secret := dict "RATING_DB_PASSWORD" "DB_PASSWORD" "RATING_STORAGE_SECRET_KEY" "S3_PASSWORD" "RATING_MODERATION_API_KEY" "MODEL_KEY" "RATING_SCRAPE_TOKEN" "SCRAPE_TOKEN" }}
+            {{- include "bench.secret" (list $key (printf "BENCH_%s" $secret)) | nindent 12 }}
+            {{- end }}
+            {{- if or .Values.moderationShadow.enabled .Values.moderationEnforcement.enabled }}
+            - {name: RATING_MODERATION_SHADOW_ENABLED, value: "true"}
+            - {name: RATING_MODERATION_SHADOW_TEXT_URL, value: {{ .Values.moderationShadow.textURL | quote }}}
+            - {name: RATING_MODERATION_SHADOW_MODEL, value: {{ .Values.moderationShadow.model | quote }}}
+            - {name: RATING_MODERATION_SHADOW_RUNTIME, value: {{ .Values.moderationShadow.runtime | quote }}}
+            {{- end }}
+            {{- end }}
+            - {name: RATING_MODERATION_ASYNC, value: "true"}
+            {{- with .Values.visualShadow.privateIP }}
+            - {name: RATING_VISUAL_SHADOW_IP, value: {{ . | quote }}}
+            {{- if not $live }}
+            - {name: RATING_VISUAL_SHADOW_KEY, valueFrom: {secretKeyRef: {name: singguard-shadow, key: api-key}}}
+            {{- end }}
+            {{- end }}
+            - {name: RATING_MODERATION_AUTO_REMOVE, value: {{ .Values.asyncModeration.autoRemove | quote }}}
+            - {name: RATING_DB_POOL_SIZE, value: "2"}
+            - {name: RATING_VISUAL_SHADOW_OCR, value: {{ .Values.ppocr.observeOnly | quote }}}
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=50 -XX:ActiveProcessorCount=1{{ if $ca }} -Djavax.net.ssl.trustStore=/run/moderation-tls/cacerts -Djavax.net.ssl.trustStorePassword=changeit{{ else if not $live }} -Djavax.net.ssl.trustStore=/bench/trust.p12 -Djavax.net.ssl.trustStorePassword=changeit{{ end }}"}
+          startupProbe: {httpGet: {path: /actuator/health/liveness, port: 8083}, periodSeconds: 5, failureThreshold: 36}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: 8083}, timeoutSeconds: 4}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: 8083}, timeoutSeconds: 4}
+          volumeMounts:
+            {{- if $live }}
+            - {name: db-ca, mountPath: /run/db-tls, readOnly: true}
+            {{- if $ca }}
+            - {name: moderation-tls, mountPath: /run/moderation-tls, readOnly: true}
+            {{- end }}
+            {{- else }}
+            - {name: trust, mountPath: /bench, readOnly: true}
+            - {name: names, mountPath: /etc/hosts, subPath: hosts, readOnly: true}
+            {{- end }}
+      volumes:
+        {{- if $live }}
+        - {name: db-ca, configMap: {name: app-db-ca}}
+        {{- if $ca }}
+        - {name: moderation-ca, configMap: {name: {{ $ca | quote }}}}
+        - {name: moderation-tls, emptyDir: {sizeLimit: 1Mi}}
+        {{- end }}
+        {{- else }}
+        - {name: trust, secret: {secretName: bench-trust}}
+        - {name: names, emptyDir: {}}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: moderation-worker}
+spec: {selector: {app: moderation-worker}, ports: [{name: metrics, port: 8083}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: moderation-worker-management}
+spec:
+  podSelector: {matchLabels: {app: moderation-worker}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: prometheus}}}]
+      ports: [{port: 8083}]
+{{- end }}

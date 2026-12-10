@@ -60,3 +60,10 @@ The owner API activates a draft with `PUT /v1/moderation/rules`. Send the curren
 PostgreSQL stores each ruleset revision as JSONB using the same generated rule model. The service derives the response's matching strategy from the rule ID and compiles normalized phrases for the publication cache.
 
 Match counts show current recorded round and public-template observations from the last seven days. Edits replace the observation for an item. The case view shows which rules matched and which revision produced the finding. Keep using the separate reporting flow for issues that require context, such as a photo shared without permission.
+
+
+## Appeals and incomplete checks
+
+Creators see the policy reason in Activity and under **Settings → Moderation decisions**. They have 90 days to request review and can include an explanation. On the private moderation host, open **Appeals**, select the decision, and inspect the reviewed revision. Opening photo evidence records reviewer access. Enter a reason the creator can understand, then uphold or overturn the removal. An overturned decision lifts that hold. Voting resumes for eligible participants until the original deadline. Deleted content and separately held content stay unavailable.
+
+The same page lists checks that exhausted their retries. Correct the provider or storage failure and retry the check. The worker claims it again from the primary.

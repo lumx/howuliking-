@@ -173,7 +173,7 @@ cp scripts/fixtures/{moderation-stock-image-sources.json,moderation-holdout-sour
 cp scripts/umami-init "$stage/scripts/"
 cp scripts/analytics/{backup,restore-choices} "$stage/scripts/analytics/"
 mkdir -p "$stage/config/workstation"
-cp config/workstation/{postgres-1g,notification-subscriptions,product-sender-grants}.sql "$stage/config/workstation/"
+cp config/workstation/{postgres-1g,notification-subscriptions,product-sender-grants,moderation-worker}.sql "$stage/config/workstation/"
 cp config/pgdog/hosted.example.toml "$stage/config/pgdog/"
 cp scripts/{admit-beta-account.mjs,workstation-db,workstation-deploy,workstation-check,workstation-workloads,workstation-admission,workstation-android,workstation-fcm,workstation-grafana,workstation-storage,workstation-k3d-mounts,workstation-media,workstation-media-lifecycle} "$stage/"
 cp scripts/workstation-images "$stage/"

@@ -57,6 +57,8 @@ class ModerationController implements ModerationApi {
     private final Set<UUID> moderators;
     private final boolean repeatedReportsOnly;
     private final boolean singleOwner;
+    @Value("${rating.moderation.async:false}")
+    private boolean async;
     private final ObjectMapper json;
     private final MediaService media;
     private final ReviewDecisionMetrics decisionMetrics;
@@ -67,7 +69,7 @@ class ModerationController implements ModerationApi {
     private static final String QUEUE_FILTER = """
             r.resolved_at is null and (
               (r.observation_key is not null and :singleOwner and exists (
-                select 1 from moderation_flagged_targets f where f.id=r.observation_key))
+                select 1 from moderation_reviewable_flags f where f.id=r.observation_key))
               or (r.observation_key is null and (:singleOwner or not :repeatedOnly or (r.created_at > now() - interval '90 days' and exists (
                 select 1 from reports other where other.target_type=r.target_type and other.target_id=r.target_id
                     and other.observation_key is null and other.reporter_id <> r.reporter_id
@@ -318,7 +320,7 @@ class ModerationController implements ModerationApi {
         requireFlagOwner();
         var anchor = queueAnchor(cursor);
         var results = jdbc.sql("""
-                select f.id, f.target_type, f.observed_at, f.result::text from moderation_flagged_targets f
+                select f.id, f.target_type, f.observed_at, f.result::text from moderation_reviewable_flags f
                 where not exists (select 1 from reports r where r.observation_key=f.id
                     and r.observation_key is not null and (:unopenedOnly or r.resolved_at is not null))
                   and (cast(:time as timestamptz) is null or (f.observed_at,f.id) < (:time,:id))
@@ -344,12 +346,12 @@ class ModerationController implements ModerationApi {
         jdbc.sql("""
                 insert into reports(reporter_id,target_type,target_id,reason,observation_key)
                 select :owner, target_type, target_id, 'Owner review of a moderation flag', id
-                from moderation_flagged_targets where id=:id
+                from moderation_reviewable_flags where id=:id
                 on conflict (observation_key) where observation_key is not null do nothing
                 """).param("owner", owner).param("id", id).update();
         var report = jdbc.sql("""
                 select r.id, r.target_type, r.target_id, r.reason, r.created_at from reports r
-                join moderation_flagged_targets f on f.id=r.observation_key and r.observation_key is not null
+                join moderation_reviewable_flags f on f.id=r.observation_key and r.observation_key is not null
                 where f.id=:id and r.resolved_at is null
                 """).param("id",id).query((rs, ix) -> new QueueReport(rs.getObject(1, UUID.class),rs.getString(2),
                         rs.getObject(3, UUID.class),rs.getString(4),rs.getObject(5, OffsetDateTime.class)))
@@ -526,7 +528,10 @@ class ModerationController implements ModerationApi {
         }
         lockActiveModerator(moderator);
         var evidence = target.observationKey() == null ? null : lockCurrentFinding(target);
-        if (payload.getAction() == ReportResolution.ActionEnum.REMOVE) {
+        boolean remove = payload.getAction() == ReportResolution.ActionEnum.REMOVE;
+        if (remove && async && !"ACCOUNT".equals(target.type())) {
+            holdReportedContent(id, target, payload.getPolicyReason(), moderator);
+        } else if (remove) {
             switch (target.type()) {
                 case "ROUND" -> {
                     jdbc.sql("update rounds set status = 'DELETED', updated_at = now() where id = :id")
@@ -584,6 +589,35 @@ class ModerationController implements ModerationApi {
         return ResponseEntity.noContent().build();
     }
 
+    private void holdReportedContent(UUID report, Target target, String message, UUID reviewer) {
+        String sql = switch (target.type()) {
+            case "ROUND" -> "select owner_id,1 as revision from rounds where id=:id and status<>'DELETED' for update";
+            case "AVATAR" -> "select owner_id,1 as revision from media_assets where id=:id and ready for update";
+            case "TEMPLATE" -> "select owner_id,edit_revision as revision from templates where id=:id and visibility='PUBLIC' for update";
+            default -> throw unavailableReport();
+        };
+        record Subject(UUID owner,long revision) {}
+        var subject=jdbc.sql(sql).param("id",target.id())
+                .query((r,i) -> new Subject(r.getObject(1,UUID.class),r.getLong(2))).optional().orElseThrow(ModerationController::unavailableReport);
+        var material=reviewMaterial(report,true);
+        var preview=material.preview();
+        if (!Boolean.TRUE.equals(preview.getAvailable())) throw unavailableReport();
+        String reason=message==null || message.isBlank() ? "A reviewer removed this content under the community rules." : message.strip();
+        if (reason.length()>500) throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_POLICY_REASON","Use 500 characters or fewer.");
+        UUID decision=jdbc.sql("""
+                insert into moderation_reviews(owner_id,surface,target_id,revision,rule_revision,state,reason,decided_at,
+                    appeal_until,source_report,review_asset,reviewer_id,evidence,reviewed_text)
+                values(:owner,:surface,:target,:revision,0,'REMOVED',:reason,now(),now()+interval '90 days',
+                    :report,:asset,:reviewer,cast(:evidence as jsonb),cast(:wording as jsonb)) returning id
+                """).param("owner",subject.owner()).param("surface",target.type()).param("target",target.id())
+                .param("revision",subject.revision()).param("reason",reason).param("report",report)
+                .param("asset",material.asset()).param("reviewer",reviewer).param("evidence",material.evidence())
+                .param("wording",json.writeValueAsString(java.util.Map.of("title",preview.getTitle(),
+                        "description",preview.getDescription(),"questions",preview.getQuestions()))).query(UUID.class).single();
+        jdbc.sql("insert into activity_items(user_id,kind,entity_id) values(:owner,'MODERATION_DECISION',:id)")
+                .param("owner",subject.owner()).param("id",decision).update();
+    }
+
     private ModerationEvidence lockCurrentFinding(Target target) {
         String table = switch (target.type()) {
             case "ROUND" -> "rounds";
@@ -600,7 +634,7 @@ class ModerationController implements ModerationApi {
                     """).param("id", target.id()).query(UUID.class).optional();
         }
         // Recheck the specific content revision after concurrent changes to its target have committed.
-        return jdbc.sql("select result::text from moderation_flagged_targets where id=:id").param("id",target.observationKey())
+        return jdbc.sql("select result::text from moderation_reviewable_flags where id=:id").param("id",target.observationKey())
                 .query((row, index) -> json.readValue(row.getString(1), ModerationEvidence.class))
                 .optional().orElseThrow(ModerationController::unavailableReport);
     }
@@ -612,6 +646,12 @@ class ModerationController implements ModerationApi {
                 delete from reports
                 where created_at <= now() - interval '90 days'
                 """).update();
+    }
+
+    UUID lockReviewer() {
+        UUID reviewer = requireModerator();
+        lockActiveModerator(reviewer);
+        return reviewer;
     }
 
     private UUID requireModerator() {

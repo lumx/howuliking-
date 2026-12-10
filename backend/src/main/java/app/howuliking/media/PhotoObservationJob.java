@@ -25,6 +25,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Observation-only beta. The publication transaction enqueues the committed asset. */
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty(name="rating.moderation.async", havingValue=false, matchIfMissing=true)
 @ConditionalOnProperty(name = "rating.moderation.observe-only", havingValue = "true")
 class PhotoObservationJob {
     private static final Logger log = LoggerFactory.getLogger(PhotoObservationJob.class);

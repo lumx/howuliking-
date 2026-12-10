@@ -54,6 +54,8 @@ class MediaUploadJob {
     private final Clock clock;
     private final BetaTelemetry telemetry;
     private final boolean observeOnly;
+    @Value("${rating.moderation.async:false}")
+    private boolean async;
     private final Semaphore slots;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final AtomicBoolean cleaning = new AtomicBoolean();
@@ -159,7 +161,7 @@ class MediaUploadJob {
             } catch (IOException failure) {
                 throw new IllegalStateException("Unable to create private photo workspace", failure);
             }
-            boolean deriveThumbnail = round && (observeOnly || input.getThumbnailCrop() != null);
+            boolean deriveThumbnail = round && (async || observeOnly || input.getThumbnailCrop() != null);
             Path detail = work.resolve("detail.jpg");
             Path thumbnail = round ? work.resolve("thumbnail.jpg") : null;
             var detailLimit = PreparedJpeg.detail(round);
@@ -175,13 +177,13 @@ class MediaUploadJob {
                 detailLimit.validate(detail);
             }
             boolean sameImage = hasSubmittedThumbnail && !deriveThumbnail && sameDescriptor(input.getDetail(), input.getThumbnail());
-            if (!observeOnly && !passesRequiredChecks(claim, payload, detail, thumbnail, sameImage)) return;
+            if (!async && !observeOnly && !passesRequiredChecks(claim, payload, detail, thumbnail, sameImage)) return;
             if (!uploads.reserveApprovedObject(claim, round)) return;
             storage.putApproved(claim.token(), false, detail);
             if (round) storage.putApproved(claim.token(), true, thumbnail);
 
             telemetry.measure("photo.publish", () -> {
-                uploads.publish(claim, payload, observeOnly ? PhotoObservationJob.pending(round) : null);
+                uploads.publish(claim, payload, async || observeOnly ? PhotoObservationJob.pending(round) : null);
                 return null;
             });
         } catch (ApiFailure failure) {

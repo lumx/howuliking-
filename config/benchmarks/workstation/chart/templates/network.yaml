@@ -16,7 +16,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: moderation-shadow-egress}
 spec:
-  podSelector: {matchLabels: {component: api}}
+  podSelector: {matchLabels: {component: {{ ternary "moderation-worker" "api" .Values.asyncModeration.enabled }}}}
   policyTypes: [Egress]
   egress:
     {{- with .Values.visualShadow.privateIP }}

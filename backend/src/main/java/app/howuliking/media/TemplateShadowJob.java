@@ -13,6 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty(name="rating.moderation.async", havingValue=false, matchIfMissing=true)
 @ConditionalOnProperty(name = "rating.moderation-shadow.enabled", havingValue = "true")
 class TemplateShadowJob {
     private static final Logger log = LoggerFactory.getLogger(TemplateShadowJob.class);

@@ -23,7 +23,7 @@ public class MediaService {
             select a.kind, a.approved_upload from media_assets a
             join accounts owner on owner.id = a.owner_id and owner.deleted_at is null and owner.suspended_at is null
             join accounts viewer on viewer.id = :viewer and viewer.deleted_at is null and viewer.suspended_at is null
-            where a.id = :asset and a.ready and (
+            where a.id = :asset and a.ready and moderation_asset_visible(a.id) and (
                 (a.kind = 'AVATAR' and not :thumbnail and owner.avatar_id = a.id and (
                     owner.id = :viewer or (
                         exists (select 1 from friendships f where f.user_id = :viewer and f.friend_id = owner.id)
@@ -36,7 +36,7 @@ public class MediaService {
                     (owner.id = :viewer and (owner.avatar_id = a.id or not exists
                         (select 1 from rounds r where r.asset_id = a.id)))
                     or exists (
-                        select 1 from rounds r where r.asset_id = a.id and r.status <> 'DELETED' and (
+                        select 1 from rounds r where r.asset_id = a.id and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id) and (
                             r.owner_id = :viewer or (
                                 exists (select 1 from round_recipients rr where rr.round_id = r.id
                                     and rr.user_id = :viewer and rr.status = 'INVITED')
@@ -54,6 +54,8 @@ public class MediaService {
     private final ObjectStore storage;
     private final TransactionTemplate transactions;
     private final boolean observeOnly;
+    @Value("${rating.moderation.async:false}")
+    private boolean async;
 
     MediaService(JdbcClient jdbc, ObjectStore storage, TransactionTemplate transactions,
                  @Value("${rating.moderation.observe-only:false}") boolean observeOnly) {
@@ -75,9 +77,9 @@ public class MediaService {
                         or moderation_result #> '{variants,thumbnail}' = '{"sameAs":"main"}'::jsonb) then 'allow'
                     else 'reupload' end
                 from media_assets where owner_id = :owner and id = :id
-                    and ready and kind in ('LEGACY', 'ROUND') for update
+                    and ready and moderation_asset_visible(id) and kind in ('LEGACY', 'ROUND') for update
                 """)
-                .param("observe", observeOnly).param("owner", owner).param("id", assetId)
+                .param("observe", async || observeOnly).param("owner", owner).param("id", assetId)
                 .query(String.class).optional().orElseThrow(MediaService::missing);
         if (verdict.equals("flag"))
             throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");
@@ -131,6 +133,8 @@ public class MediaService {
                     select m.id from media_assets m
                     where m.created_at < now() - interval '1 day'
                     and (m.purge_after is null or m.purge_after <= now())
+                    and not exists (select 1 from moderation_reviews v where (v.target_id=m.id or v.review_asset=m.id)
+                        and v.state='REMOVED' and (v.appeal_until > now() or (v.appealed_at is not null and v.resolution is null)))
                     and not exists (select 1 from accounts a where a.avatar_id = m.id)
                     and not exists (select 1 from rounds r where r.asset_id = m.id and r.status <> 'DELETED')
                     order by m.created_at, m.id limit 20 for update of m skip locked
@@ -140,6 +144,8 @@ public class MediaService {
             return jdbc.sql("""
                     update media_assets m set ready = false, upload_key = null, purge_after = now() + interval '1 hour'
                     where m.id in (:ids)
+                    and not exists (select 1 from moderation_reviews v where (v.target_id=m.id or v.review_asset=m.id)
+                        and v.state='REMOVED' and (v.appeal_until > now() or (v.appealed_at is not null and v.resolution is null)))
                     and not exists (select 1 from accounts a where a.avatar_id = m.id)
                     and not exists (select 1 from rounds r where r.asset_id = m.id and r.status <> 'DELETED')
                     returning m.id, m.kind = 'ROUND' as has_thumbnail, m.approved_upload

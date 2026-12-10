@@ -62,7 +62,7 @@ public class PeopleService {
         return jdbc.query("""
             select a.id, a.username, a.display_name, m.id as avatar_id
             from friendships f join active_profiles a on a.id = f.friend_id
-            left join media_assets m on m.id = a.avatar_id and m.owner_id = a.id
+            left join media_assets m on m.id = a.avatar_id and moderation_asset_visible(m.id) and m.owner_id = a.id
                 and m.kind = 'AVATAR' and m.ready
             where f.user_id = ?
                 and not exists (select 1 from blocks b where
@@ -101,7 +101,7 @@ public class PeopleService {
                 select a.id, a.username, a.display_name, media.id as avatar_id, lower(coalesce(a.display_name, a.username)) page_key,
                     exists (select 1 from friend_group_members m where m.group_id = :group and m.user_id = a.id) member
                 from friendships f join active_profiles a on a.id = f.friend_id
-                left join media_assets media on media.id = a.avatar_id and media.owner_id = a.id and media.kind = 'AVATAR' and media.ready
+                left join media_assets media on media.id = a.avatar_id and moderation_asset_visible(media.id) and media.owner_id = a.id and media.kind = 'AVATAR' and media.ready
                 where f.user_id = :owner
                     and (cast(:group as uuid) is null or exists (select 1 from friend_groups g where g.id = :group and g.owner_id = :owner))
                     and (not :membersOnly or exists (

@@ -84,7 +84,7 @@ spec:
   podSelector: {matchLabels: {app: ppocr}}
   policyTypes: [Ingress, Egress]
   ingress:
-    - from: [{podSelector: {matchLabels: {component: api}}}]
+    - from: [{podSelector: {matchLabels: {component: {{ ternary "moderation-worker" "api" .Values.asyncModeration.enabled }}}}}]
       ports: [{protocol: TCP, port: 8090}]
   egress: []
 {{- end }}
