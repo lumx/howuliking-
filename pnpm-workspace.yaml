@@ -17,6 +17,7 @@ overrides:
   '@firebase/firestore>@grpc/grpc-js': 1.14.7
   'test-exclude@6': 7.0.2
   'cross-spawn@7': 7.1.1
+  'css-select@5>css-what': 8.1.0
   node-forge: 1.4.4
   terser: 5.51.3
   websocket-driver: 0.8.3
