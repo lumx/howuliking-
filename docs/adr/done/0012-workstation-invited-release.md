@@ -37,7 +37,7 @@ The existing Cloudflare zone is `zhaveli.com`. Each public name has a proxied CN
 
 ### Cloudflare, tunnel and origin troubleshooting
 
-On the persistent k3d beta, use the [cluster and public checks](../../runbooks/README.md#existing-persistent-k3d-beta) to test the Docker connector and the two public hostnames. On native K3s, run `./workstation-check cluster --context "$APP_CONTEXT" --namespace howuliking-live` from the extracted bundle. For a closed site, follow with `./workstation-check public --admission closed`. The bundled checker reads the signing fingerprint recorded at packaging. If the cluster is healthy and a public check fails, inspect the hostname, tunnel route and origin certificate using the [private Cloudflare checks](0013-workstation-acceptance-and-store-review.md#keep-the-workstation-private-behind-cloudflare) and [HTTPS origin procedure](../../runbooks/workstation-benchmarks.md#invite-only-https-origin).
+See the [operator troubleshooting procedure](../../runbooks/README.md#cloudflare-tunnel-and-origin-troubleshooting).
 
 ## Release commands
 

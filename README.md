@@ -241,6 +241,8 @@ For a database upgrade, check the ballot-to-recipient preflight and the document
 
 Build the signed Android workstation APK for the invited cohort and verify an in-place upgrade before sharing the versioned download and checksum through Cloudflare. The APK uses the existing invite-only API and sign-in origins. Firebase push configuration is required in the artifact. Delivery also requires device permission and the tester's explicit opt-in. Qualify handset delivery and store builds separately. [Build and handset checks](docs/runbooks/android-push-release-check.md#private-beta-release) · [Cloudflare distribution](docs/runbooks/android-push-release-check.md#share-the-verified-android-apk)
 
+Signed Android release records include the [build 27 dependency update](docs/releases/android-0.1.25.md), [build 28 appeal rehearsal](docs/releases/android-0.1.26.md) and [build 29 creator notifications](docs/releases/android-0.1.27.md).
+
 ## Configure store builds
 
 Use `live-store` for the closed Play track and TestFlight, and promote the tested store artifacts on the same workstation. The registration operator can open or close public sign-up independently. [Store promotion checklist](docs/adr/todo/0014-promote-the-running-workstation.md)

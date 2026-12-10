@@ -30,7 +30,7 @@ When a shared Java base changes, rebuild the API, migration runner, notification
 
 For an application-only upgrade, verify a protected database backup, render the installed chart with the pinned image overrides, and confirm the intended resource diff. Run compatible Flyway migrations on the existing primary and refresh any runtime grants before starting the replacement workloads. For releases that first write all-votes-in, round-sent, or round-reminder events, apply the candidate migrations through V55 or V57 as appropriate. Start compatible sender workers before the upgraded API accepts writes. Check read permission for the migrated Activity view and the V57 device capability column. For the API with overload protection, apply V59 and check the four admission gauges on every ready API pod. [Notification rollout order](android-push-release-check.md#sign-off) · [API overload guard](workstation-production-tuning.md#api-burst-admission) · [Application chart](application-chart.md#checking-the-existing-fedora-private-beta)
 
-Use the [origin certificate check](workstation-observability.md#origin-certificate-expiry) for renewal. For public failures, follow [Cloudflare, tunnel and origin troubleshooting](../adr/done/0012-workstation-invited-release.md#cloudflare-tunnel-and-origin-troubleshooting). Open the owner’s [Cloudflare dashboard links](workstation-observability.md#cloudflare-access) for logs, traces, product analytics and crashes, or go directly to the [private alert inbox](workstation-observability.md#private-alert-inbox).
+Use the [origin certificate check](workstation-observability.md#origin-certificate-expiry) for renewal. For public failures, follow [Cloudflare, tunnel and origin troubleshooting](#cloudflare-tunnel-and-origin-troubleshooting). Open the owner’s [Cloudflare dashboard links](workstation-observability.md#cloudflare-access) for logs, traces, product analytics and crashes, or go directly to the [private alert inbox](workstation-observability.md#private-alert-inbox).
 
 For consented beta product events, use the [live Umami export runbook](umami.md#live-beta-export) to check the private database link, exporter heartbeat, and withdrawal.
 
@@ -43,6 +43,10 @@ For V74, provision the moderation worker, observe decisions, then enable automat
 For the browser moderation release, verify a protected database backup and check Flyway through V62 before switching the origin. Provision the owner in both Cloudflare and the private app configuration, then verify the moderation host and the public API boundary together. [Moderation rollout and verification](../../apps/moderation/README.md#cloudflare-setup) · [Invited beta deployment evidence](../adr/done/workstation-release-evidence.md#invited-beta-deployment)
 
 For iOS and Android crash reporting, provision GlitchTip through the production chart and verify delivery through the Cloudflare API hostname. [GlitchTip deployment](application-chart.md#glitchtip-crash-reporting) · [Mobile crash reporting](android-push-release-check.md#mobile-crash-reporting)
+
+### Cloudflare, tunnel and origin troubleshooting
+
+On the persistent k3d beta, use the [cluster and public checks](#existing-persistent-k3d-beta) to test the Docker connector and the two public hostnames. On native K3s, run `./workstation-check cluster --context "$APP_CONTEXT" --namespace howuliking-live` from the extracted bundle. For a closed site, follow with `./workstation-check public --admission closed`. The bundled checker reads the signing fingerprint recorded at packaging. If the cluster is healthy and a public check fails, inspect the hostname, tunnel route and origin certificate using the [private Cloudflare checks](../adr/done/0013-workstation-acceptance-and-store-review.md#keep-the-workstation-private-behind-cloudflare) and [HTTPS origin procedure](workstation-benchmarks.md#invite-only-https-origin).
 
 ## Fresh native K3s workstation
 
