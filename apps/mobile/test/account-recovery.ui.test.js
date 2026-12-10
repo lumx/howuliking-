@@ -67,9 +67,13 @@ async function openAccount() {
         }
         case '/self-service/login/api':
           this.loginPurpose = route.searchParams.get('purpose');
+          await this.pauseLoginFlow;
           return Response.json({ id: 'login-flow', refresh: route.searchParams.get('refresh') === 'true' });
         case '/self-service/login':
-          if (!body.code) return Response.json({ state: 'sent_email' }, { status: 400 });
+          if (!body.code) {
+            this.codeSent = true;
+            return Response.json({ state: 'sent_email' }, { status: 400 });
+          }
           if (body.code !== code || this.currentChecks++) return Response.json({}, { status: 400 });
           return Response.json({ session_token: freshToken });
         case '/self-service/settings/api': return Response.json({ id: 'settings-flow' });
@@ -190,6 +194,24 @@ test('a data export limit is shown as a server rejection and clears the request 
     await act(() => assert.rejects(() => app.state.verifyAndRequestExport(code), /Request a new email code/));
     assert.equal(fixture.currentChecks, 1);
     assert.equal(app.state.user?.id, 'account');
+  } finally {
+    await app.close();
+  }
+});
+
+test('signing out while opening a data export challenge prevents sending a code', async () => {
+  const app = await openAccount();
+  try {
+    const flow = Promise.withResolvers();
+    fixture.pauseLoginFlow = flow.promise;
+    let request;
+    await act(async () => { request = app.state.requestExportCode(); });
+    await act(() => app.state.signOut());
+    await act(async () => {
+      flow.resolve();
+      await assert.rejects(request, /Your session changed/);
+    });
+    assert.equal(fixture.codeSent, undefined);
   } finally {
     await app.close();
   }

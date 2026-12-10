@@ -36,7 +36,9 @@ jest.doMock("@howuliking/api-client", () => {
       fixture.reminderCalls++;
       if (fixture.reminderError) throw fixture.reminderError;
       return { remindedCount: fixture.reminderResult };
-    } }
+    }
+    async declineRound() { await fixture.declineRound(); }
+  }
   class VotingApi {
       async submitBallot(input) {
         fixture.submissions.push(input.ballotInput.scores);
@@ -87,7 +89,7 @@ jest.doMock("@/state", () => {
 jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), radius: {}, spacing: {}, typography: {}, useColors: () => ({}), roundPhotoAspectRatio: 1 }));
 jest.doMock("@/media", () => ({ AuthenticatedImage: () => null }));
 jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
-jest.doMock("@/components/done-button", () => ({ exitScreen: () => {} }));
+jest.doMock("@/components/done-button", () => ({ exitScreen: () => fixture.navigation.push('back') }));
 jest.doMock("@/components/gallery-art", () => ({ GalleryBack: () => null }));
 jest.doMock("@/components/submitted-ballots", () => ({ SubmittedBallots: () => null }));
 jest.doMock("@/components/star-score", () => ({ maxScore: 5 }));
@@ -133,6 +135,22 @@ test('Android announces each changed ballot rating once, including zero', async 
 
   assert.deepEqual(fixture.announcements, ['Selected 0 out of 5 for How is it?', 'Selected 4 out of 5 for How is it?']);
   assert.equal(fixture.ballot.scores.question, 4);
+});
+
+test('a late decline response does not navigate away from the next screen', async () => {
+  const response = Promise.withResolvers();
+  const declineRound = jest.fn(() => response.promise);
+  prepareRemoteBallot({ declineRound });
+  const app = await mountProvider(RoundScreen, () => undefined);
+
+  await act(async () => fixture.buttons.get('Round options').onPress());
+  await act(async () => fixture.buttons.get('Decline invite').onPress());
+  await act(async () => fixture.buttons.get('Decline invite').onPress());
+  assert.equal(declineRound.mock.calls.length, 1);
+  await app.close();
+  await act(async () => response.resolve());
+
+  assert.deepEqual(fixture.navigation, []);
 });
 
 test('a rejected round session clears its local sign-in before returning to the invitation', async () => {

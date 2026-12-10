@@ -1,6 +1,6 @@
-import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Text, type TextInput } from 'react-native';
-import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { api, apiBaseUrl, isApiSessionCurrent } from '@/api';
 import { dataExportLink } from '@/auth-return';
@@ -72,7 +72,9 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
     }).finally(() => setChecking(false));
   }
 
-  useEffect(() => () => transfer.current?.abort(), []);
+  useFocusEffect(useCallback(() => {
+    if (requestId && token) return () => transfer.current?.abort();
+  }, [requestId, token]));
 
   useEffect(() => {
     if (session.demoMode || !sessionId || !requestId || !token) return;
@@ -131,31 +133,38 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
     if (!sessionId || !status?.id || !token || status.id !== requestId) return;
     const id = status.id;
     void perform(async () => {
-      if (!await isAvailableAsync()) throw new Error('Open the app on your phone to save the ZIP.');
       const controller = new AbortController();
+      const current = () => !controller.signal.aborted && isApiSessionCurrent(sessionId);
       transfer.current = controller;
       setDownloading(true);
-      const timer = setTimeout(() => controller.abort(), 120_000);
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
+        const sharingAvailable = await isAvailableAsync();
+        if (!current()) return;
+        if (!sharingAvailable) throw new Error('Open the app on your phone to save the ZIP.');
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, 120_000);
         await withDataExportFile(async file => {
           const response = await api.downloadDataExport(sessionId, id, token, controller.signal);
           const body = response.body;
           if (!body) throw new Error('Couldn’t open the download. Try again.');
           await body.pipeTo(file.writableStream(), { signal: controller.signal });
-          if (controller.signal.aborted || !isApiSessionCurrent(sessionId)) return;
           clearTimeout(timer);
-          await shareAsync(file.uri, { mimeType: 'application/zip', UTI: 'public.zip-archive', dialogTitle: 'Save your data ZIP' });
+          if (current()) {
+            await shareAsync(file.uri, { mimeType: 'application/zip', UTI: 'public.zip-archive', dialogTitle: 'Save your data ZIP' });
+          }
         });
       } catch (cause) {
-        if (controller.signal.aborted && isApiSessionCurrent(sessionId)) {
-          throw new Error('The download timed out. Try again.');
-        }
-        throw cause;
+        if (timedOut && isApiSessionCurrent(sessionId)) throw new Error('The download timed out. Try again.');
+        if (current()) throw cause;
       } finally {
         clearTimeout(timer);
         transfer.current = undefined;
         setDownloading(false);
-        void refresh();
+        if (current()) void refresh();
       }
     });
   }
@@ -211,7 +220,7 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
             'Get a ZIP with selected app records and photos you uploaded.'}</Text>
         {session.needsEmailVerification ? <>
           <Text style={styles.detail}>Verify your email address first.</Text>
-          <Button label="Verify email" onPress={() => router.push('/settings')} />
+          <Button label="Verify email" onPress={() => router.push('/settings/email?verify=1')} />
         </> : codeSent ? <>
           <Text style={styles.detail}>Enter the GDPR data download code sent to {session.email}.</Text>
           <VerificationCodeField ref={codeRef} value={code} error={codeError} autoFocus editable={!busy && !verified}

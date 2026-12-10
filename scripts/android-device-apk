@@ -25,7 +25,15 @@ firebase_config=$(realpath "$firebase_config")
 default_android_sdk="$HOME/Library/Android/sdk"
 if [[ $OSTYPE == linux* ]]; then default_android_sdk="$HOME/Android/Sdk"; fi
 export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_android_sdk}}"
-export JAVA_HOME="${MOBILE_ANDROID_JAVA_HOME:-$(/usr/libexec/java_home -F -v 17)}"
+if [[ -n ${MOBILE_ANDROID_JAVA_HOME:-} ]]; then
+    export JAVA_HOME="$MOBILE_ANDROID_JAVA_HOME"
+elif [[ $OSTYPE == darwin* ]]; then
+    export JAVA_HOME="$(/usr/libexec/java_home -F -v 17)"
+fi
+if [[ ! -x "${JAVA_HOME:-}/bin/javac" || -z ${JAVA_HOME:-} ]]; then
+    echo "Set MOBILE_ANDROID_JAVA_HOME or JAVA_HOME to a full Android build JDK." >&2
+    exit 1
+fi
 export APP_PROFILE=dev EXPO_NO_DOTENV=1 NODE_ENV=production MOBILE_PUSH_REQUIRED=true MOBILE_FIREBASE_ANDROID_ENABLED=true
 export MOBILE_SOURCE_SHA256="$(python3 "$repo/scripts/workstation-release-settings.py" hash-mobile "$repo")"
 profile=${1:-usb}

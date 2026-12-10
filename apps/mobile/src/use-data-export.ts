@@ -2,7 +2,8 @@ import { useCallback, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { api } from '@/api';
-import { ResponseError, type DataExportStatus } from '@howuliking/api-client';
+import { accessDenialStatus } from '@/api-errors';
+import type { DataExportStatus } from '@howuliking/api-client';
 
 type ExportRefresh = { sessionId: string; controller: AbortController; result: Promise<DataExportStatus | undefined> };
 
@@ -30,7 +31,7 @@ export function useDataExport(sessionId?: string, trackDelivery = false) {
         return status;
       } catch (cause) {
         if (controller.signal.aborted) return;
-        const accessLost = cause instanceof ResponseError && [401, 403].includes(cause.response.status);
+        const accessLost = accessDenialStatus(cause) !== undefined;
         setResult(previous => ({
           sessionId,
           status: !accessLost && previous?.sessionId === sessionId ? previous.status : undefined,
@@ -64,8 +65,8 @@ export function useDataExport(sessionId?: string, trackDelivery = false) {
   const refreshAt = resendAt !== undefined
     ? Math.min(resendAt, deadline ?? resendAt)
     : deadline;
-  const shouldPoll = status?.state === 'PREPARING' || (trackDelivery && status?.state === 'READY'
-    && (status.deliveryState === 'QUEUED' || status.deliveryState === 'RETRYING'));
+  const shouldPoll = status?.state === 'PREPARING' || (trackDelivery && !!status && (visible?.failed ||
+    (status.state === 'READY' && (status.deliveryState === 'QUEUED' || status.deliveryState === 'RETRYING'))));
 
   useFocusEffect(useCallback(() => {
     if (shouldPoll) {

@@ -639,6 +639,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (!current || !email) throw new Error('Your session expired. Sign in again.');
       const path = '/self-service/login/api?refresh=true';
       const flow = await getFlow(purpose ? `${path}&purpose=${purpose}` : path, current.opaqueToken);
+      requireCurrent(expected);
       if (purpose && flow.refresh !== true) throw new Error('Your session expired. Sign in again.');
       await submitCodeChallenge(`/self-service/login?flow=${encodeURIComponent(flow.id)}`,
         { method: 'code', identifier: email.toLowerCase() }, current.opaqueToken);
@@ -905,7 +906,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
           }
           flow.freshSession = fresh;
           const result = await api.requestDataExport(currentScope.id, fresh.accessToken);
-          exportFlow.current = undefined;
+          requireCurrent(currentScope);
+          if (exportFlow.current === flow) exportFlow.current = undefined;
           return result;
         } catch (cause) {
           if (cause instanceof CodeVerificationError) throw cause;
