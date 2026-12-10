@@ -65,7 +65,6 @@ groups:
       - alert: PrivacyQueueOverdue
         expr: |
           max by (queue) (rating_privacy_queue_oldest_seconds{job=~"privacy-.*worker",queue="archive"}) > 1800
-          or max by (queue) (rating_privacy_queue_oldest_seconds{job=~"privacy-.*worker",queue="review"}) > 86400
           or max by (queue) (rating_privacy_queue_oldest_seconds{job=~"privacy-.*worker",queue="erasure"}) > 3600
           or max by (queue) (rating_privacy_queue_oldest_seconds{job=~"privacy-.*worker",queue=~".*_email"}) > 7200
         for: 5m

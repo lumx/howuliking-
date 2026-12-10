@@ -23,8 +23,10 @@ class PrivacyRequests {
     }
 
     void enqueue(ExportRequest request) {
-        jdbc.sql("insert into data_exports (account_id, state, recipient_email) values (:owner, 'QUEUED', :email)")
-                .param("owner", request.account()).param("email", request.verifiedEmail()).update();
+        jdbc.sql("""
+                insert into data_exports (account_id, state, recipient_email, receipt_after)
+                values (:owner, 'QUEUED', :email, now())
+                """).param("owner", request.account()).param("email", request.verifiedEmail()).update();
     }
 
     void enqueue(ErasureRequest request) {
@@ -52,8 +54,12 @@ class PrivacyRequests {
                     and e.state<>'QUEUED'
                 """).param("owner", owner).update();
         jdbc.sql("""
-                update data_exports set state='REVOKED', recipient_email=null, email_after=null, download_token_hash=null
-                where account_id=:owner
+                with revoked as (
+                    update data_exports set state='REVOKED', recipient_email=null, receipt_after=null,
+                        email_after=null, download_token_hash=null
+                    where account_id=:owner returning id
+                )
+                delete from data_export_download_tokens t using revoked r where t.export_id=r.id
                 """).param("owner", owner).update();
     }
 

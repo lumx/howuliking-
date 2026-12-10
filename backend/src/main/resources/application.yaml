@@ -144,6 +144,8 @@ rating:
     auth-admin-read-ms: ${RATING_AUTH_ADMIN_READ_MS:10000}
   moderation-url: ${RATING_MODERATION_URL:}
   moderation-api-key: ${RATING_MODERATION_API_KEY:}
+  gdpr:
+    support-case-retention-days: ${RATING_GDPR_SUPPORT_CASE_RETENTION_DAYS:90}
   moderation:
     observe-only: ${RATING_MODERATION_OBSERVE_ONLY:false}
     single-owner: ${RATING_MODERATION_SINGLE_OWNER:false}

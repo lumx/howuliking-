@@ -53,13 +53,13 @@ Names below are environment variables. Local loopback addresses and development 
 | Moderation and access | `RATING_MODERATION_URL` and `RATING_MODERATION_API_KEY` required together when deployed. Local container host port `RATING_MODERATION_PORT` defaults to 8000. `RATING_SCREENED_TERMS` is a comma-separated replacement for the phrase list in base YAML. `RATING_MODERATOR_IDS` defaults empty. | The model accepts JPEG uploads on the private service network. Model unavailability defers publication. Text screening normalizes case, Unicode and punctuation. Review phrase changes in full because an override replaces the list. Moderator actions require both an allowlisted account and an `aal2` session. [Screening](../backend/src/main/java/app/howuliking/media/ContentScreeningService.java) · [Moderator checks](../backend/src/main/java/app/howuliking/ModerationController.java) |
 | Push | API opt-in uses `RATING_PUSH_ENABLED=true`. Both services use `RATING_REDIS_URL`. The sender requires an explicit profile. Compose selects `local` for the fixture. Hosted senders require `dev` or `prod`, `RATING_PUSH_WORKER_ENABLED=true`, `RATING_FIREBASE_PROJECT_ID`, Google Application Default Credentials and primary database settings. | Run one sender for beta. Set `NOTIFICATION_DB_POOL_SIZE` (default 3) and `NOTIFICATION_POLL_MS` (default 15000) on the worker. [Service and rollout](adr/done/0005-push-notification-service.md) |
 
-### Reviewing personal data exports
+### Personal data exports
 
 See the [GDPR request runbook](runbooks/gdpr-requests.md) for user-facing steps, archive contents, workload limits, support handoff and erasure.
 
-The download request appears as **Preparing** until a moderator approves the exact ZIP. Use an allowlisted operator JWT with MFA. List pending requests at `GET /v1/moderation/data-exports`, then open the candidate with `GET /v1/moderation/data-exports/{id}`. Review the sample time, scope and shared content. Send `{"decision":"APPROVE"}` to `POST /v1/moderation/data-exports/{id}` to release it for 72 hours and notify the requester by email and Activity. Use `{"decision":"REFER_TO_SUPPORT"}` when the requester needs a reviewed copy beyond this archive or third-party information requires redaction. Process that request through support. Temporary files on the review device should be removed after the review.
+The download request appears as **Preparing** while the worker builds the ZIP. A successful build automatically queues the ready email and posts an Activity item. The archive is available for 72 hours. Support handles exceptions that exceed self-service limits or need additional records, redaction or a different delivery method.
 
-Run `./scripts/dev backend:verify -Dtest=DataExportFlowTest` to rehearse review, download, expiry and erasure with disposable PostgreSQL, S3Mock and Mailpit.
+Run `./scripts/dev backend:verify -Dtest=DataExportFlowTest` to rehearse automatic delivery, download, expiry and erasure with disposable PostgreSQL, S3Mock and Mailpit.
 
 ### Worker concurrency and outbound deadlines
 

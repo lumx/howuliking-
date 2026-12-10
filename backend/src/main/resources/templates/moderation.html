@@ -109,6 +109,19 @@
         .evidence-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .75rem; margin-block: .6rem; }
         .evidence-fields dt { color: var(--muted); }
         .evidence-fields dd { margin: 0; }
+        .gdpr-lookup { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-bottom: .85rem; }
+        .gdpr-lookup label { flex: 1 1 14rem; margin: 0; }
+        .gdpr-filters { margin-bottom: .85rem; }
+        .gdpr-filters a[aria-current="page"] { color: var(--accent); background: var(--accent-surface); }
+        .gdpr-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem 1rem; margin: .75rem 0 0; }
+        .gdpr-fields dt { font-size: .85rem; color: var(--muted); }
+        .gdpr-fields dd { margin: 0; font-variant-numeric: tabular-nums; }
+        .gdpr-timeline { margin: .75rem 0; border-top: 1px solid var(--line); }
+        .gdpr-timeline > div { display: grid; grid-template-columns: minmax(8rem, 2fr) minmax(0, 3fr);
+                              column-gap: .75rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+        .gdpr-timeline dt { font-weight: 650; }
+        .gdpr-timeline dd { margin: 0; font-variant-numeric: tabular-nums; }
+        .gdpr-timeline dd span + span, .gdpr-timeline dd time + span { display: block; }
         .evidence-scores caption { text-align: left; font-weight: 650; padding-block: .35rem; }
         .evidence-scores td, .evidence-scores th { padding-inline: .35rem; }
         .evidence-scores th[scope="row"] { width: 34%; }
@@ -178,6 +191,7 @@
         }
         @media (max-width: 33rem) {
             .queue-item { grid-template-columns: minmax(0, 1fr); }
+            .gdpr-timeline > div { grid-template-columns: minmax(0, 1fr); }
         }
         @media (max-width: 25rem) {
             nav { column-gap: .15rem; }
@@ -194,12 +208,19 @@
             <a href="/moderation-console" th:attr="aria-current=${reports != null ? 'page' : null}">Reports</a>
             <a href="/moderation-console/flags" th:attr="aria-current=${flags != null ? 'page' : null}">Model flags</a>
             <a href="/moderation-console/rules" th:if="${rulesEnabled != false}" th:attr="aria-current=${rules != null ? 'page' : null}">Rules</a>
+            <a href="/moderation-console/gdpr"
+               th:attr="aria-current=${exports != null or gdprSupport != null or gdprErasure != null ? 'page' : null}">GDPR</a>
             <a class="sign-out" href="/cdn-cgi/access/logout">Sign out</a>
         </nav>
     </div>
 </header>
 <main class="shell">
     <p class="notice" role="alert" th:if="${error != null}" th:text="${error}"></p>
+    <nav class="gdpr-filters" aria-label="GDPR" th:if="${exports != null or gdprSupport != null or gdprErasure != null}">
+        <a href="/moderation-console/gdpr" th:attr="aria-current=${exports != null ? 'page' : null}">Exports</a>
+        <a href="/moderation-console/gdpr/support" th:attr="aria-current=${gdprSupport != null ? 'page' : null}">Support cases</a>
+        <a href="/moderation-console/gdpr/erasure" th:attr="aria-current=${gdprErasure != null ? 'page' : null}">Account erasure</a>
+    </nav>
     <section th:if="${reports != null}">
         <h1>Reports</h1>
         <p class="panel muted" th:if="${reports.items.empty}">No open reports.</p>
@@ -302,6 +323,15 @@
     </section>
     <th:block th:if="${rules != null}">
         <section th:replace="~{moderation-rules :: editor}"></section>
+    </th:block>
+    <th:block th:if="${exports != null}">
+        <section th:replace="~{moderation-gdpr :: requests}"></section>
+    </th:block>
+    <th:block th:if="${gdprSupport != null}">
+        <section th:replace="~{moderation-gdpr-support :: support}"></section>
+    </th:block>
+    <th:block th:if="${gdprErasure != null}">
+        <section th:replace="~{moderation-gdpr-erasure :: erasure}"></section>
     </th:block>
 </main>
 </body>

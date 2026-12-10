@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+<section th:fragment="support" aria-labelledby="gdpr-support-title">
+    <h1 id="gdpr-support-title" th:text="${supportCase == null ? 'Privacy support cases' : 'Privacy support case'}"></h1>
+    <th:block th:if="${supportPage != null}">
+        <form class="gdpr-lookup panel" method="get" action="/moderation-console/gdpr/support">
+            <label>Case or export reference
+                <input name="reference" type="text" th:value="${supportReference}" required maxlength="36"
+                       pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+                       autocomplete="off" spellcheck="false">
+            </label>
+            <button type="submit">Find case</button>
+        </form>
+        <details class="panel" th:open="${(supportPrefillExport != null or supportAccountReference != null) and supportPage.items.empty}">
+            <summary>Record a request</summary>
+            <p class="muted">Use the original receipt date in Amsterdam. Keep identifying information, verification evidence and correspondence in your support records under the support retention policy.</p>
+            <form method="post" th:action="@{/moderation-console/gdpr/support}">
+                <input type="hidden" name="caseId" th:value="${supportNewId}">
+                <div class="rule-fields">
+                    <label>Request type
+                        <select name="kind" required>
+                            <option value="" th:selected="${supportAccountReference == null}">Choose a request type</option>
+                            <option th:each="kind : ${supportKinds}" th:value="${kind.name()}" th:text="${kind.label()}"
+                                    th:selected="${supportAccountReference != null and kind.name() == 'ERASURE'}"></option>
+                        </select>
+                    </label>
+                    <label>Original receipt date
+                        <input type="date" name="receivedOn" required th:max="${supportToday}">
+                    </label>
+                    <label>Intake channel
+                        <select name="source" required>
+                            <option value="">Choose an intake channel</option>
+                            <option th:each="source : ${supportSources}" th:value="${source.name()}" th:text="${source.label()}"></option>
+                        </select>
+                    </label>
+                    <label>Access scope
+                        <select name="accessScope">
+                            <option th:each="scope : ${supportAccessScopes}" th:value="${scope.name()}" th:text="${scope.label()}"></option>
+                        </select>
+                        <small class="muted">Applies to access requests. Use a narrower scope when the requester specifies it.</small>
+                    </label>
+                    <label>Support ticket reference
+                        <input type="text" name="contactReference" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,39}"
+                               autocomplete="off" spellcheck="false">
+                        <small class="muted">Required when there is no app reference. Enter an opaque ticket identifier.</small>
+                    </label>
+                    <label>Export reference, if applicable
+                        <input type="text" name="exportReference" maxlength="36" th:value="${supportPrefillExport}"
+                               autocomplete="off" spellcheck="false">
+                    </label>
+                    <label>Deletion reference, if applicable
+                        <input type="text" name="erasureReference" maxlength="36" th:value="${supportAccountReference}"
+                               autocomplete="off" spellcheck="false">
+                    </label>
+                </div>
+                <button class="primary" type="submit">Record request</button>
+            </form>
+        </details>
+        <div class="actions gdpr-filters" role="group" aria-label="Case status">
+            <a class="button" href="/moderation-console/gdpr/support"
+               th:attr="aria-current=${supportReference == null and supportAccountReference == null and !supportIncludeClosed ? 'page' : null}">Open cases</a>
+            <a class="button" href="/moderation-console/gdpr/support?includeClosed=true"
+               th:attr="aria-current=${supportReference == null and supportAccountReference == null and supportIncludeClosed ? 'page' : null}">All cases</a>
+        </div>
+        <p class="panel muted" th:if="${supportPage.items.empty}">No cases found.</p>
+        <article class="queue-item" th:each="item : ${supportPage.items}" th:classappend="${item.overdue(supportToday) ? 'urgent' : ''}">
+            <div>
+                <div class="item-title">
+                    <h2 th:text="${item.kind.label()}"></h2>
+                    <span class="badge tone-muted" th:text="${item.stage()}"></span>
+                </div>
+                <p class="item-meta">
+                    <span th:text="${item.id}"></span>
+                    <span th:if="${item.effectiveDueOn() != null}"
+                          th:text="|${item.overdue(supportToday) ? 'Past target' : 'Response target'} ${#temporals.format(item.effectiveDueOn(), 'd MMM uuuu')}|"></span>
+                </p>
+            </div>
+            <a class="button" th:href="@{/moderation-console/gdpr/support/{id}(id=${item.id})}" th:attr="aria-label=|Open case ${item.id}|">Open case</a>
+        </article>
+        <p th:if="${supportPage.nextCursor != null}">
+            <a th:href="@{/moderation-console/gdpr/support(reference=${supportReference},accountReference=${supportAccountReference},includeClosed=${supportIncludeClosed},cursor=${supportPage.nextCursor})}">More cases</a>
+        </p>
+    </th:block>
+
+    <th:block th:if="${supportCase != null}" th:with="item=${supportCase}">
+        <section class="panel" aria-labelledby="gdpr-case-intake">
+            <h2 id="gdpr-case-intake">Request received</h2>
+            <div class="item-title">
+                <strong th:text="${item.kind.label()}"></strong>
+                <span class="badge tone-muted" th:text="${item.stage()}"></span>
+                <span class="badge tone-bad" th:if="${item.overdue(supportToday)}"
+                      th:text="${item.resolution == null ? 'Past target' : 'Responded after target'}"></span>
+            </div>
+            <dl class="gdpr-fields">
+                <div><dt>Case reference</dt><dd th:text="${item.id}"></dd></div>
+                <div><dt>Intake channel</dt><dd th:text="${item.source.label()}"></dd></div>
+                <div th:if="${item.contactReference != null}"><dt>Support ticket reference</dt><dd th:text="${item.contactReference}"></dd></div>
+                <div th:if="${item.accessScope != null}"><dt>Requested scope</dt><dd th:text="${item.accessScope.label()}"></dd></div>
+                <div><dt>Original receipt date</dt><dd th:text="${#temporals.format(item.receivedOn, 'd MMM uuuu')}"></dd></div>
+                <div th:if="${item.dueOn != null}"><dt>Ordinary response target</dt><dd th:text="${#temporals.format(item.dueOn, 'd MMM uuuu')}"></dd></div>
+                <div th:if="${item.exportReference != null}">
+                    <dt>Export reference</dt>
+                    <dd><a th:href="@{/moderation-console/gdpr(reference=${item.exportReference})}" th:text="${item.exportReference}"></a></dd>
+                </div>
+                <div th:if="${item.erasureReference != null}">
+                    <dt>Deletion reference</dt>
+                    <dd><a th:href="@{/moderation-console/gdpr/erasure(reference=${item.erasureReference})}" th:text="${item.erasureReference}"></a></dd>
+                </div>
+            </dl>
+            <p class="item-meta" th:insert="~{:: audit(${item.creation})}"></p>
+        </section>
+
+        <section class="panel" aria-labelledby="gdpr-case-identity">
+            <h2 id="gdpr-case-identity">Identity verification</h2>
+            <th:block th:if="${item.verification != null}">
+                <p th:text="|Verified using ${item.verification.method.label()}|"></p>
+                <p class="item-meta" th:insert="~{:: audit(${item.verification.recorded})}"></p>
+            </th:block>
+            <form th:if="${item.verification == null and item.resolution == null}" method="post"
+                  th:action="@{/moderation-console/gdpr/support/{id}/verify(id=${item.id})}">
+                <label>Verification method
+                    <select name="method" required>
+                        <option value="">Choose a method</option>
+                        <option th:each="method : ${supportVerificationMethods}" th:value="${method.name()}" th:text="${method.label()}"></option>
+                    </select>
+                </label>
+                <label th:if="${item.exportReference != null or item.erasureReference != null}">Verified account reference
+                    <input type="text" name="verifiedAccount" maxlength="36" autocomplete="off" spellcheck="false">
+                    <small class="muted">Use the independently verified account UUID to match a linked request.</small>
+                </label>
+                <label><input type="checkbox" name="confirmVerification" value="true" required> I verified the requester through support.</label>
+                <button type="submit">Record verification</button>
+            </form>
+            <p th:if="${item.verification == null and item.resolution != null}" class="muted">Identity verification was unresolved at closure.</p>
+        </section>
+
+        <section class="panel" th:if="${item.dueOn != null}" aria-labelledby="gdpr-case-deadline">
+            <h2 id="gdpr-case-deadline">Response timing</h2>
+            <p th:text="|${item.extension == null ? 'Response target' : 'Extended response target'} ${#temporals.format(item.effectiveDueOn(), 'd MMM uuuu')}|"></p>
+            <p class="muted">Record applicable calendar or identity verification timing adjustments in the original support case.</p>
+            <th:block th:if="${item.extension != null}">
+                <p th:text="|${item.extension.reason.label()} · Requester notified ${#temporals.format(item.extension.notifiedOn, 'd MMM uuuu')}|"></p>
+                <p class="item-meta" th:insert="~{:: audit(${item.extension.recorded})}"></p>
+            </th:block>
+            <details th:if="${item.extension == null and item.resolution == null}">
+                <summary>Record an extension notice</summary>
+                <p class="muted">Send the requester the reasons for any necessary extension within the original response period, then record the notice here.</p>
+                <form method="post" th:action="@{/moderation-console/gdpr/support/{id}/extend(id=${item.id})}">
+                    <div class="rule-fields">
+                        <label>Reason
+                            <select name="reason" required>
+                                <option value="">Choose a reason</option>
+                                <option th:each="reason : ${supportExtensionReasons}" th:value="${reason.name()}" th:text="${reason.label()}"></option>
+                            </select>
+                        </label>
+                        <label>Extended response target
+                            <input type="date" name="extendedDueOn" required th:min="${item.dueOn.plusDays(1)}"
+                                   th:max="${item.receivedOn.plusMonths(3)}">
+                        </label>
+                        <label>Notice sent on
+                            <input type="date" name="notifiedOn" required th:min="${item.receivedOn}"
+                                   th:max="${supportToday.isBefore(item.dueOn) ? supportToday : item.dueOn}">
+                        </label>
+                    </div>
+                    <label><input type="checkbox" name="confirmNotice" value="true" required> I notified the requester of the extension and the reasons.</label>
+                    <button type="submit">Record extension</button>
+                </form>
+            </details>
+        </section>
+
+        <section class="panel" th:if="${item.kind.name() == 'UNEXPECTED_EXPORT'}" aria-labelledby="gdpr-case-revoke">
+            <h2 id="gdpr-case-revoke">Download revocation</h2>
+            <p th:if="${item.revocation != null}" class="item-meta" th:insert="~{:: audit(${item.revocation})}"></p>
+            <p th:if="${item.revocation == null and item.verification == null}">Verify the requester before revoking their export.</p>
+            <form th:if="${item.revocation == null and item.verification != null and item.resolution == null}"
+                  method="post" th:action="@{/moderation-console/gdpr/support/{id}/revoke(id=${item.id})}">
+                <label><input type="checkbox" name="confirmRevocation" value="true" required> Revoke all download links for the linked export.</label>
+                <button class="destructive" type="submit">Revoke export</button>
+            </form>
+        </section>
+
+        <section class="panel" aria-labelledby="gdpr-case-response">
+            <h2 id="gdpr-case-response">Response and closure</h2>
+            <th:block th:if="${item.resolution != null}">
+                <p th:text="|${item.resolution.disposition.label()} · Response recorded for ${#temporals.format(item.resolution.respondedOn, 'd MMM uuuu')}|"></p>
+                <p class="item-meta" th:insert="~{:: audit(${item.resolution.recorded})}"></p>
+            </th:block>
+            <th:block th:if="${item.resolution == null}">
+                <p th:if="${item.kind.name() == 'ACCESS'}">Check which records and processing information the requester should receive. Review other people’s information before delivering additional records through support.</p>
+                <p th:if="${item.kind.name() == 'ERASURE'}">Check erasure progress and the applicable retention information before replying.</p>
+                <p th:if="${item.kind.name() == 'OTHER_RIGHTS'}">Use the support record to confirm the right exercised and the action or explanation to provide.</p>
+                <p th:if="${item.kind.name() == 'UNEXPECTED_EXPORT'}">Check the linked export and reply through the verified support channel.</p>
+                <p class="muted" th:if="${item.dueOn != null}">If you cannot act or disclose everything, explain the reason in your response and include the applicable complaint and judicial remedy information.</p>
+                <form method="post" th:action="@{/moderation-console/gdpr/support/{id}/close(id=${item.id})}">
+                    <div class="rule-fields">
+                        <label>Outcome
+                            <select required name="disposition">
+                                <option value="">Choose an outcome</option>
+                                <option th:each="outcome : ${supportDispositions}"
+                                        th:if="${item.kind.name() == 'UNEXPECTED_EXPORT'
+                                            ? outcome.name() == 'SECURITY_RESOLVED' or outcome.name() == 'WITHDRAWN' or outcome.name() == 'IDENTITY_UNVERIFIED'
+                                            : outcome.name() != 'SECURITY_RESOLVED'}"
+                                        th:value="${outcome.name()}" th:text="${outcome.label()}"></option>
+                            </select>
+                        </label>
+                        <label>Response or withdrawal date
+                            <input type="date" name="respondedOn" required th:min="${item.receivedOn}" th:max="${supportToday}">
+                        </label>
+                    </div>
+                    <label><input type="checkbox" name="confirmResponse" value="true" required> I recorded the response or withdrawal in support.</label>
+                    <button class="primary" type="submit">Record outcome and close</button>
+                </form>
+            </th:block>
+        </section>
+    </th:block>
+    <p th:if="${supportPage == null}"><a href="/moderation-console/gdpr/support">Back to support cases</a></p>
+</section>
+<th:block th:fragment="audit(event)">
+    <time th:attr="datetime=${event.at}" th:text="${#temporals.format(event.at, 'uuuu-MM-dd HH:mm XXX')}"></time>
+    <span th:text="|· Operator ${event.operator}|"></span>
+</th:block>
+</body>
+</html>
