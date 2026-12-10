@@ -2,6 +2,18 @@
 
 These dated records cover the Mac, the disposable workstation benchmark, and the persistent private installation. Each environment has its own credentials, workloads, and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## Report confirmation and multi-replica checks on 10 December 2026
+
+Revision 51 deployed the API built from `5aa7a37`. Its manifest digest is `sha256:e11605e7db47668829500da3078b0f1cb77ab0f55d2b775c0419a2256d9a58f7`. The Helm preflight compared 120 resources. Only the API Deployment image changed. The chart remained at 0.15.10 and the database at V73, so revision 50 remains compatible. The backup checksum, decryption and 552-entry archive inventory passed. Trivy 0.76.2 found zero high or critical vulnerabilities in the candidate using the 9 December database.
+
+All three ready API pods matched the scanned artifact. Each pod exposed all four admission gauges. The cluster passed 28 endpoint and metric checks and 60 queries across seven dashboards. Closed registration, restricted routes and the console sign-in boundary also passed. [Admission verification](../../runbooks/workstation-production-tuning.md#api-burst-admission)
+
+A missing removal confirmation returned HTTP 400 with the authorized case, correction message and decision form. The report remained open until the reviewer submitted the confirmed action. The PostgreSQL-backed backend suite passed 204 API and 43 sender tests. A disposable Firefox rehearsal passed report dismissal, rules activation, erasure lookup, access-case fulfillment and export revocation.
+
+Android 0.1.25, build 27, uses the verified inputs from `40b79bb`. The signed APK SHA-256 is `eb2505a8d11d1664fba343e8e159d850edc0d9138dd0396e1a674e77827d03f3`. Both pnpm audits reported zero findings. The real SVG renderer parsed all 16 bundled illustrations, applied stylesheet selectors and produced a production Metro bundle. Mobile verification passed 58 Node and 271 Jest tests.
+
+On the dedicated Android emulator, the signed APK upgraded build 26 in place and preserved the first-install time and account session. The rendered profile illustration matched the previous build pixel for pixel. Private vote history opened, a ready export refreshed after cold launch, and the export screen retained its state after backgrounding. [Android handoff procedure](../../runbooks/android-push-release-check.md#share-the-verified-android-apk)
+
 ## Moderation and GDPR console rollout on 10 December 2026
 
 Helm revision 50 deployed the API from local main commit `0a08fb2` to the persistent invited beta. The API manifest digest is `sha256:19750b320237f4632b1a6d9c6806ed5875fcd79de6cc8612c9a45f1b731dfec1`. Comparison of all 120 rendered resources against revision 49 identified one change, the image on Deployment/api. The release used the installed chart 0.15.10 and Flyway V73. Revision 49 is compatible with this schema.
