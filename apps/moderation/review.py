@@ -23,7 +23,7 @@ REPORT_CATEGORIES = {'SAFETY_THREAT': 'Threat or immediate safety concern',
 OUTCOMES = {'allow': 'Allowed', 'flag': 'Flagged', 'gore': 'Graphic injury',
             'sexual_activity': 'Sexual activity', 'pending': 'Pending', 'unavailable': 'Unavailable',
             'incomplete': 'Incomplete', 'disabled': 'Disabled', 'empty': 'No text found', 'read': 'Text found'}
-RULE_MODES = {'OFF': 'Disabled', 'COUNT': 'Evaluation', 'FLAG': 'Enabled'}
+RULE_MODES = {'OFF': 'Off', 'COUNT': 'Count matches', 'FLAG': 'Send to review'}
 RULE_ACTIONS = {'NONE': 'No match', 'COUNT': 'Count matches', 'FLAG': 'Send to review'}
 RULE_SURFACES = {'ROUND': 'Round wording', 'TEMPLATE': 'Public template wording'}
 
@@ -908,7 +908,7 @@ class RulesEditor:
         self.draft.update((rule['id'], rule) for rule in starters)
         self.selected = starters[0]['id']
         self.show_rules()
-        self.desk.status.set('Starter rules added to the draft in Evaluation mode.')
+        self.desk.status.set('Starter rules added in Count matches mode.')
 
     def remove_rule(self):
         del self.draft[self.selected]
@@ -1108,7 +1108,7 @@ class RulesEditor:
         pane = ttk.Frame(dialog, padding=16)
         pane.pack(fill='both', expand=True)
         ttk.Label(pane, text=f'{len(samples)} synthetic examples', font=('TkDefaultFont', 14, 'bold')).pack(anchor='w')
-        ttk.Label(pane, text='Evaluation counts matches. Enabled sends matching submissions for review.',
+        ttk.Label(pane, text='Count matches records rule hits. Send to review adds matching submissions to the queue.',
                   wraplength=360).pack(anchor='w', pady=(3, 10))
         footer = ttk.Frame(pane)
         footer.pack(side='bottom', fill='x', pady=(8, 0))

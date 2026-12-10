@@ -31,6 +31,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import app.howuliking.ModerationController.QueueSource;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -51,12 +54,11 @@ import static app.howuliking.ModerationWebAccess.PATH;
 class ModerationWebController {
     private static final String VIEW = "moderation";
     private static final int MAX_RULES = 32;
-    private static final int FLAG_CONFIDENCE_GUIDE = 80;
     private static final List<ModerationRuleMode> RULE_MODES =
             List.of(ModerationRuleMode.OFF, ModerationRuleMode.COUNT, ModerationRuleMode.FLAG);
     private static final Map<ModerationRuleMode, String> MODE_LABELS = Map.of(
-            ModerationRuleMode.OFF, "Disabled", ModerationRuleMode.COUNT, "Evaluation",
-            ModerationRuleMode.FLAG, "Enabled");
+            ModerationRuleMode.OFF, "Off", ModerationRuleMode.COUNT, "Count matches",
+            ModerationRuleMode.FLAG, "Send to review");
     private static final Map<ModerationRuleAction, String> ACTION_LABELS = Map.of(
             ModerationRuleAction.NONE, "No match", ModerationRuleAction.COUNT, "Count matches",
             ModerationRuleAction.FLAG, "Send to review");
@@ -64,10 +66,12 @@ class ModerationWebController {
             ModerationRuleSurface.ROUND, "Round", ModerationRuleSurface.TEMPLATE, "Public template");
     private final ModerationController moderation;
     private final ObjectMapper json;
+    private final GdprSupportCases support;
 
-    ModerationWebController(ModerationController moderation, ObjectMapper json) {
+    ModerationWebController(ModerationController moderation, ObjectMapper json, GdprSupportCases support) {
         this.moderation = moderation;
         this.json = json;
+        this.support = support;
     }
 
     @ModelAttribute
@@ -77,36 +81,55 @@ class ModerationWebController {
     }
 
     @GetMapping
-    String reports(@RequestParam(required = false) String cursor, Model model) {
-        var page = moderation.pageReports(cursor).getBody();
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    String reports(@RequestParam(defaultValue = "ALL") QueueSource source,
+                   @RequestParam(required = false) String cursor, @RequestParam(required = false) String flagCursor, Model model) {
+        var page = moderation.casePage(cursor, source);
+        model.addAttribute("queueSource", source.name()).addAttribute("caseCursor", cursor).addAttribute("flagCursor", flagCursor);
+        if (source != QueueSource.REPORTS && Boolean.TRUE.equals(page.getModelFlagsEnabled())) {
+            addFlags(flagCursor, model);
+        }
         model.addAttribute("reports", page).addAttribute("rulesEnabled", page.getTextRulesEnabled());
         return VIEW;
     }
 
     @GetMapping("/gdpr")
-    String gdpr(@RequestParam(defaultValue = "ALL") DataExports.ConsoleFilter filter,
-                @RequestParam(required = false) UUID reference, @RequestParam(required = false) String cursor, Model model) {
+    @Transactional
+    String gdpr(@RequestParam(defaultValue = "ATTENTION") DataExports.ConsoleFilter filter,
+                @RequestParam(required = false) UUID reference, @RequestParam(required = false) String cursor,
+                @RequestParam(required = false) String supportCursor, Model model) {
         PageAnchor anchor;
+        PageAnchor supportAnchor;
         try {
-            anchor = reference == null && cursor != null ? PageAnchor.parse(cursor) : null;
+            supportAnchor = supportCursor == null || supportCursor.isBlank() ? null : PageAnchor.parse(supportCursor);
+            anchor = reference == null && cursor != null && !cursor.isBlank() ? PageAnchor.parse(cursor) : null;
         } catch (IllegalArgumentException | DateTimeException invalid) {
             throw invalid("Open the GDPR request list again.");
         }
         var view = reference == null ? filter : DataExports.ConsoleFilter.ALL;
         model.addAttribute("exports", moderation.exportActivity(view, reference, anchor))
                 .addAttribute("exportFilter", view.name()).addAttribute("exportReference", reference);
+        if (view == DataExports.ConsoleFilter.ATTENTION) {
+            model.addAttribute("overdueCases", support.list(null, null, false, supportAnchor, true))
+                    .addAttribute("supportToday", support.today()).addAttribute("exportCursor", cursor)
+                    .addAttribute("supportCursor", supportCursor);
+        }
         return VIEW;
     }
 
     @GetMapping("/flags")
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     String flags(@RequestParam(required = false) String cursor, Model model) {
-        var page = moderation.pageModerationFlags(cursor).getBody();
+        return reports(QueueSource.FLAGS, null, cursor, model);
+    }
+
+    private void addFlags(String cursor, Model model) {
+        var page = moderation.flagPage(cursor, true);
         var verdicts = new HashMap<UUID, VerdictDetails>();
         for (var flag : page.getItems()) {
             verdicts.put(flag.getId(), verdictDetails(flag.getResult()));
         }
         model.addAttribute("flags", page).addAttribute("flagVerdicts", verdicts);
-        return VIEW;
     }
 
     @PostMapping("/flags/{id}/review")
@@ -116,7 +139,16 @@ class ModerationWebController {
 
     @GetMapping("/cases/{id}")
     String report(@PathVariable UUID id, Model model) {
-        var review = moderation.reviewReport(id).getBody();
+        var detail = moderation.reviewCase(id);
+        var review = detail.preview();
+        var action = switch (detail.targetType()) {
+            case "ROUND" -> "Remove round";
+            case "TEMPLATE" -> "Unpublish template";
+            case "AVATAR" -> "Remove profile photo";
+            case "ACCOUNT" -> "Suspend account";
+            default -> throw new IllegalStateException("Unknown report target");
+        };
+        model.addAttribute("removalAction", action).addAttribute("accountReport", "ACCOUNT".equals(detail.targetType()));
         model.addAttribute("caseId", id).addAttribute("review", review);
         var evidence = review.getEvidence();
         if (evidence != null) {
@@ -183,10 +215,6 @@ class ModerationWebController {
 
         public boolean flagged() {
             return "bad".equals(tone);
-        }
-
-        public int flagGuide() {
-            return FLAG_CONFIDENCE_GUIDE;
         }
     }
 

@@ -86,8 +86,7 @@
         .signals { margin-block: .55rem; }
         .confidence-scale { --score-color: var(--green); }
         .confidence-scale.meets-threshold { --score-color: var(--red); }
-        .signals .confidence-scale { width: min(100%, 22rem); margin-top: .55rem; }
-        .confidence-reading, .confidence-axis { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; }
+        .confidence-reading { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; }
         .confidence-reading { color: var(--muted); font-size: .9rem; }
         .confidence-value { color: var(--score-color); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
         .confidence-track {
@@ -100,10 +99,8 @@
             background: var(--surface); border: 2px solid var(--score-color); box-shadow: 0 0 0 1px var(--surface);
         }
         .confidence-guide { left: var(--guide); height: 1.2rem; border-left: 2px solid var(--ink); }
-        .confidence-axis, .confidence-missing { color: var(--muted); font-size: .8rem; }
         .confidence-key { display: inline-flex; align-items: center; gap: .3rem; }
         .confidence-key::before { content: ''; height: .6rem; border-left: 2px solid var(--ink); }
-        .confidence-missing { margin-top: .4rem; }
         .evidence-section { margin-top: .85rem; padding-top: .75rem; border-top: 1px solid var(--line); }
         .evidence-section h3 { margin: 0 0 .4rem; font-size: 1rem; }
         .evidence-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .75rem; margin-block: .6rem; }
@@ -205,8 +202,7 @@
     <div class="shell">
         <p class="brand">how u liking<span>?</span> · Moderation</p>
         <nav aria-label="Moderation">
-            <a href="/moderation-console" th:attr="aria-current=${reports != null ? 'page' : null}">Reports</a>
-            <a href="/moderation-console/flags" th:attr="aria-current=${flags != null ? 'page' : null}">Model flags</a>
+            <a href="/moderation-console" th:attr="aria-current=${reports != null or review != null or photoCaseId != null ? 'page' : null}">Review queue</a>
             <a href="/moderation-console/rules" th:if="${rulesEnabled != false}" th:attr="aria-current=${rules != null ? 'page' : null}">Rules</a>
             <a href="/moderation-console/gdpr"
                th:attr="aria-current=${exports != null or gdprSupport != null or gdprErasure != null ? 'page' : null}">GDPR</a>
@@ -217,17 +213,23 @@
 <main class="shell">
     <p class="notice" role="alert" th:if="${error != null}" th:text="${error}"></p>
     <nav class="gdpr-filters" aria-label="GDPR" th:if="${exports != null or gdprSupport != null or gdprErasure != null}">
-        <a href="/moderation-console/gdpr" th:attr="aria-current=${exports != null ? 'page' : null}">Exports</a>
+        <a href="/moderation-console/gdpr" th:attr="aria-current=${overdueCases != null ? 'page' : null}">Needs attention</a>
+        <a href="/moderation-console/gdpr?filter=ALL" th:attr="aria-current=${exports != null and overdueCases == null ? 'page' : null}">Exports</a>
         <a href="/moderation-console/gdpr/support" th:attr="aria-current=${gdprSupport != null ? 'page' : null}">Support cases</a>
         <a href="/moderation-console/gdpr/erasure" th:attr="aria-current=${gdprErasure != null ? 'page' : null}">Account erasure</a>
     </nav>
     <section th:if="${reports != null}">
-        <h1>Reports</h1>
-        <p class="panel muted" th:if="${reports.items.empty}">No open reports.</p>
+        <h1>Review queue</h1>
+        <nav class="gdpr-filters" aria-label="Review source" th:if="${reports.modelFlagsEnabled}">
+            <a href="/moderation-console" th:attr="aria-current=${queueSource == 'ALL' ? 'page' : null}">All</a>
+            <a href="/moderation-console?source=REPORTS" th:attr="aria-current=${queueSource == 'REPORTS' ? 'page' : null}">User reports</a>
+            <a href="/moderation-console?source=FLAGS" th:attr="aria-current=${queueSource == 'FLAGS' ? 'page' : null}">Model flags</a>
+        </nav>
+        <p class="panel muted" th:if="${reports.items.empty and (flags == null or flags.items.empty)}">No items to review.</p>
         <article class="queue-item" th:classappend="${item.urgent} ? 'urgent'" th:each="item : ${reports.items}">
             <div>
                 <div class="item-title">
-                    <h2 th:text="${item.category == null ? 'Report' : item.category.name() == 'OTHER' ? 'Other report' : #strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}">Report</h2>
+                    <h2 th:text="${item.reporterCount == null ? 'Model flag' : item.category == null ? 'Report' : item.category.name() == 'OTHER' ? 'Other report' : #strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}">Report</h2>
                     <span th:if="${item.urgent}" class="badge tone-bad">Urgent</span>
                 </div>
                 <p class="item-meta">
@@ -239,11 +241,10 @@
             </div>
             <a class="button" th:href="@{/moderation-console/cases/{id}(id=${item.id})}" th:text="|Review ${item.targetType.toLowerCase()}|">Review case</a>
         </article>
-        <p th:if="${reports.nextCursor != null}"><a th:href="@{/moderation-console(cursor=${reports.nextCursor})}">Next reports</a></p>
+        <p th:if="${reports.nextCursor != null}"><a th:href="@{/moderation-console(source=${queueSource},cursor=${reports.nextCursor},flagCursor=${flagCursor})}">More open cases</a></p>
     </section>
     <section th:if="${flags != null}">
-        <h1>Model flags</h1>
-        <p class="panel muted" th:if="${flags.items.empty}">No open flags.</p>
+        <h2 th:unless="${flags.items.empty}">New model flags</h2>
         <article class="queue-item" th:each="flag : ${flags.items}" th:with="verdict=${flagVerdicts.get(flag.id)}">
             <div>
                 <div class="item-title">
@@ -257,7 +258,7 @@
                 <button>Open review case</button>
             </form>
         </article>
-        <p th:if="${flags.nextCursor != null}"><a th:href="@{/moderation-console/flags(cursor=${flags.nextCursor})}">Next flags</a></p>
+        <p th:if="${flags.nextCursor != null}"><a th:href="@{/moderation-console(source=${queueSource},cursor=${caseCursor},flagCursor=${flags.nextCursor})}">Next flags</a></p>
     </section>
     <section th:if="${review != null}">
         <h1 th:text="${review.title.empty ? 'Review case' : review.title}">Review case</h1>
@@ -291,11 +292,6 @@
                         </div>
                         <div class="signals" th:if="${signal != null}">
                             <span class="badge" th:classappend="|tone-${signal.tone}|" th:text="|SingGuard · ${signal.verdict}|"></span>
-                            <th:block th:if="${signal.confidence != null}">
-                                <div th:replace="~{moderation-evidence :: meter('SingGuard verdict confidence',
-                                        ${signal.percentage()}, ${signal.flagGuide()}, true)}"></div>
-                            </th:block>
-                            <p class="confidence-missing" th:if="${signal.confidence == null and signal.tone != 'muted'}">Confidence unavailable</p>
                         </div>
                     </div>
                     <details th:replace="~{moderation-evidence :: details(${review.evidence}, ${evidence}, ${verdict})}"></details>
@@ -305,11 +301,14 @@
                 <h2>Decision</h2>
                 <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
                     <button class="primary" name="decision" value="DISMISS">Keep content</button>
-                    <details><summary>Remove content or suspend reported account</summary>
-                        <label><input type="checkbox" name="confirmRemoval" value="true"> I confirm this action</label>
-                        <button class="destructive" name="decision" value="REMOVE">Apply removal</button>
-                    </details>
                 </form>
+                <details th:if="${review.available}"><summary th:text="${removalAction}"></summary>
+                    <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
+                        <p th:if="${accountReport}">Suspending this account also removes its rounds, unpublishes its public templates and disables its push devices.</p>
+                        <label><input type="checkbox" name="confirmRemoval" value="true" required> I confirm this action</label>
+                        <button class="destructive" name="decision" value="REMOVE" th:text="${removalAction}"></button>
+                    </form>
+                </details>
             </section>
         </div>
     </section>

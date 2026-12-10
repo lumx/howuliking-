@@ -1,12 +1,11 @@
-<div class="confidence-scale" th:fragment="meter(label, score, cutoff, reviewGuide)"
+<div class="confidence-scale" th:fragment="meter(label, score, cutoff)"
      th:with="reached=${score >= cutoff}, formatted=|${#numbers.formatDecimal(score, 1, 1)}%|,
-              cutoffText=${reviewGuide ? cutoff + '% review guide' : #numbers.formatDecimal(cutoff, 1, 1) + '% cutoff'}"
+              cutoffText=${#numbers.formatDecimal(cutoff, 1, 1) + '% cutoff'}"
      th:classappend="${reached} ? 'meets-threshold'"
      th:style="|--score: ${score}%; --guide: ${cutoff}%|">
     <div class="confidence-reading" aria-hidden="true">
-        <span th:if="${reviewGuide}">Confidence in this verdict</span>
         <strong class="confidence-value" th:text="${formatted}"></strong>
-        <span class="confidence-key" th:unless="${reviewGuide}" th:text="${cutoffText}"></span>
+        <span class="confidence-key" th:text="${cutoffText}"></span>
     </div>
     <div class="confidence-track" role="meter" aria-valuemin="0" aria-valuemax="100"
          th:attr="aria-label=${label},aria-valuenow=${score},
@@ -14,11 +13,7 @@
         <span class="confidence-guide" aria-hidden="true"></span>
         <span class="confidence-marker" aria-hidden="true"></span>
     </div>
-    <div class="confidence-axis" th:if="${reviewGuide}" aria-hidden="true">
-        <span>0%</span>
-        <span class="confidence-key" th:text="${cutoffText}"></span>
-        <span>100%</span>
-    </div>
+
 </div>
 
 <details th:fragment="details(evidence, raw, verdict)" th:with="photo=${evidence.photo}, text=${evidence.text}">
@@ -80,7 +75,7 @@
                                 <div th:if="${flagged}"><span class="badge tone-bad">Flagged</span></div>
                             </th>
                             <td>
-                                <div th:replace="~{moderation-evidence :: meter(|OpenModerate ${name} confidence|, ${score}, ${cutoff}, false)}"></div>
+                                <div th:replace="~{moderation-evidence :: meter(|OpenModerate ${name} confidence|, ${score}, ${cutoff})}"></div>
                             </td>
                         </tr>
                     </th:block>

@@ -35,22 +35,29 @@ class GdprSupportCases {
     }
 
     CasePage list(UUID reference, UUID accountReference, boolean includeClosed, PageAnchor anchor) {
+        return list(reference, accountReference, includeClosed, anchor, false);
+    }
+
+    CasePage list(UUID reference, UUID accountReference, boolean includeClosed, PageAnchor anchor, boolean overdueOnly) {
         List<CaseItem> rows = jdbc.sql("""
-                select * from gdpr_support_cases
+                select *, case when :overdueOnly then coalesce(extended_due_on, due_on) else received_on end as sort_date
+                from gdpr_support_cases
                 where (cast(:reference as uuid) is null or id=:reference or export_reference=:reference)
                     and (cast(:account as uuid) is null or erasure_reference=:account)
                     and (:includeClosed or closed_at is null)
-                    and (cast(:after as date) is null or (received_on, id) > (:after, :afterId))
-                order by received_on, id
+                    and (not :overdueOnly or coalesce(extended_due_on, due_on) < :today)
+                    and (cast(:after as date) is null or (case when :overdueOnly then coalesce(extended_due_on, due_on) else received_on end, id) > (:after, :afterId))
+                order by sort_date, id
                 limit :pageSize
                 """).param("reference", reference).param("account", accountReference)
+                .param("overdueOnly", overdueOnly).param("today", today())
                 .param("includeClosed", includeClosed).param("after", anchor == null ? null : anchor.time().toLocalDate())
                 .param("afterId", anchor == null ? null : anchor.id()).param("pageSize", PAGE_SIZE + 1)
                 .query((row, index) -> mapCase(row)).list();
         if (rows.size() <= PAGE_SIZE) return new CasePage(rows, null);
         var page = rows.subList(0, PAGE_SIZE);
         var last = page.getLast();
-        return new CasePage(page, new PageAnchor(last.receivedOn().atStartOfDay().atOffset(ZoneOffset.UTC), last.id()).encode());
+        return new CasePage(page, new PageAnchor((overdueOnly ? last.effectiveDueOn() : last.receivedOn()).atStartOfDay().atOffset(ZoneOffset.UTC), last.id()).encode());
     }
 
     CaseItem get(UUID id) {
@@ -60,19 +67,19 @@ class GdprSupportCases {
     @Transactional
     public void create(UUID id, Kind kind, AccessScope accessScope, Source source, String contactReference, LocalDate receivedOn,
                        UUID exportReference, UUID erasureReference, UUID operator) {
-        if (receivedOn.isAfter(today())) throw badRequest("Enter the original receipt date.");
+        if (receivedOn.isAfter(today())) throw new FieldFailure("receivedOn", "Enter the original receipt date.");
         if (erasureReference != null && (exportReference != null || kind != Kind.ERASURE)) {
-            throw badRequest("Use one reference that matches the request type.");
+            throw new FieldFailure("erasureReference", "Use one reference that matches the request type.");
         }
         if (kind == Kind.UNEXPECTED_EXPORT && exportReference == null) {
-            throw badRequest("Enter the export reference from the request receipt.");
+            throw new FieldFailure("exportReference", "Enter the export reference from the request receipt.");
         }
         String contact = contactReference == null ? null : contactReference.strip();
         if (contact != null && !contact.isEmpty() && !CONTACT_REFERENCE.matcher(contact).matches()) {
-            throw badRequest("Use a support ticket identifier containing letters, digits or hyphens.");
+            throw new FieldFailure("contactReference", "Use a support ticket identifier containing letters, digits or hyphens.");
         }
         if ((contact == null || contact.isEmpty()) && exportReference == null && erasureReference == null) {
-            throw badRequest("Enter a support ticket reference for a request without an app reference.");
+            throw new FieldFailure("contactReference", "Enter a support ticket reference for a request without an app reference.");
         }
         jdbc.sql("""
                 insert into gdpr_support_cases
@@ -95,7 +102,7 @@ class GdprSupportCases {
                 select account_id from data_exports where id=:reference
                 """).param("reference", item.exportReference()).query(UUID.class).optional().orElse(null);
         if (linkedAccount != null && !linkedAccount.equals(verifiedAccount)) {
-            throw badRequest("The verified account reference must match the linked request.");
+            throw new FieldFailure("verifiedAccount", "The verified account reference must match the linked request.");
         }
         jdbc.sql("""
                 update gdpr_support_cases set verification_method=:method, verified_at=now(), verified_by=:operator
@@ -113,12 +120,12 @@ class GdprSupportCases {
             throw conflict("An extension is already recorded.");
         }
         requireOpen(item);
-        if (item.dueOn() == null) throw badRequest("This case has no rights-request deadline.");
+        if (item.dueOn() == null) throw new FieldFailure("extendedDueOn", "This case has no rights-request deadline.");
         if (notifiedOn.isBefore(item.receivedOn()) || notifiedOn.isAfter(item.dueOn()) || notifiedOn.isAfter(today())) {
-            throw badRequest("Record the date the requester was notified by the ordinary response target.");
+            throw new FieldFailure("notifiedOn", "Record the date the requester was notified by the ordinary response target.");
         }
         if (!extendedDueOn.isAfter(item.dueOn()) || extendedDueOn.isAfter(item.receivedOn().plusMonths(3))) {
-            throw badRequest("Enter an extended deadline within three calendar months of receipt.");
+            throw new FieldFailure("extendedDueOn", "Enter an extended deadline within three calendar months of receipt.");
         }
         jdbc.sql("""
                 update gdpr_support_cases set extended_due_on=:due, extension_reason=:reason,
@@ -164,29 +171,10 @@ class GdprSupportCases {
                 && item.resolution().respondedOn().equals(respondedOn)) return;
         requireOpen(item);
         if (respondedOn.isBefore(item.receivedOn()) || respondedOn.isAfter(today())) {
-            throw badRequest("Enter the date you sent the final response.");
+            throw new FieldFailure("respondedOn", "Enter the date you sent the final response.");
         }
-        if (disposition.requiresVerification && item.verification() == null) {
-            throw conflict("Record identity verification before closing with this outcome.");
-        }
-        if (disposition == Disposition.IDENTITY_UNVERIFIED && item.verification() != null) {
-            throw conflict("Identity verification is already recorded for this case.");
-        }
-        boolean securityCase = item.kind() == Kind.UNEXPECTED_EXPORT;
-        if ((securityCase && disposition != Disposition.SECURITY_RESOLVED
-                && disposition != Disposition.IDENTITY_UNVERIFIED && disposition != Disposition.WITHDRAWN)
-                || (!securityCase && disposition == Disposition.SECURITY_RESOLVED)) {
-            throw badRequest("Choose an outcome that matches the request type.");
-        }
-        if (disposition == Disposition.SECURITY_RESOLVED && item.revocation() == null && jdbc.sql("""
-                select exists(select 1 from data_exports where id=:reference
-                    and (state in ('QUEUED', 'REVIEW') or (state='READY' and expires_at>now())))
-                """).param("reference", item.exportReference()).query(Boolean.class).single()) {
-            throw conflict("Revoke the active export before recording a resolved security case.");
-        }
-        if (disposition == Disposition.FULFILLED && item.erasureReference() != null) {
-            verifyErasureCompletion(item.erasureReference(), respondedOn);
-        }
+        var problem = closureProblem(item, disposition, respondedOn);
+        if (problem != null) throw problem;
         jdbc.sql("""
                 update gdpr_support_cases set disposition=:disposition, responded_on=:responded,
                     closed_at=now(), closed_by=:operator where id=:id
@@ -194,13 +182,46 @@ class GdprSupportCases {
                 .param("responded", respondedOn).param("operator", operator).update();
     }
 
-    private void verifyErasureCompletion(UUID erasureReference, LocalDate respondedOn) {
+    List<Disposition> availableDispositions(CaseItem item) {
+        if (item.resolution() != null) return List.of();
+        var today = today();
+        return java.util.Arrays.stream(Disposition.values())
+                .filter(outcome -> closureProblem(item, outcome, today) == null).toList();
+    }
+
+    private ApiFailure closureProblem(CaseItem item, Disposition disposition, LocalDate respondedOn) {
+        if (disposition.requiresVerification && item.verification() == null) {
+            return conflict("Record identity verification before closing with this outcome.");
+        }
+        if (disposition == Disposition.IDENTITY_UNVERIFIED && item.verification() != null) {
+            return conflict("Identity verification is already recorded for this case.");
+        }
+        boolean securityCase = item.kind() == Kind.UNEXPECTED_EXPORT;
+        if ((securityCase && disposition != Disposition.SECURITY_RESOLVED
+                && disposition != Disposition.IDENTITY_UNVERIFIED && disposition != Disposition.WITHDRAWN)
+                || (!securityCase && disposition == Disposition.SECURITY_RESOLVED)) {
+            return new FieldFailure("disposition", "Choose an outcome that matches the request type.");
+        }
+        if (disposition == Disposition.SECURITY_RESOLVED && item.revocation() == null && jdbc.sql("""
+                select exists(select 1 from data_exports where id=:reference
+                    and (state in ('QUEUED', 'REVIEW') or (state='READY' and expires_at>now())))
+                """).param("reference", item.exportReference()).query(Boolean.class).single()) {
+            return conflict("Revoke the active export before recording a resolved security case.");
+        }
+        if (disposition == Disposition.FULFILLED && item.erasureReference() != null) {
+            return erasureProblem(item.erasureReference(), respondedOn);
+        }
+        return null;
+    }
+
+    private ApiFailure erasureProblem(UUID erasureReference, LocalDate respondedOn) {
         var completed = jdbc.sql("""
                 select completed_at from account_deletions where account_id=:reference and completed_at is not null
                 """).param("reference", erasureReference).query(OffsetDateTime.class).optional();
         if (completed.isEmpty() || respondedOn.isBefore(completed.get().atZoneSameInstant(SUPPORT_ZONE).toLocalDate())) {
-            throw conflict("Confirm linked erasure cleanup before recording a fulfilled response.");
+            return conflict("Confirm linked erasure cleanup before recording a fulfilled response.");
         }
+        return null;
     }
 
     private CaseItem load(UUID id, boolean lock) {
@@ -238,8 +259,13 @@ class GdprSupportCases {
         return at == null ? null : new Event(at, row.getObject(operatorColumn, UUID.class));
     }
 
-    private static ApiFailure badRequest(String message) {
-        return new ApiFailure(HttpStatus.BAD_REQUEST, "GDPR_CASE_INVALID", message);
+    static final class FieldFailure extends ApiFailure {
+        final String field;
+
+        FieldFailure(String field, String message) {
+            super(HttpStatus.BAD_REQUEST, "GDPR_CASE_INVALID", message);
+            this.field = field;
+        }
     }
 
     private static ApiFailure conflict(String message) {

@@ -54,7 +54,7 @@
                 <p class="muted" th:text="|${draftSize} of 32 rules|"></p>
                 <details class="rule-mode-help">
                     <summary>What the modes do</summary>
-                    <p class="muted">Disabled skips the filter. Evaluation records matches for measurement. Only Enabled sends matches to Model flags.</p>
+                    <p class="muted">Count matches records rule hits. Send to review adds matching submissions to the review queue.</p>
                 </details>
                 <details class="panel rule-card" th:each="rule, row : ${draft}"
                          th:open="${rule.id != null and editedRules.contains(rule.id)}"

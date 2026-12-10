@@ -2,7 +2,10 @@ package app.howuliking;
 
 import java.time.DateTimeException;
 import java.time.LocalDate;
+import java.util.Map;
 import java.util.UUID;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -10,7 +13,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.stereotype.Controller;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.ui.ExtendedModelMap;
 import org.springframework.ui.Model;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,7 +42,10 @@ class GdprSupportWebController {
     private final ModerationController moderation;
     private final GdprSupportCases cases;
 
-    GdprSupportWebController(ModerationController moderation, GdprSupportCases cases) {
+    private final TransactionTemplate transactions;
+
+    GdprSupportWebController(ModerationController moderation, GdprSupportCases cases, TransactionTemplate transactions) {
+        this.transactions = transactions;
         this.moderation = moderation;
         this.cases = cases;
     }
@@ -81,12 +91,17 @@ class GdprSupportWebController {
     }
 
     private String detailView(UUID id, Model model) {
+        var item = cases.get(id);
+        var outcomes = cases.availableDispositions(item);
         model.addAttribute("gdprSupport", true)
                 .addAttribute("supportToday", cases.today())
-                .addAttribute("supportCase", cases.get(id))
+                .addAttribute("supportCase", item)
+                .addAttribute("needsRevocation", item.kind() == GdprSupportCases.Kind.UNEXPECTED_EXPORT
+                        && item.resolution() == null && item.verification() != null
+                        && !outcomes.contains(GdprSupportCases.Disposition.SECURITY_RESOLVED))
                 .addAttribute("supportVerificationMethods", GdprSupportCases.VerificationMethod.values())
                 .addAttribute("supportExtensionReasons", GdprSupportCases.ExtensionReason.values())
-                .addAttribute("supportDispositions", GdprSupportCases.Disposition.values());
+                .addAttribute("supportDispositions", outcomes);
         return VIEW;
     }
 
@@ -155,18 +170,66 @@ class GdprSupportWebController {
     }
 
     @ExceptionHandler(ApiFailure.class)
-    ModelAndView failure(ApiFailure failure) {
-        var view = new ModelAndView(VIEW);
-        view.setStatus(failure.status());
-        view.addObject("gdprSupport", true);
-        view.addObject("error", failure.status().is5xxServerError() ? "Try again in a moment." : failure.getMessage());
-        return view;
+    ModelAndView failure(ApiFailure failure, HttpServletRequest request) {
+        var field = failure instanceof GdprSupportCases.FieldFailure invalid ? invalid.field : null;
+        return recover(failure, field, request);
     }
 
     @ExceptionHandler({IllegalArgumentException.class, DateTimeException.class, ServletRequestBindingException.class,
             MethodArgumentTypeMismatchException.class})
-    ModelAndView invalidInput() {
-        return failure(invalid("Check the entered values and try again."));
+    ModelAndView invalidInput(Exception error, HttpServletRequest request) {
+        String field = switch (error) {
+            case MethodArgumentTypeMismatchException mismatch -> mismatch.getName();
+            case MissingServletRequestParameterException missing -> missing.getParameterName();
+            default -> null;
+        };
+        return recover(invalid("Check the entered value and try again."), field, request);
+    }
+
+    private ModelAndView recover(ApiFailure failure, String field, HttpServletRequest request) {
+        var view = new ModelAndView(VIEW);
+        view.setStatus(failure.status());
+        view.addObject("error", failure.status().is5xxServerError() ? "Try again in a moment." : failure.getMessage());
+        if (!"POST".equals(request.getMethod())
+                || (failure.status() != HttpStatus.BAD_REQUEST && failure.status() != HttpStatus.CONFLICT)) return view;
+
+        // The rejected write has rolled back. Reload the current authorized case in a fresh transaction.
+        String pattern = (String) request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        var variables = (Map<?, ?>) request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
+        var model = new ExtendedModelMap();
+        String action = PATH.equals(pattern) ? "create" : pattern.substring(pattern.lastIndexOf('/') + 1);
+        try {
+            transactions.executeWithoutResult(status -> {
+                if ("create".equals(action)) {
+                    list(null, null, false, null, model);
+                    String caseId = request.getParameter("caseId");
+                    if (caseId != null) {
+                        try {
+                            model.addAttribute("supportNewId", UUID.fromString(caseId));
+                        } catch (IllegalArgumentException ignored) {
+                            // Use the fresh intake ID when the submitted ID could not be bound.
+                        }
+                    }
+                } else {
+                    detail(UUID.fromString((String) variables.get("id")), model);
+                }
+            });
+        } catch (ApiFailure unavailable) {
+            view.setStatus(unavailable.status());
+            view.addObject("error", unavailable.getMessage());
+            return view;
+        } catch (IllegalArgumentException invalidId) {
+            return view;
+        }
+        view.addAllObjects(model.asMap());
+        var submitted = new java.util.HashMap<String, String>();
+        for (String name : request.getParameterMap().keySet()) {
+            if (!name.equals("_csrf")) submitted.put(name, request.getParameter(name));
+        }
+        view.addObject("submitted", submitted);
+        view.addObject("formAction", action);
+        view.addObject("errorField", field);
+        return view;
     }
 
     private static ApiFailure invalid(String message) {

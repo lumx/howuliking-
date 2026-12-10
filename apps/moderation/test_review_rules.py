@@ -190,7 +190,7 @@ class RulesDeskRecoveryTest(unittest.TestCase):
         self.assertTrue(self.editor.evaluate_button.winfo_ismapped())
         self.click(self.editor.starters_button)
         self.assertEqual(self.editor.draft[STARTER]['mode'], 'COUNT')
-        self.assertEqual(self.editor.table.item(STARTER, 'values')[1], 'Evaluation')
+        self.assertEqual(self.editor.table.item(STARTER, 'values')[1], 'Count matches')
         self.assertNotIn(STARTER, self.editor.active_rules)
         self.assertTrue(self.editor.starters_button.instate(['disabled']))
         self.click(self.editor.evaluate_button)

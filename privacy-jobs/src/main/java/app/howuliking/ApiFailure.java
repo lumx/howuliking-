@@ -3,7 +3,7 @@ package app.howuliking;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 
-public final class ApiFailure extends RuntimeException {
+public class ApiFailure extends RuntimeException {
     private final HttpStatus status;
     private final String code;
     private final HttpHeaders headers;

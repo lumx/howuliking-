@@ -59,6 +59,7 @@ class ModerationController implements ModerationApi {
     private final boolean singleOwner;
     private final ObjectMapper json;
     private final MediaService media;
+    private final ReviewDecisionMetrics decisionMetrics;
     private final ModerationTextRules textRules;
     private final TransactionTemplate transactions;
     private static final String URGENT_CURSOR_PREFIX = "urgent~";
@@ -75,10 +76,11 @@ class ModerationController implements ModerationApi {
 
     ModerationController(JdbcClient jdbc, AccountDeletionService deletions, AccountService accounts,
             AccountActionBudget actionBudget, DataExports exports, MediaService media, ModerationTextRules textRules, TransactionTemplate transactions,
-            ObjectMapper json, @Value("${rating.moderation.single-owner:false}") boolean singleOwner,
+            ReviewDecisionMetrics decisionMetrics, ObjectMapper json, @Value("${rating.moderation.single-owner:false}") boolean singleOwner,
             @Value("${rating.moderator-ids}") String moderators,
             @Value("${rating.repeated-reports-only:${rating.moderation-shadow.enabled}}") boolean repeatedReportsOnly) {
         this.json = json;
+        this.decisionMetrics = decisionMetrics;
         this.singleOwner = singleOwner;
         this.media = media;
         this.textRules = textRules;
@@ -205,17 +207,24 @@ class ModerationController implements ModerationApi {
     @Transactional
     List<Report> reports() {
         lockActiveModerator(requireModerator());
-        return queueReports(null, false, PageSizes.REPORTS).stream().map(row -> new Report(row.getId(),
+        return queueReports(null, false, PageSizes.REPORTS, QueueSource.ALL).stream().map(row -> new Report(row.getId(),
                 row.getTargetType(), row.getTargetId(), row.getReason(), row.getCreatedAt())).toList();
     }
 
     @Override
     @Transactional
     public ResponseEntity<ReportPage> pageReports(String cursor) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(casePage(cursor, QueueSource.ALL));
+    }
+
+    enum QueueSource { ALL, REPORTS, FLAGS }
+
+    @Transactional
+    ReportPage casePage(String cursor, QueueSource source) {
         lockActiveModerator(requireModerator());
         boolean urgentPage = singleOwner && cursor != null && cursor.startsWith(URGENT_CURSOR_PREFIX);
         var anchor = queueAnchor(urgentPage ? cursor.substring(URGENT_CURSOR_PREFIX.length()) : cursor);
-        var rows = queueReports(anchor, urgentPage, PageSizes.REPORTS + 1);
+        var rows = queueReports(anchor, urgentPage, PageSizes.REPORTS + 1, source);
         var size = Math.min(rows.size(), PageSizes.REPORTS);
         var page = new ReportPage(rows.subList(0, size)).modelFlagsEnabled(singleOwner).textRulesEnabled(textRules.enabled());
         if (size < rows.size()) {
@@ -223,10 +232,10 @@ class ModerationController implements ModerationApi {
             String prefix = singleOwner && Boolean.TRUE.equals(last.getUrgent()) ? URGENT_CURSOR_PREFIX : "";
             page.nextCursor(prefix + new PageAnchor(last.getCreatedAt(), last.getId()).encode());
         }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
+        return page;
     }
 
-    private List<QueueReport> queueReports(PageAnchor anchor, boolean urgentPage, int limit) {
+    private List<QueueReport> queueReports(PageAnchor anchor, boolean urgentPage, int limit, QueueSource source) {
         return jdbc.sql("""
                 with visible as (
                     select id, created_at, reporter_id,
@@ -234,6 +243,7 @@ class ModerationController implements ModerationApi {
                         case when :singleOwner and observation_key is null then target_id else id end as group_id,
                         case when category in ('SAFETY_THREAT', 'PHOTO_WITHOUT_PERMISSION') then 0 else 1 end as severity
                     from reports r where %s
+                        and (:source='ALL' or (r.observation_key is null) = (:source='REPORTS'))
                 ), cases as (
                     select (array_agg(id order by created_at, id))[1] as id, min(created_at) as created_at,
                         (array_agg(id order by severity, created_at, id))[1] as summary_id,
@@ -249,7 +259,7 @@ class ModerationController implements ModerationApi {
                 order by c.priority, c.created_at, c.id limit :limit
                 """.formatted(QUEUE_FILTER)).param("singleOwner", singleOwner).param("repeatedOnly", repeatedReportsOnly)
                 .param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
-                .param("priority", urgentPage ? 0 : 1).param("limit", limit)
+                .param("source", source.name()).param("priority", urgentPage ? 0 : 1).param("limit", limit)
                 .query((row, index) -> new QueueReport(row.getObject("id", UUID.class), row.getString("target_type"),
                         row.getObject("target_id", UUID.class), row.getString("reason"),
                         row.getObject("created_at", OffsetDateTime.class))
@@ -291,7 +301,7 @@ class ModerationController implements ModerationApi {
 
     private static PageAnchor queueAnchor(String cursor) {
         try {
-            return cursor == null ? null : PageAnchor.parse(cursor);
+            return cursor == null || cursor.isBlank() ? null : PageAnchor.parse(cursor);
         } catch (IllegalArgumentException | java.time.DateTimeException invalid) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Refresh the report queue.");
         }
@@ -300,15 +310,20 @@ class ModerationController implements ModerationApi {
     @Override
     @Transactional
     public ResponseEntity<ModerationFlagPage> pageModerationFlags(String cursor) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(flagPage(cursor, false));
+    }
+
+    @Transactional
+    ModerationFlagPage flagPage(String cursor, boolean unopenedOnly) {
         requireFlagOwner();
         var anchor = queueAnchor(cursor);
         var results = jdbc.sql("""
                 select f.id, f.target_type, f.observed_at, f.result::text from moderation_flagged_targets f
                 where not exists (select 1 from reports r where r.observation_key=f.id
-                    and r.observation_key is not null and r.resolved_at is not null)
+                    and r.observation_key is not null and (:unopenedOnly or r.resolved_at is not null))
                   and (cast(:time as timestamptz) is null or (f.observed_at,f.id) < (:time,:id))
                 order by f.observed_at desc, f.id desc limit :limit
-                """).param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
+                """).param("unopenedOnly", unopenedOnly).param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
                 .param("limit", PageSizes.REPORTS + 1).query((row, i) -> new ModerationFlag(
                         row.getObject(1, UUID.class), ModerationFlagTargetType.fromValue(row.getString(2)),
                         row.getObject(3, OffsetDateTime.class), json.readValue(row.getString(4), ModerationEvidence.class))).list();
@@ -318,7 +333,7 @@ class ModerationController implements ModerationApi {
             var last = results.get(size - 1);
             page.nextCursor(new PageAnchor(last.getObservedAt(), last.getId()).encode());
         }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
+        return page;
     }
 
     @Override
@@ -356,12 +371,12 @@ class ModerationController implements ModerationApi {
         return owner;
     }
 
-    private record ReviewMaterial(ReportReview preview, UUID asset, boolean approved, String evidence) {}
+    private record ReviewMaterial(String targetType, ReportReview preview, UUID asset, boolean approved, String evidence) {}
 
     // Scope every private field to the target of one currently visible report.
     private ReviewMaterial reviewMaterial(UUID id, boolean includeEvidence) {
         return jdbc.sql("""
-                select detail.title, detail.description, detail.questions,
+                select r.target_type, detail.title, detail.description, detail.questions,
                     photo.id as asset, photo.kind = 'ROUND' as thumbnail, photo.approved_upload,
                     r.observation_key is not null as model_flag, detail.recipient_count,
                     case when :evidence then nullif(jsonb_strip_nulls(jsonb_build_object(
@@ -405,7 +420,7 @@ class ModerationController implements ModerationApi {
                                 row.getBoolean("thumbnail"));
                     preview.source(row.getBoolean("model_flag") ? ModerationCaseSource.MODEL_FLAG : ModerationCaseSource.REPORT)
                             .recipientCount(row.getObject("recipient_count", Integer.class));
-                    return new ReviewMaterial(preview, asset, row.getBoolean("approved_upload"), row.getString("evidence"));
+                    return new ReviewMaterial(row.getString("target_type"), preview, asset, row.getBoolean("approved_upload"), row.getString("evidence"));
                 }).optional().orElseThrow(ModerationController::unavailableReport);
     }
 
@@ -454,6 +469,13 @@ class ModerationController implements ModerationApi {
     @Override
     @Transactional
     public ResponseEntity<ReportReview> reviewReport(UUID id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(reviewCase(id).preview());
+    }
+
+    record CaseDetail(String targetType, ReportReview preview) {}
+
+    @Transactional
+    CaseDetail reviewCase(UUID id) {
         UUID moderator = requireModerator();
         lockActiveModerator(moderator);
         var material = reviewMaterial(id, true);
@@ -465,7 +487,7 @@ class ModerationController implements ModerationApi {
         } else {
             recordAccess(id, moderator, "review");
         }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(material.preview());
+        return new CaseDetail(material.targetType(), material.preview());
     }
 
     @Override
@@ -503,7 +525,7 @@ class ModerationController implements ModerationApi {
             deletions.lockDeletion();
         }
         lockActiveModerator(moderator);
-        if (target.observationKey() != null) lockCurrentFinding(target);
+        var evidence = target.observationKey() == null ? null : lockCurrentFinding(target);
         if (payload.getAction() == ReportResolution.ActionEnum.REMOVE) {
             switch (target.type()) {
                 case "ROUND" -> {
@@ -541,7 +563,7 @@ class ModerationController implements ModerationApi {
             }
         }
         // Keep unread siblings open for follow-up and lock reviewed members in UUID order.
-        int resolved = jdbc.sql("""
+        var categories = jdbc.sql("""
                 with members as (
                     select r.id from reports r where r.resolved_at is null and (r.id = :id or (
                         :grouped and r.observation_key is null and r.target_type = :type and r.target_id = :target
@@ -551,16 +573,18 @@ class ModerationController implements ModerationApi {
                 )
                 update reports set resolved_at = now(), resolved_by = :moderator, action = :action
                 where id in (select id from members) and exists (select 1 from members where id = :id)
+                returning coalesce(category, 'OTHER')
                 """).param("moderator", moderator).param("action", payload.getAction().name()).param("id", id)
                 .param("grouped", singleOwner && target.observationKey() == null)
-                .param("type", target.type()).param("target", target.id()).update();
-        if (resolved == 0) {
+                .param("type", target.type()).param("target", target.id()).query(String.class).list();
+        if (categories.isEmpty()) {
             throw unavailableReport();
         }
+        decisionMetrics.recordAfterCommit(payload.getAction(), categories, evidence);
         return ResponseEntity.noContent().build();
     }
 
-    private void lockCurrentFinding(Target target) {
+    private ModerationEvidence lockCurrentFinding(Target target) {
         String table = switch (target.type()) {
             case "ROUND" -> "rounds";
             case "TEMPLATE" -> "templates";
@@ -576,8 +600,9 @@ class ModerationController implements ModerationApi {
                     """).param("id", target.id()).query(UUID.class).optional();
         }
         // Recheck the specific content revision after concurrent changes to its target have committed.
-        jdbc.sql("select id from moderation_flagged_targets where id=:id").param("id",target.observationKey())
-                .query(UUID.class).optional().orElseThrow(ModerationController::unavailableReport);
+        return jdbc.sql("select result::text from moderation_flagged_targets where id=:id").param("id",target.observationKey())
+                .query((row, index) -> json.readValue(row.getString(1), ModerationEvidence.class))
+                .optional().orElseThrow(ModerationController::unavailableReport);
     }
 
     @Scheduled(fixedDelay = 86_400_000L, initialDelay = 60_000L)

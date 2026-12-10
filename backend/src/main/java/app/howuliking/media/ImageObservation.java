@@ -15,6 +15,10 @@ public record ImageObservation(boolean safe, boolean checked, List<String> categ
             "nudity", "sexual_activity", "suggestive", "violence", "gore", "weapons", "hate_symbols",
             "drugs", "self_harm", "alcohol", "tobacco");
 
+    public static String categoryForMetrics(String category) {
+        return category != null && CANONICAL_CATEGORIES.contains(category) ? category : "unspecified";
+    }
+
     public ImageObservation(boolean safe, boolean checked, List<String> categories) {
         this(safe, checked, categories, Map.of());
     }

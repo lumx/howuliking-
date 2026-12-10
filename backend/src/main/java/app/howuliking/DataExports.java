@@ -226,7 +226,7 @@ class DataExports {
                         or (:filter='ATTENTION' and (e.failure_reason is not null
                             or (e.state='READY' and e.expires_at>now() and e.email_after is not null and e.delivery_issue is not null)
                             or (e.receipt_after is not null and e.receipt_issue is not null)))
-                        or (:filter='SUPPORT' and (e.state='CONTACT_SUPPORT' or (e.state='REVIEW' and e.expires_at<=now()))))
+                        or (:filter in ('SUPPORT','ATTENTION') and (e.state='CONTACT_SUPPORT' or (e.state='REVIEW' and e.expires_at<=now()))))
                     and (cast(:time as timestamptz) is null or (e.requested_at,e.id) < (:time,:cursor))
                 order by e.requested_at desc, e.id desc limit :limit
                 """.formatted(DELIVERY_STATE)).param("reference", reference, java.sql.Types.OTHER).param("filter", filter.name())

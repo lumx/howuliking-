@@ -3,6 +3,7 @@ package app.howuliking;
 import org.springframework.context.annotation.Import;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -127,9 +128,9 @@ class OwnerModerationTest {
         String review = path + "/cases/" + report;
         var page = http.perform(get(review).with(owner)).andExpect(status().isOk())
                 .andExpect(content().string(containsString("&lt;script&gt;Private fixture&lt;/script&gt;")))
-                .andExpect(content().string(containsString("aria-valuetext=\"93.0%, at or above 80% review guide\"")))
-                .andExpect(content().string(containsString("confidence-scale meets-threshold")))
-                .andExpect(content().string(containsString("80% review guide")))
+                .andExpect(content().string(containsString("93.0% confidence")))
+                .andExpect(content().string(containsString("Remove round")))
+                .andExpect(content().string(not(containsString("review guide"))))
                 .andExpect(content().string(containsString("OpenModerate flagged main photo · gore")))
                 .andExpect(content().string(containsString("More details")))
                 .andExpect(content().string(containsString("OpenModerate category scores")))
@@ -172,8 +173,8 @@ class OwnerModerationTest {
         http.perform(get(rules).with(owner)).andExpect(status().isOk())
                 .andExpect(content().string(containsString("Imported matching can find phrases inside words.")))
                 .andExpect(content().string(containsString("Draft rules")))
-                .andExpect(content().string(containsString("Live · Evaluation")))
-                .andExpect(content().string(containsString("Live · Enabled")))
+                .andExpect(content().string(containsString("Live · Count matches")))
+                .andExpect(content().string(containsString("Live · Send to review")))
                 .andExpect(content().string(containsString("Evaluate filters")));
         String revision = json.readTree(http.perform(get("/v1/moderation/rules").with(session(OWNER, "aal1")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("revision").asString();
@@ -182,7 +183,7 @@ class OwnerModerationTest {
                 .param("name0", "Draft fixture").param("phrases0", "sample dangerous phrase")
                 .param("surface0", "ROUND").param("mode0", "FLAG"))
                 .andExpect(status().isOk()).andExpect(content().string(containsString("Missed reviews")))
-                .andExpect(content().string(containsString("Draft · Enabled")));
+                .andExpect(content().string(containsString("Draft · Send to review")));
         http.perform(post(rules).with(owner).cookie(cookie).param("_csrf", csrf)
                 .param("revision", revision).param("rows", "1").param("action", "evaluate")
                 .param("name0", " " + "n".repeat(60)).param("phrases0", "phrase")
@@ -237,7 +238,11 @@ class OwnerModerationTest {
         String path = "/moderation-console/gdpr";
         var owner = access("owner@example.test", "moderation-fixture");
         http.perform(get(path)).andExpect(status().isUnauthorized());
-        var page = http.perform(get(path).with(owner)).andExpect(status().isOk())
+        http.perform(get(path).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Privacy requests needing attention")))
+                .andExpect(content().string(containsString(referral.toString())))
+                .andExpect(content().string(not(containsString(ready.toString()))));
+        var page = http.perform(get(path).param("filter", "ALL").with(owner)).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", containsString("no-store")))
                 .andExpect(content().string(containsString("GDPR export requests")))
                 .andExpect(content().string(containsString("Older requests")))
@@ -352,14 +357,25 @@ class OwnerModerationTest {
                 .andExpect(status().isForbidden());
         http.perform(post(path).with(owner).cookie(cookie).param("_csrf", csrf)
                         .param("caseId", caseId.toString()).param("kind", "ACCESS").param("source", "EMAIL")
+                        .param("receivedOn", received).param("contactReference", "invalid ticket"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("value=\"invalid ticket\"")))
+                .andExpect(content().string(containsString("value=\"" + caseId + "\"")))
+                .andExpect(content().string(containsString("Use a support ticket identifier")));
+        http.perform(post(path).with(owner).cookie(cookie).param("_csrf", csrf)
+                        .param("caseId", caseId.toString()).param("kind", "ACCESS").param("source", "EMAIL")
                         .param("contactReference", "CASE-FIXTURE-1").param("receivedOn", received))
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", path + "/" + caseId));
         http.perform(get(path + "/" + caseId).with(owner)).andExpect(status().isOk())
                 .andExpect(content().string(containsString("Ordinary response target")))
+                .andExpect(content().string(not(containsString("value=\"FULFILLED\""))))
+                .andExpect(content().string(containsString("value=\"WITHDRAWN\"")))
                 .andExpect(content().string(containsString("CASE-FIXTURE-1")));
         http.perform(post(path + "/" + caseId + "/close").with(owner).cookie(cookie).param("_csrf", csrf)
                         .param("disposition", "FULFILLED").param("respondedOn", received).param("confirmResponse", "true"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(content().string(containsString("CASE-FIXTURE-1")))
+                .andExpect(content().string(containsString("value=\"" + received + "\"")));
         http.perform(post(path + "/" + caseId + "/verify").with(owner).cookie(cookie).param("_csrf", csrf)
                         .param("method", "VERIFIED_EMAIL").param("confirmVerification", "true"))
                 .andExpect(status().isSeeOther());
@@ -374,6 +390,10 @@ class OwnerModerationTest {
                         .param("caseId", openCase.toString()).param("kind", "ACCESS").param("source", "EMAIL")
                         .param("contactReference", "CASE-FIXTURE-2").param("receivedOn", received))
                 .andExpect(status().isSeeOther());
+        jdbc.sql("update gdpr_support_cases set received_on=current_date-45, due_on=current_date-15").update();
+        http.perform(get("/moderation-console/gdpr").with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString(path + "/" + openCase)))
+                .andExpect(content().string(not(containsString(path + "/" + caseId))));
         retention.purgeClosedCases();
         assertThat(jdbc.sql("select count(*) from gdpr_support_cases").query(Long.class).single()).isEqualTo(2);
         jdbc.sql("update gdpr_support_cases set closed_at=now()-interval '91 days' where id=:id")
@@ -384,6 +404,7 @@ class OwnerModerationTest {
 
     @Autowired WebApplicationContext context;
     @Autowired JdbcClient jdbc;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @Autowired ObjectMapper json;
     @Autowired GdprSupportCaseRetention retention;
     MockMvc http;
@@ -428,6 +449,14 @@ class OwnerModerationTest {
             report = json.readTree(first.get()).get("id").asString();
             assertThat(json.readTree(second.get()).get("id").asString()).isEqualTo(report);
         }
+        var browser = access("owner@example.test", "moderation-fixture");
+        http.perform(get("/moderation-console").param("source", "FLAGS").with(browser))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("/moderation-console/cases/" + report)))
+                .andExpect(content().string(not(containsString("/flags/" + flag + "/review"))));
+        http.perform(get("/moderation-console").param("source", "REPORTS").with(browser))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("/moderation-console/cases/" + report))));
         var reviewResponse = http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(OWNER,"aal1")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Private fixture wording"))
                 .andExpect(jsonPath("$.source").value("MODEL_FLAG"))
@@ -438,8 +467,11 @@ class OwnerModerationTest {
                 .andExpect(jsonPath("$.evidence.text.matchedRules").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
         assertThat(json.readValue(reviewResponse, ReportReview.class).getEvidence()).isEqualTo(listedFlag.getResult());
+        var decisions = meters.counter("rating.moderation.review.decisions", "source", "text_rule", "category", "phrase_match", "action", "dismiss");
+        double before = decisions.count();
         http.perform(patch("/v1/moderation/reports/{id}",report).with(session(OWNER,"aal1"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"DISMISS\"}")).andExpect(status().isNoContent());
+        assertThat(decisions.count()).isEqualTo(before + 1);
         http.perform(get("/v1/moderation/flags").with(session(OWNER,"aal1"))).andExpect(jsonPath("$.items").isEmpty());
         http.perform(post("/v1/moderation/flags/{id}/review",flag).with(session(OWNER,"aal1"))).andExpect(status().isNotFound());
         assertThat(jdbc.sql("select status from rounds where id=:id").param("id",round).query(String.class).single()).isEqualTo("OPEN");

@@ -13,6 +13,8 @@ On the invited workstation, open **Moderation → GDPR → Exports** and look up
 
 [API contract](../../backend/openapi/openapi.yaml) · [Storage and SMTP configuration](../configuration.md#personal-data-exports)
 
+The browser GDPR console opens on **Needs attention**, with overdue support cases, export failures, email issues and support referrals. **Exports** includes routine requests and exact reference lookup. Expand **Request timeline** for delivery events and download activity. The support case shows the current response target and the outcomes available at its present stage.
+
 ## ZIP format and scope
 
 Extract the ZIP and open **index.html**. The summary works offline and groups records under labelled fields that wrap on a phone. Jump links lead to sections with records. The snapshot time is in UTC.

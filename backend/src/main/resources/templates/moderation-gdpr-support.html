@@ -12,7 +12,7 @@
             </label>
             <button type="submit">Find case</button>
         </form>
-        <details class="panel" th:open="${(supportPrefillExport != null or supportAccountReference != null) and supportPage.items.empty}">
+        <details class="panel" th:open="${formAction == 'create' or (supportPrefillExport != null or supportAccountReference != null) and supportPage.items.empty}">
             <summary>Record a request</summary>
             <p class="muted">Use the original receipt date in Amsterdam. Keep identifying information, verification evidence and correspondence in your support records under the support retention policy.</p>
             <form method="post" th:action="@{/moderation-console/gdpr/support}">
@@ -22,36 +22,43 @@
                         <select name="kind" required>
                             <option value="" th:selected="${supportAccountReference == null}">Choose a request type</option>
                             <option th:each="kind : ${supportKinds}" th:value="${kind.name()}" th:text="${kind.label()}"
-                                    th:selected="${supportAccountReference != null and kind.name() == 'ERASURE'}"></option>
+                                    th:selected="${submitted != null ? submitted.get('kind') == kind.name() : supportAccountReference != null and kind.name() == 'ERASURE'}"></option>
                         </select>
+                        <small class="destructive" th:if="${errorField == 'kind'}" th:text="${error}"></small>
                     </label>
                     <label>Original receipt date
-                        <input type="date" name="receivedOn" required th:max="${supportToday}">
+                        <input type="date" name="receivedOn" required th:max="${supportToday}" th:value="${submitted?.get('receivedOn')}">
+                        <small class="destructive" th:if="${errorField == 'receivedOn'}" th:text="${error}"></small>
                     </label>
                     <label>Intake channel
                         <select name="source" required>
                             <option value="">Choose an intake channel</option>
-                            <option th:each="source : ${supportSources}" th:value="${source.name()}" th:text="${source.label()}"></option>
+                            <option th:each="source : ${supportSources}" th:selected="${submitted?.get('source') == source.name()}" th:value="${source.name()}" th:text="${source.label()}"></option>
                         </select>
+                        <small class="destructive" th:if="${errorField == 'source'}" th:text="${error}"></small>
                     </label>
                     <label>Access scope
                         <select name="accessScope">
-                            <option th:each="scope : ${supportAccessScopes}" th:value="${scope.name()}" th:text="${scope.label()}"></option>
+                            <option th:each="scope : ${supportAccessScopes}" th:selected="${submitted?.get('accessScope') == scope.name()}" th:value="${scope.name()}" th:text="${scope.label()}"></option>
                         </select>
                         <small class="muted">Applies to access requests. Use a narrower scope when the requester specifies it.</small>
+                        <small class="destructive" th:if="${errorField == 'accessScope'}" th:text="${error}"></small>
                     </label>
                     <label>Support ticket reference
                         <input type="text" name="contactReference" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,39}"
-                               autocomplete="off" spellcheck="false">
+                               autocomplete="off" spellcheck="false" th:value="${submitted?.get('contactReference')}">
                         <small class="muted">Required when there is no app reference. Enter an opaque ticket identifier.</small>
+                        <small class="destructive" th:if="${errorField == 'contactReference'}" th:text="${error}"></small>
                     </label>
                     <label>Export reference, if applicable
-                        <input type="text" name="exportReference" maxlength="36" th:value="${supportPrefillExport}"
-                               autocomplete="off" spellcheck="false">
+                        <input type="text" name="exportReference" maxlength="36"
+                               autocomplete="off" spellcheck="false" th:value="${submitted != null ? submitted.get('exportReference') : supportPrefillExport}">
+                        <small class="destructive" th:if="${errorField == 'exportReference'}" th:text="${error}"></small>
                     </label>
                     <label>Deletion reference, if applicable
-                        <input type="text" name="erasureReference" maxlength="36" th:value="${supportAccountReference}"
-                               autocomplete="off" spellcheck="false">
+                        <input type="text" name="erasureReference" maxlength="36"
+                               autocomplete="off" spellcheck="false" th:value="${submitted != null ? submitted.get('erasureReference') : supportAccountReference}">
+                        <small class="destructive" th:if="${errorField == 'erasureReference'}" th:text="${error}"></small>
                     </label>
                 </div>
                 <button class="primary" type="submit">Record request</button>
@@ -88,7 +95,7 @@
             <h2 id="gdpr-case-intake">Request received</h2>
             <div class="item-title">
                 <strong th:text="${item.kind.label()}"></strong>
-                <span class="badge tone-muted" th:text="${item.stage()}"></span>
+                <span class="badge tone-muted" th:text="${needsRevocation == true ? 'Revoke active export' : item.stage()}"></span>
                 <span class="badge tone-bad" th:if="${item.overdue(supportToday)}"
                       th:text="${item.resolution == null ? 'Past target' : 'Responded after target'}"></span>
             </div>
@@ -122,14 +129,16 @@
                 <label>Verification method
                     <select name="method" required>
                         <option value="">Choose a method</option>
-                        <option th:each="method : ${supportVerificationMethods}" th:value="${method.name()}" th:text="${method.label()}"></option>
+                        <option th:each="method : ${supportVerificationMethods}" th:selected="${submitted?.get('method') == method.name()}" th:value="${method.name()}" th:text="${method.label()}"></option>
                     </select>
+                    <small class="destructive" th:if="${errorField == 'method'}" th:text="${error}"></small>
                 </label>
                 <label th:if="${item.exportReference != null or item.erasureReference != null}">Verified account reference
-                    <input type="text" name="verifiedAccount" maxlength="36" autocomplete="off" spellcheck="false">
+                    <input type="text" name="verifiedAccount" maxlength="36" autocomplete="off" spellcheck="false" th:value="${submitted?.get('verifiedAccount')}">
                     <small class="muted">Use the independently verified account UUID to match a linked request.</small>
+                    <small class="destructive" th:if="${errorField == 'verifiedAccount'}" th:text="${error}"></small>
                 </label>
-                <label><input type="checkbox" name="confirmVerification" value="true" required> I verified the requester through support.</label>
+                <label><input type="checkbox" name="confirmVerification" value="true" required th:checked="${submitted?.get('confirmVerification') == 'true'}"> I verified the requester through support.</label>
                 <button type="submit">Record verification</button>
             </form>
             <p th:if="${item.verification == null and item.resolution != null}" class="muted">Identity verification was unresolved at closure.</p>
@@ -143,7 +152,7 @@
                 <p th:text="|${item.extension.reason.label()} · Requester notified ${#temporals.format(item.extension.notifiedOn, 'd MMM uuuu')}|"></p>
                 <p class="item-meta" th:insert="~{:: audit(${item.extension.recorded})}"></p>
             </th:block>
-            <details th:if="${item.extension == null and item.resolution == null}">
+            <details th:if="${item.extension == null and item.resolution == null}" th:open="${formAction == 'extend'}">
                 <summary>Record an extension notice</summary>
                 <p class="muted">Send the requester the reasons for any necessary extension within the original response period, then record the notice here.</p>
                 <form method="post" th:action="@{/moderation-console/gdpr/support/{id}/extend(id=${item.id})}">
@@ -151,19 +160,22 @@
                         <label>Reason
                             <select name="reason" required>
                                 <option value="">Choose a reason</option>
-                                <option th:each="reason : ${supportExtensionReasons}" th:value="${reason.name()}" th:text="${reason.label()}"></option>
+                                <option th:each="reason : ${supportExtensionReasons}" th:selected="${submitted?.get('reason') == reason.name()}" th:value="${reason.name()}" th:text="${reason.label()}"></option>
                             </select>
+                            <small class="destructive" th:if="${errorField == 'reason'}" th:text="${error}"></small>
                         </label>
                         <label>Extended response target
                             <input type="date" name="extendedDueOn" required th:min="${item.dueOn.plusDays(1)}"
-                                   th:max="${item.receivedOn.plusMonths(3)}">
+                                   th:max="${item.receivedOn.plusMonths(3)}" th:value="${submitted?.get('extendedDueOn')}">
+                            <small class="destructive" th:if="${errorField == 'extendedDueOn'}" th:text="${error}"></small>
                         </label>
                         <label>Notice sent on
                             <input type="date" name="notifiedOn" required th:min="${item.receivedOn}"
-                                   th:max="${supportToday.isBefore(item.dueOn) ? supportToday : item.dueOn}">
+                                   th:max="${supportToday.isBefore(item.dueOn) ? supportToday : item.dueOn}" th:value="${submitted?.get('notifiedOn')}">
+                            <small class="destructive" th:if="${errorField == 'notifiedOn'}" th:text="${error}"></small>
                         </label>
                     </div>
-                    <label><input type="checkbox" name="confirmNotice" value="true" required> I notified the requester of the extension and the reasons.</label>
+                    <label><input type="checkbox" name="confirmNotice" value="true" required th:checked="${submitted?.get('confirmNotice') == 'true'}"> I notified the requester of the extension and the reasons.</label>
                     <button type="submit">Record extension</button>
                 </form>
             </details>
@@ -173,9 +185,9 @@
             <h2 id="gdpr-case-revoke">Download revocation</h2>
             <p th:if="${item.revocation != null}" class="item-meta" th:insert="~{:: audit(${item.revocation})}"></p>
             <p th:if="${item.revocation == null and item.verification == null}">Verify the requester before revoking their export.</p>
-            <form th:if="${item.revocation == null and item.verification != null and item.resolution == null}"
+            <form th:if="${needsRevocation}"
                   method="post" th:action="@{/moderation-console/gdpr/support/{id}/revoke(id=${item.id})}">
-                <label><input type="checkbox" name="confirmRevocation" value="true" required> Revoke all download links for the linked export.</label>
+                <label><input type="checkbox" name="confirmRevocation" value="true" required th:checked="${submitted?.get('confirmRevocation') == 'true'}"> Revoke all download links for the linked export.</label>
                 <button class="destructive" type="submit">Revoke export</button>
             </form>
         </section>
@@ -187,6 +199,8 @@
                 <p class="item-meta" th:insert="~{:: audit(${item.resolution.recorded})}"></p>
             </th:block>
             <th:block th:if="${item.resolution == null}">
+                <p th:if="${item.verification == null and item.kind.name() != 'UNEXPECTED_EXPORT'}">Verify identity to record a fulfilled, partial or declined response.</p>
+                <p th:if="${needsRevocation}">Revoke the active export before recording a resolved outcome.</p>
                 <p th:if="${item.kind.name() == 'ACCESS'}">Check which records and processing information the requester should receive. Review other people’s information before delivering additional records through support.</p>
                 <p th:if="${item.kind.name() == 'ERASURE'}">Check erasure progress and the applicable retention information before replying.</p>
                 <p th:if="${item.kind.name() == 'OTHER_RIGHTS'}">Use the support record to confirm the right exercised and the action or explanation to provide.</p>
@@ -198,17 +212,16 @@
                             <select required name="disposition">
                                 <option value="">Choose an outcome</option>
                                 <option th:each="outcome : ${supportDispositions}"
-                                        th:if="${item.kind.name() == 'UNEXPECTED_EXPORT'
-                                            ? outcome.name() == 'SECURITY_RESOLVED' or outcome.name() == 'WITHDRAWN' or outcome.name() == 'IDENTITY_UNVERIFIED'
-                                            : outcome.name() != 'SECURITY_RESOLVED'}"
-                                        th:value="${outcome.name()}" th:text="${outcome.label()}"></option>
+                                        th:selected="${submitted?.get('disposition') == outcome.name()}" th:value="${outcome.name()}" th:text="${outcome.label()}"></option>
                             </select>
+                            <small class="destructive" th:if="${errorField == 'disposition'}" th:text="${error}"></small>
                         </label>
                         <label>Response or withdrawal date
-                            <input type="date" name="respondedOn" required th:min="${item.receivedOn}" th:max="${supportToday}">
+                            <input type="date" name="respondedOn" required th:min="${item.receivedOn}" th:max="${supportToday}" th:value="${submitted?.get('respondedOn')}">
+                            <small class="destructive" th:if="${errorField == 'respondedOn'}" th:text="${error}"></small>
                         </label>
                     </div>
-                    <label><input type="checkbox" name="confirmResponse" value="true" required> I recorded the response or withdrawal in support.</label>
+                    <label><input type="checkbox" name="confirmResponse" value="true" required th:checked="${submitted?.get('confirmResponse') == 'true'}"> I recorded the response or withdrawal in support.</label>
                     <button class="primary" type="submit">Record outcome and close</button>
                 </form>
             </th:block>
