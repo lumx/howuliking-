@@ -33,6 +33,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import software.amazon.awssdk.core.exception.SdkException;
 
 @Component
 class MediaUploadJob {
@@ -60,7 +61,6 @@ class MediaUploadJob {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final AtomicBoolean cleaning = new AtomicBoolean();
     private final AtomicBoolean reconciling = new AtomicBoolean();
-    private String continuation;
 
     MediaUploadJob(MediaUploads uploads, ObjectStore storage, StagingCleanup stagingCleanup, ContentScreeningService screening,
                    ShadowModeration shadow, VisualShadow visualShadow, PublicationModerationService publicationModeration,
@@ -325,7 +325,10 @@ class MediaUploadJob {
 
     // Catch writes that arrived after an expired attempt was already swept.
     private void reconcileApprovedPage() {
-        var page = storage.approvedObjects(continuation);
+        record Cursor(String afterKey, long revision) {}
+        var cursor = jdbc.sql("select after_key, revision from approved_photo_sweep where singleton")
+                .query((row, index) -> new Cursor(row.getString("after_key"), row.getLong("revision"))).single();
+        var page = storage.approvedObjects(cursor.afterKey());
         var cutoff = clock.instant().minus(Duration.ofDays(1));
         var candidates = new HashMap<String, UUID>();
         for (var object : page.contents()) {
@@ -346,10 +349,21 @@ class MediaUploadJob {
                     union select id from media_upload_attempts where id in (:ids)
                     """).param("ids", Set.copyOf(candidates.values())).query(UUID.class).list());
             candidates.forEach((key, id) -> {
-                if (!retained.contains(id)) storage.deleteKey(key);
+                if (retained.contains(id)) return;
+                try {
+                    storage.deleteKey(key);
+                } catch (SdkException failure) {
+                    log.warn("Orphan photo deletion deferred until next scan (exception={})", failure.getClass().getSimpleName());
+                }
             });
         }
-        continuation = page.nextContinuationToken();
+        String next = Boolean.TRUE.equals(page.isTruncated()) ? page.contents().getLast().key() : "";
+        if (next.equals(cursor.afterKey())) return;
+        // A slower worker may finish after another instance has already advanced the scan.
+        jdbc.sql("""
+                update approved_photo_sweep set after_key=:next, revision=revision+1
+                where singleton and revision=:revision
+                """).param("next", next).param("revision", cursor.revision()).update();
     }
 
     private static Garbage garbage(java.sql.ResultSet row, int index) throws java.sql.SQLException {

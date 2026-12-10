@@ -163,9 +163,9 @@ public class MediaStorageConfiguration {
             storedMedia.deleteStaging(id, thumbnail);
         }
 
-        ListObjectsV2Response approvedObjects(String continuation) {
+        ListObjectsV2Response approvedObjects(String afterKey) {
             return telemetry.measure("s3.list_approved", () -> client.listObjectsV2(
-                    request -> request.bucket(bucket).prefix(APPROVED).maxKeys(100).continuationToken(continuation)));
+                    request -> request.bucket(bucket).prefix(APPROVED).maxKeys(100).startAfter(afterKey.isEmpty() ? null : afterKey)));
         }
 
         void deleteKey(String key) {

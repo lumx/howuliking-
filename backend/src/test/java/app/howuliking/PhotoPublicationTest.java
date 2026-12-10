@@ -23,8 +23,14 @@ import app.howuliking.generated.model.MediaUploadStatus;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.test.util.ReflectionTestUtils;
 import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,6 +38,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -42,6 +50,64 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class PhotoPublicationTest extends AppFlowFixture {
+    @Test
+    void approvedSweepResumesAfterFailureAndPreservesOwnedObjects() throws Exception {
+        UUID owner = profile("sweepowner");
+        UUID asset = UUID.randomUUID();
+        jdbc.sql("insert into media_assets(id,owner_id,kind,ready) values (:id,:owner,'ROUND',true)")
+                .param("id", asset).param("owner", owner).update();
+        Instant old = Instant.now().minusSeconds(90_000);
+        String failedKey = "approved/" + UUID.randomUUID() + ".jpg";
+        String ownedKey = "approved/" + asset + ".jpg";
+        String laterKey = "approved/" + UUID.randomUUID() + ".jpg";
+        var firstPage = ListObjectsV2Response.builder().isTruncated(true).contents(
+                S3Object.builder().key(failedKey).lastModified(old).build(),
+                S3Object.builder().key(ownedKey).lastModified(old).build()).build();
+        var lastPage = ListObjectsV2Response.builder().isTruncated(false).contents(
+                S3Object.builder().key(laterKey).lastModified(old).build()).build();
+        var starts = new ArrayList<String>();
+        doAnswer(call -> {
+            String after = call.<ListObjectsV2Request>getArgument(0).startAfter();
+            starts.add(after);
+            return after == null ? firstPage : lastPage;
+        }).when(storage).listObjectsV2(any(ListObjectsV2Request.class));
+        var deletes = new ArrayList<String>();
+        doAnswer(call -> {
+            String key = call.<DeleteObjectRequest>getArgument(0).key();
+            deletes.add(key);
+            if (deletes.size() == 1) throw SdkClientException.create("temporary storage failure");
+            return DeleteObjectResponse.builder().build();
+        }).when(storage).deleteObject(any(DeleteObjectRequest.class));
+
+        var job = context.getBean("mediaUploadJob");
+        for (int page = 0; page < 3; page++) ReflectionTestUtils.invokeMethod(job, "reconcileApprovedPage");
+        assertThat(starts).containsExactly(null, ownedKey, null);
+        assertThat(deletes).containsExactly(failedKey, laterKey, failedKey);
+        jdbc.sql("update approved_photo_sweep set after_key='' where singleton").update();
+    }
+
+    @Test
+    void approvedSweepContinuesFromAStoredKeyAfterThatObjectWasDeleted() {
+        String previousKey = "approved/ffffffff-ffff-ffff-ffff-fffffffffff0.jpg";
+        String remainingKey = "approved/ffffffff-ffff-ffff-ffff-fffffffffff1.jpg";
+        storage.putObject(request -> request.bucket(PHOTO_BUCKET).key(remainingKey),
+                RequestBody.fromBytes(new byte[]{1}));
+        try {
+            jdbc.sql("update approved_photo_sweep set after_key=:previous where singleton")
+                    .param("previous", previousKey).update();
+            ReflectionTestUtils.invokeMethod(context.getBean("mediaUploadJob"), "reconcileApprovedPage");
+            verify(storage).listObjectsV2(argThat(
+                    (ListObjectsV2Request request) -> previousKey.equals(request.startAfter()) && "approved/".equals(request.prefix())));
+            assertThat(jdbc.sql("select after_key from approved_photo_sweep where singleton")
+                    .query(String.class).single()).isEmpty();
+            assertThat(storage.headObject(request -> request.bucket(PHOTO_BUCKET).key(remainingKey)).contentLength())
+                    .isEqualTo(1L);
+        } finally {
+            storage.deleteObject(request -> request.bucket(PHOTO_BUCKET).key(remainingKey));
+            jdbc.sql("update approved_photo_sweep set after_key='' where singleton").update();
+        }
+    }
+
     @Test
     void reservesAnOwnerOnlyBackgroundUploadAndReplaysTheSameJob() throws Exception {
         UUID owner = profile("backgroundphoto");
