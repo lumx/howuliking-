@@ -4,7 +4,7 @@ export const feedViews = { active: 'To vote', rounds: 'My rounds' } as const;
 export type HomeView = keyof typeof feedViews;
 
 export type RoundFilters = { view: 'rounds'; status: RoundStatusFilter; sort: RoundSort; includeHidden: boolean; year?: number; month?: number };
-export type VotingFilters = { view: 'active'; status: RoundStatusFilter; sort: VotingSort };
+type VotingFilters = { view: 'active'; status: RoundStatusFilter; sort: VotingSort };
 export type HomeFilters = RoundFilters | VotingFilters;
 
 export const defaultRoundFilters: RoundFilters = { view: 'rounds', status: 'ALL', sort: 'DATE', includeHidden: false };

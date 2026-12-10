@@ -1,7 +1,7 @@
 import type { PhotoStroke } from './photo-ink';
 
-export type PhotoShape = 'original' | 'wide' | 'square' | 'portrait';
-export type PhotoRotation = 0 | 90 | 180 | 270;
+type PhotoShape = 'original' | 'wide' | 'square' | 'portrait';
+type PhotoRotation = 0 | 90 | 180 | 270;
 export type PhotoSize = { width: number; height: number };
 
 export type PhotoFrame = {
@@ -22,7 +22,7 @@ export type PhotoFrame = {
 };
 
 export type PhotoRect = PhotoSize & { x: number; y: number };
-export type FrameTarget = 'detail' | 'thumb';
+type FrameTarget = 'detail' | 'thumb';
 export const HOME_POSTER_HEIGHT = 150;
 export const MIN_FRAME_ZOOM = 0.1;
 export const MAX_FRAME_ZOOM = 3;
@@ -62,7 +62,7 @@ export function isPhotoFrame(value: unknown): value is PhotoFrame {
     && [frame.x, frame.y, frame.thumbX, frame.thumbY].every((position) => typeof position === 'number' && position >= 0 && position <= 1);
 }
 
-export function cropInside(parent: PhotoRect, aspect: number, zoom: number, x: number, y: number): PhotoRect {
+function cropInside(parent: PhotoRect, aspect: number, zoom: number, x: number, y: number): PhotoRect {
   const width = Math.min(parent.width, parent.height * aspect) / zoom;
   const height = width / aspect;
   const horizontalSlack = parent.width - width;
