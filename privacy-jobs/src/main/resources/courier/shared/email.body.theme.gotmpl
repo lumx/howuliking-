@@ -5,14 +5,14 @@
       .email-ink { color: #FBF9EE !important; }
       .email-muted { color: #C3C2CA !important; }
       .email-accent { color: #FFDF28 !important; }
-      .email-code { background-color: #FFE600 !important; color: #211D13 !important; }
+      .email-code { background-color: #211D13 !important; color: #FFE600 !important; }
       .email-link { color: #BBC4FF !important; }
     }
   </style>
 {{- end -}}
 
 {{- define "email.code" -}}
-<p style="margin:0 0 8px;font-size:16px;line-height:24px">Verification code: <strong class="email-code" style="display:inline-block;padding:4px 12px;background-color:#FFE600;color:#211D13;border-radius:8px;font-family:Consolas,Menlo,monospace;font-size:28px;line-height:36px;font-weight:700;white-space:nowrap">{{ .Code }}</strong></p>
+<p style="margin:0 0 8px;font-size:16px;line-height:24px">Verification code: <strong class="email-code" style="display:inline-block;padding:4px 12px;background-color:#211D13;color:#FFE600;border-radius:8px;font-family:Consolas,Menlo,monospace;font-size:28px;line-height:36px;font-weight:700;white-space:nowrap">{{ .Code }}</strong></p>
 <p class="email-muted" style="margin:0 0 20px;color:#565560;font-size:15px;line-height:22px">Expires in <strong class="email-ink" style="color:#191922">{{ .ExpiresInMinutes }} minutes</strong>.</p>
 {{- end -}}
 
