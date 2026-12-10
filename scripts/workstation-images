@@ -47,7 +47,7 @@ MONITORING = ("prometheus", "grafana", "loki", "tempo", "alloy", "alertmanager",
 MONITORING_CONTEXTS = {"grafana": "config/images/grafana", "tempo": "config/images/tempo"}
 
 
-def build(directory, monitoring=False):
+def build(directory, monitoring=False, with_privacy_worker=False):
     if directory.exists():
         raise SystemExit("Choose a fresh output directory")
     directory.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +56,10 @@ def build(directory, monitoring=False):
         stage.mkdir()
         values = {}
         defaults = (ROOT / "config/benchmarks/workstation/chart/values.yaml").read_text()
-        for name in (MONITORING if monitoring else NAMES):
+        components = list(MONITORING if monitoring else NAMES)
+        if with_privacy_worker:
+            components.append("privacy-worker")
+        for name in components:
             tag = f"localhost/howuliking-live-{name}:candidate"
             archive = stage / f"{name}.oci"
             upstream = monitoring and name not in MONITORING_CONTEXTS
@@ -76,7 +79,7 @@ def build(directory, monitoring=False):
                 run("podman", "pull", "--platform", "linux/amd64", PGDOG)
                 run("podman", "tag", PGDOG, tag)
             else:
-                context = ["--target", TARGETS[name], "."] if name in TARGETS else [
+                context = ["--target", TARGETS.get(name, name), "."] if name in TARGETS or name == "privacy-worker" else [
                     MONITORING_CONTEXTS[name] if monitoring else CONTEXTS[name]]
                 host_options = []
                 if platform.system() == "Darwin" and platform.machine() == "arm64" and name in {"nginx", "redis", "kratos", "grafana", "tempo", "storage"}:
@@ -91,7 +94,10 @@ def build(directory, monitoring=False):
                 run("podman", "save", "--format", "oci-archive", "-o", archive, tag)
             _, digest, _ = metadata(archive)
             values[name] = f"howuliking.invalid/{name}@{digest}"
-        finish_bundle(stage, directory, {"images": values})
+        overrides = {"images": values}
+        if with_privacy_worker:
+            overrides["production"] = {"privacyWorkerImage": values.pop("privacy-worker")}
+        finish_bundle(stage, directory, overrides)
 
 
 def finish_bundle(stage, directory, values):
@@ -145,14 +151,20 @@ def install(directory):
     if set(values) not in (set(NAMES), set(NAMES) - {"ppocr"}, set(MONITORING), {"kratos", "openbao"}, {"kratos", "openbao", "nginx"}):
         raise ValueError("Incomplete or unexpected image set")
     expected = identity_values(values) if "openbao" in values else {"images": values}
+    worker = overrides.get("production", {}).get("privacyWorkerImage")
+    if worker and set(values) == set(NAMES):
+        expected["production"] = {"privacyWorkerImage": worker}
     if overrides != expected:
         raise ValueError("Image bundle contains unexpected Helm settings")
     imports = []
-    for name in values:
+    references = dict(values)
+    if worker:
+        references["privacy-worker"] = worker
+    for name in references:
         archive = directory / f"{name}.oci"
         tag, digest, _ = metadata(archive)
         reference = f"howuliking.invalid/{name}@{digest}"
-        if values[name] != reference:
+        if references[name] != reference:
             raise ValueError(f"Image digest mismatch for {name}")
         imports.append((archive, tag, reference))
     for archive, tag, reference in imports:
@@ -165,8 +177,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["build", "monitoring", "install"])
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--with-privacy-worker", action="store_true", help="include the independent privacy worker in a backend build")
     args = parser.parse_args()
+    if args.with_privacy_worker and args.action != "build":
+        parser.error("--with-privacy-worker applies to build")
     if args.action == "install":
         install(args.directory.resolve())
     else:
-        build(args.directory.resolve(), monitoring=args.action == "monitoring")
+        build(args.directory.resolve(), monitoring=args.action == "monitoring", with_privacy_worker=args.with_privacy_worker)

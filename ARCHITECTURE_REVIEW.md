@@ -4,6 +4,18 @@ The [invited beta architecture](#persistent-workstation-for-invited-and-public-r
 
 The Fedora 45 follow-up exercised the authorization boundary from a physical Android voter. Group averages disappeared when participation dropped below three, and the removed voter lost access to the round, results and both photo sizes. [Handset and primary-database evidence](docs/runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
 
+## Invited beta review on 10 December 2026
+
+| Area | Finding and change |
+| --- | --- |
+| Release baseline | The automatic-export source and signed Android build 25 came from different commits. The candidate combines automatic delivery with build 25’s verification-email purpose and status refresh. The operator compares both the installed release and previous signed APK before packaging. |
+| Activity and privacy | V73 checks export ownership, state and expiry in the shared Activity view. An expired or revoked archive disappears from the feed and unread count on the next read. The cleanup worker can continue on its own schedule. |
+| Mobile lifecycle | Leaving a download screen cancels its private transfer. An access denial clears cached status, while a temporary network failure allows another status check. A late decline or deletion response cannot navigate away from the destination a user has since opened. |
+| Moderation | The browser, desktop editor and service validate the rule limits at their entry points. The desktop suite now runs in CI and in the full project check. [Console rules](apps/moderation/README.md#text-rules) |
+| Packaging | The backend image bundle can include the independent privacy worker for native K3s. Both worker roles use one pinned digest. The installer verifies that digest before importing any images. [Privacy worker](docs/runbooks/privacy-worker.md) |
+
+The release record distinguishes service tests, synthetic operator and account flows, and signed Android upgrade checks. [Workstation release evidence](docs/adr/done/workstation-release-evidence.md)
+
 ## Android whole-flow follow-up
 
 All 25 route files and three layouts were reviewed by user journey. The walkthrough used an Android 16 emulator (API 36), the local release build, signed accounts, Kratos, Mailpit and S3Mock. The emulator ran successive builds as fixes landed. The final APK has SHA-256 prefix `d339997438934de6` and returned a signed-out Profile link to Profile after authentication. On the same build, a failed cold profile read showed account recovery. Retrying reopened Home. [Route tree](apps/mobile/app) · [Interactive design gallery](docs/design/screen-gallery.html)

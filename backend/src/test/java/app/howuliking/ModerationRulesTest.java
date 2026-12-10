@@ -3,6 +3,7 @@ package app.howuliking;
 import org.springframework.context.annotation.Import;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -11,6 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
+import app.howuliking.media.ModerationTextRules;
 import app.howuliking.generated.model.ModerationRuleMode;
 import app.howuliking.generated.model.ModerationRuleMatchStrategy;
 import app.howuliking.generated.model.ModerationRuleSurface;
@@ -28,6 +30,7 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -71,6 +74,8 @@ class ModerationRulesTest {
     @Autowired WebApplicationContext context;
     @Autowired JdbcClient jdbc;
     @Autowired AccountErasureJobs erasures;
+    @Autowired ModerationTextRules textRules;
+    @Autowired TransactionTemplate transactions;
     @Autowired ObjectMapper json;
     @MockitoBean TaskScheduler scheduler;
     @MockitoBean StringRedisTemplate redis;
@@ -115,6 +120,62 @@ class ModerationRulesTest {
         jdbc.sql("update accounts set suspended_at=now() where id=:id").param("id", OWNER).update();
         http.perform(get(RULES).with(owner())).andExpect(status().isForbidden());
         http.perform(evaluation(0, proposed).with(owner())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void ownerApiEnforcesTheSameNameAndPhraseLimitsAsTheRuleEditors() throws Exception {
+        http.perform(activation(0, List.of(rule(UUID.randomUUID(), "n".repeat(61), "COUNT",
+                        List.of("ROUND"), "phrase"))).with(owner()))
+                .andExpect(status().isBadRequest());
+        http.perform(activation(0, List.of(rule(UUID.randomUUID(), "Long phrase", "COUNT",
+                        List.of("ROUND"), "p".repeat(121)))).with(owner()))
+                .andExpect(status().isBadRequest());
+        var tooManyPhrases = new Rule(UUID.randomUUID(), "Too many phrases", "COUNT", List.of("ROUND"),
+                Collections.nCopies(129, "phrase"));
+        http.perform(activation(0, List.of(tooManyPhrases)).with(owner()))
+                .andExpect(status().isBadRequest());
+        var overlongAstral = new Rule(UUID.randomUUID(), "😀".repeat(31), "COUNT", List.of("ROUND"),
+                List.of("a" + "🚀".repeat(60) + "b"));
+        http.perform(activation(0, List.of(overlongAstral)).with(owner())).andExpect(status().isBadRequest());
+        assertThat(jdbc.sql("select count(*) from moderation_text_rule_revisions").query(Long.class).single()).isZero();
+
+        var boundary = new Rule(UUID.randomUUID(), "n".repeat(60), "COUNT", List.of("ROUND"),
+                Collections.nCopies(128, "p".repeat(120)));
+        http.perform(activation(0, List.of(boundary)).with(owner())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(1));
+        var astralBoundary = new Rule(UUID.randomUUID(), "😀".repeat(30), "COUNT", List.of("ROUND"),
+                List.of("a" + "🚀".repeat(59) + "b"));
+        http.perform(activation(1, List.of(astralBoundary)).with(owner())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(2));
+    }
+
+    @Test
+    void serviceCountsRawRuleLengthsByUtf16CodeUnitBeforeTrimming() {
+        var overlongPaddedName = new ModerationTextRule(UUID.randomUUID(), " " + "n".repeat(60),
+                ModerationRuleMode.COUNT, List.of(ModerationRuleSurface.ROUND), List.of("phrase"));
+        assertThatThrownBy(() -> textRules.activate(OWNER,
+                new ModerationRulesUpdate().expectedRevision(0L).rules(List.of(overlongPaddedName))))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.code()).isEqualTo("INVALID_MODERATION_RULES"));
+
+        var overlongPaddedPhrase = new ModerationTextRule(UUID.randomUUID(), "Phrase rule",
+                ModerationRuleMode.COUNT, List.of(ModerationRuleSurface.ROUND), List.of(" " + "p".repeat(120)));
+        assertThatThrownBy(() -> textRules.activate(OWNER,
+                new ModerationRulesUpdate().expectedRevision(0L).rules(List.of(overlongPaddedPhrase))))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.code()).isEqualTo("INVALID_MODERATION_RULES"));
+
+        var overlongUnicode = new ModerationTextRule(UUID.randomUUID(), "😀".repeat(31),
+                ModerationRuleMode.COUNT, List.of(ModerationRuleSurface.ROUND), List.of("a" + "🚀".repeat(60) + "b"));
+        assertThatThrownBy(() -> textRules.activate(OWNER,
+                new ModerationRulesUpdate().expectedRevision(0L).rules(List.of(overlongUnicode))))
+                .isInstanceOfSatisfying(ApiFailure.class, failure ->
+                        assertThat(failure.code()).isEqualTo("INVALID_MODERATION_RULES"));
+
+        var astralBoundary = new ModerationTextRule(UUID.randomUUID(), "😀".repeat(30), ModerationRuleMode.COUNT,
+                List.of(ModerationRuleSurface.ROUND), List.of("a" + "🚀".repeat(59) + "b"));
+        var update = new ModerationRulesUpdate().expectedRevision(0L).rules(List.of(astralBoundary));
+        assertThat(transactions.execute(status -> textRules.activate(OWNER, update).getRevision())).isEqualTo(1L);
     }
 
     @Test

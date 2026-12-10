@@ -345,6 +345,14 @@ class DataExportFlowTest {
         String key = storageKey(request);
         jdbc.sql("update data_exports set expires_at=now()-interval '1 second' where id=:id").param("id", request).update();
         jdbc.sql("update data_export_objects set purge_at=now() where export_id=:id").param("id", request).update();
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").param("includeDataExports", "true")
+                .with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
+        jdbc.sql("update data_exports set state='EXPIRED', expires_at=now()+interval '1 day' where id=:id")
+                .param("id", request).update();
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").param("includeDataExports", "true")
+                .with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(0));
         http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
                 .with(actor(owner, false, false))).andExpect(status().isNotFound());
         http.perform(post(EXPORT + "/{id}/link-open", request).header(TOKEN_HEADER, token)

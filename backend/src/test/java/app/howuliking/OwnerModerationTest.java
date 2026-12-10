@@ -183,6 +183,26 @@ class OwnerModerationTest {
                 .param("surface0", "ROUND").param("mode0", "FLAG"))
                 .andExpect(status().isOk()).andExpect(content().string(containsString("Missed reviews")))
                 .andExpect(content().string(containsString("Draft · Enabled")));
+        http.perform(post(rules).with(owner).cookie(cookie).param("_csrf", csrf)
+                .param("revision", revision).param("rows", "1").param("action", "evaluate")
+                .param("name0", " " + "n".repeat(60)).param("phrases0", "phrase")
+                .param("surface0", "ROUND").param("mode0", "COUNT"))
+                .andExpect(status().isBadRequest());
+        http.perform(post(rules).with(owner).cookie(cookie).param("_csrf", csrf)
+                .param("revision", revision).param("rows", "1").param("action", "evaluate")
+                .param("name0", "Phrase rule").param("phrases0", " " + "p".repeat(120))
+                .param("surface0", "ROUND").param("mode0", "COUNT"))
+                .andExpect(status().isBadRequest());
+        http.perform(post(rules).with(owner).cookie(cookie).param("_csrf", csrf)
+                .param("revision", revision).param("rows", "1").param("action", "evaluate")
+                .param("name0", "😀".repeat(31)).param("phrases0", "a" + "🚀".repeat(60) + "b")
+                .param("surface0", "ROUND").param("mode0", "COUNT"))
+                .andExpect(status().isBadRequest());
+        http.perform(post(rules).with(owner).cookie(cookie).param("_csrf", csrf)
+                .param("revision", revision).param("rows", "1").param("action", "evaluate")
+                .param("name0", "😀".repeat(30)).param("phrases0", "a" + "🚀".repeat(59) + "b")
+                .param("surface0", "ROUND").param("mode0", "COUNT"))
+                .andExpect(status().isOk()).andExpect(content().string(containsString("Filter evaluation")));
         jdbc.sql("update accounts set suspended_at=now() where id=:owner").param("owner", OWNER).update();
         http.perform(get(path).with(owner)).andExpect(status().isForbidden());
     }

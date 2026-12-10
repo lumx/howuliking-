@@ -632,12 +632,15 @@ export function SessionProvider({ children }: PropsWithChildren) {
       }
     }
 
-    async function requestPrivacyCode(target: typeof deletionFlow) {
+    async function requestPrivacyCode(target: typeof deletionFlow, purpose?: 'gdpr-data-download') {
       if (demoMode) return;
       const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
       const current = latestSession.current;
       if (!current || !email) throw new Error('Your session expired. Sign in again.');
-      const flow = await getFlow('/self-service/login/api?refresh=true', current.opaqueToken);
+      const path = '/self-service/login/api?refresh=true';
+      const flow = await getFlow(purpose ? `${path}&purpose=${purpose}` : path, current.opaqueToken);
+      requireCurrent(expected);
+      if (purpose && flow.refresh !== true) throw new Error('Your session expired. Sign in again.');
       await submitCodeChallenge(`/self-service/login?flow=${encodeURIComponent(flow.id)}`,
         { method: 'code', identifier: email.toLowerCase() }, current.opaqueToken);
       requireCurrent(expected);
@@ -885,7 +888,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         return 'verified';
       },
       requestDeletionCode: () => requestPrivacyCode(deletionFlow),
-      requestExportCode: () => requestPrivacyCode(exportFlow),
+      requestExportCode: () => requestPrivacyCode(exportFlow, 'gdpr-data-download'),
       async verifyAndRequestExport(code) {
         const currentScope = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
         const current = latestSession.current;
@@ -903,7 +906,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
           }
           flow.freshSession = fresh;
           const result = await api.requestDataExport(currentScope.id, fresh.accessToken);
-          exportFlow.current = undefined;
+          requireCurrent(currentScope);
+          if (exportFlow.current === flow) exportFlow.current = undefined;
           return result;
         } catch (cause) {
           if (cause instanceof CodeVerificationError) throw cause;

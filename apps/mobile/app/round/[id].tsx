@@ -697,7 +697,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
         action: async () => {
           await clients.rounds.deleteRound({ id });
           await invitations.discard(accountId, id).catch(() => {});
-          exitScreen(router);
+          if (watching.current && sessionId && isApiSessionCurrent(sessionId)) exitScreen(router);
         },
       })} />
     </>;
@@ -712,7 +712,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
             if (!(cause instanceof ResponseError && cause.response.status === 404)) throw cause;
           }
           clearPrivateRound(true);
-          exitScreen(router);
+          if (watching.current && sessionId && isApiSessionCurrent(sessionId)) exitScreen(router);
         },
       })} />}
       <Button label="Report this round" variant="secondary" onPress={() => openReport('report')} />

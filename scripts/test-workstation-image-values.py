@@ -26,6 +26,31 @@ class BootstrapImageTest(unittest.TestCase):
                     image_tools["install"](bundle)
                 run.assert_called_once_with(["sha256sum", "-c", "SHA256SUMS"], cwd=bundle, check=True)
 
+    def test_optional_worker_is_built_and_imported_at_the_same_digest(self):
+        digest = "sha256:" + "1" * 64
+        def metadata(path):
+            return f"localhost/{path.stem}:candidate", digest, digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "images"
+            functions = image_tools["build"].__globals__
+            with mock.patch.dict(functions, run=mock.Mock(), metadata=metadata):
+                image_tools["build"](bundle, with_privacy_worker=True)
+                functions["run"].assert_any_call("podman", "build", "--platform", "linux/amd64",
+                    "-t", "localhost/howuliking-live-privacy-worker:candidate", "--target", "privacy-worker", ".")
+            worker = f"howuliking.invalid/privacy-worker@{digest}"
+            values = json.loads((bundle / "images.json").read_text())
+            self.assertEqual(values["production"], {"privacyWorkerImage": worker})
+            with mock.patch.dict(functions, metadata=metadata), mock.patch.object(subprocess, "run") as run:
+                image_tools["install"](bundle)
+                run.assert_any_call(["k3s", "crictl", "inspecti", worker], stdout=subprocess.DEVNULL, check=True)
+                values["production"]["privacyWorkerImage"] = worker.replace("1", "2")
+                (bundle / "images.json").write_text(json.dumps(values))
+                run.reset_mock()
+                with self.assertRaisesRegex(ValueError, "digest mismatch for privacy-worker"):
+                    image_tools["install"](bundle)
+                self.assertEqual(run.call_count, 1)
+
     def test_subchart_registry_and_repository_resolve_to_the_imported_digest(self):
         digest = "sha256:" + "1" * 64
         image = f"howuliking.invalid/openbao@{digest}"

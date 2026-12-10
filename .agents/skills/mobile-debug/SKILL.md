@@ -1,10 +1,10 @@
 ---
 name: mobile-debug
-description: Troubleshoot Expo sign-in, navigation, session recovery, and signed handset push.
+description: Diagnose how u liking? Expo sign-in, session recovery, invitation and download links, and notification delivery.
 ---
 
-# Mobile debugging
+Check the package profile and the selected device with `./scripts/dev mobile:doctor android` or `ios`. On Android, verify the ADB server and serial before changing forwards. A Local build uses local service ports and the invited beta uses its compiled HTTPS origins. [Device commands](../../../README.md#run-locally)
 
-- **Local connectivity.** Run `./scripts/dev mobile:doctor ios` or `./scripts/dev mobile:doctor android`. Check that the selected target is awake, unlocked, and running the Local app. Check Android port forwards after reconnecting. [Device commands and logs](../../../README.md#run-locally)
-- **Sign-in and navigation.** Run the signed API smoke first on a disposable stack with synthetic accounts. Then run the native smoke on the selected device to check invitation return and ballot persistence after relaunch. Keep codes, tokens, and private screenshots out of shared logs. [Signed smoke](../../../README.md#signed-local-smoke)
-- **Handset push.** Check the installed Firebase project, OS permission, **Push on this phone**, and the matching sender. Record provider acceptance, handset arrival, and where tapping the notification opens. [Device rehearsal](../../../docs/runbooks/android-push-release-check.md#macbook-with-one-android-phone) · [Beta handset checks](../../../docs/runbooks/android-push-release-check.md#private-beta-release)
+For login or invitation failures, use the signed API smoke with a disposable Kratos and Mailpit stack, then exercise the link from the installed app through sign-in and relaunch. For a GDPR download, distinguish the fresh verification code, request receipt and ready email. Preserve the existing account and link through a retry. Record the observed screen and transfer outcome without copying the link fragment, email code or ZIP. [Signed smoke](../../../README.md#signed-local-smoke) · [Download flow](../../../docs/runbooks/gdpr-requests.md#download-first)
+
+For push, check OS permission, the account's installation opt-in, Firebase project and active sender. Record provider acceptance, device arrival and tap destination separately. [Device rehearsal](../../../docs/runbooks/android-push-release-check.md#macbook-with-one-android-phone)

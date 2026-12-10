@@ -296,10 +296,12 @@ class ModerationWebController {
             String phrases = form.getFirst("phrases" + i);
             if (form.containsKey("remove" + i)) continue;
             if (name == null || phrases == null || phrases.length() > 16_000) throw invalid("Check the rule fields.");
-            var lines = phrases.lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
-            if (name.length() > 60 || lines.size() > 128 || lines.stream().anyMatch(line -> line.length() > 120)) {
+            var enteredLines = phrases.lines().filter(line -> !line.strip().isEmpty()).toList();
+            if (name.length() > 60 || enteredLines.size() > 128
+                    || enteredLines.stream().anyMatch(line -> line.length() > 120)) {
                 throw invalid("Use at most 60 characters for a name and 128 phrases of up to 120 characters each.");
             }
+            var lines = enteredLines.stream().map(String::strip).toList();
             String id = form.getFirst("id" + i);
             if ((id == null || id.isBlank()) && name.isBlank() && lines.isEmpty()) continue;
             String mode = form.getFirst("mode" + i);

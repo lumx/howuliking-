@@ -23,6 +23,11 @@ jobs:
           java-version: '25'
           cache: maven
       - run: ./scripts/dev backend:verify
+      - name: Verify the desktop moderation desk
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-tk python3-pil xvfb xauth
+          PATH=/usr/bin:$PATH ./scripts/dev moderation:verify
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 15

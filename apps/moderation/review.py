@@ -141,9 +141,12 @@ class Client:
                 return raw
             return json.loads(raw) if raw else {}
 
-    def send_code(self, email):
+    def send_code(self, email, *, gdpr_review=False):
         self.email = email
-        self.flow = str(UUID(self.request(self.auth + '/self-service/login/api')['id']))
+        path = '/self-service/login/api'
+        if gdpr_review:
+            path += '?purpose=gdpr-moderator-review'
+        self.flow = str(UUID(self.request(self.auth + path)['id']))
         self.login({'method': 'code', 'identifier': email}, sending=True)
 
     def login(self, fields, **options):
@@ -327,7 +330,7 @@ class Desk:
             if step != 'email':
                 entry.delete(0, 'end')
             if step == 'email':
-                self.run(lambda: self.client.send_code(value), lambda _: self.login_screen('code'))
+                self.run(lambda: self.client.send_code(value, gdpr_review=True), lambda _: self.login_screen('code'))
             elif step == 'code':
                 self.run(lambda: self.client.email_code(value), lambda page: self.queue(page) if page is not None else self.login_screen('totp'))
             else:
@@ -654,6 +657,7 @@ def rebase_rules(base, draft, latest):
 
 
 def utf16_length(value):
+    """Match generated Java @Size validation's UTF-16 code-unit count."""
     return len(value.encode('utf-16-le')) // 2
 
 

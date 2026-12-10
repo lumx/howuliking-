@@ -46,6 +46,9 @@ import tools.jackson.databind.ObjectMapper;
 public class ModerationTextRules {
     private static final UUID IMPORTED = UUID.fromString("00000000-0000-0000-0000-000000000001");
     private static final int MAX_RULES = 32;
+    private static final int MAX_RULE_NAME_LENGTH = 60;
+    private static final int MAX_PHRASES_PER_RULE = 128;
+    private static final int MAX_PHRASE_LENGTH = 120;
     private static final int MAX_TOTAL_PHRASES = 256;
     private static final Pattern SEPARATORS = Pattern.compile("[^\\p{L}\\p{N}]+");
     private static final List<ModerationRuleSurface> PUBLICATION_SURFACES =
@@ -356,9 +359,17 @@ public class ModerationTextRules {
                 throw invalid("Complete all rule fields and remove any empty entries.");
             }
             if (!ids.add(item.getId())) throw invalid("Each rule must have a unique ID.");
+            // Match generated @Size validation: Java String.length counts UTF-16 code units.
+            if (item.getName().length() > MAX_RULE_NAME_LENGTH) {
+                throw invalid("Give every rule a name of at most 60 characters.");
+            }
             var name = item.getName().strip();
             if (name.isBlank()) throw invalid("Give every rule a name.");
             var surfaces = item.getSurfaces().stream().distinct().toList();
+            if (item.getPhrases().size() > MAX_PHRASES_PER_RULE
+                    || item.getPhrases().stream().anyMatch(phrase -> phrase.length() > MAX_PHRASE_LENGTH)) {
+                throw invalid("Use at most 128 phrases of up to 120 characters per rule.");
+            }
             var phrases = item.getPhrases().stream().map(String::strip).toList();
             if (phrases.stream().anyMatch(phrase -> normalize(phrase).isEmpty())) {
                 throw invalid("Each phrase must contain a letter or number.");

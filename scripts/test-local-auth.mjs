@@ -31,6 +31,7 @@ const mailTimings = [];
 const emailSubjects = {
   registration: 'Your sign-up code for how u liking?',
   login: 'Your sign-in code for how u liking?',
+  gdprDownload: 'Your GDPR data download code for how u liking?',
   verification: 'Verify your email for how u liking?',
 };
 const profileTokens = new Map();
@@ -81,6 +82,11 @@ async function nextCode(subject, address, requestedAt) {
       const observedAt = performance.now();
       const details = await mailpitJson(`${mail}/api/v1/message/${message.ID}`);
       assert.ok(details.Subject === subject, 'The email uses the branded subject for this flow.');
+      if (subject === emailSubjects.gdprDownload) {
+        const instruction = 'confirm your GDPR data download request.';
+        assert.ok(details.Text?.includes(instruction) && details.HTML?.includes(instruction),
+          'Both versions explain that the code confirms a GDPR data download request.');
+      }
       const code = details.Text?.match(/\b\d{6}\b/)?.[0];
       assert.ok(code, 'The plain-text email contains the six-digit code.');
       assert.ok(details.HTML?.includes(code), 'The HTML email contains the same code.');
@@ -471,10 +477,21 @@ try {
     const login = await provider('/self-service/login/api').then((response) => response.json());
     const signedIn = await completeCodeFlow(`/self-service/login?flow=${login.id}`, { identifier: email }, emailSubjects.login);
     assert.equal(signedIn.session.identity.id, identity);
-    const freshFlow = await provider('/self-service/login/api?refresh=true', { token: signedIn.session_token })
+    const gdprLoginPath = '/self-service/login/api?refresh=true&purpose=gdpr-data-download';
+    const signedOutFlow = await provider(gdprLoginPath).then((response) => response.json());
+    assert.equal(signedOutFlow.refresh, false);
+    const signedOutCode = await completeCodeFlow(`/self-service/login?flow=${signedOutFlow.id}`,
+      { identifier: email }, emailSubjects.login);
+    assert.equal((await revoke(signedOutCode.session_token)).status, 204);
+    const gdprFlow = await provider(gdprLoginPath, { token: signedIn.session_token }).then((response) => response.json());
+    assert.equal(gdprFlow.refresh, true);
+    const gdprSession = await completeCodeFlow(`/self-service/login?flow=${gdprFlow.id}`,
+      { identifier: email }, emailSubjects.gdprDownload, signedIn.session_token);
+    assert.equal(gdprSession.session.identity.id, identity);
+    const freshFlow = await provider('/self-service/login/api?refresh=true', { token: gdprSession.session_token })
       .then((response) => response.json());
     const fresh = await completeCodeFlow(`/self-service/login?flow=${freshFlow.id}`, { identifier: email },
-      emailSubjects.login, signedIn.session_token);
+      emailSubjects.login, gdprSession.session_token);
     let changedEmail = `local-check-${randomUUID()}@howuliking.test`;
     const settings = await provider('/self-service/settings/api', { token: fresh.session_token }).then((response) => response.json());
     const firstChangeAt = performance.now();

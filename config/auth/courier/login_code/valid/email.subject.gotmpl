@@ -1,1 +1,8 @@
+{{- $purpose := get (fromJson (toJson .)) "purpose" -}}
+{{- if eq $purpose "gdpr-data-download" -}}
+Your GDPR data download code for how u liking?
+{{- else if eq $purpose "gdpr-moderator-review" -}}
+Your GDPR review sign-in code for how u liking?
+{{- else -}}
 Your sign-in code for how u liking?
+{{- end -}}

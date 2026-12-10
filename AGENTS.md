@@ -21,13 +21,13 @@ When a backend rollout changes a command, namespace, values order, sender mode o
 
 ## Environments
 
-Run development and its verification on this Mac. Use the local Compose API, Podman PostgreSQL and S3Mock, the Xcode iPhone Simulator, and the Android Emulator. Point app and service endpoints at local processes and containers. Use synthetic accounts and an on-machine mail sink or deterministic fixtures for email flows. Use local fixtures for external integrations such as moderation and push, and keep external delivery disabled in development. A feature's development checks must run without cloud credentials, a remote database, a hosted staging server, an EAS cloud build, or a physical phone.
+Use a disposable local Compose stack for development and verification. The Mac supports the iPhone Simulator and Android Emulator. On the Linux workstation, select the Docker engine and Android emulator explicitly and use a distinct Compose project, key directory, ports and volumes for each rehearsal. Point app and service endpoints at local processes and containers. Use synthetic accounts and an on-machine mail sink or deterministic fixtures for email flows. Use local fixtures for external integrations such as moderation and push, and keep external delivery disabled in development. A feature's development checks must run without cloud credentials, a remote database, a hosted staging server, an EAS cloud build, or a physical phone.
 
 To conserve host resources, run at most one iPhone Simulator device and one Android Emulator device at a time. The two platforms can run concurrently.
 
-Run Kratos and Mailpit on this Mac for end-to-end authentication checks. Supabase dependencies and projects are outside this architecture, including self-hosted Supabase. Use synthetic identities. Demo mode is for UI smoke checks. Protected API and session checks require signed local tokens through the normal app and server entry points.
+Run local Kratos and Mailpit for end-to-end authentication checks. Supabase dependencies and projects are outside this architecture, including self-hosted Supabase. Use synthetic identities. Demo mode is for UI smoke checks. Protected API and session checks require signed local tokens through the normal app and server entry points.
 
-Hetzner is reserved for explicitly requested deployment. Run pre-deployment validation on this Mac. Handle any distribution signing, public-domain, and device-only checks that require release infrastructure as release activities.
+Hetzner is reserved for explicitly requested deployment. Run pre-deployment validation against the candidate checkout and disposable services. Handle any distribution signing, public-domain, and device-only checks that require release infrastructure as release activities.
 
 | Profile | Spring Boot | Expo |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ pnpm install --frozen-lockfile
 ./scripts/dev check
 ```
 
-Run `./scripts/dev check` for contract or cross-stack changes and `./scripts/dev release:check` for workstation packaging, chart, edge or alert changes. Extend the nearest feature suite and reuse the shared fixtures. Put native smoke on a disposable Local stack with synthetic accounts. [Verification commands and fixture map](README.md#verify)
+Use the [invited-beta-rollout skill](.agents/skills/invited-beta-rollout/SKILL.md) for the existing persistent k3d site. Use the [moderation-review skill](.agents/skills/moderation-review/SKILL.md) for report, rule and GDPR operator workflows. Run `./scripts/dev check` for contract or cross-stack changes and `./scripts/dev release:check` for workstation packaging, chart, edge or alert changes. Extend the nearest feature suite and reuse the shared fixtures. Put native smoke on a disposable Local stack with synthetic accounts. [Verification commands and fixture map](README.md#verify)
 
 For host debugging, use `./scripts/dev deps:up` followed by `./scripts/dev backend local` in a dedicated terminal. Use the README's error-only console filter and the rotating local log when additional evidence is needed.
 

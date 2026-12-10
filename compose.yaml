@@ -212,7 +212,7 @@ services:
       - "127.0.0.1:18025:8025"
       - "127.0.0.1:1025:1025"
   kratos-migrate:
-    image: localhost/howuliking-kratos:v26.2.0-r4
+    image: localhost/howuliking-kratos:v26.2.0-r5
     build: ./config/images/kratos
     pull_policy: never
     user: "0:0"
@@ -229,7 +229,7 @@ services:
       - kratos-keys:/run/kratos
       - identities:/var/lib/kratos
   kratos:
-    image: localhost/howuliking-kratos:v26.2.0-r4
+    image: localhost/howuliking-kratos:v26.2.0-r5
     pull_policy: never
     environment:
       SELFSERVICE_FLOWS_REGISTRATION_ENABLED: ${LOCAL_SELF_REGISTRATION:-false}

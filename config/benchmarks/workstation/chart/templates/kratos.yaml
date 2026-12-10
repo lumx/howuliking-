@@ -52,6 +52,7 @@ spec:
             {{- range $key := list "DSN" "SECRETS_COOKIE" "SECRETS_CIPHER" "COURIER_SMTP_CONNECTION_URI" "COURIER_SMTP_FROM_ADDRESS" }}
             - {name: {{ $key }}, valueFrom: {secretKeyRef: {name: app-identity, key: {{ $key }}}}}
             {{- end }}
+            - {name: HOWULIKING_GDPR_MODERATOR_IDS, valueFrom: {secretKeyRef: {name: app-api, key: RATING_MODERATOR_IDS, optional: true}}}
             - {name: SERVE_PUBLIC_BASE_URL, value: "https://{{ .Values.production.origin.authHost }}/"}
             - {name: SELFSERVICE_DEFAULT_BROWSER_RETURN_URL, value: "https://{{ .Values.production.origin.apiHost }}/"}
             - {name: SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: {{ .Values.production.runtimeAdmission | quote }}}

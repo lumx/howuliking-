@@ -34,6 +34,8 @@ For consented beta product events, use the [live Umami export runbook](umami.md#
 
 The 7 December security closeout records the Cloudflare Free edge settings, the V59 rollout, and the local recovery and Android emulator results. [Private beta security closeout](../adr/done/workstation-release-evidence.md#private-beta-security-closeout-on-7-december-2026)
 
+For a release that includes V73, run Flyway on the existing primary and check that the runtime and sender roles retain read access to `visible_activity`. The migration preserves the view columns and grants. An application rollback can retain V73. An export-ready Activity item is visible only to its owner while the referenced ZIP is ready and unexpired. [Export lifecycle](gdpr-requests.md#download-first)
+
 For the browser moderation release, verify a protected database backup and check Flyway through V62 before switching the origin. Provision the owner in both Cloudflare and the private app configuration, then verify the moderation host and the public API boundary together. [Moderation rollout and verification](../../apps/moderation/README.md#cloudflare-setup) · [Invited beta deployment evidence](../adr/done/workstation-release-evidence.md#invited-beta-deployment)
 
 For iOS and Android crash reporting, provision GlitchTip through the production chart and verify delivery through the Cloudflare API hostname. [GlitchTip deployment](application-chart.md#glitchtip-crash-reporting) · [Mobile crash reporting](android-push-release-check.md#mobile-crash-reporting)

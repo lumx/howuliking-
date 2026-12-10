@@ -13,6 +13,57 @@ import review
 RULE_A = '38948de5-67f5-4fad-81c3-85b3c23ce3ef'
 RULE_B = '9952e9fc-db58-4e98-8c28-41425a859907'
 STARTER = '00000000-0000-0000-0000-000000000101'
+FLOW = '4a98d71d-82b9-4ad0-9c2c-d9a0a8489d82'
+
+
+class ClientLoginPurposeTest(unittest.TestCase):
+    def test_moderator_login_requests_the_review_email_purpose(self):
+        client = review.Client(local=True)
+        with patch.object(client, 'request', side_effect=[{'id': FLOW}, {}]) as request:
+            client.send_code('owner@example.test', gdpr_review=True)
+
+        self.assertEqual(request.call_args_list[0].args[0],
+                         'http://127.0.0.1:4433/self-service/login/api?purpose=gdpr-moderator-review')
+        self.assertIn(f'/self-service/login?flow={FLOW}', request.call_args_list[1].args[0])
+
+    def test_default_login_does_not_change_the_standard_email_purpose(self):
+        client = review.Client(local=True)
+        with patch.object(client, 'request', side_effect=[{'id': FLOW}, {}]) as request:
+            client.send_code('owner@example.test')
+
+        self.assertEqual(request.call_args_list[0].args[0], 'http://127.0.0.1:4433/self-service/login/api')
+
+    def test_limit_counter_matches_the_generated_utf16_wire_validator(self):
+        self.assertEqual(review.utf16_length('😀' * 30), 60)
+        self.assertEqual(review.utf16_length('😀' * 31), 62)
+
+
+class ModeratorLoginPurposeTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tk.Tk()
+        self.addCleanup(self.root.destroy)
+        self.client = review.Client(local=True)
+        patcher = patch.object(self.client, 'send_code')
+        self.send_code = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.desk = review.Desk(self.root, self.client)
+        self.addCleanup(self.desk.worker.shutdown, wait=True, cancel_futures=True)
+
+    def test_desktop_sign_in_selects_the_gdpr_moderator_email_purpose(self):
+        email = 'owner@example.test'
+        entry = next(widget for widget in self.desk.body.winfo_children() if isinstance(widget, ttk.Entry))
+        entry.insert(0, email)
+        actions = next(widget for widget in self.desk.body.winfo_children() if isinstance(widget, ttk.Frame))
+        submit = next(widget for widget in actions.winfo_children()
+                      if isinstance(widget, ttk.Button) and widget.cget('text') == 'Email me a code')
+        submit.invoke()
+        deadline = monotonic() + 5
+        while self.desk.busy and monotonic() < deadline:
+            self.root.update()
+            sleep(0.01)
+        self.root.update()
+
+        self.send_code.assert_called_once_with(email, gdpr_review=True)
 
 
 class RulesFixture:
