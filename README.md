@@ -174,7 +174,9 @@ The API records authenticated export and deletion requests in PostgreSQL. The st
 
 ## GitHub Actions
 
-The Checks workflow runs for pull requests, pushes to `main`, and manual runs. Backend tests, mobile checks, and release validation run in parallel. The `verify` check requires both the backend and mobile jobs to pass. The `release` check validates the Helm chart, operator documentation, and release fixtures. A new commit cancels older checks for the same pull request. Build and deploy release candidates using the [workstation runbook](docs/runbooks/README.md).
+Checks runs on pull requests, pushes to `main`, and manual dispatch. The `verify` gate requires backend, mobile, and workstation release validation. Changes to native modules, Expo configuration, assets, mobile dependencies, or the Checks workflow also require an Android debug APK and an iOS Simulator build. Manual Checks runs exercise both platforms. A new commit cancels older checks for the same pull request.
+
+Run **Local auth smoke** from the Actions tab to exercise the signed local flows against a disposable Compose stack. Pull requests that edit the smoke workflow also run it. Dependabot checks the pinned GitHub Actions weekly and groups updates into one pull request. Build and deploy release candidates using the [workstation runbook](docs/runbooks/README.md).
 
 ## Verify
 
@@ -240,6 +242,8 @@ For a database upgrade, check the ballot-to-recipient preflight and the document
 ## Private beta mobile releases
 
 Build the signed Android workstation APK for the invited cohort and verify an in-place upgrade before sharing the versioned download and checksum through Cloudflare. The APK uses the existing invite-only API and sign-in origins. Firebase push configuration is required in the artifact. Delivery also requires device permission and the tester's explicit opt-in. Qualify handset delivery and store builds separately. [Build and handset checks](docs/runbooks/android-push-release-check.md#private-beta-release) · [Cloudflare distribution](docs/runbooks/android-push-release-check.md#share-the-verified-android-apk)
+
+Signed Android release records include the [build 27 dependency update](docs/releases/android-0.1.25.md), [build 28 appeal rehearsal](docs/releases/android-0.1.26.md) and [build 29 creator notifications](docs/releases/android-0.1.27.md).
 
 ## Configure store builds
 

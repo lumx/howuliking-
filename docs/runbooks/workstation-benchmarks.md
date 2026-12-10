@@ -548,6 +548,8 @@ The live configuration changes were verified separately on Helm revision 23. Pos
 
 ## Repeat the Compose capacity tests
 
+Use `scripts/workstation-capacity mixed-moderation` to exercise API, sender and CPU moderation together with three API replicas. [Profile and local model setup](../../config/benchmarks/compose-capacity/README.md)
+
 From the repository, run `scripts/workstation-capacity smoke`, `scripts/workstation-capacity pool-compare` or `scripts/workstation-capacity replicas`. All three start disposable loopback services. The editable profiles set replica counts, pools, load rate, phase duration, photo rate and ballot order. The script retains phase reports and removes the synthetic database and containers. [Setup and editable profiles](../../config/benchmarks/compose-capacity/README.md)
 
 ### Shared pool comparison · 4 December 2026

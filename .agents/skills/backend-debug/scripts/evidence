@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Read compact diagnostic evidence from a local how u liking? rehearsal."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from urllib.parse import urlencode
+from uuid import UUID
+
+ROOT = Path(__file__).resolve().parents[4]
+COMPLETE = re.compile(r"API request completed \(method=(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|OTHER), route=([a-zA-Z0-9/{}_-]+), status=(\d{3}), durationMs=(\d+)\)")
+FAILED = re.compile(r"API request failed \(status=(\d{3}), exception=([\w$]+), location=(framework|app\.howuliking\.[\w.$:() -]+)\)")
+LIMIT = 12
+
+
+def compose_command(project, *args, sql=None):
+    cmd = ["docker", "--context", "default", "compose", "-f", str(ROOT / "compose.yaml"),
+           "-p", project, *args]
+    return subprocess.run(cmd, input=sql, capture_output=True, text=True, timeout=12, check=True).stdout
+
+
+def compose(project, service, *command, sql=None):
+    return compose_command(project, "exec", "-T", service, *command, sql=sql)
+
+
+def project_port(project, service, port):
+    binding = compose_command(project, "port", service, str(port)).strip()
+    match = re.fullmatch(r"127[.]0[.]0[.]1:(\d+)", binding)
+    if not match or not 1 <= int(match[1]) <= 65535:
+        sys.exit(f"Expected one IPv4 loopback binding for {service}:{port} in {project}.")
+    return match[1]
+
+
+def probe(args):
+    env = os.environ.copy()
+    env["LOCAL_AUTH_CHECK_API_PORT"] = project_port(args.project, "api", 8080)
+    helper = ROOT / ".agents/skills/api-curl/scripts/api-curl"
+    command = [str(helper), args.path, "--diagnostics"]
+    if args.anonymous:
+        command.append("--anonymous")
+    else:
+        env["LOCAL_AUTH_CHECK_AUTH_PORT"] = project_port(args.project, "auth-ingress", 4433)
+        command.extend(["--login", args.login] if args.login else ["--session-stdin"])
+    if args.expect is not None:
+        command.extend(["--expect", str(args.expect)])
+    result = subprocess.run(command, env=env, stdout=subprocess.PIPE, text=True)
+    print(result.stdout, end="", flush=True)
+    for line in result.stdout.splitlines():
+        if line.startswith("requestId="):
+            evidence_status = logs(args.project, UUID(line.removeprefix("requestId=")))
+            return result.returncode or evidence_status
+    return result.returncode or 1
+
+
+def loki_lines(port, request_id):
+    end = time.time_ns()
+    query = urlencode({"query": '{job="spring"} | json | requestId="' + request_id + '"',
+                       "start": end - 900 * 10**9, "end": end, "limit": LIMIT + 1})
+    raw = subprocess.check_output(["curl", "--disable", "--noproxy", "*", "--fail", "--silent",
+                                   "--max-time", "8", "--max-filesize", "262144",
+                                   f"http://127.0.0.1:{port}/loki/api/v1/query_range?{query}"], timeout=10)
+    result = json.loads(raw)
+    if result.get("status") != "success" or result["data"]["resultType"] != "streams":
+        raise ValueError("Unexpected Loki query response")
+    return [line for stream in result["data"]["result"] for _, line in stream["values"]]
+
+
+def logs(project, request_id, loki_port=None):
+    request = str(request_id)
+    if project:
+        lines = compose(project, "api", "tail", "-c", "1048576", "/app-logs/backend.log").splitlines()
+    else:
+        lines = loki_lines(loki_port, request)
+    count = 0
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue  # The bounded tail may begin partway through a record.
+        if not isinstance(event, dict) or event.get("requestId") != request:
+            continue
+        message = event.get("message")
+        if not isinstance(message, str):
+            continue
+        if match := COMPLETE.fullmatch(message):
+            method, route, status, duration = match.groups()
+            print(f"{method} {route} HTTP {status} {duration}ms")
+        elif match := FAILED.fullmatch(message):
+            status, exception, location = match.groups()
+            print(f"HTTP {status} {exception} at {location}")
+        else:
+            continue
+        count += 1
+        if count == LIMIT:
+            break
+    if not count:
+        print("No matching completion or failure in this source window.", file=sys.stderr)
+        return 1
+    return 0
+
+
+def migration_summary(rows):
+    migrations = ROOT / "db-migrations/src/main/resources/db/migration"
+    checkout = {int(path.name.split("__", 1)[0][1:]) for path in migrations.glob("V*__*.sql")}
+    if not checkout:
+        raise ValueError("No versioned checkout migrations")
+    applied, failed = set(), set()
+    for line in rows.splitlines():
+        version, success = line.split("|")
+        if success not in ("t", "f"):
+            raise ValueError("Unexpected Flyway success value")
+        (applied if success == "t" else failed).add(int(version))
+    pending = checkout - applied
+    extra = applied - checkout
+    if failed or (pending and extra):
+        state = "diverged"
+    elif pending:
+        state = "behind"
+    elif extra:
+        state = "ahead"
+    else:
+        state = "matched"
+    print(f"database={max(applied, default='none')} checkout={max(checkout)} state={state}")
+    for label, versions in (("pending", pending), ("database_only", extra), ("failed", failed)):
+        if versions:
+            print(f"{label} ({len(versions)}): " + ", ".join(map(str, sorted(versions))))
+
+
+def database(args):
+    if args.upload:
+        query = f"SELECT status, retries FROM howuliking.media_uploads WHERE id = '{args.upload}'::uuid;"
+    else:
+        query = "SELECT version, success FROM howuliking.flyway_schema_history WHERE version IS NOT NULL;"
+    sql = "BEGIN READ ONLY;\nSET LOCAL statement_timeout = '2s';\n" + query + "\nROLLBACK;\n"
+    format_flags = "-At" if args.migration else ""
+    rows = compose(args.project, "postgres", "sh", "-ec",
+                   f'exec psql -X -qw {format_flags} -v ON_ERROR_STOP=1 -P pager=off -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+                   sql=sql).strip()
+    if args.migration:
+        migration_summary(rows)
+    else:
+        print(rows)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    request = modes.add_parser("probe", help="send one local GET and look up its log in the same project")
+    request.add_argument("--project", required=True)
+    request.add_argument("path")
+    request.add_argument("--expect", type=int)
+    auth = request.add_mutually_exclusive_group(required=True)
+    auth.add_argument("--anonymous", action="store_true")
+    auth.add_argument("--session-stdin", action="store_true")
+    auth.add_argument("--login", metavar="LOCAL_EMAIL")
+    log = modes.add_parser("logs", help="find one request in the API log or loopback Loki")
+    log.add_argument("request_id", type=UUID)
+    source = log.add_mutually_exclusive_group(required=True)
+    source.add_argument("--project", help="disposable Docker Compose project (latest 1 MiB, one API replica)")
+    source.add_argument("--loki-port", type=int, help="forwarded local Loki port (last 15 minutes)")
+    db = modes.add_parser("db", help="run a fixed SELECT on the Compose primary")
+    db.add_argument("--project", required=True)
+    checks = db.add_mutually_exclusive_group(required=True)
+    checks.add_argument("--migration", action="store_true")
+    checks.add_argument("--upload", type=UUID)
+    args = parser.parse_args()
+    if args.project and not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", args.project):
+        parser.error("invalid Compose project")
+    if args.mode == "logs" and args.loki_port is not None and not 1 <= args.loki_port <= 65535:
+        parser.error("invalid loopback port")
+    if args.mode == "probe":
+        return probe(args)
+    if args.mode == "logs":
+        return logs(args.project, args.request_id, args.loki_port)
+    return database(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"{error.cmd[0]} returned {error.returncode}. Check the selected project, service or port.")
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"Evidence unavailable ({type(error).__name__}). Check the selected source.")

@@ -7,7 +7,7 @@ import { bannerFills, bannerInk, radius, themedStyles, useColors } from '@/theme
 
 export type StickerKind = Exclude<keyof typeof illustrations, 'poster-halftone'>;
 
-export function Illustration({ kind }: { kind: keyof typeof illustrations }) {
+function Illustration({ kind }: { kind: keyof typeof illustrations }) {
   return <SvgXml xml={illustrations[kind]} width="100%" height="100%" accessible={false}
     accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" />;
 }

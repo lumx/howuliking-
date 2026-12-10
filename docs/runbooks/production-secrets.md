@@ -200,6 +200,12 @@ For an isolated single-member restore of the workstation snapshot, use the sourc
 
 6. **Record the result.** Record the backup timestamp and checksum, elapsed recovery time and pass/fail result. Keep tokens, shares and application credentials out of the record. Tear down the isolated copy and its volumes. Use the observed recovery time when deciding whether the beta needs a multi-host quorum.
 
+### Workstation restore check on 10 December 2026
+
+The latest encrypted pre-email application archive restored through Flyway V75. The checksum-verified 7 December matched archive restored the V59 application and Kratos identity tables. All 14 approved media objects from that archive were written under their original keys to an empty SeaweedFS instance and read back byte for byte. This exercised object recovery. The current drill did not repeat the authenticated client read and denial checks described below.
+
+Fresh dumps of GlitchTip and Umami restored into separate empty databases. The GlitchTip migration table contained records. The filtered Umami backup retained website configuration. The drill used local disposable PostgreSQL with ownership and ACL restoration disabled. It establishes database and object readability. Rebuilding runtime grants, recovering GlitchTip uploads, supplying Umami's application and two-factor keys, and verifying an independently retained off-host copy remain separate recovery checks.
+
 ### Workstation recovery inventory, 29 November 2026
 
 The site's local backup directory contained one OpenBao Raft snapshot and its SHA-256 sidecar. A read-only comparison of the 86,558-byte snapshot with the sidecar passed. The file's modification time was 28 November 2026 at 10:55 UTC. The workstation's media and audit mounts are on local disks. Earlier commissioning recorded a successful unseal by the owner. The last custody record places the shares with that operator and leaves independent handoff open. [Commissioning evidence](../adr/done/workstation-and-privacy-evidence.md#adr-0001)

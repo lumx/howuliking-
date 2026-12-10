@@ -7,7 +7,7 @@ config="$PWD/config/benchmarks/compose-capacity"
 die() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-Usage: scripts/workstation-capacity [smoke|pool-compare|replicas|PROFILE.conf]
+Usage: scripts/workstation-capacity [smoke|pool-compare|replicas|mixed-moderation|PROFILE.conf]
 Runs disposable loopback-only load tests and saves reports under .dev/capacity-run.*.
 Set CAPACITY_REPORT_DIR to store the reports on a different filesystem.
 Copy a profile from config/benchmarks/compose-capacity/profiles to customize a run.
@@ -17,7 +17,7 @@ HELP
 [[ $# -le 1 ]] || { usage >&2; exit 2; }
 case "${1:-smoke}" in
   -h|--help) usage; exit ;;
-  smoke|pool-compare|replicas) profile="$config/profiles/${1:-smoke}.conf" ;;
+  smoke|pool-compare|replicas|mixed-moderation) profile="$config/profiles/${1:-smoke}.conf" ;;
   /*) profile="$1" ;;
   *) profile="$invocation_dir/$1" ;;
 esac
@@ -58,6 +58,7 @@ workload_args() {
   workload=(--load-percent="$percent" --seconds="$seconds" --uploads-per-minute="$uploads"
     --vote-order="$order" --fixture-devices="$CAPACITY_FIXTURE_DEVICES" --round-open="$CAPACITY_ROUND_OPEN"
     --activity-history="$CAPACITY_ACTIVITY_HISTORY")
+  if [[ ${RATING_MODERATION_ASYNC:-true} == true ]]; then workload+=(--derived-thumbnail); fi
   if [[ "${CAPACITY_REPLAY_BUSY_BALLOTS:-false}" == true ]]; then workload+=(--replay-busy-ballots); fi
   if [[ "$CAPACITY_ACTIVITY_REVALIDATE" == true ]]; then workload+=(--activity-revalidate); fi
 }
@@ -102,7 +103,13 @@ project="capacity-${state##*.}"
 project=${project,,}
 printf '%s\n' "$project" > "$state/project"
 printf 'Reports: %s\n' "$state"
-compose() { docker compose --env-file /dev/null -p "$project" -f compose.yaml -f "$config/compose.yaml" "$@"; }
+compose_files=(-f compose.yaml -f "$config/compose.yaml")
+services=(api notification-service gateway)
+if [[ ${CAPACITY_MODERATION:-false} == true ]]; then
+  compose_files+=(--profile moderation -f "$config/moderation.yaml")
+  services+=(moderation-worker)
+fi
+compose() { docker compose --env-file /dev/null -p "$project" "${compose_files[@]}" "$@"; }
 sampler=
 started=false
 stop_sampling() {
@@ -181,7 +188,7 @@ read_phase "${CAPACITY_PHASES[0]}"
 write_pool
 compose config --quiet
 started=true
-if ! compose up --wait --wait-timeout 120 --scale "api=$apis" --scale "notification-service=$senders" api notification-service gateway > "$state/startup.log" 2>&1; then
+if ! compose up --wait --wait-timeout 120 --scale "api=$apis" --scale "notification-service=$senders" "${services[@]}" > "$state/startup.log" 2>&1; then
   compose logs --no-color --tail 70 >> "$state/startup.log" 2>&1 || true
   die "Compose startup failed. See $state/startup.log"
 fi
@@ -199,6 +206,10 @@ sample() {
     select 'wal_sync',wal_sync,round(wal_sync_time::numeric,3) from pg_stat_wal;"
   if [[ "$summary_queue" == t ]]; then
     postgres -Atc "select 'summary_queue',count(*),coalesce(round(extract(epoch from clock_timestamp()-min(queued_at))*1000),0) from round_summary_work"
+  fi
+  if [[ ${CAPACITY_MODERATION:-false} == true ]]; then
+    postgres -Atc "select 'moderation_pending',count(*),coalesce(round(extract(epoch from now()-min(created_at))*1000),0)
+      from moderation_reviews where state in ('QUEUED','PROCESSING')"
   fi
   pgdog_metrics | awk '/^(cl_waiting|sv_active|errors|maxwait|total_wait_time|total_xact_count|max_connections)[{ ]/ {print "pgdog", $0}'
   for endpoint in "${api_addresses[@]}" "${sender_addresses[@]}"; do
@@ -331,4 +342,21 @@ console.log(r.streams.map(s => `${s.operation} p95=${s.p95}ms failures=${s.failu
 JS
   (( status == 0 )) || outcome=1
 done
+if [[ ${CAPACITY_MODERATION:-false} == true ]]; then
+  expected_photos=0
+  for phase in "${CAPACITY_PHASES[@]}"; do
+    read_phase "$phase"
+    expected_photos=$((expected_photos + seconds * uploads / 60))
+  done
+  for attempt in {1..30}; do
+    allowed=$(postgres -Atc "select count(*) from moderation_reviews where surface='PHOTO' and state in ('ALLOWED','OBSERVED')")
+    [[ "$allowed" -lt "$expected_photos" ]] || break
+    sleep 1
+  done
+  postgres -Atc "select surface,state,count(*) from moderation_reviews group by 1,2 order by 1,2" > "$state/moderation.txt"
+  if [[ "$allowed" != "$expected_photos" || "$expected_photos" == 0 ]]; then
+    printf 'Completed photo reviews: %s of %s expected\n' "$allowed" "$expected_photos" >&2
+    outcome=1
+  fi
+fi
 exit "$outcome"

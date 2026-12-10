@@ -31,6 +31,63 @@ jobs:
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check for native build inputs
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          native=true
+          if [[ -n "$BASE" ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            if git diff --quiet "$BASE" HEAD -- apps/mobile/modules apps/mobile/plugins \
+                'apps/mobile/app.*' 'apps/mobile/*.config.*' apps/mobile/assets apps/mobile/firebase.json apps/mobile/eas.json \
+                apps/mobile/package.json packages package.json pnpm-lock.yaml pnpm-workspace.yaml \
+                .npmrc patches .github/workflows/checks.yml; then
+              native=false
+            else
+              status=$?
+              [[ "$status" == 1 ]] || exit "$status"
+            fi
+          fi
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: |
+            pom.xml
+            backend/pom.xml
+            backend/.mvn/wrapper/maven-wrapper.properties
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: ./scripts/dev mobile:verify
+  native:
+    needs: mobile
+    if: needs.mobile.outputs.native == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-latest
+          - platform: ios
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      APP_PROFILE: local
+      EXPO_NO_DOTENV: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,21 +107,40 @@ jobs:
           node-version: '24'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: ./scripts/dev mobile:verify
+      - run: ./scripts/dev api:generate client
+      - name: Build Android debug APK
+        if: matrix.platform == 'android'
+        working-directory: apps/mobile
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          pnpm exec expo prebuild --platform android --no-install
+          cd android
+          ./gradlew :app:assembleDebug -PreactNativeArchitectures=x86_64
+      - name: Build iOS Simulator app
+        if: matrix.platform == 'ios'
+        working-directory: apps/mobile
+        run: pnpm exec expo run:ios --device generic --configuration Debug --no-bundler --output "$RUNNER_TEMP/simulator"
   verify:
-    needs: [backend, mobile]
+    needs: [backend, mobile, native, release]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require backend and mobile checks
+      - name: Require all applicable checks
         env:
-          BACKEND_RESULT: ${{ needs.backend.result }}
-          MOBILE_RESULT: ${{ needs.mobile.result }}
+          BACKEND: ${{ needs.backend.result }}
+          MOBILE: ${{ needs.mobile.result }}
+          RELEASE: ${{ needs.release.result }}
+          NATIVE: ${{ needs.native.result }}
+          BUILD_NATIVE: ${{ needs.mobile.outputs.native }}
         run: |
-          echo "Backend $BACKEND_RESULT, mobile $MOBILE_RESULT"
-          test "$BACKEND_RESULT" = success && test "$MOBILE_RESULT" = success
+          echo "Backend $BACKEND, mobile $MOBILE, release $RELEASE, native $NATIVE"
+          [[ "$BACKEND" == success && "$MOBILE" == success && "$RELEASE" == success ]]
+          case "$BUILD_NATIVE/$NATIVE" in
+            true/success|false/skipped) ;;
+            *) exit 1 ;;
+          esac
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 15

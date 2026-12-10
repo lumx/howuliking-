@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const [mode, run, ...args] = process.argv.slice(2);
 const { values } = parseArgs({ args, options: {
   smoke: { type: 'boolean', default: false }, 'load-percent': { type: 'string' }, seconds: { type: 'string' },
-  'uploads-per-minute': { type: 'string' }, 'thumbnail-file': { type: 'string' },
+  'uploads-per-minute': { type: 'string' }, 'thumbnail-file': { type: 'string' }, 'derived-thumbnail': { type: 'boolean', default: false },
   'vote-order': { type: 'string', default: 'concentrated' }, 'fixture-devices': { type: 'string', default: '0' },
   'replay-busy-ballots': { type: 'boolean', default: false },
   'round-open': { type: 'string', default: 'off' },
@@ -239,6 +239,10 @@ function photoWorkload() {
     : readFileSync(new URL('./fixtures/review-karaoke-square.jpg', import.meta.url));
   const descriptor = bytes => ({ byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('base64') });
   const detailFile = descriptor(detail), thumbFile = descriptor(thumbnail);
+  // RoundThumbnail.write with the fixture detail and default center crop, 160px JPEG.
+  const expectedThumbnailHash = values['derived-thumbnail']
+    ? '374f66235ecaaf66dd3e827f078ef7dddd986f8c60fe29c71771515594f81451'
+    : createHash('sha256').update(thumbnail).digest('hex');
   async function sendPhoto(n) {
     const owner = tokens[n % viewers];
     let stage = 'reservation';
@@ -277,7 +281,7 @@ function photoWorkload() {
           ]);
           const [approvedDetail, approvedThumbnail] = await Promise.all([image.arrayBuffer(), preview.arrayBuffer()]);
           if ((image.status === 200 && !Buffer.from(approvedDetail).equals(detail))
-              || (preview.status === 200 && !Buffer.from(approvedThumbnail).equals(thumbnail))) {
+              || (preview.status === 200 && createHash('sha256').update(Buffer.from(approvedThumbnail)).digest('hex') !== expectedThumbnailHash)) {
             throw new InvalidWorkflowResponse();
           }
           await checkPhotoResponse(image, image.status === 200);

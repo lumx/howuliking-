@@ -85,7 +85,7 @@ Keep each pattern switch and its Try button independently tappable. Give intensi
 
 ## Checking the layout
 
-Review populated screens and their immediate transitions in both appearances. Repeat at 320 dp and 160% text with a wrapped title and an open keyboard. Check alignment, line ownership, 48 dp targets and access to primary actions after scrolling. Use Android and iPhone for native Back, permission sheets, TalkBack and VoiceOver. Update the gallery with intentional design changes. [Native review procedure](../runbooks/extended-device-rehearsal.md)
+Review populated screens and their immediate transitions in both appearances. Check the narrow layout at 320 dp with a wrapped title and an open keyboard. Check alignment, line ownership and access to primary actions after scrolling. Exercise native Back and permission sheets on the workstation Android emulator unless the user specifies another target. Run dedicated accessibility checks such as 160% text, touch-target measurement, TalkBack or VoiceOver only when requested. Update the gallery with intentional design changes. [Native review procedure](../runbooks/extended-device-rehearsal.md)
 
 ### Checking edge states across the app
 

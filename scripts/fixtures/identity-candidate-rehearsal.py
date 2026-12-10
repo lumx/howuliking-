@@ -1,7 +1,6 @@
 """Runtime checks for scripts/identity-candidates on the labeled Linux fixture cluster."""
 from contextlib import contextmanager, ExitStack
 import json
-import os
 from pathlib import Path
 import re
 import select

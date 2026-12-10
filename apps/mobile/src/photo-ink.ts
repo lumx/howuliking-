@@ -10,7 +10,7 @@ export const inkTools = { pen: 'Pen', highlighter: 'Highlighter', arrow: 'Arrow'
 export type InkTool = keyof typeof inkTools;
 export type InkColor = keyof typeof inkColors;
 
-export type InkPoint = { x: number; y: number };
+type InkPoint = { x: number; y: number };
 export type PhotoStroke = { tool: InkTool; color: InkColor; width: number; points: InkPoint[] };
 
 export const maxPhotoStrokes = 48;

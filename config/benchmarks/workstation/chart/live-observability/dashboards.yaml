@@ -21,13 +21,14 @@ site-api:
     - {title: Nginx traffic by status, source: loki, expr: 'sum by (status) (rate({job="nginx"} | logfmt | status=~"(${status:regex})[0-9]{2}" | __error__="" [5m]))', legend: 'HTTP {{status}}', unit: reqps}
     - {title: Nginx response time · P95, source: loki, expr: 'quantile_over_time(0.95,{job="nginx"} | logfmt | status=~"(${status:regex})[0-9]{2}" | unwrap duration | __error__="" [5m]) by ()', unit: s}
     - {title: API admission refusals, expr: 'sum by (instance, traffic, reason) (rate(rating_api_admission_rejected_total{job="spring"}[5m]))', legend: '{{instance}} · {{traffic}} · {{reason}}', unit: reqps, description: Retryable 503s by replica and the limit that rejected the request.}
-    - {title: API in-flight peak per replica, expr: 'max by (traffic) (rating_api_admission_inflight{job="spring"})', legend: '{{traffic}}', description: Highest admitted concurrency on any API replica.}
+    - {title: API requests in flight by replica, expr: 'rating_api_admission_inflight{job="spring"}', legend: '{{instance}} · {{traffic}}', description: Admitted requests on each API replica at scrape time.}
     - {title: Photo moderation time · P95, expr: 'histogram_quantile(0.95,sum by (le) (rate(rating_operation_seconds_bucket{operation="photo.moderate"}[5m])))', unit: s}
     - {title: OpenModerate results per second, expr: 'sum by (outcome) (rate(rating_photo_image_checks_total[5m]))', legend: '{{outcome}}', unit: ops, description: Counts assessed main images and thumbnails by outcome. The invited beta records unavailable checks.}
     - {title: SingGuard shadow decisions, expr: 'sum by (variant,gate,result) (increase(rating_visual_shadow_decisions_total[15m]))', legend: '{{variant}} · OpenModerate {{gate}} · SingGuard {{result}}', description: 'Main and thumbnail decisions over 15 minutes. An incomplete result counts as an attempted observation.'}
     - {title: Skipped shadow observations, expr: 'sum by (reason) (increase(rating_visual_shadow_skipped_total[15m]))', legend: '{{reason}}', description: 'Uploads skipped by the observation worker over 15 minutes.'}
     - {title: CPU OCR observations, expr: 'sum by (variant,outcome) (increase(rating_visual_ocr_checks_total[15m]))', legend: '{{variant}} · {{outcome}}', description: 'Distinct JPEG checks over 15 minutes. Read and empty are both successful OCR outcomes.'}
     - {title: Analytics export failures in 15 minutes, expr: 'sum(increase(rating_analytics_export_failures_total[15m]))', description: Populates when the product analytics exporter reports failures.}
+    - {title: Oldest pending moderation review, asyncModeration: true, expr: 'max(rating_moderation_oldest_pending_seconds{job="moderation-worker"})', unit: s, description: Age since creation of the oldest queued or processing review. Zero means the queue is empty.}
 site-postgres:
   folder: Application
   title: Databases and connection pools
@@ -36,7 +37,7 @@ site-postgres:
   panels:
     - {title: Sessions by database, expr: 'pg_stat_database_numbackends{datname=~"${database:regex}",datname!=""}', legend: '{{datname}}'}
     - {title: Deadlocks in 15 minutes, expr: 'sum by (datname) (increase(pg_stat_database_deadlocks{datname=~"${database:regex}",datname!=""}[15m]))', legend: '{{datname}}'}
-    - {title: Hikari peak waiters per replica, expr: 'max by (job) (hikaricp_connections_pending{job=~"spring|notifications"})', legend: '{{job}}'}
+    - {title: Hikari waiters by replica, expr: 'max by (job, instance) (hikaricp_connections_pending{job=~"spring|notifications"})', legend: '{{job}} · {{instance}}'}
     - {title: PgDog clients waiting, expr: 'sum(cl_waiting{job="pgdog"})'}
     - {title: Redis evictions in 15 minutes, expr: 'sum(increase(redis_evicted_keys_total[15m]))'}
     - {title: Redis memory, expr: 'redis_memory_used_bytes{job="redis"}', unit: bytes}

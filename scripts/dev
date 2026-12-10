@@ -100,6 +100,10 @@ ensure_image() {
 }
 
 case "${1:-}" in
+    ci) exec .agents/skills/github-checks/scripts/checks "${@:2}" ;;
+    api:call) exec .agents/skills/api-curl/scripts/api-curl "${@:2}" ;;
+    backend:debug) exec .agents/skills/backend-debug/scripts/evidence "${@:2}" ;;
+    android:evidence) exec .agents/skills/mobile-build/scripts/upgrade-evidence "${@:2}" ;;
     up|deps:up)
         prepare_local
         ensure_image localhost/howuliking-redis:8.10.1-r1 config/images/redis
@@ -231,6 +235,10 @@ case "${1:-}" in
     *)
         cat >&2 <<EOF
 Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|backend:verify|moderation:verify|mobile:verify|check|release:check}
+       $0 ci {list|pr|pr-watch|dispatch|watch|failed|retry|local} [args...]
+       $0 api:call [options] /v1/route
+       $0 backend:debug {probe|logs|db} [args...]
+       $0 android:evidence {before|after} [args...]
        $0 api:generate [java|client]
        $0 {notifications|moderation}:{up|down}
        $0 {backend|mobile|ios|android} [local|dev|prod]

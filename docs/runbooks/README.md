@@ -30,7 +30,7 @@ When a shared Java base changes, rebuild the API, migration runner, notification
 
 For an application-only upgrade, verify a protected database backup, render the installed chart with the pinned image overrides, and confirm the intended resource diff. Run compatible Flyway migrations on the existing primary and refresh any runtime grants before starting the replacement workloads. For releases that first write all-votes-in, round-sent, or round-reminder events, apply the candidate migrations through V55 or V57 as appropriate. Start compatible sender workers before the upgraded API accepts writes. Check read permission for the migrated Activity view and the V57 device capability column. For the API with overload protection, apply V59 and check the four admission gauges on every ready API pod. [Notification rollout order](android-push-release-check.md#sign-off) · [API overload guard](workstation-production-tuning.md#api-burst-admission) · [Application chart](application-chart.md#checking-the-existing-fedora-private-beta)
 
-Use the [origin certificate check](workstation-observability.md#origin-certificate-expiry) for renewal. For public failures, follow [Cloudflare, tunnel and origin troubleshooting](../adr/done/0012-workstation-invited-release.md#cloudflare-tunnel-and-origin-troubleshooting). Open the owner’s [Cloudflare dashboard links](workstation-observability.md#cloudflare-access) for logs, traces, product analytics and crashes, or go directly to the [private alert inbox](workstation-observability.md#private-alert-inbox).
+Use the [origin certificate check](workstation-observability.md#origin-certificate-expiry) for renewal. For public failures, follow [Cloudflare, tunnel and origin troubleshooting](#cloudflare-tunnel-and-origin-troubleshooting). Open the owner’s [Cloudflare dashboard links](workstation-observability.md#cloudflare-access) for logs, traces, product analytics and crashes, or go directly to the [private alert inbox](workstation-observability.md#private-alert-inbox).
 
 For consented beta product events, use the [live Umami export runbook](umami.md#live-beta-export) to check the private database link, exporter heartbeat, and withdrawal.
 
@@ -43,6 +43,28 @@ For V74, provision the moderation worker, observe decisions, then enable automat
 For the browser moderation release, verify a protected database backup and check Flyway through V62 before switching the origin. Provision the owner in both Cloudflare and the private app configuration, then verify the moderation host and the public API boundary together. [Moderation rollout and verification](../../apps/moderation/README.md#cloudflare-setup) · [Invited beta deployment evidence](../adr/done/workstation-release-evidence.md#invited-beta-deployment)
 
 For iOS and Android crash reporting, provision GlitchTip through the production chart and verify delivery through the Cloudflare API hostname. [GlitchTip deployment](application-chart.md#glitchtip-crash-reporting) · [Mobile crash reporting](android-push-release-check.md#mobile-crash-reporting)
+
+### Cloudflare, tunnel and origin troubleshooting
+
+On the persistent k3d beta, use the [cluster and public checks](#existing-persistent-k3d-beta) to test the Docker connector and the two public hostnames. On native K3s, run `./workstation-check cluster --context "$APP_CONTEXT" --namespace howuliking-live` from the extracted bundle. For a closed site, follow with `./workstation-check public --admission closed`. The bundled checker reads the signing fingerprint recorded at packaging. If the cluster is healthy and a public check fails, inspect the hostname, tunnel route and origin certificate using the [private Cloudflare checks](../adr/done/0013-workstation-acceptance-and-store-review.md#keep-the-workstation-private-behind-cloudflare) and [HTTPS origin procedure](workstation-benchmarks.md#invite-only-https-origin).
+
+### Workstation ownership and cleanup
+
+Use Helm release `app` in `howuliking-beta` with context `k3d-howuliking-beta` for the persistent beta. Use the packaged `workstation-deploy` entry point below for native K3s in `howuliking-live`. Keep synthetic capacity traffic on the isolated rehearsal or disposable loopback Compose project. Check the [combined host budget](workstation-resource-budget.md#invited-beta-on-10-december-2026) before scaling. The beta connector reaches Nginx on 8443. Private worker and API routes use 9443.
+
+| Owner | Persistent store on the invited workstation |
+| --- | --- |
+| API and notifications | Shared `howuliking` PostgreSQL database. The sender reads application tables and commits delivery state there. A future split requires a durable event handoff and independent delivery state. |
+| Kratos | Separate `kratos` database on the same PostgreSQL instance and 16 GiB retained claim on the home NVMe. |
+| Umami | Dedicated PostgreSQL instance in Compose with Docker volume `howuliking-umami-beta_analytics-data`. |
+| GlitchTip | Separate `rating_crash` database on the shared PostgreSQL instance and a 10 GiB uploads claim on the home NVMe. |
+| Metrics, logs, traces and dashboards | Six retained HDD claims for Prometheus, Loki, Tempo, Grafana, Alloy and Alertmanager. |
+| OpenBao | 5 GiB data claim on the home NVMe and 2 GiB audit claim on the HDD. |
+| Media | SeaweedFS has a 40 GiB claim backed by a loop file on the home NVMe. Monitor free space in both filesystems. |
+
+Run `scripts/workstation-capacity mixed-moderation` from the repository root to exercise the three-replica API, fixture sender and CPU image moderation together on loopback. [Benchmark setup](../../config/benchmarks/compose-capacity/README.md)
+
+Set `spec.ttlSecondsAfterFinished: 86400` on standalone beta migration Jobs. Check completion, age, ownership and TTL before cleaning up old Jobs. Keep retained volumes tied to their owner and recovery procedure. All eleven claims were bound at the 10 December review. [Storage backing](workstation-resource-budget.md) · [Recovery checks](production-secrets.md#workstation-restore-check-on-10-december-2026)
 
 ## Fresh native K3s workstation
 

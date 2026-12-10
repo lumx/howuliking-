@@ -1,0 +1,17 @@
+services:
+  openmoderate:
+    image: ${CAPACITY_MODEL_IMAGE:-localhost/howuliking-openmoderate:1.1.6-r2}
+    ports: !reset []
+    cpuset: ${CAPACITY_CPUSET:-}
+    mem_limit: 6g
+    environment:
+      OPENMODERATE_DEVICE: cpu
+  moderation-worker:
+    cpuset: ${CAPACITY_CPUSET:-}
+    volumes:
+      - ${CAPACITY_API_JAR:?}:/app/app.jar:ro
+    environment:
+      RATING_MODERATION_URL: http://openmoderate:8000
+      RATING_LOG_FILE: /tmp/capacity-moderation.log
+    depends_on:
+      openmoderate: {condition: service_healthy}

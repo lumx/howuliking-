@@ -7,7 +7,7 @@ import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
 import { IconLabel } from '@/components/icon-label';
 import { bannerFills, bannerInk, spacing, typography, useColors } from '@/theme';
 
-export type FeedbackTone = 'error' | 'info' | 'success';
+type FeedbackTone = 'error' | 'info' | 'success';
 export type FeedbackAction = { label: string; onPress: () => void; disabled?: boolean };
 type FloatingFeedback = { message: string; tone: FeedbackTone };
 

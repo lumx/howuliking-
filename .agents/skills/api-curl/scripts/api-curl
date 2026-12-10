@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Exercise a local Spring API route with a short-lived Kratos bearer."""
+import argparse
+import getpass
+import http.client
+import json
+import os
+import re
+from pathlib import Path
+import subprocess
+import sys
+from urllib.parse import urlencode
+
+
+def port(name, default):
+    value = int(os.environ.get(name, default))
+    if not 1 <= value <= 65535:
+        raise ValueError(f"{name} must be a TCP port")
+    return value
+
+
+def provider(auth_port, path, *, method="GET", body=None, token=None):
+    connection = http.client.HTTPConnection("127.0.0.1", auth_port, timeout=15)
+    headers = {"Accept": "application/json", "Cache-Control": "no-store"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["X-Session-Token"] = token
+    try:
+        connection.request(method, path, json.dumps(body) if body is not None else None, headers)
+        response = connection.getresponse()
+        data = response.read()
+        if response.status >= 400 and body and body.get("method") == "code" and "code" not in body:
+            # Kratos can respond with a validation status when advancing to the code screen.
+            if json.loads(data).get("state") == "sent_email":
+                return {"state": "sent_email"}
+        if not 200 <= response.status < 300:
+            raise ValueError(f"Kratos returned HTTP {response.status}")
+        return json.loads(data) if data else {}
+    finally:
+        connection.close()
+
+
+def credential(value):
+    if not isinstance(value, str) or not value or not value.isascii() or not value.isprintable() or " " in value:
+        raise ValueError("Missing or invalid credential")
+    return value
+
+
+def login(auth_port, email):
+    if not sys.stdin.isatty():
+        raise ValueError("Interactive login requires a terminal. For automation, use --session-stdin.")
+    flow = provider(auth_port, "/self-service/login/api")
+    path = "/self-service/login?" + urlencode({"flow": flow["id"]})
+    challenge = {"method": "code", "identifier": email}
+    sent = provider(auth_port, path, method="POST", body=challenge)
+    if sent.get("state") != "sent_email":
+        raise ValueError("Kratos did not advance to the email-code screen")
+    code = getpass.getpass("Sign-in code from local Mailpit: ")
+    signed = provider(auth_port, path, method="POST", body={**challenge, "code": code})
+    return credential(signed.get("session_token"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    auth = parser.add_mutually_exclusive_group(required=True)
+    auth.add_argument("--login", metavar="LOCAL_EMAIL", help="sign in and revoke this session on exit")
+    auth.add_argument("--session-stdin", action="store_true", help="read an existing local session from stdin")
+    auth.add_argument("--anonymous", action="store_true", help="omit credentials for a control request")
+    parser.add_argument("path", help="local /v1/ route including any query string")
+    parser.add_argument("--method", choices=("GET", "POST", "PUT", "PATCH", "DELETE"), default="GET")
+    parser.add_argument("--json", type=Path, help="send a JSON file as the request body")
+    parser.add_argument("--output", type=Path, help="save response body to a new private file")
+    parser.add_argument("--expect", type=int, help="expected status (default: any 2xx)")
+    parser.add_argument("--diagnostics", action="store_true", help="print validated Spring correlation IDs")
+    args = parser.parse_args()
+    if not args.path.startswith("/v1/") or any(ord(c) < 33 for c in args.path) or "#" in args.path:
+        parser.error("supply a /v1/ path with URL-encoded query values")
+    if args.login and not args.login.endswith("@howuliking.test"):
+        parser.error("use an existing @howuliking.test account on the disposable local stack")
+    auth_port = port("LOCAL_AUTH_CHECK_AUTH_PORT", 4433)
+    api_port = port("LOCAL_AUTH_CHECK_API_PORT", 8080)
+    # Keep secrets out of curl argv, the environment, files and inherited curl configuration.
+    curl = ["curl", "--disable", "--noproxy", "*", "--globoff", "--silent", "--show-error",
+            "--max-time", "30", "--request", args.method,
+            "--write-out", "%{http_code}", "--output", os.devnull]
+    if args.diagnostics:
+        curl[curl.index("--write-out") + 1] = "%{http_code}\n%header{x-request-id}\n%header{x-trace-id}"
+    if args.json:
+        if not args.json.is_file():
+            parser.error("JSON body file is missing")
+        curl.extend(["--header", "Content-Type: application/json", "--data-binary", "@" + str(args.json.resolve())])
+    if args.output:
+        fd = os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        curl[curl.index("--output") + 1] = str(args.output.resolve())
+    session = None
+    try:
+        header = ""
+        if not args.anonymous:
+            session = login(auth_port, args.login) if args.login else credential(sys.stdin.readline().rstrip("\r\n"))
+            issued = provider(auth_port, "/sessions/whoami?tokenize_as=api", token=session)
+            jwt = credential(issued.get("tokenized"))
+            curl.extend(["--header", "@-"])
+            header = f"Authorization: Bearer {jwt}\n"
+        curl.append(f"http://127.0.0.1:{api_port}{args.path}")
+        result = subprocess.run(curl, input=header, text=True, stdout=subprocess.PIPE, check=True)
+        parts = result.stdout.split("\n")
+        status = int(parts[0])
+        print(f"HTTP {status}")
+        if args.diagnostics:
+            request_id, trace_id = parts[1:]
+            if re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", request_id):
+                print(f"requestId={request_id}")
+            else:
+                print("No valid request ID in response.", file=sys.stderr)
+            if re.fullmatch(r"[a-f0-9]{32}", trace_id):
+                print(f"traceId={trace_id}")
+        ok = status == args.expect if args.expect is not None else 200 <= status < 300
+        return 0 if ok else 1
+    finally:
+        if args.login and session:
+            provider(auth_port, "/self-service/logout/api", method="DELETE", body={"session_token": session})
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, http.client.HTTPException, subprocess.CalledProcessError) as error:
+        # Never include response bodies or credentials in diagnostics.
+        sys.exit(str(error) if isinstance(error, (OSError, ValueError)) else type(error).__name__)

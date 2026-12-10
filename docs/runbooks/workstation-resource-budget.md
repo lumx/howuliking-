@@ -4,11 +4,36 @@ See the [production tuning record](workstation-production-tuning.md) for the run
 
 The persistent beta and disposable rehearsal share a Ryzen 9 5950X, 62.7 GiB of usable RAM and one RTX 3090 with 24 GiB of VRAM. Each k3d node advertises 32 logical CPUs and 62.7 GiB allocatable. The two schedulers count the same hardware twice. Budget for the combined load.
 
+## Invited beta on 10 December 2026
+
+At revision 57 (chart 0.16.3), the API had two ready replicas, each requesting 1 CPU and 512 MiB with a 768 MiB memory limit and uncapped CPU. The notification sender had one replica requesting 500m and 256 MiB. Scaling is manual. All beta replicas share one node.
+
+| Kubernetes node | CPU requests | Memory requests |
+| --- | ---: | ---: |
+| Persistent beta | 10.870 | 8,460 MiB |
+| Synthetic rehearsal | 11.475 | 10,380 MiB |
+| Combined | 22.345 | 18,840 MiB |
+
+Both nodes run on the same 28 logical CPUs. This leaves 5.655 CPUs above requests before host work. The API rolls with one extra pod and zero unavailable, leaving 4.655 CPUs above requests during an API surge. Simultaneous sender replacement consumes another 500m and 256 MiB. Recheck both nodes before changing replicas or starting concurrent upgrades.
+
+The moderation model requests 4 CPUs and can burst. PP-OCR requests 2 and is capped at 3. The moderation worker requests 100m and is capped at 1 CPU. The privacy and archive workers request 50m each and are capped at 250m and 500m respectively. PostgreSQL requests 250m and 512 MiB with a 2 GiB memory limit. The workstation release sets `production.apiReplicas=2` and alerts when fewer than two API targets are up. Repeat the mixed run when the traffic mix, model, concurrency or replica count changes.
+
+The 10 December isolated Compose test used revision 55 application artifacts, one fixture sender, three APIs and a CPU OpenModerate worker pipeline. After a 15-second warm-up, the generator ran the mixed profile at 100% baseline for 180 seconds (12 photos per minute). Services shared CPUs 2–15 and 18–31. The 14,400 ballots reconciled, all 3,888 expected fixture deliveries were accepted and the sender queue drained. All 36 photos and 36 rounds completed moderation. The 29 queue samples had zero pending reviews. Voting p95 was 7 ms, Activity p95 was 3.2 ms and the full signed photo workflow p95 was 1.25 seconds. The run recorded zero failed, invalid or dropped requests. A separate cold run with the API, sender and worker pinned to four CPUs returned HTTP 503s. These loopback results cover the tested CPU placement and traffic mix. [Benchmark setup](../../config/benchmarks/compose-capacity/README.md)
+
+From the workstation with the beta kubeconfig and tools selected, read each node's **Allocated resources** table. Use the complete node totals to include system and init-container reservations.
+
+```sh
+kubectl --context k3d-howuliking-beta describe node k3d-howuliking-beta-server-0
+docker exec k3d-howuliking-workstation-server-0 kubectl describe node k3d-howuliking-workstation-server-0
+```
+
+## November baseline
+
 The 28 November revision 11 check of the beta and revision 20 check of rehearsal confirmed effective requests of 9,070m / 6,348 MiB and 11,475m / 10,380 MiB respectively. These figures include init-container scheduling. The revision 9 usage samples below remain historical measurements. [Host capacity diagram](../diagrams/beta-capacity.svg)
 
-Revision 13 adds one notification-service pod at 500m CPU and 256 MiB requested, with a 512 MiB RAM limit. The running beta now requests **9.570 CPUs and 6,604 MiB**. Including synthetic rehearsal, the two clusters request **21.045 CPUs and 16.59 GiB**, leaving 6.955 of the 28 logical CPUs above requests. The new pod used 216 MiB in one post-rollout sample. The following tables preserve the earlier measurement with the sender off.
+Revision 13 adds one notification-service pod at 500m CPU and 256 MiB requested, with a 512 MiB RAM limit. At revision 13 the beta requested **9.570 CPUs and 6,604 MiB**. Including synthetic rehearsal, the two clusters request **21.045 CPUs and 16.59 GiB**, leaving 6.955 of the 28 logical CPUs above requests. The new pod used 216 MiB in one post-rollout sample. The following tables preserve the earlier measurement with the sender off.
 
-The production API and notification service each have one desired replica. For a simultaneous rolling update, allow another **1.5 logical CPUs and 768 MiB of requests** for the replacements (API 1 CPU / 512 MiB, notifications 500m / 256 MiB), plus headroom for terminating pods.
+At revision 13 the production API and notification service each had one desired replica. For a simultaneous rolling update, allow another **1.5 logical CPUs and 768 MiB of requests** for the replacements (API 1 CPU / 512 MiB, notifications 500m / 256 MiB), plus headroom for terminating pods.
 
 ## CPU reservation and GPU
 
@@ -87,7 +112,7 @@ Pods with unset RAM limits can raise actual usage above the sum of configured li
 
 Grafana queries Prometheus for metrics, Loki for logs and Tempo for traces. Alloy forwards the allowlisted application logs and the API’s OTLP traces. Blackbox probes endpoints. PostgreSQL and Redis exporters publish database metrics. Alertmanager maintains alerts and silences. The installed Alertmanager configuration has zero outbound delivery integrations. The operator reviews the [private alert inbox](workstation-observability.md#private-alert-inbox). Metrics-server supplies current pod working sets. Historical per-pod memory and CPU are outside this Prometheus scrape configuration. No private host disk exporter is installed, so disk-free and read-only filesystem signals require the manual check below.
 
-Private Grafana passed six dashboards, 49 panel queries and 23 live scrape, probe and configuration checks on Helm revision 9. Prometheus returned a session gauge for each of the two configured PostgreSQL databases. A controlled unauthenticated request through the beta HTTPS ingress returned 401. Its request ID matched a redacted API record in Loki and its sampled trace ID matched the request in Tempo. Both records were retrieved through Grafana. The installed beta’s database names are `howuliking` and `kratos`. Set `monitoring.postgresDatabases` to that pair in its site values. The fresh installation defaults to `howuliking_live` and `howuliking_identity_live`. Each site uses the same pair for the Prometheus allowlist and Grafana dropdown.
+Private Grafana passed six dashboards, 49 panel queries and 23 live scrape, probe and configuration checks on Helm revision 9. Prometheus returned a session gauge for each of the two configured PostgreSQL databases. A controlled unauthenticated request through the beta HTTPS ingress returned 401. Its request ID matched a redacted API record in Loki and its sampled trace ID matched the request in Tempo. Both records were retrieved through Grafana. The two monitored beta databases at revision 9 were `howuliking` and `kratos`. Set `monitoring.postgresDatabases` to that pair in its site values. The fresh installation defaults to `howuliking_live` and `howuliking_identity_live`. Each site uses the same pair for the Prometheus allowlist and Grafana dropdown.
 
 | Persistent beta data | Requested capacity | Verified backing or retention |
 | --- | ---: | --- |

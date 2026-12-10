@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -eu
+repo=lumx/howuliking-
+workflow=checks.yml
+usage() {
+  echo "Usage: checks list [ref] | pr NUMBER | pr-watch NUMBER | dispatch REF | watch RUN_ID | failed RUN_ID | retry RUN_ID | local {backend|mobile|release}" >&2
+  exit 2
+}
+action=${1:-}
+if [[ $action == list ]]; then
+  (( $# <= 2 )) || usage
+  args=(--repo "$repo" --workflow "$workflow" --limit 10)
+  if (( $# == 2 )); then args+=(--branch "$2"); fi
+  exec gh run list "${args[@]}" --json databaseId,headBranch,headSha,event,status,conclusion,url
+fi
+[[ $# == 2 ]] || usage
+case "$action" in
+  dispatch) exec gh workflow run "$workflow" --repo "$repo" --ref "$2" ;;
+  local)
+    cd "$(dirname "$0")/../../../.."
+    case "$2" in
+      backend) ./scripts/dev backend:verify && exec ./scripts/dev moderation:verify ;;
+      mobile) pnpm install --frozen-lockfile && exec ./scripts/dev mobile:verify ;;
+      release) export WORKSTATION_REQUIRE_ANDROID_TOOLS=1; exec ./scripts/dev release:check ;;
+      *) usage ;;
+    esac ;;
+esac
+[[ $2 =~ ^[1-9][0-9]*$ ]] || usage
+case "$action" in
+  pr) exec gh pr checks "$2" --repo "$repo" ;;
+  pr-watch) exec gh pr checks "$2" --repo "$repo" --watch --interval 15 ;;
+  watch) exec gh run watch "$2" --repo "$repo" --compact --interval 15 --exit-status ;;
+  failed) exec gh run view "$2" --repo "$repo" --log-failed ;;
+  retry) exec gh run rerun "$2" --repo "$repo" --failed ;;
+  *) usage ;;
+esac

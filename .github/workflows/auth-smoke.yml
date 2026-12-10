@@ -1,0 +1,35 @@
+name: Local auth smoke
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/auth-smoke.yml
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      COMPOSE_PROJECT_NAME: auth-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      LOCAL_SELF_REGISTRATION: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Start disposable auth stack
+        run: |
+          node scripts/local-auth-keys.mjs .data/auth
+          bash scripts/observability init
+          export RATING_SCRAPE_TOKEN="$(cat .data/observability/scrape-token)"
+          docker compose build api migrate privacy-worker notification-service redis postgres s3mock kratos-migrate auth-ingress
+          docker compose up --no-build --wait --wait-timeout 300
+      - name: Exercise signed local flows
+        run: node scripts/test-local-auth.mjs
+      - name: Remove disposable services and volumes
+        if: always()
+        run: docker compose down --volumes --remove-orphans
