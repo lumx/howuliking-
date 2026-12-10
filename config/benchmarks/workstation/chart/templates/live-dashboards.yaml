@@ -17,8 +17,12 @@ data:
     {{- if and (eq $uid "site-logs") (eq $name "service") $.Values.production.privacyWorkerImage }}
     {{- $_ := set $v "values" (concat $v.values (list "privacy-worker" "privacy-archive-worker")) }}
     {{- end }}
-    {{- if and (eq $uid "site-telemetry") (eq $name "component") $.Values.monitoring.hostTargets }}
+    {{- if and (eq $uid "site-telemetry") (eq $name "component") }}
+    {{- if $.Values.asyncModeration.enabled }}{{- $_ := set $v "values" (append $v.values "moderation-worker") }}{{- end }}
+    {{- if $.Values.production.privacyWorkerImage }}{{- $_ := set $v "values" (concat $v.values (list "privacy-worker" "privacy-archive-worker")) }}{{- end }}
+    {{- if $.Values.monitoring.hostTargets }}
     {{- $_ := set $v "values" (append $v.values "workstation-disk") }}
+    {{- end }}
     {{- end }}
     {{- if and (eq $uid "site-overview") (eq $name "endpoint") }}
     {{- if $.Values.production.deferModeration }}{{- $_ := set $v "values" (without $v.values "openmoderate") }}{{- end }}
@@ -37,7 +41,7 @@ data:
     {{- end }}
     {{- $panels := list }}
     {{- range $i, $p := $board.panels }}
-    {{- if or (not $p.hostDisk) $.Values.monitoring.hostTargets }}
+    {{- if and (or (not $p.hostDisk) $.Values.monitoring.hostTargets) (or (not $p.asyncModeration) $.Values.asyncModeration.enabled) }}
     {{- $ds := default "prometheus" $p.source }}
     {{- $source := dict "uid" $ds "type" $ds }}
     {{- $target := dict "refId" "A" "expr" (tpl $p.expr $) "datasource" $source "legendFormat" (default "" $p.legend) }}
