@@ -128,6 +128,7 @@ def public(admission="closed", play_cert=None, rehearsal_cert=CERT):
               lambda entries: associated(entries, "com.howuliking.app", play_cert))
     probe("Public identity signing keys", AUTH + "/.well-known/jwks.json", 200, public_keys)
     probe("Anonymous profile denied", API + "/v1/me", 401, no_store=True)
+    probe("Private moderation queue denied on public API", API + "/v1/moderation/reports/page", 404)
     opened = admission == "open"
     probe("Mobile admission policy " + admission, AUTH + "/admission", 200,
           lambda body: body.get("registrationOpen") is opened, no_store=True)

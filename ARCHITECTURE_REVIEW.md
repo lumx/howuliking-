@@ -14,6 +14,8 @@ The Fedora 45 follow-up exercised the authorization boundary from a physical And
 | Moderation | The browser, desktop editor and service validate the rule limits at their entry points. The desktop suite now runs in CI and in the full project check. [Console rules](apps/moderation/README.md#text-rules) |
 | Packaging | The backend image bundle can include the independent privacy worker for native K3s. Both worker roles use one pinned digest. The installer verifies that digest before importing any images. [Privacy worker](docs/runbooks/privacy-worker.md) |
 
+The signed account-deletion rehearsal now derives its wait from the upload URL expiry and staging cleanup grace period. It checks immediate account access loss separately from eventual removal at the identity provider. The shared Java runtime and local S3Mock image take the Ubuntu glibc security update before application packaging. The public release check also probes the private moderation queue on the mobile API hostname.
+
 The release record distinguishes service tests, synthetic operator and account flows, and signed Android upgrade checks. [Workstation release evidence](docs/adr/done/workstation-release-evidence.md)
 
 ## Android whole-flow follow-up
