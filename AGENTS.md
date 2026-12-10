@@ -84,6 +84,14 @@ On the Mac development machine, `/usr/local/bin/docker` delegates to Podman. The
 
 Use the smallest local check that establishes the outcome. Record the command, outcome, and the capabilities exercised by fixtures or the simulator. Record any remaining release-only verification separately from development completion. Keep test runs out of other agents' working processes and clean up task-owned temporary files and services unless the user asked to leave them running.
 
+### GitHub Actions monitoring
+
+For a request to launch workflows, confirm GitHub accepted each run, report its link and current status, then return. For a status question, take one snapshot. Continue watching when the user asks for completion or when a later requested step depends on the result.
+
+When watching, track the specific run IDs and attempts. Use the workflow run's status and conclusion as the stopping condition. Job counts change as matrices expand and conditional jobs start or skip. Inspect jobs and steps to explain a failure or a delay.
+
+Use one monitor for the runs. Back off status checks as long builds progress and send a brief update when a job finishes or fails. If nothing changes for five minutes, report the active step, elapsed time and run link. Bound each observation window and API retry sequence. If GitHub stops returning status, report the last confirmed state and the access error. If the user interrupts the watch, stop the monitor immediately and leave the hosted runs executing unless cancellation was requested.
+
 ## Mobile UI
 
 - Keep **To vote** and **My rounds** separate on Home. Put **Notifications** behind the top-right bell and private submitted votes under **Profile → Your activity**. Keep **Home**, **New round**, and **Profile** in the tab bar, with the center action easy to find. Apply the bottom safe area once.
