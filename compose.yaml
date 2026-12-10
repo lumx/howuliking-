@@ -188,7 +188,7 @@ services:
       - ./config/pgdog/local.toml:/pgdog/local.toml:ro
   s3mock:
     mem_limit: 768m
-    image: localhost/howuliking-s3mock:5.2.3-r2
+    image: localhost/howuliking-s3mock:5.2.3-r3
     build: ./config/images/s3mock
     pull_policy: never
     environment:

@@ -104,7 +104,7 @@ case "${1:-}" in
         prepare_local
         ensure_image localhost/howuliking-redis:8.10.1-r1 config/images/redis
         ensure_image localhost/howuliking-postgres:17-r2 config/images/postgres
-        ensure_image localhost/howuliking-s3mock:5.2.3-r2 config/images/s3mock
+        ensure_image localhost/howuliking-s3mock:5.2.3-r3 config/images/s3mock
         ensure_image localhost/howuliking-auth-ingress:1.30.7-r2 config/images/auth-ingress
         ensure_image localhost/howuliking-kratos:v26.2.0-r5 config/images/kratos
         build_apps

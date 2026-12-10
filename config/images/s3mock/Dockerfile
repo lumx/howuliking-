@@ -24,7 +24,12 @@ RUN set -eu; \
     echo 'fe0b99b58de750a449286d12aa00c99bb0213f09ed082d1c5723bba1018f41738e8759e1e16f82cae70dfe91f42108fb5edbe6f121f0348b3df22be7f0d519e9  BOOT-INF/lib/jackson-databind-3.1.7.jar' | sha512sum -c -; \
     sed -i '/jackson-\(core\|databind\)-3\.1\.5/s/3\.1\.5/3.1.7/' BOOT-INF/classpath.idx
 
-FROM docker.io/library/eclipse-temurin:25-jre@sha256:4ed132f6832e9804b123e89a849a7b4502756ae64a4ee08ebab939d9d5d0a9fa
+FROM docker.io/library/eclipse-temurin:25-jre@sha256:dfc3c9a1ed9f76349636383b3d207457dbf79738a392d6318a02a4f893931658
+# The pinned Temurin base predates Ubuntu's glibc security update.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade libc6 libc-bin libc-gconv-modules-extra locales \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.43-2ubuntu2.8 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN mkdir /s3mockroot && chown 1000:1000 /s3mockroot
 COPY --from=patch /app/ ./

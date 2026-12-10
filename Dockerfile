@@ -17,7 +17,12 @@ COPY db-migrations/pom.xml db-migrations/
 COPY db-migrations/src/main/ db-migrations/src/main/
 RUN --mount=type=cache,target=/root/.m2 backend/mvnw -B -ntp -Dmaven.test.skip=true package
 
-FROM docker.io/library/eclipse-temurin:25-jre@sha256:4ed132f6832e9804b123e89a849a7b4502756ae64a4ee08ebab939d9d5d0a9fa AS runtime
+FROM docker.io/library/eclipse-temurin:25-jre@sha256:dfc3c9a1ed9f76349636383b3d207457dbf79738a392d6318a02a4f893931658 AS runtime
+# The pinned Temurin base predates Ubuntu's glibc security update.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade libc6 libc-bin libc-gconv-modules-extra locales \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.43-2ubuntu2.8 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY scripts/container-readiness /usr/local/bin/readiness
 USER 10001
