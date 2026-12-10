@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Compare installed emulator metadata with the verified previous and candidate APKs."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+
+def capture(serial, package):
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or Path.home() / "Android/Sdk"
+    adb = shutil.which("adb") or str(Path(sdk) / "platform-tools/adb")
+    def shell(*cmd):
+        return subprocess.check_output([adb, "-s", serial, "shell", *cmd], text=True, timeout=15).strip()
+
+    user = shell("am", "get-current-user")
+    if not user.isdecimal():
+        raise ValueError("Cannot identify the active Android user.")
+    dump = shell("dumpsys", "package", package)
+    block = re.search(r"^  Package \[" + re.escape(package) + r"\][^\n]*\n((?:    [^\n]*\n|\n)+)", dump + "\n", re.M)
+    if not block:
+        raise ValueError("The invited-beta package is missing.")
+    info = block[1]
+    code = re.search(r"^    versionCode=(\d+)\b", info, re.M)
+    name = re.search(r"^    versionName=(\S+)$", info, re.M)
+    profile = re.search(r"^    User " + user + r": [^\n]*\binstalled=true\b[^\n]*\n((?:      [^\n]*\n)*)", info, re.M)
+    first = profile and re.search(r"^      firstInstallTime=(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$", profile[1], re.M)
+    if not (code and name and first):
+        raise ValueError("Incomplete installed version or first-install time for the active Android user.")
+    return dict(serial=serial, user=user, package=package, version=name[1],
+                androidVersionCode=int(code[1]), firstInstallTime=first[1])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phase", choices=["before", "after"])
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--release", required=True, type=Path, help="workstation-apk-check JSON produced with --previous")
+    parser.add_argument("--baseline", required=True, type=Path, help="new file for before, saved file for after")
+    args = parser.parse_args()
+    if not re.fullmatch(r"emulator-\d+", args.serial):
+        parser.error("select an emulator-NNNN serial")
+    release = json.loads(args.release.read_text())
+    previous = release.get("upgradeFrom")
+    package = "com.howuliking.app.dev"
+    if not previous or any(row["package"] != package for row in (release, previous)):
+        raise ValueError("Supply verified invited-beta APK metadata with a previous version.")
+    if release["androidVersionCode"] <= previous["androidVersionCode"]:
+        raise ValueError("Candidate version code must exceed the previous version code.")
+    observed = capture(args.serial, package)
+    expected = previous if args.phase == "before" else release
+    for key in ("version", "androidVersionCode"):
+        if observed[key] != expected[key]:
+            raise ValueError(f"Expected {key} {expected[key]}, found {observed[key]}.")
+    if args.phase == "before":
+        with args.baseline.open("x") as output:
+            json.dump(observed, output)
+            output.write("\n")
+        print(json.dumps(observed))
+        return
+    baseline = json.loads(args.baseline.read_text())
+    for key in ("package", "version", "androidVersionCode"):
+        if baseline[key] != previous[key]:
+            raise ValueError(f"Baseline {key} differs from the verified previous APK.")
+    for key in ("serial", "user", "firstInstallTime"):
+        if baseline[key] != observed[key]:
+            raise ValueError(f"Installed {key} differs from the baseline.")
+    print(json.dumps({"installationPreserved": True, "before": baseline, "after": observed}))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))
