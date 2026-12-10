@@ -41,6 +41,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -175,7 +176,8 @@ class ModerationRulesTest {
         var astralBoundary = new ModerationTextRule(UUID.randomUUID(), "😀".repeat(30), ModerationRuleMode.COUNT,
                 List.of(ModerationRuleSurface.ROUND), List.of("a" + "🚀".repeat(59) + "b"));
         var update = new ModerationRulesUpdate().expectedRevision(0L).rules(List.of(astralBoundary));
-        assertThat(transactions.execute(status -> textRules.activate(OWNER, update).getRevision())).isEqualTo(1L);
+        Long revision = transactions.execute(status -> textRules.activate(OWNER, update).getRevision());
+        assertThat(revision).isEqualTo(1L);
     }
 
     @Test
