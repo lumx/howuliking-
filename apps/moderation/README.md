@@ -23,7 +23,7 @@ Use `python3 apps/moderation/review.py --local` with Python 3, Tk and Pillow for
 
 The invited site accepts one explicitly allowlisted owner. An empty list keeps review access closed. Invite the owner's account and set its Kratos subject UUID in the private `secret/howuliking-beta/app-api` field `RATING_MODERATOR_IDS`. Use the current OpenBao KV version and preserve the other fields. After External Secrets reports a successful refresh, roll the API to pick up the new value. To revoke access, clear the field, sync and roll again. [Secret rotation](../../docs/runbooks/production-secrets.md#rotation-and-recovery)
 
-The private desktop uses the owner account's Kratos email code and requests the GDPR moderator-review purpose for that message. Private-beta desktop review opens at `aal1`. Other signed-in users receive a denial. Sites using the standard desktop moderator configuration require an authenticator code after email sign-in. Those reviewers can choose **Set up an authenticator**, enter the displayed key in their authenticator, confirm a code, then sign in again. The private verified support account-deletion endpoint requires Kratos MFA.
+The private reports desk requests the owner account's standard Kratos sign-in code. The browser GDPR console uses the Cloudflare Access session. Private-beta desktop review opens at `aal1`. Other signed-in users receive a denial. Sites using the standard desktop moderator configuration require an authenticator code after email sign-in. Those reviewers can choose **Set up an authenticator**, enter the displayed key in their authenticator, confirm a code, then sign in again. The private verified support account-deletion endpoint requires Kratos MFA.
 
 ## Review
 

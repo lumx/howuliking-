@@ -330,7 +330,7 @@ class Desk:
             if step != 'email':
                 entry.delete(0, 'end')
             if step == 'email':
-                self.run(lambda: self.client.send_code(value, gdpr_review=True), lambda _: self.login_screen('code'))
+                self.run(lambda: self.client.send_code(value), lambda _: self.login_screen('code'))
             elif step == 'code':
                 self.run(lambda: self.client.email_code(value), lambda page: self.queue(page) if page is not None else self.login_screen('totp'))
             else:

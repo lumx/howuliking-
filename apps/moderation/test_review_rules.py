@@ -49,7 +49,7 @@ class ModeratorLoginPurposeTest(unittest.TestCase):
         self.desk = review.Desk(self.root, self.client)
         self.addCleanup(self.desk.worker.shutdown, wait=True, cancel_futures=True)
 
-    def test_desktop_sign_in_selects_the_gdpr_moderator_email_purpose(self):
+    def test_report_desk_sign_in_requests_the_standard_email(self):
         email = 'owner@example.test'
         entry = next(widget for widget in self.desk.body.winfo_children() if isinstance(widget, ttk.Entry))
         entry.insert(0, email)
@@ -63,7 +63,7 @@ class ModeratorLoginPurposeTest(unittest.TestCase):
             sleep(0.01)
         self.root.update()
 
-        self.send_code.assert_called_once_with(email, gdpr_review=True)
+        self.send_code.assert_called_once_with(email)
 
 
 class RulesFixture:
