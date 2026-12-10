@@ -293,6 +293,7 @@ try {
   const thumbnail = await readFile(new URL('./fixtures/review-karaoke-square.jpg', import.meta.url));
   const picture = seedReview ? readReviewDetailPhoto() : thumbnail;
   const uploadKey = randomUUID();
+  let lastUploadExpiry = 0;
   async function upload(token, key = uploadKey, kind = 'ROUND', round, roundPicture = picture, expectedStatus = 'SUCCEEDED') {
     const detail = kind === 'ROUND' ? roundPicture : thumbnail;
     const descriptor = (file) => ({
@@ -301,6 +302,11 @@ try {
     let job = await jsonRequest('/v1/media/uploads', token, 202, 'POST', {
       kind, detail: descriptor(detail), ...(kind === 'ROUND' ? { thumbnail: descriptor(thumbnail), round } : {}),
     }, { 'Idempotency-Key': key });
+    if (job.transfers?.length) {
+      const expiresAt = Date.parse(job.uploadUntil);
+      assert.ok(Number.isFinite(expiresAt), 'Signed upload reservation includes its expiry.');
+      lastUploadExpiry = Math.max(lastUploadExpiry, expiresAt);
+    }
     for (const transfer of job.transfers ?? []) {
       const url = new URL(transfer.url);
       assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname));
@@ -624,14 +630,19 @@ try {
     }
     const identityUrl = `${admin}/admin/identities/${identity}`;
     let removed = false;
-    for (let attempt = 0; attempt < 45; attempt++) {
-      if ((await fetch(identityUrl)).status === 404) {
+    // A deleted uploader retains its cleanup receipt until signed PUTs expire, plus the staging grace.
+    // Allow two minutes beyond that point for the maintenance scheduler to finish.
+    const deletionDeadline = Math.max(Date.now(), lastUploadExpiry + 5 * 60_000) + 2 * 60_000;
+    while (Date.now() < deletionDeadline) {
+      const response = await fetch(identityUrl, { signal: AbortSignal.timeout(5_000) });
+      if (response.status === 404) {
         removed = true;
         break;
       }
-      await delay(1000);
+      assert.equal(response.status, 200, 'Kratos admin is reachable while the identity awaits cleanup.');
+      await delay(5_000);
     }
-    assert.ok(removed, 'Spring scheduled cleanup removes the provider identity.');
+    assert.ok(removed, 'Scheduled cleanup removes the provider identity after staged uploads expire.');
     assert.equal((await provider('/sessions/whoami?tokenize_as=api', { token: fresh.session_token })).status, 401);
     assert.equal((await profile(voterToken, { method: 'DELETE' })).status, 204);
     console.log('Sign-in, fresh code, session revocation and scheduled identity deletion passed.');

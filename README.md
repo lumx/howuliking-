@@ -213,6 +213,8 @@ Run `./scripts/dev check` after contract changes. For an enum or parameter migra
 
 On a disposable local stack with Kratos, Mailpit, Spring, and self-registration enabled, run `node scripts/test-local-auth.mjs`. It uses synthetic accounts to exercise real email codes, signed tokens, protected images, upload retries, email changes, revocation, and deletion. [Local stack setup](#run-locally)
 
+When the smoke uploads photos, allow about 20 minutes for the signed PUT window and staging grace before provider identity deletion. The API denies the deleted account immediately.
+
 Use a distinct Compose project, identity volume and key directory for an isolated rehearsal. If its loopback ports differ from the defaults, point the script at them with `LOCAL_AUTH_CHECK_API_PORT`, `LOCAL_AUTH_CHECK_AUTH_PORT`, `LOCAL_AUTH_CHECK_ADMIN_PORT` and `LOCAL_AUTH_CHECK_MAIL_PORT`. Point the Local app at the same stack.
 
 For the native smoke, install a release-mode Local build on a dedicated, unlocked Android Emulator or iOS Simulator. Start with the app signed out and Maestro on PATH. Use `./scripts/dev android:ports [serial]` for the Android forwards. Run from the repository root.
