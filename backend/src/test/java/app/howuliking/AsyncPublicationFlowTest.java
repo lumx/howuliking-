@@ -143,7 +143,7 @@ class AsyncPublicationFlowTest extends AppFlowFixture {
                         "--rating.storage-endpoint=http://"+objectStorage.getHost()+":"+objectStorage.getMappedPort(9090),
                         "--rating.moderation-url=http://127.0.0.1:"+model.getAddress().getPort(), "--rating.moderation-api-key=fixture",
                         "--rating.storage-bucket="+PHOTO_BUCKET, "--rating.moderation.async=true",
-                        "--rating.screened-terms=karaoke", "--rating.moderation.auto-remove=true",
+                        "--rating.screened-terms=karaoke", "--rating.moderation.auto-remove=true", "--rating.push-enabled=true",
                         "--rating.moderation.review-poll-ms=100", "--logging.file.name=")) {
             int managementPort = worker.getEnvironment().getRequiredProperty("local.server.port",Integer.class);
             var probe = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+managementPort+"/actuator/health/readiness")).build();
@@ -161,10 +161,14 @@ class AsyncPublicationFlowTest extends AppFlowFixture {
             var scores = List.of(Map.of("questionId",prompts.get(0).get("id").asString(),"score",2),
                     Map.of("questionId",prompts.get(1).get("id").asString(),"score",4));
             performJson(put("/v1/rounds/{id}/ballot",secondRound).with(as(voter)),Map.of("scores",scores)).andExpect(status().isOk());
+            assertThat(approvalCount(secondRound)).isZero();
             releasePhoto.countDown();
             long deadline = System.nanoTime()+Duration.ofSeconds(15).toNanos();
             while (visible(round) && System.nanoTime()<deadline) Thread.sleep(50);
             assertThat(visible(round)).isFalse();
+            while (approvalCount(secondRound) == 0 && System.nanoTime()<deadline) Thread.sleep(50);
+            assertThat(approvalCount(secondRound)).isOne();
+            assertThat(approvalCount(round)).isZero();
             http.perform(get("/v1/rounds/{id}",round).with(as(voter))).andExpect(status().isNotFound());
             performJson(put("/v1/rounds/{id}/ballot",round).with(as(voter)),ballot).andExpect(status().isNotFound());
             http.perform(get("/v1/media/{id}",published.getAssetId()).with(as(voter))).andExpect(status().isNotFound());
@@ -180,6 +184,11 @@ class AsyncPublicationFlowTest extends AppFlowFixture {
             releasePhoto.countDown();
             model.stop(0);
         }
+    }
+
+    private int approvalCount(UUID round) {
+        return jdbc.sql("select count(*) from activity_items where kind='ROUND_APPROVED' and entity_id=:round")
+                .param("round", round).query(Integer.class).single();
     }
 
     private boolean visible(UUID round) {

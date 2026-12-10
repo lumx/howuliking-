@@ -26,5 +26,10 @@ GRANT INSERT (owner_id,surface,target_id,revision,rule_revision),
     UPDATE (state,lease,attempts,due_at,reason,evidence,reviewed_text,decided_at,appeal_until)
     ON moderation_reviews TO howuliking_moderation;
 GRANT INSERT (user_id,kind,entity_id) ON activity_items TO howuliking_moderation;
+GRANT SELECT (id, deleted_at) ON accounts TO howuliking_moderation;
+GRANT SELECT (user_id, friend_activity, round_invites, round_updates) ON notification_preferences TO howuliking_moderation;
+GRANT SELECT (id, user_id) ON activity_items TO howuliking_moderation;
+GRANT INSERT (activity_id, batch_id, origin_trace_id, origin_span_id) ON notification_intents TO howuliking_moderation;
+GRANT SELECT ON moderation_holds TO howuliking_moderation;
 ALTER ROLE howuliking_moderation IN DATABASE :"DBNAME" SET idle_in_transaction_session_timeout = '60s';
 COMMIT;

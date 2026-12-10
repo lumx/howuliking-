@@ -123,6 +123,9 @@ class FirebasePushGateway implements PushGateway {
             case FIRST_BALLOT -> "Your round has its first vote.";
             case ALL_VOTES_IN -> "All votes are in for your round.";
             case ROUND_CLOSED -> "Voting on your round has ended.";
+            case ROUND_APPROVED -> "Your round was approved.";
+            case MODERATION_DECISION -> "A moderation decision is available.";
+            case MODERATION_APPEAL_RESULT -> "Your appeal has been reviewed.";
             case ROUND_SENT -> "Your round was sent.";
             case ROUND_REMINDER -> "You still have time to vote on a round.";
         };

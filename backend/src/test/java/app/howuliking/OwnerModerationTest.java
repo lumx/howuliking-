@@ -110,7 +110,8 @@ class OwnerModerationTest {
         String path="/v1/me/moderation-decisions/"+decision;
         http.perform(get(path).with(session(OWNER,"aal1"))).andExpect(status().isNotFound());
         http.perform(get(path).with(session(AUTHOR,"aal1"))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.reason").value("Fixture finding"));
+                .andExpect(jsonPath("$.reason").value("Fixture finding"))
+                .andExpect(jsonPath("$.roundTitle").value("Fixture")).andExpect(jsonPath("$.roundId").doesNotExist());
         for (int i=0;i<2;i++)
             http.perform(post(path+"/appeal").with(session(AUTHOR,"aal1")).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"explanation\":\"Please recheck\"}")).andExpect(status().isOk())
@@ -127,7 +128,8 @@ class OwnerModerationTest {
                 .param("_csrf",formToken).param("outcome","OVERTURNED").param("reason","Permitted wording"))
                 .andExpect(status().is3xxRedirection());
         http.perform(get(path).with(session(AUTHOR,"aal1"))).andExpect(jsonPath("$.state").value("OVERTURNED"))
-                .andExpect(jsonPath("$.resolution").value("Permitted wording"));
+                .andExpect(jsonPath("$.resolution").value("Permitted wording"))
+                .andExpect(jsonPath("$.roundId").value(round.toString()));
         assertThat(jdbc.sql("select moderation_round_visible(id,asset_id) from rounds where id=:round")
                 .param("round",round).query(Boolean.class).single()).isTrue();
     }
@@ -233,7 +235,8 @@ class OwnerModerationTest {
         http.perform(post(review + "/resolve").with(owner).param("decision", "REMOVE"))
                 .andExpect(status().isForbidden());
         http.perform(post(review + "/resolve").with(owner).cookie(cookie).param("_csrf", csrf)
-                .param("decision", "REMOVE")).andExpect(status().isBadRequest())
+                .param("decision", "REMOVE").param("policyReason", "Please review the wording")).andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("value=\"Please review the wording\"")))
                 .andExpect(content().string(containsString("Fixture report")))
                 .andExpect(content().string(containsString("Confirm the removal before submitting your decision.")))
                 .andExpect(content().string(containsString("aria-describedby=\"removal-error\"")))

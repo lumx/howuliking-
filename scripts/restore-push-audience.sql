@@ -29,6 +29,13 @@ select exists(select 1 from information_schema.columns where table_schema = :'sc
 \else
     \set round_delivery 'false'
 \endif
+select exists(select 1 from information_schema.columns where table_schema = :'schema'
+              and table_name = 'push_devices' and column_name = 'supports_moderation') as has_moderation \gset
+\if :has_moderation
+    \set moderation 'd.supports_moderation'
+\else
+    \set moderation 'false'
+\endif
 insert into push_deliveries(activity_id, device_id :trace_columns)
 select i.activity_id, d.id :trace_values from notification_intents i
 join activity_items a on a.id = i.activity_id
@@ -37,10 +44,11 @@ join push_devices d on d.user_id = a.user_id
 left join notification_preferences n on n.user_id = a.user_id
 where (d.registered_xid is null or pg_visible_in_snapshot(d.registered_xid, i.registrations))
   and (a.kind not in ('ROUND_SENT', 'ROUND_REMINDER') or :round_delivery)
+  and (a.kind not in ('ROUND_APPROVED','MODERATION_DECISION','MODERATION_APPEAL_RESULT') or :moderation)
   and case
       when a.kind in ('FRIEND_REQUEST','FRIEND_ACCEPTED') then coalesce(n.friend_activity, true)
       when a.kind in ('ROUND_INVITE','ROUND_REMINDER') then coalesce(n.round_invites, true)
-      when a.kind in ('FIRST_BALLOT','ALL_VOTES_IN','ROUND_CLOSED','ROUND_SENT') then coalesce(n.round_updates, true)
+      when a.kind in ('FIRST_BALLOT','ALL_VOTES_IN','ROUND_CLOSED','ROUND_SENT','ROUND_APPROVED','MODERATION_DECISION','MODERATION_APPEAL_RESULT') then coalesce(n.round_updates, true)
       else false end
 on conflict do nothing;
 delete from notification_intents;

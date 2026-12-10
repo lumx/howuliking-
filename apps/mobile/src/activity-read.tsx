@@ -213,7 +213,7 @@ export function useActivityUnreadCount() {
       request = new AbortController();
       const { signal } = request;
       try {
-        const { unreadCount } = await client.getActivityUnreadCount({ includeAllVotesIn: true, includeRoundDelivery: true, includeModeration: true, includeDataExports: true }, { signal });
+        const { unreadCount } = await client.getActivityUnreadCount({ includeAllVotesIn: true, includeRoundDelivery: true, includeApprovals: true, includeModeration: true, includeDataExports: true }, { signal });
         if (!signal.aborted) setSnapshot({ sessionId: session, count: unreadCount });
       } catch (error) {
         if (!signal.aborted && error instanceof ResponseError) {

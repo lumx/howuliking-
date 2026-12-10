@@ -38,6 +38,7 @@ const activityLabels = {
   MODERATION_DECISION: { label: 'Content removed', icon: 'information-outline' },
   MODERATION_APPEAL_RESULT: { label: 'Moderation appeal reviewed', icon: 'information-outline' },
   DATA_EXPORT_READY: { label: 'Your data download is ready', icon: 'mail-outline' },
+  ROUND_APPROVED: { label: 'Round approved', icon: 'checkmark-circle-outline' },
   ROUND_SENT: { label: 'Round sent', icon: 'checkmark-circle-outline' },
   ROUND_REMINDER: { label: 'Reminder to vote', icon: 'mail-outline' },
 } as const satisfies Record<ActivityItem['kind'], { label: string; icon: GalleryIconName }>;

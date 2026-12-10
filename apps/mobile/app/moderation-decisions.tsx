@@ -76,11 +76,13 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
   });
 
   return <ScrollScreen keyboard>
-    <ScreenHeader title={id ? 'Moderation decision' : 'Moderation decisions'} back={{ onPress: () => exitScreen(router, '/settings') }} />
+    <ScreenHeader title={item?.roundTitle || (id ? 'Moderation decision' : 'Moderation decisions')} back={{ onPress: () => exitScreen(router, '/settings') }} />
     {failed ? <ErrorState message="Couldn’t load your moderation decisions." action={{ label: 'Try again', onPress: refresh }} />
       : !items ? <ActivityIndicator /> : item ? <>
         <Text style={styles.name}>{surfaces[item.surface]} · {states[item.state]}</Text>
         <Text style={styles.detail}>{item.decidedAt.toLocaleDateString()} · {item.reason}</Text>
+        {item.state === 'OVERTURNED' && item.roundId && <Button label="Open round"
+          onPress={() => router.push({ pathname: '/round/[id]', params: { id: item.roundId! } })} />}
         {item.resolution && <Text style={styles.detail}>{item.resolution}</Text>}
         {item.state === 'REMOVED' && (item.appealUntil.getTime() > now ? <>
           <Text style={styles.detail}>If this decision was a mistake, you can request a human review by {item.appealUntil.toLocaleDateString()}.</Text>

@@ -13,12 +13,16 @@ export function notificationDestination(data?: Record<string, unknown>) {
   const { kind, entityId, dispatchId, activityId } = data ?? {};
   const friend = kind === 'FRIEND_REQUEST' || kind === 'FRIEND_ACCEPTED';
   const delivery = kind === 'ROUND_SENT' || kind === 'ROUND_REMINDER';
-  if (!friend && !delivery && kind !== 'ROUND_INVITE' && kind !== 'FIRST_BALLOT' && kind !== 'ALL_VOTES_IN' && kind !== 'ROUND_CLOSED') return;
+  const moderation = kind === 'MODERATION_DECISION' || kind === 'MODERATION_APPEAL_RESULT';
+  const approval = kind === 'ROUND_APPROVED';
+  if (!friend && !moderation && !approval && !delivery && kind !== 'ROUND_INVITE' && kind !== 'FIRST_BALLOT' && kind !== 'ALL_VOTES_IN' && kind !== 'ROUND_CLOSED') return;
   const destinationId = isNotificationId(entityId) ? entityId : undefined;
   if (!friend && !destinationId) return;
-  const context: NotificationContext | undefined = !delivery && destinationId && isNotificationId(dispatchId)
+  const context: NotificationContext | undefined = !moderation && !approval && !delivery && destinationId && isNotificationId(dispatchId)
     ? { notificationKind: kind, destinationId, dispatchId } : undefined;
-  return { friend, destinationId, context, ...(isNotificationId(activityId) && { activityId }) };
+  const moderationUpdate = (moderation || approval) && destinationId && isNotificationId(dispatchId)
+    ? { notificationKind: kind, destinationId, dispatchId } as const : undefined;
+  return { ...(moderationUpdate && { moderationUpdate }), ...(moderation && { moderation: true }), friend, destinationId, context, ...(isNotificationId(activityId) && { activityId }) };
 }
 
 // Only a native callback can issue the short-lived route key used for invite attribution.

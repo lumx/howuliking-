@@ -57,3 +57,17 @@ test('send receipts and reminders open the round once without invite attribution
   }
   assert.equal(notificationDestination({ kind: 'ROUND_SENT', entityId: 'invalid' }), undefined);
 });
+
+test('moderation taps open one authorized destination and carry no analytics context', () => {
+  for (const kind of ['ROUND_APPROVED', 'MODERATION_DECISION', 'MODERATION_APPEAL_RESULT']) {
+    const data = { kind, entityId: randomUUID(), activityId: randomUUID(), dispatchId: randomUUID() };
+    const visits = notificationVisits();
+    const target = visits.open(data, randomUUID);
+    assert.equal(Boolean(target.moderation), kind !== 'ROUND_APPROVED');
+    assert.equal(target.destinationId, data.entityId);
+    assert.equal(target.activityId, data.activityId);
+    assert.equal(target.context, undefined);
+    assert.equal(visits.open(data, randomUUID), undefined);
+    assert.equal(notificationDestination({ ...data, entityId: 'invalid' }), undefined);
+  }
+});

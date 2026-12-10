@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import app.howuliking.activity.ActivityWriter;
 import java.util.stream.Collectors;
 
 import app.howuliking.accounts.AccountService;
@@ -50,6 +51,7 @@ import tools.jackson.databind.ObjectMapper;
 @RestController
 class ModerationController implements ModerationApi {
     private final JdbcClient jdbc;
+    private final ActivityWriter activity;
     private final AccountDeletionService deletions;
     private final AccountService accounts;
     private final AccountActionBudget actionBudget;
@@ -76,7 +78,7 @@ class ModerationController implements ModerationApi {
                     and other.created_at > now() - interval '90 days')))))
             """;
 
-    ModerationController(JdbcClient jdbc, AccountDeletionService deletions, AccountService accounts,
+    ModerationController(JdbcClient jdbc, ActivityWriter activity, AccountDeletionService deletions, AccountService accounts,
             AccountActionBudget actionBudget, DataExports exports, MediaService media, ModerationTextRules textRules, TransactionTemplate transactions,
             ReviewDecisionMetrics decisionMetrics, ObjectMapper json, @Value("${rating.moderation.single-owner:false}") boolean singleOwner,
             @Value("${rating.moderator-ids}") String moderators,
@@ -89,6 +91,7 @@ class ModerationController implements ModerationApi {
         this.transactions = transactions;
         this.repeatedReportsOnly = repeatedReportsOnly;
         this.jdbc = jdbc;
+        this.activity = activity;
         this.deletions = deletions;
         this.accounts = accounts;
         this.actionBudget = actionBudget;
@@ -585,6 +588,11 @@ class ModerationController implements ModerationApi {
         if (categories.isEmpty()) {
             throw unavailableReport();
         }
+        if (!remove && async && target.type().equals("ROUND")) {
+            jdbc.sql("select owner_id from rounds where id=:id and status<>'DELETED' and moderation_round_visible(id,asset_id)")
+                    .param("id", target.id()).query(UUID.class).optional()
+                    .ifPresent(owner -> activity.add(owner, "ROUND_APPROVED", target.id()));
+        }
         decisionMetrics.recordAfterCommit(payload.getAction(), categories, evidence);
         return ResponseEntity.noContent().build();
     }
@@ -614,8 +622,7 @@ class ModerationController implements ModerationApi {
                 .param("asset",material.asset()).param("reviewer",reviewer).param("evidence",material.evidence())
                 .param("wording",json.writeValueAsString(java.util.Map.of("title",preview.getTitle(),
                         "description",preview.getDescription(),"questions",preview.getQuestions()))).query(UUID.class).single();
-        jdbc.sql("insert into activity_items(user_id,kind,entity_id) values(:owner,'MODERATION_DECISION',:id)")
-                .param("owner",subject.owner()).param("id",decision).update();
+        activity.add(subject.owner(), "MODERATION_DECISION", decision);
     }
 
     private ModerationEvidence lockCurrentFinding(Target target) {

@@ -16,7 +16,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class CreatorDecisions implements CreatorModerationApi {
     private static final String OWNED = """
-            select v.* from moderation_reviews v join active_profiles owner on owner.id=v.owner_id
+            select v.*, case when moderation_round_visible(post.id,post.asset_id) then post.id end as round_id, post.title as round_title
+            from moderation_reviews v join active_profiles owner on owner.id=v.owner_id
+            left join lateral (
+                select r.id,r.title,r.asset_id from rounds r where r.owner_id=v.owner_id and r.status<>'DELETED'
+                    and ((v.surface='ROUND' and r.id=v.target_id) or (v.surface='PHOTO' and r.asset_id=v.target_id))
+                order by moderation_round_visible(r.id,r.asset_id) desc, r.created_at desc,r.id limit 1
+            ) post on true
             where v.owner_id=:owner and v.state='REMOVED'
             """;
     private final JdbcClient jdbc;
@@ -25,7 +31,7 @@ class CreatorDecisions implements CreatorModerationApi {
 
     @Override
     public ResponseEntity<List<CreatorDecision>> listMyModerationDecisions() {
-        return privateResponse(jdbc.sql(OWNED + " order by decided_at desc,id limit 100")
+        return privateResponse(jdbc.sql(OWNED + " order by v.decided_at desc,v.id limit 100")
                 .param("owner",CurrentAccount.id()).query(CreatorDecisions::decision).list());
     }
 
@@ -63,7 +69,8 @@ class CreatorDecisions implements CreatorModerationApi {
         return new CreatorDecision(row.getObject("id",UUID.class),
                 CreatorDecision.SurfaceEnum.valueOf(row.getString("surface")),row.getString("reason"),
                 row.getObject("decided_at",OffsetDateTime.class),row.getObject("appeal_until",OffsetDateTime.class),state)
-                .resolution(row.getString("resolution_note"));
+                .resolution(row.getString("resolution_note")).roundId(row.getObject("round_id", UUID.class))
+                .roundTitle(row.getString("round_title"));
     }
 
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay=3_600_000, initialDelay=60_000)

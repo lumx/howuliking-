@@ -1,6 +1,7 @@
 import { notificationDestination, type NotificationContext } from './push-open.ts';
 
-type Listener = (notification: NotificationContext) => boolean | void | Promise<boolean | void>;
+type Update = NotificationContext | NonNullable<NonNullable<ReturnType<typeof notificationDestination>>['moderationUpdate']>;
+type Listener = (notification: Update) => boolean | void | Promise<boolean | void>;
 type Celebrations = {
   alreadyCelebrated?: (roundId: string) => Promise<boolean>;
   allVotesIn?: (roundId: string) => Promise<void>;
@@ -18,8 +19,8 @@ export function foregroundNotifications() {
     },
     async receive(sessionId: string, data?: Record<string, unknown>, celebrations?: Celebrations) {
       const target = notificationDestination(data);
-      if (!target?.context || !target.activityId) return false;
-      const notification = target.context;
+      const notification = target?.context ?? target?.moderationUpdate;
+      if (!notification || !target?.activityId) return false;
       const id = `${sessionId}:${notification.dispatchId}`;
       if (recent.has(id)) return false;
       recent.add(id);

@@ -306,7 +306,7 @@
                 <details th:if="${review.available}" th:attr="open=${confirmationRequired == true ? 'open' : null}"><summary th:text="${removalAction}"></summary>
                     <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
                         <p th:if="${accountReport}">Suspending this account also removes its rounds, unpublishes its public templates and disables its push devices.</p>
-                        <label th:unless="${accountReport}">Reason for the creator <input name="policyReason" maxlength="500"></label>
+                        <label th:unless="${accountReport}">Reason for the creator <input name="policyReason" maxlength="500" th:value="${policyReason}"></label>
                         <p id="removal-error" role="alert" th:if="${confirmationRequired == true}">Confirm the removal before submitting your decision.</p>
                         <label><input type="checkbox" name="confirmRemoval" value="true" required
                                       th:attr="aria-describedby=${confirmationRequired == true ? 'removal-error' : null}"> I confirm this action</label>

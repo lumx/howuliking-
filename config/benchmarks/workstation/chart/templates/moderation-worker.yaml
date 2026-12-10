@@ -61,6 +61,7 @@ spec:
           envFrom: [{secretRef: {name: {{ .Values.asyncModeration.secret | quote }}}}]
           {{- end }}
           env:
+            - {name: RATING_PUSH_ENABLED, value: {{ ternary (and (gt (int .Values.production.senderReplicas) 0) (eq .Values.production.senderMode "firebase")) .Values.sender.enqueue $live | quote }}}
             - {name: SPRING_PROFILES_ACTIVE, value: {{ ternary "prod" "dev,workstation-synthetic" $live | quote }}}
             {{- if not $live }}
             - {name: RATING_JDBC_URL, value: "jdbc:postgresql://pgdog:6432/howuliking?options=-c%20pgdog.role%3Dprimary"}

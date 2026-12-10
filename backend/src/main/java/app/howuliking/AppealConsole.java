@@ -2,6 +2,7 @@ package app.howuliking;
 
 import java.util.List;
 import java.util.UUID;
+import app.howuliking.activity.ActivityWriter;
 import app.howuliking.media.MediaService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.*;
@@ -18,12 +19,14 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping(ModerationWebAccess.PATH + "/appeals")
 class AppealConsole {
     private final JdbcClient jdbc;
+    private final ActivityWriter activity;
     private final ModerationController moderation;
     private final MediaService media;
     private final TransactionTemplate transactions;
 
-    AppealConsole(JdbcClient jdbc, ModerationController moderation, MediaService media, TransactionTemplate transactions) {
+    AppealConsole(JdbcClient jdbc, ActivityWriter activity, ModerationController moderation, MediaService media, TransactionTemplate transactions) {
         this.jdbc=jdbc;
+        this.activity = activity;
         this.moderation=moderation;
         this.media=media;
         this.transactions=transactions;
@@ -102,10 +105,7 @@ class AppealConsole {
                 returning owner_id
                 """).param("outcome",outcome).param("reason",reason.strip()).param("reviewer",reviewer)
                 .param("id",id).query(UUID.class).optional().orElseThrow(CreatorDecisions::unavailable);
-        jdbc.sql("""
-                insert into activity_items(user_id,kind,entity_id) values(:owner,'MODERATION_APPEAL_RESULT',:id)
-                on conflict do nothing
-                """).param("owner",owner).param("id",id).update();
+        activity.add(owner, "MODERATION_APPEAL_RESULT", id);
         return "redirect:" + ModerationWebAccess.PATH + "/appeals/" + id;
     }
 

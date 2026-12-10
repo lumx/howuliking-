@@ -553,22 +553,24 @@ class PushQueueTest extends PushQueueFixture {
         }
     }
 
-    @Test
-    void roundSendFansOutToUpdatedInstallationsAndHonorsPreferenceChanges() {
+    @ParameterizedTest
+    @ValueSource(strings = {"ROUND_SENT", "ROUND_APPROVED", "MODERATION_DECISION", "MODERATION_APPEAL_RESULT"})
+    void creatorUpdatesFanOutToCompatibleInstallationsAndHonorPreferenceChanges(String kind) {
         UUID owner = UUID.randomUUID();
         jdbc.sql("insert into accounts(id, auth_subject) values (:owner, :subject)")
                 .param("owner", owner).param("subject", owner.toString()).update();
         UUID updated = register(owner);
         register(owner);
-        jdbc.sql("update push_devices set supports_round_delivery=true where id=:id")
+        jdbc.sql("update push_devices set supports_round_delivery=:delivery, supports_moderation=:moderation where id=:id")
+                .param("delivery", kind.equals("ROUND_SENT")).param("moderation", !kind.equals("ROUND_SENT"))
                 .param("id", updated).update();
         UUID round = jdbc.sql("""
                 insert into rounds(owner_id,title,closes_at) values (:owner,'Fixture',now()+interval '1 day') returning id
                 """).param("owner", owner).query(UUID.class).single();
         UUID batch = UUID.randomUUID();
         UUID activity = jdbc.sql("""
-                insert into activity_items(user_id, kind, entity_id) values (:owner, 'ROUND_SENT', :round) returning id
-                """).param("owner", owner).param("round", round).query(UUID.class).single();
+                insert into activity_items(user_id, kind, entity_id) values (:owner, :kind, :round) returning id
+                """).param("owner", owner).param("kind", kind).param("round", round).query(UUID.class).single();
         jdbc.sql("insert into notification_intents(activity_id,batch_id) values (:id,:batch)")
                 .param("id", activity).param("batch", batch).update();
 

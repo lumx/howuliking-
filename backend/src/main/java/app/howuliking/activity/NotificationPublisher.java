@@ -16,7 +16,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 @Component
 @ConditionalOnProperty(name = "rating.push-enabled", havingValue = "true")
-class NotificationPublisher {
+public class NotificationPublisher {
     private static final Logger log = LoggerFactory.getLogger(NotificationPublisher.class);
     private final StringRedisTemplate redis;
     private final MeterRegistry meters;

@@ -196,7 +196,7 @@ export const api = {
     new ActivityApi(signOutConfiguration(logoutToken)).unregisterDevice({ id }, { signal }),
   registerDevice: (id: string, fcmToken: string, sessionId: string) =>
     new ActivityApi(createApiConfiguration({ sessionId, deadlineMs: requestDeadlines.pushRegistrationMs }))
-      .registerDevice({ id, deviceInput: { fcmToken, supportsRoundDelivery: true } }),
+      .registerDevice({ id, deviceInput: { fcmToken, supportsModeration: true, supportsRoundDelivery: true } }),
   report: (targetType: 'ROUND' | 'TEMPLATE' | 'ACCOUNT', targetId: string, reason: string, sessionId: string,
     idempotencyKey: string, category?: ReportCategory) =>
     clients(sessionId).moderation.submitReport({ reportInput: { targetType, targetId, reason, category }, idempotencyKey }),

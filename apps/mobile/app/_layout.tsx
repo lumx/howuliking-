@@ -43,6 +43,9 @@ function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
       if (target.friend) {
         router.navigate({ pathname: '/activity', params: { readNotificationId: target.activityId } });
       }
+      else if (target.moderation && target.destinationId) {
+        router.push({ pathname: '/moderation-decisions', params: { id: target.destinationId, readNotificationId: target.activityId } });
+      }
       else if (target.destinationId) {
         router.push({ pathname: '/round/[id]', params: { id: target.destinationId,
           readNotificationId: target.activityId,

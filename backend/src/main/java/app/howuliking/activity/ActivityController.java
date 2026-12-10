@@ -57,7 +57,7 @@ class ActivityController implements ActivityApi {
                 from visible_activity where user_id = :owner
                     and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
                     and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
-                    and kind not in ('DATA_EXPORT_READY','MODERATION_DECISION','MODERATION_APPEAL_RESULT')
+                    and kind not in ('DATA_EXPORT_READY','ROUND_APPROVED','MODERATION_DECISION','MODERATION_APPEAL_RESULT')
                 order by created_at desc, id
                 limit 100
                 """).param("owner", owner).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
@@ -68,7 +68,7 @@ class ActivityController implements ActivityApi {
     @Override
     public ResponseEntity<ActivityPage> listActivityFeed(ActivityFeedView view, String cursor, String q, String ifNoneMatch,
             RoundStatusFilter status, VotingSort votingSort, Boolean includeAllVotesIn, Boolean includeRoundDelivery,
-            Boolean includeDataExports, Boolean includeModeration) {
+            Boolean includeDataExports, Boolean includeModeration, Boolean includeApprovals) {
         UUID owner = CurrentAccount.id();
         VotingSort sort = view == ActivityFeedView.ACTIVE_VOTING ? (votingSort == null ? VotingSort.NEWEST : votingSort) : null;
         PageAnchor anchor;
@@ -96,7 +96,8 @@ class ActivityController implements ActivityApi {
                 ? submittedVotes(owner, anchor, q) : feedPage(owner, view, anchor, q,
                         Boolean.TRUE.equals(includeAllVotesIn), Boolean.TRUE.equals(includeRoundDelivery),
                         view == ActivityFeedView.NOTIFICATIONS && Boolean.TRUE.equals(includeDataExports),
-                        view == ActivityFeedView.NOTIFICATIONS && Boolean.TRUE.equals(includeModeration)));
+                        view == ActivityFeedView.NOTIFICATIONS && Boolean.TRUE.equals(includeModeration),
+                        view == ActivityFeedView.NOTIFICATIONS && Boolean.TRUE.equals(includeApprovals)));
     }
 
     private ActivityPage votingInvitations(UUID owner, RoundStatusFilter status, VotingSort sort, PageAnchor anchor,
@@ -133,7 +134,7 @@ class ActivityController implements ActivityApi {
     }
 
     private ActivityPage feedPage(UUID owner, ActivityFeedView view, PageAnchor anchor, String q,
-            boolean includeAllVotesIn, boolean includeRoundDelivery, boolean includeDataExports, boolean includeModeration) {
+            boolean includeAllVotesIn, boolean includeRoundDelivery, boolean includeDataExports, boolean includeModeration, boolean includeApprovals) {
         return jdbc.sql("""
                 with feed as (
                     select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
@@ -141,6 +142,7 @@ class ActivityController implements ActivityApi {
                     from visible_activity where user_id = :owner
                         and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
                         and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
+                        and (:includeApprovals or kind <> 'ROUND_APPROVED')
                         and (:includeModeration or kind not in ('MODERATION_DECISION','MODERATION_APPEAL_RESULT'))
                         and (:includeDataExports or kind <> 'DATA_EXPORT_READY')
                         and (:q = '' or strpos(lower(concat_ws(' ', label, round_host_name,
@@ -149,6 +151,7 @@ class ActivityController implements ActivityApi {
                             when 'ALL_VOTES_IN' then 'All votes in'
                             when 'ROUND_SENT' then 'Round sent' when 'ROUND_REMINDER' then 'Reminder to vote'
                             when 'FRIEND_REQUEST' then 'Friend request' when 'FRIEND_ACCEPTED' then 'Friend request accepted'
+                            when 'ROUND_APPROVED' then 'Round approved'
                             when 'MODERATION_DECISION' then 'Content removed'
                             when 'MODERATION_APPEAL_RESULT' then 'Moderation appeal reviewed'
                             when 'DATA_EXPORT_READY' then 'Your data download is ready' end)),
@@ -166,6 +169,7 @@ class ActivityController implements ActivityApi {
                 order by page.sort_at desc, page.id desc
                 """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", view != ActivityFeedView.HISTORY)
                 .param("includeAllVotesIn", includeAllVotesIn).param("includeRoundDelivery", includeRoundDelivery)
+                .param("includeApprovals", Boolean.TRUE.equals(includeApprovals))
                 .param("includeModeration", Boolean.TRUE.equals(includeModeration))
                 .param("includeDataExports", includeDataExports)
                 .param("allStates", view == ActivityFeedView.NOTIFICATIONS)
@@ -244,7 +248,7 @@ class ActivityController implements ActivityApi {
 
     @Override
     @Transactional
-    public ResponseEntity<ActivityPage> openActivityInbox(Boolean includeAllVotesIn, Boolean includeRoundDelivery, Boolean includeDataExports, Boolean includeModeration) {
+    public ResponseEntity<ActivityPage> openActivityInbox(Boolean includeAllVotesIn, Boolean includeRoundDelivery, Boolean includeDataExports, Boolean includeModeration, Boolean includeApprovals) {
         UUID owner = activeUser(true);
         boolean includeCompletion = Boolean.TRUE.equals(includeAllVotesIn);
         // Both candidate scans use the unread predicate. The write sees one statement snapshot.
@@ -256,6 +260,7 @@ class ActivityController implements ActivityApi {
                     where a.user_id = :owner and a.read_at is null
                         and (:includeAllVotesIn or a.kind <> 'ALL_VOTES_IN')
                         and (:includeRoundDelivery or a.kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
+                        and (:includeApprovals or a.kind <> 'ROUND_APPROVED')
                         and (:includeModeration or a.kind not in ('MODERATION_DECISION','MODERATION_APPEAL_RESULT'))
                         and (:includeDataExports or a.kind <> 'DATA_EXPORT_READY')
                         and a.id in (select v.id from visible_activity v where v.user_id = :owner and v.read_at is null)
@@ -263,24 +268,27 @@ class ActivityController implements ActivityApi {
                 select read_at from opening
                 """).param("owner", owner).param("includeAllVotesIn", includeCompletion)
                 .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery))
+                .param("includeApprovals", Boolean.TRUE.equals(includeApprovals))
                 .param("includeModeration", Boolean.TRUE.equals(includeModeration))
                 .param("includeDataExports", Boolean.TRUE.equals(includeDataExports)).query(OffsetDateTime.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(feedPage(owner, ActivityFeedView.NOTIFICATIONS, null, null, includeCompletion,
-                        Boolean.TRUE.equals(includeRoundDelivery), Boolean.TRUE.equals(includeDataExports), Boolean.TRUE.equals(includeModeration))
+                        Boolean.TRUE.equals(includeRoundDelivery), Boolean.TRUE.equals(includeDataExports), Boolean.TRUE.equals(includeModeration), Boolean.TRUE.equals(includeApprovals))
                         .markedReadAt(markedAt.toString()));
     }
 
     @Override
-    public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount(Boolean includeAllVotesIn, Boolean includeRoundDelivery, Boolean includeDataExports, Boolean includeModeration) {
+    public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount(Boolean includeAllVotesIn, Boolean includeRoundDelivery, Boolean includeDataExports, Boolean includeModeration, Boolean includeApprovals) {
         long count = jdbc.sql("""
                 select count(*) from visible_activity where user_id = :owner and read_at is null
                     and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
                     and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
-                    and (:includeModeration or kind not in ('MODERATION_DECISION','MODERATION_APPEAL_RESULT'))
+                    and (:includeApprovals or kind <> 'ROUND_APPROVED')
+                        and (:includeModeration or kind not in ('MODERATION_DECISION','MODERATION_APPEAL_RESULT'))
                         and (:includeDataExports or kind <> 'DATA_EXPORT_READY')
                 """).param("owner", activeUser()).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
                 .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery))
+                .param("includeApprovals", Boolean.TRUE.equals(includeApprovals))
                 .param("includeModeration", Boolean.TRUE.equals(includeModeration))
                 .param("includeDataExports", Boolean.TRUE.equals(includeDataExports))
                 .query(Long.class).single();
@@ -359,7 +367,8 @@ class ActivityController implements ActivityApi {
         if (jdbc.sql("""
                 select :sessionEnd <= now() or exists(select 1 from api_session_revocations
                     where account_id = :owner and session_id = :session and expires_at > now())
-                """).param("owner", owner).param("session", session).param("sessionEnd", sessionEnd).query(Boolean.class).single()) {
+                """).param("owner", owner).param("session", session).param("moderation", Boolean.TRUE.equals(input.getSupportsModeration()))
+                .param("sessionEnd", sessionEnd).query(Boolean.class).single()) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "ACCESS_DENIED", "Sign in again.");
         }
         // Serialize registration for a token even when no device row exists yet.
@@ -371,13 +380,14 @@ class ActivityController implements ActivityApi {
         jdbc.sql("delete from push_devices where token = :token and id <> :id")
                 .param("token", input.getFcmToken()).param("id", id).update();
         int registered = jdbc.sql("""
-                insert into push_devices (id, user_id, token, session_id, expires_at, supports_round_delivery)
-                values (:id, :owner, :token, :session, least(:sessionEnd, now() + interval '30 days'), :roundDelivery)
+                insert into push_devices (id, user_id, token, session_id, expires_at, supports_round_delivery, supports_moderation)
+                values (:id, :owner, :token, :session, least(:sessionEnd, now() + interval '30 days'), :roundDelivery, :moderation)
                 on conflict(id) do update set user_id = excluded.user_id, token = excluded.token,
                     session_id = excluded.session_id, expires_at = excluded.expires_at,
-                    supports_round_delivery = excluded.supports_round_delivery
+                    supports_round_delivery = excluded.supports_round_delivery, supports_moderation = excluded.supports_moderation
                 where push_devices.user_id = excluded.user_id or push_devices.token = excluded.token
                 """).param("id", id).param("owner", owner).param("session", session).param("token", input.getFcmToken())
+                .param("moderation", Boolean.TRUE.equals(input.getSupportsModeration()))
                 .param("sessionEnd", sessionEnd).param("roundDelivery", Boolean.TRUE.equals(input.getSupportsRoundDelivery())).update();
         if (registered == 0) {
             throw new ApiFailure(HttpStatus.CONFLICT, "DEVICE_ALREADY_REGISTERED", "Register this device again.");

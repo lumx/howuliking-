@@ -1807,6 +1807,7 @@ paths:
         - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
         - {name: includeDataExports, in: query, description: Include data export notifications on clients that can display them., schema: {type: boolean, default: false}}
         - {name: includeModeration, in: query, description: Include moderation decisions on clients that can display them., schema: {type: boolean, default: false}}
+        - {name: includeApprovals, in: query, schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Activity page"
@@ -1830,6 +1831,7 @@ paths:
         - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
         - {name: includeDataExports, in: query, description: Include data export notifications on clients that can display them., schema: {type: boolean, default: false}}
         - {name: includeModeration, in: query, description: Include moderation decisions on clients that can display them., schema: {type: boolean, default: false}}
+        - {name: includeApprovals, in: query, schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Marks currently visible notifications read and returns the first inbox page with the timestamp of this update."
@@ -1848,6 +1850,7 @@ paths:
         - {name: includeRoundDelivery, in: query, description: Include send receipts and vote reminders., schema: {type: boolean, default: false}}
         - {name: includeDataExports, in: query, description: Include data export notifications on clients that can display them., schema: {type: boolean, default: false}}
         - {name: includeModeration, in: query, description: Include moderation decisions on clients that can display them., schema: {type: boolean, default: false}}
+        - {name: includeApprovals, in: query, schema: {type: boolean, default: false}}
       responses:
         "200":
           description: "Unread notifications visible to the signed-in account."
@@ -2057,6 +2060,8 @@ components:
       properties:
         id: {type: string, format: uuid}
         surface: {type: string, enum: [ROUND, TEMPLATE, PHOTO, AVATAR]}
+        roundTitle: {type: string}
+        roundId: {type: string, format: uuid}
         reason: {type: string}
         decidedAt: {type: string, format: date-time}
         appealUntil: {type: string, format: date-time}
@@ -3360,6 +3365,7 @@ components:
             - "FIRST_BALLOT"
             - "ALL_VOTES_IN"
             - "ROUND_CLOSED"
+            - "ROUND_APPROVED"
             - "ROUND_SENT"
             - "ROUND_REMINDER"
             - "FRIEND_ACCEPTED"
@@ -3442,6 +3448,9 @@ components:
           minLength: 1
           maxLength: 1024
           pattern: '^\S+$'
+        supportsModeration:
+          type: boolean
+          description: This installation can open moderation notifications.
         supportsRoundDelivery:
           type: boolean
           description: This installation can open round sent and reminder notifications.

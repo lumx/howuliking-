@@ -1,6 +1,7 @@
 package app.howuliking.media;
 
 import java.util.UUID;
+import app.howuliking.activity.ActivityWriter;
 import java.util.concurrent.atomic.AtomicBoolean;
 import app.howuliking.media.ReviewEvaluator.Job;
 import app.howuliking.media.ReviewEvaluator.Verdict;
@@ -13,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 class ReviewWorker {
     private final JdbcClient jdbc;
+    private final ActivityWriter activity;
     private final TransactionTemplate transactions;
     private final ReviewEvaluator evaluator;
     private final MeterRegistry meters;
@@ -20,10 +22,11 @@ class ReviewWorker {
     private final boolean async;
     private final AtomicBoolean running = new AtomicBoolean();
 
-    ReviewWorker(JdbcClient jdbc, TransactionTemplate transactions, ReviewEvaluator evaluator, MeterRegistry meters,
+    ReviewWorker(JdbcClient jdbc, ActivityWriter activity, TransactionTemplate transactions, ReviewEvaluator evaluator, MeterRegistry meters,
                  @Value("${rating.moderation.auto-remove:false}") boolean remove,
                  @Value("${rating.moderation.async:false}") boolean async) {
         this.jdbc = jdbc;
+        this.activity = activity;
         this.transactions = transactions;
         this.evaluator = evaluator;
         this.meters = meters;
@@ -120,10 +123,19 @@ class ReviewWorker {
         }
         if (state.equals("REMOVED")) {
             meters.timer("rating.moderation.publication.to.takedown").record(java.time.Duration.ofMillis((long)(owner.get().seconds()*1000)));
-            jdbc.sql("""
-                insert into activity_items(user_id,kind,entity_id) values(:owner,'MODERATION_DECISION',:id)
-                on conflict do nothing
-                """).param("owner",owner.get().owner()).param("id",job.id()).update();
+            activity.add(owner.get().owner(), "MODERATION_DECISION", job.id());
+        } else if (state.equals("ALLOWED") && (job.surface().equals("ROUND") || job.surface().equals("PHOTO"))) {
+            var approved = jdbc.sql("""
+                    select r.owner_id, r.id from rounds r
+                    join moderation_reviews wording on wording.surface='ROUND' and wording.target_id=r.id
+                        and wording.source_report is null and wording.state='ALLOWED'
+                    join moderation_reviews photo on photo.surface='PHOTO' and photo.target_id=r.asset_id
+                        and photo.source_report is null and photo.state='ALLOWED'
+                    where %s=:target and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id)
+                    """.formatted(job.surface().equals("ROUND") ? "r.id" : "r.asset_id"))
+                    .param("target", job.target()).query((row, i) -> new ActivityWriter.Target(
+                            row.getObject(1, UUID.class), row.getObject(2, UUID.class))).list();
+            activity.addBatch("ROUND_APPROVED", approved);
         }
         meters.counter("rating.moderation.reviews","outcome",state).increment();
     }

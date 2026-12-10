@@ -43,6 +43,7 @@ class IntentFanout {
                     from ready r join push_devices d on d.user_id = r.user_id
                     where r.can_send and d.expires_at > now()
                       and (d.registered_xid is null or pg_visible_in_snapshot(d.registered_xid, r.registrations))
+                      and (r.kind not in ('ROUND_APPROVED','MODERATION_DECISION','MODERATION_APPEAL_RESULT') or d.supports_moderation)
                       and (r.kind not in ('ROUND_SENT', 'ROUND_REMINDER') or d.supports_round_delivery)
                     order by d.id for share of d on conflict do nothing
                 )

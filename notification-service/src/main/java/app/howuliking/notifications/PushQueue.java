@@ -69,6 +69,9 @@ class PushQueue {
                         when 'FIRST_BALLOT' then coalesce(n.round_updates, true)
                         when 'ALL_VOTES_IN' then coalesce(n.round_updates, true)
                         when 'ROUND_CLOSED' then coalesce(n.round_updates, true)
+                        when 'ROUND_APPROVED' then p.supports_moderation and coalesce(n.round_updates, true)
+                        when 'MODERATION_DECISION' then p.supports_moderation and coalesce(n.round_updates, true)
+                        when 'MODERATION_APPEAL_RESULT' then p.supports_moderation and coalesce(n.round_updates, true)
                         when 'ROUND_SENT' then p.supports_round_delivery and coalesce(n.round_updates, true)
                         when 'ROUND_REMINDER' then p.supports_round_delivery and v.pending and coalesce(n.round_invites, true)
                         else false
@@ -99,7 +102,7 @@ class PushQueue {
                 select j.dispatch,c.audience_id,a.id
                 from unnest(cast(:activities as uuid[]),cast(:devices as uuid[]),cast(:dispatches as uuid[])) j(activity,device,dispatch)
                 join push_deliveries d on d.activity_id=j.activity and d.device_id=j.device and d.delivery_claim=:claim
-                join activity_items a on a.id=d.activity_id and a.kind not in ('ROUND_SENT', 'ROUND_REMINDER')
+                join activity_items a on a.id=d.activity_id and a.kind not in ('ROUND_APPROVED','MODERATION_DECISION','MODERATION_APPEAL_RESULT','ROUND_SENT', 'ROUND_REMINDER')
                 join measured_accounts m on m.account_id=a.user_id and a.created_at>=m.changed_at
                 join product_consent c on c.audience_id=m.audience_id and c.enabled and c.notice_version=m.notice_version
                 order by c.account_id for share of c

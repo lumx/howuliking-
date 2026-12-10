@@ -237,7 +237,7 @@ class ModerationWebController {
         if (decision == ReportResolution.ActionEnum.REMOVE && !confirmRemoval) {
             var view = report(id);
             view.setStatus(HttpStatus.BAD_REQUEST);
-            return view.addObject("confirmationRequired", true);
+            return view.addObject("confirmationRequired", true).addObject("policyReason", policyReason);
         }
         moderation.resolveReport(id, new ReportResolution(decision).policyReason(policyReason));
         return afterPost(PATH);
