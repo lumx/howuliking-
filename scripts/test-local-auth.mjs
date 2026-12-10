@@ -628,6 +628,8 @@ try {
       await jsonRequest(secondPhone, freshAccessToken, 403, 'PUT', { fcmToken: `local-fixture-${randomUUID()}` });
       console.log('Signed multi-device registration, session cleanup and rejection of late token refresh passed.');
     }
+    // Delete the voter before staging retention outlives its fresh sign-in.
+    assert.equal((await profile(voterToken, { method: 'DELETE' })).status, 204);
     const identityUrl = `${admin}/admin/identities/${identity}`;
     let removed = false;
     // A deleted uploader retains its cleanup receipt until signed PUTs expire, plus the staging grace.
@@ -644,7 +646,6 @@ try {
     }
     assert.ok(removed, 'Scheduled cleanup removes the provider identity after staged uploads expire.');
     assert.equal((await provider('/sessions/whoami?tokenize_as=api', { token: fresh.session_token })).status, 401);
-    assert.equal((await profile(voterToken, { method: 'DELETE' })).status, 204);
     console.log('Sign-in, fresh code, session revocation and scheduled identity deletion passed.');
     verifyIssuanceCacheHeaders();
   }
