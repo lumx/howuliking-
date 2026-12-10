@@ -2,6 +2,14 @@
 
 These dated records cover the Mac, the disposable workstation benchmark, and the persistent private installation. Each environment has its own credentials, workloads, and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## Moderation and GDPR console rollout on 10 December 2026
+
+Helm revision 50 deployed the API from local main commit `0a08fb2` to the persistent invited beta. The API manifest digest is `sha256:19750b320237f4632b1a6d9c6806ed5875fcd79de6cc8612c9a45f1b731dfec1`. Comparison of all 120 rendered resources against revision 49 identified one change, the image on Deployment/api. The release used the installed chart 0.15.10 and Flyway V73. Revision 49 is compatible with this schema.
+
+The encrypted backup passed its checksum, decryption and 552-entry archive inventory check. Trivy 0.76.2 reported zero HIGH or CRITICAL findings in the candidate with the vulnerability database dated 9 December 2026. All three live API pods ran the verified artifact. The cluster checks passed for the sender, both privacy workers, seven dashboards, 60 panel queries and 28 metric and endpoint checks.
+
+Anonymous browser requests to the review queue, rules and GDPR pages redirected to Cloudflare Access. The public API denied access to the private moderation queue. Admission checks passed. Authenticated decisions, rule edits, verification-error recovery, export revocation and support-case closure were exercised in local Firefox with synthetic data. Live verification covered artifact identity, readiness and the sign-in boundary.
+
 ## Invited beta on 10 December 2026
 
 The release reconciled the deployed automatic-export API with signed Android build 25. An encrypted primary backup passed decryption and inventory checks before Flyway applied V73. Helm revision 48 deployed the API and updated the worker alert. V73 preserved the API and sender roles’ access to the Activity view. An export-ready notification now follows the owner’s current export availability.
