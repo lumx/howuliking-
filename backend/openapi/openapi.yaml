@@ -76,6 +76,36 @@ paths:
               schema: {$ref: "#/components/schemas/DataExportStatus"}
         "429": {$ref: "#/components/responses/AccountRateLimit"}
         default: {$ref: "#/components/responses/Problem"}
+  "/v1/me/data-export/{id}/resend-email":
+    post:
+      tags: [DataExports]
+      operationId: resendDataExportEmail
+      description: Queues another email for the current account's unexpired archive. The worker sends it to the currently verified address. Resends do not start a new export or extend the download window.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "202":
+          description: The delivery request was queued or is already pending
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DataExportStatus"}
+        "429": {$ref: "#/components/responses/AccountRateLimit"}
+        default: {$ref: "#/components/responses/Problem"}
+  "/v1/me/data-export/{id}/link-open":
+    post:
+      tags: [DataExports]
+      operationId: recordDataExportLinkOpen
+      description: Records the first authenticated open of the ready email link by the requesting account.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: X-Data-Export-Token
+          in: header
+          description: Secret from the ready email. A missing or invalid secret returns 404.
+          schema: {type: string}
+      responses:
+        "204":
+          description: Link open recorded or already recorded
+        default: {$ref: "#/components/responses/Problem"}
   "/v1/me/data-export/{id}/file":
     get:
       tags: [DataExports]
@@ -97,15 +127,10 @@ paths:
   "/v1/moderation/data-exports":
     get:
       tags: [Moderation]
-      operationId: listDataExportsForReview
-      parameters:
-        - name: referrals
-          in: query
-          description: List unresolved support referrals when true. Otherwise list candidates awaiting review.
-          schema: {type: boolean, default: false}
+      operationId: listDataExportReferrals
       responses:
         "200":
-          description: Pending data export reviews or support referrals, oldest first
+          description: Unresolved data export support referrals, oldest first
           content:
             application/json:
               schema:
@@ -113,32 +138,19 @@ paths:
                 items: {$ref: "#/components/schemas/DataExportStatus"}
         default: {$ref: "#/components/responses/Problem"}
   "/v1/moderation/data-exports/{id}":
-    get:
-      tags: [Moderation]
-      operationId: previewDataExport
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
-      responses:
-        "200":
-          description: Private ZIP for review
-          content:
-            application/zip:
-              schema: {type: string, format: binary}
-        "429": {$ref: "#/components/responses/DataExportTransferLimit"}
-        default: {$ref: "#/components/responses/Problem"}
     post:
       tags: [Moderation]
-      operationId: reviewDataExport
+      operationId: allowDataExportRetry
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/DataExportReview"}
+            schema: {$ref: "#/components/schemas/DataExportReferralResolution"}
       responses:
         "204":
-          description: Approved for download, referred to support, or closed for self-service retry
+          description: Referral closed for self-service retry
         default: {$ref: "#/components/responses/Problem"}
   "/v1/me/product-analytics":
     get:
@@ -3230,17 +3242,33 @@ components:
         id: {type: string, format: uuid}
         requestedAt: {type: string, format: date-time}
         expiresAt: {type: string, format: date-time}
+        deliveryState: {$ref: "#/components/schemas/DataExportDeliveryState"}
+        failureReason: {$ref: "#/components/schemas/DataExportFailureReason"}
+        nextDeliveryAttemptAt:
+          type: string
+          format: date-time
+          description: Earliest scheduled retry of the ready email, when a retry is pending.
+        nextResendAt:
+          type: string
+          format: date-time
+          description: Earliest time the account can queue another ready email.
         nextRequestAt:
           type: string
           format: date-time
           description: Earliest retry time when the expired request has reached the self-service limit.
-    DataExportReview:
+    DataExportDeliveryState:
+      type: string
+      enum: [QUEUED, RETRYING, UNVERIFIED_EMAIL, ACCEPTED]
+    DataExportFailureReason:
+      type: string
+      enum: [BUILD_FAILED, BUILD_TIMED_OUT]
+    DataExportReferralResolution:
       type: object
       required: [decision]
       properties:
         decision:
           type: string
-          enum: [APPROVE, REFER_TO_SUPPORT, ALLOW_RETRY]
+          enum: [ALLOW_RETRY]
     ActivityPage:
       type: "object"
       properties:

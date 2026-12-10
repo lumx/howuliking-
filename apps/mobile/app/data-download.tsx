@@ -39,24 +39,38 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
   const router = useRouter();
   const session = useSession();
   const { sessionId } = session;
-  const { status, failed, refresh, setStatus } = useDataExport(session.demoMode ? undefined : sessionId);
+  const { status, failed, refresh, setStatus } = useDataExport(session.demoMode ? undefined : sessionId, true);
   const { busy, error, setError, perform } = useSettingsAction();
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode] = useState('');
   const [verified, setVerified] = useState(false);
   const [codeError, setCodeError] = useState('');
+  const [downloading, setDownloading] = useState(false);
   const codeRef = useRef<ComponentRef<typeof TextInput>>(null);
   const transfer = useRef<AbortController | undefined>(undefined);
   const styles = useSettingsStyles();
   const colors = useColors();
   const state = session.demoMode ? 'UNAVAILABLE' : status?.state;
   const oldLink = !!(requestId && status && requestId !== status.id && state !== 'UNAVAILABLE');
+  const nextResendAt = status?.nextResendAt;
+  const resendCoolingDown = nextResendAt !== undefined;
+  const verifyDeliveryEmail = session.needsEmailVerification || status?.deliveryState === 'UNVERIFIED_EMAIL';
+  const exportFailed = state === 'EXPIRED' && !!status?.failureReason;
 
   function contactSupport() {
     void perform(() => Linking.openURL(`${apiBaseUrl}/privacy`));
   }
 
   useEffect(() => () => transfer.current?.abort(), []);
+
+  useEffect(() => {
+    if (session.demoMode || !sessionId || !requestId || !token) return;
+    const request = new AbortController();
+    void api.recordDataExportLinkOpen(sessionId, requestId, token, request.signal).catch(() => {
+      // Recording the open is best-effort so an unavailable endpoint does not block the download.
+    });
+    return () => request.abort();
+  }, [session.demoMode, sessionId, requestId, token]);
 
   function sendCode() {
     void perform(async () => {
@@ -91,6 +105,17 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
     });
   }
 
+  function resendEmail() {
+    if (!sessionId || !status?.id) return;
+    const id = status.id;
+    void perform(async () => {
+      setStatus(await api.resendDataExportEmail(sessionId, id));
+    }, (message, cause) => {
+      if (cause instanceof ResponseError && cause.response.status === 429) void refresh();
+      setError(message);
+    });
+  }
+
   function download() {
     if (!sessionId || !status?.id || !token || status.id !== requestId) return;
     const id = status.id;
@@ -98,6 +123,7 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
       if (!await isAvailableAsync()) throw new Error('Open the app on your phone to save the ZIP.');
       const controller = new AbortController();
       transfer.current = controller;
+      setDownloading(true);
       const timer = setTimeout(() => controller.abort(), 120_000);
       try {
         await withDataExportFile(async file => {
@@ -117,6 +143,7 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
       } finally {
         clearTimeout(timer);
         transfer.current = undefined;
+        setDownloading(false);
         void refresh();
       }
     });
@@ -126,17 +153,25 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
     <ScrollScreen keyboard>
       <ScreenHeader title="Download my data" back={{ onPress: onBack, disabled: busy }} />
       {oldLink ? <>
-        <Text style={styles.detail}>Open the link while signed in to the account that requested the download.</Text>
+        <Text style={styles.detail}>This link belongs to an older request or a different account. Check your current downloads.</Text>
         <Button label="Check my downloads" onPress={() => router.replace('/data-download')} />
       </> : state === 'READY' ? <>
         <Text style={styles.detail}>Your data download is ready.</Text>
         {status?.expiresAt && <Text style={styles.detail}>Available until {expiryDate.format(status.expiresAt)}.</Text>}
-        {token ? <Button label={busy ? 'Downloading…' : 'Download ZIP'} onPress={download} disabled={busy} />
-          : session.needsEmailVerification ? <>
+        {token && <Button label={downloading ? 'Downloading…' : 'Download ZIP'} onPress={download} disabled={busy} />}
+        {verifyDeliveryEmail ? <>
             <Text style={styles.detail}>Verify your current email so we can send your download link.</Text>
             <Button label="Verify email" onPress={() => router.push('/settings/email?verify=1')} />
           </> : <>
-            <Text style={styles.detail}>Open the download link we send to your verified email address.</Text>
+            {!token && <Text style={styles.detail}>Open the download link we send to your verified email address.</Text>}
+            {status?.deliveryState === 'QUEUED' && <Text style={styles.detail}>Your download email is queued.</Text>}
+            {status?.deliveryState === 'RETRYING' && <Text style={styles.detail}>
+              {status.nextDeliveryAttemptAt ? `We’ll retry the email around ${expiryDate.format(status.nextDeliveryAttemptAt)}.`
+                : 'We’re retrying the download email.'}
+            </Text>}
+            {resendCoolingDown && <Text style={styles.detail}>You can resend after {expiryDate.format(nextResendAt)}.</Text>}
+            <Button label="Resend download email" variant="secondary" onPress={resendEmail}
+              disabled={busy || resendCoolingDown || status?.deliveryState === 'QUEUED'} />
             <Button label="Contact support" variant="ghost" onPress={contactSupport} />
           </>}
       </> : state === 'PREPARING' ? <>
@@ -144,16 +179,16 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
         <Button label="Check status" variant="secondary" onPress={() => void refresh()} />
       </> : state === 'UNAVAILABLE' || state === 'CONTACT_SUPPORT' ? <>
         <Text style={styles.detail}>Contact support to get a copy of your data.</Text>
-        {state === 'CONTACT_SUPPORT' && status?.id &&
-          <Text selectable style={styles.detail}>Request reference {status.id}</Text>}
         <Button label="Contact support" onPress={contactSupport} />
         {state === 'CONTACT_SUPPORT' && <Button label="Check status" variant="secondary" onPress={() => void refresh()} />}
       </> : state === 'EXPIRED' && status?.nextRequestAt ? <>
+        {exportFailed && <Text style={styles.detail}>We couldn’t prepare your download.</Text>}
         <Text style={styles.detail}>You can request a new copy after {expiryDate.format(status.nextRequestAt)}.</Text>
         <Button label="Contact support" variant="secondary" onPress={contactSupport} />
       </> : state === 'NONE' || state === 'EXPIRED' ? <>
-        <Text style={styles.detail}>{state === 'EXPIRED' ? 'This download is no longer available. You can request a new copy.' :
-          'Get a ZIP with a readable summary, data files, and photos you uploaded.'}</Text>
+        <Text style={styles.detail}>{exportFailed ? 'We couldn’t prepare your download. You can try requesting a new copy.' :
+          state === 'EXPIRED' ? 'This download is no longer available. You can request a new copy.' :
+            'Get a ZIP with selected app records and photos you uploaded.'}</Text>
         {session.needsEmailVerification ? <>
           <Text style={styles.detail}>Verify your email address first.</Text>
           <Button label="Verify email" onPress={() => router.push('/settings')} />
@@ -165,10 +200,14 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
             onPress={submit} disabled={busy || code.length !== 6} />
           <Button label="Send a new code" variant="ghost" onPress={sendCode} disabled={busy} />
         </> : <Button label={state === 'EXPIRED' ? 'Request a new download' : 'Request download'} onPress={sendCode} disabled={busy} />}
+        <Button label="Request other records or get help" variant="ghost" onPress={contactSupport} />
       </> : failed ? <>
         <Notice message="Couldn’t check your download. Try again." />
         <Button label="Try again" onPress={() => void refresh()} />
       </> : <ActivityIndicator accessibilityLabel="Checking your download" color={colors.action} />}
+      {!oldLink && status?.id && state !== 'UNAVAILABLE' && (
+        <Text selectable style={styles.detail}>Request reference {status.id}</Text>
+      )}
       <Notice message={error ?? ''} />
     </ScrollScreen>
   );

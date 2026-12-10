@@ -1,5 +1,6 @@
 package app.howuliking;
 
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -79,6 +80,21 @@ class ModerationWebController {
     String reports(@RequestParam(required = false) String cursor, Model model) {
         var page = moderation.pageReports(cursor).getBody();
         model.addAttribute("reports", page).addAttribute("rulesEnabled", page.getTextRulesEnabled());
+        return VIEW;
+    }
+
+    @GetMapping("/gdpr")
+    String gdpr(@RequestParam(defaultValue = "ALL") DataExports.ConsoleFilter filter,
+                @RequestParam(required = false) UUID reference, @RequestParam(required = false) String cursor, Model model) {
+        PageAnchor anchor;
+        try {
+            anchor = reference == null && cursor != null ? PageAnchor.parse(cursor) : null;
+        } catch (IllegalArgumentException | DateTimeException invalid) {
+            throw invalid("Open the GDPR request list again.");
+        }
+        var view = reference == null ? filter : DataExports.ConsoleFilter.ALL;
+        model.addAttribute("exports", moderation.exportActivity(view, reference, anchor))
+                .addAttribute("exportFilter", view.name()).addAttribute("exportReference", reference);
         return VIEW;
     }
 

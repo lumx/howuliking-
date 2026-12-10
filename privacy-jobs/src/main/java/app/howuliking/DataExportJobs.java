@@ -31,6 +31,7 @@ class DataExportJobs {
     private static final String ZIP = "application/zip";
     private static final String TEMP_PREFIX = "howuliking-data-export-";
     private static final Duration BUILD_LEASE = Duration.ofMinutes(10);
+    private static final long RECEIPT_RETRY_MINUTES = 15;
     private static final int MAX_BUILD_ATTEMPTS = 3;
     private static final int OBJECT_CLEANUP_BATCH_SIZE = 2;
 
@@ -46,6 +47,7 @@ class DataExportJobs {
     private final long uploadWindowMs;
     private final String bucket;
     private final String downloadPage;
+    private final String privacyPage;
 
     DataExportJobs(JdbcClient jdbc, TransactionTemplate transactions, PrivacyRequests requests, DataExportArchive archive,
             S3Client storage, Clock clock, IdentityAdmin identityAdmin, PrivacyMail mail, BetaTelemetry telemetry,
@@ -62,7 +64,9 @@ class DataExportJobs {
         this.telemetry = telemetry;
         this.uploadWindowMs = Math.max(30_000L, timeouts.storageCallMs() + 10_000L);
         this.bucket = PrivacyRequests.exportBucket(bucket, photoBucket);
-        this.downloadPage = publicUrl.replaceFirst("/+$", "") + "/data-download";
+        String origin = publicUrl.replaceFirst("/+$", "");
+        this.downloadPage = origin + "/data-download";
+        this.privacyPage = origin + "/privacy";
     }
 
     private boolean enabled() {
@@ -130,14 +134,22 @@ class DataExportJobs {
                 uploadInDoubt = false;
                 boolean published = Boolean.TRUE.equals(transactions.execute(ignored -> {
                     var expiry = jdbc.sql("""
-                            update data_exports e set state='REVIEW', expires_at=now() + interval '72 hours', recipient_email=null
+                            update data_exports e set state='READY', expires_at=now()+interval '72 hours',
+                                recipient_email=null, email_after=now()
                             from accounts a where e.id=:id and e.object_id=:object and a.id=e.account_id
                                 and e.state='QUEUED' and e.build_after>now() and a.deleted_at is null and a.suspended_at is null
                             returning e.expires_at
                             """).param("id", build.id()).param("object", object).query(OffsetDateTime.class).optional();
-                    if (expiry.isPresent()) requests.setPurgeTime(object, expiry.get());
-                    else purgeSoon(object);
-                    return expiry.isPresent();
+                    if (expiry.isEmpty()) {
+                        purgeSoon(object);
+                        return false;
+                    }
+                    requests.setPurgeTime(object, expiry.get());
+                    jdbc.sql("""
+                            insert into activity_items(user_id, kind, entity_id)
+                            values (:owner, 'DATA_EXPORT_READY', :id) on conflict do nothing
+                            """).param("owner", build.request().account()).param("id", build.id()).update();
+                    return true;
                 }));
                 if (published) telemetry.count("rating.privacy.jobs", "archive_ready");
             } finally {
@@ -155,6 +167,7 @@ class DataExportJobs {
                 jdbc.sql("""
                         update data_exports set state=:state, object_id=null, build_after=now()+interval '5 minutes',
                             expires_at=case when :state='EXPIRED' then now() end,
+                            failure_reason=case when :state='EXPIRED' then 'BUILD_FAILED' end,
                             recipient_email=case when :state='QUEUED' then recipient_email end
                         where id=:id and object_id=:object and state='QUEUED'
                         """).param("id", build.id()).param("object", object).param("state", next).update();
@@ -175,51 +188,130 @@ class DataExportJobs {
 
     void sendNextEmail() {
         if (!enabled()) return;
+        claimRequestReceipt().ifPresent(this::sendClaimedReceipt);
         claimReadyEmail().ifPresent(this::sendClaimedEmail);
     }
 
-    Optional<ReadyEmail> claimReadyEmail() {
+    Optional<ExportEmail> claimRequestReceipt() {
         return jdbc.sql("""
                 with due as (
                     select e.id from data_exports e join accounts a on a.id=e.account_id
-                    where e.state='READY' and e.expires_at>now() and e.email_after<=now() and e.email_sent_at is null
+                    where e.receipt_after<=now() and e.requested_at>now()-:minutes * interval '1 minute'
+                        and e.state<>'REVOKED' and a.deleted_at is null and a.suspended_at is null
+                    order by e.receipt_after, e.id limit 1 for update of e skip locked
+                )
+                update data_exports e set receipt_after=now()+interval '5 minutes'
+                from due where e.id=due.id returning e.id, e.account_id, e.receipt_after
+                """).param("minutes", RECEIPT_RETRY_MINUTES).query((r, n) -> new ExportEmail(
+                        r.getObject("id", UUID.class), r.getObject("account_id", UUID.class),
+                        r.getObject("receipt_after", OffsetDateTime.class))).optional();
+    }
+
+    void sendClaimedReceipt(ExportEmail receipt) {
+        try {
+            var recipient = identityAdmin.verifiedEmail(receipt.owner());
+            if (recipient.isEmpty()) {
+                recordReceiptIssue(receipt, "UNVERIFIED_EMAIL");
+                return;
+            }
+            boolean current = jdbc.sql("""
+                    select exists (
+                        select 1 from data_exports e join accounts a on a.id=e.account_id
+                        where e.id=:id and e.receipt_after=:claim and e.receipt_after>now()
+                            and e.requested_at>now()-:minutes * interval '1 minute'
+                            and e.state<>'REVOKED' and a.deleted_at is null and a.suspended_at is null
+                    )
+                    """).param("id", receipt.id()).param("claim", receipt.claim())
+                    .param("minutes", RECEIPT_RETRY_MINUTES).query(Boolean.class).single();
+            if (!current) return;
+            mail.send(recipient.get(), "We received your how u liking? data download request",
+                    "We received a request to download your how u liking? data. "
+                    + "When your ZIP is ready, we’ll send a separate email with the download link.\n\n"
+                    + "If you didn’t request this, email support using the contact on " + privacyPage
+                    + " and include this request reference: " + receipt.id() + ".");
+            telemetry.count("rating.privacy.jobs", "export_receipt_accepted");
+            jdbc.sql("""
+                    update data_exports set receipt_sent_at=now(), receipt_after=null, receipt_issue=null
+                    where id=:id and receipt_after=:claim and state<>'REVOKED'
+                    """).param("id", receipt.id()).param("claim", receipt.claim()).update();
+        } catch (RuntimeException failure) {
+            telemetry.count("rating.privacy.jobs", "export_receipt_failed");
+            log.warn("Data export request receipt deferred ({})", failure.getClass().getSimpleName());
+            recordReceiptIssue(receipt, "RETRYING");
+        }
+    }
+
+    private void recordReceiptIssue(ExportEmail receipt, String issue) {
+        jdbc.sql("""
+                update data_exports set receipt_issue=:issue where id=:id and receipt_after=:claim
+                """).param("id", receipt.id()).param("claim", receipt.claim()).param("issue", issue).update();
+    }
+
+    Optional<ExportEmail> claimReadyEmail() {
+        return jdbc.sql("""
+                with due as (
+                    select e.id from data_exports e join accounts a on a.id=e.account_id
+                    where e.state='READY' and e.expires_at>now() and e.email_after<=now()
+                        and e.receipt_after is null
                         and a.deleted_at is null and a.suspended_at is null
                     order by e.email_after, e.id limit 1 for update of e skip locked
                 )
                 update data_exports e set email_after=now()+interval '5 minutes'
                 from due where e.id=due.id returning e.id, e.account_id, e.email_after
-                """).query((r, n) -> new ReadyEmail(r.getObject("id", UUID.class),
+                """).query((r, n) -> new ExportEmail(r.getObject("id", UUID.class),
                         r.getObject("account_id", UUID.class), r.getObject("email_after", OffsetDateTime.class))).optional();
     }
 
-    void sendClaimedEmail(ReadyEmail ready) {
+    void sendClaimedEmail(ExportEmail ready) {
         try {
             var recipient = identityAdmin.verifiedEmail(ready.owner());
-            if (recipient.isEmpty()) return;
+            if (recipient.isEmpty()) {
+                recordDeliveryIssue(ready, "UNVERIFIED_EMAIL");
+                return;
+            }
             byte[] secret = new byte[32];
             RANDOM.nextBytes(secret);
             String token = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+            // An SMTP timeout can follow acceptance. Keep every previously issued hash until the same ZIP expires.
             int issued = jdbc.sql("""
-                    update data_exports e set download_token_hash=:hash
-                    from accounts a where e.id=:id and e.account_id=a.id and e.state='READY'
-                        and e.expires_at>now() and e.email_after=:claim and e.email_after>now()
-                        and e.email_sent_at is null and a.deleted_at is null and a.suspended_at is null
+                    with claimed as (
+                        select e.id, e.download_token_hash from data_exports e join accounts a on a.id=e.account_id
+                        where e.id=:id and e.email_after=:claim and e.email_after>now()
+                            and e.state='READY' and e.expires_at>now()
+                            and a.deleted_at is null and a.suspended_at is null
+                        for update of e
+                    ), issued as (
+                        update data_exports e set download_token_hash=:hash
+                        from claimed c where e.id=c.id returning e.id
+                    )
+                    insert into data_export_download_tokens(export_id, token_hash)
+                    select c.id, hashes.token_hash from claimed c join issued i on i.id=c.id
+                    cross join lateral (values (c.download_token_hash), (cast(:hash as char(64)))) hashes(token_hash)
+                    where hashes.token_hash is not null on conflict do nothing
                     """).param("id", ready.id()).param("claim", ready.claim()).param("hash", PrivacyRequests.tokenHash(token)).update();
             if (issued == 0) return;
             mail.send(recipient.get(), "Your how u liking? data download is ready",
                     "Your requested data archive is ready. Open this link and sign in to the account that requested it. "
-                    + "The download is available for 72 hours after approval.\n\n"
+                    + "The download is available for 72 hours after your archive is ready.\n\n"
                     + downloadPage + "?request=" + ready.id() + "#" + token
                     + "\n\nIf you need help with your request, contact privacy support from the app or the privacy page.");
             telemetry.count("rating.privacy.jobs", "export_email_accepted");
             jdbc.sql("""
-                    update data_exports set email_sent_at=now(), email_after=null
+                    update data_exports set email_sent_at=now(), email_after=null, delivery_issue=null
                     where id=:id and state='READY' and email_after=:claim
                     """).param("id", ready.id()).param("claim", ready.claim()).update();
         } catch (RuntimeException failure) {
             telemetry.count("rating.privacy.jobs", "export_email_failed");
             log.warn("Data export email deferred ({})", failure.getClass().getSimpleName());
+            recordDeliveryIssue(ready, "RETRYING");
         }
+    }
+
+    private void recordDeliveryIssue(ExportEmail ready, String issue) {
+        jdbc.sql("""
+                update data_exports set delivery_issue=:issue
+                where id=:id and state='READY' and email_after=:claim
+                """).param("id", ready.id()).param("claim", ready.claim()).param("issue", issue).update();
     }
 
     void reapTemporaryArchives() {
@@ -249,23 +341,37 @@ class DataExportJobs {
 
     void cleanExpired() {
         if (bucket.isEmpty()) return;
+        publishLegacyCandidates();
+        // A receipt that could not be delivered must not hold up the download indefinitely.
+        jdbc.sql("""
+                with due as (
+                    select id from data_exports where receipt_after<=now()
+                        and requested_at<=now()-:minutes * interval '1 minute'
+                    order by receipt_after, id limit 50 for update skip locked
+                )
+                update data_exports e set receipt_after=null, receipt_issue='EXPIRED' from due where e.id=due.id
+                """).param("minutes", RECEIPT_RETRY_MINUTES).update();
         jdbc.sql("""
                 with due as (
                     select id from data_exports where state='QUEUED' and build_after<=now() and
                         (build_attempts>=:maxAttempts or requested_at<=now()-interval '72 hours')
                     order by build_after, requested_at, id limit 50 for update skip locked
                 )
-                update data_exports e set state='EXPIRED', expires_at=now(), recipient_email=null
+                update data_exports e set state='EXPIRED', expires_at=now(), recipient_email=null,
+                    failure_reason=case when e.requested_at<=now()-interval '72 hours'
+                        then 'BUILD_TIMED_OUT' else 'BUILD_FAILED' end
                 from due where e.id=due.id
                 """).param("maxAttempts", MAX_BUILD_ATTEMPTS).update();
         jdbc.sql("""
                 with due as (
                     select id from data_exports where state in ('REVIEW','READY') and expires_at<=now()
                     order by expires_at, id limit 50 for update skip locked
+                ), expired as (
+                    update data_exports e set state=case when e.state='READY' then 'EXPIRED' else 'CONTACT_SUPPORT' end,
+                        recipient_email=null, email_after=null, download_token_hash=null, delivery_issue=null
+                    from due where e.id=due.id returning e.id
                 )
-                update data_exports e set state=case when e.state='READY' then 'EXPIRED' else 'CONTACT_SUPPORT' end,
-                    recipient_email=null, email_after=null, download_token_hash=null
-                from due where e.id=due.id
+                delete from data_export_download_tokens t using expired x where t.export_id=x.id
                 """).update();
         var due = jdbc.sql("""
                 with due as (
@@ -303,7 +409,30 @@ class DataExportJobs {
                 """).update();
     }
 
+    private void publishLegacyCandidates() {
+        // Drain ZIPs left in review by the preceding worker version, including during a rolling update.
+        jdbc.sql("""
+                with candidates as (
+                    select e.id from data_exports e join accounts a on a.id=e.account_id
+                    join data_export_objects o on o.id=e.object_id and o.export_id=e.id
+                    where e.state='REVIEW' and e.expires_at>now() and o.purge_at>now()
+                        and a.deleted_at is null and a.suspended_at is null
+                    order by e.requested_at, e.id limit 50 for update of e, o skip locked
+                ), published as (
+                    update data_exports e set state='READY', expires_at=now()+interval '72 hours',
+                        recipient_email=null, email_after=now()
+                    from candidates c where e.id=c.id
+                    returning e.id, e.account_id, e.object_id, e.expires_at
+                ), retained as (
+                    update data_export_objects o set purge_at=e.expires_at, retry_at=now()
+                    from published e where o.id=e.object_id
+                )
+                insert into activity_items(user_id, kind, entity_id)
+                select account_id, 'DATA_EXPORT_READY', id from published on conflict do nothing
+                """).update();
+    }
+
     record Build(UUID id, PrivacyRequests.ExportRequest request, int attempt, UUID object) {}
-    record ReadyEmail(UUID id, UUID owner, OffsetDateTime claim) {}
+    record ExportEmail(UUID id, UUID owner, OffsetDateTime claim) {}
     private record ObjectCleanup(UUID id, OffsetDateTime claim) {}
 }

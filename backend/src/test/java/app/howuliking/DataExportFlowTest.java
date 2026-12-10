@@ -2,18 +2,24 @@ package app.howuliking;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -21,17 +27,20 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import java.util.zip.ZipInputStream;
 
 import com.sun.net.httpserver.HttpServer;
+import io.micrometer.core.instrument.MeterRegistry;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +52,7 @@ import org.springframework.boot.web.server.servlet.context.ServletWebServerAppli
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mail.MailSendException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -87,6 +97,8 @@ class DataExportFlowTest {
     private static final String MODERATION = "/v1/moderation/data-exports";
     private static final String EXPORT = "/v1/me/data-export";
     private static final String TOKEN_HEADER = "X-Data-Export-Token";
+    private static final String RECEIPT_SUBJECT = "We received your how u liking? data download request";
+    private static final String READY_SUBJECT = "Your how u liking? data download is ready";
     private static final Map<UUID, VerifiedEmailFixture> CURRENT_EMAILS = new ConcurrentHashMap<>();
     private static final AtomicReference<Runnable> DURING_IDENTITY_LOOKUP = new AtomicReference<>();
     private static final Map<UUID, Integer> IDENTITY_DELETE_STATUS = new ConcurrentHashMap<>();
@@ -146,9 +158,12 @@ class DataExportFlowTest {
     @Autowired WebApplicationContext context;
     @Autowired DataExportJobs jobs;
     @Autowired DataExports exports;
+    @Autowired PrivacyQueueMetrics queueMetrics;
+    @Autowired MeterRegistry meters;
     @Autowired AccountErasureJobs deletions;
     @Autowired JdbcClient jdbc;
     @MockitoSpyBean S3Client s3;
+    @MockitoSpyBean PrivacyMail privacyMail;
     @Autowired ObjectMapper json;
     private MockMvc http;
 
@@ -167,7 +182,7 @@ class DataExportFlowTest {
     }
 
     @Test
-    void ownerDownloadsReviewedArchiveAndDeletionRevokesAndRemovesIt() throws Exception {
+    void ownerDownloadsAutomaticallyPublishedArchiveAndDeletionRevokesAndRemovesIt() throws Exception {
         UUID owner = account(UUID.randomUUID(), "export_owner");
         UUID other = account(UUID.randomUUID(), "other_person");
         UUID photo = addPhoto(owner);
@@ -178,7 +193,7 @@ class DataExportFlowTest {
         invite(hosted, other);
         invite(voted, owner);
         invite(pending, owner);
-        vote(hosted, other, "Other person's rating", 5);
+        UUID foreignBallot = vote(hosted, other, "Question on your hosted round", 5);
         vote(voted, owner, "=1+2 <script>alert(1)</script>", 0);
         UUID favourite = jdbc.sql("insert into templates(owner_id,name) values (:owner,'Fixture template') returning id")
                 .param("owner", other).query(UUID.class).single();
@@ -189,18 +204,80 @@ class DataExportFlowTest {
         http.perform(post(EXPORT).with(actor(owner, false, false))).andExpect(status().isForbidden());
         UUID request = request(owner);
         assertThat(request(owner)).isEqualTo(request);
+        jobs.sendNextEmail();
+        jobs.sendNextEmail();
+        assertThat(mailCount()).isEqualTo(1);
+        var receipt = mailFor(email(owner), RECEIPT_SUBJECT);
+        assertThat(receipt.get("Text").asText()).contains("a separate email with the download link",
+                "If you didn’t request this, email support", "https://beta.example.test/privacy", request.toString())
+                .doesNotContain("/data-download");
+        assertThat(receipt.get("Attachments").size()).isZero();
+        assertThat(jdbc.sql("select receipt_sent_at from data_exports where id=:id")
+                .param("id", request).query(OffsetDateTime.class).single()).isNotNull();
         jobs.buildNext();
 
         http.perform(get(MODERATION).with(actor(REVIEWER, false, false))).andExpect(status().isForbidden());
         http.perform(get(MODERATION).with(actor(other, false, true))).andExpect(status().isForbidden());
         http.perform(get(MODERATION).with(actor(REVIEWER, false, true)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(request.toString()));
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        http.perform(get(MODERATION + "/{id}", request).with(actor(REVIEWER, false, true)))
+                .andExpect(status().isMethodNotAllowed());
+        http.perform(post(MODERATION + "/{id}", request).with(actor(REVIEWER, false, true))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))
+                .andExpect(status().isBadRequest());
+        http.perform(get(EXPORT).with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("READY"));
         http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isNotFound());
-        assertThat(mailCount()).isZero();
+        assertThat(mailCount()).isEqualTo(1);
 
-        byte[] reviewed = http.perform(get(MODERATION + "/{id}", request).with(actor(REVIEWER, false, true)))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
-        Map<String, byte[]> archive = zip(reviewed);
+        String currentEmail = "changed_export_owner@example.test";
+        CURRENT_EMAILS.put(owner, new VerifiedEmailFixture(currentEmail, true));
+        jobs.sendNextEmail();
+        jobs.sendNextEmail();
+
+        var message = readyMail(currentEmail);
+        String token = emailedToken(request, message);
+        http.perform(get("/data-download").param("request", request.toString())).andExpect(status().isOk())
+                .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/data-download?request=" + request)))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-export-open")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(token))));
+        http.perform(get("/data-download-link.js")).andExpect(status().isOk());
+        String linkOpen = EXPORT + "/{id}/link-open";
+        http.perform(post(linkOpen, request).header(TOKEN_HEADER, token)).andExpect(status().isUnauthorized());
+        http.perform(post(linkOpen, request).header(TOKEN_HEADER, token)
+                .with(actor(other, false, false))).andExpect(status().isNotFound());
+        http.perform(post(linkOpen, request).header(TOKEN_HEADER, "A".repeat(43))
+                .with(actor(owner, false, false))).andExpect(status().isNotFound());
+        assertThat(firstLinkOpen(request)).isNull();
+        http.perform(post(linkOpen, request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store, private"));
+        var firstOpen = firstLinkOpen(request);
+        assertThat(firstOpen).isNotNull();
+        http.perform(post(linkOpen, request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isNoContent());
+        assertThat(firstLinkOpen(request)).isEqualTo(firstOpen);
+
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("READY")).andExpect(jsonPath("$.expiresAt").isNotEmpty())
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(token))));
+        http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isNotFound());
+        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, "A".repeat(43))
+                .with(actor(owner, false, false))).andExpect(status().isNotFound());
+        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)).andExpect(status().isUnauthorized());
+        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
+                .with(actor(other, false, false))).andExpect(status().isNotFound());
+        http.perform(head(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isOk());
+        assertThat(completedDownloads(request)).isZero();
+        byte[] downloaded = http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(content().contentType("application/zip"))
+                .andExpect(header().string("Cache-Control", "no-store, private"))
+                .andExpect(header().string("X-Accel-Buffering", "no"))
+                .andReturn().getResponse().getContentAsByteArray();
+        Map<String, byte[]> archive = zip(downloaded);
         assertThat(archive.keySet()).containsExactly("index.html", "manifest.json", "personal-data.json",
                 "votes.csv", "media/" + photo + ".jpg");
         var manifest = json.readTree(archive.get("manifest.json"));
@@ -218,33 +295,12 @@ class DataExportFlowTest {
                 "Hosted &lt;round&gt;", "media/" + photo + ".jpg", "Content-Security-Policy", favourite.toString())
                 .doesNotContain("<script>", "other_person");
         assertThat(text(archive, "votes.csv")).contains("'=1+2", "\"0\",\"5\"");
-        assertThat(text(archive, "personal-data.json")).doesNotContain(foreignPhoto.toString(), email(other));
+        assertThat(text(archive, "personal-data.json")).doesNotContain(foreignPhoto.toString(), email(other),
+                foreignBallot.toString());
 
-        review(request, "APPROVE");
-        review(request, "APPROVE");
-        String currentEmail = "changed_export_owner@example.test";
-        CURRENT_EMAILS.put(owner, new VerifiedEmailFixture(currentEmail, true));
-        jobs.sendNextEmail();
-        jobs.sendNextEmail();
-
-        var message = readyMail(currentEmail);
-        String token = emailedToken(request, message);
-        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.state").value("READY")).andExpect(jsonPath("$.expiresAt").isNotEmpty())
-                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(token))));
-        http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isNotFound());
-        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, "A".repeat(43))
-                .with(actor(owner, false, false))).andExpect(status().isNotFound());
-        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)).andExpect(status().isUnauthorized());
-        http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
-                .with(actor(other, false, false))).andExpect(status().isNotFound());
-        byte[] downloaded = http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
-                .with(actor(owner, false, false)))
-                .andExpect(status().isOk()).andExpect(content().contentType("application/zip"))
-                .andExpect(header().string("Cache-Control", "no-store, private"))
-                .andExpect(header().string("X-Accel-Buffering", "no"))
-                .andReturn().getResponse().getContentAsByteArray();
-        assertThat(downloaded).isEqualTo(reviewed);
+        assertThat(completedDownloads(request)).isEqualTo(1);
+        assertThat(jdbc.sql("select last_downloaded_at from data_exports where id=:id")
+                .param("id", request).query(OffsetDateTime.class).single()).isAfterOrEqualTo(firstOpen);
         http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").param("includeDataExports", "true")
                 .with(actor(owner, false, false))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.items[0].entityId").value(request.toString()))
@@ -264,19 +320,14 @@ class DataExportFlowTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].kind").value("DATA_EXPORT_READY"))
                 .andExpect(jsonPath("$.items[0].unread").value(false));
 
-        assertThat(mailCount()).isEqualTo(1);
-        assertThat(message.get("Subject").asText()).isEqualTo("Your how u liking? data download is ready");
+        assertThat(mailCount()).isEqualTo(2);
         assertThat(message.get("Attachments").size()).isZero();
-        http.perform(get("/data-download").param("request", request.toString())).andExpect(status().isOk())
-                .andExpect(header().string("Referrer-Policy", "no-referrer"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/data-download?request=" + request)))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-export-open")))
-                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString(token))));
-        http.perform(get("/data-download-link.js")).andExpect(status().isOk());
 
         String key = storageKey(request);
         http.perform(delete("/v1/me").with(actor(owner, true, false))).andExpect(status().isNoContent());
         http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isForbidden());
+        http.perform(post(linkOpen, request).header(TOKEN_HEADER, token)
                 .with(actor(owner, false, false))).andExpect(status().isForbidden());
         jobs.cleanExpired();
         missingInStorage(key);
@@ -289,13 +340,16 @@ class DataExportFlowTest {
         UUID owner = account(UUID.randomUUID(), "expiring_export");
         UUID request = request(owner);
         jobs.buildNext();
-        review(request, "APPROVE");
         jobs.sendNextEmail();
         String token = emailedToken(request, readyMail(email(owner)));
         String key = storageKey(request);
         jdbc.sql("update data_exports set expires_at=now()-interval '1 second' where id=:id").param("id", request).update();
         jdbc.sql("update data_export_objects set purge_at=now() where export_id=:id").param("id", request).update();
         http.perform(get(EXPORT + "/{id}/file", request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isNotFound());
+        http.perform(post(EXPORT + "/{id}/link-open", request).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isNotFound());
+        http.perform(post(EXPORT + "/{id}/resend-email", request)
                 .with(actor(owner, false, false))).andExpect(status().isNotFound());
         http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(jsonPath("$.state").value("EXPIRED"));
         UUID replacement = request(owner);
@@ -306,7 +360,6 @@ class DataExportFlowTest {
 
         releaseBuildSlot();
         jobs.buildNext();
-        review(replacement, "APPROVE");
         jdbc.sql("update data_exports set expires_at=now()-interval '1 second' where id=:id").param("id", replacement).update();
         http.perform(get(EXPORT).with(actor(owner, false, false)))
                 .andExpect(jsonPath("$.state").value("EXPIRED")).andExpect(jsonPath("$.nextRequestAt").isNotEmpty());
@@ -317,6 +370,53 @@ class DataExportFlowTest {
         jdbc.sql("update data_exports set requested_at=now()-interval '169 hours' where id=:id").param("id", request).update();
         http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(jsonPath("$.nextRequestAt").doesNotExist());
         assertThat(request(owner)).isNotIn(request, replacement);
+    }
+
+    @Test
+    void maintenancePublishesPendingLegacyArchivesAndExpiresOldCandidates() throws Exception {
+        UUID owner = account(UUID.randomUUID(), "pending_legacy");
+        UUID expiredOwner = account(UUID.randomUUID(), "expired_legacy");
+        UUID pending = ready(owner);
+        UUID expired = ready(expiredOwner);
+        String oldKey = storageKey(expired);
+        jdbc.sql("""
+                update data_exports set state='REVIEW', email_after=null, receipt_after=null, expires_at=case
+                    when id=:expired then now()-interval '1 minute' else now()+interval '1 hour' end
+                where id in (:pending,:expired)
+                """).param("pending", pending).param("expired", expired).update();
+        jdbc.sql("""
+                update data_export_objects o set purge_at=e.expires_at from data_exports e
+                where o.export_id=e.id and e.id in (:pending,:expired)
+                """).param("pending", pending).param("expired", expired).update();
+        jdbc.sql("delete from activity_items where entity_id in (:pending,:expired)")
+                .param("pending", pending).param("expired", expired).update();
+        assertThat(request(owner)).isEqualTo(pending);
+
+        jobs.cleanExpired();
+        jobs.cleanExpired();
+        assertThat(exportState(pending)).isEqualTo("READY");
+        assertThat(exportState(expired)).isEqualTo("CONTACT_SUPPORT");
+        missingInStorage(oldKey);
+        assertThat(jdbc.sql("""
+                select o.purge_at=e.expires_at and e.expires_at>now()+interval '71 hours'
+                from data_exports e join data_export_objects o on o.id=e.object_id where e.id=:id
+                """).param("id", pending).query(Boolean.class).single()).isTrue();
+        http.perform(get("/v1/activity/feed").param("view", "NOTIFICATIONS").param("includeDataExports", "true")
+                .with(actor(owner, false, false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].entityId").value(pending.toString()));
+
+        jdbc.sql("update data_exports set expires_at=now()+interval '69 hours' where id=:id")
+                .param("id", pending).update();
+        queueMetrics.sampleMaintenance();
+        assertThat(meters.get("rating.privacy.queue.oldest.seconds").tag("queue", "export_email").gauge().value())
+                .isGreaterThanOrEqualTo(10_800);
+        jobs.sendNextEmail();
+        jobs.sendNextEmail();
+        assertThat(mailCount()).isEqualTo(1);
+        String token = emailedToken(pending, readyMail(email(owner)));
+        http.perform(get(EXPORT + "/{id}/file", pending).header(TOKEN_HEADER, token)
+                .with(actor(owner, false, false))).andExpect(status().isOk());
     }
 
     @Test
@@ -383,12 +483,12 @@ class DataExportFlowTest {
             secondWorker.get();
         }
         jobs.buildNext();
-        assertThat(exportState(first)).isEqualTo("REVIEW");
+        assertThat(exportState(first)).isEqualTo("READY");
         assertThat(exportState(second)).isEqualTo("QUEUED");
 
         releaseBuildSlot();
         jobs.buildNext();
-        assertThat(exportState(second)).isEqualTo("REVIEW");
+        assertThat(exportState(second)).isEqualTo("READY");
     }
 
     @Test
@@ -453,7 +553,7 @@ class DataExportFlowTest {
             missingInStorage(abandonedKey);
             worker.buildNext();
             assertThat(jdbc.sql("select state, build_attempts, object_id from data_exports where id=:id")
-                    .param("id", id).query().singleRow()).containsEntry("state", "REVIEW")
+                    .param("id", id).query().singleRow()).containsEntry("state", "READY")
                     .containsEntry("build_attempts", 2).doesNotContainEntry("object_id", abandonedObject);
             assertThat(jdbc.sql("select count(*) from data_export_objects where id=:id")
                     .param("id", abandonedObject).query(Integer.class).single()).isZero();
@@ -547,26 +647,32 @@ class DataExportFlowTest {
     }
 
     @Test
-    void reviewCanReferToSupportWithoutPublishingTheCandidate() throws Exception {
+    void archiveBeyondTheSelfServiceLimitGoesToSupportWithoutPublishing() throws Exception {
         UUID owner = account(UUID.randomUUID(), "support_export");
+        jdbc.sql("""
+                insert into friend_groups (owner_id, name)
+                select :owner, 'Fixture group ' || n from generate_series(1,5001) n
+                """).param("owner", owner).update();
         UUID request = request(owner);
         jobs.buildNext();
-        String key = storageKey(request);
-        review(request, "REFER_TO_SUPPORT");
         jobs.cleanExpired();
         http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(jsonPath("$.state").value("CONTACT_SUPPORT"));
         http.perform(get(EXPORT + "/{id}/file", request).with(actor(owner, false, false))).andExpect(status().isNotFound());
-        missingInStorage(key);
-        http.perform(get(MODERATION).param("referrals", "true").with(actor(REVIEWER, false, true)))
+        jobs.sendNextEmail();
+        assertThat(mailCount()).isEqualTo(1);
+        assertThat(mailFor(email(owner), RECEIPT_SUBJECT).get("Text").asText()).doesNotContain("/data-download");
+        assertThat(jdbc.sql("select count(*) from data_export_objects where export_id=:id")
+                .param("id", request).query(Long.class).single()).isZero();
+        http.perform(get(MODERATION).with(actor(REVIEWER, false, true)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(request.toString()))
                 .andExpect(jsonPath("$[0].state").value("CONTACT_SUPPORT"));
         http.perform(post(MODERATION + "/{id}", request).with(actor(owner, false, true))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"ALLOW_RETRY\"}"))
                 .andExpect(status().isForbidden());
         assertThat(request(owner)).isEqualTo(request);
-        review(request, "ALLOW_RETRY");
-        review(request, "ALLOW_RETRY");
-        http.perform(get(MODERATION).param("referrals", "true").with(actor(REVIEWER, false, true)))
+        allowRetry(request);
+        allowRetry(request);
+        http.perform(get(MODERATION).with(actor(REVIEWER, false, true)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
         assertThat(request(owner)).isNotEqualTo(request);
     }
@@ -577,12 +683,78 @@ class DataExportFlowTest {
         UUID first = request(owner);
         failBuild(first);
         jobs.cleanExpired();
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("EXPIRED"))
+                .andExpect(jsonPath("$.failureReason").value("BUILD_FAILED"));
+        jdbc.sql("update data_exports set requested_at=now()-interval '74 hours' where id=:id")
+                .param("id", first).update();
         UUID replacement = request(owner);
         assertThat(replacement).isNotEqualTo(first);
-        failBuild(replacement);
+        jdbc.sql("update data_exports set requested_at=now()-interval '73 hours' where id=:id")
+                .param("id", replacement).update();
         jobs.cleanExpired();
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("EXPIRED"))
+                .andExpect(jsonPath("$.failureReason").value("BUILD_TIMED_OUT"));
         http.perform(post(EXPORT).with(actor(owner, true, false))).andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("DATA_EXPORT_LIMIT"));
+    }
+
+    @Test
+    void uncertainDeliveryAndResendKeepEveryIssuedLinkForTheExistingArchive() throws Exception {
+        UUID owner = account(UUID.randomUUID(), "retry_export_email");
+        UUID other = account(UUID.randomUUID(), "other_export_owner");
+        UUID id = ready(owner);
+        var expiry = jdbc.sql("select expires_at from data_exports where id=:id")
+                .param("id", id).query(OffsetDateTime.class).single();
+        var firstSend = new AtomicBoolean(true);
+        doAnswer(call -> {
+            call.callRealMethod();
+            if (firstSend.getAndSet(false)) throw new MailSendException("Fixture lost SMTP acknowledgement");
+            return null;
+        }).when(privacyMail).send(eq(email(owner)), eq(READY_SUBJECT), anyString());
+
+        jobs.sendNextEmail();
+        String originalToken = emailedToken(id, readyMail(email(owner)));
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.deliveryState").value("RETRYING"))
+                .andExpect(jsonPath("$.nextDeliveryAttemptAt").exists());
+        http.perform(post(EXPORT + "/{id}/resend-email", id).with(actor(owner, false, false)))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.deliveryState").value("RETRYING"));
+        assertThat(jobs.claimReadyEmail()).isEmpty();
+        jdbc.sql("update data_exports set email_after=now() where id=:id").param("id", id).update();
+        jobs.sendNextEmail();
+        assertThat(mailCount()).isEqualTo(3);
+        http.perform(get(EXPORT + "/{id}/file", id).header(TOKEN_HEADER, originalToken)
+                .with(actor(owner, false, false))).andExpect(status().isOk());
+
+        String resend = EXPORT + "/{id}/resend-email";
+        http.perform(post(resend, id)).andExpect(status().isUnauthorized());
+        http.perform(post(resend, id).with(actor(other, false, false))).andExpect(status().isNotFound());
+        http.perform(post(resend, id).with(actor(owner, false, false)))
+                .andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After"));
+        var initialAcceptance = jdbc.sql("""
+                update data_exports set email_sent_at=now()-interval '6 minutes' where id=:id returning email_sent_at
+                """).param("id", id).query(OffsetDateTime.class).single();
+        http.perform(post(resend, id).with(actor(owner, false, false)))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.id").value(id.toString()))
+                .andExpect(jsonPath("$.deliveryState").value("QUEUED"));
+        http.perform(post(resend, id).with(actor(owner, false, false)))
+                .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("DATA_EXPORT_RESEND_LIMIT"));
+        assertThat(jdbc.sql("select email_sent_at from data_exports where id=:id")
+                .param("id", id).query(OffsetDateTime.class).single()).isEqualTo(initialAcceptance);
+
+        jobs.sendNextEmail();
+        jobs.sendNextEmail();
+        assertThat(mailCount()).isEqualTo(4);
+        assertThat(jdbc.sql("select expires_at from data_exports where id=:id")
+                .param("id", id).query(OffsetDateTime.class).single()).isEqualTo(expiry);
+        assertThat(jdbc.sql("select count(*) from data_exports where account_id=:owner")
+                .param("owner", owner).query(Long.class).single()).isEqualTo(1);
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.deliveryState").value("ACCEPTED"));
+        http.perform(get(EXPORT + "/{id}/file", id).header(TOKEN_HEADER, originalToken)
+                .with(actor(owner, false, false))).andExpect(status().isOk());
     }
 
     @Test
@@ -613,9 +785,34 @@ class DataExportFlowTest {
             }
             http.perform(get(EXPORT + "/{id}/file", thirdId).header(TOKEN_HEADER, thirdToken).with(actor(third, false, false))).andExpect(status().isOk());
             http.perform(get(EXPORT + "/{id}/file", thirdId).header(TOKEN_HEADER, thirdToken).with(actor(third, false, false))).andExpect(status().isOk());
+            assertThat(completedDownloads(thirdId)).isEqualTo(2);
         } finally {
             firstTransfer.requestCompleted();
         }
+        assertThat(completedDownloads(firstId)).isZero();
+        assertThat(completedDownloads(secondId)).isZero();
+    }
+
+    @Test
+    void interruptedResponseDoesNotCountAsCompletedDownload() throws Exception {
+        UUID owner = account(UUID.randomUUID(), "interrupted_export");
+        UUID id = ready(owner);
+        jobs.sendNextEmail();
+        String token = emailedToken(id, readyMail(email(owner)));
+        var request = new ServletRequestAttributes(new MockHttpServletRequest("GET", "/"));
+        RequestContextHolder.setRequestAttributes(request);
+        try {
+            var input = exports.download(id, owner, token).getBody().getInputStream();
+            assertThatThrownBy(() -> input.transferTo(new OutputStream() {
+                @Override public void write(int value) throws IOException {
+                    throw new IOException("Fixture disconnected");
+                }
+            })).isInstanceOf(IOException.class);
+        } finally {
+            request.requestCompleted();
+            RequestContextHolder.resetRequestAttributes();
+        }
+        assertThat(completedDownloads(id)).isZero();
     }
 
     @Test
@@ -623,6 +820,7 @@ class DataExportFlowTest {
         int before = mailCount();
         UUID deleting = account(UUID.randomUUID(), "deleting_export");
         UUID deleteId = ready(deleting);
+        jobs.claimRequestReceipt().ifPresent(jobs::sendClaimedReceipt);
         var deleteClaim = jobs.claimReadyEmail().orElseThrow();
         assertThat(deleteClaim.id()).isEqualTo(deleteId);
         http.perform(delete("/v1/me").with(actor(deleting, true, false))).andExpect(status().isNoContent());
@@ -630,13 +828,39 @@ class DataExportFlowTest {
 
         UUID suspended = account(UUID.randomUUID(), "suspended_export");
         UUID suspendedId = ready(suspended);
+        jobs.claimRequestReceipt().ifPresent(jobs::sendClaimedReceipt);
         var suspendClaim = jobs.claimReadyEmail().orElseThrow();
         assertThat(suspendClaim.id()).isEqualTo(suspendedId);
         DURING_IDENTITY_LOOKUP.set(() -> jdbc.sql("update accounts set suspended_at=now() where id=:id")
                 .param("id", suspended).update());
         jobs.sendClaimedEmail(suspendClaim);
         assertThat(DURING_IDENTITY_LOOKUP.get()).isNull();
-        assertThat(mailCount()).isEqualTo(before);
+        assertThat(mailCount()).isEqualTo(before + 2);
+    }
+
+    @Test
+    void revokedReceiptIsSkippedAndAnExpiredReceiptDoesNotBlockTheReadyEmail() throws Exception {
+        UUID deleting = account(UUID.randomUUID(), "deleting_receipt");
+        UUID deletingId = request(deleting);
+        var deletedClaim = jobs.claimRequestReceipt().orElseThrow();
+        assertThat(deletedClaim.id()).isEqualTo(deletingId);
+        http.perform(delete("/v1/me").with(actor(deleting, true, false))).andExpect(status().isNoContent());
+        jobs.sendClaimedReceipt(deletedClaim);
+        assertThat(mailCount()).isZero();
+
+        UUID owner = account(UUID.randomUUID(), "expired_receipt");
+        UUID id = ready(owner);
+        var claim = jobs.claimRequestReceipt().orElseThrow();
+        assertThat(claim.id()).isEqualTo(id);
+        assertThat(jobs.claimReadyEmail()).isEmpty();
+        jdbc.sql("""
+                update data_exports set requested_at=now()-interval '16 minutes', receipt_after=now()
+                where id=:id
+                """).param("id", id).update();
+        jobs.cleanExpired();
+        jobs.sendNextEmail();
+        assertThat(mailCount()).isEqualTo(1);
+        assertThat(emailedToken(id, readyMail(email(owner)))).isNotBlank();
     }
 
     @Test
@@ -652,6 +876,14 @@ class DataExportFlowTest {
                 .andExpect(jsonPath("$.items[0].kind").value("DATA_EXPORT_READY"));
         http.perform(get(EXPORT + "/{id}/file", id).with(actor(owner, false, false))).andExpect(status().isNotFound());
 
+        jdbc.sql("""
+                update data_exports set requested_at=now()-interval '16 minutes', receipt_after=now()
+                where id=:id
+                """).param("id", id).update();
+        jobs.cleanExpired();
+        jobs.sendNextEmail();
+        http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.deliveryState").value("UNVERIFIED_EMAIL"));
         CURRENT_EMAILS.put(owner, new VerifiedEmailFixture(currentEmail, true));
         jdbc.sql("update data_exports set email_after=now() where id=:id").param("id", id).update();
         jobs.sendNextEmail();
@@ -664,7 +896,6 @@ class DataExportFlowTest {
         UUID id = request(owner);
         releaseBuildSlot();
         jobs.buildNext();
-        review(id, "APPROVE");
         return id;
     }
 
@@ -689,14 +920,24 @@ class DataExportFlowTest {
         return UUID.fromString(json.readTree(response.getContentAsByteArray()).get("id").asText());
     }
 
-    private void review(UUID id, String decision) throws Exception {
+    private void allowRetry(UUID id) throws Exception {
         http.perform(post(MODERATION + "/{id}", id).with(actor(REVIEWER, false, true))
-                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("decision", decision))))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"ALLOW_RETRY\"}"))
                 .andExpect(status().isNoContent());
     }
 
     private String storageKey(UUID id) {
         return jdbc.sql("select object_id from data_exports where id=:id").param("id", id).query(UUID.class).single() + ".zip";
+    }
+
+    private OffsetDateTime firstLinkOpen(UUID id) {
+        return jdbc.sql("select first_link_opened_at from data_exports where id=:id")
+                .param("id", id).query(OffsetDateTime.class).optional().orElse(null);
+    }
+
+    private long completedDownloads(UUID id) {
+        return jdbc.sql("select completed_downloads from data_exports where id=:id")
+                .param("id", id).query(Long.class).single();
     }
 
     private void missingInStorage(String key) {
@@ -733,7 +974,7 @@ class DataExportFlowTest {
                 .param("round", round).param("voter", voter).update();
     }
 
-    private void vote(UUID round, UUID voter, String prompt, int score) {
+    private UUID vote(UUID round, UUID voter, String prompt, int score) {
         UUID question = jdbc.sql("""
                 insert into round_questions(round_id,position,prompt) values (:round,0,:prompt) returning id
                 """).param("round", round).param("prompt", prompt).query(UUID.class).single();
@@ -741,6 +982,7 @@ class DataExportFlowTest {
                 .param("round", round).param("voter", voter).query(UUID.class).single();
         jdbc.sql("insert into ballot_scores(ballot_id,question_id,score,round_id) values (:ballot,:question,:score,:round)")
                 .param("ballot", ballot).param("question", question).param("score", score).param("round", round).update();
+        return ballot;
     }
 
     private static RequestPostProcessor actor(UUID account, boolean fresh, boolean mfa) {
@@ -772,12 +1014,17 @@ class DataExportFlowTest {
     }
 
     private tools.jackson.databind.JsonNode readyMail(String address) throws Exception {
+        return mailFor(address, READY_SUBJECT);
+    }
+
+    private tools.jackson.databind.JsonNode mailFor(String address, String subject) throws Exception {
         for (var message : mailpit("/api/v1/messages").get("messages")) {
-            if (address.equals(message.get("To").get(0).get("Address").asText())) {
+            if (address.equals(message.get("To").get(0).get("Address").asText())
+                    && subject.equals(message.get("Subject").asText())) {
                 return mailpit("/api/v1/message/" + message.get("ID").asText());
             }
         }
-        throw new AssertionError("Ready email missing for the expected fixture address");
+        throw new AssertionError("Expected fixture email missing");
     }
 
     private static String emailedToken(UUID id, tools.jackson.databind.JsonNode message) {

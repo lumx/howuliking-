@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 @Component
 class PrivacyQueueMetrics {
     private static final Logger log = LoggerFactory.getLogger(PrivacyQueueMetrics.class);
-    private enum Queue { ARCHIVE, REVIEW, ERASURE, EXPORT_EMAIL, ERASURE_EMAIL }
+    private enum Queue { ARCHIVE, ERASURE, EXPORT_EMAIL, ERASURE_EMAIL }
     private record Sample(long pending, double age) {}
 
     private final JdbcClient jdbc;
@@ -54,15 +54,15 @@ class PrivacyQueueMetrics {
 
     void sampleMaintenance() {
         sample(maintenanceSnapshot, """
-                select 'REVIEW' as queue, count(*) as pending,
-                    coalesce(extract(epoch from now() - min(requested_at)), 0) as age
-                from data_exports where state='REVIEW' and expires_at>now()
-                union all
-                select 'ERASURE', count(*), coalesce(extract(epoch from now() - min(created_at)), 0)
+                select 'ERASURE' as queue, count(*) as pending,
+                    coalesce(extract(epoch from now() - min(created_at)), 0) as age
                 from account_deletions where completed_at is null
                 union all
-                select 'EXPORT_EMAIL', count(*), coalesce(extract(epoch from now() - min(reviewed_at)), 0)
-                from data_exports where state='READY' and email_sent_at is null and email_after is not null and expires_at>now()
+                select 'EXPORT_EMAIL', count(*),
+                    coalesce(extract(epoch from now() - min(greatest(
+                        expires_at - interval '72 hours', resend_after - interval '5 minutes'
+                    ))), 0)
+                from data_exports where state='READY' and email_after is not null and expires_at>now()
                 union all
                 select 'ERASURE_EMAIL', count(*), coalesce(extract(epoch from now() - min(completed_at)), 0)
                 from account_deletions where completed_at is not null and completion_email is not null

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+<section th:fragment="erasure" aria-labelledby="gdpr-erasure-title">
+    <h1 id="gdpr-erasure-title">GDPR erasure requests</h1>
+    <form class="gdpr-lookup panel" method="get" action="/moderation-console/gdpr/erasure">
+        <label>Account reference
+            <input name="reference" type="text" th:value="${erasureReference}" required maxlength="36"
+                   pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+                   autocomplete="off" spellcheck="false">
+        </label>
+        <button type="submit">Find erasure request</button>
+    </form>
+    <p th:if="${erasureReference != null or erasureCursor != null}">
+        <a href="/moderation-console/gdpr/erasure">All erasure requests</a>
+    </p>
+    <p class="panel muted" th:if="${gdprErasure.items.empty}"
+       th:text="${erasureReference == null ? 'No erasure requests in this view.' : 'No erasure request found with that account reference.'}"></p>
+    <article class="panel" th:each="item : ${gdprErasure.items}">
+        <div class="item-title">
+            <h2 th:text="${item.accountReference}"></h2>
+            <span class="badge" th:classappend="${item.completedAt != null ? 'tone-good' : 'tone-muted'}"
+                  th:text="${item.completedAt != null ? 'Completed' : 'In progress'}"></span>
+        </div>
+        <dl class="gdpr-fields">
+            <div>
+                <dt>Requested</dt>
+                <dd th:insert="~{moderation-gdpr :: timestamp(${item.requestedAt}, 'Unknown')}"></dd>
+            </div>
+            <div>
+                <dt>Request channel</dt>
+                <dd th:text="${item.requestedThroughSupport ? 'Support' : 'Self-service'}"></dd>
+            </div>
+            <div>
+                <dt>Database cleanup</dt>
+                <dd th:text="${item.databasePending ? 'Pending' : 'Completed'}"></dd>
+            </div>
+            <div th:if="${item.cleanupEligibleAt != null}">
+                <dt th:text="${item.databasePending ? 'Database cleanup eligible from' : 'Remaining cleanup eligible from'}"></dt>
+                <dd th:insert="~{moderation-gdpr :: timestamp(${item.cleanupEligibleAt}, '')}"></dd>
+            </div>
+            <div th:if="${item.completedAt != null}">
+                <dt>Live account erasure completed</dt>
+                <dd th:insert="~{moderation-gdpr :: timestamp(${item.completedAt}, '')}"></dd>
+            </div>
+            <div>
+                <dt>Completion receipt</dt>
+                <dd th:text="${item.receipt.label()}"></dd>
+            </div>
+            <div th:if="${item.receiptSentAt != null}">
+                <dt>Receipt acceptance recorded</dt>
+                <dd th:insert="~{moderation-gdpr :: timestamp(${item.receiptSentAt}, '')}"></dd>
+            </div>
+            <div th:if="${item.receiptEligibleAt != null}">
+                <dt>Receipt eligible from</dt>
+                <dd th:insert="~{moderation-gdpr :: timestamp(${item.receiptEligibleAt}, '')}"></dd>
+            </div>
+        </dl>
+        <p><a th:href="@{/moderation-console/gdpr/support(accountReference=${item.accountReference})}">Support cases for this account</a></p>
+    </article>
+    <p th:if="${gdprErasure.nextCursor != null}">
+        <a th:href="@{/moderation-console/gdpr/erasure(cursor=${gdprErasure.nextCursor})}">Older requests</a>
+    </p>
+</section>
+</body>
+</html>

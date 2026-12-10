@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+<section th:fragment="requests" aria-labelledby="gdpr-title">
+    <h1 id="gdpr-title">GDPR export requests</h1>
+    <form class="gdpr-lookup panel" method="get" action="/moderation-console/gdpr">
+        <label>Request reference
+            <input name="reference" type="text" th:value="${exportReference}" required maxlength="36"
+                   pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+                   autocomplete="off" spellcheck="false">
+        </label>
+        <button type="submit">Find request</button>
+    </form>
+    <div class="actions gdpr-filters" role="group" aria-label="Export status">
+        <a class="button" href="/moderation-console/gdpr"
+           th:attr="aria-current=${exportReference == null and exportFilter == 'ALL' ? 'page' : null}">All requests</a>
+        <a class="button" href="/moderation-console/gdpr?filter=PREPARING"
+           th:attr="aria-current=${exportFilter == 'PREPARING' ? 'page' : null}">Preparing</a>
+        <a class="button" href="/moderation-console/gdpr?filter=ATTENTION"
+           th:attr="aria-current=${exportFilter == 'ATTENTION' ? 'page' : null}">Needs attention</a>
+        <a class="button" href="/moderation-console/gdpr?filter=SUPPORT"
+           th:attr="aria-current=${exportFilter == 'SUPPORT' ? 'page' : null}">Support referrals</a>
+    </div>
+    <p class="muted">Link opens are recorded in the signed-in app. Downloads count complete ZIP transfers from the server.
+        Earlier activity may be missing.</p>
+    <p class="panel muted" th:if="${exports.items.empty}"
+       th:text="${exportReference == null ? 'No requests in this view.' : 'No request found with that reference.'}"></p>
+    <article class="panel" th:each="item : ${exports.items}">
+        <div class="item-title">
+            <h2 th:text="${item.id}"></h2>
+            <span class="badge" th:classappend="${item.failureReason != null ? 'tone-bad' : item.state.name() == 'READY' ? 'tone-good' : 'tone-muted'}"
+                  th:text="${item.failureReason != null ? 'Build unsuccessful' : item.state.label()}"></span>
+        </div>
+        <dl class="gdpr-timeline">
+            <div>
+                <dt>Request received</dt>
+                <dd th:insert="~{:: timestamp(${item.requestedAt}, 'Unknown')}"></dd>
+            </div>
+            <div>
+                <dt>Request receipt</dt>
+                <dd>
+                    <span th:if="${item.receiptSentAt != null}">Accepted by mail server</span>
+                    <th:block th:if="${item.receiptSentAt != null}" th:insert="~{:: timestamp(${item.receiptSentAt}, '')}"></th:block>
+                    <th:block th:if="${item.receiptSentAt == null}" th:switch="${item.receiptState}">
+                        <span th:case="'QUEUED'">Queued</span>
+                        <span th:case="'RETRYING'">Retrying</span>
+                        <span th:case="'UNVERIFIED_EMAIL'">Waiting for email verification</span>
+                        <span th:case="'EXPIRED'">Receipt retry window ended</span>
+                        <span th:case="*">No acceptance recorded</span>
+                    </th:block>
+                    <span th:if="${item.receiptSentAt == null and item.nextReceiptAttemptAt != null}" class="muted">
+                        Next attempt <time th:attr="datetime=${item.nextReceiptAttemptAt}"
+                            th:text="${#temporals.format(item.nextReceiptAttemptAt, 'MMM d, uuuu, HH:mm O')}"></time>
+                    </span>
+                </dd>
+            </div>
+            <div>
+                <dt>ZIP preparation</dt>
+                <dd>
+                    <th:block th:switch="${item.failureReason}">
+                        <span th:case="'BUILD_FAILED'">Build failed after retries</span>
+                        <span th:case="'BUILD_TIMED_OUT'">Build timed out</span>
+                        <span th:case="*" th:text="${item.state.label()}"></span>
+                    </th:block>
+                    <span th:if="${item.state.name() == 'QUEUED' and item.buildAttempts > 0}" class="muted"
+                          th:text="|${item.buildAttempts} attempts started|"></span>
+                    <span th:if="${item.state.name() == 'QUEUED' and item.nextBuildAttemptAt != null}" class="muted">
+                        Next attempt <time th:attr="datetime=${item.nextBuildAttemptAt}"
+                            th:text="${#temporals.format(item.nextBuildAttemptAt, 'MMM d, uuuu, HH:mm O')}"></time>
+                    </span>
+                </dd>
+            </div>
+            <div>
+                <dt>Download email</dt>
+                <dd>
+                    <th:block th:switch="${item.deliveryState}">
+                        <span th:case="'QUEUED'">Queued</span>
+                        <span th:case="'RETRYING'">Retrying</span>
+                        <span th:case="'UNVERIFIED_EMAIL'">Waiting for email verification</span>
+                        <span th:case="'ACCEPTED'">Accepted by mail server</span>
+                        <span th:case="*" th:text="${item.emailSentAt != null ? 'Accepted by mail server' : 'No acceptance recorded'}"></span>
+                    </th:block>
+                    <span th:if="${item.emailSentAt != null}" class="muted">
+                        Last acceptance <time th:attr="datetime=${item.emailSentAt}"
+                            th:text="${#temporals.format(item.emailSentAt, 'MMM d, uuuu, HH:mm O')}"></time>
+                    </span>
+                    <span th:if="${item.nextDeliveryAttemptAt != null}" class="muted">
+                        Next attempt <time th:attr="datetime=${item.nextDeliveryAttemptAt}"
+                            th:text="${#temporals.format(item.nextDeliveryAttemptAt, 'MMM d, uuuu, HH:mm O')}"></time>
+                    </span>
+                </dd>
+            </div>
+            <div th:if="${item.state.name() == 'READY'}">
+                <dt>Download expires</dt>
+                <dd th:insert="~{:: timestamp(${item.expiresAt}, 'Unknown')}"></dd>
+            </div>
+            <div>
+                <dt>First email link open</dt>
+                <dd th:insert="~{:: timestamp(${item.firstLinkOpenedAt}, 'No open recorded')}"></dd>
+            </div>
+            <div>
+                <dt>Recorded ZIP downloads</dt>
+                <dd th:text="${item.completedDownloads}"></dd>
+            </div>
+            <div th:if="${item.lastDownloadedAt != null}">
+                <dt>Last ZIP download</dt>
+                <dd th:insert="~{:: timestamp(${item.lastDownloadedAt}, 'No download recorded')}"></dd>
+            </div>
+        </dl>
+        <a class="button" th:href="@{/moderation-console/gdpr/support(reference=${item.id})}">Support case</a>
+    </article>
+    <p th:if="${exports.nextCursor != null}">
+        <a th:href="@{/moderation-console/gdpr(filter=${exportFilter},cursor=${exports.nextCursor})}">Older requests</a>
+    </p>
+</section>
+<th:block th:fragment="timestamp(value, fallback)">
+    <time th:if="${value != null}" th:attr="datetime=${value}"
+          th:text="${#temporals.format(value, 'MMM d, uuuu, HH:mm O')}"></time>
+    <span th:unless="${value != null}" th:text="${fallback}"></span>
+</th:block>
+</body>
+</html>

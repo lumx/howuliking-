@@ -185,9 +185,17 @@ class LinkPages {
                                 are retained for 90 days after submission. Operational backups have a 30-day retention period.
                                 """),
                         new Section("Access a copy of your data", """
-                                In the app, open Profile, Settings and privacy, then Download my data. After your copy
-                                is ready, you have 72 hours to download it. If you cannot sign in or need additional
-                                records, use Contact support on this page to request a copy.
+                                In the app, open Profile, Settings and privacy, then Download my data to get a ZIP
+                                with selected app records. The request receipt includes a reference you can give
+                                support. After the ZIP is ready, you have 72 hours to download it. You can resend
+                                the download email from the same screen. We record when our mail server accepts
+                                each email, when you first open the download link in the signed-in app, and the ZIP
+                                transfers our server completes so support can help with your request.
+                                """, """
+                                Use Contact support on this page to exercise a privacy right, request additional
+                                records, or ask for help if you cannot sign in or need a different way to receive
+                                your data. Include the request reference if you have one. Share verification
+                                information through the secure method support gives you.
                                 """),
                         new Section("Product analytics", """
                                 Where offered, optional beta product analytics helps us improve round creation, voting speed

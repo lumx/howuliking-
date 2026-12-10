@@ -197,9 +197,175 @@ class OwnerModerationTest {
             return request;
         };
     }
+
+    @Test
+    void gdprConsoleShowsDeliveryActivityToTheActiveBrowserOwner() throws Exception {
+        UUID ready = jdbc.sql("""
+                insert into data_exports (account_id, state, reviewed_at, expires_at, email_sent_at, download_token_hash,
+                    first_link_opened_at, completed_downloads, last_downloaded_at)
+                values (:account, 'READY', now(), now()+interval '1 hour', now(), repeat('a',64), now(), 2, now())
+                returning id
+                """).param("account", AUTHOR).query(UUID.class).single();
+        UUID referral = jdbc.sql("""
+                insert into data_exports (account_id, state, recipient_email)
+                values (:account, 'CONTACT_SUPPORT', 'private-address@example.test') returning id
+                """).param("account", AUTHOR).query(UUID.class).single();
+        jdbc.sql("""
+                insert into data_exports (account_id, state, requested_at)
+                select :account, 'EXPIRED', now()-make_interval(hours => n) from generate_series(1,24) n
+                """).param("account", AUTHOR).update();
+        String path = "/moderation-console/gdpr";
+        var owner = access("owner@example.test", "moderation-fixture");
+        http.perform(get(path)).andExpect(status().isUnauthorized());
+        var page = http.perform(get(path).with(owner)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(content().string(containsString("GDPR export requests")))
+                .andExpect(content().string(containsString("Older requests")))
+                .andExpect(content().string(containsString("First email link open")))
+                .andExpect(content().string(containsString("Last ZIP download")))
+                .andExpect(content().string(containsString("<dd>2</dd>")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("private-address@example.test"))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("a".repeat(64)))))
+                .andReturn().getResponse().getContentAsString();
+        String older = java.util.regex.Pattern.compile("href=\"([^\"]+)\">Older requests")
+                .matcher(page).results().findFirst().orElseThrow().group(1).replace("&amp;", "&");
+        http.perform(get(java.net.URI.create(older)).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString(ready.toString()))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("Older requests"))));
+        http.perform(get(path).param("reference", ready.toString()).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString(ready.toString())))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString(referral.toString()))));
+        http.perform(get(path).param("filter", "SUPPORT").with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString(referral.toString())))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString(ready.toString()))));
+        http.perform(get("/v1/moderation/data-exports").with(session(OWNER, "aal1"))).andExpect(status().isForbidden());
+        jdbc.sql("update accounts set suspended_at=now() where id=:owner").param("owner", OWNER).update();
+        http.perform(get(path).with(owner)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void gdprErasureConsoleShowsRecordedCleanupAndReceiptStatusToTheActiveBrowserOwner() throws Exception {
+        UUID accepted = UUID.randomUUID();
+        UUID queued = UUID.randomUUID();
+        UUID elapsed = UUID.randomUUID();
+        UUID unavailable = UUID.randomUUID();
+        UUID remainingCleanup = UUID.randomUUID();
+        for (UUID account : new UUID[]{accepted, queued, elapsed, unavailable, remainingCleanup}) {
+            jdbc.sql("insert into accounts(id,auth_subject) values (:id,cast(:id as text))").param("id", account).update();
+        }
+        jdbc.sql("""
+                insert into account_deletions (account_id, requested_by, database_pending, database_after, next_attempt_at)
+                values (:account, :operator, true, now()+interval '1 minute', 'infinity')
+                """).param("account", AUTHOR).param("operator", OWNER).update();
+        jdbc.sql("""
+                insert into account_deletions (account_id, database_pending, next_attempt_at)
+                values (:account, false, now()+interval '4 minutes')
+                """).param("account", remainingCleanup).update();
+        jdbc.sql("""
+                insert into account_deletions (account_id, created_at, completed_at, completion_email, email_after, email_sent_at)
+                values (:accepted, now()-interval '2 hours', now()-interval '1 hour', null, null, now()),
+                    (:queued, now()-interval '2 hours', now(), 'private-address@example.test', now()+interval '30 minutes', null),
+                    (:elapsed, now()-interval '5 days', now()-interval '4 days', 'private-address@example.test', now(), null),
+                    (:unavailable, now()-interval '15 days', now()-interval '14 days', null, null, null)
+                """).param("accepted", accepted).param("queued", queued).param("elapsed", elapsed)
+                .param("unavailable", unavailable).update();
+        jdbc.sql("""
+                with subjects as (
+                    insert into accounts (id, auth_subject)
+                    select id, id::text from (select gen_random_uuid() as id from generate_series(1,18)) fixtures returning id
+                )
+                insert into account_deletions (account_id, created_at, completed_at)
+                select id, now()-interval '4 hours', now()-interval '3 hours' from subjects
+                """).update();
+
+        String path = "/moderation-console/gdpr/erasure";
+        var owner = access("owner@example.test", "moderation-fixture");
+        http.perform(get(path)).andExpect(status().isUnauthorized());
+        var page = http.perform(get(path).with(owner)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(page).contains("GDPR erasure requests", "Older requests", "Accepted by mail server",
+                "<dd>Queued</dd>", "Receipt eligible from")
+                .doesNotContain(unavailable.toString(), "private-address@example.test");
+        String older = java.util.regex.Pattern.compile("href=\"([^\"]+)\">Older requests")
+                .matcher(page).results().findFirst().orElseThrow().group(1).replace("&amp;", "&");
+        var olderPage = http.perform(get(java.net.URI.create(older)).with(owner)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(olderPage).contains(elapsed.toString(), "Retry window elapsed", unavailable.toString(),
+                "No acceptance or queued receipt recorded").doesNotContain(accepted.toString(), "private-address@example.test", "Older requests");
+
+        var pending = http.perform(get(path).param("reference", AUTHOR.toString()).with(owner)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(pending).contains(AUTHOR.toString(), "In progress", "<dd>Support</dd>", "<dd>Pending</dd>",
+                "Database cleanup eligible from", "Awaiting erasure completion",
+                "/moderation-console/gdpr/support?accountReference=" + AUTHOR)
+                .doesNotContain(OWNER.toString(), accepted.toString(), "Receipt eligible from", "Live account erasure completed");
+        var inCleanup = http.perform(get(path).param("reference", remainingCleanup.toString()).with(owner))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(inCleanup).contains("<dd>Completed</dd>", "Remaining cleanup eligible from", "In progress")
+                .doesNotContain("Live account erasure completed");
+        var completed = http.perform(get(path).param("reference", accepted.toString()).with(owner)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(completed).contains(accepted.toString(), "<dd>Self-service</dd>", "Live account erasure completed",
+                "Receipt acceptance recorded").doesNotContain(AUTHOR.toString(), "Receipt eligible from");
+        http.perform(get(path).param("reference", UUID.randomUUID().toString()).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("No erasure request found with that account reference.")));
+        jdbc.sql("update accounts set suspended_at=now() where id=:owner").param("owner", OWNER).update();
+        http.perform(get(path).with(owner)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void gdprSupportConsoleRecordsFormalCaseStepsAndPurgesOnlyOldClosedMetadata() throws Exception {
+        String path = "/moderation-console/gdpr/support";
+        var owner = access("owner@example.test", "moderation-fixture");
+        http.perform(get(path)).andExpect(status().isUnauthorized());
+        var page = http.perform(get(path).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Privacy support cases")))
+                .andReturn().getResponse();
+        var cookie = page.getCookie("__Host-moderation-csrf");
+        assertThat(cookie).isNotNull();
+        String csrf = java.util.regex.Pattern.compile("name=\"_csrf\" value=\"([^\"]+)\"")
+                .matcher(page.getContentAsString()).results().findFirst().orElseThrow().group(1);
+        UUID caseId = UUID.randomUUID();
+        String received = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Amsterdam")).minusDays(2).toString();
+        http.perform(post(path).with(owner).param("caseId", caseId.toString()))
+                .andExpect(status().isForbidden());
+        http.perform(post(path).with(owner).cookie(cookie).param("_csrf", csrf)
+                        .param("caseId", caseId.toString()).param("kind", "ACCESS").param("source", "EMAIL")
+                        .param("contactReference", "CASE-FIXTURE-1").param("receivedOn", received))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", path + "/" + caseId));
+        http.perform(get(path + "/" + caseId).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Ordinary response target")))
+                .andExpect(content().string(containsString("CASE-FIXTURE-1")));
+        http.perform(post(path + "/" + caseId + "/close").with(owner).cookie(cookie).param("_csrf", csrf)
+                        .param("disposition", "FULFILLED").param("respondedOn", received).param("confirmResponse", "true"))
+                .andExpect(status().isConflict());
+        http.perform(post(path + "/" + caseId + "/verify").with(owner).cookie(cookie).param("_csrf", csrf)
+                        .param("method", "VERIFIED_EMAIL").param("confirmVerification", "true"))
+                .andExpect(status().isSeeOther());
+        http.perform(post(path + "/" + caseId + "/close").with(owner).cookie(cookie).param("_csrf", csrf)
+                        .param("disposition", "FULFILLED").param("respondedOn", received).param("confirmResponse", "true"))
+                .andExpect(status().isSeeOther());
+        http.perform(get(path + "/" + caseId).with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Fulfilled")));
+
+        UUID openCase = UUID.randomUUID();
+        http.perform(post(path).with(owner).cookie(cookie).param("_csrf", csrf)
+                        .param("caseId", openCase.toString()).param("kind", "ACCESS").param("source", "EMAIL")
+                        .param("contactReference", "CASE-FIXTURE-2").param("receivedOn", received))
+                .andExpect(status().isSeeOther());
+        retention.purgeClosedCases();
+        assertThat(jdbc.sql("select count(*) from gdpr_support_cases").query(Long.class).single()).isEqualTo(2);
+        jdbc.sql("update gdpr_support_cases set closed_at=now()-interval '91 days' where id=:id")
+                .param("id", caseId).update();
+        retention.purgeClosedCases();
+        assertThat(jdbc.sql("select id from gdpr_support_cases").query(UUID.class).list()).containsExactly(openCase);
+    }
+
     @Autowired WebApplicationContext context;
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper json;
+    @Autowired GdprSupportCaseRetention retention;
     MockMvc http;
 
     @BeforeEach

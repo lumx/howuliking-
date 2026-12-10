@@ -4,7 +4,7 @@ import { useFocusEffect } from 'expo-router';
 import { api } from '@/api';
 import type { DataExportStatus } from '@howuliking/api-client';
 
-export function useDataExport(sessionId?: string) {
+export function useDataExport(sessionId?: string, trackDelivery = false) {
   const [result, setResult] = useState<{ sessionId: string; status?: DataExportStatus; failed?: boolean }>();
   const pending = useRef<AbortController | undefined>(undefined);
 
@@ -40,10 +40,16 @@ export function useDataExport(sessionId?: string) {
 
   const visible = result?.sessionId === sessionId ? result : undefined;
   const status = visible?.status;
-  const refreshAt = (status?.nextRequestAt ?? status?.expiresAt)?.getTime();
+  const deadline = (status?.nextRequestAt ?? status?.expiresAt)?.getTime();
+  const resendAt = trackDelivery ? status?.nextResendAt?.getTime() : undefined;
+  const refreshAt = resendAt !== undefined
+    ? Math.min(resendAt, deadline ?? resendAt)
+    : deadline;
+  const shouldPoll = status?.state === 'PREPARING' || (trackDelivery && status?.state === 'READY'
+    && (status.deliveryState === 'QUEUED' || status.deliveryState === 'RETRYING'));
 
   useFocusEffect(useCallback(() => {
-    if (status?.state === 'PREPARING') {
+    if (shouldPoll) {
       const timer = setInterval(() => {
         if (AppState.currentState === 'active') void refresh();
       }, 30_000);
@@ -56,7 +62,7 @@ export function useDataExport(sessionId?: string) {
       }, Math.max(1000, wait + 1000));
       return () => clearTimeout(timer);
     }
-  }, [status?.state, refreshAt, refresh]));
+  }, [shouldPoll, refreshAt, refresh]));
 
   return { status: visible?.status, failed: visible?.failed, refresh, setStatus };
 }

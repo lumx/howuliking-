@@ -14,6 +14,6 @@ The maintenance worker claims up to two expired archive objects together and ack
 
 The **GDPR workers** dashboard shows scrape health, the age of the last successful database check, queue counts and ages, job outcomes and poll duration. The workers sample aggregate queue state in the background. Prometheus scrapes those cached samples with the configured bearer token. Logs retain only allowlisted signals, and job traces use fixed operation names.
 
-Alerts cover a missing worker, a stale queue snapshot, recurring failures, and work waiting more than 30 minutes for an archive, one hour for erasure, two hours for email or one day for review. Check the matching queue and worker status before retrying an operation.
+Alerts cover a missing worker, a stale queue snapshot, recurring failures, and work waiting more than 30 minutes for an archive, one hour for erasure or two hours for email. Check the matching queue and worker status before retrying an operation.
 
 Check that both worker deployments are ready and that the API scheduler is disabled after rollout. To reverse the split, restore the API scheduler before removing the workers. Use disposable storage, PostgreSQL and a mail sink to test requests and receipts.

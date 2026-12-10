@@ -9,7 +9,7 @@ import java.util.stream.Collectors;
 
 import app.howuliking.accounts.AccountService;
 import app.howuliking.generated.api.ModerationApi;
-import app.howuliking.generated.model.DataExportReview;
+import app.howuliking.generated.model.DataExportReferralResolution;
 import app.howuliking.generated.model.DataExportStatus;
 import app.howuliking.generated.model.ModerationCaseSource;
 import app.howuliking.generated.model.ModerationEvidence;
@@ -97,23 +97,32 @@ class ModerationController implements ModerationApi {
     }
 
     @Override
-    public ResponseEntity<List<DataExportStatus>> listDataExportsForReview(Boolean referrals) {
+    public ResponseEntity<List<DataExportStatus>> listDataExportReferrals() {
         requireModerator(true);
         return ResponseEntity.ok().cacheControl(DataExports.privateResponse())
-                .body(exports.reviewQueue(Boolean.TRUE.equals(referrals)));
+                .body(exports.supportReferrals());
     }
 
-    @Override
-    public ResponseEntity<Resource> previewDataExport(UUID id) {
-        return exports.downloadForReview(id, requireModerator(true));
+    @Transactional
+    DataExports.ConsolePage exportActivity(DataExports.ConsoleFilter filter, UUID reference, PageAnchor anchor) {
+        requirePrivacyConsoleOperator();
+        return exports.consolePage(filter, reference, anchor);
+    }
+
+    @Transactional
+    UUID requirePrivacyConsoleOperator() {
+        UUID operator = browserOwner();
+        if (operator == null) throw new ApiFailure(HttpStatus.FORBIDDEN, "MODERATOR_REQUIRED", "Moderator access required.");
+        lockActiveModerator(requireModerator());
+        return operator;
     }
 
     @Override
     @Transactional
-    public ResponseEntity<Void> reviewDataExport(UUID id, DataExportReview body) {
+    public ResponseEntity<Void> allowDataExportRetry(UUID id, DataExportReferralResolution body) {
         UUID reviewer = requireModerator(true);
         lockActiveModerator(reviewer);
-        exports.review(id, reviewer, body.getDecision());
+        exports.allowRetry(id, reviewer);
         return ResponseEntity.noContent().build();
     }
 

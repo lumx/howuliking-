@@ -138,6 +138,11 @@ export const api = {
   requestDataExport: (sessionId: string, freshToken: string) => new DataExportsApi(
     createApiConfiguration({ sessionId, freshToken }),
   ).requestDataExport(),
+  resendDataExportEmail: (sessionId: string, id: string) => new DataExportsApi(
+    createApiConfiguration({ sessionId }),
+  ).resendDataExportEmail({ id }),
+  recordDataExportLinkOpen: (sessionId: string, id: string, token: string, signal: AbortSignal) =>
+    new DataExportsApi(createApiConfiguration({ sessionId })).recordDataExportLinkOpen({ id, xDataExportToken: token }, { signal }),
   async downloadDataExport(sessionId: string, id: string, token: string, signal: AbortSignal) {
     const client = new DataExportsApi(createApiConfiguration({ sessionId }));
     return (await client.downloadDataExportRaw({ id, xDataExportToken: token }, { signal })).raw;
