@@ -3,7 +3,7 @@ name: moderation-review
 description: Review how u liking? report handling, rule publication, and GDPR operator workflows across the browser console, desktop desk, and Spring API.
 ---
 
-Use the [console guide](../../../apps/moderation/README.md) to identify the operator surface and its authentication. A mobile report, a model flag, and a GDPR support request enter different queues. Follow the relevant entry through a decision, then re-open the case to check its recorded outcome. For exports, distinguish the request receipt, archive generation, ready email, and signed-in download. [GDPR operator guide](../../../docs/runbooks/gdpr-requests.md)
+Use the [console guide](../../../apps/moderation/README.md) to identify the operator surface and its authentication. A mobile report, a model flag, and a GDPR support request enter different queues. Follow the relevant entry through a decision, then re-open the case to check its recorded outcome. For a rejected decision, verify that the case remains open, its authorized details are available for correction, and resubmitting records one decision. For exports, distinguish the request receipt, archive generation, ready email, and signed-in download. [GDPR operator guide](../../../docs/runbooks/gdpr-requests.md)
 
 Run `./scripts/dev moderation:verify` for the desktop desk. Run `./scripts/dev backend:verify -Dtest=OwnerModerationTest,ModerationRulesTest,GdprSupportCasesTest` for the corresponding API and browser paths. For changes to publication decisions, include `PublicationModerationEnforcementTest` and `ModerationRuleCacheTest`. Exercise draft evaluation and concurrent edits using the synthetic fixtures before publishing any real rule.
 

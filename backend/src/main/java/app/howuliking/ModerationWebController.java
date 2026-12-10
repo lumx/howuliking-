@@ -138,7 +138,7 @@ class ModerationWebController {
     }
 
     @GetMapping("/cases/{id}")
-    String report(@PathVariable UUID id, Model model) {
+    ModelAndView report(@PathVariable UUID id) {
         var detail = moderation.reviewCase(id);
         var review = detail.preview();
         var action = switch (detail.targetType()) {
@@ -148,14 +148,15 @@ class ModerationWebController {
             case "ACCOUNT" -> "Suspend account";
             default -> throw new IllegalStateException("Unknown report target");
         };
-        model.addAttribute("removalAction", action).addAttribute("accountReport", "ACCOUNT".equals(detail.targetType()));
-        model.addAttribute("caseId", id).addAttribute("review", review);
+        var view = new ModelAndView(VIEW);
+        view.addObject("removalAction", action).addObject("accountReport", "ACCOUNT".equals(detail.targetType()));
+        view.addObject("caseId", id).addObject("review", review);
         var evidence = review.getEvidence();
         if (evidence != null) {
-            model.addAttribute("verdictDetails", verdictDetails(evidence));
-            model.addAttribute("evidence", json.writerWithDefaultPrettyPrinter().writeValueAsString(evidence));
+            view.addObject("verdictDetails", verdictDetails(evidence));
+            view.addObject("evidence", json.writerWithDefaultPrettyPrinter().writeValueAsString(evidence));
         }
-        return VIEW;
+        return view;
     }
 
     private static VerdictDetails verdictDetails(ModerationEvidence evidence) {
@@ -233,7 +234,9 @@ class ModerationWebController {
     ModelAndView resolve(@PathVariable UUID id, @RequestParam ReportResolution.ActionEnum decision,
                          @RequestParam(defaultValue = "false") boolean confirmRemoval) {
         if (decision == ReportResolution.ActionEnum.REMOVE && !confirmRemoval) {
-            throw invalid("Confirm the removal before submitting your decision.");
+            var view = report(id);
+            view.setStatus(HttpStatus.BAD_REQUEST);
+            return view.addObject("confirmationRequired", true);
         }
         moderation.resolveReport(id, new ReportResolution(decision));
         return afterPost(PATH);

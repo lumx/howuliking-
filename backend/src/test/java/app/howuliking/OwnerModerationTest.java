@@ -162,7 +162,13 @@ class OwnerModerationTest {
         http.perform(post(review + "/resolve").with(owner).param("decision", "REMOVE"))
                 .andExpect(status().isForbidden());
         http.perform(post(review + "/resolve").with(owner).cookie(cookie).param("_csrf", csrf)
-                .param("decision", "REMOVE")).andExpect(status().isBadRequest());
+                .param("decision", "REMOVE")).andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Fixture report")))
+                .andExpect(content().string(containsString("Confirm the removal before submitting your decision.")))
+                .andExpect(content().string(containsString("aria-describedby=\"removal-error\"")))
+                .andExpect(content().string(containsString("action=\"" + review + "/resolve\"")));
+        assertThat(jdbc.sql("select resolved_at is null from reports where id=:id").param("id", report)
+                .query(Boolean.class).single()).isTrue();
         http.perform(post(review + "/resolve").with(owner).cookie(cookie).param("_csrf", csrf)
                 .param("decision", "REMOVE").param("confirmRemoval", "true"))
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", path));
