@@ -21,7 +21,7 @@ CACHE = ROOT / ".data/identity-candidates"
 VERSION = "0.76.2"
 ARCHIVE_SHA = "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
 IMAGES = {
-    "kratos": "localhost/howuliking-kratos:v26.2.0-r4",
+    "kratos": "localhost/howuliking-kratos:v26.2.0-r5",
     "openbao": "localhost/howuliking-openbao:2.7.3-r2",
     "nginx": "localhost/howuliking-auth-ingress:1.30.7-r2",
 }

@@ -141,9 +141,12 @@ class Client:
                 return raw
             return json.loads(raw) if raw else {}
 
-    def send_code(self, email):
+    def send_code(self, email, *, gdpr_review=False):
         self.email = email
-        self.flow = str(UUID(self.request(self.auth + '/self-service/login/api')['id']))
+        path = '/self-service/login/api'
+        if gdpr_review:
+            path += '?purpose=gdpr-moderator-review'
+        self.flow = str(UUID(self.request(self.auth + path)['id']))
         self.login({'method': 'code', 'identifier': email}, sending=True)
 
     def login(self, fields, **options):

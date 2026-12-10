@@ -1,0 +1,102 @@
+diff --git a/courier/template/email/login_code_valid.go b/courier/template/email/login_code_valid.go
+index 86d32c1..0f51ab2 100644
+--- a/courier/template/email/login_code_valid.go
++++ b/courier/template/email/login_code_valid.go
+@@ -21,6 +21,7 @@ type (
+ 	LoginCodeValidModel struct {
+ 		To                 string                 `json:"to"`
+ 		LoginCode          string                 `json:"login_code"`
++		Purpose            string                 `json:"purpose,omitempty"`
+ 		Identity           map[string]interface{} `json:"identity"`
+ 		RequestURL         string                 `json:"request_url"`
+ 		TransientPayload   map[string]interface{} `json:"transient_payload"`
+diff --git a/selfservice/strategy/code/code_sender.go b/selfservice/strategy/code/code_sender.go
+index 29d44b5..002364e 100644
+--- a/selfservice/strategy/code/code_sender.go
++++ b/selfservice/strategy/code/code_sender.go
+@@ -166,7 +166,9 @@ func (s *Sender) SendCode(ctx context.Context, f flow.Flow, id *identity.Identit
+ 			var t courier.Template
+ 			switch address.Via {
+ 			case identity.ChannelTypeEmail:
++				purpose, _ := ctx.Value(loginCodePurposeKey{}).(string)
+ 				t = email.NewLoginCodeValid(s.deps, &email.LoginCodeValidModel{
++					Purpose:            purpose,
+ 					To:                 address.To,
+ 					LoginCode:          rawCode,
+ 					Identity:           model,
+diff --git a/selfservice/strategy/code/strategy_login.go b/selfservice/strategy/code/strategy_login.go
+index 8a4c4ff..24648a8 100644
+--- a/selfservice/strategy/code/strategy_login.go
++++ b/selfservice/strategy/code/strategy_login.go
+@@ -8,6 +8,8 @@ import (
+ 	"context"
+ 	"encoding/json"
+ 	"net/http"
++	"net/url"
++	"os"
+ 	"strings"
+ 	"time"
+ 
+@@ -173,6 +175,33 @@ func (s *Strategy) methodEnabledAndAllowedFromRequest(r *http.Request, f *login.
+ 	return &method, nil
+ }
+ 
++const (
++	dataExportCodePurpose = "gdpr-data-download"
++	gdprReviewCodePurpose = "gdpr-moderator-review"
++)
++
++type loginCodePurposeKey struct{}
++
++func requestedLoginCodePurpose(f *login.Flow) string {
++	if f.Type != flow.TypeAPI {
++		return ""
++	}
++	initialURL, err := url.Parse(f.RequestURL)
++	if err != nil {
++		return ""
++	}
++	return initialURL.Query().Get("purpose")
++}
++
++func isGDPRModerator(id *identity.Identity) bool {
++	for configuredID := range strings.SplitSeq(os.Getenv("HOWULIKING_GDPR_MODERATOR_IDS"), ",") {
++		if strings.TrimSpace(configuredID) == id.ID.String() {
++			return true
++		}
++	}
++	return false
++}
++
+ func (s *Strategy) Login(w http.ResponseWriter, r *http.Request, f *login.Flow, sess *session.Session) (_ *identity.Identity, err error) {
+ 	ctx, span := s.deps.Tracer(r.Context()).Tracer().Start(r.Context(), "selfservice.strategy.code.Strategy.Login")
+ 	defer otelx.End(span, &err)
+@@ -217,6 +246,12 @@ func (s *Strategy) Login(w http.ResponseWriter, r *http.Request, f *login.Flow,
+ 
+ 	f.TransientPayload = p.TransientPayload
+ 
++	purpose := requestedLoginCodePurpose(f)
++	dataExport := f.Refresh && purpose == dataExportCodePurpose
++	if dataExport && (sess == nil || !sess.Active) {
++		return nil, s.HandleLoginError(r, f, &p, errors.WithStack(herodot.ErrForbidden.WithReason("Sign in to confirm your data download.")), false)
++	}
++
+ 	if err := flow.EnsureCSRF(s.deps, r, f.Type, s.deps.Config().DisableAPIFlowEnforcement(ctx), s.deps.GenerateCSRFToken, p.CSRFToken); err != nil {
+ 		return nil, s.HandleLoginError(r, f, &p, err, false)
+ 	}
+@@ -233,6 +268,15 @@ func (s *Strategy) Login(w http.ResponseWriter, r *http.Request, f *login.Flow,
+ 		if err != nil {
+ 			return nil, s.HandleLoginError(r, f, &p, err, false)
+ 		}
++		switch {
++		case dataExport:
++			if sess.IdentityID != id.ID {
++				return nil, s.HandleLoginError(r, f, &p, errors.WithStack(herodot.ErrForbidden.WithReason("Use the account requesting the download.")), false)
++			}
++			ctx = context.WithValue(ctx, loginCodePurposeKey{}, dataExportCodePurpose)
++		case !f.Refresh && purpose == gdprReviewCodePurpose && isGDPRModerator(id):
++			ctx = context.WithValue(ctx, loginCodePurposeKey{}, gdprReviewCodePurpose)
++		}
+ 		if err := s.loginSendCode(ctx, w, r, f, id, identifier, addresses, false); err != nil {
+ 			return nil, s.HandleLoginError(r, f, &p, err, false)
+ 		}

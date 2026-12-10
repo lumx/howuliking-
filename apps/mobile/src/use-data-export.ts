@@ -2,28 +2,46 @@ import { useCallback, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { api } from '@/api';
-import type { DataExportStatus } from '@howuliking/api-client';
+import { ResponseError, type DataExportStatus } from '@howuliking/api-client';
+
+type ExportRefresh = { sessionId: string; controller: AbortController; result: Promise<DataExportStatus | undefined> };
 
 export function useDataExport(sessionId?: string, trackDelivery = false) {
   const [result, setResult] = useState<{ sessionId: string; status?: DataExportStatus; failed?: boolean }>();
-  const pending = useRef<AbortController | undefined>(undefined);
+  const pending = useRef<ExportRefresh | undefined>(undefined);
 
   const setStatus = useCallback((status: DataExportStatus) => {
-    pending.current?.abort();
+    pending.current?.controller.abort();
+    pending.current = undefined;
     if (sessionId) setResult({ sessionId, status });
   }, [sessionId]);
 
-  const refresh = useCallback(async () => {
-    if (!sessionId) return;
-    pending.current?.abort();
-    const request = new AbortController();
-    pending.current = request;
-    try {
-      const status = await api.dataExport(sessionId, request.signal);
-      if (!request.signal.aborted) setResult({ sessionId, status });
-    } catch {
-      if (!request.signal.aborted) setResult({ sessionId, failed: true });
-    }
+  const refresh = useCallback(() => {
+    if (!sessionId) return Promise.resolve(undefined);
+    if (pending.current?.sessionId === sessionId) return pending.current.result;
+    pending.current?.controller.abort();
+    const controller = new AbortController();
+    const result = Promise.resolve().then(async () => {
+      try {
+        if (controller.signal.aborted) return;
+        const status = await api.dataExport(sessionId, controller.signal);
+        if (controller.signal.aborted) return;
+        setResult({ sessionId, status });
+        return status;
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        const accessLost = cause instanceof ResponseError && [401, 403].includes(cause.response.status);
+        setResult(previous => ({
+          sessionId,
+          status: !accessLost && previous?.sessionId === sessionId ? previous.status : undefined,
+          failed: true,
+        }));
+      } finally {
+        if (pending.current?.controller === controller) pending.current = undefined;
+      }
+    });
+    pending.current = { sessionId, controller, result };
+    return result;
   }, [sessionId]);
 
   useFocusEffect(useCallback(() => {
@@ -34,7 +52,8 @@ export function useDataExport(sessionId?: string, trackDelivery = false) {
     });
     return () => {
       app.remove();
-      pending.current?.abort();
+      pending.current?.controller.abort();
+      pending.current = undefined;
     };
   }, [refresh, sessionId]));
 

@@ -4,7 +4,7 @@ import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { api, apiBaseUrl, isApiSessionCurrent } from '@/api';
 import { dataExportLink } from '@/auth-return';
-import { ResponseError } from '@howuliking/api-client';
+import { ResponseError, type DataExportStatus } from '@howuliking/api-client';
 import { Button, ErrorState, Notice, ScreenHeader, ScrollScreen, VerificationCodeField } from '@/components/ui';
 import { withDataExportFile } from '@/data-export-cache';
 import { exitScreen } from '@/components/done-button';
@@ -14,6 +14,7 @@ import { useDataExport } from '@/use-data-export';
 import { useColors } from '@/theme';
 
 const expiryDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const checkTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
 export default function DataDownload() {
   const session = useSession();
@@ -46,6 +47,8 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
   const [verified, setVerified] = useState(false);
   const [codeError, setCodeError] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [lastCheck, setLastCheck] = useState<{ state: DataExportStatus['state']; at: Date }>();
   const codeRef = useRef<ComponentRef<typeof TextInput>>(null);
   const transfer = useRef<AbortController | undefined>(undefined);
   const styles = useSettingsStyles();
@@ -59,6 +62,14 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
 
   function contactSupport() {
     void perform(() => Linking.openURL(`${apiBaseUrl}/privacy`));
+  }
+
+  function checkStatus() {
+    setChecking(true);
+    setLastCheck(undefined);
+    void refresh().then(updated => {
+      if (updated && updated.state === state) setLastCheck({ state: updated.state, at: new Date() });
+    }).finally(() => setChecking(false));
   }
 
   useEffect(() => () => transfer.current?.abort(), []);
@@ -149,6 +160,9 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
     });
   }
 
+  const statusButton = <Button label={checking ? 'Checking status…' : 'Check status'} variant="secondary"
+    onPress={checkStatus} disabled={checking || busy} />;
+
   return (
     <ScrollScreen keyboard>
       <ScreenHeader title="Download my data" back={{ onPress: onBack, disabled: busy }} />
@@ -163,7 +177,12 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
             <Text style={styles.detail}>Verify your current email so we can send your download link.</Text>
             <Button label="Verify email" onPress={() => router.push('/settings/email?verify=1')} />
           </> : <>
-            {!token && <Text style={styles.detail}>Open the download link we send to your verified email address.</Text>}
+            {!token && status?.deliveryState === 'ACCEPTED' && <Text style={styles.detail}>
+              We sent the download email to your verified address. You can resend it if you can’t find it.
+            </Text>}
+            {!token && !status?.deliveryState && <Text style={styles.detail}>
+              Open the download link we send to your verified email address.
+            </Text>}
             {status?.deliveryState === 'QUEUED' && <Text style={styles.detail}>Your download email is queued.</Text>}
             {status?.deliveryState === 'RETRYING' && <Text style={styles.detail}>
               {status.nextDeliveryAttemptAt ? `We’ll retry the email around ${expiryDate.format(status.nextDeliveryAttemptAt)}.`
@@ -172,15 +191,16 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
             {resendCoolingDown && <Text style={styles.detail}>You can resend after {expiryDate.format(nextResendAt)}.</Text>}
             <Button label="Resend download email" variant="secondary" onPress={resendEmail}
               disabled={busy || resendCoolingDown || status?.deliveryState === 'QUEUED'} />
+            {!token && statusButton}
             <Button label="Contact support" variant="ghost" onPress={contactSupport} />
           </>}
       </> : state === 'PREPARING' ? <>
         <Text style={styles.detail}>We’re preparing your download. We’ll email you and notify you here when it’s ready.</Text>
-        <Button label="Check status" variant="secondary" onPress={() => void refresh()} />
+        {statusButton}
       </> : state === 'UNAVAILABLE' || state === 'CONTACT_SUPPORT' ? <>
         <Text style={styles.detail}>Contact support to get a copy of your data.</Text>
         <Button label="Contact support" onPress={contactSupport} />
-        {state === 'CONTACT_SUPPORT' && <Button label="Check status" variant="secondary" onPress={() => void refresh()} />}
+        {state === 'CONTACT_SUPPORT' && statusButton}
       </> : state === 'EXPIRED' && status?.nextRequestAt ? <>
         {exportFailed && <Text style={styles.detail}>We couldn’t prepare your download.</Text>}
         <Text style={styles.detail}>You can request a new copy after {expiryDate.format(status.nextRequestAt)}.</Text>
@@ -193,7 +213,7 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
           <Text style={styles.detail}>Verify your email address first.</Text>
           <Button label="Verify email" onPress={() => router.push('/settings')} />
         </> : codeSent ? <>
-          <Text style={styles.detail}>Enter the verification code sent to {session.email}.</Text>
+          <Text style={styles.detail}>Enter the GDPR data download code sent to {session.email}.</Text>
           <VerificationCodeField ref={codeRef} value={code} error={codeError} autoFocus editable={!busy && !verified}
             onChangeText={(value) => { setCode(value); setCodeError(''); setError(undefined); }} />
           <Button label={busy ? 'Working…' : verified ? 'Retry request' : 'Confirm request'}
@@ -201,10 +221,11 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
           <Button label="Send a new code" variant="ghost" onPress={sendCode} disabled={busy} />
         </> : <Button label={state === 'EXPIRED' ? 'Request a new download' : 'Request download'} onPress={sendCode} disabled={busy} />}
         <Button label="Request other records or get help" variant="ghost" onPress={contactSupport} />
-      </> : failed ? <>
-        <Notice message="Couldn’t check your download. Try again." />
-        <Button label="Try again" onPress={() => void refresh()} />
-      </> : <ActivityIndicator accessibilityLabel="Checking your download" color={colors.action} />}
+      </> : failed ? statusButton : <ActivityIndicator accessibilityLabel="Checking your download" color={colors.action} />}
+      {lastCheck && lastCheck.state === state && !failed && <Text accessibilityLiveRegion="polite" style={styles.detail}>
+        Last checked at {checkTime.format(lastCheck.at)}.
+      </Text>}
+      {failed && <Notice message="Couldn’t check your download. Try again." />}
       {!oldLink && status?.id && state !== 'UNAVAILABLE' && (
         <Text selectable style={styles.detail}>Request reference {status.id}</Text>
       )}

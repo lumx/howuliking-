@@ -65,7 +65,9 @@ async function openAccount() {
             identity: { id: this.profile.id, traits: { email: this.email }, verifiable_addresses: [{ value: this.email, verified: this.verified }] },
           });
         }
-        case '/self-service/login/api': return Response.json({ id: 'login-flow' });
+        case '/self-service/login/api':
+          this.loginPurpose = route.searchParams.get('purpose');
+          return Response.json({ id: 'login-flow', refresh: route.searchParams.get('refresh') === 'true' });
         case '/self-service/login':
           if (!body.code) return Response.json({ state: 'sent_email' }, { status: 400 });
           if (body.code !== code || this.currentChecks++) return Response.json({}, { status: 400 });
@@ -165,6 +167,7 @@ test('a lost data export response reuses the verified code and preserves sign-in
       return { id: 'request', state: 'PREPARING' };
     };
     await act(() => app.state.requestExportCode());
+    assert.equal(fixture.loginPurpose, 'gdpr-data-download');
     const request = () => app.state.verifyAndRequestExport(code);
     await act(() => assert.rejects(request, accepted));
     await act(async () => assert.equal((await request()).state, 'PREPARING'));
