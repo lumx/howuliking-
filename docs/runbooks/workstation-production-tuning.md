@@ -1,6 +1,6 @@
 # Workstation production tuning
 
-The invited beta runs one application replica on a Ryzen 9 5950X. The live database profile uses a **2 GiB cgroup** as of 4 December 2026. The synthetic cluster has a 4 GiB primary and a streaming standby. Both clusters, the tunnel and the SingGuard service share the same 14 physical cores. Fedora has two reserved physical cores, including their SMT siblings. Use the [per-container CPU and memory inventory](workstation-resource-budget.md) when changing replicas or budgets.
+The invited beta runs on a Ryzen 9 5950X. Check the current API replica count with the [cluster check](README.md#existing-persistent-k3d-beta). The live database profile uses a **2 GiB cgroup** as of 4 December 2026. The synthetic cluster has a 4 GiB primary and a streaming standby. Both clusters, the tunnel and the SingGuard service share the same 14 physical cores. Fedora has two reserved physical cores, including their SMT siblings. Use the [per-container CPU and memory inventory](workstation-resource-budget.md) when changing replicas or budgets.
 
 ## Runtime settings
 
@@ -27,7 +27,7 @@ Monitor `rating_api_admission_inflight`, `rating_api_admission_queued`, `rating_
 
 For the persistent beta, use the checksummed API and migration artifacts from the [release qualification](workstation-benchmarks.md#7-december-2026-release-qualification). Verify the current release and protected database backup. Apply V58 and V59 on the direct primary first, then refresh table and sequence grants for the API role. Retain the previous API image and confirm its compatibility with the upgraded schema before rollout. The disposable rehearsal verified a rollback to the V57 API while the schema stayed at V59. [Existing beta rollout](README.md#existing-persistent-k3d-beta) · [Tally migration](workstation-postgres.md)
 
-After rollout and the next Prometheus scrape, check the four admission gauges on the ready API pod. The check is read-only and requires the private Prometheus instance.
+After rollout and the next Prometheus scrape, check the four admission gauges on every ready API pod. The checker reads Kubernetes pod readiness and queries the private Prometheus instance for healthy scrape targets. It skips terminating pods and reports the pod name if any expected gauge is missing.
 
 ```sh
 scripts/workstation-check api-admission --context k3d-howuliking-beta --namespace howuliking-beta

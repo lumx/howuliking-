@@ -61,23 +61,27 @@ def origin_tls(k, minimum_days, ca_file=None):
 
 
 def api_admission(k, namespace):
-    pods = json.loads(command("Could not identify the current API pod",
+    pods = json.loads(command("Could not list API pods",
                               [*k, "get", "pods", "-l", "app=api", "-o", "json"]))
-    ready_addresses = [pod["status"]["podIP"] for pod in pods["items"]
-                       if not pod["metadata"].get("deletionTimestamp")
-                       and any(condition["type"] == "Ready" and condition["status"] == "True"
-                               for condition in pod["status"].get("conditions", []))]
-    require(len(ready_addresses) == 1, "Expected one ready API pod after rollout")
-    address = ready_addresses[0]
-    target = f"[{address}]:8080" if ":" in address else f"{address}:8080"
-    selector = "{job=\"spring\",instance=" + json.dumps(target) + "}"
-    query = "rating_api_admission_inflight" + selector + " and on (job, instance) (up" + selector + " == 1)"
+    ready = [pod for pod in pods["items"] if not pod["metadata"].get("deletionTimestamp")
+             and any(condition["type"] == "Ready" and condition["status"] == "True"
+                     for condition in pod["status"].get("conditions", []))]
+    require(ready, "No ready API pods after rollout")
+    query = 'rating_api_admission_inflight{job="spring"} and on (job, instance) (up{job="spring"} == 1)'
     path = (f"/api/v1/namespaces/{namespace}/services/http:prometheus:9090/proxy/api/v1/query?"
             + urllib.parse.urlencode({"query": query}))
     payload = json.loads(command("Could not query the private Prometheus instance", [*k, "get", "--raw", path]))
-    lanes = {series["metric"].get("traffic") for series in payload["data"]["result"]}
-    require(lanes == API_ADMISSION_LANES, "Live API admission metrics missing. Check the image and a fresh scrape.")
-    print("PASS live API admission metrics for total, reads, ballots and writes", flush=True)
+    for pod in ready:
+        name = pod["metadata"]["name"]
+        address = pod["status"].get("podIP")
+        require(address, f"Ready API pod {name} has no pod IP")
+        target = f"[{address}]:8080" if ":" in address else f"{address}:8080"
+        lanes = {series["metric"].get("traffic", "<unlabeled>") for series in payload["data"]["result"]
+                 if series["metric"].get("instance") == target}
+        require(lanes == API_ADMISSION_LANES,
+                f"Expected total, read, ballot and write admission metrics on {name}. "
+                f"Found {sorted(lanes)}. Check the image and a fresh scrape.")
+    print(f"PASS all four live API admission metrics on all ready API pods ({len(ready)})", flush=True)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
