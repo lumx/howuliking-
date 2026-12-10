@@ -82,7 +82,7 @@ test('a rejected write keeps its saved value and shows a notice', async () => {
   };
   await mountProvider(Notifications, () => null);
   await act(async () => fixture.toggle.onChange(false));
-  assert.equal(fixture.toggle.detail, 'Invitations and reminders to vote');
+  assert.equal(fixture.toggle.detail, 'Invitations and reminders from the host to vote');
   assert.equal(fixture.toggle.busy, true);
   assert.equal(fixture.toggle.value, false);
   await act(async () => rejectWrite({ status: 422, message: 'Couldn’t save that preference. Try the switch again.' }));
@@ -165,7 +165,7 @@ test('overlapping taps move only their own switches and out-of-order replies kee
     fixture.toggle.onChange(false);
   });
   assert.equal(fixture.toggle.value, false);
-  for (const row of [fixture.phone, fixture['Friend activity'], fixture['Round updates']]) {
+  for (const row of [fixture.phone, fixture['Friend activity'], fixture['Round and moderation updates']]) {
     assert.equal(row.busy, false);
     assert.equal(row.disabled, false);
   }
@@ -179,7 +179,7 @@ test('overlapping taps move only their own switches and out-of-order replies kee
   await act(async () => requests[0].resolve({ ...defaults, roundInvites: false }));
   assert.equal(fixture['Friend activity'].value, false);
   assert.equal(fixture.toggle.value, false);
-  assert.equal(fixture['Round updates'].value, true);
+  assert.equal(fixture['Round and moderation updates'].value, true);
   await act(async () => { fixture.phoneState = 'on'; finishPhone(); });
   assert.equal(fixture.phone.value, true);
   assert.equal(fixture.phone.busy, false);
@@ -219,5 +219,5 @@ test('returning to the app refreshes account-wide choices and waits for a pendin
   await act(async () => finishWrite());
   assert.equal(reads, 3);
   assert.equal(fixture.toggle.value, false);
-  assert.equal(fixture['Round updates'].value, false);
+  assert.equal(fixture['Round and moderation updates'].value, false);
 });

@@ -191,7 +191,27 @@ The beta uses the Nginx limits as its crash-upload policy. An optional Cloudflar
 
 Kratos sends sign-in codes, sign-up codes while registration is open, and verification codes for confirming an email address. Round invites, reminders, and friend requests appear in Activity and can use push notifications. Cloudflare Access sends the owner’s PIN for the moderation console. [App notifications](../adr/done/0005-push-notification-service.md) · [Moderation sign-in](../../apps/moderation/README.md)
 
-Each flow supplies its copy and fields in `email.body.gotmpl` and links the shared theme into the same directory so Courier loads both files. Compose and Helm load the same templates, and the release check verifies each mounted copy. [Shared HTML theme](../../config/auth/courier/shared/email.body.theme.gotmpl)
+A new Courier HTML body can call `{{ template "email.layout" (dict "Title" "Your title" "Instruction" "Your message") }}`. Add `Code` and `ExpiresInMinutes` for a verification message, or `LinkURL` and `LinkText` for a link. A custom layout can include `{{ template "email.styles" . }}` in its head and `{{ template "email.code" . }}` in its body with the same code fields. Keep the six digits together in both MIME parts and label the plain-text line `Verification code: 123456`. Kratos caches parsed templates in the Courier process. Restart that process when applying template changes.
+
+The Java project owns the packaged Courier resources under `privacy-jobs/src/main/resources/courier`. Kratos renders authentication email and keeps the parsed templates in its own process. Java renders the worker’s three plain-text messages from `PrivacyEmailTemplate`, initialized once per JVM.
+
+Each flow supplies its copy and fields in `email.body.gotmpl` and links the shared theme into the same directory so Courier loads both files. Compose and Helm load the same templates, and the release check verifies each mounted copy. [Shared HTML theme](../../privacy-jobs/src/main/resources/courier/shared/email.body.theme.gotmpl)
+
+### Changing email and notification copy
+
+| Surface | Edit | Verify |
+| --- | --- | --- |
+| Authentication email | Edit the flow's subject and both body formats in `privacy-jobs/src/main/resources/courier`. Put shared typography, background and code styles in `shared/email.body.theme.gotmpl`. | Run the local Kratos/Mailpit code flows. Check expiry, the six contiguous digits and the optional verification link in both formats. On a device, check the logo, code contrast and keyboard suggestion in the affected mail app. |
+| Privacy email | Edit `PrivacyEmailTemplate.java` in `privacy-jobs`. Its numbered placeholders follow Java MessageFormat rules. Pass values in the declared order and double a literal ASCII apostrophe. | Run `DataExportFlowTest`. A resent link shows the original archive expiry in UTC. The deletion receipt links to the configured public privacy page. |
+| Phone push | Edit the event wording in `FirebasePushGateway.java`. Keep recipient-specific details in authenticated Activity. | Run `PushQueueTest` and `ActivityAndPushApiTest`. Check preferences, expired device bindings and queued events before dispatch. |
+| Activity and settings | Keep the event label in `feed-cards.tsx` aligned with its search text in `ActivityController.java`. Describe the category in `apps/mobile/app/notifications.tsx`. | Run the mobile UI tests. Check a signed-in round creator and an invited voter. |
+
+Vote alerts go to the creator at the first vote and when all votes are in. A single-voter round sends only the completion milestone. Only the creator can send a voting reminder, once per round, to eligible invitees. Moderation removals and appeal outcomes notify creators. Successful routine reviews finish silently.
+
+The sender claims up to 25 deliveries at a time and calls Firebase `sendEach` with a per-device payload. Copy can vary within a batch. For a throughput investigation, compare queue age, provider time and throttling before changing the batch size. Cache the template definition and render each recipient's code, expiry and link at delivery.
+
+Ship the Courier assets in the application chart and deploy the Java worker image for privacy copy. The chart checksum restarts Kratos to reload its in-memory templates. Activity and settings copy reach installed phones in the new mobile build.
+
 
 The shared Courier configuration checks its queue every 500 ms. In a local comparison with the same branded templates, request-to-Mailpit P95 was 510 ms at 500 ms and 1,023 ms at the previous one-second interval. Each sample contained 36 sign-in messages. Run `node scripts/test-local-auth.mjs` with local Kratos, Mailpit and Spring to check both email formats, code submission and request-to-inbox timing. [Courier configuration](../../config/auth/kratos.yaml) · [Local auth check](../../scripts/test-local-auth.mjs)
 

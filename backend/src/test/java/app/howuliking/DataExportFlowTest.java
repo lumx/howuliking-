@@ -459,7 +459,7 @@ class DataExportFlowTest {
         assertThat(summary.get("To").get(0).get("Address").asText()).isEqualTo(verifiedEmail);
         assertThat(summary.get("Subject").asText()).isEqualTo("Your how u liking? account deletion is complete");
         var message = mailpit("/api/v1/message/" + summary.get("ID").asText());
-        assertThat(message.get("Text").asText()).contains("removed from the live app", "backups expire")
+        assertThat(message.get("Text").asText()).contains("removed from the live app", "backups expire", "https://beta.example.test/privacy")
                 .doesNotContain("data-download", owner.toString());
         assertThat(jdbc.sql("""
                 select completed_at is not null and email_sent_at is not null and completion_email is null
@@ -723,7 +723,11 @@ class DataExportFlowTest {
         }).when(privacyMail).send(eq(email(owner)), eq(READY_SUBJECT), anyString());
 
         jobs.sendNextEmail();
-        String originalToken = emailedToken(id, readyMail(email(owner)));
+        String deadline = java.time.format.DateTimeFormatter.ofPattern("d MMMM uuuu 'at' HH:mm:ss 'UTC'", java.util.Locale.ENGLISH)
+                .withZone(java.time.ZoneOffset.UTC).format(expiry);
+        var originalMessage = readyMail(email(owner));
+        assertThat(originalMessage.get("Text").asText()).contains(deadline);
+        String originalToken = emailedToken(id, originalMessage);
         http.perform(get(EXPORT).with(actor(owner, false, false))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.deliveryState").value("RETRYING"))
                 .andExpect(jsonPath("$.nextDeliveryAttemptAt").exists());
@@ -755,6 +759,7 @@ class DataExportFlowTest {
         jobs.sendNextEmail();
         jobs.sendNextEmail();
         assertThat(mailCount()).isEqualTo(4);
+        assertThat(readyMail(email(owner)).get("Text").asText()).contains(deadline);
         assertThat(jdbc.sql("select expires_at from data_exports where id=:id")
                 .param("id", id).query(OffsetDateTime.class).single()).isEqualTo(expiry);
         assertThat(jdbc.sql("select count(*) from data_exports where account_id=:owner")

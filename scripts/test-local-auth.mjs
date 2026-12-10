@@ -83,13 +83,13 @@ async function nextCode(subject, address, requestedAt) {
       const details = await mailpitJson(`${mail}/api/v1/message/${message.ID}`);
       assert.ok(details.Subject === subject, 'The email uses the branded subject for this flow.');
       if (subject === emailSubjects.gdprDownload) {
-        const instruction = 'confirm your GDPR data download request.';
+        const instruction = 'Download my data screen to confirm your request.';
         assert.ok(details.Text?.includes(instruction) && details.HTML?.includes(instruction),
           'Both versions explain that the code confirms a GDPR data download request.');
       }
-      const code = details.Text?.match(/\b\d{6}\b/)?.[0];
+      const code = details.Text?.match(/^Verification code: (\d{6})$/m)?.[1];
       assert.ok(code, 'The plain-text email contains the six-digit code.');
-      assert.ok(details.HTML?.includes(code), 'The HTML email contains the same code.');
+      assert.ok(details.HTML?.includes(`>${code}</strong>`), 'The HTML email contains the same code.');
       const expiry = details.Text.match(/This code expires in (\d+ minutes)\./)?.[1];
       assert.ok(expiry && details.HTML?.includes(`>${expiry}</strong>`),
         'The HTML email emphasizes the same expiry duration as the plain text.');

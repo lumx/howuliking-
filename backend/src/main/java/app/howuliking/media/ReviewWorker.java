@@ -124,18 +124,6 @@ class ReviewWorker {
         if (state.equals("REMOVED")) {
             meters.timer("rating.moderation.publication.to.takedown").record(java.time.Duration.ofMillis((long)(owner.get().seconds()*1000)));
             activity.add(owner.get().owner(), "MODERATION_DECISION", job.id());
-        } else if (state.equals("ALLOWED") && (job.surface().equals("ROUND") || job.surface().equals("PHOTO"))) {
-            var approved = jdbc.sql("""
-                    select r.owner_id, r.id from rounds r
-                    join moderation_reviews wording on wording.surface='ROUND' and wording.target_id=r.id
-                        and wording.source_report is null and wording.state='ALLOWED'
-                    join moderation_reviews photo on photo.surface='PHOTO' and photo.target_id=r.asset_id
-                        and photo.source_report is null and photo.state='ALLOWED'
-                    where %s=:target and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id)
-                    """.formatted(job.surface().equals("ROUND") ? "r.id" : "r.asset_id"))
-                    .param("target", job.target()).query((row, i) -> new ActivityWriter.Target(
-                            row.getObject(1, UUID.class), row.getObject(2, UUID.class))).list();
-            activity.addBatch("ROUND_APPROVED", approved);
         }
         meters.counter("rating.moderation.reviews","outcome",state).increment();
     }

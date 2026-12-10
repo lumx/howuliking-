@@ -554,7 +554,7 @@ class PushQueueTest extends PushQueueFixture {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ROUND_SENT", "ROUND_APPROVED", "MODERATION_DECISION", "MODERATION_APPEAL_RESULT"})
+    @ValueSource(strings = {"ROUND_SENT", "MODERATION_DECISION", "MODERATION_APPEAL_RESULT"})
     void creatorUpdatesFanOutToCompatibleInstallationsAndHonorPreferenceChanges(String kind) {
         UUID owner = UUID.randomUUID();
         jdbc.sql("insert into accounts(id, auth_subject) values (:owner, :subject)")

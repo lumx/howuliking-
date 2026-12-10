@@ -3,7 +3,7 @@
 {{- $purpose := get (fromJson (toJson .)) "purpose" -}}
 {{- if eq $purpose "gdpr-data-download" -}}
   {{- $title = "Your GDPR data download code" -}}
-  {{- $instruction = "Enter this code on the Download my data screen to confirm your GDPR data download request." -}}
+  {{- $instruction = "Enter this code on the Download my data screen to confirm your request." -}}
 {{- else if eq $purpose "gdpr-moderator-review" -}}
   {{- $title = "Your GDPR review sign-in code" -}}
   {{- $instruction = "Enter this code in the GDPR review window to sign in. Then use your authenticator to finish verification." -}}

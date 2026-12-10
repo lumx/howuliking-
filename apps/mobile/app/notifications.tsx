@@ -13,8 +13,8 @@ import { listRowInsets, themedStyles, spacing, typography } from '@/theme';
 
 const choices = [
   { key: 'friendActivity', label: 'Friend activity', detail: 'New requests and when someone accepts yours' },
-  { key: 'roundInvites', label: 'Round invites', detail: 'Invitations and reminders to vote' },
-  { key: 'roundUpdates', label: 'Round updates', detail: 'Round sent, first vote, all votes in, and end of voting' },
+  { key: 'roundInvites', label: 'Round invites', detail: 'Invitations and reminders from the host to vote' },
+  { key: 'roundUpdates', label: 'Round and moderation updates', detail: 'Round delivery, voting milestones, moderation decisions, and appeal results' },
 ] as const;
 
 type Preference = (typeof choices)[number]['key'];

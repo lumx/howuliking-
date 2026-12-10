@@ -9,9 +9,12 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -28,6 +31,8 @@ import software.amazon.awssdk.services.s3.S3Client;
 class DataExportJobs {
     private static final Logger log = LoggerFactory.getLogger(DataExportJobs.class);
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final DateTimeFormatter EMAIL_DEADLINE = DateTimeFormatter
+            .ofPattern("d MMMM uuuu 'at' HH:mm:ss 'UTC'", Locale.ENGLISH).withZone(ZoneOffset.UTC);
     private static final String ZIP = "application/zip";
     private static final String TEMP_PREFIX = "howuliking-data-export-";
     private static final Duration BUILD_LEASE = Duration.ofMinutes(10);
@@ -201,10 +206,11 @@ class DataExportJobs {
                     order by e.receipt_after, e.id limit 1 for update of e skip locked
                 )
                 update data_exports e set receipt_after=now()+interval '5 minutes'
-                from due where e.id=due.id returning e.id, e.account_id, e.receipt_after
+                from due where e.id=due.id returning e.id, e.account_id, e.receipt_after, e.expires_at
                 """).param("minutes", RECEIPT_RETRY_MINUTES).query((r, n) -> new ExportEmail(
                         r.getObject("id", UUID.class), r.getObject("account_id", UUID.class),
-                        r.getObject("receipt_after", OffsetDateTime.class))).optional();
+                        r.getObject("receipt_after", OffsetDateTime.class),
+                        r.getObject("expires_at", OffsetDateTime.class))).optional();
     }
 
     void sendClaimedReceipt(ExportEmail receipt) {
@@ -224,11 +230,7 @@ class DataExportJobs {
                     """).param("id", receipt.id()).param("claim", receipt.claim())
                     .param("minutes", RECEIPT_RETRY_MINUTES).query(Boolean.class).single();
             if (!current) return;
-            mail.send(recipient.get(), "We received your how u liking? data download request",
-                    "We received a request to download your how u liking? data. "
-                    + "When your ZIP is ready, we’ll send a separate email with the download link.\n\n"
-                    + "If you didn’t request this, email support using the contact on " + privacyPage
-                    + " and include this request reference: " + receipt.id() + ".");
+            PrivacyEmailTemplate.DOWNLOAD_RECEIPT.send(mail, recipient.get(), privacyPage, receipt.id().toString());
             telemetry.count("rating.privacy.jobs", "export_receipt_accepted");
             jdbc.sql("""
                     update data_exports set receipt_sent_at=now(), receipt_after=null, receipt_issue=null
@@ -257,9 +259,10 @@ class DataExportJobs {
                     order by e.email_after, e.id limit 1 for update of e skip locked
                 )
                 update data_exports e set email_after=now()+interval '5 minutes'
-                from due where e.id=due.id returning e.id, e.account_id, e.email_after
+                from due where e.id=due.id returning e.id, e.account_id, e.email_after, e.expires_at
                 """).query((r, n) -> new ExportEmail(r.getObject("id", UUID.class),
-                        r.getObject("account_id", UUID.class), r.getObject("email_after", OffsetDateTime.class))).optional();
+                        r.getObject("account_id", UUID.class), r.getObject("email_after", OffsetDateTime.class),
+                        r.getObject("expires_at", OffsetDateTime.class))).optional();
     }
 
     void sendClaimedEmail(ExportEmail ready) {
@@ -290,11 +293,8 @@ class DataExportJobs {
                     where hashes.token_hash is not null on conflict do nothing
                     """).param("id", ready.id()).param("claim", ready.claim()).param("hash", PrivacyRequests.tokenHash(token)).update();
             if (issued == 0) return;
-            mail.send(recipient.get(), "Your how u liking? data download is ready",
-                    "Your requested data archive is ready. Open this link and sign in to the account that requested it. "
-                    + "The download is available for 72 hours after your archive is ready.\n\n"
-                    + downloadPage + "?request=" + ready.id() + "#" + token
-                    + "\n\nIf you need help with your request, contact privacy support from the app or the privacy page.");
+            String link = downloadPage + "?request=" + ready.id() + "#" + token;
+            PrivacyEmailTemplate.DOWNLOAD_READY.send(mail, recipient.get(), link, EMAIL_DEADLINE.format(ready.expiresAt()));
             telemetry.count("rating.privacy.jobs", "export_email_accepted");
             jdbc.sql("""
                     update data_exports set email_sent_at=now(), email_after=null, delivery_issue=null
@@ -433,6 +433,6 @@ class DataExportJobs {
     }
 
     record Build(UUID id, PrivacyRequests.ExportRequest request, int attempt, UUID object) {}
-    record ExportEmail(UUID id, UUID owner, OffsetDateTime claim) {}
+    record ExportEmail(UUID id, UUID owner, OffsetDateTime claim, OffsetDateTime expiresAt) {}
     private record ObjectCleanup(UUID id, OffsetDateTime claim) {}
 }

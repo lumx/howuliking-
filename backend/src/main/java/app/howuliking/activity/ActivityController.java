@@ -147,7 +147,7 @@ class ActivityController implements ActivityApi {
                         and (:includeDataExports or kind <> 'DATA_EXPORT_READY')
                         and (:q = '' or strpos(lower(concat_ws(' ', label, round_host_name,
                             case kind when 'ROUND_INVITE' then 'Round invite'
-                            when 'ROUND_CLOSED' then 'Voting ended' when 'FIRST_BALLOT' then 'Your round has its first rating'
+                            when 'ROUND_CLOSED' then 'Voting ended' when 'FIRST_BALLOT' then 'Your round has its first vote'
                             when 'ALL_VOTES_IN' then 'All votes in'
                             when 'ROUND_SENT' then 'Round sent' when 'ROUND_REMINDER' then 'Reminder to vote'
                             when 'FRIEND_REQUEST' then 'Friend request' when 'FRIEND_ACCEPTED' then 'Friend request accepted'

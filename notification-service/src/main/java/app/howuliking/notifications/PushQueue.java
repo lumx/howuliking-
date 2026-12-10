@@ -69,7 +69,6 @@ class PushQueue {
                         when 'FIRST_BALLOT' then coalesce(n.round_updates, true)
                         when 'ALL_VOTES_IN' then coalesce(n.round_updates, true)
                         when 'ROUND_CLOSED' then coalesce(n.round_updates, true)
-                        when 'ROUND_APPROVED' then p.supports_moderation and coalesce(n.round_updates, true)
                         when 'MODERATION_DECISION' then p.supports_moderation and coalesce(n.round_updates, true)
                         when 'MODERATION_APPEAL_RESULT' then p.supports_moderation and coalesce(n.round_updates, true)
                         when 'ROUND_SENT' then p.supports_round_delivery and coalesce(n.round_updates, true)

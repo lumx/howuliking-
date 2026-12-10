@@ -32,7 +32,7 @@ const activityLabels = {
   FRIEND_REQUEST: { label: 'Friend request', icon: 'person-add-outline' },
   FRIEND_ACCEPTED: { label: 'Friend request accepted', icon: 'people-outline' },
   ROUND_INVITE: { label: 'Round invite', icon: 'mail-outline' },
-  FIRST_BALLOT: { label: 'Your round has its first rating', icon: 'star-outline' },
+  FIRST_BALLOT: { label: 'Your round has its first vote', icon: 'star-outline' },
   ALL_VOTES_IN: { label: 'All votes in', icon: 'star-outline' },
   ROUND_CLOSED: { label: 'Voting ended', icon: 'checkmark-circle-outline' },
   MODERATION_DECISION: { label: 'Content removed', icon: 'information-outline' },
@@ -354,7 +354,7 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPhoto }: {
   else if (item.kind === 'FRIEND_ACCEPTED' && person) detail = `${person} accepted your friend request`;
   else if (item.kind === 'MODERATION_DECISION') detail = 'View the reason and appeal options';
   else if (item.kind === 'MODERATION_APPEAL_RESULT') detail = 'View the reviewer’s decision';
-  else if (item.kind === 'DATA_EXPORT_READY') detail = 'Check your email for the link';
+  else if (item.kind === 'DATA_EXPORT_READY') detail = 'View download status and link options';
   else detail = (friend ? person : label) || dateTime.format(timestamp);
 
   return (

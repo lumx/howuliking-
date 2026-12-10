@@ -267,7 +267,10 @@ services:
     ports:
       - "127.0.0.1:4434:4434"
     volumes:
-      - ./config/auth:/etc/kratos:ro
+      - ./config/auth/kratos.yaml:/etc/kratos/kratos.yaml:ro
+      - ./config/auth/identity.schema.json:/etc/kratos/identity.schema.json:ro
+      - ./config/auth/claims.jsonnet:/etc/kratos/claims.jsonnet:ro
+      - ./privacy-jobs/src/main/resources/courier:/etc/kratos/courier:ro
       - kratos-keys:/run/kratos:ro
       - identities:/var/lib/kratos
   auth-ingress:

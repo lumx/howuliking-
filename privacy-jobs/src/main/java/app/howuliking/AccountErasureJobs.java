@@ -7,6 +7,7 @@ import app.howuliking.media.PrivacyMedia;
 import app.howuliking.media.StagingCleanup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -22,10 +23,11 @@ class AccountErasureJobs {
     private final IdentityAdmin authAdmin;
     private final PrivacyRequests requests;
     private final PrivacyMail mail;
+    private final String privacyPage;
     private final BetaTelemetry telemetry;
 
     AccountErasureJobs(JdbcClient jdbc, AccountDatabaseErasure database, PrivacyMedia media, StagingCleanup staging, IdentityAdmin authAdmin,
-            PrivacyRequests requests, PrivacyMail mail, BetaTelemetry telemetry) {
+            PrivacyRequests requests, PrivacyMail mail, BetaTelemetry telemetry, @Value("${rating.public-url}") String publicUrl) {
         this.jdbc = jdbc;
         this.database = database;
         this.media = media;
@@ -33,6 +35,7 @@ class AccountErasureJobs {
         this.authAdmin = authAdmin;
         this.requests = requests;
         this.mail = mail;
+        this.privacyPage = publicUrl.replaceFirst("/+$", "") + "/privacy";
         this.telemetry = telemetry;
     }
 
@@ -162,10 +165,7 @@ class AccountErasureJobs {
         if (receipt.isEmpty() || receipt.get().recipient() == null || !mail.configured()) return;
         var email = receipt.get();
         try {
-            mail.send(email.recipient(), "Your how u liking? account deletion is complete",
-                    "Your account deletion is complete. Your account is closed and its data has been removed from the live app. "
-                    + "Limited records may be kept as described in our privacy policy, and backups expire on their normal schedule.\n\n"
-                    + "If you need help with your request, contact privacy support through the privacy page.");
+            PrivacyEmailTemplate.DELETION_COMPLETE.send(mail, email.recipient(), privacyPage);
             telemetry.count("rating.privacy.jobs", "erasure_email_accepted");
             jdbc.sql("""
                     update account_deletions set completion_email=null, email_after=null, email_sent_at=now()

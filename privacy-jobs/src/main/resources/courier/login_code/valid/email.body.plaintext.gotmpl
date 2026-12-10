@@ -1,13 +1,13 @@
 {{- $purpose := get (fromJson (toJson .)) "purpose" -}}
 {{ if eq $purpose "gdpr-data-download" -}}
-Enter this code on the Download my data screen to confirm your GDPR data download request.
+Enter this code on the Download my data screen to confirm your request.
 {{- else if eq $purpose "gdpr-moderator-review" -}}
 Enter this code in the GDPR review window to sign in. Then use your authenticator to finish verification.
 {{- else -}}
 Enter this code in the app to sign in.
 {{- end }}
 
-{{ .LoginCode }}
+Verification code: {{ .LoginCode }}
 
 This code expires in {{ .ExpiresInMinutes }} minutes.
 

@@ -588,11 +588,6 @@ class ModerationController implements ModerationApi {
         if (categories.isEmpty()) {
             throw unavailableReport();
         }
-        if (!remove && async && target.type().equals("ROUND")) {
-            jdbc.sql("select owner_id from rounds where id=:id and status<>'DELETED' and moderation_round_visible(id,asset_id)")
-                    .param("id", target.id()).query(UUID.class).optional()
-                    .ifPresent(owner -> activity.add(owner, "ROUND_APPROVED", target.id()));
-        }
         decisionMetrics.recordAfterCommit(payload.getAction(), categories, evidence);
         return ResponseEntity.noContent().build();
     }

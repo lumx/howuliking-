@@ -166,8 +166,9 @@ class AsyncPublicationFlowTest extends AppFlowFixture {
             long deadline = System.nanoTime()+Duration.ofSeconds(15).toNanos();
             while (visible(round) && System.nanoTime()<deadline) Thread.sleep(50);
             assertThat(visible(round)).isFalse();
-            while (approvalCount(secondRound) == 0 && System.nanoTime()<deadline) Thread.sleep(50);
-            assertThat(approvalCount(secondRound)).isOne();
+            while (allowedReviews(secondRound) < 2 && System.nanoTime()<deadline) Thread.sleep(50);
+            assertThat(allowedReviews(secondRound)).isEqualTo(2);
+            assertThat(approvalCount(secondRound)).isZero();
             assertThat(approvalCount(round)).isZero();
             http.perform(get("/v1/rounds/{id}",round).with(as(voter))).andExpect(status().isNotFound());
             performJson(put("/v1/rounds/{id}/ballot",round).with(as(voter)),ballot).andExpect(status().isNotFound());
@@ -184,6 +185,14 @@ class AsyncPublicationFlowTest extends AppFlowFixture {
             releasePhoto.countDown();
             model.stop(0);
         }
+    }
+
+    private int allowedReviews(UUID round) {
+        return jdbc.sql("""
+                select count(*) from moderation_reviews v join rounds r on r.id=:round
+                where v.source_report is null and v.state='ALLOWED' and
+                    ((v.surface='ROUND' and v.target_id=r.id) or (v.surface='PHOTO' and v.target_id=r.asset_id))
+                """).param("round", round).query(Integer.class).single();
     }
 
     private int approvalCount(UUID round) {
