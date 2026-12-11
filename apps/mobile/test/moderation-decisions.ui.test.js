@@ -9,12 +9,13 @@ jest.doMock('react-native', () => ({
   Text: ({ children }) => { fixture.text.push([children].flat().join('')); return null; },
 }));
 jest.doMock('expo-router', () => ({
-  useRouter: () => ({}), useLocalSearchParams: () => ({ id: 'decision' }),
+  Redirect: ({ href }) => { fixture.redirect = href; return null; },
+  useRouter: () => ({}), useLocalSearchParams: () => fixture.params ?? { id: 'decision' },
   useFocusEffect: effect => require('react').useEffect(effect, [effect]),
 }));
 jest.doMock('@/activity-read', () => ({ useMarkActivityAfterLoad: () => {} }));
 jest.doMock('@/api', () => ({ createApiConfiguration: () => ({}), isApiSessionCurrent: () => true }));
-jest.doMock('@/state', () => ({ useSession: () => ({ sessionId: 'owner' }) }));
+jest.doMock('@/state', () => ({ useSession: () => ({ sessionId: fixture.signedOut ? undefined : 'owner' }) }));
 jest.doMock('@/components/done-button', () => ({ exitScreen: () => {} }));
 jest.doMock('@/settings-action', () => ({
   useSettingsAction: () => ({ perform: action => action() }), useSettingsStyles: () => ({}),
@@ -59,4 +60,24 @@ test('expired decisions show the deadline state and omit the appeal action', asy
     assert.ok(fixture.text.includes('The appeal window has ended.'));
     assert.equal(fixture.button, undefined);
   } finally { await page.close(); }
+});
+
+test('sign-in preserves the moderation decision and unread activity only on a valid return route', async () => {
+  const { profileReturnPath, moderationReturnPath } = require('../src/auth-return.ts');
+  const id = '00000000-0000-4000-8000-000000000001';
+  const readNotificationId = '00000000-0000-4000-8000-000000000002';
+  fixture.signedOut = true;
+  fixture.params = { id, readNotificationId };
+  const page = await mountProvider(Screen, () => undefined);
+  try {
+    const path = `/moderation-decisions?id=${id}&readNotificationId=${readNotificationId}`;
+    assert.deepEqual(fixture.redirect, { pathname: '/(auth)/sign-in', params: { redirect: path } });
+    assert.equal(profileReturnPath(path), path);
+    assert.equal(profileReturnPath(moderationReturnPath(id, 'bad')), '/moderation-decisions?id=' + id);
+    assert.equal(profileReturnPath(moderationReturnPath(undefined, readNotificationId)), '/moderation-decisions');
+    for (const invalid of [path + '&id=' + id, path + '&next=/settings', path.replace(id, 'bad'),
+      path.replace(readNotificationId, 'bad'), '/moderation-decisions?readNotificationId=' + readNotificationId]) {
+      assert.equal(profileReturnPath(invalid), undefined);
+    }
+  } finally { fixture.signedOut = false; fixture.params = undefined; await page.close(); }
 });

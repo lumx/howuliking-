@@ -3,7 +3,7 @@ import { isNotificationId } from './push-open.ts';
 const plainPaths = new Set([
   '/activity', '/your-activity', '/templates', '/new-round', '/friends', '/friends?view=add', '/friends?view=requests',
   '/groups', '/notifications', '/profile', '/edit-profile', '/settings', '/settings/blocked', '/settings/analytics',
-  '/settings/email', '/settings/email?verify=1', '/data-download',
+  '/moderation-decisions', '/settings/email', '/settings/email?verify=1', '/data-download',
 ]);
 
 type NotificationParams = { source?: unknown; readNotificationId?: unknown; pushInvite?: unknown };
@@ -30,6 +30,13 @@ export function roundReturnPath(id: string, context: NotificationParams) {
 
 export function activityReturnPath(readNotificationId: unknown) {
   return pathWithParams('/activity', { readNotificationId: isNotificationId(readNotificationId) ? readNotificationId : undefined });
+}
+
+export function moderationReturnPath(id: unknown, readNotificationId: unknown) {
+  if (!isNotificationId(id)) return '/moderation-decisions';
+  return pathWithParams('/moderation-decisions', {
+    id, readNotificationId: isNotificationId(readNotificationId) ? readNotificationId : undefined,
+  });
 }
 
 export function friendsReturnPath({ view, requestId, readNotificationId }: { view?: unknown; requestId?: unknown; readNotificationId?: unknown }) {
@@ -65,6 +72,7 @@ export function profileReturnPath(value: unknown) {
   if (isNotificationId(round) && value === roundReturnPath(round, {
     source: params.get('source'), readNotificationId, pushInvite: params.get('pushInvite'),
   })) return value;
+  if (path === '/moderation-decisions' && value === moderationReturnPath(params.get('id'), readNotificationId)) return value;
   if (path === '/activity' && value === activityReturnPath(readNotificationId)) return value;
   if (path === '/friends' && value === friendsReturnPath({
     view: params.get('view') ?? undefined, requestId: params.get('requestId'), readNotificationId,

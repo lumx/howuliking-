@@ -6,11 +6,11 @@ import { AppState } from 'react-native';
 import type { MediaUploadInput, QueuedRoundInput } from '@howuliking/api-client';
 import { api, isApiSessionCurrent } from '@/api';
 import { beginDiagnostic } from '@/diagnostic-events';
-import { describeApiError } from '@/api-errors';
+import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepareUpload, prepareUploadFromFiles, RoundPhotoTransfers,
   stopPhotoTransfer, uploadPending } from '@/photo-uploads';
-import { clearPendingRoundUpload, clearRoundDraft, draftPhoto, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
+import { clearPendingRoundUpload, clearRoundDraft, draftPhoto, readRoundDraft, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/round-delivery';
 import type { PhotoFrame } from '@/photo-framing';
 import type { PhotoOverlay } from '@/photo-overlays';
@@ -30,6 +30,28 @@ type Pending = {
   audienceReviewRequired?: boolean;
   cancelRequested?: boolean;
 };
+
+function readPending(value: string): Pending | undefined {
+  let pending: Pending;
+  try { pending = JSON.parse(value); } catch { return; }
+  const round = pending?.round;
+  const strings = (items: unknown) => Array.isArray(items) && items.every(item => typeof item === 'string');
+  if (!round || typeof pending.key !== 'string' || !/^[a-f0-9-]{36}$/i.test(pending.key)
+    || typeof round.publishKey !== 'string' || !round.publishKey || typeof round.title !== 'string'
+    || !strings(round.questions) || !strings(round.recipients?.friendIds) || !strings(round.recipients?.groupIds)
+    || (pending.id !== undefined && (typeof pending.id !== 'string' || !pending.id || !pending.prepared))
+    || (pending.cancelRequested !== undefined && typeof pending.cancelRequested !== 'boolean')
+    || (pending.audienceReviewRequired !== undefined && typeof pending.audienceReviewRequired !== 'boolean')
+    || [pending.photoName, pending.photoDetailName, pending.photoThumbnailName].some(name => name !== undefined && typeof name !== 'string')) return;
+  if (pending.prepared !== undefined && (pending.prepared?.kind !== 'ROUND'
+    || pending.prepared.round?.publishKey !== round.publishKey || !pending.prepared.detail)) return;
+  if (round.closesAt !== undefined) {
+    if (typeof round.closesAt !== 'string' || !Number.isFinite(Date.parse(round.closesAt))) return;
+    round.closesAt = new Date(round.closesAt);
+    if (pending.prepared?.round) pending.prepared.round.closesAt = round.closesAt;
+  }
+  return pending;
+}
 
 type Progress = {
   message: string;
@@ -100,28 +122,51 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   const retryAfter = useRef(0);
 
   useEffect(() => {
-    if (!storageKey || !receiptKey) return;
+    if (!accountId || !storageKey || !receiptKey) return;
     let active = true;
+    let checkingDelivery = false;
     void Promise.all([
-      demoMode && accountId ? clearPendingRoundUpload(accountId).then(() => null) : AsyncStorage.getItem(storageKey),
+      demoMode ? clearPendingRoundUpload(accountId).then(() => null) : AsyncStorage.getItem(storageKey),
       AsyncStorage.getItem(receiptKey).then(value => value ? JSON.parse(value) as SendReceipt : undefined).catch(() => undefined),
-    ]).then(([saved, savedReceipt]) => {
+    ]).then(async ([saved, savedReceipt]) => {
       if (!active) return;
-      const pending: Pending | undefined = saved ? JSON.parse(saved) : undefined;
-      if (pending?.round.closesAt) {
-        pending.round.closesAt = new Date(pending.round.closesAt);
-        if (pending.prepared?.round) pending.prepared.round.closesAt = pending.round.closesAt;
+      const pending = saved === null ? undefined : readPending(saved);
+      let recovered = false;
+      if (saved !== null && !pending) {
+        // The draft is independent of the upload journal. A lost response may hide a successful send.
+        const draft = await readRoundDraft(accountId);
+        if (!active || !sessionId || !isApiSessionCurrent(sessionId)) return;
+        if (draft?.idempotencyKey) {
+          checkingDelivery = true;
+          const sent = await api.publishedRound(draft.idempotencyKey, sessionId).catch(cause => {
+            if (accessDenialStatus(cause) !== 404) throw cause;
+          });
+          checkingDelivery = false;
+          if (!active || !isApiSessionCurrent(sessionId)) return;
+          if (sent) {
+            savedReceipt = { id: sent.id, title: sent.title };
+            await AsyncStorage.setItem(receiptKey, JSON.stringify(savedReceipt));
+            if (!active || !isApiSessionCurrent(sessionId)) return;
+            await clearRoundDraft(accountId);
+            if (!active || !isApiSessionCurrent(sessionId)) return;
+            recovered = true;
+          }
+        }
+        await AsyncStorage.removeItem(storageKey);
+        if (!active) return;
       }
       current.current = pending;
       setJob(pending);
       setReceipt(savedReceipt);
+      if (recovered) setShowReceipt(true);
       setProgress(undefined);
       setLoaded({ key: storageKey, attempt: readAttempt });
     }).catch(() => {
-      if (active) setProgress({ message: '', error: 'Couldn’t open the saved upload.' });
+      if (active) setProgress({ message: '', error: checkingDelivery
+        ? 'Couldn’t check whether your round was sent. Your draft is saved.' : 'Couldn’t open the saved upload.' });
     });
     return () => { active = false; };
-  }, [accountId, demoMode, readAttempt, storageKey, receiptKey]);
+  }, [accountId, demoMode, readAttempt, storageKey, receiptKey, sessionId]);
 
   useEffect(() => {
     if (!accountId || !storageKey || !sessionId || !job) return;

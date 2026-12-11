@@ -19,12 +19,12 @@ jest.doMock("@/product-analytics", () => {
   return { useProductAnalytics: () => ({begin}) };
 });
 jest.doMock("@/diagnostic-events", () => ({ beginDiagnostic: () => ({finish: event => fixture.events.push(event)}) }));
-jest.doMock("@/api-errors", () => ({ describeApiError: async (error, fallback) => ({...error, message:fallback}) }));
+jest.doMock("@/api-errors", () => ({ accessDenialStatus: error => error.status, describeApiError: async (error, fallback) => ({...error, message:fallback}) }));
 jest.doMock("@/prepare-photo", () => {
   class PhotoPreparationError extends Error {}
   return { PhotoPreparationError };
 });
-jest.doMock("@/round-draft", () => ({ roundReceiptStorageKey: () => 'receipt', roundUploadStorageKey: () => 'job', draftPhoto: (id, name) => name && ({uri:'file:///' + name}), saveRoundDraft: (id, draft) => fixture.storage.setItem('draft', JSON.stringify(draft)), clearRoundDraft: () => fixture.storage.removeItem('draft'), clearPendingRoundUpload: () => fixture.storage.removeItem('job') }));
+jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => JSON.parse(saved.get('draft') ?? 'null'), roundReceiptStorageKey: () => 'receipt', roundUploadStorageKey: () => 'job', draftPhoto: (id, name) => name && ({uri:'file:///' + name}), saveRoundDraft: (id, draft) => fixture.storage.setItem('draft', JSON.stringify(draft)), clearRoundDraft: () => fixture.storage.removeItem('draft'), clearPendingRoundUpload: () => fixture.storage.removeItem('job') }));
 jest.doMock("@/photo-uploads", () => {
   class PhotoProcessingError extends Error {}
   class RoundPhotoTransfers {
@@ -41,8 +41,8 @@ const saved = new Map();
 const fixture = {
   api: { reserveMediaUpload: async () => ({ id: 'job-id', status: 'UPLOADING' }) },
   puts: 0, events: [], failedVariants: [], discarded: [],
-  prepareUpload: async (uri, key, round) => ({ input: { kind: 'ROUND', round } }),
-  prepareUploadFromFiles: async (detail, thumbnail, key, round) => ({ input: { kind: 'ROUND', round } }),
+  prepareUpload: async (uri, key, round) => ({ input: { kind: 'ROUND', detail: { byteLength: 10, sha256: 'digest' }, round } }),
+  prepareUploadFromFiles: async (detail, thumbnail, key, round) => ({ input: { kind: 'ROUND', detail: { byteLength: 10, sha256: 'digest' }, round } }),
   storage: memoryStorage(saved),
 };
 const { RoundUploadProvider, roundPhotoProgress, useRoundUpload } = require('../src/round-upload.tsx');
@@ -428,4 +428,77 @@ test('demo startup discards only a legacy stuck remote upload and preserves the 
     assert.equal(prepare.mock.calls.length, 0);
     assert.equal(saved.has('job'), false);
   } finally { fixture.demoMode = false; await app.close(); }
+});
+
+test.each(['{', '{}', 'null', '{"round":{},"key":"broken"}'])('damaged job %s restores the unsent draft without sending', async value => {
+  saved.clear();
+  saved.set('job', value);
+  saved.set('draft', JSON.stringify(draft));
+  fixture.api.publishedRound = jest.fn().mockRejectedValue({ status: 404 });
+  const app = await mount();
+  try {
+    expect(fixture.api.publishedRound).toHaveBeenCalledWith(draft.idempotencyKey, 'session');
+    assert.equal(app.state.loading, false);
+    assert.equal(app.state.pending, false);
+    assert.equal(saved.has('job'), false);
+    assert.deepEqual(JSON.parse(saved.get('draft')), draft);
+  } finally { await app.close(); }
+  const reopened = await mount();
+  try {
+    assert.equal(reopened.state.loading, false);
+    expect(fixture.api.publishedRound).toHaveBeenCalledTimes(1);
+  } finally { await reopened.close(); }
+});
+
+test('a failed delivery check retains the damaged job until the original send can be recovered', async () => {
+  saved.clear();
+  saved.set('job', '{');
+  saved.set('draft', JSON.stringify(draft));
+  fixture.api.publishedRound = jest.fn().mockRejectedValueOnce({ status: 503 })
+    .mockResolvedValueOnce({ id: 'existing', title: draft.title });
+  const app = await mount();
+  try {
+    assert.match(app.state.progress.error, /whether your round was sent/);
+    assert.equal(app.state.loading, true);
+    assert.equal(saved.get('job'), '{');
+    assert.equal(saved.has('draft'), true);
+    await act(async () => app.state.retry());
+    assert.equal(app.state.loading, false);
+    assert.equal(app.state.showReceipt, true);
+    assert.equal(app.state.roundId, 'existing');
+    assert.equal(saved.has('draft'), false);
+    assert.equal(saved.has('job'), false);
+    assert.equal(JSON.parse(saved.get('receipt')).id, 'existing');
+  } finally { await app.close(); }
+});
+
+test('a damaged upload without a draft cannot block a new round', async () => {
+  saved.clear();
+  saved.set('job', '{}');
+  const app = await mount();
+  try {
+    assert.equal(app.state.loading, false);
+    assert.equal(app.state.pending, false);
+    assert.equal(saved.has('job'), false);
+  } finally { await app.close(); }
+});
+
+test('a transient storage failure keeps the upload intact and retries the original job', async () => {
+  saved.clear();
+  const key = '00000000-0000-4000-8000-000000000001';
+  const round = { publishKey: draft.idempotencyKey, title: draft.title, questions: ['Taste'],
+    recipients: { friendIds: ['alice'], groupIds: [] } };
+  const raw = JSON.stringify({ key, round, photoName: draft.photoName, audienceReviewRequired: true });
+  saved.set('job', raw);
+  const read = jest.spyOn(fixture.storage, 'getItem').mockRejectedValueOnce(new Error('Storage unavailable'));
+  const app = await mount();
+  try {
+    assert.equal(app.state.loading, true);
+    assert.equal(saved.get('job'), raw);
+    await act(async () => app.state.retry());
+    assert.equal(app.state.loading, false);
+    assert.equal(app.state.pending, true);
+    assert.equal(app.state.progress.code, 'AUDIENCE_CHANGED');
+    assert.equal(saved.get('job'), raw);
+  } finally { read.mockRestore(); await app.close(); }
 });

@@ -6,6 +6,7 @@ import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { Button, ErrorState, Notice, ScreenHeader, ScrollScreen, TextField } from '@/components/ui';
 import { exitScreen } from '@/components/done-button';
 import { useMarkActivityAfterLoad } from '@/activity-read';
+import { moderationReturnPath } from '@/auth-return';
 import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
@@ -17,7 +18,8 @@ export default function ModerationDecisions() {
   const { sessionId, loading } = useSession();
   const { id, readNotificationId } = useLocalSearchParams<{ id?: string; readNotificationId?: string }>();
   if (loading) return <ActivityIndicator />;
-  if (!sessionId) return <Redirect href="/(auth)/sign-in" />;
+  if (!sessionId) return <Redirect href={{ pathname: '/(auth)/sign-in',
+    params: { redirect: moderationReturnPath(id, readNotificationId) } }} />;
   return <Decisions key={sessionId + (id ?? '')} sessionId={sessionId} id={id} readNotificationId={readNotificationId} />;
 }
 

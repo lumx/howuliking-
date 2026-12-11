@@ -20,9 +20,9 @@ export function notificationDestination(data?: Record<string, unknown>) {
   if (!friend && !destinationId) return;
   const context: NotificationContext | undefined = !moderation && !approval && !delivery && destinationId && isNotificationId(dispatchId)
     ? { notificationKind: kind, destinationId, dispatchId } : undefined;
-  const moderationUpdate = (moderation || approval) && destinationId && isNotificationId(dispatchId)
+  const foregroundUpdate = (moderation || approval || delivery) && destinationId && isNotificationId(dispatchId)
     ? { notificationKind: kind, destinationId, dispatchId } as const : undefined;
-  return { ...(moderationUpdate && { moderationUpdate }), ...(moderation && { moderation: true }), friend, destinationId, context, ...(isNotificationId(activityId) && { activityId }) };
+  return { ...(foregroundUpdate && { foregroundUpdate }), ...(moderation && { moderation: true }), friend, destinationId, context, ...(isNotificationId(activityId) && { activityId }) };
 }
 
 // Only a native callback can issue the short-lived route key used for invite attribution.

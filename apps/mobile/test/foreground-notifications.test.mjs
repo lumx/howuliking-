@@ -50,3 +50,18 @@ test('a final-vote push on another screen requests one completion and no generic
   assert.equal(await events.receive('host', push('ALL_VOTES_IN'), celebrations), false);
   assert.deepEqual(handled, [message.entityId]);
 });
+
+test('round receipts and reminders refresh and alert once per dispatch in the active session', async () => {
+  const events = foregroundNotifications();
+  const seen = [];
+  events.subscribe('current', event => { seen.push(event); });
+  events.subscribe('previous', () => { seen.push('wrong session'); });
+  for (const kind of ['ROUND_SENT', 'ROUND_REMINDER']) {
+    const message = push(kind);
+    assert.equal(await events.receive('current', { ...message, activityId: undefined }), false);
+    assert.equal(await events.receive('current', { ...message, dispatchId: 'invalid' }), false);
+    assert.equal(await events.receive('current', message), true);
+    assert.equal(await events.receive('current', message), false);
+    assert.deepEqual(seen.splice(0), [{ notificationKind: kind, destinationId: message.entityId, dispatchId: message.dispatchId }]);
+  }
+});
