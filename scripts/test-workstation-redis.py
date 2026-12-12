@@ -35,7 +35,7 @@ def exercise_tls(server):
     engine = os.environ.get("CONTAINER_ENGINE", "docker")
     dockerfile = (ROOT / "config/images/redis/Dockerfile").read_text()
     image = re.search(r"^FROM (docker\.io/library/redis:\S+@sha256:[a-f0-9]{64})$", dockerfile, re.M)[1]
-    with tempfile.TemporaryDirectory() as work:
+    with tempfile.TemporaryDirectory(dir=os.environ.get("RAM_BUILD_HOST_TMPDIR")) as work:
         root = Path(work)
         config, ca = root / "config", root / "ca"
         config.mkdir()

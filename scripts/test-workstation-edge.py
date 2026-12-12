@@ -190,14 +190,14 @@ server {
     ) as temp_name:
         temp = Path(temp_name)
         tls, keys = temp / "tls", temp / "keys"
-        confd, templates = temp / "conf.d", temp / "templates"
-        for directory in (tls, keys, confd, templates):
-            directory.mkdir(mode=0o755)
+        templates = temp / "templates"
+        for directory in (tls, keys, templates):
+            directory.mkdir()
+            directory.chmod(0o755)
         (temp / "nginx.conf").write_text(nginx_conf)
         (templates / "default.conf.template").write_text(origin_template)
-        (confd / "edge-fixture.conf").write_text(fixture)
+        (templates / "edge-fixture.conf.template").write_text(fixture)
         # The container worker serves this public fixture under a different UID.
-        keys.chmod(0o755)
         public_keys = keys / "public.jwks.json"
         public_keys.write_text('{"keys":[]}\n')
         public_keys.chmod(0o644)
@@ -211,7 +211,8 @@ server {
             "-addext", "subjectAltName=DNS:api.edge.test,DNS:auth.edge.test,DNS:admin.edge.test,"
                        "DNS:review.edge.test,DNS:grafana.edge.test",
         ])
-        for path in (tls / "private.key", tls / "fullchain.pem"):
+        for path in (tls / "private.key", tls / "fullchain.pem", temp / "nginx.conf",
+                     temp / "admin-authorization.conf", *templates.iterdir()):
             path.chmod(0o644)
 
         command = [
@@ -221,7 +222,9 @@ server {
             "--tmpfs", "/run:rw,noexec,nosuid,size=1m",
             "--tmpfs", "/var/cache/nginx:rw,noexec,nosuid,size=8m",
             "--mount", f"type=bind,src={temp / 'nginx.conf'},dst=/etc/nginx/nginx.conf,readonly",
-            "--mount", f"type=bind,src={confd},dst=/etc/nginx/conf.d",
+            # envsubst writes as container root without DAC_OVERRIDE. Keep the output
+            # container-owned even when the host fixture belongs to the CI runner.
+            "--tmpfs", "/etc/nginx/conf.d:rw,noexec,nosuid,size=1m,mode=0755",
             "--mount", f"type=bind,src={templates},dst=/etc/nginx/templates,readonly",
             "--mount", f"type=bind,src={tls},dst=/run/beta-tls,readonly",
             "--mount", f"type=bind,src={keys},dst=/run/beta-keys,readonly",
