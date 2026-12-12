@@ -113,7 +113,32 @@ jobs:
             if [[ -f "$phase/gateway-counts.txt" ]]; then cat "$phase/gateway-counts.txt"; fi
             if [[ -f "$phase/api-errors.txt" ]]; then cat "$phase/api-errors.txt"; fi
             if [[ -s "$phase/result.json" ]]; then
-              jq '{seconds,viewers,verifiedBallots,admission,streams:[.streams[]|{operation,offered,completed,statuses,failures,dropped,p95,p99,passed,affectedWindows:([.timeWindows[] | select(.succeeded != .offered)] | length),peakMisses:([.timeWindows[] | .offered - .succeeded] | max)}]}' "$phase/result.json"
+              jq '{seconds,viewers,verifiedBallots,admission,streams:[.streams[] |
+                [.timeWindows[] | select(.succeeded != .offered)] as $missed |
+                {operation,offered,completed,statuses,failures,dropped,p95,p99,passed,
+                 maxScheduleLagMs:([.timeWindows[].maxScheduleLagMs] | max),
+                 affectedWindows:($missed | length), firstMisses:$missed[:8]}]}' "$phase/result.json"
+            fi
+            for sample in before after; do
+              if [[ -s "$phase/counters.$sample" ]]; then
+                echo "Database $sample"
+                grep -E '^(wal|checkpoints|database)([|][0-9.]+)+$' "$phase/counters.$sample" || true
+              fi
+            done
+            if [[ -s "$phase/resources.log" ]]; then
+              awk '
+                /^@ / {sample++}
+                /^checkpoints[|][0-9|.]+$/ {
+                  split($0, c, "[|]")
+                  if (c[2]+c[3] != previous || sample == 1) print sample, $0
+                  previous=c[2]+c[3]
+                }
+                $2 ~ /^(hikaricp_connections_pending|rating_api_admission_queued|rating_api_admission_wait_seconds_max)[{]/ {
+                  split($2, metric, "[{]")
+                  if ($3+0 > peak[metric[1]]+0) peak[metric[1]]=$3+0
+                }
+                END {for (key in peak) print "peak", key, peak[key]}
+              ' "$phase/resources.log"
             fi
             if [[ -f "$phase/notifications.txt" ]]; then cat "$phase/notifications.txt"; fi
             if [[ -f "$phase/summaries.txt" ]]; then head -1 "$phase/summaries.txt"; fi
