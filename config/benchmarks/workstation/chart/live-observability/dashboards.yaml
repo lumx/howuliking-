@@ -65,6 +65,12 @@ push-delivery:
     - {title: Sender scrape health, requires: sender, expr: 'up{job="notifications"}', legend: '{{instance}}', stepped: true, unit: percentunit, description: Subscriptions-only replicas also serve requests. Compare with the configured replica count.}
     - {title: Full batches within 500 ms, threshold: 0.96, requires: delivery, expr: 'sum(rate(push_batch_local_seconds_bucket{job="notifications",size="full",le="0.5"}[15m])) / (sum(rate(push_batch_local_seconds_count{job="notifications",size="full"}[15m])) > 0)', unit: percentunit, description: Target is 96% over 15 minutes. The alert requires at least 25 full batches. A gap means no full batches or missing samples.}
     - {title: Completed batches in 15 minutes, requires: delivery, expr: 'sum by (size) (increase(push_batch_local_seconds_count{job="notifications"}[15m]))', legend: '{{size}}'}
+    - {title: Activity to Firebase acceptance · P50, requires: delivery, expr: 'histogram_quantile(0.50,sum by (le) (rate(push_acceptance_latency_seconds_bucket{job="notifications"}[15m])))', unit: s, description: Includes queue time and retries through the batch response. Device delivery is measured separately.}
+    - {title: Activity to Firebase acceptance · P95, requires: delivery, expr: 'histogram_quantile(0.95,sum by (le) (rate(push_acceptance_latency_seconds_bucket{job="notifications"}[15m])))', unit: s}
+    - {title: Activity to Firebase acceptance · P99, requires: delivery, expr: 'histogram_quantile(0.99,sum by (le) (rate(push_acceptance_latency_seconds_bucket{job="notifications"}[15m])))', unit: s}
+    - {title: Active batches by sender, requires: delivery, expr: 'push_batches_active{job="notifications"}', legend: '{{instance}}', description: Short batches can finish between scrapes.}
+    - {title: Expired before sending in 15 minutes, requires: delivery, expr: 'sum(increase(push_expired_total{job="notifications"}[15m]))', description: These jobs also count as skipped.}
+    - {title: Retry acceptance rate, requires: delivery, expr: 'sum(rate(push_retry_attempts_total{job="notifications",outcome="accepted"}[15m])) / (sum(rate(push_retry_attempts_total{job="notifications"}[15m])) > 0)', unit: percentunit, description: Share of retry attempts accepted over 15 minutes. A gap means no retries or missing samples.}
 site-telemetry:
   folder: Diagnostics
   title: Telemetry pipeline

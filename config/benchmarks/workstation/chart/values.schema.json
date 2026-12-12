@@ -2,6 +2,11 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "sender": {
+      "type": "object",
+      "required": ["concurrentBatches"],
+      "properties": {"concurrentBatches": {"type": "integer", "minimum": 1, "maximum": 4}}
+    },
     "privateBetaModeration": {
       "type": "object", "additionalProperties": false, "required": ["observeOnly", "singleOwner"],
       "properties": {"observeOnly": {"type": "boolean"}, "singleOwner": {"type": "boolean"}}

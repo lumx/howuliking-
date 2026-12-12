@@ -35,6 +35,20 @@ class SenderNetworkPolicyTest(unittest.TestCase):
         cls.renders = {(mode, monitoring): render(mode, monitoring)
                        for monitoring in (True, False) for mode in ("subscriptions-only", "firebase")}
 
+    def test_batch_limit_defaults_to_serial_and_rejects_unbounded_values(self):
+        def limit(docs):
+            deployment = resource(docs, "Deployment", "notification-service")
+            env = deployment["spec"]["template"]["spec"]["containers"][0]["env"]
+            return next(entry["value"] for entry in env if entry["name"] == "NOTIFICATION_CONCURRENT_BATCHES")
+
+        self.assertEqual(limit(self.renders[("firebase", True)]), "1")
+        args = ["--set-string", "production.origin.connectorIP=10.42.0.1,production.origin.backendCIDR=10.42.0.0/24"]
+        self.assertEqual(limit(resources(render_workstation(*args, "--set", "sender.concurrentBatches=4"))), "4")
+        for value in (0, 5):
+            invalid = render_workstation(*args, "--set", f"sender.concurrentBatches={value}")
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn("concurrentBatches", invalid.stderr)
+
     def test_modes_keep_shared_routes_and_optional_alloy(self):
         for monitoring in (True, False):
             for mode in ("subscriptions-only", "firebase"):

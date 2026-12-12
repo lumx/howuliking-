@@ -80,7 +80,10 @@ def main():
     assert "rating_moderation_reviews_total" in api and "rating_moderation_oldest_pending_seconds" in api
     assert "rating_visual_shadow_decisions_total" in api and "rating_visual_ocr_checks_total" in api
     assert "rating_visual_shadow_skipped_total" not in api and "rating_analytics_export_failures_total" in api
-    assert "push_provider_wait" in queries(enabled["push-delivery"])
+    for metric in ("push_provider_wait", "push_acceptance_latency_seconds_bucket", "push_batches_active",
+                   "push_expired_total", "push_retry_attempts_total"):
+        assert metric in queries(enabled["push-delivery"])
+        assert metric not in queries(invited["push-delivery"])
     assert "node_filesystem_avail_bytes" in queries(enabled["site-telemetry"])
     assert 'lane="maintenance"' in queries(enabled["site-privacy"])
     assert 'lane="archive"' in queries(enabled["site-privacy"])
