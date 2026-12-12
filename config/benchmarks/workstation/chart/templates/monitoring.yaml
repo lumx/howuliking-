@@ -424,7 +424,7 @@ spec:
             {{- if and $live .Values.production.redisTls }}
             - {name: REDIS_ADDR, value: "rediss://redis:6379"}
             - {name: REDIS_USER, value: metrics}
-            - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: app-redis, key: metrics-password}}}
+            - {name: REDIS_PASSWORD, valueFrom: {secretKeyRef: {name: {{ include "app.redisTlsSecret" $ }}, key: metrics-password}}}
             - {name: REDIS_EXPORTER_TLS_CA_CERT_FILE, value: /run/redis-ca/redis-ca.crt}
           volumeMounts:
             - {name: redis-ca, mountPath: /run/redis-ca, readOnly: true}

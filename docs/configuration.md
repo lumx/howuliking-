@@ -43,6 +43,7 @@ The invited profile keeps its existing connection settings until the owner enabl
 
 - Provide the Redis CA as `redis-ca.crt` in `app-db-ca`. The server certificate must cover the service name `redis`. The TLS listener replaces plaintext on port 6379.
 - In TLS mode the chart consumes `tls.crt`, `tls.key`, `users.acl` and `redis.conf` from `app-redis`. Omit legacy `requirepass` and inline user definitions. Disable the default user and restrict each named user to its required commands, keys and channels. Use unique URL-safe passwords in the matching `<user>-password` entries. Keep credentials outside chart values.
+- To stage TLS credentials independently, set `production.redisTlsSecret=app-redis-tls` and seed that path in OpenBao. The chart renders both ExternalSecrets. With `production.redisTls=false`, the server and exporter still use `app-redis`. Set `production.redisTls=true` after the staged credential and CA are ready. Keep the legacy Secret available for rollback.
 - The API uses `api`, the enabled moderation worker uses `moderation` and only the Firebase sender needs `sender`. Restrict `probe` to PING and `metrics` to the required monitoring commands. Verify readiness, application messaging, exporter health and denial of writes by the monitoring and probe users. Check that unauthenticated and plaintext connections fail.
 
 ## Mobile build settings and shipped policy

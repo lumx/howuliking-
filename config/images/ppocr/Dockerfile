@@ -15,7 +15,10 @@ RUN OCR_DEVICE=cpu python server.py --prime && cd "$(python -c 'import rapidocr;
 
 # The image only installs packages at build time.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+      libc-bin libc6 libssl3t64 libzstd1 openssl openssl-provider-legacy \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.41-12+deb13u6 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" ge 3.5.10-1~deb13u1 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1' \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip check \

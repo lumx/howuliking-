@@ -1,5 +1,6 @@
 {{- if not .Values.production.secretsOnly }}
 {{- $tls := and (eq .Values.environment "production") .Values.production.redisTls }}
+{{- $secret := ternary (include "app.redisTlsSecret" $) "app-redis" $tls }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: redis}
@@ -63,7 +64,7 @@ spec:
             - {name: redis-ca, mountPath: /run/redis-ca, readOnly: true}
             {{- end }}
           env:
-            - {name: REDISCLI_AUTH, valueFrom: {secretKeyRef: {name: app-redis, key: {{ ternary "probe-password" "password" $tls }}}}}
+            - {name: REDISCLI_AUTH, valueFrom: {secretKeyRef: {name: {{ $secret }}, key: {{ ternary "probe-password" "password" $tls }}}}}
           {{- end }}
           startupProbe: {tcpSocket: {port: 6379}, periodSeconds: 2, failureThreshold: 30}
           livenessProbe: {tcpSocket: {port: 6379}, timeoutSeconds: 3, periodSeconds: 15, failureThreshold: 4}
@@ -78,7 +79,7 @@ spec:
       volumes:
         - name: redis-config
           secret:
-            secretName: app-redis
+            secretName: {{ $secret }}
             items:
               - {key: redis.conf, path: redis.conf}
               {{- if $tls }}

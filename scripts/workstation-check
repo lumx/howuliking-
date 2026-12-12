@@ -166,7 +166,7 @@ def verify_moderation(values, name, container):
                 f"{name} moderation setting {key} differs from the release")
 
 
-def verify_redis_tls(name, container):
+def verify_redis_tls(name, container, secret_name="app-redis"):
     # Compare references and public settings only. Never fetch credential values.
     env = {entry["name"]: entry for entry in container["env"]}
     if name == "redis":
@@ -190,7 +190,7 @@ def verify_redis_tls(name, container):
                 and env.get("SPRING_SSL_BUNDLE_PEM_REDIS_TRUSTSTORE_CERTIFICATE", {}).get("value")
                 == "file:/run/db-tls/redis-ca.crt", name + " requires its own Redis TLS connection")
     ref = env.get(password, {}).get("valueFrom", {}).get("secretKeyRef", {})
-    require(ref.get("name") == "app-redis" and ref.get("key") == role + "-password",
+    require(ref.get("name") == secret_name and ref.get("key") == role + "-password",
             name + " requires a dedicated Redis credential reference")
 
 
@@ -269,6 +269,9 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
         secrets.append("glitchtip")
     if firebase:
         secrets.append("firebase")
+    redis_tls_secret = site.get("redisTlsSecret", "app-redis")
+    if redis_tls_secret == "app-redis-tls":
+        secrets.append("redis-tls")
     references = ["externalsecret/app-" + name for name in secrets]
     moderation = values.get("asyncModeration", {})
     if moderation.get("enabled"):
@@ -310,7 +313,12 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
             if name in {"api", "moderation-worker"}:
                 verify_moderation(values, name, main)
             if name in tls_clients:
-                verify_redis_tls(name, main)
+                verify_redis_tls(name, main, redis_tls_secret)
+                if name == "redis":
+                    config = next((volume for volume in d["spec"]["template"]["spec"]["volumes"]
+                                   if volume["name"] == "redis-config"), {})
+                    require(config.get("secret", {}).get("secretName") == redis_tls_secret,
+                            "Redis TLS configuration mount differs from the credential source")
         if name == "api":
             require(desired == site["apiReplicas"], "API replica count differs from the Helm release")
             env = {entry["name"]: entry.get("value") for entry in main["env"]}

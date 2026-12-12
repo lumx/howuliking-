@@ -16,11 +16,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"api": "api", "sender": "notification-service", "migrate": "migrate"}
-CONTEXTS = {"nginx": "config/images/auth-ingress", "redis": "config/images/redis",
+CONTEXTS = {"nginx": "config/images/auth-ingress", "pgdog": "config/images/pgdog", "redis": "config/images/redis",
             "kratos": "config/images/kratos", "model": "config/openmoderate", "ppocr": "config/images/ppocr",
             "storage": "config/images/storage", "glitchtip": "config/images/glitchtip"}
-# Linux/amd64 manifest of the chart's PgDog v0.1.65.
-PGDOG = "ghcr.io/pgdogdev/pgdog@sha256:dc03f1e6c1b3b8da4df6fdf281e1fe8430dbbfb954a6b893a6e111d75569d296"
 NAMES = [*TARGETS, "nginx", "redis", "kratos", "model", "ppocr", "pgdog", "storage", "glitchtip"]
 
 
@@ -45,7 +43,13 @@ def metadata(archive):
 
 
 MONITORING = ("prometheus", "grafana", "loki", "tempo", "alloy", "alertmanager", "blackbox", "postgres-exporter", "redis-exporter")
-MONITORING_CONTEXTS = {"grafana": "config/images/grafana", "tempo": "config/images/tempo"}
+MONITORING_CONTEXTS = {
+    "alertmanager": "config/images/alertmanager",
+    "alloy": "config/images/alloy",
+    "grafana": "config/images/grafana",
+    "redis-exporter": "config/images/redis-exporter",
+    "tempo": "config/images/tempo",
+}
 
 
 def build(directory, monitoring=False, with_privacy_worker=False):
@@ -76,9 +80,6 @@ def build(directory, monitoring=False, with_privacy_worker=False):
                     run(*copy)
                 else:
                     run("podman", "machine", "ssh", shlex.join(["env", f"TMPDIR={temp}", *copy]))
-            elif name == "pgdog":
-                run("podman", "pull", "--platform", "linux/amd64", PGDOG)
-                run("podman", "tag", PGDOG, tag)
             else:
                 context = ["--target", TARGETS.get(name, name), "."] if name in TARGETS or name == "privacy-worker" else [
                     MONITORING_CONTEXTS[name] if monitoring else CONTEXTS[name]]

@@ -48,6 +48,8 @@ The API authorizes and records requests. The archive worker builds ZIPs under a 
 
 The application chart manages workloads. With production observability enabled, the moderation worker sends sampled review spans to Alloy over OTLP/HTTP on port 4318. Alloy filters attributes and samples traces before forwarding them to Tempo. Grafana Live uses the authenticated Nginx route at `/api/live/ws`. The data namespace, connector, mounts and host GPU service have independent lifecycles. [Chart inputs](docs/runbooks/application-chart.md) · [Secrets and rollback](docs/runbooks/production-secrets.md)
 
+Redis TLS can use a separate credential bundle managed by External Secrets Operator. The chart can synchronize it before switching the listener and clients. The legacy Redis Secret remains available for rollback. [Workstation Redis](docs/configuration.md#workstation-redis)
+
 ![Host resources shared by the two clusters and host services](docs/diagrams/beta-capacity.svg)
 
 The 10 December snapshot shows two API replicas and 22.345 CPUs requested across both clusters on one machine. Account for their combined requests and host workloads. Use the [dated resource inventory](docs/runbooks/workstation-resource-budget.md) and [monitoring guide](docs/runbooks/workstation-observability.md) to compare reservations with usage.

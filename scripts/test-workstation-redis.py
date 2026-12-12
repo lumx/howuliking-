@@ -31,6 +31,30 @@ def password(entry, role):
     assert entry["valueFrom"]["secretKeyRef"] == {"name": "app-redis", "key": role + "-password"}
 
 
+def verify_staged_credentials(verify, worker_values):
+    separate = "production.redisTlsSecret=app-redis-tls"
+    staged = resources(render(separate, worker_values))
+    for name in ("app-redis", "app-redis-tls"):
+        external = resource(staged, "ExternalSecret", name)["spec"]
+        assert external["target"]["name"] == name
+        assert external["dataFrom"] == [{"extract": {"key": f"howuliking-live/{name}"}}]
+    server = pod(staged, "redis")
+    assert env(server["containers"][0])["REDISCLI_AUTH"]["valueFrom"]["secretKeyRef"] == {
+        "name": "app-redis", "key": "password",
+    }
+    assert next(v for v in server["volumes"] if v["name"] == "redis-config")["secret"]["secretName"] == "app-redis"
+    exporter = pod(staged, "redis-exporter")["containers"][0]
+    assert env(exporter)["REDIS_PASSWORD"]["valueFrom"]["secretKeyRef"] == {"name": "app-redis", "key": "password"}
+
+    active = resources(render(separate, worker_values, "production.redisTls=true"))
+    resource(active, "ExternalSecret", "app-redis")
+    server = pod(active, "redis")
+    config = next(v for v in server["volumes"] if v["name"] == "redis-config")
+    assert config["secret"]["secretName"] == "app-redis-tls"
+    for name in ("redis", "redis-exporter", "api", "moderation-worker", "notification-service"):
+        verify(name, pod(active, name)["containers"][0], "app-redis-tls")
+
+
 def exercise_tls(server):
     engine = os.environ.get("CONTAINER_ENGINE", "docker")
     dockerfile = (ROOT / "config/images/redis/Dockerfile").read_text()
@@ -110,6 +134,7 @@ def main():
     assert "REDIS_CLIENT_PASSWORD" not in env(pod(secured, "notification-service")["containers"][0])
     docs = resources(render(enabled, public, "production.senderMode=firebase"))
     verify = runpy.run_path(str(Path(__file__).with_name("workstation-check")))["verify_redis_tls"]
+    verify_staged_credentials(verify, "production.senderMode=firebase,asyncModeration.enabled=true")
     for name in ("redis", "redis-exporter", "api", "moderation-worker", "notification-service"):
         current = pod(docs, name)["containers"][0]
         verify(name, current)

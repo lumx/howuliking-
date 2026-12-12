@@ -9,6 +9,8 @@ Start with the view that answers your question. The [architecture review](../../
 | How do both clusters share CPU, RAM and the host GPU? | [Workstation capacity](beta-capacity.svg) | [Graphviz DOT](beta-capacity.dot) |
 | How do local development and synthetic qualification differ? | [Linux development](local.png) · [Archived Mac comparison](workstation.png) · [Workstation pods](kubernetes.png) | [draw.io workbook](architecture.drawio), pages 1–3 |
 
+In the Helm deployment view, the Secret synchronization step can stage the Redis TLS credential independently while the legacy Redis Secret remains available. [Workstation Redis](../configuration.md#workstation-redis)
+
 ## Previous session revocation
 
 ```mermaid

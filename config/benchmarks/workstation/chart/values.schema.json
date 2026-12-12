@@ -169,6 +169,7 @@
         },
         "runtimeAdmission": {"type": "boolean"},
         "redisTls": {"type": "boolean"},
+        "redisTlsSecret": {"enum": ["app-redis", "app-redis-tls"]},
         "publicAdmission": {"type": "boolean"},
         "rehearsalSigningSha256": {"type": "string", "pattern": "^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},
         "playSigningSha256": {"type": "string", "pattern": "^$|^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},

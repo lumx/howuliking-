@@ -17,6 +17,8 @@ The owner operates the Linux workstation. Start with the target. For disposable 
 
 From the workstation checkout, check the installed chart, revision, credentials, ready replicas, sender and alert route. The cluster check compares the API and worker [moderation settings](application-chart.md#invited-workstation-moderation) with the release. When [Redis TLS](../configuration.md#workstation-redis) is enabled, it also checks the listener settings and each workload’s Redis credential reference. Add `--expect-revision` with the recorded revision when verifying a specific rollout.
 
+When `production.redisTlsSecret=app-redis-tls`, the check waits for that ExternalSecret alongside the legacy Redis Secret, including during credential staging.
+
 ```sh
 export KUBECONFIG="$HOME/.local/share/howuliking-beta/kubernetes/kubeconfig"
 export PATH="${KUBECONFIG%/*}/tools:$PATH"

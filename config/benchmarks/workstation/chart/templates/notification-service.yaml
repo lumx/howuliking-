@@ -52,7 +52,7 @@ spec:
           {{- end }}
           env:
             {{- if and $live $firebase .Values.production.redisTls }}
-            {{- include "app.redisTls" "sender" | nindent 12 }}
+            {{- include "app.redisTls" (dict "role" "sender" "secret" (include "app.redisTlsSecret" $)) | nindent 12 }}
             {{- end }}
             - {name: NOTIFICATION_CONCURRENT_BATCHES, value: {{ .Values.sender.concurrentBatches | quote }}}
             - {name: NOTIFICATION_DB_POOL_SIZE, value: {{ .Values.sender.pool | quote }}}

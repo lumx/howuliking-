@@ -79,7 +79,7 @@ spec:
           {{- end }}
           env:
             {{- if and $live $.Values.production.redisTls }}
-            {{- include "app.redisTls" "api" | nindent 12 }}
+            {{- include "app.redisTls" (dict "role" "api" "secret" (include "app.redisTlsSecret" $)) | nindent 12 }}
             {{- end }}
             - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
             - {name: RATING_TRACING_SAMPLE_RATE, value: {{ $.Values.tracing.sampleRate | quote }}}

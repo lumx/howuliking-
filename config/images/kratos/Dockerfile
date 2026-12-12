@@ -17,6 +17,7 @@ RUN go mod download github.com/ory/pop/v6 \
     && go mod edit -replace github.com/ory/pop/v6=./pop
 RUN go get github.com/jackc/pgx/v5@v5.13.0 \
         github.com/go-jose/go-jose/v3@v3.0.5 github.com/go-jose/go-jose/v4@v4.1.6 \
+        github.com/nyaruka/phonenumbers@v1.8.1 \
         google.golang.org/grpc@v1.83.2 \
         golang.org/x/net@v0.62.0 \
     && go build -p 2 -trimpath -tags sqlite \
@@ -26,8 +27,10 @@ RUN go get github.com/jackc/pgx/v5@v5.13.0 \
     && ! grep -F github.com/jackc/pgproto3/v2 /tmp/modules
 
 FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-RUN apk add --no-cache ca-certificates tzdata 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
-    && addgroup -S -g 101 ory && adduser -S -u 10000 -G ory -h /home/ory ory \
+# Reserve the chart's Kratos group before the BusyBox upgrade creates its daemon groups.
+RUN addgroup -S -g 101 ory && adduser -S -u 10000 -G ory -h /home/ory ory \
+    && apk add --no-cache --upgrade ca-certificates tzdata 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
+      'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
     && install -d -m 0700 -o ory -g ory /var/lib/kratos /var/lib/sqlite
 COPY --from=build /out/kratos /usr/bin/kratos
 WORKDIR /home/ory

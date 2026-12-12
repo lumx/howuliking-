@@ -31,6 +31,7 @@ RUN CGO_ENABLED=0 go build -p 6 -trimpath -tags=ui \
 
 FROM quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
 USER root
-RUN apk add --no-cache 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2'
+RUN apk add --no-cache --upgrade 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
+    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
 USER openbao
 COPY --from=build --chmod=0555 /out/bao /usr/bin/bao

@@ -1,6 +1,10 @@
+{{- define "app.redisTlsSecret" -}}
+{{- default "app-redis" .Values.production.redisTlsSecret -}}
+{{- end -}}
+
 {{- define "app.redisTls" -}}
-- {name: REDIS_CLIENT_PASSWORD, valueFrom: {secretKeyRef: {name: app-redis, key: {{ . }}-password}}}
-- {name: RATING_REDIS_URL, value: "rediss://{{ . }}:$(REDIS_CLIENT_PASSWORD)@redis:6379"}
+- {name: REDIS_CLIENT_PASSWORD, valueFrom: {secretKeyRef: {name: {{ .secret }}, key: {{ .role }}-password}}}
+- {name: RATING_REDIS_URL, value: "rediss://{{ .role }}:$(REDIS_CLIENT_PASSWORD)@redis:6379"}
 - {name: SPRING_DATA_REDIS_SSL_ENABLED, value: "true"}
 - {name: SPRING_DATA_REDIS_SSL_BUNDLE, value: redis}
 - {name: SPRING_SSL_BUNDLE_PEM_REDIS_TRUSTSTORE_CERTIFICATE, value: "file:/run/db-tls/redis-ca.crt"}
