@@ -1,6 +1,10 @@
 package app.howuliking;
 
 import java.util.List;
+import app.howuliking.generated.model.ModerationEvidence;
+import app.howuliking.generated.model.ModerationPhotoEvidence;
+import app.howuliking.generated.model.ModerationTextEvidence;
+import tools.jackson.databind.ObjectMapper;
 import java.util.UUID;
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.media.MediaService;
@@ -23,8 +27,10 @@ class AppealConsole {
     private final ModerationController moderation;
     private final MediaService media;
     private final TransactionTemplate transactions;
+    private final ObjectMapper json;
 
-    AppealConsole(JdbcClient jdbc, ActivityWriter activity, ModerationController moderation, MediaService media, TransactionTemplate transactions) {
+    AppealConsole(ObjectMapper json, JdbcClient jdbc, ActivityWriter activity, ModerationController moderation, MediaService media, TransactionTemplate transactions) {
+        this.json=json;
         this.jdbc=jdbc;
         this.activity = activity;
         this.moderation=moderation;
@@ -37,30 +43,52 @@ class AppealConsole {
 
     @GetMapping
     @Transactional
-    String queue(Model model) {
+    String queue(@RequestParam(required=false) String retry, @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="0") int checks, Model model) {
         moderation.lockReviewer();
-        model.addAttribute("appeals",jdbc.sql("""
-                select id,surface,appealed_at from moderation_reviews where appealed_at is not null and resolution is null
-                order by appealed_at,id limit 100
-                """).query().listOfRows());
-        model.addAttribute("exhausted",jdbc.sql("""
-                select id,surface from moderation_reviews where state='EXHAUSTED' order by due_at,id limit 100
-                """).query().listOfRows());
-        return "moderation-appeals";
+        model.addAttribute("retry",retry);
+        var appeals = jdbc.sql("""
+                select id,surface,reason,appealed_at from moderation_reviews where appealed_at is not null and resolution is null
+                order by appealed_at,id limit 26 offset :offset
+                """).param("offset",25L*Math.max(page,0)).query().listOfRows();
+        var exhausted = jdbc.sql("""
+                select id,surface,attempts,due_at from moderation_reviews where state='EXHAUSTED'
+                order by due_at,id limit 26 offset :offset
+                """).param("offset",25L*Math.max(checks,0)).query().listOfRows();
+        model.addAttribute("appeals",appeals.stream().limit(25).toList()).addAttribute("page",page)
+                .addAttribute("moreAppeals",appeals.size()>25).addAttribute("checks",checks)
+                .addAttribute("exhausted",exhausted.stream().limit(25).toList()).addAttribute("moreChecks",exhausted.size()>25);
+        return "moderation";
     }
+
+    record Wording(String title, String description, List<String> questions) {}
 
     @GetMapping("/{id}")
     @Transactional
     String detail(@PathVariable UUID id, Model model) {
         var reviewer=moderation.lockReviewer();
         var record=jdbc.sql("""
-                select id,surface,reason,explanation,reviewed_text::text as wording,evidence::text as evidence,
+                select id,surface,reason,explanation,appealed_at,decided_at,source_report,reviewed_text::text as wording,evidence::text as evidence,
                        resolution,resolution_note,(review_asset is not null or surface in ('PHOTO','AVATAR')) as has_photo
                 from moderation_reviews where id=:id and appealed_at is not null
                 """).param("id",id).query(new org.springframework.jdbc.core.ColumnMapRowMapper()).optional();
-        model.addAttribute("appeal",record.orElseThrow(CreatorDecisions::unavailable));
+        var item=record.orElseThrow(CreatorDecisions::unavailable);
+        model.addAttribute("appeal",item);
+        if (item.get("wording") instanceof String text)
+            model.addAttribute("wording",json.readValue(text,Wording.class));
+        if (item.get("evidence") instanceof String raw) {
+            try {
+                var evidence = item.get("source_report") != null ? json.readValue(raw,ModerationEvidence.class)
+                        : List.of("PHOTO","AVATAR").contains(item.get("surface"))
+                        ? new ModerationEvidence().photo(json.readValue(raw,ModerationPhotoEvidence.class))
+                        : new ModerationEvidence().text(json.readValue(raw,ModerationTextEvidence.class));
+                model.addAttribute("checksEvidence",evidence)
+                        .addAttribute("checksVerdict",ModerationWebController.verdictDetails(evidence));
+            } catch (tools.jackson.core.JacksonException invalid) {
+                // Leave the reviewed wording and the explicit unavailable state visible for older evidence.
+            }
+        }
         audit(id,reviewer,"review");
-        return "moderation-appeals";
+        return "moderation";
     }
 
     @GetMapping("/{id}/photo")
@@ -93,10 +121,13 @@ class AppealConsole {
 
     @PostMapping("/{id}/resolve")
     @Transactional
-    String resolve(@PathVariable UUID id, @RequestParam String outcome, @RequestParam String reason) {
+    String resolve(@PathVariable UUID id, @RequestParam String outcome, @RequestParam String reason, Model model, jakarta.servlet.http.HttpServletResponse response) {
         UUID reviewer=moderation.lockReviewer();
-        if (!List.of("UPHELD","OVERTURNED").contains(outcome) || reason.isBlank() || reason.length()>1000)
-            throw new ApiFailure(HttpStatus.BAD_REQUEST,"APPEAL_DECISION_INVALID","Choose a decision and give a short reason.");
+        if (!List.of("UPHELD","OVERTURNED").contains(outcome) || reason.isBlank() || reason.length()>1000) {
+            response.setStatus(400);
+            model.addAttribute("error","Choose a decision and give a short reason.").addAttribute("previousReason",reason);
+            return detail(id,model);
+        }
         var owner=jdbc.sql("""
                 update moderation_reviews set resolution=:outcome,resolution_note=:reason,
                     reviewer_id=:reviewer,resolved_at=clock_timestamp()
@@ -113,9 +144,9 @@ class AppealConsole {
     @Transactional
     String retry(@PathVariable UUID id) {
         moderation.lockReviewer();
-        jdbc.sql("update moderation_reviews set state='QUEUED',attempts=0,due_at=now() where id=:id and state='EXHAUSTED'")
+        int changed = jdbc.sql("update moderation_reviews set state='QUEUED',attempts=0,due_at=now() where id=:id and state='EXHAUSTED'")
                 .param("id",id).update();
-        return "redirect:" + ModerationWebAccess.PATH + "/appeals";
+        return "redirect:" + ModerationWebAccess.PATH + "/appeals?retry=" + (changed==1 ? "queued" : "changed") + "#checks";
     }
 
     private void audit(UUID id, UUID reviewer, String surface) {

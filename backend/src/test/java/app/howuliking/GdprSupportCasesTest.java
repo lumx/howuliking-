@@ -115,6 +115,39 @@ class GdprSupportCasesTest {
     }
 
     @Test
+    void unknownExportsStayUrgentAndCannotBeVerifiedOrResolved() {
+        var id = UUID.randomUUID();
+        var export = UUID.randomUUID();
+        var today = cases.today();
+        cases.create(id,UNEXPECTED_EXPORT,FULL,EMAIL,"INC-11",today,export,null,operator);
+        assertThat(cases.exportStatus(id)).isEqualTo("Unknown reference");
+        assertThat(cases.list(null,null,false,null,GdprSupportCases.Bucket.URGENT,"INC-11").items())
+                .extracting(GdprSupportCases.CaseItem::id).containsExactly(id);
+        assertThatThrownBy(() -> cases.verify(id,VERIFIED_EMAIL,operator,operator)).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> cases.close(id,SECURITY_RESOLVED,today,operator)).isInstanceOf(ApiFailure.class);
+        assertThatThrownBy(() -> cases.create(UUID.randomUUID(),UNEXPECTED_EXPORT,FULL,EMAIL,"INC-12",
+                today,export,null,operator)).isInstanceOf(ApiFailure.class);
+        assertThat(cases.get(id).verification()).isNull();
+    }
+
+    @Test
+    void amendmentsKeepTheOriginalIntakeAndGuardAgainstConcurrentChanges() {
+        var id=UUID.randomUUID();
+        var today=cases.today();
+        var received=today.minusDays(8);
+        cases.create(id,ACCESS,FULL,EMAIL,"TICKET-10",today,null,null,operator);
+        assertThatThrownBy(() -> cases.create(UUID.randomUUID(),ACCESS,FULL,EMAIL,"TICKET-10",today,null,null,operator))
+                .isInstanceOf(ApiFailure.class);
+        cases.amend(id,"TICKET-11",received,null,"CORRECTION-1",0,operator);
+        assertThat(cases.get(id).dueOn()).isEqualTo(received.plusMonths(1));
+        assertThat(cases.amendments(id)).singleElement().satisfies(change ->
+                assertThat(change).containsEntry("previous_ticket","TICKET-10").containsEntry("operator_id",operator));
+        assertThatThrownBy(() -> cases.amend(id,"TICKET-12",today,null,"CORRECTION-2",0,operator))
+                .isInstanceOf(ApiFailure.class);
+        assertThat(cases.get(id).contactReference()).isEqualTo("TICKET-11");
+    }
+
+    @Test
     void linkedErasureCannotBeRecordedAsFulfilledBeforeItsCleanup() {
         var id = UUID.randomUUID();
         var owner = account();

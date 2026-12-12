@@ -223,7 +223,7 @@ class ModerationRulesTest {
         var draft = List.of(proposed);
         var result = body(http.perform(evaluation(0, draft).with(owner())).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(jsonPath("$.revision").value(0)).andExpect(jsonPath("$.samples.length()").value(60)).andReturn());
+                .andExpect(jsonPath("$.revision").value(0)).andExpect(jsonPath("$.samples.length()").value(64)).andReturn());
         assertEvaluation(result, "Go FUCK—yourself.", "ROUND", true, "COUNT", "NONE");
         assertEvaluation(result, "I will hurt you if you post that.", "ROUND", true, "COUNT", "FLAG");
         assertThat(result.path("samples").get(0).path("expectedReview").asBoolean()).isFalse();

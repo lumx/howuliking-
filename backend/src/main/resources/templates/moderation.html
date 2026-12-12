@@ -40,9 +40,10 @@
                 --green-surface: #214137;
             }
         }
+        [hidden] { display: none !important; }
         * { box-sizing: border-box; }
         body { margin: 0; overflow-wrap: anywhere; }
-        .shell { max-width: 68rem; margin: 0 auto; padding-inline: clamp(1rem, 3vw, 2rem); }
+        .shell { max-width: 76rem; margin: 0 auto; padding-inline: clamp(1rem, 3vw, 2rem); }
         header { background: var(--surface); border-bottom: 1px solid var(--line); }
         header .shell { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.5rem; padding-block: .6rem; }
         .brand { margin: 0; font-size: .95rem; font-weight: 750; }
@@ -106,6 +107,11 @@
         .evidence-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .75rem; margin-block: .6rem; }
         .evidence-fields dt { color: var(--muted); }
         .evidence-fields dd { margin: 0; }
+        .lookups { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,26rem),1fr)); gap: 0 .85rem; }
+        .lookups .gdpr-lookup { margin: .7rem 0 0; }
+        .search-tools { margin-top: 0; }
+        .next-step { padding: .8rem 1rem; background: var(--accent-surface); border-radius: .55rem; }
+        .photo-back + h1, .button + h1 { margin-top: .75rem; }
         .gdpr-lookup { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-bottom: .85rem; }
         .gdpr-lookup label { flex: 1 1 14rem; margin: 0; }
         .gdpr-filters { margin-bottom: .85rem; }
@@ -127,7 +133,7 @@
         .evidence-scores .confidence-value { font-size: .95rem; }
         .evidence-rules li + li { margin-top: .4rem; }
         .evidence-metadata { margin-block: .85rem 0; font-size: .85rem; }
-        .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 18rem); align-items: start; gap: 1rem; }
+        .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 21rem); align-items: start; gap: 1rem; }
         .review-layout ul { padding-inline-start: 1.25rem; }
         .submission + .submission { border-top: 1px solid var(--line); padding-top: .7rem; }
         .submission .reason { margin-top: .25rem; }
@@ -139,7 +145,35 @@
         details { margin-top: .85rem; }
         summary { width: fit-content; color: var(--accent); cursor: pointer; font-weight: 650; }
         .decision details { padding-top: .75rem; border-top: 1px solid var(--line); }
-        .decision summary { color: var(--red); }
+        .decision-form { margin-top: 0; }
+        .decision summary { color: var(--accent); }
+        .decision button.destructive { color: var(--red); }
+        .decision .actions { margin-top: .85rem; }
+        .decision small { display: block; line-height: 1.4; }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(9rem,100%),1fr)); gap: .75rem; margin-bottom: 1rem; }
+        .stats a { padding: .8rem 1rem; background: var(--surface); border-radius: .8rem; border: 1px solid var(--line); text-decoration: none; font-weight: 600; }
+        .stats a:hover { border-color: var(--accent); }
+        .stats strong { display: block; font-size: 1.65rem; line-height: 1.25; color: var(--ink); }
+        .stats .priority, .priority strong { color: var(--red); background: var(--red-surface); }
+        .priority.panel { border-inline-start: .25rem solid var(--red); }
+        .priority h2 { color: var(--red); }
+        .submission .item-title { margin-bottom: 0; }
+        .case-meta { margin-block: 0 1rem; }
+        .review-layout > div { min-width: 0; }
+        .submissions { max-height: 20rem; overflow: auto; }
+        #decision { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; }
+        @media (max-width: 50rem) {
+            #decision { position: static; max-height: none; }
+            .stats { grid-template-columns: repeat(3, minmax(0,1fr)); }
+            .privacy-stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
+            .stats a { padding: .6rem .75rem; }
+        }
+        @media (max-width: 35rem) {
+            .stats { grid-template-columns: repeat(2, minmax(0,1fr)); gap: .45rem; }
+            .stats a { display: flex; gap: .45rem; align-items: center; padding: .55rem; font-size: .9rem; }
+            .stats strong { font-size: 1.15rem; }
+            .case-filters a.button { padding: .4rem .55rem; font-size: .88rem; }
+        }
         label { display: block; margin-block: .45rem; }
         input, select, textarea { max-width: 100%; border-radius: .4rem; }
         input[type="checkbox"] { accent-color: var(--accent); }
@@ -180,7 +214,7 @@
         pre { padding: .75rem; background: var(--canvas); border-radius: .5rem; font-size: .85rem;
               max-height: 55vh; overflow: auto; }
         .notice { background: var(--red-surface); color: var(--red); border-radius: .5rem; padding: .75rem 1rem; }
-        @media (max-width: 42rem) {
+        @media (max-width: 50rem) {
             header .shell { gap: .2rem; }
             .brand, nav { flex-basis: 100%; }
             .review-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -203,7 +237,9 @@
         <p class="brand">how u liking<span>?</span> · Moderation</p>
         <nav aria-label="Moderation">
             <a href="/moderation-console" th:attr="aria-current=${reports != null or review != null or photoCaseId != null ? 'page' : null}">Review queue</a>
-            <a href="/moderation-console/appeals">Appeals</a>
+            <a href="/moderation-console/appeals" th:attr="aria-current=${appeals != null or appeal != null ? 'page' : null}">Appeals</a>
+            <a href="/moderation-console/history" th:attr="aria-current=${history != null ? 'page' : null}">History</a>
+            <a href="/moderation-console/quality" th:attr="aria-current=${quality != null ? 'page' : null}">Quality</a>
             <a href="/moderation-console/rules" th:if="${rulesEnabled != false}" th:attr="aria-current=${rules != null ? 'page' : null}">Rules</a>
             <a href="/moderation-console/gdpr"
                th:attr="aria-current=${exports != null or gdprSupport != null or gdprErasure != null ? 'page' : null}">GDPR</a>
@@ -213,16 +249,24 @@
 </header>
 <main class="shell">
     <p class="notice" role="alert" th:if="${error != null}" th:text="${error}"></p>
+    <a class="button" th:if="${reopenId != null}" th:href="@{/moderation-console/cases/{id}(id=${reopenId})}">Reopen current case</a>
     <nav class="gdpr-filters" aria-label="GDPR" th:if="${exports != null or gdprSupport != null or gdprErasure != null}">
         <a href="/moderation-console/gdpr" th:attr="aria-current=${overdueCases != null ? 'page' : null}">Needs attention</a>
         <a href="/moderation-console/gdpr?filter=ALL" th:attr="aria-current=${exports != null and overdueCases == null ? 'page' : null}">Exports</a>
         <a href="/moderation-console/gdpr/support" th:attr="aria-current=${gdprSupport != null ? 'page' : null}">Support cases</a>
         <a href="/moderation-console/gdpr/erasure" th:attr="aria-current=${gdprErasure != null ? 'page' : null}">Account erasure</a>
     </nav>
+    <th:block th:if="${appeals != null or appeal != null}"><section th:replace="~{moderation-appeals :: appeals}"></section></th:block>
+    <th:block th:if="${history != null}"><section th:replace="~{moderation-desk :: history}"></section></th:block>
+    <th:block th:if="${quality != null}"><section th:replace="~{moderation-desk :: quality}"></section></th:block>
     <section th:if="${reports != null}">
         <h1>Review queue</h1>
+        <div th:replace="~{moderation-desk :: stats}"></div>
+        <p class="item-meta" th:if="${totals.oldest != null}" th:text="|Oldest open case · ${#temporals.format(totals.oldest, 'MMM d, HH:mm O')}|"></p>
         <nav class="gdpr-filters" aria-label="Review source" th:if="${reports.modelFlagsEnabled}">
             <a href="/moderation-console" th:attr="aria-current=${queueSource == 'ALL' ? 'page' : null}">All</a>
+            <a href="/moderation-console?source=URGENT" th:attr="aria-current=${queueSource == 'URGENT' ? 'page' : null}">Urgent</a>
+            <a href="/moderation-console?source=FOLLOW_UP" th:attr="aria-current=${queueSource == 'FOLLOW_UP' ? 'page' : null}">Follow-up</a>
             <a href="/moderation-console?source=REPORTS" th:attr="aria-current=${queueSource == 'REPORTS' ? 'page' : null}">User reports</a>
             <a href="/moderation-console?source=FLAGS" th:attr="aria-current=${queueSource == 'FLAGS' ? 'page' : null}">Model flags</a>
         </nav>
@@ -240,11 +284,11 @@
                 </p>
                 <p class="reason" th:if="${!item.reason.empty}" th:text="${item.reason}"></p>
             </div>
-            <a class="button" th:href="@{/moderation-console/cases/{id}(id=${item.id})}" th:text="|Review ${item.targetType.toLowerCase()}|">Review case</a>
+            <a class="button" th:href="@{/moderation-console/cases/{id}(id=${item.id},source=${queueSource},cursor=${caseCursor},flagCursor=${flagCursor})}" th:text="|Review ${item.targetType.toLowerCase()}|">Review case</a>
         </article>
         <p th:if="${reports.nextCursor != null}"><a th:href="@{/moderation-console(source=${queueSource},cursor=${reports.nextCursor},flagCursor=${flagCursor})}">More open cases</a></p>
     </section>
-    <section th:if="${flags != null}">
+    <section id="new-flags" th:if="${flags != null}">
         <h2 th:unless="${flags.items.empty}">New model flags</h2>
         <article class="queue-item" th:each="flag : ${flags.items}" th:with="verdict=${flagVerdicts.get(flag.id)}">
             <div>
@@ -255,34 +299,51 @@
                 <time class="item-meta" th:attr="datetime=${flag.observedAt}" th:text="${#temporals.format(flag.observedAt, 'MMM d, HH:mm O')}"></time>
                 <div th:replace="~{::verdictSummary(${verdict})}"></div>
             </div>
-            <form class="actions" method="post" th:action="@{/moderation-console/flags/{id}/review(id=${flag.id})}">
+            <form class="actions" method="post" th:action="@{/moderation-console/flags/{id}/review(id=${flag.id},source=${queueSource},cursor=${caseCursor},flagCursor=${flagCursor})}">
                 <button>Open review case</button>
             </form>
         </article>
         <p th:if="${flags.nextCursor != null}"><a th:href="@{/moderation-console(source=${queueSource},cursor=${caseCursor},flagCursor=${flags.nextCursor})}">Next flags</a></p>
     </section>
     <section th:if="${review != null}">
-        <h1 th:text="${review.title.empty ? 'Review case' : review.title}">Review case</h1>
+        <a accesskey="q" class="button" th:href="@{/moderation-console(source=${queueSource},cursor=${caseCursor},flagCursor=${flagCursor})}">← Back to queue</a>
+        <h1 th:text="${review.title.empty ? 'Review case' : review.title}"></h1>
+        <div class="actions case-meta">
+            <span th:text="|${targetType} · ${review.source.name() == 'MODEL_FLAG' ? 'Model flag' : 'User report'}|"></span>
+            <span class="badge tone-muted" th:each="entry : ${breakdown}" th:text="|${entry.value} × ${entry.key}|"></span>
+            <span class="badge tone-bad" th:each="hold : ${holds}" th:text="|Restricted · ${hold.surface}|"></span>
+            <a accesskey="d" href="#decision">Jump to decision</a>
+        </div>
         <div class="review-layout">
             <div>
                 <p class="notice" th:unless="${review.available}">The reported content is unavailable.</p>
-                <section class="panel" th:if="${review.submissions != null and !review.submissions.empty}">
-                    <h2>Reported reasons</h2>
-                    <article class="submission" th:each="item : ${review.submissions}">
-                        <strong th:if="${item.category != null}" th:text="${#strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}"></strong>
-                        <p class="reason" th:text="${item.reason}"></p>
-                    </article>
-                    <p class="muted" th:if="${review.moreSubmissions}">Further reports will stay open for follow-up.</p>
+                <section class="panel priority" th:unless="${urgentReasons.empty}">
+                    <h2 th:text="|Urgent reports · ${urgentReasons.size()}|"></h2>
+                    <div class="submissions"><th:block th:each="item : ${urgentReasons}"><article th:replace="~{moderation-desk :: submission(${item})}"></article></th:block></div>
                 </section>
+                <p class="notice" th:if="${review.moreSubmissions == true}">Additional reports will stay open for follow-up.</p>
                 <section class="panel" th:if="${review.available}">
                     <h2>Content</h2>
                     <p class="reason" th:if="${!review.description.empty}" th:text="${review.description}"></p>
                     <ul th:if="${!review.questions.empty}"><li th:each="question : ${review.questions}" th:text="${question}"></li></ul>
                     <p class="muted" th:if="${review.recipientCount != null}" th:text="|Recorded round recipients · ${review.recipientCount}|"></p>
                     <div class="actions photo-links" th:if="${review.hasPhoto or review.hasThumbnail}">
-                        <a class="button" th:if="${review.hasPhoto}" th:href="@{/moderation-console/cases/{id}/view-photo(id=${caseId})}">View main photo</a>
-                        <a class="button" th:if="${review.hasThumbnail}" th:href="@{/moderation-console/cases/{id}/view-photo(id=${caseId},variant='THUMBNAIL')}">View thumbnail</a>
+                        <a class="button" th:if="${review.hasPhoto}" th:href="@{/moderation-console/cases/{id}/view-photo(id=${caseId})}+${photoNavigation}">View main photo</a>
+                        <a class="button" th:if="${review.hasThumbnail}" th:href="@{/moderation-console/cases/{id}/view-photo(id=${caseId},variant='THUMBNAIL')}+${#strings.replace(photoNavigation,'?','&')}">View thumbnail</a>
                     </div>
+                </section>
+                <section class="panel" th:unless="${routineReasons.empty}">
+                    <h2 th:text="|Other reports · ${routineReasons.size()}|"></h2>
+                    <div class="submissions"><th:block th:each="item : ${routineReasons}"><article th:replace="~{moderation-desk :: submission(${item})}"></article></th:block></div>
+                </section>
+                <section class="panel" th:unless="${related.empty}">
+                    <h2>Related activity</h2>
+                    <article class="submission" th:each="entry : ${related}">
+                        <strong th:text="|${entry.flag ? 'Model flag' : 'Report'} · ${entry.action ?: (entry.follow_up ? 'Follow-up' : 'Open')}|"></strong>
+                        <span class="item-meta" th:text="${entry.created_at}"></span>
+                        <p th:if="${entry.note != null}" th:text="${entry.note}"></p>
+                        <a th:if="${entry.resolved_at == null and entry.id != caseId}" th:href="@{/moderation-console/cases/{id}(id=${entry.id})}">Open related case</a>
+                    </article>
                 </section>
                 <section class="panel" th:if="${evidence != null}" th:with="verdict=${verdictDetails}">
                     <h2>Verdict details</h2>
@@ -298,26 +359,11 @@
                     <details th:replace="~{moderation-evidence :: details(${review.evidence}, ${evidence}, ${verdict})}"></details>
                 </section>
             </div>
-            <section class="panel decision">
-                <h2>Decision</h2>
-                <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
-                    <button class="primary" name="decision" value="DISMISS">Keep content</button>
-                </form>
-                <details th:if="${review.available}" th:attr="open=${confirmationRequired == true ? 'open' : null}"><summary th:text="${removalAction}"></summary>
-                    <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
-                        <p th:if="${accountReport}">Suspending this account also removes its rounds, unpublishes its public templates and disables its push devices.</p>
-                        <label th:unless="${accountReport}">Reason for the creator <input name="policyReason" maxlength="500" th:value="${policyReason}"></label>
-                        <p id="removal-error" role="alert" th:if="${confirmationRequired == true}">Confirm the removal before submitting your decision.</p>
-                        <label><input type="checkbox" name="confirmRemoval" value="true" required
-                                      th:attr="aria-describedby=${confirmationRequired == true ? 'removal-error' : null}"> I confirm this action</label>
-                        <button class="destructive" name="decision" value="REMOVE" th:text="${removalAction}"></button>
-                    </form>
-                </details>
-            </section>
+            <div id="decision" class="decision"><section th:replace="~{moderation-desk :: decision}"></section></div>
         </div>
     </section>
     <section class="photo-viewer" th:if="${photoCaseId != null}">
-        <a class="button photo-back" th:href="@{/moderation-console/cases/{id}(id=${photoCaseId})}"><span aria-hidden="true">←</span> Back to case</a>
+        <a class="button photo-back" th:href="@{/moderation-console/cases/{id}(id=${photoCaseId})}+${photoNavigation}"><span aria-hidden="true">←</span> Back to case</a>
         <h1 th:text="${photoThumbnail ? 'Thumbnail' : 'Main photo'}">Photo preview</h1>
         <div class="panel photo-stage">
             <img th:src="${photoThumbnail} ? @{/moderation-console/cases/{id}/photo(id=${photoCaseId},variant='THUMBNAIL')} : @{/moderation-console/cases/{id}/photo(id=${photoCaseId})}"

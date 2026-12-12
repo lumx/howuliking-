@@ -20,6 +20,19 @@
            th:attr="aria-current=${exportFilter == 'SUPPORT' ? 'page' : null}">Support referrals</a>
     </div>
     <section th:if="${overdueCases != null}" aria-label="Overdue support cases">
+        <div class="stats privacy-stats">
+            <a href="/moderation-console/gdpr/support?bucket=URGENT" th:classappend="${attention.urgent>0 ? 'priority' : ''}"><strong th:text="${attention.urgent}"></strong>Unexpected exports</a>
+            <a href="/moderation-console/gdpr/support?bucket=OVERDUE" th:classappend="${attention.overdue>0 ? 'priority' : ''}"><strong th:text="${attention.overdue}"></strong>Overdue</a>
+            <a href="/moderation-console/gdpr/support?bucket=TODAY"><strong th:text="${attention.today}"></strong>Due today</a>
+            <a href="/moderation-console/gdpr/support?bucket=WEEK"><strong th:text="${attention.week}"></strong>Next 7 days</a>
+        </div>
+        <h2 th:unless="${urgentCases.items.empty}">Unexpected exports</h2>
+        <article class="queue-item urgent" th:each="item : ${urgentCases.items}">
+            <div><strong th:text="${item.contactReference ?: item.id}"></strong>
+                <p class="item-meta" th:text="|Received ${#temporals.format(item.receivedOn, 'd MMM uuuu')} · ${item.revocation != null ? 'Revoked' : 'Check export access'}|"></p>
+            </div>
+            <a class="button" th:href="@{/moderation-console/gdpr/support/{id}(id=${item.id})}" th:text="${item.stage()}"></a>
+        </article>
         <h2>Overdue support cases</h2>
         <p class="muted" th:if="${overdueCases.items.empty}">No overdue cases.</p>
         <article class="queue-item urgent" th:each="item : ${overdueCases.items}">
@@ -44,8 +57,8 @@
         <p class="item-meta" th:if="${item.state.name() == 'READY' and item.expiresAt != null}">
             Download expires <time th:attr="datetime=${item.expiresAt}" th:text="${#temporals.format(item.expiresAt, 'MMM d, HH:mm O')}"></time>
         </p>
-        <p th:if="${overdueCases != null}" th:text="${item.failureReason != null ? 'Check the build failure and follow up through support.' :
-                item.state.name() == 'CONTACT_SUPPORT' ? 'Open the support case to follow up.' : 'Check the email delivery status and next attempt.'}"></p>
+        <p th:if="${overdueCases != null or item.state.name()=='CONTACT_SUPPORT'}" th:text="${item.failureReason != null ? 'Check the build failure and follow up through support.' :
+                item.state.name() == 'CONTACT_SUPPORT' ? 'Check the support case. For a verified retry, use Export referrals in the private desktop app with your authenticator.' : 'Check the email delivery status and next attempt.'}"></p>
         <details th:open="${exportReference != null}">
             <summary>Request timeline</summary>
             <p class="muted">Link opens are recorded in the signed-in app. Downloads count complete ZIP transfers from the server. Earlier activity may be missing.</p>

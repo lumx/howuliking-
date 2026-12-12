@@ -22,6 +22,9 @@
             <span class="badge" th:classappend="${item.completedAt != null ? 'tone-good' : 'tone-muted'}"
                   th:text="${item.completedAt != null ? 'Completed' : 'In progress'}"></span>
         </div>
+        <p th:if="${item.completedAt==null}"><strong th:text="|Pending · ${item.stage}|"></strong>
+            <span class="muted">Check the next eligible time. If cleanup stays due across retries, escalate with the account reference.</span></p>
+        <p th:if="${item.receipt.name()=='WINDOW_ELAPSED' or item.receipt.name()=='UNAVAILABLE'}">Confirm the outcome through verified support. No further receipt is scheduled.</p>
         <dl class="gdpr-fields">
             <div>
                 <dt>Requested</dt>

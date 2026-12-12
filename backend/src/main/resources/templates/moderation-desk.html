@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"><body>
+<div class="stats" th:fragment="stats">
+    <a href="/moderation-console?source=URGENT" th:classappend="${totals.urgent > 0 ? 'priority' : ''}"><strong th:text="${totals.urgent}"></strong>Urgent</a>
+    <a href="/moderation-console"><strong th:text="${totals.cases}"></strong>Open cases</a>
+    <a href="/moderation-console?source=FOLLOW_UP"><strong th:text="${totals.followups}"></strong>Follow-up</a>
+    <a href="/moderation-console?source=FLAGS#new-flags"><strong th:text="${totals.flags}"></strong>New flags</a>
+    <a href="/moderation-console/appeals"><strong th:text="${totals.appeals}"></strong>Appeals</a>
+    <a href="/moderation-console/appeals#checks"><strong th:text="${totals.failed}"></strong>Failed checks</a>
+</div>
+<article th:fragment="submission(item)" class="submission">
+    <div class="item-title"><strong th:text="${item.category == null ? 'Other' : #strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}"></strong>
+        <time class="item-meta" th:text="${#temporals.format(item.createdAt, 'MMM d, HH:mm O')}"></time></div>
+    <p class="reason" th:unless="${item.reason.empty}" th:text="${item.reason}"></p>
+</article>
+
+<section th:fragment="decision" class="panel decision-form">
+    <h2>Decision</h2>
+    <p class="muted" th:text="${review.submissions != null and !review.submissions.empty ? 'Applies to ' + review.submissions.size() + ' reports in this batch.' : 'Applies to this finding.'}"></p>
+    <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
+        <!-- Do not let Enter in a text field submit the first decision. -->
+        <button type="submit" disabled hidden></button>
+        <input type="hidden" name="reviewBatchId" th:value="${review.reviewBatchId}">
+        <input type="hidden" name="targetType" th:value="${targetType}">
+        <input type="hidden" name="source" th:value="${queueSource}">
+        <input type="hidden" name="cursor" th:if="${caseCursor != null}" th:value="${caseCursor}">
+        <input type="hidden" name="flagCursor" th:if="${flagCursor != null}" th:value="${flagCursor}">
+        <label>Rationale
+            <select name="rationale" required><option value="">Choose a reason</option>
+                <option th:each="option : ${reasons}" th:value="${option.name()}" th:selected="${previous?.get('rationale') == option.name()}" th:text="${option.label()}"></option>
+            </select>
+        </label>
+        <details th:unless="${signals.isEmpty()}"><summary>Rate automated findings</summary>
+            <label th:each="entry : ${signals}"><span th:text="${entry.value}"></span>
+                <select th:name="|finding.${entry.key}|">
+                    <option value="">Unrated</option><option value="AGREE" th:selected="${previous?.get('finding.' + entry.key)=='AGREE'}">Agree</option>
+                    <option value="DISAGREE" th:selected="${previous?.get('finding.' + entry.key)=='DISAGREE'}">Disagree</option>
+                    <option value="UNSURE" th:selected="${previous?.get('finding.' + entry.key)=='UNSURE'}">Unsure</option>
+                </select>
+            </label>
+        </details>
+        <label>Internal note<textarea name="note" rows="2" maxlength="500" th:text="${previous?.get('note')}" placeholder="Needed for follow-up"></textarea></label>
+        <small class="muted">Private to reviewers. Omit identifying details.</small>
+        <label><input type="checkbox" name="next" value="true" th:checked="${previous?.get('next') == 'true'}"> Open next case after saving</label>
+        <p class="muted" th:unless="${holds.empty}">Keeping content leaves existing restrictions in place.</p>
+        <div class="actions">
+            <button class="primary" name="decision" value="DISMISS" th:text="${review.available ? (holds.empty ? 'Keep content' : 'Dismiss reports') : 'Close unavailable case'}"></button>
+            <button name="decision" value="FOLLOW_UP">Follow up</button>
+        </div>
+        <details th:if="${review.available}" th:open="${confirmationRequired == true or previous != null}">
+            <summary>Warn or restrict</summary>
+            <label>Message for the creator <input name="policyReason" maxlength="500" th:value="${policyReason}"></label>
+            <small class="muted">Warnings appear in Moderation decisions. Never include a reporter’s details.</small>
+            <p id="removal-error" role="alert" th:if="${confirmationRequired == true}">Confirm the removal before submitting your decision.</p>
+            <label><input type="checkbox" name="confirmRemoval" value="true" th:attr="aria-describedby=${confirmationRequired == true ? 'removal-error' : null}"> I confirm the action below</label>
+            <div class="actions">
+                <button name="decision" value="WARN">Warn creator</button>
+                <button th:if="${accountReport and review.hasPhoto}" name="decision" value="REMOVE_AVATAR" class="destructive">Remove profile photo only</button>
+                <button th:unless="${accountReport}" name="decision" value="REMOVE" class="destructive" th:text="${removalAction}"></button>
+            </div>
+        </details>
+        <details th:if="${accountReport and review.available}" th:open="${previous?.get('decision')=='REMOVE'}">
+            <summary>Suspend account</summary>
+            <p class="notice">Suspension deletes rounds, unpublishes public templates and disables push devices. Lifting it cannot restore these. No message is sent.</p>
+            <label><input type="checkbox" name="confirmSuspension" value="true"> I confirm account suspension and permanent content loss</label>
+            <button name="decision" value="REMOVE" class="destructive">Suspend account</button>
+        </details>
+    </form>
+</section>
+<section th:fragment="history">
+    <h1>Decision history</h1>
+    <p class="muted">Corrections keep the original audit entry. Other restrictions remain in effect.</p>
+    <p class="panel" th:if="${history.empty}">No recorded decisions yet.</p>
+    <article class="panel" th:each="entry : ${history}">
+        <div class="item-title"><h2 th:text="|${entry.target_type} · ${#strings.replace(entry.action, '_', ' ')}|"></h2>
+            <span class="badge tone-muted" th:text="${#strings.replace(entry.rationale, '_', ' ')}"></span>
+        </div>
+        <p class="item-meta" th:text="|${entry.created_at} · Case ${entry.report} · Reviewer ${entry.reviewer}|"></p>
+        <p class="reason" th:unless="${entry.note.empty}" th:text="${entry.note}"></p>
+        <details th:if="${entry.correction != null}">
+            <summary th:text="${entry.correction}"></summary>
+            <form method="post" th:action="@{/moderation-console/history/{id}/correct(id=${entry.id})}">
+                <p th:if="${entry.correction == 'Lift suspension'}">Restores account access only. Deleted rounds, listings and devices stay unavailable.</p>
+                <p th:if="${entry.action == 'WARN'}">Reopening withdraws the warning.</p>
+                <label th:text="${entry.correction == 'Lift restriction' ? 'Reason shown to creator' : 'Internal reason'}" th:for="${entry.id}"></label>
+                <textarea th:id="${entry.id}" name="reason" required maxlength="500" rows="2"></textarea>
+                <label><input type="checkbox" name="confirm" required value="true"> Confirm correction</label>
+                <button th:text="${entry.correction}"></button>
+            </form>
+        </details>
+    </article>
+    <a th:if="${historyCursor != null}" th:href="@{/moderation-console/history(cursor=${historyCursor})}">Older decisions</a>
+</section>
+<section th:fragment="quality">
+    <h1>Review quality</h1>
+    <p class="muted">Last 30 days · Up to 100 busiest combinations. A case counts once per category and finding. Overturn rates use decided appeals only.</p>
+    <div class="panel scroll">
+        <p th:if="${quality.empty}">No decisions in this period.</p>
+        <table th:unless="${quality.empty}"><thead><tr><th>Report category</th><th>Finding</th><th>Cases</th><th>Kept</th><th>Agree</th><th>Disagree</th><th>False positives</th><th>Missed</th><th>Appeals</th><th>Overturned</th></tr></thead>
+            <tbody><tr th:each="row : ${quality}">
+                <td th:text="${#strings.replace(row.category,'_',' ')}"></td><td th:text="${row.signal}"></td>
+                <td th:text="${row.decisions}"></td><td th:text="|${row.dismissed}%|"></td><td th:text="${row.agreed}"></td>
+                <td th:text="${row.disputed}"></td><td th:text="${row.false_positives}"></td><td th:text="${row.missed}"></td><td th:text="${row.appeals}"></td>
+                <td th:text="${row.overturned == null ? '—' : row.overturned + '%'}"></td>
+            </tr></tbody>
+        </table>
+    </div>
+    <h2>Appeals by original decision</h2>
+    <p class="muted">Appeals submitted in the last 30 days. Pending cases are excluded from the overturn rate.</p>
+    <div class="panel scroll">
+        <p th:if="${appealQuality.empty}">No appeals in this period.</p>
+        <table th:unless="${appealQuality.empty}">
+            <thead><tr><th>Content</th><th>Decision by</th><th>Appeals</th><th>Pending</th><th>Upheld</th><th>Overturned</th><th>Overturn rate</th></tr></thead>
+            <tbody><tr th:each="row : ${appealQuality}">
+                <td th:text="${row.surface}"></td><td th:text="${row.origin}"></td>
+                <td th:text="${row.submitted}"></td><td th:text="${row.pending}"></td><td th:text="${row.upheld}"></td>
+                <td th:text="${row.overturned}"></td><td th:text="${row.rate==null ? '—' : row.rate+'%'}"></td>
+            </tr></tbody>
+        </table>
+    </div>
+    <h2>Check for regressions</h2>
+    <p>Start with high-volume rules with disputed findings. Recreate the pattern with synthetic wording, then compare the draft with the active rules. Keep real reports out of tests.</p>
+    <a class="button" href="/moderation-console/rules#test-draft">Test draft rules</a>
+</section>
+</body></html>

@@ -244,10 +244,17 @@ class OwnerModerationTest {
         assertThat(jdbc.sql("select resolved_at is null from reports where id=:id").param("id", report)
                 .query(Boolean.class).single()).isTrue();
         http.perform(post(review + "/resolve").with(owner).cookie(cookie).param("_csrf", csrf)
-                .param("decision", "REMOVE").param("confirmRemoval", "true"))
+                .param("decision","REMOVE").param("confirmRemoval","true").param("rationale","SAFETY")
+                .param("policyReason","Please review the wording")
+                .param("reviewBatchId",java.util.regex.Pattern.compile("name=\"reviewBatchId\" value=\"([^\"]+)\"")
+                        .matcher(page.getContentAsString()).results().findFirst().orElseThrow().group(1)))
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", path));
-        assertThat(jdbc.sql("select status from rounds where id=:id").param("id", round).query(String.class).single())
-                .isEqualTo("DELETED");
+        assertThat(jdbc.sql("select moderation_round_visible(id,asset_id) from rounds where id=:id")
+                .param("id",round).query(Boolean.class).single()).isFalse();
+        http.perform(get(path+"/history").with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("Lift restriction")));
+        http.perform(get(path+"/quality").with(owner)).andExpect(status().isOk())
+                .andExpect(content().string(containsString("SAFETY THREAT")));
 
         String rules = path + "/rules";
         http.perform(get(rules).with(owner)).andExpect(status().isOk())
@@ -686,6 +693,66 @@ class OwnerModerationTest {
         http.perform(get("/v1/moderation/reports/{id}/review", followUp).with(session(OWNER,"aal1")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.submissions.length()").value(1))
                 .andExpect(jsonPath("$.submissions[0].reason").value("New allegation"));
+    }
+
+    @Test
+    void decisionUsesOneReviewedBatchAndRejectsChangedWordingAndOverlappingTabs() throws Exception {
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at) values(:owner,'First wording',now()+interval '1 day') returning id
+                """).param("owner",AUTHOR).query(UUID.class).single();
+        UUID anchor=reportFixture(round,OWNER,"OTHER","First report",2);
+        String url="/v1/moderation/reports/"+anchor;
+        var reviewer=session(OWNER,"aal1");
+        var first=json.readTree(http.perform(get(url+"/review").with(reviewer)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("reviewBatchId").asString();
+        jdbc.sql("update rounds set title='Changed wording' where id=:id").param("id",round).update();
+        http.perform(patch(url).with(reviewer).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(java.util.Map.of("action","DISMISS","reviewBatchId",first))))
+                .andExpect(status().isConflict());
+        var current=json.readTree(http.perform(get(url+"/review").with(reviewer)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("reviewBatchId").asString();
+        UUID later=reportFixture(round,AUTHOR,"SAFETY_THREAT","New report",1);
+        http.perform(get(url+"/review").with(reviewer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.submissions.length()").value(2));
+        http.perform(patch(url).with(reviewer).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(java.util.Map.of("action","DISMISS","reviewBatchId",current))))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.sql("select id from reports where resolved_at is null").query(UUID.class).list()).containsExactly(later);
+        assertThat(jdbc.sql("select count(*) from review_events").query(Integer.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void warningsArePrivateAndReopeningWithdrawsTheNotice() throws Exception {
+        UUID round = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at) values(:owner,'Wording',now()+interval '1 day') returning id
+                """).param("owner",AUTHOR).query(UUID.class).single();
+        var report=reportFixture(round,OWNER,"OTHER","Private report",1);
+        var owner=access("owner@example.test","moderation-fixture");
+        String path="/moderation-console/cases/"+report;
+        var form=http.perform(get(path).with(owner)).andExpect(status().isOk()).andReturn().getResponse();
+        var cookie=form.getCookie("__Host-moderation-csrf");
+        String token=java.util.regex.Pattern.compile("name=\"_csrf\" value=\"([^\"]+)\"")
+                .matcher(form.getContentAsString()).results().findFirst().orElseThrow().group(1);
+        String batch=java.util.regex.Pattern.compile("name=\"reviewBatchId\" value=\"([^\"]+)\"")
+                .matcher(form.getContentAsString()).results().findFirst().orElseThrow().group(1);
+        http.perform(post(path+"/resolve").with(owner).cookie(cookie).param("_csrf",token)
+                .param("decision","WARN").param("reviewBatchId",batch).param("rationale","CONSENT")
+                .param("confirmRemoval","true").param("policyReason","Ask first").param("note","Private note"))
+                .andExpect(status().isSeeOther());
+        String warnings="/v1/me/moderation-warnings";
+        http.perform(get(warnings).with(session(OWNER,"aal1"))).andExpect(jsonPath("$").isEmpty());
+        http.perform(get(warnings).with(session(AUTHOR,"aal1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].message").value("Ask first"))
+                .andExpect(content().string(not(containsString("Private"))));
+        UUID event=jdbc.sql("select id from review_events").query(UUID.class).single();
+        String correct="/moderation-console/history/"+event+"/correct";
+        http.perform(post(correct).with(owner).param("reason","Recheck").param("confirm","true"))
+                .andExpect(status().isForbidden());
+        http.perform(post(correct).with(owner).cookie(cookie).param("_csrf",token)
+                .param("reason","Recheck").param("confirm","true")).andExpect(status().isSeeOther());
+        http.perform(get(warnings).with(session(AUTHOR,"aal1"))).andExpect(jsonPath("$").isEmpty());
+        http.perform(get("/moderation-console").with(owner).param("source","FOLLOW_UP"))
+                .andExpect(content().string(containsString(path)));
     }
 
     @Test

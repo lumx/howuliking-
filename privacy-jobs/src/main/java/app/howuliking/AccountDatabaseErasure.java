@@ -85,6 +85,9 @@ class AccountDatabaseErasure {
         update("delete from notification_preferences where user_id = :account", account);
         update("delete from account_action_budgets where account_id = :account", account);
         update("delete from media_upload_buckets where id = :account", account);
+        update("delete from creator_warnings where owner_id=:account", account);
+        update("delete from review_batches where reviewer=:account", account);
+        update("update review_events set reviewer=null where reviewer=:account", account);
         update("delete from moderation_reviews where owner_id=:account", account);
         update("update moderation_reviews set reviewer_id=null where reviewer_id=:account", account);
         update("update moderation_appeal_access set reviewer_id=null where reviewer_id=:account", account);
