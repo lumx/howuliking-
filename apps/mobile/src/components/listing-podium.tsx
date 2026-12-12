@@ -112,7 +112,7 @@ const useStyles = themedStyles(colors => ({
     borderColor: posterInk, backgroundColor: colors.rose },
   second: { minHeight: 96, borderRadius: radius.surface, borderWidth: 1,
     borderColor: posterInk, backgroundColor: colors.lavender },
-  third: { minHeight: 64, borderRadius: 2, borderStartWidth: 3, borderStartColor: '#B87649' },
+  third: { minHeight: 64, borderRadius: 2 },
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   useCount: { ...typography.caption, color: colors.muted, fontWeight: '700', flex: 1 },
   copy: { minWidth: 0, flex: 1, gap: spacing.xs },

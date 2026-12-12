@@ -24,13 +24,13 @@ export default function DataDownload() {
   const back = () => exitScreen(router, session.user?.username ? '/settings' : '/(auth)/sign-in');
 
   if (session.sessionError) return (
-    <ScrollScreen>
-      <ScreenHeader title="Download my data" back={{ onPress: back }} />
+    <ScrollScreen accent="download">
+      <ScreenHeader banner="download" title="Download my data" back={{ onPress: back }} />
       <ErrorState message="Couldn’t load your account. Check your connection and try again."
         action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />
     </ScrollScreen>
   );
-  if (session.loading) return <ScrollScreen><ScreenHeader title="Download my data" back={{ onPress: back }} /><ActivityIndicator /></ScrollScreen>;
+  if (session.loading) return <ScrollScreen accent="download"><ScreenHeader banner="download" title="Download my data" back={{ onPress: back }} /><ActivityIndicator /></ScrollScreen>;
   if (!session.user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect } }} />;
   if (!session.user.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
   return <ExportScreen key={session.sessionId ?? session.user.id} requestId={requestId} token={token} onBack={back} />;
@@ -96,6 +96,12 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
   }
 
   function submit() {
+    if (busy) return;
+    if (code.length !== 6) {
+      setCodeError('Enter the 6-digit code.');
+      codeRef.current?.focus();
+      return;
+    }
     void perform(async () => {
       setCodeError('');
       setStatus(await session.verifyAndRequestExport(code));
@@ -173,22 +179,20 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
     onPress={checkStatus} disabled={checking || busy} />;
 
   return (
-    <ScrollScreen keyboard>
-      <ScreenHeader title="Download my data" back={{ onPress: onBack, disabled: busy }} />
+    <ScrollScreen keyboard accent="download">
+      <ScreenHeader banner="download" title="Download my data" back={{ onPress: onBack, disabled: busy }} />
       {oldLink ? <>
         <Text style={styles.detail}>This link belongs to an older request or a different account. Check your current downloads.</Text>
         <Button label="Check my downloads" onPress={() => router.replace('/data-download')} />
       </> : state === 'READY' ? <>
-        <Text style={styles.detail}>Your data download is ready.</Text>
+        <Text style={styles.name}>{!token && status?.deliveryState === 'ACCEPTED'
+          ? 'Open the download link in your email.' : 'Your data download is ready.'}</Text>
         {status?.expiresAt && <Text style={styles.detail}>Available until {expiryDate.format(status.expiresAt)}.</Text>}
         {token && <Button label={downloading ? 'Downloading…' : 'Download ZIP'} onPress={download} disabled={busy} />}
         {verifyDeliveryEmail ? <>
             <Text style={styles.detail}>Verify your current email so we can send your download link.</Text>
             <Button label="Verify email" onPress={() => router.push('/settings/email?verify=1')} />
           </> : <>
-            {!token && status?.deliveryState === 'ACCEPTED' && <Text style={styles.detail}>
-              We sent the download email to your verified address. You can resend it if you can’t find it.
-            </Text>}
             {!token && !status?.deliveryState && <Text style={styles.detail}>
               Open the download link we send to your verified email address.
             </Text>}
@@ -215,19 +219,19 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
         <Text style={styles.detail}>You can request a new copy after {expiryDate.format(status.nextRequestAt)}.</Text>
         <Button label="Contact support" variant="secondary" onPress={contactSupport} />
       </> : state === 'NONE' || state === 'EXPIRED' ? <>
-        <Text style={styles.detail}>{exportFailed ? 'We couldn’t prepare your download. You can try requesting a new copy.' :
+        {!codeSent && <Text style={styles.detail}>{exportFailed ? 'We couldn’t prepare your download. You can try requesting a new copy.' :
           state === 'EXPIRED' ? 'This download is no longer available. You can request a new copy.' :
-            'Get a ZIP with selected app records and photos you uploaded.'}</Text>
+            'Get a ZIP with selected app records and photos you uploaded.'}</Text>}
         {session.needsEmailVerification ? <>
           <Text style={styles.detail}>Verify your email address first.</Text>
           <Button label="Verify email" onPress={() => router.push('/settings/email?verify=1')} />
         </> : codeSent ? <>
-          <Text style={styles.detail}>Enter the GDPR data download code sent to {session.email}.</Text>
+          <Text style={styles.detail}>Enter the download code sent to {session.email}.</Text>
           <VerificationCodeField ref={codeRef} value={code} error={codeError} autoFocus editable={!busy && !verified}
             onChangeText={(value) => { setCode(value); setCodeError(''); setError(undefined); }} />
           <Button label={busy ? 'Working…' : verified ? 'Retry request' : 'Confirm request'}
-            onPress={submit} disabled={busy || code.length !== 6} />
-          <Button label="Send a new code" variant="ghost" onPress={sendCode} disabled={busy} />
+            onPress={submit} disabled={busy} />
+          <Button label="Resend code" variant="secondary" onPress={sendCode} disabled={busy} />
         </> : <Button label={state === 'EXPIRED' ? 'Request a new download' : 'Request download'} onPress={sendCode} disabled={busy} />}
         <Button label="Request other records or get help" variant="ghost" onPress={contactSupport} />
       </> : failed ? statusButton : <ActivityIndicator accessibilityLabel="Checking your download" color={colors.action} />}

@@ -1,3 +1,4 @@
+import { averageFormat } from '@/score-format';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -8,12 +9,12 @@ import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { matchesPublicSnapshot, savePhoneCopy, savePhoneSnapshot, syncReceipt, type PhoneTemplate } from '@/phone-templates';
 import { templateRow } from '@/use-directory';
 import { copyOrRetryTemplate } from '@/save-template';
-import { Button, ButtonRow, Divider, ErrorState, FormSection, iconButtonSize, KeyboardLayout, Notice, RowGroup, SearchField, SectionHeading } from './ui';
+import { Button, ButtonRow, Divider, ErrorState, FormSection, IconButton, iconButtonSize, KeyboardLayout, Notice, RowGroup, SearchField, SectionHeading } from './ui';
 import { searchDebounceMs } from '@/client-policy';
 import { Dialog } from './dialog';
 import { SafetyReportDialog } from './safety-report-dialog';
 import { ChoiceRow } from './action-row';
-import { FilterChip } from './filter-chip';
+import { FilterChip, FilterChipGroup } from './filter-chip';
 import { GalleryIcon } from './gallery-icon';
 import { TemplateHighlight, TemplatePreviewChevron, templatePositions, type TemplatePosition } from './listing-podium';
 import { StarPicker } from './star-score';
@@ -48,7 +49,7 @@ function roundedRating(sum: number, count: number) {
   return Math.round(sum * 10 / count) / 10;
 }
 function ratingSummary(subject: 'Template' | 'Portfolio', sum: number, count: number) {
-  return count ? `${subject} rating ${roundedRating(sum, count).toFixed(1)} out of 5 (${count} ${count === 1 ? 'rating' : 'ratings'})`
+  return count ? `${subject} rating ${averageFormat.format(roundedRating(sum, count))} out of 5 (${count} ${count === 1 ? 'rating' : 'ratings'})`
     : `No ${subject.toLowerCase()} ratings yet`;
 }
 
@@ -69,6 +70,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<{ message: string; retryRead?: boolean }>();
   const [notice, setNotice] = useState('');
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [refreshRequired, setRefreshRequired] = useState(false);
   const live = useRef(false);
@@ -189,26 +191,28 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
   const count = `${row.questionCount} ${row.questionCount === 1 ? 'question' : 'questions'}`;
   const rating = row.listed ? ratingSummary('Template', row.starSum, row.ratingCount) : undefined;
   const canRate = row.listed && !row.owned;
-  const ratingAction = canRate && !expanded ? (row.myRating ? 'Edit your rating' : 'Rate template') : undefined;
+  const previewAction = expanded ? undefined : keepActionsVisible ? 'View questions'
+    : canRate ? (row.myRating ? 'Edit your rating' : 'Rate template') : undefined;
   const saveToRate = canRate && !row.saved;
   const uses = `${row.useCount.toLocaleString()} measured ${row.useCount === 1 ? 'use' : 'uses'}`;
   const listDetail = [count, showUses && uses, rating].filter(Boolean).join(' · ');
   const compactDetail = podiumList ? [count, uses].filter(Boolean).join(' · ') : listDetail;
-  const highlightDetail = [row.author && '@' + row.author, count, !podiumList && showUses && uses, !podiumList && rating].filter(Boolean).join(' · ');
+  const highlightDetail = [!keepActionsVisible && row.author && '@' + row.author, count, !podiumList && showUses && uses, !podiumList && rating].filter(Boolean).join(' · ');
   const label = podiumList
-    ? [position && `Rank ${position}`, row.name, uses, highlightDetail, rating, ratingAction].filter(Boolean).join(', ')
-    : [row.name, row.description, listDetail, ...row.tagIds.map(templateTagLabel), ratingAction].filter(Boolean).join(', ');
+    ? [position && `Rank ${position}`, row.name, uses, highlightDetail, rating, previewAction].filter(Boolean).join(', ')
+    : [row.name, row.description, listDetail, ...row.tagIds.map(templateTagLabel), previewAction].filter(Boolean).join(', ');
   const togglePreview = () => {
+    setOptionsOpen(false);
     setExpanded(!expanded);
     if (!expanded) void act(async () => { await read(); });
   };
   const poster = position === 1 || position === 2;
-  const ratingShortcut = ratingAction && <Text style={[styles.ratingAction, poster && styles.posterRating]}>{ratingAction}</Text>;
+  const previewShortcut = previewAction && <Text style={[styles.ratingAction, poster && styles.posterRating]}>{previewAction}</Text>;
   const ratingBadge = discovery && row.listed ? <View style={styles.ratingBadge}>
     {row.ratingCount > 0 && <GalleryIcon name="star" size={14} color={poster ? bannerInk : colors.ink} />}
     <Text style={[styles.meta, styles.ratingText, poster && styles.posterRating]}>
       {row.ratingCount > 0
-        ? `${roundedRating(row.starSum, row.ratingCount).toFixed(1)}/5 · ${row.ratingCount.toLocaleString()} ${row.ratingCount === 1 ? 'rating' : 'ratings'}`
+        ? `${averageFormat.format(roundedRating(row.starSum, row.ratingCount))}/5 · ${row.ratingCount.toLocaleString()} ${row.ratingCount === 1 ? 'rating' : 'ratings'}`
         : 'No ratings yet'}
     </Text>
   </View> : null;
@@ -225,7 +229,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
       detail={highlightDetail} expanded={expanded} discovery={discovery}
       preview={{ label, onPress: togglePreview, disabled: working, trailingAction: favourite }}>
       {discovery ? ratingBadge : !podiumList && <TemplateTags ids={row.tagIds} />}
-      {ratingShortcut}
+      {previewShortcut}
     </TemplateHighlight> : <View style={styles.summaryRow}>
       <Pressable accessibilityRole="button" accessibilityLabel={label}
         accessibilityHint={expanded ? 'Close preview' : 'Preview questions'} accessibilityState={{ expanded, disabled: working }}
@@ -238,7 +242,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
             <TemplateTags ids={row.tagIds} />
           </>}
           {ratingBadge}
-          {ratingShortcut}
+          {previewShortcut}
         </View>
         <TemplateThumbnail template={row} />
         {!discovery && <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'} size={16} color={colors.muted} />}
@@ -252,34 +256,13 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
       {rating && (initial || (podiumList && !discovery)) && <Text style={styles.meta}>{rating}</Text>}
       {(!position || podiumList) && <TemplateTags ids={row.tagIds} />}
     </View>}
-    {(!podiumList || keepActionsVisible || expanded) && <View style={styles.actions}>
-      {Boolean(row.author) && <Button label={'@' + row.author} variant="ghost" onPress={() => onAuthor(row.author)} />}
-      {initial && favourite}
-      {!row.owned && <Button label="Report" accessibilityLabel={`Report template ${row.name}`} variant="ghost"
-        disabled={working} onPress={() => { setNotice(''); setError(undefined); setReporting(true); }} />}
-    </View>}
     {expanded && detail && <View style={styles.expandedContent}>
-      {canRate && <FormSection title="Your rating">
-        {saveToRate ? (pendingRatingCopy ? (
-          <Notice tone="info" message="Saved on this phone. Finish syncing to rate this template."
-            action={{ label: 'Retry sync', disabled: working, onPress: () => void act(saveForRating) }} />
-        ) : <>
-          <Text style={styles.body}>Save this template to leave a rating.</Text>
-          <Button label="Save to phone to rate" variant="secondary" disabled={working} onPress={() => void act(saveForRating)} />
-        </>) : <>
-          <StarPicker label={row.name} value={row.myRating} disabled={working} onChange={changeRating} />
-          {row.myRating && <Button label="Remove rating" variant="ghost" disabled={working} onPress={() => changeRating()} />}
-        </>}
-      </FormSection>}
       <FormSection title="Questions in this set"><View>
         {detail.questions.map((prompt, i) => <View key={i} style={[styles.prompt, i < detail.questions.length - 1 && styles.promptDivider]}
           accessible accessibilityLabel={`Question ${i + 1}, ${prompt}`}>
           <Text style={[styles.body, styles.fill]}>{prompt}</Text><Text style={styles.heading}>{i + 1}</Text>
         </View>)}
       </View></FormSection>
-      {row.listed && <Text style={styles.meta}>{[uses, `${row.favouriteCount} ${row.favouriteCount === 1 ? 'favourite' : 'favourites'}`].filter(Boolean).join(' · ')}</Text>}
-      {detail.sourceShareId && <Button label={'Based on ' + detail.sourceTitle} variant="ghost"
-        onPress={() => router.push({ pathname: '/t/[id]', params: { id: detail.sourceShareId! } })} />}
       <View style={styles.expandedActions}>
         <ButtonRow>
           <Button label="Use template" disabled={working} onPress={() => void act(() => save(true))} />
@@ -299,6 +282,29 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
         })} />}
         <Button label="Share link" variant="ghost" onPress={() => void act(async () => { await Share.share({ message: apiBaseUrl.replace(/\/$/, '') + '/t/' + shareId }); })} />
       </View>
+      {canRate && <FormSection title="Your rating">
+        {saveToRate ? (pendingRatingCopy ? (
+          <Notice tone="info" message="Saved on this phone. Finish syncing to rate this template."
+            action={{ label: 'Retry sync', disabled: working, onPress: () => void act(saveForRating) }} />
+        ) : <>
+          <Text style={styles.body}>Save this template to leave a rating.</Text>
+          <Button label="Save to phone to rate" variant="secondary" disabled={working} onPress={() => void act(saveForRating)} />
+        </>) : <>
+          <StarPicker label={row.name} value={row.myRating} disabled={working} onChange={changeRating} />
+          {row.myRating && <Button label="Remove rating" variant="ghost" disabled={working} onPress={() => changeRating()} />}
+        </>}
+      </FormSection>}
+      {row.listed && <Text style={styles.meta}>{[uses, `${row.favouriteCount} ${row.favouriteCount === 1 ? 'favourite' : 'favourites'}`].filter(Boolean).join(' · ')}</Text>}
+      {detail.sourceShareId && <Button label={'Based on ' + detail.sourceTitle} variant="ghost"
+        onPress={() => router.push({ pathname: '/t/[id]', params: { id: detail.sourceShareId! } })} />}
+    </View>}
+    {(!podiumList || keepActionsVisible || expanded) && <View style={styles.actions}>
+      {Boolean(row.author) && <Button label={'@' + row.author} variant="ghost" onPress={() => onAuthor(row.author)} />}
+      {initial && favourite}
+      {keepActionsVisible && !row.owned && <IconButton label={`Options for ${row.name}`} icon="ellipsis-horizontal"
+        disabled={working} expanded={optionsOpen} onPress={() => setOptionsOpen(!optionsOpen)} />}
+      {!row.owned && (!keepActionsVisible || optionsOpen) && <Button label="Report" accessibilityLabel={`Report template ${row.name}`} variant="ghost"
+        disabled={working} onPress={() => { setNotice(''); setError(undefined); setReporting(true); }} />}
     </View>}
     {working && <ActivityIndicator accessibilityLabel="Loading" />}
     {loadError}
@@ -529,12 +535,13 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
         onPress={() => { if (isDefaultSort(sort)) void saveDefault(sort); }} />}
       {defaultError && <Notice transient message={defaultError} />}
       {defaultNotice && <Notice message={defaultNotice} tone="success" />}
-      <FormSection title="Minimum rating">
-        <View accessibilityRole="radiogroup" accessibilityLabel="Minimum rating" style={styles.ratingFilters}>
+      <FormSection>
+        <FilterChipGroup label="Minimum rating" inline={
           <FilterChip label="Any rating" checked={minRating === undefined} onPress={() => setMinRating(undefined)} />
-          {minimumRatings.map(value => <FilterChip key={value} label={`${value}+ stars`} checked={minRating === value}
+        }>
+          {minimumRatings.map(value => <FilterChip equalWidth key={value} label={`${value}+ stars`} checked={minRating === value}
             onPress={() => setMinRating(value)} />)}
-        </View>
+        </FilterChipGroup>
       </FormSection>
       <TagPicker inline sessionId={sessionId} value={tags} onChange={setTags} />
     </Dialog>}
@@ -553,7 +560,6 @@ const useStyles = themedStyles(colors => ({
   ratingBadge: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   ratingText: { flexShrink: 1 },
   ratingAction: { ...typography.caption, color: colors.action, fontWeight: '700' },
-  ratingFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   posterRating: { color: bannerInk },
   expandedContent: { gap: spacing.md, marginVertical: spacing.sm },
   expandedActions: { gap: spacing.xs },

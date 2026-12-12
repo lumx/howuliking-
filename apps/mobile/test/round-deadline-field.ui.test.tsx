@@ -18,7 +18,7 @@ test('timer shortcuts start at zero on a new draft and add up across repeated ta
   expect(screen.getByLabelText('Minutes').props.value).toBe('25');
   expect(onChange).not.toHaveBeenCalled();
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Set timer' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Set timer · 4h 25m' }));
   expect(onChange).toHaveBeenCalledWith(undefined, 265);
 });
 
@@ -31,7 +31,7 @@ test('timer shortcuts add to a saved timer and roll minutes into hours', async (
   expect(screen.getByLabelText('Hours').props.value).toBe('1');
   expect(screen.getByLabelText('Minutes').props.value).toBe('4');
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Set timer' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Set timer · 1h 4m' }));
   expect(onChange).toHaveBeenCalledWith(undefined, 64);
 });
 
@@ -43,7 +43,7 @@ test('an addition past the timer limit leaves the editable duration intact', asy
   await fireEvent.press(screen.getByRole('button', { name: 'Add 5 min' }));
   expect(screen.getByText(/^Choose a timer from 1 minute to 14 days/)).toBeTruthy();
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Set timer' }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Set timer · / }));
   expect(onChange).toHaveBeenCalledWith(undefined, 20156);
 });
 
@@ -61,6 +61,6 @@ test.each([
   await fireEvent.press(screen.getByRole('tab', { name: 'Date and time' }));
   await fireEvent.press(screen.getByRole('button', { name: 'Set closing time 7 days from now' }));
   await fireEvent.press(screen.getByRole('button', { name: `Set closing time ${amount} from now` }));
-  await fireEvent.press(screen.getByRole('button', { name: 'Set closing time' }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Set closing time · / }));
   expect(onChange).toHaveBeenCalledWith(expected);
 });

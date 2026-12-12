@@ -34,8 +34,8 @@ type PreviewState = { mode: 'library'; id: string } | {
   mode: 'saved' | 'latest'; id: string; item?: TemplateRow; error?: string; retryable?: boolean;
 };
 const destinations = [
-  { key: 'PHONE', label: 'On this phone' }, { key: 'PRIVATE', label: 'Private online' },
-  { key: 'LINK', label: 'Anyone signed in with the link' }, { key: 'LISTED', label: 'Public directory' },
+  { key: 'PHONE', label: 'On this phone', detail: 'Only on this device.' }, { key: 'PRIVATE', label: 'Private online', detail: 'Only you, on any signed-in device.' },
+  { key: 'LINK', label: 'Anyone signed in with the link', detail: 'Hidden from the public directory.' }, { key: 'LISTED', label: 'Public directory', detail: 'Others can find this template in Discover.' },
 ] as const;
 const tabs = [{ key: 'mine', label: 'My templates' }, { key: 'discover', label: 'Discover' }, { key: 'favourites', label: 'Favourites' }] as const;
 const emptyDraft: TemplateDraft = { title: '', description: '', tags: [], destination: 'PHONE', questions: [] };
@@ -483,9 +483,10 @@ function Library() {
             </View>
           </>}
           afterQuestions={!demoMode && <>
-            <FormSection title="Save location">
+            <FormSection title="Save location and visibility">
               <RowGroup>{destinations.map(d =>
                 <ChoiceRow role="radio" key={d.key} label={d.key === 'PHONE' && draft.original && !draft.original.phone ? 'Save a separate phone copy' : d.label}
+                  detail={draft.destination === d.key ? d.detail : undefined}
                   checked={draft.destination === d.key} disabled={saving}
                   onPress={() => setDraft({ ...draft, destination: d.key })} />)}</RowGroup>
               {draft.original?.everListed && <Text style={styles.count}>Changing the questions creates a new edition with its own ratings.</Text>}
@@ -513,7 +514,7 @@ function Library() {
               setDraft({ ...draft, original: undefined, sourceId: draft.conflictSourceId, conflictSourceId: undefined });
               setError(undefined);
             }} />}
-            <Button label={saving ? 'Saving…' : 'Save template'} icon="checkmark" busy={saving}
+            <Button label={saving ? 'Saving…' : draft.destination === 'LISTED' ? 'Save to public directory' : 'Save template'} icon="checkmark" busy={saving}
               onPress={saveDraft} disabled={saving || Boolean(draft.conflictSourceId)} />
           </>}
         />
@@ -526,7 +527,7 @@ function Library() {
     back={{ label: 'Cancel selection', onPress: endSelection, disabled: saving }} /> : <>
     {libraryHeading}
     {sessionId && owner && !demoMode && <View style={styles.segments}>
-      <Segments options={tabs} value={tab} minOptionWidth={98} useAccent={tab !== 'discover'}
+      <Segments options={tabs} value={tab} minOptionWidth={98}
         onChange={value => { setTab(value); setManagedId(undefined); setError(undefined); }} />
     </View>}
   </>;

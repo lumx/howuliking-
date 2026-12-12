@@ -51,7 +51,7 @@ jest.doMock("@/theme", () => {
   const bannerInk = "#211B2B", themedStyles = factory => () => factory(useColors()),
     useColors = () => ({ goldSurface: '#FFDF28', action: '#BBC4FF', actionSoft: '#253958', onAction: '#171D44', ink: '#FBF9EE',
       muted: '#C3C2CA', paper: '#282832', line: '#51505B', danger: '#FFADB6', dangerSoft: '#492C34' }),
-    listRowInsets = { paddingHorizontal: 8 }, radius = {control: 10}, spacing = {xs: 4, sm: 8, md: 16, lg: 24},
+    listRowInsets = { paddingHorizontal: 8 }, radius = {control: 10, surface: 12}, spacing = {xs: 4, sm: 8, md: 16, lg: 24},
     typography = { button: { fontSize: 15, lineHeight: 20 }, item: { lineHeight: 22 }, caption: { lineHeight: 19 } };
   return { bannerInk, themedStyles, useColors, listRowInsets, radius, spacing, typography };
 });
@@ -294,9 +294,14 @@ test('Home filter selections and the active toolbar button use gold inside the m
   assert.equal(styleFor('Filters applied').backgroundColor, '#FFDF28');
   assert.equal(propsFor('Filters applied').children.props.color, '#211B2B');
   assert.equal(styleFor('Filters').backgroundColor, undefined);
-  assert.equal(styleFor('All years').backgroundColor, '#FFDF28');
-  assert.equal(styleFor('All years').paddingHorizontal, 16);
-  assert.equal(styleFor('All').backgroundColor, '#FFDF28');
+  const chipStyle = label => Object.assign({}, ...propsFor(label).children.props.style.filter(Boolean));
+  assert.equal(chipStyle('All years').backgroundColor, '#FFDF28');
+  assert.equal(chipStyle('All years').paddingHorizontal, 10);
+  assert.equal(chipStyle('All').backgroundColor, '#FFDF28');
+  assert.equal(chipStyle('All').minHeight, 38);
+  assert.equal(chipStyle('All').borderRadius, chipStyle('Open').borderRadius);
+  assert.equal(chipStyle('All').borderRadius, 10);
+  assert.equal(styleFor('Apply filters').borderRadius, 12);
   assert.equal(sortIndicator('Newest first').backgroundColor, '#FFDF28');
   assert.equal(styleFor('Apply filters').backgroundColor, '#FFDF28');
   assert.equal(fixture.dividers.length, 5);
@@ -378,7 +383,7 @@ test('the options button uses a chevron and keeps distinct tap and long-press ac
   ];
   assert.equal(target.width, 48);
   assert.equal(target.height, 48);
-  assert.equal(icon.name, 'chevron-down');
+  assert.equal(icon.name, 'ellipsis-horizontal');
   assert.equal(icon.color, '#C3C2CA');
   assert.equal(options.accessibilityHint, 'Move or remove this question.');
   await act(async () => options.onLongPress());

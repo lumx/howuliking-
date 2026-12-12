@@ -99,7 +99,8 @@ function BlockedDirectory() {
           ListHeaderComponent={<>
             <ScreenHeader banner="blocked" title="Blocked accounts"
               back={{ onPress: () => exitScreen(router, '/settings') }} />
-            <SearchField label="Search blocked accounts" value={search} onChangeText={setSearch} maxLength={120} />
+            {(blocks.items.length > 0 || search.length > 0 || blocks.loading) &&
+              <SearchField label="Search blocked accounts" value={search} onChangeText={setSearch} maxLength={120} />}
             <PageControls page={blocks} placement="header" />
             {blocks.items.length > 0 && <Divider />}
           </>}
@@ -119,14 +120,14 @@ function BlockedDirectory() {
                   <Text style={layout.blockedDetail}>@{person.username} · Blocked</Text>
                 </View>
               </View>
-              {error ? <Notice persistent message={error} /> : null}
               {needsCheck ? <Button label="Check status" accessibilityLabel={`Check block status for ${person.displayName}`}
-                variant="secondary" busy={blocks.loading} onPress={() => { void blocks.refresh(); }} />
+                compact variant="secondary" busy={blocks.loading} onPress={() => { void blocks.refresh(); }} />
                 : <Button label="Unblock" accessibilityLabel={`Unblock ${person.displayName}`}
-                variant="secondary" busy={pending.has(person.id)} onPress={() => {
+                compact variant="secondary" busy={pending.has(person.id)} onPress={() => {
                   const current = capture();
                   if (current() && !active.current.has(person.id) && !checking.current.has(person.id)) setConfirmation({ id: person.id, displayName: person.displayName, current });
                 }} />}
+              {error ? <Notice persistent message={error} /> : null}
             </Card>;
           }} />
       </KeyboardLayout>
@@ -143,8 +144,8 @@ function BlockedDirectory() {
 }
 
 const useStyles = themedStyles(colors => ({
-  blockedCard: listRowInsets,
+  blockedCard: { ...listRowInsets, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   blockedDetail: { ...typography.caption, color: colors.muted },
-  blockedRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.xs },
+  blockedRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexGrow: 1, flexBasis: 176 },
   blockedCopy: { flex: 1, minWidth: 0 },
 }));

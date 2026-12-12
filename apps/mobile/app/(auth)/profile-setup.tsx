@@ -76,12 +76,14 @@ function ProfileSetupForm({ redirect }: { redirect?: string }) {
   return (
     <ScrollScreen keyboard accent="profile">
       <Header banner="profile" title="Set up your profile" subtitle={next ? `After setup, you’ll return to ${next}.` : 'Friends can find you by your username.'} />
-      <ProfilePhotoField label={name || 'H'} photo={photo} disabled={saving} />
+      <ProfilePhotoField label={name || '?'} photo={photo} disabled={saving} />
       <ProfileIdentityFields identity={identity} editable={!saving && !photo.choosing} clearNotice={() => setError('')} />
       <ActionFooter>
         <TermsLink />
         <Notice message={error} />
         <Button label={saving ? 'Saving…' : next ? `Agree and continue to ${next}` : 'Agree to terms and save profile'} onPress={finish} disabled={saving || photo.choosing} />
+      </ActionFooter>
+      <ActionFooter>
         <Button label="Delete account" variant="ghost" disabled={saving}
           onPress={() => router.push('/settings/delete')} />
       </ActionFooter>

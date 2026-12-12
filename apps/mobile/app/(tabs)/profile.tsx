@@ -52,6 +52,7 @@ export default function Profile() {
               </View>}
             <Pressable accessibilityRole="button" accessibilityLabel="Edit profile" onPress={() => router.push('/edit-profile')}
               style={({ pressed }) => [styles.editButton, pressed && styles.pressed]}>
+              <GalleryIcon name="pencil-outline" size={16} color={bannerInk} />
               <Text style={styles.edit}>Edit</Text>
             </Pressable>
           </View>
@@ -64,14 +65,13 @@ export default function Profile() {
 
       <View style={[styles.shortcuts, stack && styles.stackedShortcuts]}>
         {shortcuts.map(({ label, detail, icon, href }) => {
-          const history = href === '/your-activity';
           return <Pressable key={href} accessibilityRole="button" accessibilityLabel={`${label}, ${detail}`}
             onPress={() => router.push(href)}
-            style={({ pressed }) => [styles.shortcut, history && styles.history, pressed && styles.pressed]}>
-            <GalleryIcon name={icon} color={history ? '#22202A' : colors.ink} size={22} />
+            style={({ pressed }) => [styles.shortcut, pressed && styles.pressed]}>
+            <GalleryIcon name={icon} color={colors.ink} size={22} />
             <View>
-              <Text style={[styles.shortcutTitle, history && styles.historyTitle]}>{label}</Text>
-              <Text style={[styles.shortcutDetail, history && styles.historyDetail]}>{detail}</Text>
+              <Text style={styles.shortcutTitle}>{label}</Text>
+              <Text style={styles.shortcutDetail}>{detail}</Text>
             </View>
           </Pressable>;
         })}
@@ -108,7 +108,7 @@ const useStyles = themedStyles(colors => ({
   stackedCopy: { width: '100%' },
   name: { color: bannerInk, fontSize: 38, fontWeight: '900', letterSpacing: -2.5 },
   username: { ...typography.body, color: bannerInk },
-  editButton: { marginTop: -12, marginRight: -7, minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  editButton: { flexDirection: 'row', gap: spacing.xs, marginTop: -12, marginRight: -3, minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   edit: { ...typography.button, color: '#1E2457', fontWeight: '700' },
   pressed: { opacity: 0.72 },
   shortcuts: { flexDirection: 'row', gap: spacing.sm },
@@ -117,11 +117,8 @@ const useStyles = themedStyles(colors => ({
     flex: 1, minHeight: 94, justifyContent: 'space-between', gap: 10, borderRadius: 12,
     backgroundColor: colors.paper, borderColor: colors.line, borderWidth: 1, padding: 12,
   },
-  history: { backgroundColor: colors.lavender, borderColor: '#797186' },
   shortcutTitle: { ...typography.body, color: colors.ink, fontWeight: '700', letterSpacing: -0.4 },
   shortcutDetail: { ...typography.caption, color: colors.muted, marginTop: 2 },
-  historyTitle: { color: '#22202A' },
-  historyDetail: { color: '#433A50' },
   section: { marginTop: spacing.lg },
   sectionTitle: { ...typography.caption, color: colors.ink, fontWeight: '800', marginVertical: spacing.sm },
 }));

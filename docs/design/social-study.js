@@ -15,7 +15,7 @@ const button=(label,action,cls='primary',attr='')=>'<button class="'+cls+'" data
 const row=(label,detail,action,glyph='')=>'<button class="listbtn" data-act="'+action+'">'+(glyph?icon(glyph):'')+'<span><strong>'+esc(label)+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</span>'+icon('chev')+'</button>';
 const title=t=>'<h2 tabindex="-1">'+esc(t)+'</h2>';
 const avatar=(v)=>'<span class="avatar" aria-hidden="true">'+esc(v.split(' ').map(s=>s.charAt(0)).slice(0,2).join(''))+'</span>';
-const make=(key,screen)=>({el:document.getElementById(key),key,stack:[screen],name:'Milo Park',username:'milopark',request:'pending',tab:0,query:'',pack:packs[0],expandedListing:false,draftTitle:'Friday night set',draftPrompts:[],pendingGroup:0,chosen:new Set(),count:3,friendsTab:0,homeTab:0,pref:[true,true,false],baseline:false,committed:null});
+const make=(key,screen)=>({el:document.getElementById(key),key,stack:[screen],name:'Milo Park',username:'milopark',request:'pending',tab:0,query:'',pack:packs[0],expandedListing:false,draftTitle:'Friday night set',photoCollapsed:false,draftPrompts:[],pendingGroup:0,chosen:new Set(),count:3,friendsTab:0,homeTab:0,pref:[true,true,false],baseline:false,committed:null});
 const views=[make('personal','profile'),make('host','templates'),make('voter','result')];
 const phoneHeader=(v,screen)=>{
  const root=v.stack.length===1;
@@ -118,12 +118,14 @@ function templates(v){
 }
 const templateQuestions=p=>'<section class="template-form-section"><h3>Questions in this set</h3><div>'+p.prompts.map((q,i)=>read(q,String(i+1))).join('')+'</div></section>';
 function draft(v){
- const photoSection=v.gallery?'<section class="draft-canvas-reference"><div class="hrow draft-canvas-toolbar"><strong>Round photo</strong><span>Text &nbsp; Draw &nbsp; '+icon('more')+'</span></div>'+
+ const photoSection=v.gallery?'<section class="draft-canvas-reference'+(v.photoCollapsed?' compact':'')+'"><div class="hrow draft-canvas-toolbar"><strong>Round photo</strong><span>Text &nbsp; Draw &nbsp; '+icon('more')+'</span></div>'+
   '<img src="'+photo+'" class="draft-canvas-photo" alt="Selected karaoke microphone photo">'+
   '<p class="hint">Drag to move · Pinch to zoom</p>'+
   '<div class="draft-canvas-previews">'+[['Thumbnail','square'],['Home poster','wide']].map(([label,shape])=>
    '<figure><img src="'+photo+'" class="'+shape+'" alt=""><figcaption>'+label+'</figcaption></figure>').join('')+'</div>'+
-  '<div class="draft-photo-actions" aria-hidden="true"><span class="secondary">'+icon('photos')+'Change photo</span><span class="primary">'+icon('check')+'Done framing</span></div><p class="hint">Ask everyone in the photo before sharing.</p></section>'
+  '<span class="secondary draft-change-photo" aria-hidden="true">'+icon('photos')+'Change photo</span>'+
+  '<div class="draft-compact"><img src="'+photo+'" alt="Selected karaoke microphone photo">'+button(icon('edit')+'Edit photo','editPhoto','secondary')+'</div>'+
+  '<p class="hint">Ask everyone in the photo before sharing.</p></section>'
   :'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><strong>Round photo</strong></div>';
  return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+photoSection+field('Round title',v.draftTitle,'draftTitle')+
  (v.gallery?'<p class="section section-break">Voting closes</p>'+button(icon('time')+esc(closingLabel(v)),'openClosing','secondary closing-trigger'):'')+
@@ -204,6 +206,10 @@ function handle(v,a){
   const field=v.el.querySelector('[data-field="'+prefix+'-'+(operation==='remove'?Math.min(index,questions.length-1):next)+'"]');
   return (operation==='remove'?field??v.el.querySelector('[data-act="'+(prefix==='q'?'add':'addTemplateQ')+'"]'):field.closest('.question-field').querySelector('summary'))?.focus();
  }
+ if(v.gallery&&v.stack.at(-1)==='draft'){
+   if(a==='editPhoto'){v.photoCollapsed=false;return render(v,true);}
+   if(a==='openClosing'||a==='templates')v.photoCollapsed=true;
+ }
  if(v.gallery&&galleryAction(v,a))return;
  if(a==='accept'||a==='decline'){v.request=a==='accept'?'accepted':'declined';return render(v,true);}
  if(a==='back'){if(v.stack.length>1)v.stack.pop();return render(v,true);}
@@ -241,6 +247,11 @@ function handle(v,a){
  v.el.querySelector('[data-act="'+a+'"]')?.focus({preventScroll:true});
 }
 for(const v of views){
+ v.el.addEventListener('focusin',e=>{
+  if(!v.gallery||v.stack.at(-1)!=='draft'||!e.target.matches('[data-field="draftTitle"],[data-field^="q-"]'))return;
+  v.photoCollapsed=true;
+  v.el.querySelector('.draft-canvas-reference').classList.add('compact');
+ });
  v.el.addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(b&&!b.disabled)handle(v,b.dataset.act);});
  v.el.addEventListener('input',e=>{const {field,pick,pref}=e.target.dataset;
   if(v.gallery&&galleryInput(v,e.target))return;

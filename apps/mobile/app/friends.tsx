@@ -366,7 +366,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
     {visibleRelationshipError && <Notice message={visibleRelationshipError.message} />}
     <PageControls page={matches} section />
     <ActionFooter>
-      <Button label="Share invite link" variant="ghost" busy={sharing} disabled={sharing || working} onPress={shareFriendLink} />
+      <Button label="Share invite link" icon="share-outline" variant="secondary" busy={sharing} disabled={sharing || working} onPress={shareFriendLink} />
       {shareError ? <Notice message={shareError} /> : null}
     </ActionFooter>
   </ScrollScreen>;
@@ -387,10 +387,10 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
           ListHeaderComponent={
             <>
               <ScreenHeader mainBanner banner="friends" title="Friends" back={{ onPress: () => exitScreen(router, '/(tabs)/profile') }}
-                actions={!requestId && <SearchToggleButton label="Search friends and requests" open={searching}
+                actions={!requestId && (searching || sections.some(section => section.data.length > 0)) && <SearchToggleButton label="Search friends and requests" open={searching}
                   onPress={() => { setSearching(!searching); setSearch(''); }} />} />
               <View style={styles.tabs}>
-                <Segments options={views} value={view} onChange={(next) => {
+                <Segments useAccent={false} options={views} value={view} onChange={(next) => {
                   if (next === view && !requestId) return;
                   invalidate();
                   setSearch('');
@@ -404,7 +404,9 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
                 }} />
               </View>
               {!requestId && searching && <SearchField autoFocus label={view === 'friends' ? 'Search your friends' : 'Search requests'} value={search} onChangeText={setSearch} />}
-              <Button label="Add friends" onPress={openAddFriends} />
+              <View style={styles.addAction}>
+                <Button label="Add friends" icon="person-add-outline" onPress={openAddFriends} />
+              </View>
               {!!visibleNotice && <Text style={styles.status} accessibilityLiveRegion="polite">{visibleNotice}</Text>}
               <Notice message={noticeError} />
               <Notice message={requestNotice} tone="info" />
@@ -529,7 +531,8 @@ function FriendRow({ displayName, username, avatarId, sessionId, showHandle }:
 
 const useStyles = themedStyles((colors) => ({
   content: { paddingBottom: spacing.lg },
-  tabs: { flexDirection: 'row', marginBottom: spacing.md },
+  addAction: { alignSelf: 'flex-start', marginBottom: spacing.sm },
+  tabs: { flexDirection: 'row', marginBottom: spacing.sm },
   request: { ...listRowInsets, paddingVertical: spacing.md },
   friend: { ...listRowInsets, minHeight: 53, paddingVertical: 2, justifyContent: 'center' },
   person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -540,7 +543,7 @@ const useStyles = themedStyles((colors) => ({
   resultRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm },
   stackedResult: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch', gap: spacing.xs },
   resultPerson: { flex: 1, flexDirection: 'row', minWidth: 140 },
-  searchHint: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
+  searchHint: { ...typography.caption, color: colors.muted, marginTop: -spacing.sm, marginBottom: spacing.lg },
   status: { ...typography.caption, color: colors.ink, marginBottom: spacing.sm },
   requestActions: { marginTop: spacing.sm },
   outgoingActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, marginStart: 40 + spacing.sm },

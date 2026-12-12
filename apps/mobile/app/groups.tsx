@@ -14,7 +14,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useFocusedReload } from '@/use-focused-reload';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { pendingGroupAttempts, type GroupAttempt } from '@/group-attempt';
-import { ActionFooter, Button, Divider, ErrorState, FormSection, Header, KeyboardLayout, Notice, Screen, ScreenHeader, SearchEmpty, SearchField, SearchToggleButton, TextField } from '@/components/ui';
+import { ActionFooter, Button, Divider, ErrorState, FormSection, Header, KeyboardLayout, Notice, Screen, ScreenHeader, SearchEmpty, SearchField, SearchToggleButton, TextField, useFooterLayout } from '@/components/ui';
 import { useData, useSession } from '@/state';
 import { listRowInsets, themedStyles, spacing, typography, useColors } from '@/theme';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
@@ -138,13 +138,15 @@ function GroupDirectory() {
               {pendingAttempt && <Notice message={`Unfinished group: ${pendingAttempt.name}`} tone="info" action={starting ? undefined
                 : { label: 'Resume', onPress: () => { if (!startingNow.current) setEditing({ pending: pendingAttempt }); } }} />}
               {searching && <SearchField autoFocus label="Search groups" value={search} onChangeText={setSearch} />}
-              <Button label="New group" busy={starting || checkingAttempt} onPress={() => {
-                void startNew().catch(() => setPendingError('Could not start a new group. Try again.'));
-              }} />
+              <View style={styles.createAction}>
+                <Button label="New group" icon="add-outline" busy={starting || checkingAttempt} onPress={() => {
+                  void startNew().catch(() => setPendingError('Could not start a new group. Try again.'));
+                }} />
+              </View>
               <PageControls page={page} placement="header" />
             </>
           }
-          renderItem={({ item, index }) => (
+          renderItem={({ item }) => (
             <Pressable accessibilityRole="button" accessibilityLabel={item.name + ', ' + memberCount(item.memberCount)}
               disabled={starting} onPress={() => {
                 if (startingNow.current) return;
@@ -152,7 +154,6 @@ function GroupDirectory() {
                 setSelected(item.id);
               }}
               style={({ pressed }) => [styles.tile, pressed && styles.pressed]}>
-              <View style={[styles.stripe, index % 2 === 0 ? styles.roseStripe : styles.purpleStripe]} />
               <View style={styles.tileCopy}>
                 <Text style={styles.groupName}>{item.name}</Text>
                 <Text style={styles.detail}>{memberCount(item.memberCount)}</Text>
@@ -215,7 +216,10 @@ function GroupRoster({ id, onClose, onEdit }: { id: string; onClose: () => void;
       </>}
       renderItem={({ item }) => <View style={styles.member}>
         <ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} size={38} />
-        <Text style={styles.memberName}>{item.displayName}</Text>
+        <View style={styles.tileCopy}>
+          <Text style={styles.memberName}>{item.displayName}</Text>
+          <Text style={styles.detail}>@{item.username}</Text>
+        </View>
       </View>}
       ListFooterComponent={<>
         {unavailable ? <ErrorState message="This group is no longer available."
@@ -408,54 +412,61 @@ function GroupEditor({ group, attempt, onStartNew, onClose, onSaved }: {
     }
   }
 
+  const { scrollFooter, measureFooter, measureViewport } = useFooterLayout({ scrollWithKeyboard: true });
+  const selectedCount = [...changes.values()].reduce((count, added) => count + (added ? 1 : -1), group?.memberCount ?? 0);
+  const actions = <View onLayout={measureFooter}>
+    <ActionFooter pinned>
+      <Text style={styles.detail}>{memberCount(selectedCount)} selected</Text>
+      <Notice message={error || (deleteUnconfirmed && !pending ? 'Check whether the group was deleted.' : '')}
+        action={deleteUnconfirmed && !pending ? { label: 'Check deletion', onPress: retryDeleteCheck } : undefined} />
+      <Button label={retryOriginal ? 'Retry same group' : 'Save group'} busy={pending === 'save'} disabled={Boolean(pending) || deleteUnconfirmed} onPress={save} />
+      {!group && retryOriginal && <Button label="Start a new group" variant="ghost" busy={pending === 'restart'} disabled={Boolean(pending)} onPress={restart} />}
+    </ActionFooter>
+  </View>;
   return (
-    <Screen accent="groups">
+    <Screen accent="groups" bottomActions>
       <KeyboardLayout>
-        <FlatList
-          data={people} onEndReached={page.more} ItemSeparatorComponent={Divider}
-          keyExtractor={(person) => person.id}
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-          ListHeaderComponent={
-            <>
-              <ScreenHeader banner="groups" title={group ? 'Edit group' : 'New group'} back={{ onPress: close, disabled: Boolean(pending) }} />
-              <TextField ref={nameField} label="Group name" required error={saveAttempted && !name.trim() ? 'Enter a group name.' : undefined} value={name} onChangeText={setName} placeholder="Friday crew" maxLength={80}
-                editable={!pending && !retryOriginal} spaceAfter={false} />
-              <View style={styles.memberSection}>
-                <FormSection title="Members">
-                  <SearchField label="Search friends" value={search} onChangeText={setSearch} maxLength={120} />
-                </FormSection>
-              </View>
-              <PageControls page={page} placement="header" section />
-            </>
-          }
-          renderItem={({ item }) => (
-            <ChoiceRow label={item.displayName} detail={`@${item.username}`} checked={changes.get(item.id) ?? Boolean(item.groupMember)}
-              leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
-              disabled={Boolean(pending) || retryOriginal}
-              onPress={() => toggle(item.id, Boolean(item.groupMember))} />
-          )}
-          ListEmptyComponent={page.loading
-            ? <ActivityIndicator accessibilityLabel="Loading friends" color={colors.action} style={styles.empty} />
-            : page.error ? undefined
-            : search.trim() ? <SearchEmpty message="No matching friends." onClear={() => setSearch('')} />
-            : <Text style={styles.empty}>Add friends before choosing group members.</Text>}
-          ListFooterComponent={
-            <>
-              <PageControls page={page} placement="footer" section />
-              <View style={styles.actions}>
-                <ActionFooter>
-                  <Notice message={error || (deleteUnconfirmed && !pending ? 'Check whether the group was deleted.' : '')}
-                    action={deleteUnconfirmed && !pending ? { label: 'Check deletion', onPress: retryDeleteCheck } : undefined} />
-                  <Button label={retryOriginal ? 'Retry same group' : 'Save group'} busy={pending === 'save'} disabled={Boolean(pending) || deleteUnconfirmed} onPress={save} />
-                  {!group && retryOriginal && <Button label="Start a new group" variant="ghost" busy={pending === 'restart'} disabled={Boolean(pending)} onPress={restart} />}
-                  {group ? <Button label="Delete group" busy={pending === 'delete'} variant="danger"
-                    onPress={confirmDelete} disabled={Boolean(pending) || deleteUnconfirmed} /> : null}
-                </ActionFooter>
-              </View>
-            </>
-          }
-        />
+        <View style={styles.editor} onLayout={measureViewport}>
+          <FlatList
+            data={people} onEndReached={page.more} ItemSeparatorComponent={Divider}
+            keyExtractor={(person) => person.id}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+            ListHeaderComponent={
+              <>
+                <ScreenHeader banner="groups" title={group ? 'Edit group' : 'New group'} back={{ onPress: close, disabled: Boolean(pending) }} />
+                <TextField ref={nameField} label="Group name" required error={saveAttempted && !name.trim() ? 'Enter a group name.' : undefined} value={name} onChangeText={setName} placeholder="Friday crew" maxLength={80}
+                  editable={!pending && !retryOriginal} spaceAfter={false} />
+                <View style={styles.memberSection}>
+                  <FormSection title="Members">
+                    <SearchField label="Search friends" value={search} onChangeText={setSearch} maxLength={120} />
+                  </FormSection>
+                </View>
+                <PageControls page={page} placement="header" section />
+              </>
+            }
+            renderItem={({ item }) => (
+              <ChoiceRow label={item.displayName} detail={`@${item.username}`} checked={changes.get(item.id) ?? Boolean(item.groupMember)}
+                leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
+                disabled={Boolean(pending) || retryOriginal}
+                onPress={() => toggle(item.id, Boolean(item.groupMember))} />
+            )}
+            ListEmptyComponent={page.loading
+              ? <ActivityIndicator accessibilityLabel="Loading friends" color={colors.action} style={styles.empty} />
+              : page.error ? undefined
+              : search.trim() ? <SearchEmpty message="No matching friends." onClear={() => setSearch('')} />
+              : <Text style={styles.empty}>Add friends before choosing group members.</Text>}
+            ListFooterComponent={
+              <>
+                <PageControls page={page} placement="footer" section />
+                {group && <Button label="Delete group" busy={pending === 'delete'} variant="danger"
+                  onPress={confirmDelete} disabled={Boolean(pending) || deleteUnconfirmed} />}
+                {scrollFooter && actions}
+              </>
+            }
+          />
+          {!scrollFooter && actions}
+        </View>
       </KeyboardLayout>
       {deleteConfirmation && <Dialog title="Delete group?" message="Your friends will still appear in Friends."
         onClose={() => setDeleteConfirmation(undefined)}>
@@ -473,15 +484,14 @@ const useStyles = themedStyles((colors) => ({
   empty: { ...typography.body, color: colors.muted, textAlign: 'center', padding: spacing.lg },
   memberSection: { marginTop: spacing.lg },
   actions: { marginTop: spacing.md },
+  editor: { flex: 1 },
   tile: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, overflow: 'hidden', backgroundColor: colors.paper,
-    borderWidth: 1, borderColor: colors.line, borderRadius: 10, minHeight: 72, paddingStart: 20, paddingEnd: 14, paddingVertical: 12, marginVertical: 4 },
-  stripe: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 7 },
-  roseStripe: { backgroundColor: '#F597BA' },
-  purpleStripe: { backgroundColor: '#B298E7' },
+    borderWidth: 1, borderColor: colors.line, borderRadius: 10, minHeight: 72, paddingStart: 14, paddingEnd: 14, paddingVertical: 12, marginVertical: 4 },
+  createAction: { alignSelf: 'flex-start', marginBottom: spacing.sm },
   pressed: { opacity: 0.72 },
   tileCopy: { flex: 1 },
   groupName: { ...typography.section, letterSpacing: -0.55, color: colors.ink },
   detail: { ...typography.caption, color: colors.muted },
   member: { ...listRowInsets, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, minHeight: 53 },
-  memberName: { ...typography.item, flex: 1, color: colors.ink },
+  memberName: { ...typography.item, color: colors.ink },
 }));

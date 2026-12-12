@@ -7,7 +7,7 @@ import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/t
 
 type RowProps = { label: string; detail?: string; onPress: () => void; disabled?: boolean };
 
-export function ActionRow({ label, detail, icon, onPress, disabled }: RowProps & { icon?: GalleryIconName }) {
+export function ActionRow({ label, detail, icon, onPress, disabled, external }: RowProps & { icon?: GalleryIconName; external?: boolean }) {
   const styles = useStyles();
   const colors = useColors();
   return (
@@ -15,7 +15,8 @@ export function ActionRow({ label, detail, icon, onPress, disabled }: RowProps &
       onPress={onPress} disabled={disabled} accessibilityState={{ disabled }}
       style={({ pressed }) => [styles.action, pressed && styles.selected, disabled && styles.disabled]}>
       <RowLabel label={label} detail={detail} icon={icon} />
-      <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />
+      {external ? <View style={styles.external}><GalleryIcon name="arrow-up-outline" size={17} color={colors.muted} /></View>
+        : <GalleryIcon name="chevron-forward" size={15} color={colors.muted} />}
     </Pressable>
   );
 }
@@ -53,6 +54,7 @@ function RowLabel({ label, detail, icon }: Pick<RowProps, 'label' | 'detail'> & 
 }
 
 const useStyles = themedStyles((colors) => ({
+  external: { transform: [{ rotate: '45deg' }] },
   action: { flexDirection: 'row', alignItems: 'center', minHeight: 48, ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.sm },
   choice: { flexDirection: 'row', alignItems: 'center', minHeight: 48, ...listRowInsets, paddingVertical: spacing.sm, gap: spacing.sm },
   selected: { backgroundColor: colors.actionSoft },

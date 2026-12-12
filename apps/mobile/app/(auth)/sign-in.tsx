@@ -93,8 +93,8 @@ export default function SignIn() {
     <ScrollScreen keyboard>
       {redirect && <GalleryBack onPress={() => exitScreen(router)} />}
       <IdentityPoster />
-      <Header title={mode === 'sign-in' ? 'Sign in' : 'Create an account'} />
-      <Text style={styles.purpose}>We use your email to send a code and verify your account.</Text>
+      <Header title={mode === 'sign-in' ? 'Sign in' : 'Create an account'}
+        subtitle="We’ll email you a code to verify your address." />
       <Button label="Privacy notice" variant="ghost" onPress={() => {
         void Linking.openURL(apiBaseUrl + '/privacy').catch(() => setError('Couldn’t open the privacy notice. Visit ' + apiBaseUrl + '/privacy.'));
       }} />
@@ -115,6 +115,5 @@ export default function SignIn() {
 }
 
 const useStyles = themedStyles((colors) => ({
-  purpose: { ...typography.body, color: colors.muted },
   intro: { ...typography.body, color: colors.muted, marginBottom: spacing.lg, maxWidth: 330 },
 }));

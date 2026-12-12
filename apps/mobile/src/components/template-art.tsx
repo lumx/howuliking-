@@ -42,23 +42,6 @@ function artworkFor({ id, sourceId, tagIds }: TemplateIdentity): { kind: Sticker
   return { kind: source ?? 'question-cards' };
 }
 
-export function TemplatePickerButton({ disabled = false, onPress }: { disabled?: boolean; onPress: () => void }) {
-  const colors = useColors();
-  const { width, fontScale } = useWindowDimensions();
-  const showStickers = (width - spacing.md * 2) / fontScale >= 255;
-  return <Pressable accessibilityRole="button" accessibilityLabel="Use a template" accessibilityState={{ disabled }}
-    disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.picker, { backgroundColor: colors.paper, borderColor: colors.line },
-      (pressed || disabled) && styles.pressed]}>
-    <PosterHalftone />
-    <Text style={[styles.pickerLabel, { color: colors.ink }]}>Use a template</Text>
-    {showStickers && <View style={styles.pickerArt}>
-      <Sticker kind="pizza" size={43} style={styles.pickerPizza} />
-      <Sticker kind="dice" size={42} style={styles.pickerDice} />
-    </View>}
-    <GalleryIcon name="chevron-forward" size={17} color={colors.ink} />
-  </Pressable>;
-}
-
 export function TemplateThumbnail({ template, size = 32 }: {
   template: TemplateIdentity; size?: number;
 }) {
@@ -111,12 +94,6 @@ export function TemplateCover({ template, title, count, onPreview }: {
 }
 
 const styles = StyleSheet.create({
-  picker: { minHeight: 62, paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center',
-    gap: 8, borderRadius: 11, borderWidth: 1, overflow: 'hidden' },
-  pickerLabel: { flex: 1, fontSize: 18, fontWeight: '700' },
-  pickerArt: { width: 67, height: 44 },
-  pickerPizza: { position: 'absolute', left: 0, transform: [{ rotate: '-13deg' }] },
-  pickerDice: { position: 'absolute', right: 0, bottom: -2, transform: [{ rotate: '9deg' }] },
   thumbnail: { alignItems: 'center', justifyContent: 'center', borderColor: stickerPaper, transform: [{ rotate: '-6deg' }] },
   topicGlyph: { position: 'absolute' },
   cover: {

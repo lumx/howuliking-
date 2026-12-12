@@ -54,14 +54,13 @@ export default function HapticSettings() {
             <RowGroup>
               {categories.map(({ key, label, tryLabel, preview }) => (
                 <View key={key} style={rowStyles.category}>
-                  <View style={rowStyles.controls}>
-                    <ToggleRow label={label} value={preferences[key]} disabled={disabled && saving !== key}
-                      busy={saving === key} style={rowStyles.toggle} onChange={value => { void saveHapticPreference(key, value); }} />
-                    <Button label="Try" accessibilityLabel={tryLabel} variant="ghost" disabled={disabled} onPress={() => {
-                      previewHaptic(key);
-                      setPreviewed(key);
-                    }} />
-                  </View>
+                  <ToggleRow label={label} value={preferences[key]} disabled={disabled && saving !== key}
+                    busy={saving === key} style={rowStyles.toggle} onChange={value => { void saveHapticPreference(key, value); }}
+                    action={<Button compact icon="vibrate" label="Try" accessibilityLabel={tryLabel} variant="ghost" disabled={disabled}
+                      onPress={() => {
+                        previewHaptic(key);
+                        setPreviewed(key);
+                      }} />} />
                   {previewed === key ? <Text accessibilityLiveRegion="polite" style={rowStyles.preview}>{preview}</Text> : null}
                 </View>
               ))}
@@ -89,7 +88,6 @@ const useRowStyles = themedStyles(colors => ({
   group: { gap: spacing.sm },
   heading: { ...typography.caption, color: colors.ink, fontWeight: '700' },
   category: listRowInsets,
-  controls: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  toggle: { flex: 1, minWidth: 0, alignSelf: 'stretch', paddingVertical: spacing.sm },
+  toggle: { paddingVertical: spacing.xs },
   preview: { ...typography.caption, color: colors.muted, paddingBottom: spacing.sm },
 }));

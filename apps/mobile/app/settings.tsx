@@ -88,17 +88,18 @@ function SettingsContent() {
       <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Support</Text>
       <RowGroup>
         <>
-          <ActionRow label="Help and support" disabled={supportLink.busy}
+          <ActionRow external icon="information-outline" label="Help and support" disabled={supportLink.busy}
             onPress={() => { void supportLink.perform(() => Linking.openURL(apiBaseUrl + '/support')); }} />
           {supportLink.error && <Notice message={supportLink.error} />}
         </>
         <>
-          <ActionRow label="Privacy" disabled={privacyLink.busy}
+          <ActionRow external icon="lock-closed-outline" label="Privacy policy" disabled={privacyLink.busy}
             onPress={() => { void privacyLink.perform(() => Linking.openURL(apiBaseUrl + '/privacy')); }} />
           {privacyLink.error && <Notice message={privacyLink.error} />}
         </>
         <>
-          <ActionRow label="Terms of Use" disabled={termsLink.busy} onPress={() => {
+          <ActionRow icon="documents-outline" label="Terms of Use"
+            external={session.demoMode || session.user?.acceptedTermsVersion === termsVersion} disabled={termsLink.busy} onPress={() => {
             if (session.demoMode || session.user?.acceptedTermsVersion === termsVersion) {
               void termsLink.perform(() => Linking.openURL(apiBaseUrl + '/terms'));
             } else {
@@ -126,7 +127,7 @@ function SettingsContent() {
 const layout = StyleSheet.create({
   signedInEmail: { marginBottom: spacing.lg },
   sectionBreak: { marginTop: spacing.md },
-  heading: { marginTop: spacing.sm, marginBottom: spacing.sm },
+  heading: { marginTop: spacing.md, marginBottom: spacing.sm },
   firstHeading: { marginTop: 0 },
   accountActions: { marginTop: spacing.lg },
 });

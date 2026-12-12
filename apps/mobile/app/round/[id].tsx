@@ -37,7 +37,7 @@ import { foregroundPush } from '@/foreground-notifications';
 import { playHaptic } from '@/haptics';
 import { celebrateRound, onRoundCelebrated } from '@/local-round-celebrations';
 import { allVotesIn, justReceivedAllVotes } from '@/round-celebration';
-import { radius, roundPhotoAspectRatio, themedStyles, spacing, typography, useColors } from '@/theme';
+import { radius, themedStyles, spacing, typography, useColors } from '@/theme';
 
 const invitations = pendingInvites(AsyncStorage);
 const unknownSubmission = 'We couldn’t confirm whether your ratings were saved.';
@@ -923,6 +923,10 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
                   <Text style={styles.deadline}>{deadline}</Text>
                 </View>
                 {summary ? <RatingScoreboard summary={summary} isHost={isHost} closed={closed} /> : null}
+                {isHost && summary && summary.votedCount > 0 ? (
+                  <Button label="View ballots" variant="secondary"
+                    onPress={() => { setShowBallots(true); requestBallots.current?.(true); }} />
+                ) : null}
                 {isHost && summary && (closed || allVotesIn(summary))
                   ? <RoundHighlight questions={round.questions} summary={summary} /> : null}
               </View>
@@ -939,8 +943,10 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           {reportSent ? <Notice message="Report sent." tone="success" /> : null}
           {inviteMessage ? <Notice message={inviteMessage} tone="success" /> : null}
           {missedVoting
-            ? <ErrorState message="Voting ended before you submitted your ratings."
-                action={{ label: 'Back to Home', onPress: () => router.dismissTo('/(tabs)') }} /> : null}
+            ? <View style={styles.ballotBody}>
+                <Text style={styles.note}>This round closed before you voted.</Text>
+                <Button label="Back to Home" onPress={() => router.dismissTo('/(tabs)')} />
+              </View> : null}
           {canSeeResults && (summary || ownBallot) ? (
             <RatingSummary questions={round.questions} summary={summary}
               ownBallot={ownBallot}
@@ -950,14 +956,7 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
           {canVote ? <View style={styles.ballotBody} onLayout={() => { if (!busy && !reviewing) ballotOutcome(false); }}>
             <Divider />
             <RoundBallot questions={round.questions} scores={scores} reviewing={reviewing} disabled={busy} onScore={selectScore} />
-            {reviewing ? <View style={styles.ballotNote}>
-              <Text style={styles.deadline}>{hostName} can see your name and scores.</Text>
-            </View> : null}
           </View> : null}
-          {isHost && summary && summary.votedCount > 0 ? <ActionFooter>
-            <Button label="View ballots" variant="secondary"
-              onPress={() => { setShowBallots(true); requestBallots.current?.(true); }} />
-          </ActionFooter> : null}
           {canVote ? (
             <ActionFooter>
               {ballotReadFailed ? <Notice message="Couldn’t check for a saved submission on this device."
@@ -967,7 +966,9 @@ function RoundDetail({ id, sessionId, accountId, pushInvite, readNotificationId,
               {reviewing && actionError && actionError !== unknownSubmission ? <Notice message={actionError} /> : null}
               {showRatingErrors && !reviewing && !answered && <FieldError
                 message={unanswered <= 1 ? 'Rate the remaining question.' : `Rate the remaining ${unanswered} questions.`} />}
-              <Button label={reviewing ? submitLabel : 'Review ratings'}
+              {reviewing ? <Text style={styles.disclosure}><Text style={styles.host}>{hostName}</Text> can see your name and scores.</Text>
+                : <Text style={styles.progress}>{round.questions.length - unanswered} of {round.questions.length} rated</Text>}
+              <Button label={reviewing ? submitLabel : 'Review ratings'} variant={!reviewing && !answered ? 'secondary' : 'primary'}
                 testID={reviewing ? testIds.ballot.submit : testIds.ballot.review}
                 onPress={reviewing ? checkingSubmission ? checkSubmission : submit : () => {
                   if (!answered) { setShowRatingErrors(true); return; }
@@ -1030,13 +1031,12 @@ function RoundPhoto({ assetId, sessionId, compact, onOpen, demoPhoto }: {
   const previewStyle = compact ? styles.compactPreview : styles.preview;
   const imageProps: ImageProps = {
     accessible: !onOpen, accessibilityLabel: onOpen ? undefined : 'Round photo', accessibilityRole: 'image',
-    resizeMode: compact ? 'cover' : 'contain', style: [styles.photo, onOpen ? previewStyle : { height: viewerHeight }],
+    resizeMode: onOpen ? 'cover' : 'contain', style: [styles.photo, onOpen ? previewStyle : { height: viewerHeight }],
     onLoad: onOpen ? undefined : ({ nativeEvent: { source } }) => {
       if (source.width > 0 && source.height > 0) setAspectRatio(source.width / source.height);
     },
   };
-  const image = demoPhoto ? <Image {...imageProps} source={demoPhoto}
-    style={[imageProps.style, onOpen && !compact && styles.demoPreview]} /> : <AuthenticatedImage {...imageProps}
+  const image = demoPhoto ? <Image {...imageProps} source={demoPhoto} /> : <AuthenticatedImage {...imageProps}
     assetId={assetId} sessionId={sessionId} variant={compact ? 'THUMBNAIL' : undefined}
     fallback={(status, retry) => (
       <View style={[styles.photoPlaceholder, onOpen ? previewStyle : styles.fullPlaceholder]}>
@@ -1053,6 +1053,7 @@ function RoundPhoto({ assetId, sessionId, compact, onOpen, demoPhoto }: {
     <Pressable style={compact ? styles.compactPhotoFrame : styles.photoFrame} onPress={onOpen}
       accessibilityRole="button" accessibilityLabel="Open full-size photo">
       {image}
+      <View style={styles.viewPhoto}><GalleryIcon name="eye-outline" size={16} color="#fff" /></View>
     </Pressable>
   );
 }
@@ -1071,16 +1072,17 @@ const useStyles = themedStyles((colors) => ({
   occasion: { ...typography.title, fontSize: 27, lineHeight: 30, letterSpacing: Platform.OS === 'android' ? 0 : -1.5, color: colors.ink, fontWeight: '800' },
   byline: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.ink },
   deadline: { ...typography.caption, color: colors.muted },
-  ballotNote: { padding: spacing.md, backgroundColor: colors.paper, borderRadius: radius.control },
-  preview: { width: '100%', aspectRatio: roundPhotoAspectRatio },
-  // Let the preview aspect ratio determine the height of the bundled image.
-  demoPreview: { height: undefined },
-  compactPreview: { width: 48, height: 48 },
+  host: { fontWeight: '700' },
+  disclosure: { ...typography.body, color: colors.ink, marginBottom: spacing.sm },
+  progress: { ...typography.caption, color: colors.ink, fontWeight: '600', textAlign: 'center' },
+  preview: { width: '100%', height: 156 },
+  compactPreview: { width: 84, height: 72 },
   photo: { width: '100%' },
   photoFrame: { borderRadius: 6, overflow: 'hidden', backgroundColor: colors.inset },
+  viewPhoto: { position: 'absolute', right: 3, bottom: 3, borderRadius: 6, backgroundColor: 'rgba(0,0,0,0.68)', padding: 3 },
   compactPhotoFrame: { borderRadius: radius.control - spacing.xs, overflow: 'hidden', backgroundColor: colors.inset },
   photoPlaceholder: { justifyContent: 'center', alignItems: 'center', padding: spacing.sm, backgroundColor: colors.inset },
   fullPlaceholder: { minHeight: 160 },
-  title: { ...typography.title, fontSize: 39, lineHeight: 43, letterSpacing: Platform.OS === 'android' ? 0 : -2.5, fontWeight: '800', color: colors.ink },
+  title: { ...typography.title, fontSize: 32, lineHeight: 37, letterSpacing: Platform.OS === 'android' ? 0 : -1.1, fontWeight: '800', color: colors.ink },
   note: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
 }));

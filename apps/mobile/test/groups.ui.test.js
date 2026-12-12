@@ -25,7 +25,7 @@ jest.doMock("@/components/ui", () => {
   const ActionFooter = ({ children }) => children, KeyboardLayout = ActionFooter, Screen = ActionFooter;
   const Header = () => null, ScreenHeader = Header, SearchField = Header, SearchEmpty = Header,
       SearchToggleButton = Header, TextField = Header;
-  return { Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice, ErrorState: Notice, ActionFooter, KeyboardLayout, Screen, Divider: () => null, FormSection: ActionFooter, Header, ScreenHeader, SearchField, SearchEmpty, SearchToggleButton, TextField };
+  return { useFooterLayout: () => ({ scrollFooter: false }), Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice, ErrorState: Notice, ActionFooter, KeyboardLayout, Screen, Divider: () => null, FormSection: ActionFooter, Header, ScreenHeader, SearchField, SearchEmpty, SearchToggleButton, TextField };
 });
 jest.doMock("@/use-directory", () => ({ useDirectory: (kind, _q, enabled) => ({ items: kind === 'groups' && enabled ? fixture.groups : [] }), PageControls: () => null }));
 jest.doMock("@/api", () => ({ api: { clients: () => ({ groups: { getGroup: params => fixture.read(params.id) } }) }, isApiSessionCurrent: id => id === fixture.session.sessionId }));

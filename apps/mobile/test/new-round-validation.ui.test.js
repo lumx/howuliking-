@@ -80,7 +80,7 @@ jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => fixture.draft,
     }, clearRoundDraft: async id => { fixture.clearedDraft = id; }, deleteDraftPhoto: photo => { if (photo) fixture.deletedPhotos.push(photo.uri); }, copyDraftPhoto: async (_id, uri) => ({name: 'picked.jpg', uri}), draftPhoto: (_id, name) => name && name !== 'missing.jpg' ? {uri:'file:///' + name} : undefined }));
 jest.doMock("@/components/main-tab-bar", () => ({ ComposerTabBar: () => null }));
 jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
-jest.doMock("@/components/template-art", () => ({ TemplatePickerButton: props => { fixture.buttons.set("Use a template", props); return null; } }));
+
 jest.doMock("@/components/gallery-art", () => ({ Bulletin: () => null, GalleryBack: props => { fixture.back = props; return null; }, Sticker: () => null }));
 jest.doMock("@/components/account-loading-screen", () => ({ AccountLoadingScreen: () => null }));
 jest.doMock("@/components/done-button", () => ({ DoneButton: () => null, exitScreen: null }));
@@ -97,7 +97,7 @@ jest.doMock("@/components/dialog", () => {
   return { Dialog };
 });
 jest.doMock("@/components/photo-framing-editor", () => ({ CropPreview: () => null, usePhotoSize: () => ({}) }));
-jest.doMock("@/components/round-photo-editor", () => ({ RoundPhotoEditor: props => { fixture.framing = props; return null; } }));
+jest.doMock("@/components/round-photo-editor", () => ({ RoundPhotoEditor: props => { fixture.framing = props; props.ref.current = { collapse() { fixture.photoCollapses++; } }; return null; } }));
 jest.doMock("@/components/photo-progress-bar", () => ({ PhotoProgressBar: () => null, RoundProgressRing: () => null, PhotoProgressSummary: jest.requireActual("../src/components/photo-progress-bar.tsx").PhotoProgressSummary }));
 jest.doMock("@/components/recipient-picker", () => {
   const { createElement, Fragment } = require("react");
@@ -127,7 +127,8 @@ jest.doMock("@/components/ui", () => {
         measureFooter: ({nativeEvent}) => setFooter(nativeEvent.layout.height),
       };
     }
-  function Input({ref, accessibilityLabel, onChangeText}) {
+  function Input({ref, accessibilityLabel, onChangeText, onFocus}) {
+      fixture.questionFocus.set(accessibilityLabel, onFocus);
       fixture.questionInputs.set(accessibilityLabel, onChangeText);
       useImperativeHandle(ref, () => ({ focus() { fixture.focusedQuestion = accessibilityLabel; } }));
       return null;
@@ -160,6 +161,8 @@ async function openDraft(draft = {}, upload = {}, overrides = {}) {
     fields: new Map(),
     buttons: new Map(),
     questionInputs: new Map(),
+    questionFocus: new Map(),
+    photoCollapses: 0,
     scrolls: [],
     drags: 0,
     ...overrides,
@@ -184,6 +187,24 @@ test('a shrinking composer viewport brings the focused title above the keyboard'
   resize(712);
   resize(424);
   assert.deepEqual(fixture.scrolls, [{ offset: 128, animated: true }]);
+});
+
+test('the composer scrolls the active photo caption above the iOS keyboard', async () => {
+  jest.replaceProperty(require('react-native').Platform, 'OS', 'ios');
+  const headerView = {};
+  await openDraft({ photoName: 'picked.jpg' }, {}, { headerView, titleInput: { isFocused: () => false } });
+  assert.equal(fixture.keyboardOffset, 24);
+  fixture.framing.captionRef.current = {
+    isFocused: () => true,
+    measureLayout(relativeTo, done) {
+      assert.equal(relativeTo, headerView);
+      done(0, 435, 280, 48);
+    },
+  };
+  const resize = height => fixture.questionList.onLayout({ nativeEvent: { layout: { height } } });
+  resize(712);
+  resize(424);
+  assert.deepEqual(fixture.scrolls, [{ offset: 75, animated: true }]);
 });
 
 test('Choose friends exposes missing round fields before changing steps', async () => {
@@ -330,7 +351,7 @@ test('Send round explains a missing audience and starts one valid round after se
   assert.ok(fixture.errors.includes('Choose at least one friend.'));
   assert.equal(fixture.uploads.length, 0);
   await act(async () => fixture.picker.setFriendIds(['friend']));
-  await act(async () => fixture.buttons.get('Send round').onPress());
+  await act(async () => fixture.buttons.get('Send to 1 friend').onPress());
   assert.equal(fixture.uploads.length, 1);
   assert.deepEqual(fixture.uploads[0][1], ['friend']);
   assert.equal(fixture.uploads[0][0].questions[0].prompt, 'How does it look?');
@@ -353,8 +374,8 @@ test('an audience issue disables Send round until the selection can be verified'
       assert.equal(fixture.uploads.length, 0);
 
       await act(async () => fixture.picker.setFriendIds(['friend']));
-      assert.equal(fixture.buttons.get('Send round').disabled, false);
-      await act(async () => fixture.buttons.get('Send round').onPress());
+      assert.equal(fixture.buttons.get('Send to 1 friend').disabled, false);
+      await act(async () => fixture.buttons.get('Send to 1 friend').onPress());
       assert.deepEqual(fixture.uploads.map(([, ids]) => ids), [['friend']]);
     } finally { await app.close(); }
   }
@@ -484,6 +505,18 @@ test('a demo account can choose and save a framed photo locally', async () => {
   assert.equal(fixture.saved.photoThumbnailName, undefined);
   assert.deepEqual(fixture.uploads, []);
   assert.deepEqual(fixture.saved.photoFrame, frame);
+  assert.equal(fixture.photoCollapses, 0);
+  fixture.fields.get('Round title').onFocus();
+  assert.equal(fixture.photoCollapses, 1);
+  assert.deepEqual(fixture.framing.initialFrame, frame);
+});
+
+test('opening the deadline or focusing a question collapses the photo controls', async () => {
+  await openDraft({ photoName: 'picked.jpg', questions: [{ id: 'song', prompt: 'Song', position: 0 }] });
+  fixture.deadline.onOpen();
+  assert.equal(fixture.photoCollapses, 1);
+  fixture.questionFocus.get('Question 1')();
+  assert.equal(fixture.photoCollapses, 2);
 });
 
 test('an unreadable replacement leaves the saved source and its caption intact', async () => {
@@ -519,7 +552,7 @@ test('the saved source, framing, drawing, and timer are passed to preparation on
   assert.equal(fixture.saved.votingDurationMinutes, 20);
   await act(async () => fixture.buttons.get('Choose friends').onPress());
   assert.deepEqual(fixture.uploads, []);
-  await act(async () => fixture.buttons.get('Send round').onPress());
+  await act(async () => fixture.buttons.get('Send to 1 friend').onPress());
   assert.equal(fixture.uploads.length, 1);
   assert.equal(fixture.uploads[0][0].photoName, 'picked.jpg');
   assert.deepEqual(fixture.uploads[0][0].photoFrame, frame);
@@ -534,7 +567,7 @@ test('legacy prepared drafts can send after audience review', async () => {
   });
   await act(async () => fixture.buttons.get('Choose friends').onPress());
   assert.deepEqual(fixture.uploads, []);
-  await act(async () => fixture.buttons.get('Send round').onPress());
+  await act(async () => fixture.buttons.get('Send to 1 friend').onPress());
   assert.equal(fixture.uploads.length, 1);
   assert.equal(fixture.uploads[0][0].photoDetailName, 'first-detail.jpg');
 });
@@ -571,7 +604,7 @@ test('sending from the demo composer saves a local round and displays its receip
     },
   });
   await act(async () => fixture.buttons.get('Choose friends').onPress());
-  await act(async () => fixture.buttons.get('Send round').onPress());
+  await act(async () => fixture.buttons.get('Send to 2 friends').onPress());
   assert.deepEqual(publications, [{ key: 'pizza-draft', photo: 'pizza.jpg', friends: ['p-1', 'p-2'] }]);
   assert.deepEqual(fixture.uploads, []);
   assert.equal(fixture.clearedDraft, 'me');

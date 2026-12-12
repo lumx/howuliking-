@@ -3,13 +3,20 @@ import { ActivityIndicator, AppState, Text } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { CreatorModerationApi, type CreatorDecision } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
-import { Button, ErrorState, Notice, ScreenHeader, ScrollScreen, TextField } from '@/components/ui';
+import { ActionRow } from '@/components/action-row';
+import { Button, ErrorState, Notice, RowGroup, ScreenHeader, ScrollScreen, TextField } from '@/components/ui';
 import { exitScreen } from '@/components/done-button';
 import { useMarkActivityAfterLoad } from '@/activity-read';
 import { moderationReturnPath } from '@/auth-return';
 import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
+
+// The generated client may predate the optional warnings endpoint.
+type CreatorWarning = { id: string; issuedAt: Date; message: string };
+type ModerationClient = CreatorModerationApi & {
+  listMyModerationWarnings?(options: RequestInit): Promise<CreatorWarning[]>;
+};
 
 const surfaces = { ROUND: 'Round', AVATAR: 'Profile photo', PHOTO: 'Round photo', TEMPLATE: 'Shared template' };
 const states = { REMOVED: 'Removed', PENDING: 'Appeal awaiting review', UPHELD: 'Removal upheld', OVERTURNED: 'Removal overturned' };
@@ -24,10 +31,11 @@ export default function ModerationDecisions() {
 }
 
 function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; id?: string; readNotificationId?: string }) {
-  const client = useMemo(() => new CreatorModerationApi(createApiConfiguration({ sessionId })), [sessionId]);
+  const client: ModerationClient = useMemo(() => new CreatorModerationApi(createApiConfiguration({ sessionId })), [sessionId]);
   const router = useRouter();
   const styles = useSettingsStyles();
   const [items, setItems] = useState<CreatorDecision[]>();
+  const [warnings, setWarnings] = useState<CreatorWarning[]>([]);
   const [failed, setFailed] = useState(false);
   const visible = useRef(false);
   const [cursor, setCursor] = useState<string>();
@@ -47,6 +55,7 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
       nextRequest.current?.abort();
       nextRequest.current = null;
       setItems(undefined);
+      setWarnings([]);
       setCursor(undefined);
       setPaging(false);
       setPageFailed(false);
@@ -61,6 +70,14 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
       const { signal } = request;
       setItems(undefined);
       setFailed(false);
+      setWarnings([]);
+      if (!id && client.listMyModerationWarnings) {
+        void client.listMyModerationWarnings({ signal }).then(rows => {
+          if (!signal.aborted && isApiSessionCurrent(sessionId)) setWarnings(rows);
+        }).catch(() => {
+          // Older servers only expose the decisions list. Keep appeals available.
+        });
+      }
       async function read() {
         if (id) {
           const decision = await client.getMyModerationDecision({ id }, { signal });
@@ -132,8 +149,10 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
     if (visible.current && isApiSessionCurrent(sessionId)) { setItems([updated]); setNote(''); }
   });
 
-  return <ScrollScreen keyboard>
-    <ScreenHeader title={item?.roundTitle || (id ? 'Moderation decision' : 'Moderation decisions')} back={{ onPress: () => exitScreen(router, '/settings') }} />
+  return <ScrollScreen keyboard accent="moderation">
+    <ScreenHeader banner="moderation" title={item?.roundTitle || (id ? 'Moderation decision' : 'Moderation decisions')} back={{ onPress: () => exitScreen(router, '/settings') }} />
+    {warnings.map(warning => <Notice key={warning.id}
+      message={`Policy warning · ${warning.issuedAt.toLocaleDateString()}\n${warning.message}`} />)}
     {failed ? <ErrorState message="Couldn’t load your moderation decisions." action={{ label: 'Try again', onPress: refresh }} />
       : !items ? <ActivityIndicator /> : item ? <>
         <Text style={styles.name}>{surfaces[item.surface]} · {states[item.state]}</Text>
@@ -142,20 +161,21 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
           onPress={() => router.push({ pathname: '/round/[id]', params: { id: item.roundId! } })} />}
         {item.resolution && <Text style={styles.detail}>{item.resolution}</Text>}
         {item.state === 'REMOVED' && (item.appealUntil.getTime() > now ? <>
-          <Text style={styles.detail}>If this decision was a mistake, you can request a human review by {item.appealUntil.toLocaleDateString()}.</Text>
+          <Text style={styles.detail}>Request a human review by {item.appealUntil.toLocaleDateString()}.</Text>
           <TextField label="Explanation (optional)" multiline maxLength={1000} value={note} onChangeText={setNote} />
           <Button label="Request review" disabled={busy} onPress={appeal} />
         </> : <Text style={styles.detail}>The appeal window has ended.</Text>)}
       </> : items.length ? <>
-        {items.map(row => <Button key={row.id}
-        label={[row.roundTitle, surfaces[row.surface], states[row.state], row.decidedAt.toLocaleDateString(),
-          row.state === 'REMOVED' && row.appealUntil.getTime() > now && 'Appeal by ' + row.appealUntil.toLocaleDateString()]
-          .filter(Boolean).join(' · ')}
-        onPress={() => router.push({ pathname: '/moderation-decisions', params: { id: row.id } })} />)}
+        <RowGroup>{items.map(row => <ActionRow key={row.id}
+          label={row.roundTitle || surfaces[row.surface]}
+          detail={[row.roundTitle && surfaces[row.surface], states[row.state], row.decidedAt.toLocaleDateString(),
+            row.state === 'REMOVED' && row.appealUntil.getTime() > now && 'Appeal by ' + row.appealUntil.toLocaleDateString()]
+            .filter(Boolean).join(' · ')}
+          onPress={() => router.push({ pathname: '/moderation-decisions', params: { id: row.id } })} />)}</RowGroup>
         {cursor && <Button label={paging ? 'Loading…' : pageFailed ? 'Retry loading older decisions' : 'Load older decisions'}
           variant="secondary" disabled={paging} onPress={() => void loadMore()} />}
       </>
-      : <Text style={styles.detail}>You have no moderation decisions.</Text>}
+      : warnings.length ? null : <Text style={styles.detail}>You have no moderation decisions.</Text>}
     {error && <Notice message={error} />}
   </ScrollScreen>;
 }

@@ -57,7 +57,7 @@ export function SafetyReportDialog({ type, target, onClose, onSent, onUnavailabl
       if (live.current) setBusy(false);
     }
   }
-  return <Dialog title={`Report this ${type.toLowerCase()}`} onClose={() => { if (!sending.current) onClose(); }}>
+  return <Dialog message={type === 'TEMPLATE' ? 'Choose a reason. If a photo is involved, describe where it appears.' : 'Choose a reason.'} title={`Report this ${type.toLowerCase()}`} onClose={() => { if (!sending.current) onClose(); }}>
     <View accessibilityRole="radiogroup" accessibilityLabel="Reason for reporting">
       <RowGroup>
         {reasons.map(option => <ChoiceRow key={option.category} label={option.label} role="radio"

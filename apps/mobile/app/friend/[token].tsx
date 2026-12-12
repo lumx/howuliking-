@@ -8,6 +8,7 @@ import { exitScreen } from '@/components/done-button';
 import { api, isApiSessionCurrent, type Person } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { themedStyles, spacing, typography, useColors } from '@/theme';
+import { demoPeople } from '@/demo-data';
 import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';
 
@@ -63,7 +64,12 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
       setLoadError(undefined);
       setWorking(false);
       accepting.current = false;
-      if (!foreground || !sessionId || demoMode) return;
+      if (!foreground) return;
+      if (demoMode) {
+        setSender(demoPeople[0]);
+        return;
+      }
+      if (!sessionId) return;
       const controller = new AbortController();
       activeRead.current = controller;
       const current = () => !controller.signal.aborted && isApiSessionCurrent(sessionId);

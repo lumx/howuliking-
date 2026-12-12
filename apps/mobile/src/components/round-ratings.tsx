@@ -5,8 +5,8 @@ import { maxScore, StarPicker } from '@/components/star-score';
 import { Divider, RowGroup } from '@/components/ui';
 import { testIds } from '@/test-ids';
 import { listRowInsets, radius, themedStyles, spacing, typography, useColors } from '@/theme';
+import { averageFormat } from '@/score-format';
 
-const averageFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 type Questions = Round['questions'];
 type Summary = NonNullable<RoundResults['summary']>;
 
@@ -68,18 +68,24 @@ export function RatingScoreboard({ summary, isHost, closed }: { summary: Summary
   const participation = summary.invitedCount === 1 ? 'invited friend voted' : 'invited friends voted';
   // Voters reach results with a saved ballot, even while the summary worker is catching up.
   const countPending = !isHost && summary.votedCount === 0;
+  if (summary.average == null) return <View style={styles.pendingSummary}>
+    <Divider />
+    <View style={styles.pendingRow}>
+      <Text style={styles.summaryTitle}>{isHost ? 'No ratings yet' : 'Your ballot · Saved'}</Text>
+      {countPending ? <Text style={styles.note}>Updating count…</Text> :
+        <Text style={styles.metricLabel}>{summary.votedCount} of {summary.invitedCount} voted</Text>}
+    </View>
+    {!isHost && <Text style={styles.note}>
+      {closed ? 'Fewer than three friends voted. Group averages stay private.' : 'Group averages need three votes.'}
+    </Text>}
+  </View>;
   return (
     <View>
       <Divider />
       <View style={[styles.scoreboard, stacked && styles.stackedScoreboard]}>
         <View style={[styles.metric, !stacked && styles.metricColumn]}>
-          {summary.average != null ? <>
-            <Text style={styles.metricLabel}>Overall average</Text>
-            <RatingValue score={summary.average} label="Overall average" average prominent testID={testIds.results.overall} />
-          </> : isHost ? <Text style={styles.summaryTitle}>No ratings yet</Text> : <>
-            <Text style={styles.metricLabel}>Your ballot</Text>
-            <Text style={styles.summaryTitle}>Saved</Text>
-          </>}
+          <Text style={styles.metricLabel}>Overall average</Text>
+          <RatingValue score={summary.average} label="Overall average" average prominent testID={testIds.results.overall} />
         </View>
         <View style={[styles.metric, !stacked && styles.metricColumn]}>
           <Text style={styles.metricLabel}>Participation</Text>
@@ -88,9 +94,6 @@ export function RatingScoreboard({ summary, isHost, closed }: { summary: Summary
               <Text style={styles.count}>{summary.votedCount} of {summary.invitedCount}</Text>
               <Text style={styles.note}>{participation}</Text>
             </View>}
-          {!isHost && summary.average == null && <Text style={styles.note}>
-            {closed ? 'Fewer than three friends voted. Group averages stay private.' : 'Group averages need three votes.'}
-          </Text>}
         </View>
       </View>
     </View>
@@ -188,6 +191,8 @@ const useStyles = themedStyles((colors) => ({
   selection: { ...typography.caption, color: colors.muted },
   selectionColumn: { maxWidth: '45%', textAlign: 'right' },
   ratingValue: { ...typography.caption, color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  pendingSummary: { gap: spacing.sm },
+  pendingRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm },
   scoreboard: { paddingTop: spacing.md, flexDirection: 'row', gap: spacing.md },
   stackedScoreboard: { flexDirection: 'column' },
   metric: { gap: spacing.xs },

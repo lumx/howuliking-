@@ -19,18 +19,17 @@ export default function AnalyticsSettings() {
       <ScrollScreen accent="analytics">
         <ScreenHeader banner="analytics" title="Product analytics"
           back={{ onPress: () => exitScreen(router, '/settings') }} />
-        <Text style={styles.detail}>{productNotice}</Text>
-        {analytics.pending ? <>
-          <Text accessibilityLiveRegion="polite" style={styles.detail}>Waiting to confirm withdrawal.</Text>
-          <ActionFooter><Button label="Retry withdrawal" variant="secondary" disabled={analytics.busy} onPress={analytics.refresh} /></ActionFooter>
-        </> : available ? <>
-          <Text accessibilityLiveRegion="polite" style={styles.detail}>{analytics.choice?.enabled ? 'On for this account.' : 'Off for this account.'}</Text>
-          <ActionFooter>
-            <Button label={analytics.choice?.enabled ? 'Turn off and erase analytics' : 'Allow analytics'}
-              variant="secondary" disabled={analytics.busy} onPress={() => analytics.decide(!analytics.choice?.enabled)} />
-          </ActionFooter>
-        </> : demoMode || analytics.choice ? <Text style={styles.detail}>Product analytics is unavailable for this account.</Text>
+        {analytics.pending ? <Text accessibilityLiveRegion="polite" style={styles.name}>Waiting to confirm withdrawal.</Text>
+          : available ? <Text accessibilityLiveRegion="polite" style={styles.name}>{analytics.choice?.enabled ? 'On for this account.' : 'Off for this account.'}</Text>
+          : demoMode || analytics.choice ? <Text style={styles.detail}>Product analytics is unavailable for this account.</Text>
           : !analytics.error ? <ActivityIndicator accessibilityLabel="Checking analytics preference" /> : null}
+        <Text style={styles.detail}>{productNotice}</Text>
+        {analytics.pending ? <ActionFooter>
+          <Button label="Retry withdrawal" variant="secondary" disabled={analytics.busy} onPress={analytics.refresh} />
+        </ActionFooter> : available ? <ActionFooter>
+          <Button label={analytics.choice?.enabled ? 'Turn off and erase analytics' : 'Allow analytics'}
+            variant="secondary" disabled={analytics.busy} onPress={() => analytics.decide(!analytics.choice?.enabled)} />
+        </ActionFooter> : null}
         {analytics.error && <Notice message={analytics.error}
           action={analytics.pending ? undefined : { label: 'Retry', onPress: analytics.refresh }} />}
       </ScrollScreen>

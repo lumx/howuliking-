@@ -20,7 +20,10 @@ jest.doMock('@/components/done-button', () => ({ exitScreen: () => {} }));
 jest.doMock('@/settings-action', () => ({
   useSettingsAction: () => ({ perform: action => action() }), useSettingsStyles: () => ({}),
 }));
+jest.doMock('@/components/action-row', () => ({ ActionRow: props => { fixture.row = props; return null; } }));
 jest.doMock('@/components/ui', () => ({
+  Notice: ({ message }) => { fixture.text.push(message); return null; },
+  RowGroup: ({ children }) => children,
   ScrollScreen: ({ children }) => children, ScreenHeader: () => null,
   TextField: props => { fixture.field = props; return null; },
   Button: props => { fixture.button = props; return null; },
@@ -32,6 +35,7 @@ jest.doMock('@howuliking/api-client', () => ({
       return { raw: { headers: { get: () => cursor ? null : 'next' } },
         value: async () => [{ ...fixture.item, id: cursor || 'first', roundTitle: cursor ? 'Older' : 'Recent' }] };
     }
+    async listMyModerationWarnings() { return fixture.warnings ?? []; }
     async getMyModerationDecision() { return fixture.item; }
     async appealMyModerationDecision(request) {
       fixture.request = request;
@@ -99,6 +103,20 @@ test('load older decisions follows the server cursor and shows the right title',
     assert.equal(fixture.button.label, 'Load older decisions');
     await act(async () => fixture.button.onPress());
     assert.equal(fixture.cursor, 'next');
-    assert.match(fixture.button.label, /Older · Round · Removed .*Appeal by/);
+    assert.equal(fixture.row.label, 'Older');
+    assert.match(fixture.row.detail, /Round · Removed .*Appeal by/);
   } finally { fixture.params = undefined; await page.close(); }
+});
+
+test('policy warnings appear on the list and clear when the app leaves the foreground', async () => {
+  fixture.text = [];
+  fixture.params = {};
+  fixture.warnings = [{ id: 'notice', issuedAt: new Date(), message: 'Please ask permission first.' }];
+  const page = await mountProvider(Screen, () => undefined);
+  try {
+    assert.ok(fixture.text.some(line => line.includes('Please ask permission first.')));
+    fixture.text = [];
+    await act(async () => fixture.appState('background'));
+    assert.equal(fixture.text.length, 0);
+  } finally { fixture.params = undefined; fixture.warnings = undefined; await page.close(); }
 });

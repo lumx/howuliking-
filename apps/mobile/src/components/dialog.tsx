@@ -42,7 +42,7 @@ export function AppDialog({ title, titleAction, message, onClose, onDismiss, vis
     </View>
     {message ? <Text style={styles.message} accessibilityLiveRegion={fixedHeader ? 'polite' : undefined}>{message}</Text> : null}
   </>;
-  const close = <Button label={closeLabel} variant="ghost" onPress={onClose} />;
+  const close = <Button label={closeLabel} variant={fixedHeader ? 'secondary' : 'ghost'} onPress={onClose} />;
   return (
     <Modal transparent visible={visible} onRequestClose={onClose} onDismiss={onDismiss} onShow={() => {
       if (heading.current) {

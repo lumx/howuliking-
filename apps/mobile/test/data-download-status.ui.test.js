@@ -81,7 +81,7 @@ test('checking the same request shows progress and confirms the completed check'
   expect(screen.getByText(/^Last checked at/)).toBeOnTheScreen();
   expect(mockReadStatus).toHaveBeenCalledTimes(2);
   await fireEvent.press(screen.getByRole('button', { name: 'Check status' }));
-  expect(await screen.findByText(/We sent the download email/)).toBeOnTheScreen();
+  expect(await screen.findByText(/Open the download link in your email/)).toBeOnTheScreen();
   expect(screen.getByRole('button', { name: 'Resend download email' })).toBeEnabled();
   expect(screen.queryByText(/^Last checked at/)).toBeNull();
 });
