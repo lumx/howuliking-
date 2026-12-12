@@ -267,6 +267,7 @@ class MediaUploads {
                 .param("kind", payload.input().getKind().name()).param("observe", observation != null && !reviews.enabled())
                 .param("observation", observation == null ? null : json.writeValueAsString(observation)).update();
 
+        if (observation != null && !reviews.enabled()) reviews.photoPublished();
         reviews.enqueue(payload.input().getKind() == MediaUploadKind.ROUND ? "PHOTO" : "AVATAR",
                 claim.token(), 1, claim.owner());
         var intention = payload.input().getRound();

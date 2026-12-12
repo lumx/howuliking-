@@ -9,7 +9,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** The worker reads one immutable asset or the exact published text revision. */
 class ReviewEvaluator {
-    record Job(UUID id, String surface, UUID target, long revision, long rules, UUID lease) {}
+    record Job(UUID id, String surface, UUID target, long revision, long rules, UUID lease, String previousEvidence) {}
     record Verdict(String state, String reason, String evidence, String reviewedText) {
         static Verdict stale() { return new Verdict("STALE", null, null, null); }
     }
@@ -98,7 +98,8 @@ class ReviewEvaluator {
                         "main".equals(row.getString(2)), "main".equals(row.getString(3)), row.getBoolean(4))).optional();
         if (asset.isEmpty()) return Verdict.stale();
         var variants = new java.util.LinkedHashMap<String, ModerationPhotoVariantEvidence>();
-        var main = variant(job.target(), false, PreparedJpeg.detail(round), asset.get().approved());
+        var previous = PhotoChecks.previous(json, job.previousEvidence());
+        var main = variant(job.target(), false, PreparedJpeg.detail(round), asset.get().approved(), previous.get("main"));
         variants.put("main", main.evidence());
         String reason = main.reason();
         boolean incomplete = main.incomplete();
@@ -106,7 +107,7 @@ class ReviewEvaluator {
             if (asset.get().derived()) variants.put("thumbnail", new ModerationPhotoVariantEvidence().derivedFrom("main"));
             else if (asset.get().identical()) variants.put("thumbnail", new ModerationPhotoVariantEvidence().sameAs("main"));
             else {
-                var thumbnail = variant(job.target(), true, PreparedJpeg.ROUND_THUMBNAIL, asset.get().approved());
+                var thumbnail = variant(job.target(), true, PreparedJpeg.ROUND_THUMBNAIL, asset.get().approved(), previous.get("thumbnail"));
                 variants.put("thumbnail", thumbnail.evidence());
                 if (reason == null) reason = thumbnail.reason();
                 incomplete |= thumbnail.incomplete();
@@ -120,41 +121,27 @@ class ReviewEvaluator {
     private record Asset(boolean approved, boolean derived, boolean identical, boolean hasThumbnail) {}
     private record Variant(ModerationPhotoVariantEvidence evidence, String reason, boolean incomplete) {}
 
-    private Variant variant(UUID target, boolean thumbnail, PreparedJpeg variant, boolean approved) {
+    private Variant variant(UUID target, boolean thumbnail, PreparedJpeg variant, boolean approved,
+                            ModerationPhotoVariantEvidence previous) {
         byte[] bytes;
         try {
             bytes = storage.observationBytes(target, thumbnail, variant, approved);
         } catch (RuntimeException unavailable) {
-            return new Variant(new ModerationPhotoVariantEvidence().outcome("not_checked"), null, true);
+            return new Variant(previous != null ? previous : new ModerationPhotoVariantEvidence().outcome("not_checked"), null, true);
         }
-        ImageObservation image;
-        try {
-            image = images.observeBytes(bytes);
-        } catch (RuntimeException unavailable) {
-            image = new ImageObservation(false, false, List.of());
-        }
-        VisualShadow.Result observation;
-        try {
-            observation = visual.check(thumbnail ? "thumbnail" : "main", bytes, image);
-        } catch (RuntimeException unavailable) {
-            observation = new VisualShadow.Result(new VisualShadow.SingGuardResult("incomplete", null), "ocr_failed");
-        }
-        var guard = observation.singGuard().verdict();
-        var reason = switch (guard) {
+        var main = PhotoChecks.run(thumbnail ? "thumbnail" : "main", bytes, () -> images.observeBytes(bytes),
+                images.configured() ? "unavailable" : "disabled", visual, previous);
+        var gate = main.getOpenModerate();
+        var reason = switch (main.getSingGuard()) {
             case "sexual_activity" -> "The photo was flagged for sexual activity.";
             case "gore" -> "The photo was flagged for graphic injury.";
-            default -> image.checked() && !image.safe()
-                    ? image.categories().isEmpty() ? "The image checker flagged the photo under the image policy."
-                    : "The image checker flagged the photo for " + String.join(", ", image.categories()).replace('_',' ') + "."
+            default -> "flag".equals(gate.getOutcome())
+                    ? gate.getCategories() == null || gate.getCategories().isEmpty() ? "The image checker flagged the photo under the image policy."
+                    : "The image checker flagged the photo for " + String.join(", ", gate.getCategories()).replace('_',' ') + "."
                     : null;
         };
-        String unchecked = images.configured() ? "unavailable" : "disabled";
-        var gate = new ModerationImageEvidence().outcome(!image.checked() ? unchecked : image.safe() ? "allow" : "flag")
-                .categories(image.categories()).scores(image.scores());
-        var main = new ModerationPhotoVariantEvidence().openModerate(gate).singGuard(guard)
-                .singGuardVerdictScore(observation.singGuard().score()).ocr(observation.ocr());
-        boolean incomplete = (images.configured() && !image.checked()) || !List.of("allow","disabled").contains(guard)
-                || !List.of("read","empty","disabled").contains(observation.ocr());
+        boolean incomplete = "unavailable".equals(gate.getOutcome()) || !List.of("allow","disabled").contains(main.getSingGuard())
+                || !List.of("read","empty","disabled").contains(main.getOcr());
         return new Variant(main, reason, incomplete);
     }
 }

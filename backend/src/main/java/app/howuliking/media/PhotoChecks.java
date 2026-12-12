@@ -1,0 +1,74 @@
+package app.howuliking.media;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.function.Supplier;
+
+import app.howuliking.generated.model.ModerationImageEvidence;
+import app.howuliking.generated.model.ModerationPhotoEvidence;
+import app.howuliking.generated.model.ModerationPhotoVariantEvidence;
+import tools.jackson.databind.ObjectMapper;
+
+/** Independent providers share one bounded JPEG. Only the same leased item's evidence can be reused. */
+final class PhotoChecks {
+    private PhotoChecks() {}
+
+    static Map<String, ModerationPhotoVariantEvidence> previous(ObjectMapper json, String evidence) {
+        if (evidence == null) return Map.of();
+        var photo = json.readValue(evidence, ModerationPhotoEvidence.class);
+        if (photo == null || !Integer.valueOf(1).equals(photo.getVersion()) || !"observe".equals(photo.getMode())
+                || photo.getVariants() == null) return Map.of();
+        return photo.getVariants();
+    }
+
+    static ModerationPhotoVariantEvidence run(String variant, byte[] bytes, Supplier<ImageObservation> image,
+            String unchecked, VisualShadow visual, ModerationPhotoVariantEvidence previous) {
+        var old = previous == null ? new ModerationPhotoVariantEvidence() : previous;
+        var gate = old.getOpenModerate();
+        boolean reuseImage = gate != null && ("allow".equals(gate.getOutcome()) || "flag".equals(gate.getOutcome()));
+        boolean reuseGuard = "allow".equals(old.getSingGuard()) || "gore".equals(old.getSingGuard())
+                || "sexual_activity".equals(old.getSingGuard());
+        boolean reuseOcr = "read".equals(old.getOcr()) || "empty".equals(old.getOcr());
+
+        var moderate = new FutureTask<>(image::get);
+        var ocr = new FutureTask<>(() -> visual.checkOcr(variant, bytes));
+        try {
+            if (!reuseImage) Thread.startVirtualThread(moderate);
+            if (!reuseOcr) Thread.startVirtualThread(ocr);
+            VisualShadow.SingGuardResult guard;
+            if (reuseGuard) {
+                guard = new VisualShadow.SingGuardResult(old.getSingGuard(), old.getSingGuardVerdictScore());
+            } else {
+                try {
+                    guard = visual.checkSingGuard(variant, bytes);
+                } catch (RuntimeException unavailable) {
+                    guard = new VisualShadow.SingGuardResult("incomplete", null);
+                }
+            }
+            if (!reuseImage) {
+                var result = await(moderate, new ImageObservation(false, false, List.of()));
+                gate = new ModerationImageEvidence().outcome(!result.checked() ? unchecked : result.safe() ? "allow" : "flag")
+                        .categories(result.categories()).scores(result.scores());
+            }
+            if (!reuseGuard) visual.recordDecision(variant, gate.getOutcome(), guard.verdict());
+            return new ModerationPhotoVariantEvidence().openModerate(gate).singGuard(guard.verdict())
+                    .singGuardVerdictScore(guard.score()).ocr(reuseOcr ? old.getOcr() : await(ocr, "ocr_failed"));
+        } finally {
+            moderate.cancel(true);
+            ocr.cancel(true);
+        }
+    }
+
+    private static <T> T await(FutureTask<T> task, T failure) {
+        try {
+            return task.get();
+        } catch (ExecutionException unavailable) {
+            return failure;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return failure;
+        }
+    }
+}
