@@ -1,6 +1,11 @@
 name: Local auth smoke
 on:
   workflow_dispatch:
+    inputs:
+      capacity:
+        description: Run a one-minute synthetic load test on the disposable stack
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/auth-smoke.yml
@@ -13,6 +18,9 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: auth-ci-${{ github.run_id }}-${{ github.run_attempt }}
       LOCAL_SELF_REGISTRATION: 'true'
+      # Exercise synthetic registration and consent without external delivery or export.
+      RATING_PUSH_ENABLED: 'true'
+      RATING_PRODUCT_ANALYTICS_ENABLED: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,8 +30,25 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Start disposable auth stack
+        id: stack
         run: ./scripts/dev up
+      - name: Exercise concurrent votes, Activity, round opens and photo uploads
+        if: inputs.capacity
+        timeout-minutes: 5
+        shell: bash
+        env:
+          BENCH_API: http://127.0.0.1:8080
+          BENCH_ISSUER: http://127.0.0.1:4433/
+          BENCH_SIGNING_JWKS: .data/auth/signing.jwks.json
+        run: |
+          workload=(--load-percent=25 --seconds=60 --activity-history=10 --activity-revalidate
+                    --round-open=bundled --uploads-per-minute=6 --derived-thumbnail)
+          node scripts/beta-capacity.mjs seed "ci-$GITHUB_RUN_ID" "${workload[@]}" |
+            docker compose exec -T postgres env PGOPTIONS='-c search_path=howuliking,public' \
+              psql -X -q -U howuliking -d howuliking -v ON_ERROR_STOP=1
+          node scripts/beta-capacity.mjs run "ci-$GITHUB_RUN_ID" "${workload[@]}"
       - name: Exercise signed local flows
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
         run: node scripts/test-local-auth.mjs
       - name: Remove disposable services and volumes
         if: always()
