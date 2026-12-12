@@ -42,15 +42,15 @@ function artworkFor({ id, sourceId, tagIds }: TemplateIdentity): { kind: Sticker
   return { kind: source ?? 'question-cards' };
 }
 
-export function TemplateThumbnail({ template, size = 32 }: {
-  template: TemplateIdentity; size?: number;
+export function TemplateThumbnail({ template, size = 32, backingColor }: {
+  template: TemplateIdentity; size?: number; backingColor?: string;
 }) {
   const { kind, topic } = artworkFor(template);
   const backing = kind === 'pizza' || kind === 'brunch-sticker' ? '#FFDBAF'
     : kind === 'outdoors-sticker' ? '#ADF0D4' : kind === 'question-cards' ? '#BCE0FF' : '#C9B4F1';
   return <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     style={[styles.thumbnail, { width: size, height: size, borderRadius: Math.round(size * 0.2),
-      borderWidth: size >= 72 ? 3 : 2, backgroundColor: backing }]}>
+      borderWidth: size >= 72 ? 3 : 2, backgroundColor: backingColor ?? backing }]}>
     <Sticker kind={kind} size={Math.round(size * 0.87)} />
     {kind === 'topic-sticker' && topic && <View style={styles.topicGlyph}>
       <TopicIcon id={topic} size={Math.round(size * 0.36)} color={posterInk} />

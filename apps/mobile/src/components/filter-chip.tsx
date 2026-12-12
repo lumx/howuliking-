@@ -19,7 +19,7 @@ export function FilterChipGroup({ label, inline, children }: { label: string; in
   </View>;
 }
 
-export function FilterChip({ label, checked, onPress, disabled, role = 'radio', icon, equalWidth }: {
+export function FilterChip({ label, checked, onPress, disabled, role = 'radio', icon, iconOnly, equalWidth }: {
   label: string;
   checked: boolean;
   equalWidth?: boolean;
@@ -27,18 +27,20 @@ export function FilterChip({ label, checked, onPress, disabled, role = 'radio', 
   disabled?: boolean;
   role?: 'checkbox' | 'radio';
   icon?: (size: number, color: string) => ReactNode;
+  iconOnly?: boolean;
 }) {
   const styles = useStyles();
   const colors = useColors();
   const selection = useSelectionColors();
   const active = checked && !disabled;
   const ink = active ? selection.ink : disabled ? colors.muted : colors.ink;
+  const graphic = icon?.(iconSize, ink);
   return <Pressable accessibilityRole={role} accessibilityLabel={label} accessibilityState={{ checked, disabled }}
     disabled={disabled} onPress={onPress}
     style={({ pressed }) => [styles.target, equalWidth && styles.column, pressed && styles.pressed]}>
     <View style={[styles.chip, active && { backgroundColor: selection.fill, borderColor: selection.ink }, disabled && styles.disabled]}>
-      <IconLabel compact label={label} icon={icon?.(iconSize, ink)} iconSize={iconSize} lineHeight={typography.caption.lineHeight}
-        labelStyle={[styles.label, { color: ink }]} />
+      {iconOnly ? graphic : <IconLabel compact label={label} icon={graphic} iconSize={iconSize} lineHeight={typography.caption.lineHeight}
+        labelStyle={[styles.label, { color: ink }]} />}
     </View>
   </Pressable>;
 }

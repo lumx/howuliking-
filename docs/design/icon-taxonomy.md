@@ -33,11 +33,17 @@ Every app-owned graphic has an editable SVG master in [mobile assets](../../apps
 | Poster and celebration stickers | [Star](../../apps/mobile/assets/vectors/star.svg), [cassette](../../apps/mobile/assets/vectors/tape.svg), [pizza](../../apps/mobile/assets/vectors/pizza.svg), [dice](../../apps/mobile/assets/vectors/dice.svg), [New round rating card](../../apps/mobile/assets/vectors/new-round-sticker.svg) | Expo draws the SVG layers at the displayed size. The gallery uses the same SVGs in its generated stylesheet. |
 | Section banners | [Friends](../../apps/mobile/assets/vectors/friend-sticker.svg), [Groups](../../apps/mobile/assets/vectors/group-sticker.svg), [Notifications](../../apps/mobile/assets/vectors/bell-sticker.svg) | Haptic feedback uses the vibrating phone from the glyph artboard. Host and voter results use the star sticker. |
 | Template rankings | [Gold](../../apps/mobile/assets/vectors/gold-medal.svg), [silver](../../apps/mobile/assets/vectors/silver-medal.svg), [bronze](../../apps/mobile/assets/vectors/bronze-medal.svg) | Each medal carries its rank as a numeral. The row also announces the rank and measured use count. |
-| Poster texture | [Halftone dots](../../apps/mobile/assets/vectors/poster-halftone.svg) | A repeating vector dot and an opacity fade scale with the cover. |
+| Poster texture | [Halftone dots](../../apps/mobile/assets/vectors/poster-halftone.svg) | The gallery uses the SVG. Native draws a shared transparent PNG to avoid recompositing the pattern and mask on every poster. |
 | App and store icon | [Question mark and star](../../apps/mobile/assets/vectors/app-mark.svg) | One master produces the four launcher and Play icon exports below. |
 | Play feature graphic | [Editable banner](../../apps/mobile/assets/vectors/google-play-feature.svg) | Run `rsvg-convert apps/mobile/assets/vectors/google-play-feature.svg -o apps/mobile/store/artwork/google-play-feature.png` for the 1024 × 500 listing. |
 
 After editing a glyph, sticker or texture, run `python3 scripts/export-ui-icons.py` from the repository root. Commit the master and its generated files together. The repository check runs `python3 scripts/export-ui-icons.py --check` to catch stale files and embedded bitmap layers. The gallery’s local stylesheet embeds the SVGs so the design folder still works when copied on its own.
+
+After changing the halftone master, regenerate its native texture from the repository root.
+
+```sh
+magick -background none -density 192 RSVG:apps/mobile/assets/vectors/poster-halftone.svg -strip -define png:compression-level=9 PNG32:apps/mobile/assets/poster-halftone.png
+```
 
 [Open the editable SVG artboard](../../apps/mobile/assets/vectors/ui-icons.svg). Each named group holds a 24-unit glyph. Keep the rounded caps and joins, the two-unit stroke and generous interior spaces. Reuse existing artwork for shared meanings such as Friends and At home. Device and mock choose ink, muted and action colors from the surrounding surface. The rating control adds a contrasting outline around the yellow fill. Text labels and control states supply accessible names. Decorative SVGs stay out of the accessibility tree.
 

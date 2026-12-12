@@ -5,13 +5,17 @@ import { mountProvider } from './mount-provider';
 
 jest.doMock("expo-router", () => {
   const { useEffect } = require("react");
-  return { useFocusEffect: callback => useEffect(callback, [callback]), useRouter: () => fixture.router, useLocalSearchParams: () => fixture.params, Redirect: () => null };
+  const defaultNavigation = { canGoBack: () => false };
+  return { useFocusEffect: callback => useEffect(callback, [callback]), useRouter: () => fixture.router,
+    useNavigation: () => fixture.navigation ?? defaultNavigation, useLocalSearchParams: () => fixture.params, Redirect: () => null };
 });
 jest.doMock("react-native", () => {
   const { createElement, Fragment } = require("react");
   const View = ({ children }) => children, Pressable = View, Text = () => null, Share = {};
-  return { AccessibilityInfo: {}, ActivityIndicator: () => null, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, View, Pressable, Text, Share, SectionList: ({ ListHeaderComponent, ListFooterComponent }) =>
-      createElement(Fragment, null, ListHeaderComponent, ListFooterComponent) };
+  return { AccessibilityInfo: {}, ActivityIndicator: () => null, Platform: { OS: 'android' }, StyleSheet: { hairlineWidth: 1 }, Keyboard: { dismiss() {} }, BackHandler: { addEventListener: () => ({ remove() {} }) }, View, Pressable, Text, Share, SectionList: ({ sections, ListHeaderComponent, ListFooterComponent }) => {
+    fixture.sections = sections;
+    return createElement(Fragment, null, ListHeaderComponent, ListFooterComponent);
+  } };
 });
 jest.doMock("expo-crypto", () => ({ randomUUID: () => `template-${++fixture.nextId}` }));
 jest.doMock("@howuliking/api-client", () => {
@@ -39,7 +43,7 @@ jest.doMock("@/components/template-tags", () => {
 jest.doMock("@/components/ui", () => {
   const Screen = ({ children }) => children, ScrollScreen = Screen, KeyboardLayout = Screen, FormSection = Screen, ActionFooter = Screen, RowGroup = Screen;
   const Notice = () => null, Divider = Notice, ErrorState = Notice, FieldError = Notice, OptionsButton = Notice;
-  return { Screen, ScrollScreen, ScreenModal: Screen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenHeader: Notice, Segments: Notice, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
+  return { Screen, ScrollScreen, ScreenModal: Screen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenHeader: Notice, Segments: ({ onChange }) => { fixture.selectTab = onChange; return null; }, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
 });
 jest.doMock("@/components/dialog", () => ({ Dialog: ({ children }) => children }));
 jest.doMock("@/components/question-editor", () => {
@@ -48,7 +52,10 @@ jest.doMock("@/components/question-editor", () => {
 });
 jest.doMock("@/components/done-button", () => ({ exitScreen: () => {} }));
 jest.doMock("@/use-directory", () => ({ useDirectory: () => ({ items: [], refresh() {} }), PageControls: () => null, templateRow: value => value }));
-jest.doMock("@/phone-templates", () => ({ readPhoneLibrary: () => ({ items: [...fixture.library.values()], unreadable: [] }), phoneTemplate: (_owner, id) => fixture.library.get(id), writePhoneTemplate: (_owner, item) => fixture.library.set(item.id, item), deletePhoneTemplate: () => {}, sameSnapshot: () => false, syncReceipt: () => {} }));
+jest.doMock("@/phone-templates", () => ({ loadPhoneLibrary: async (_owner, signal) => {
+  fixture.phoneReads?.push(signal);
+  return fixture.readPhone ? fixture.readPhone() : { items: [...fixture.library.values()], unreadable: [] };
+}, phoneTemplate: (_owner, id) => fixture.library.get(id), writePhoneTemplate: (_owner, item) => fixture.library.set(item.id, item), deletePhoneTemplate: () => {}, sameSnapshot: () => false, syncReceipt: () => {} }));
 jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => fixture.draft }));
 jest.doMock("@/save-template", () => {
   class TemplateEditConflict extends Error {}
@@ -62,6 +69,43 @@ jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), useColors: () =>
 
 const { default: Templates } = require('../app/templates.tsx');
 const { default: SharedTemplate } = require('../app/t/[id].tsx');
+
+test('opening the picker waits for the transition and switching tabs cancels the phone library read', async () => {
+  const phoneReads = [];
+  const first = Promise.withResolvers();
+  const next = Promise.withResolvers();
+  const fixture = globalThis.fixture = {
+    params: { picker: '1' }, buttons: new Map(), session: { user: { id: 'owner' }, sessionId: 'session' },
+    phoneReads, readPhone: () => (phoneReads.length === 1 ? first.promise : next.promise),
+    navigation: { canGoBack: () => true, addListener(event, callback) {
+      assert.equal(event, 'transitionEnd');
+      fixture.finishTransition = callback;
+      return () => { delete fixture.finishTransition; };
+    } },
+  };
+  const screen = await mountProvider(Templates, () => {});
+  try {
+    assert.equal(phoneReads.length, 0);
+    await act(async () => fixture.finishTransition({ data: { closing: true } }));
+    assert.equal(phoneReads.length, 0);
+    await act(async () => fixture.finishTransition({ data: { closing: false } }));
+    assert.equal(phoneReads.length, 1);
+    assert.equal(phoneReads[0].aborted, false);
+    await act(async () => fixture.selectTab('discover'));
+    assert.equal(phoneReads[0].aborted, true);
+    assert.equal(phoneReads.length, 1);
+    await act(async () => fixture.selectTab('mine'));
+    assert.equal(phoneReads.length, 2);
+    assert.equal(phoneReads[1].aborted, false);
+    const snapshot = title => ({ items: [{ id: 'phone-review', title, questions: [], phone: true, builtIn: false }], unreadable: [] });
+    await act(async () => next.resolve(snapshot('Current template')));
+    await act(async () => first.resolve(snapshot('Old template')));
+    assert.equal(fixture.sections[0].data[0].title, 'Current template');
+  } finally {
+    await screen.close();
+    delete globalThis.fixture;
+  }
+});
 
 test('using a saved customization or draft template returns to the composer that opened Templates', async () => {
   const questions = [{ id: 'question', prompt: 'Sound?', position: 0 }];

@@ -9,7 +9,7 @@ import type { Question } from '@/api';
 import { appendPendingQuestion, maxQuestionLength, maxQuestions, pendingQuestionError, questionCountError, type QuestionDraft } from '@/question-draft';
 import { themedStyles, spacing, typography } from '@/theme';
 
-export type QuestionEditorFocus = { focusInvalid: () => void; revealHeader: () => void };
+export type QuestionEditorFocus = { focusInvalid: () => void; revealHeader: () => void; revealFooter: () => void };
 
 type Props = {
   ref?: Ref<QuestionEditorFocus>;
@@ -43,6 +43,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
   const [editingPending, setEditingPending] = useState(Boolean(pendingPrompt));
   useImperativeHandle(ref, () => ({
     revealHeader: () => list.current?.scrollToOffset({ offset: 0, animated: false }),
+    revealFooter: () => list.current?.scrollToEnd({ animated: false }),
     focusInvalid() {
       const index = questions.findIndex(q => !q.prompt.trim() || q.prompt.trim().length > maxQuestionLength);
       if (index < 0) {

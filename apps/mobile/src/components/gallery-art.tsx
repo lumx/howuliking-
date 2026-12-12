@@ -1,13 +1,13 @@
 import { GalleryIcon, type GalleryIconName } from '@/components/gallery-icon';
 import { useState, type ReactElement } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import illustrations from '../../assets/illustrations.json';
 import { bannerFills, bannerInk, radius, themedStyles, useColors } from '@/theme';
 
 export type StickerKind = Exclude<keyof typeof illustrations, 'poster-halftone'>;
 
-function Illustration({ kind }: { kind: keyof typeof illustrations }) {
+function Illustration({ kind }: { kind: StickerKind }) {
   return <SvgXml xml={illustrations[kind]} width="100%" height="100%" accessible={false}
     accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" />;
 }
@@ -21,7 +21,8 @@ export function Sticker({ kind, size, style }: { kind: StickerKind; size: number
 
 export function PosterHalftone() {
   return <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.halftone}>
-    <Illustration kind="poster-halftone" />
+    <Image source={require('../../assets/poster-halftone.png')} style={styles.halftoneImage}
+      resizeMode="stretch" fadeDuration={0} />
   </View>;
 }
 
@@ -116,6 +117,7 @@ export function Wordmark({ onPoster = false }: { onPoster?: boolean }) {
 
 const styles = StyleSheet.create({
   halftone: { position: 'absolute', width: '52%', height: '140%', right: '-5%', top: '-12%', transform: [{ rotate: '12deg' }] },
+  halftoneImage: { width: '100%', height: '100%' },
   iconSticker: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFC1D3',
     borderRadius: 14, borderWidth: 3, borderColor: '#FFFCF0', transform: [{ rotate: '7deg' }] },
   smallIconSticker: { width: 42, height: 42, borderRadius: 10 },

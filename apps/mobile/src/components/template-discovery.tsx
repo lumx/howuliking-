@@ -16,11 +16,11 @@ import { SafetyReportDialog } from './safety-report-dialog';
 import { ChoiceRow } from './action-row';
 import { FilterChip, FilterChipGroup } from './filter-chip';
 import { GalleryIcon } from './gallery-icon';
-import { TemplateHighlight, TemplatePreviewChevron, templatePositions, type TemplatePosition } from './listing-podium';
+import { TemplateHighlight, TemplatePreviewChevron, templatePositions, templatePosterInk, type TemplatePosition } from './listing-podium';
 import { StarPicker } from './star-score';
 import { TemplateCover, TemplateThumbnail } from './template-art';
 import { TagPicker, TemplateTags, templateTagLabel } from './template-tags';
-import { bannerInk, listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
+import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
 import { useFocusedReload } from '@/use-focused-reload';
 import { TemplateFavouriteButton, writeTemplateFavourite } from './template-favourite';
 
@@ -39,6 +39,7 @@ const sortDescriptions: Record<TemplateSort, string> = {
 };
 const sorts = Object.keys(sortLabels) as TemplateSort[];
 const minimumRatings = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+const filterStarSize = 12;
 type DefaultSort = Exclude<TemplateSort, 'match'>;
 const defaultDiscoverSort: DefaultSort = 'used';
 
@@ -188,6 +189,7 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
     {working && <ActivityIndicator accessibilityLabel="Loading" />}
     {loadError}
   </View>;
+  const author = row.author && `@${row.author}`;
   const count = `${row.questionCount} ${row.questionCount === 1 ? 'question' : 'questions'}`;
   const rating = row.listed ? ratingSummary('Template', row.starSum, row.ratingCount) : undefined;
   const canRate = row.listed && !row.owned;
@@ -195,29 +197,35 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
     : canRate ? (row.myRating ? 'Edit your rating' : 'Rate template') : undefined;
   const saveToRate = canRate && !row.saved;
   const uses = `${row.useCount.toLocaleString()} measured ${row.useCount === 1 ? 'use' : 'uses'}`;
-  const listDetail = [count, showUses && uses, rating].filter(Boolean).join(' · ');
-  const compactDetail = podiumList ? [count, uses].filter(Boolean).join(' · ') : listDetail;
-  const highlightDetail = [!keepActionsVisible && row.author && '@' + row.author, count, !podiumList && showUses && uses, !podiumList && rating].filter(Boolean).join(' · ');
+  const authorAndCount = [author, count].filter(Boolean).join(' · ');
+  const listDetail = [authorAndCount, showUses && uses, rating].filter(Boolean).join(' · ');
   const label = podiumList
-    ? [position && `Rank ${position}`, row.name, uses, highlightDetail, rating, previewAction].filter(Boolean).join(', ')
+    ? [position && `Rank ${position}`, row.name, uses, authorAndCount, rating, previewAction].filter(Boolean).join(', ')
     : [row.name, row.description, listDetail, ...row.tagIds.map(templateTagLabel), previewAction].filter(Boolean).join(', ');
   const togglePreview = () => {
     setOptionsOpen(false);
     setExpanded(!expanded);
     if (!expanded) void act(async () => { await read(); });
   };
-  const poster = position === 1 || position === 2;
-  const previewShortcut = previewAction && <Text style={[styles.ratingAction, poster && styles.posterRating]}>{previewAction}</Text>;
-  const ratingBadge = discovery && row.listed ? <View style={styles.ratingBadge}>
-    {row.ratingCount > 0 && <GalleryIcon name="star" size={14} color={poster ? bannerInk : colors.ink} />}
-    <Text style={[styles.meta, styles.ratingText, poster && styles.posterRating]}>
-      {row.ratingCount > 0
-        ? `${averageFormat.format(roundedRating(row.starSum, row.ratingCount))}/5 · ${row.ratingCount.toLocaleString()} ${row.ratingCount === 1 ? 'rating' : 'ratings'}`
-        : 'No ratings yet'}
-    </Text>
-  </View> : null;
+  const rankUses = podiumList ? row.useCount : undefined;
+  const posterInk = templatePosterInk(position, rankUses);
+  const posterText = posterInk && { color: posterInk };
+  const previewShortcut = previewAction && <Text style={[styles.ratingAction, posterText]}>{previewAction}</Text>;
+  const detailText = [styles.meta, posterText];
+  const cardDetail = <View style={styles.detailRow}>
+    {author ? <Text numberOfLines={1} style={[...detailText, styles.shrink]}>{author}</Text> : null}
+    <Text style={[...detailText, styles.shrink]}>{`${author ? '· ' : ''}${count}${row.listed ? ' ·' : ''}`}</Text>
+    {row.listed && <View style={styles.detailRow}>
+      <GalleryIcon name="star" size={14} color={posterInk ?? colors.muted} />
+      <Text style={detailText}>{row.ratingCount ? averageFormat.format(roundedRating(row.starSum, row.ratingCount)) : '0'}</Text>
+    </View>}
+  </View>;
+  const usesLine = <Text style={detailText}>{uses}</Text>;
+  const authorAction = expanded && author ? <Button label={author} variant="ghost" onPress={() => onAuthor(row.author)} /> : null;
+  const showOptions = keepActionsVisible && !row.owned;
+  const showReport = !row.owned && (keepActionsVisible ? optionsOpen : !podiumList || expanded);
   const favourite = row.listed ? <TemplateFavouriteButton name={row.name} favourited={row.favourited}
-    color={poster ? bannerInk : undefined} disabled={working} onPress={() => void act(async () => {
+    color={posterInk} disabled={working} onPress={() => void act(async () => {
     const favourited = !row.favourited;
     await writeTemplateFavourite(directory, shareId, favourited, signal);
     if (!current()) return;
@@ -225,10 +233,11 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
     await read();
     })} /> : null;
   return <View style={[styles.card, !initial && (!position || discovery) && styles.listCard]}>
-    {!initial && (position ? <TemplateHighlight position={position} template={row} title={row.name} useCount={podiumList ? row.useCount : undefined}
-      detail={highlightDetail} expanded={expanded} discovery={discovery}
+    {!initial && (position ? <TemplateHighlight position={position} template={row} title={row.name} useCount={rankUses}
+      detail={cardDetail} expanded={expanded} discovery={discovery}
       preview={{ label, onPress: togglePreview, disabled: working, trailingAction: favourite }}>
-      {discovery ? ratingBadge : !podiumList && <TemplateTags ids={row.tagIds} />}
+      {!podiumList && showUses && usesLine}
+      {!discovery && !podiumList && <TemplateTags ids={row.tagIds} />}
       {previewShortcut}
     </TemplateHighlight> : <View style={styles.summaryRow}>
       <Pressable accessibilityRole="button" accessibilityLabel={label}
@@ -236,12 +245,10 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
         disabled={working} style={({ pressed }) => [styles.summary, pressed && styles.pressed]} onPress={togglePreview}>
         <View style={styles.fill}>
           <Text style={styles.heading}>{row.name}</Text>
-          {compact ? <Text style={styles.meta}>{compactDetail}</Text> : <>
-            {row.description ? <Text style={styles.body}>{row.description}</Text> : null}
-            <Text style={styles.meta}>{listDetail}</Text>
-            <TemplateTags ids={row.tagIds} />
-          </>}
-          {ratingBadge}
+          {!compact && !discovery && row.description ? <Text style={styles.body}>{row.description}</Text> : null}
+          {cardDetail}
+          {(podiumList || showUses) && usesLine}
+          {!compact && !discovery && <TemplateTags ids={row.tagIds} />}
           {previewShortcut}
         </View>
         <TemplateThumbnail template={row} />
@@ -298,12 +305,12 @@ export function ListingCard({ summary, initial, position, podiumList = false, sh
       {detail.sourceShareId && <Button label={'Based on ' + detail.sourceTitle} variant="ghost"
         onPress={() => router.push({ pathname: '/t/[id]', params: { id: detail.sourceShareId! } })} />}
     </View>}
-    {(!podiumList || keepActionsVisible || expanded) && <View style={styles.actions}>
-      {Boolean(row.author) && <Button label={'@' + row.author} variant="ghost" onPress={() => onAuthor(row.author)} />}
+    {(Boolean(authorAction) || Boolean(initial && favourite) || showOptions || showReport) && <View style={styles.actions}>
+      {authorAction}
       {initial && favourite}
-      {keepActionsVisible && !row.owned && <IconButton label={`Options for ${row.name}`} icon="ellipsis-horizontal"
+      {showOptions && <IconButton label={`Options for ${row.name}`} icon="ellipsis-horizontal"
         disabled={working} expanded={optionsOpen} onPress={() => setOptionsOpen(!optionsOpen)} />}
-      {!row.owned && (!keepActionsVisible || optionsOpen) && <Button label="Report" accessibilityLabel={`Report template ${row.name}`} variant="ghost"
+      {showReport && <Button label="Report" accessibilityLabel={`Report template ${row.name}`} variant="ghost"
         disabled={working} onPress={() => { setNotice(''); setError(undefined); setReporting(true); }} />}
     </View>}
     {working && <ActivityIndicator accessibilityLabel="Loading" />}
@@ -539,7 +546,17 @@ export function DirectoryBrowser({ sessionId, owner, picker, onUse, favourites, 
         <FilterChipGroup label="Minimum rating" inline={
           <FilterChip label="Any rating" checked={minRating === undefined} onPress={() => setMinRating(undefined)} />
         }>
-          {minimumRatings.map(value => <FilterChip equalWidth key={value} label={`${value}+ stars`} checked={minRating === value}
+          {minimumRatings.map(value => <FilterChip equalWidth iconOnly key={value} label={`${value}+ stars`} checked={minRating === value}
+            icon={(_size, color) => <View style={styles.filterStars}>
+              {Array.from({ length: Math.ceil(value) }, (_, index) => index + 1 <= value
+                ? <GalleryIcon key={index} name="star" size={filterStarSize} color={color} />
+                : <View key={index}>
+                  <GalleryIcon name="star-outline" size={filterStarSize} color={color} />
+                  <View style={styles.halfStar}>
+                    <GalleryIcon name="star" size={filterStarSize} color={color} />
+                  </View>
+                </View>)}
+            </View>}
             onPress={() => setMinRating(value)} />)}
         </FilterChipGroup>
       </FormSection>
@@ -557,10 +574,11 @@ const useStyles = themedStyles(colors => ({
   pressed: { opacity: 0.72 },
   sortDescription: { ...typography.caption, color: colors.muted, marginTop: spacing.sm, minHeight: 2 * typography.caption.lineHeight },
   metadata: { gap: spacing.sm },
-  ratingBadge: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  ratingText: { flexShrink: 1 },
+  detailRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  shrink: { minWidth: 0, flexShrink: 1 },
+  filterStars: { flexDirection: 'row', gap: 1 },
+  halfStar: { position: 'absolute', top: 0, start: 0, width: filterStarSize / 2, overflow: 'hidden', alignItems: 'flex-start' },
   ratingAction: { ...typography.caption, color: colors.action, fontWeight: '700' },
-  posterRating: { color: bannerInk },
   expandedContent: { gap: spacing.md, marginVertical: spacing.sm },
   expandedActions: { gap: spacing.xs },
   prompt: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, paddingVertical: spacing.sm },

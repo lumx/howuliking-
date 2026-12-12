@@ -24,7 +24,7 @@ import { DiagnosticsProvider } from '@/diagnostics-settings';
 import { clearPicker, hasExplicitLaunchPath, interruptedPicker, recoveredPhoto } from '@/picker-recovery';
 import { RoundUploadProvider } from '@/round-upload';
 import { addNetworkStateListener } from 'expo-network';
-import { readPhoneLibrary, syncReceipt } from '@/phone-templates';
+import { loadPhoneLibrary, syncReceipt } from '@/phone-templates';
 import { useColors } from '@/theme';
 import { ActivityReadProvider } from '@/activity-read';
 
@@ -116,14 +116,15 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
     if (!sessionId || !sessionAccountId || user?.id !== sessionAccountId || demoMode) return;
     const owner = sessionAccountId;
     const session = sessionId;
-    let active = true;
+    const request = new AbortController();
     let running = false;
     async function sync() {
-      if (running || !active) return;
+      if (running || request.signal.aborted) return;
       running = true;
       try {
-        for (const item of readPhoneLibrary(owner).items) {
-          if (!active || !isApiSessionCurrent(session)) break;
+        const library = await loadPhoneLibrary(owner, request.signal);
+        for (const item of library?.items ?? []) {
+          if (request.signal.aborted || !isApiSessionCurrent(session)) break;
           if (item.pendingReceipt) await syncReceipt(owner, session, item).catch(() => {});
         }
       } catch { /* Pending receipts are retried on reconnect and foreground. */ }
@@ -132,7 +133,7 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
     void sync();
     const network = addNetworkStateListener(state => { if (state.isConnected) void sync(); });
     const foreground = AppState.addEventListener('change', state => { if (state === 'active') void sync(); });
-    return () => { active = false; network.remove(); foreground.remove(); };
+    return () => { request.abort(); network.remove(); foreground.remove(); };
   }, [sessionId, sessionAccountId, user?.id, demoMode]);
   useEffect(() => {
     if (Platform.OS !== 'android' || !navigationKey || !sessionAccountId || !sessionId || user?.id !== sessionAccountId) return;

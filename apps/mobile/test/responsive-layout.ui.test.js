@@ -189,10 +189,10 @@ test('a podium card adapts to its own width in a narrower container', async () =
 });
 
 test('Discover podium cards retain their medals and measured use counts at large text sizes', async () => {
-  for (const [position, count, medal, label] of [
-    [1, 42, 'gold-medal', '42 measured uses'],
-    [2, 28, 'silver-medal', '28 measured uses'],
-    [3, 1, 'bronze-medal', '1 measured use'],
+  for (const [position, count, medal, label, paper] of [
+    [1, 42, 'gold-medal', '42 measured uses', '#FCEDBA'],
+    [2, 28, 'silver-medal', '28 measured uses', '#E5EBF5'],
+    [3, 1, 'bronze-medal', '1 measured use', '#F5DCCD'],
   ]) {
     init(1.6);
     fixture.copy = new Set();
@@ -203,6 +203,7 @@ test('Discover podium cards retain their medals and measured use counts at large
       assert.ok(fixture.copy.has(label));
       assert.equal(fixture.sticker, medal);
       assert.equal(fixture.thumbnail, undefined);
+      assert.equal(Object.assign({}, ...fixture.layouts.get('onLayout').style).backgroundColor, paper);
     } finally { await mounted.close(); }
   }
 });
@@ -340,6 +341,7 @@ test('an unranked template highlight shows its artwork without a medal', async (
   });
   assert.equal(fixture.thumbnail, true);
   assert.equal(fixture.sticker, undefined);
+  assert.equal(Object.assign({}, ...fixture.layouts.get('onLayout').style).backgroundColor, '#E4EFFA');
 });
 
 test('a personal template keeps separate preview and options targets at large text sizes', async () => {

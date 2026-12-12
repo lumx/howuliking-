@@ -27,16 +27,19 @@ function file(owner: string, id: string) {
   return new File(directory(owner), id + '.json');
 }
 
+function parseEntry(contents: string, id: string): PhoneTemplate | undefined {
+  const item = JSON.parse(contents) as Partial<PhoneTemplate> | null;
+  if (!item || item.id !== id || item.phone !== true || item.builtIn !== false || typeof item.title !== 'string'
+      || !Array.isArray(item.questions) || !item.questions.every(q =>
+        q && typeof q.id === 'string' && typeof q.prompt === 'string' && Number.isInteger(q.position))
+      || (item.tagIds != null && !(Array.isArray(item.tagIds) && item.tagIds.every(t => typeof t === 'string')))
+      || ![item.description, item.sourceId, item.sourceShareId].every(v => v == null || typeof v === 'string')) return;
+  return item as PhoneTemplate;
+}
+
 function readEntry(entry: File, id: string): PhoneTemplate | undefined {
-  try {
-    const item = JSON.parse(entry.textSync()) as Partial<PhoneTemplate> | null;
-    if (!item || item.id !== id || item.phone !== true || item.builtIn !== false || typeof item.title !== 'string'
-        || !Array.isArray(item.questions) || !item.questions.every(q =>
-          q && typeof q.id === 'string' && typeof q.prompt === 'string' && Number.isInteger(q.position))
-        || (item.tagIds != null && !(Array.isArray(item.tagIds) && item.tagIds.every(t => typeof t === 'string')))
-        || ![item.description, item.sourceId, item.sourceShareId].every(v => v == null || typeof v === 'string')) return;
-    return item as PhoneTemplate;
-  } catch { return undefined; }
+  try { return parseEntry(entry.textSync(), id); }
+  catch { return undefined; }
 }
 
 export function phoneTemplate(owner: string, id: string): PhoneTemplate | undefined {
@@ -55,22 +58,48 @@ export function phoneTemplate(owner: string, id: string): PhoneTemplate | undefi
   return entry.exists ? readEntry(entry, id) : undefined;
 }
 
+function phoneLibraryFiles(owner: string) {
+  const files = new Map<string, File>();
+  const dir = directory(owner);
+  if (!dir.exists) return files;
+  for (const entry of dir.list()) {
+    if (!(entry instanceof File)) continue;
+    const name = entry.name;
+    if (!/\.(json|pending)$/.test(name)) continue;
+    const id = name.slice(0, name.lastIndexOf('.'));
+    if (!files.has(id) || name.endsWith('.pending')) files.set(id, entry);
+  }
+  return files;
+}
+
 export function readPhoneLibrary(owner: string) {
   const items: PhoneTemplate[] = [];
   const unreadable: string[] = [];
-  const dir = directory(owner);
-  if (dir.exists) {
-    const ids = new Set<string>();
-    for (const item of dir.list()) {
-      if (item instanceof File && /\.(json|pending)$/.test(item.name)) ids.add(item.name.slice(0, item.name.lastIndexOf('.')));
-    }
-    for (const id of ids) {
+  for (const [id, file] of phoneLibraryFiles(owner)) {
+    try {
+      const item = safeId.test(id) ? (file.name.endsWith('.pending') ? phoneTemplate(owner, id) : readEntry(file, id)) : undefined;
+      if (item) { items.push(item); continue; }
+    } catch { /* A single file can also fail during journal recovery. */ }
+    unreadable.push(id);
+  }
+  return { items, unreadable };
+}
+
+export async function loadPhoneLibrary(owner: string, signal: AbortSignal) {
+  if (signal.aborted) return;
+  const items: PhoneTemplate[] = [];
+  const unreadable: string[] = [];
+  for (const [id, file] of phoneLibraryFiles(owner)) {
+    let item: PhoneTemplate | undefined;
+    if (safeId.test(id)) {
       try {
-        const entry = phoneTemplate(owner, id);
-        if (entry) { items.push(entry); continue; }
-      } catch { /* A single file can also fail during journal recovery. */ }
-      unreadable.push(id);
+        // Keep recovery atomic. Completed files can be read on the native I/O queue.
+        item = file.name.endsWith('.pending') ? phoneTemplate(owner, id) : parseEntry(await file.text(), id);
+      } catch { /* Report the unreadable entry alongside the healthy copies. */ }
     }
+    if (signal.aborted) return;
+    if (item) items.push(item);
+    else unreadable.push(id);
   }
   return { items, unreadable };
 }

@@ -15,17 +15,26 @@ type HighlightProps = PropsWithChildren<{
   position: TemplatePosition;
   template: ComponentProps<typeof TemplateThumbnail>['template'];
   title: string;
-  detail: string;
+  detail: ReactNode;
   useCount?: number;
   expanded?: boolean;
   discovery?: boolean;
   preview?: HighlightAction & { options?: HighlightAction; disabled?: boolean; trailingAction?: ReactNode };
 }>;
 
-const medals = { 1: 'gold-medal', 2: 'silver-medal', 3: 'bronze-medal' } as const;
+const medals = {
+  1: { sticker: 'gold-medal', paper: '#FCEDBA', edge: '#CCAA61', thumbnail: '#F6D778' },
+  2: { sticker: 'silver-medal', paper: '#E5EBF5', edge: '#A9B6CA', thumbnail: '#CDD9EB' },
+  3: { sticker: 'bronze-medal', paper: '#F5DCCD', edge: '#C1927A', thumbnail: '#E9BDA4' },
+} as const;
+const libraryPaper = { paper: '#E4EFFA', edge: '#A1B8D1', thumbnail: '#CBDFF2' };
 const artworkSizes = { 1: 64, 2: 48, 3: undefined } as const;
 const posterInk = '#211E28';
 const chevronSize = 16;
+
+export function templatePosterInk(position: TemplatePosition | undefined, useCount?: number) {
+  return position !== undefined && (position !== 3 || useCount !== undefined) ? posterInk : undefined;
+}
 
 export function TemplateHighlight({ position, template, title, detail, useCount, expanded, discovery = false, preview, children }: HighlightProps) {
   const styles = useStyles();
@@ -39,39 +48,43 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
   const edgeChevron = Boolean(preview && (discovery || cornerAction));
   const inlineChevron = compact && !discovery && !preview;
   const trailingChevron = !libraryPreview && !inlineChevron && !edgeChevron;
-  const banner = position !== 3;
+  const ink = templatePosterInk(position, useCount);
+  const palette = useCount === undefined ? libraryPaper : medals[position];
   const rowStyle = position === 1 ? styles.first : position === 2 ? styles.second : styles.third;
   const chevron = <GalleryIcon name={expanded ? 'chevron-up' : 'chevron-forward'}
-    size={chevronSize} color={banner ? posterInk : colors.muted} />;
+    size={chevronSize} color={ink ?? colors.muted} />;
 
   const content = <View pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     onLayout={preview ? onLayout : undefined}
-    style={[styles.content, banner ? styles.bannerPadding : styles.thirdPadding,
+    style={[styles.content, position === 3 ? styles.thirdPadding : styles.bannerPadding,
       libraryPreview && styles.previewContent, edgeChevron && styles.withEdgeChevron]}>
     <View style={styles.copy}>
       {useCount !== undefined && <View style={styles.labelRow}>
-        <Sticker kind={medals[position]} size={28} />
-        <Text style={[styles.useCount, banner && styles.posterText]}>
+        <Sticker kind={medals[position].sticker} size={28} />
+        <Text style={[styles.useCount, ink && styles.posterText]}>
           {useCount.toLocaleString()} measured {useCount === 1 ? 'use' : 'uses'}
         </Text>
         {inlineChevron && chevron}
       </View>}
       <View style={styles.labelRow}>
-        <Text style={[styles.title, position === 1 ? styles.heroTitle : position === 2 && styles.bannerTitle]}>{title}</Text>
+        <Text style={[styles.title, position === 1 ? styles.heroTitle : position === 2 && styles.bannerTitle,
+          ink && styles.posterText]}>{title}</Text>
         {inlineChevron && useCount === undefined && chevron}
       </View>
-      <Text style={[styles.detail, banner && (discovery ? styles.discoveryPosterDetail : styles.posterText)]}>{detail}</Text>
+      {typeof detail === 'string' ? <Text style={[styles.detail, ink && styles.posterText]}>{detail}</Text> : detail}
       {children}
     </View>
     {(!compact || trailingChevron) && <View style={styles.trailing}>
-      {!compact && <TemplateThumbnail template={template} size={artworkSizes[position]} />}
+      {!compact && <TemplateThumbnail template={template} size={artworkSizes[position]}
+        backingColor={ink ? palette.thumbnail : undefined} />}
       {trailingChevron && chevron}
     </View>}
   </View>;
 
   return <View onLayout={preview ? undefined : onLayout} style={[styles.row, rowStyle,
+    ink && styles.poster, ink && { backgroundColor: palette.paper, borderColor: palette.edge },
     cornerAction && position !== 1 && styles.rowWithCornerAction, libraryPreview && styles.libraryRow]}>
-    {banner && <PosterHalftone />}
+    {ink && <PosterHalftone />}
     {preview ? <Pressable accessibilityRole="button" accessibilityLabel={preview.label}
       accessibilityHint={expanded ? 'Close preview' : 'Preview questions'} accessibilityState={{ expanded, disabled: preview.disabled }}
       onPress={preview.onPress} disabled={preview.disabled}
@@ -80,7 +93,7 @@ export function TemplateHighlight({ position, template, title, detail, useCount,
       {(edgeChevron || (libraryPreview && !options)) && <View pointerEvents="none" style={styles.previewIndicator}>{chevron}</View>}
     </Pressable> : content}
     {cornerAction && <View style={styles.cornerAction}>{trailingAction}</View>}
-    {options && <OptionsButton {...options} color={banner ? posterInk : undefined} />}
+    {options && <OptionsButton {...options} color={ink} />}
   </View>;
 }
 
@@ -108,19 +121,17 @@ const useStyles = themedStyles(colors => ({
   thirdPadding: { paddingVertical: spacing.xs, paddingHorizontal: spacing.sm },
   previewContent: { paddingEnd: 0 },
   withEdgeChevron: { paddingEnd: spacing.xs },
-  first: { minHeight: 128, borderRadius: radius.surface, borderWidth: 1,
-    borderColor: posterInk, backgroundColor: colors.rose },
-  second: { minHeight: 96, borderRadius: radius.surface, borderWidth: 1,
-    borderColor: posterInk, backgroundColor: colors.lavender },
+  poster: { borderRadius: radius.surface, borderWidth: 1 },
+  first: { minHeight: 128 },
+  second: { minHeight: 96 },
   third: { minHeight: 64, borderRadius: 2 },
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   useCount: { ...typography.caption, color: colors.muted, fontWeight: '700', flex: 1 },
   copy: { minWidth: 0, flex: 1, gap: spacing.xs },
   title: { ...typography.item, color: colors.ink, flex: 1 },
-  heroTitle: { ...typography.heading, fontWeight: '800', color: posterInk },
-  bannerTitle: { ...typography.section, color: posterInk },
+  heroTitle: { ...typography.heading, fontWeight: '800' },
+  bannerTitle: { ...typography.section },
   detail: { ...typography.caption, color: colors.muted },
   posterText: { color: posterInk },
-  discoveryPosterDetail: { color: '#514450' },
   trailing: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
 }));

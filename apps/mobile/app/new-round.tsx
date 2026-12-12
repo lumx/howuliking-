@@ -119,9 +119,16 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const draftLoaded = Boolean(draft);
   const publishPending = Boolean(draft?.publishPending);
   const backgroundBusy = Boolean(background.loading || background.pending || background.showReceipt);
+  const revealDeadlineError = draft?.step === 'moment' && Boolean(deadlineError) && !backgroundBusy;
   const saveEdits = useCallback((next: RoundDraft) =>
     saveRoundDraft(accountId, next).then(() => setSaveFailed(false), () => setSaveFailed(true)),
   [accountId]);
+
+  useEffect(() => {
+    if (!revealDeadlineError) return;
+    const frame = requestAnimationFrame(() => editor.current?.revealFooter());
+    return () => cancelAnimationFrame(frame);
+  }, [revealDeadlineError]);
 
   useFocusEffect(useCallback(() => {
     editorVisit.current = {};
@@ -376,8 +383,10 @@ function RoundComposer({ accountId }: { accountId: string }) {
     if (questionIssue) setShowQuestionErrors(true);
     if (closingIssue && !photoIssue && !titleIssue) setDeadlineError(closingIssue);
     if (step === 'moment') {
-      editor.current?.revealHeader();
-      if (!photoIssue && titleIssue) requestAnimationFrame(() => titleField.current?.focus());
+      if (photoIssue || titleIssue) {
+        editor.current?.revealHeader();
+        if (!photoIssue && titleIssue) requestAnimationFrame(() => titleField.current?.focus());
+      } else if (deadlineError) editor.current?.revealFooter();
     } else update({ step: 'moment' });
     return false;
   }
@@ -730,14 +739,6 @@ function RoundComposer({ accountId }: { accountId: string }) {
                 ? photoIssue : undefined}
               titleFeedback={draft.textRejected ? rejectedTextMessage : showMomentErrors ? titleIssue : undefined} busy={busy}
               setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} />
-            <FormSection>
-              <RoundDeadlineField onOpen={collapsePhoto} value={draft.closesAt} durationMinutes={draft.votingDurationMinutes}
-                error={deadlineError ?? (showMomentErrors ? closingIssue : undefined)}
-                disabled={busy || publishPending} onChange={(closesAt, votingDurationMinutes) => {
-                  setDeadlineError(undefined);
-                  update({ closesAt, votingDurationMinutes });
-                }} />
-            </FormSection>
             <View style={styles.questionsSection}>
               <Divider />
               <View style={styles.questionsHeading}>
@@ -749,6 +750,14 @@ function RoundComposer({ accountId }: { accountId: string }) {
             </View>
           </View>
         </>}
+        afterQuestions={<FormSection>
+          <RoundDeadlineField onOpen={collapsePhoto} value={draft.closesAt} durationMinutes={draft.votingDurationMinutes}
+            error={deadlineError ?? (showMomentErrors ? closingIssue : undefined)}
+            disabled={busy || publishPending} onChange={(closesAt, votingDurationMinutes) => {
+              setDeadlineError(undefined);
+              update({ closesAt, votingDurationMinutes });
+            }} />
+        </FormSection>}
         footer={<>
           <Button label="Choose friends" testID={testIds.draft.continue} disabled={busy || templateUnresolved}
             onPress={() => {

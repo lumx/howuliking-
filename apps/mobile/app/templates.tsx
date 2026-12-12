@@ -1,9 +1,9 @@
 import { AccountScreen } from '@/components/account-screen';
 import { GalleryIcon } from '@/components/gallery-icon';
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, ActivityIndicator, BackHandler, Keyboard, Pressable, SectionList, Share, StyleSheet, Text, type TextInput, View } from 'react-native';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, ActivityIndicator, BackHandler, Keyboard, Platform, Pressable, SectionList, Share, StyleSheet, Text, type TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
-import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect, useNavigation, type NativeStackNavigationProp } from 'expo-router';
 import { PageControls, templateRow as mapTemplate, useDirectory } from '@/use-directory';
 import { ResponseError, TemplatesApi } from '@howuliking/api-client';
 import { ChoiceRow } from '@/components/action-row';
@@ -16,7 +16,7 @@ import { GalleryBack } from '@/components/gallery-art';
 import { DirectoryBrowser } from '@/components/template-discovery';
 import { OwnedTemplateFavourite } from '@/components/template-favourite';
 import { TagPicker, TemplateTags, templateTagLabel } from '@/components/template-tags';
-import { deletePhoneTemplate, phoneTemplate, readPhoneLibrary, sameSnapshot, syncReceipt, writePhoneTemplate, type PhoneTemplate } from '@/phone-templates';
+import { deletePhoneTemplate, loadPhoneLibrary, phoneTemplate, sameSnapshot, syncReceipt, writePhoneTemplate, type PhoneTemplate } from '@/phone-templates';
 import { readRoundDraft } from '@/round-draft';
 import { Dialog } from '@/components/dialog';
 import { QuestionEditor, type QuestionEditorFocus } from '@/components/question-editor';
@@ -63,6 +63,7 @@ export default function Templates() {
 
 function Library() {
   const router = useRouter();
+  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const styles = useStyles();
   const colors = useColors();
   const { templates: demoTemplates, setDemoTemplates } = useData();
@@ -71,23 +72,52 @@ function Library() {
   const [search, setSearch] = useState('');
   const params = useLocalSearchParams<{ picker?: string; author?: string; editPhone?: string; fromDraft?: string }>();
   const [tab, setTab] = useState<'mine' | 'discover' | 'favourites'>(params.author ? 'discover' : 'mine');
+  const [rowsReady, setRowsReady] = useState(() => Platform.OS === 'web' || !navigation.canGoBack());
+  useLayoutEffect(() => {
+    if (rowsReady) return;
+    const unsubscribe = navigation.addListener('transitionEnd', ({ data }) => {
+      if (!data.closing) setRowsReady(true);
+    });
+    // Restored and unanimated routes can appear without sending a transition event.
+    const fallback = setTimeout(() => setRowsReady(true), 500);
+    return () => { unsubscribe(); clearTimeout(fallback); };
+  }, [navigation, rowsReady]);
   const page = useDirectory('templates', search, tab === 'mine');
   const [local, setLocal] = useState<PhoneTemplate[]>([]);
   const [unreadable, setUnreadable] = useState<string[]>([]);
+  const [phoneLoading, setPhoneLoading] = useState(false);
+  const phoneRead = useRef<AbortController>(undefined);
   const owner = user?.id;
-  const reloadPhone = useCallback(() => {
-    if (!owner || demoMode) return;
-    const library = readPhoneLibrary(owner);
-    setLocal(library.items);
-    setUnreadable(library.unreadable);
-  }, [owner, demoMode]);
+  const reloadPhone = useCallback(async (failureMessage = 'Couldn’t open the templates on this phone.') => {
+    if (!owner || demoMode || !sessionId) return;
+    phoneRead.current?.abort();
+    const request = new AbortController();
+    phoneRead.current = request;
+    const current = () => !request.signal.aborted && isApiSessionCurrent(sessionId);
+    setPhoneLoading(true);
+    try {
+      const library = await loadPhoneLibrary(owner, request.signal);
+      if (!current() || !library) return;
+      setLocal(library.items);
+      setUnreadable(library.unreadable);
+    } catch {
+      if (current()) setError(failureMessage);
+    } finally {
+      if (phoneRead.current === request) phoneRead.current = undefined;
+      if (current()) setPhoneLoading(false);
+    }
+  }, [owner, demoMode, sessionId]);
+  useFocusEffect(useCallback(() => {
+    if (tab !== 'mine' || !rowsReady) return;
+    void reloadPhone();
+    return () => phoneRead.current?.abort();
+  }, [tab, rowsReady, reloadPhone]));
   const started = useRef(false);
   useFocusEffect(useCallback(() => {
     if (!owner || demoMode || !sessionId) return;
     const request = new AbortController();
     const current = () => !request.signal.aborted && isApiSessionCurrent(sessionId);
     try {
-      reloadPhone();
       if (!started.current && (params.editPhone || params.fromDraft)) {
         if (params.editPhone) {
           const source = phoneTemplate(owner, params.editPhone);
@@ -111,23 +141,26 @@ function Library() {
       }
     } catch { setError('Couldn’t open the templates on this phone.'); }
     return () => request.abort();
-  }, [owner, sessionId, demoMode, params.editPhone, params.fromDraft, reloadPhone]));
+  }, [owner, sessionId, demoMode, params.editPhone, params.fromDraft]));
   const items = useMemo<TemplateRow[]>(() => {
+    if (!rowsReady) return [];
     if (demoMode) return demoTemplates.filter(t => [t.title, ...t.questions.map(q => q.prompt)].join(' ').toLowerCase().includes(search.toLowerCase()))
       .map(t => ({ ...t, builtIn: t.id.startsWith('t-') }));
     const online = page.items.map(mapTemplate);
     const borrowed = new Map(online.filter(t => t.borrowed && t.sourceId).map(t => [t.sourceId, t]));
     const merged = new Set<string>();
     const needle = search.trim().toLowerCase();
-    const phone = local.filter(t => [t.title, ...t.questions.map(q => q.prompt)].some(s => s.toLowerCase().includes(needle))).map(t => {
+    const matches = needle ? local.filter(t => t.title.toLowerCase().includes(needle)
+      || t.questions.some(q => q.prompt.toLowerCase().includes(needle))) : local;
+    const phone = matches.map(t => {
       const copy = t.borrowed && t.sourceId ? borrowed.get(t.sourceId) : undefined;
       if (!copy || !sameSnapshot(t, copy)) return t;
       merged.add(copy.id);
       return { ...t, alsoOnline: true };
     });
     return [...phone, ...online.filter(t => !merged.has(t.id))];
-  }, [demoMode, demoTemplates, search, page.items, local]);
-  const loading = page.loading;
+  }, [rowsReady, demoMode, demoTemplates, search, page.items, local]);
+  const loading = !rowsReady || page.loading || phoneLoading;
   const loadError = page.error;
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -282,7 +315,7 @@ function Library() {
       showSavedPreview(saved);
       try {
         if (draft.destination !== 'PHONE' && original?.phone && !fork) deletePhoneTemplate(owner, original.id);
-        reloadPhone();
+        void reloadPhone('Couldn’t refresh the templates on this phone.');
       } catch {
         setError('Couldn’t refresh the templates on this phone.');
       }
@@ -377,7 +410,8 @@ function Library() {
         if (!current()) return;
         const matches = sameSnapshot(item, online);
         if (matches) deletePhoneTemplate(owner, item.id);
-        reloadPhone(); setManagedId(undefined);
+        void reloadPhone('Couldn’t refresh the templates on this phone.');
+        setManagedId(undefined);
         setNotice(matches ? { message: 'Saved privately online.', tone: 'success' }
           : { message: 'The online copy differs. Your original copy is still on this phone.', tone: 'info' });
       } else if (action === 'delete') {
@@ -406,7 +440,11 @@ function Library() {
 
   async function removeLocal(id: string) {
     if (demoMode) await setDemoTemplates(current => current.filter(item => item.id !== id));
-    else { page.remove(id); setLocal(current => current.filter(item => item.id !== id)); }
+    else {
+      page.remove(id);
+      setLocal(current => current.filter(item => item.id !== id));
+      if (phoneRead.current && id.startsWith('phone-')) void reloadPhone();
+    }
   }
 
   async function deleteSelected() {
@@ -533,8 +571,9 @@ function Library() {
   </>;
   if (tab !== 'mine' && sessionId && owner) return (
     <Screen accent="templates" mainAccent={!params.picker}>
-      <DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
+      {rowsReady ? <DirectoryBrowser key={tab} header={header} favourites={tab === 'favourites'}
         sessionId={sessionId} owner={owner} picker={params.picker} onUse={openRound} initialAuthor={params.author} />
+        : <KeyboardLayout>{header}<ActivityIndicator accessibilityLabel="Loading templates" color={colors.action} style={styles.loader} /></KeyboardLayout>}
       {previewModal}
     </Screen>
   );
@@ -557,7 +596,7 @@ function Library() {
                 <Notice message={unreadable.length === 1 ? 'One saved template couldn’t be opened on this phone.'
                 : `${unreadable.length} saved templates couldn’t be opened on this phone.`}
                 action={{ label: 'Check again', onPress: () => {
-                  try { reloadPhone(); } catch { setError('Couldn’t open the templates on this phone.'); }
+                  void reloadPhone();
                 } }} />
                 <Button variant="ghost" label="View affected copies" onPress={() => setLibraryDialog({ kind: 'copies' })} />
               </>}

@@ -102,17 +102,18 @@ function glyphBanner(label,glyph){return '<div class="bulletin destination-banne
 const templateMedals=['gold-medal','silver-medal','bronze-medal'];
 function templateHighlight(pack,position,action,detail,attrs="",ranking){
  const metadata=(ranking?[detail,questionCount(pack)]:[questionCount(pack),detail]).filter(Boolean).join(' · ');
- return '<button class="template-highlight" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy">'+
-   (ranking?'<small class="highlight-rank"><span class="visually-hidden">Rank '+position+', </span>'+sticker(templateMedals[position-1])+
-    '<span>'+esc(ranking.uses)+'</span></small>':'')+'<strong>'+esc(pack.title)+'</strong><small>'+esc(metadata)+'</small>'+
-   (ranking?.rating??'')+'</span><span class="highlight-art" aria-hidden="true">'+templateArt(pack)+'</span>'+
+ const paper=!ranking&&position!==3?' template-paper':'';
+ return '<button class="template-highlight'+paper+'" data-position="'+position+'" data-act="'+action+'" '+attrs+'><span class="highlight-copy">'+
+   (ranking?.uses?'<small class="highlight-rank"><span class="visually-hidden">Rank '+position+', </span>'+sticker(templateMedals[position-1])+
+    '<span>'+esc(ranking.uses)+'</span></small>':'')+'<strong>'+esc(pack.title)+'</strong>'+(ranking?.metadata??'<small>'+esc(metadata)+'</small>')+
+   (ranking?.rateCue??'')+'</span><span class="highlight-art" aria-hidden="true">'+templateArt(pack)+'</span>'+
    (ranking?.edgeChevron?'<span class="directory-chevron">'+icon(ranking.expanded?'up':'chev')+'</span>':icon('chev'))+'</button>';
 }
 const directoryExamples=[
  {...directoryPack,author:'mika',art:'dice',uses:42,score:49/11,ratingCount:11,tags:['Games','Friends']},
  {...packs[1],id:'kitchen',title:'Kitchen experiment',author:'lou',uses:28,score:4.8,ratingCount:5,tags:['Cooking','Food']},
  {...packs[0],id:'karaoke',title:'Karaoke',author:'jo',uses:13,score:4.5,ratingCount:2,tags:['Friends']},
- {id:'brunch',title:'Sunday brunch',topic:'brunch',prompts:packs[1].prompts,uses:5,tags:['Brunch','Food']},
+ {id:'brunch',title:'Sunday brunch',author:'nia',topic:'brunch',prompts:packs[1].prompts,uses:5,tags:['Brunch','Food']},
  {id:'impressions',title:'First impressions',topic:'friends',prompts:packs[2].prompts,uses:0,tags:['Friends']},
 ];
 const directorySorts=['Best match','Newest','Top rated','Most used'];
@@ -152,25 +153,36 @@ function galleryDirectory(v,q){
  if(sort===1)entries.reverse();
  if(sort===2)entries=entries.filter(item=>directoryStats(v,item).count)
   .sort((a,b)=>directoryStats(v,b).average-directoryStats(v,a).average);
+ const favouriteLeaders=favourites&&sort===3&&!q?entries.filter(p=>p.uses>0).slice(0,3):[];
  const results=entries.map((p,i)=>{
-  const rank=i<3&&(!favourites||(!q&&sort===3&&p.uses>0))?i+1:undefined, uses=p.uses+' measured '+(p.uses===1?'use':'uses');
+  const position=favouriteLeaders.length?favouriteLeaders.indexOf(p):i;
+  const rank=position>=0&&position<3&&(!favourites||!q)?position+1:undefined;
+  const medal=rank&&(!favourites||favouriteLeaders.length)?rank:undefined;
+  const paper=rank&&(rank!==3||medal)?' template-paper':'';
+  const uses=p.uses+' measured '+(p.uses===1?'use':'uses');
+  const showUses=!favourites||sort===3;
   const open=v.directoryPreview===p.id, attrs='aria-expanded="'+open+'"', action='previewDirectory-'+p.id;
   const heart=favouriteButton(p.id===v.personalTemplate?.id?v.ownFavourite:v.directoryFavourites.has(p.id),
    p.id===v.personalTemplate?.id?'toggleOwnFavourite':'favouriteDirectory-'+p.id);
-  const rating='<small class="directory-rating">'+directoryRating(v,p)+'</small>';
   const {count,average}=directoryStats(v,p);
-  const rateAction=open||p.id===v.personalTemplate?.id?'':favourites?'View questions':v.directoryRatings.has(p.id)?'Edit your rating':'Rate template';
+  const metadata='<small class="directory-meta">'+(p.author?'<span class="directory-author">@'+esc(p.author)+'</span> · ':'')+
+   '<span>'+questionCount(p)+' ·</span><span class="directory-rating" aria-label="'+(count?'Template rating '+average.toFixed(1)+' out of 5':'No template ratings yet')+'">'+
+   icon('star')+(count?average.toFixed(1):'0')+'</span></small>';
+  const rateAction=open?'':favourites?'View questions':p.id===v.personalTemplate?.id?'':v.directoryRatings.has(p.id)?'Edit your rating':'Rate template';
   const rateCue=rateAction?'<small class="directory-rate-action">'+rateAction+'</small>':'';
-  const compact='<button class="directory-compact" data-act="'+action+'" '+attrs+'><span><strong>'+esc(p.title)+'</strong><small>'+
-   questionCount(p)+' · '+uses+'</small>'+rating+rateCue+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
-  const chevron=favourites||rank?'':button(icon(open?'up':'chev'),action,'directory-chevron','tabindex="-1" aria-hidden="true"');
-  return '<article class="directory-card'+(rank?'':' plain-row')+'"><div class="template-listing" '+(rank?'data-rank="'+rank+'"':'')+'>'+
+  const compact='<button class="directory-compact" data-act="'+action+'" '+attrs+'><span><strong>'+esc(p.title)+'</strong>'+
+   metadata+(showUses?'<small>'+uses+'</small>':'')+rateCue+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
+  const chevron=rank?'':button(icon(open?'up':'chev'),action,'directory-chevron','tabindex="-1" aria-hidden="true"');
+  const authorLink=p.author?button('@'+esc(p.author),'searchDirectoryAuthor-'+esc(p.author),'ghost'):'';
+  return '<article class="directory-card'+(rank?'':' plain-row')+'"><div class="template-listing'+paper+'" '+
+   (rank?'data-rank="'+rank+'" ':'')+(medal?'data-medal="'+medal+'"':'')+'>'+
    (rank?templateHighlight(p,rank,action,p.author?'@'+p.author:'',attrs,{
-    uses,rating:(favourites?'':rating)+rateCue,edgeChevron:true,expanded:open
-   }):favourites?smallPack(p,action,[sort===3?uses:count?'Template rating '+average.toFixed(1)+' out of 5':'',rateAction].filter(Boolean).join(' · '),attrs):compact)+heart+chevron+'</div>'+
-   (open?templateQuestions(p)+directoryPreviewActions(v,p)+directoryRatingSection(v,p):'')+'</article>';
+    uses:medal?uses:undefined,metadata,
+    rateCue:(favourites&&showUses&&!favouriteLeaders.length?'<small>'+uses+'</small>':'')+rateCue,edgeChevron:true,expanded:open
+   }):compact)+heart+chevron+'</div>'+
+   (open?templateQuestions(p)+directoryPreviewActions(v,p)+directoryRatingSection(v,p)+authorLink:'')+'</article>';
  }).join('');
- return results?'<p class="section section-break">'+(favourites?'Favourited listings':'From the directory')+'</p>'+results:
+ return results?'<p class="section section-break">'+(favourites?(favouriteLeaders.length?'Most-used templates':'Favourited listings'):'From the directory')+'</p>'+results:
   notice(favourites?'No matching favourites.':'No matching templates.')+
   (q||v.directoryTags.length||v.directoryMinRating||directoryFilterActive(v)?button('Clear search and filters','clearDirectoryFilters','secondary'):'');
 }
@@ -178,8 +190,14 @@ function filterHeading(label,choices){
  return '<div class="filter-heading"><h4>'+label+'</h4><div class="mock-tags">'+choices+'</div></div>';
 }
 function templateSortDialog(v){
- const ratingChoice=value=>button(value?value+'+ stars':'Any rating','directoryMinRating-'+value,'secondary filter-chip',
-   'aria-pressed="'+(value===(v.directoryMinRating??0))+'"');
+ const ratingChoice=value=>{
+  const stars=Array.from({length:Math.ceil(value)},(_,i)=>i+1<=value?
+   '<span class="rating-star">'+icon('star')+'</span>':
+   '<span class="rating-star rating-star-half">'+icon('star')+'<span>'+icon('star')+'</span></span>').join('');
+  const label=value?value+'+ stars':'Any rating';
+  return button(value?stars:label,'directoryMinRating-'+value,'secondary filter-chip',
+   'aria-label="'+label+'" aria-pressed="'+(value===(v.directoryMinRating??0))+'"');
+ };
  const sort=currentTemplateSort(v),descriptions=['Exact title matches come first. Available only for title searches.','Shows the most recently listed templates first.',
   'Ranks rated templates by their average and number of ratings.','Shows templates with the most measured round uses first.'];
  return '<div class="template-overlay"><div class="template-dialog directory-filter-dialog" role="dialog" aria-modal="true" aria-label="Filter and sort">'+
@@ -725,6 +743,10 @@ function galleryAction(v,action){
  if(action.startsWith('previewDirectory-')){
    const id=action.slice('previewDirectory-'.length);
    v.directoryPreview=v.directoryPreview===id?null:id;render(v);return true;
+ }
+ if(action.startsWith('searchDirectoryAuthor-')){
+   v.query='@'+action.slice('searchDirectoryAuthor-'.length);
+   v.searchSort=undefined;v.directoryPreview=null;render(v);return true;
  }
  if(action.startsWith('useDirectory-')){
    const id=action.slice('useDirectory-'.length);

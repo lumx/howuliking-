@@ -28,11 +28,12 @@ jest.doMock("expo-file-system", () => {
   class File extends Entry {
       writeSync(text) { fs.writeFileSync(this.path,text); }
       textSync() { return fs.readFileSync(this.path, 'utf8'); }
+      text() { return fs.promises.readFile(this.path, 'utf8'); }
       rename(name) { fs.renameSync(this.path,path.join(path.dirname(this.path),name)); }
     }
   return { Paths: { document: root }, Directory, File };
 });
-const { phoneTemplate, savePhoneCopy, syncReceipt, readPhoneLibrary, clearPhoneTemplates } =
+const { phoneTemplate, savePhoneCopy, syncReceipt, readPhoneLibrary, loadPhoneLibrary, clearPhoneTemplates } =
   require('../src/phone-templates.ts');
 
 test('two offline saves retain one ordered account-scoped snapshot and recover a pending receipt', async () => {
@@ -90,4 +91,14 @@ test('damaged files do not hide healthy templates or prevent save receipts', asy
   assert.deepEqual(receipts, ['share']);
   assert.equal(phoneTemplate('A', id).pendingReceipt, false);
   assert.equal(readPhoneLibrary('A').unreadable.length, 3);
+
+  writeFileSync(join(dir, id + '.pending'), JSON.stringify({ ...phoneTemplate('A', id), title: 'Recovered asynchronously' }));
+  const request = new AbortController();
+  const asyncLibrary = await loadPhoneLibrary('A', request.signal);
+  assert.deepEqual(asyncLibrary.unreadable.sort(), library.unreadable);
+  assert.equal(asyncLibrary.items[0].title, 'Recovered asynchronously');
+  assert.equal(phoneTemplate('A', id).title, 'Recovered asynchronously');
+  const abortedLibrary = loadPhoneLibrary('A', request.signal);
+  request.abort();
+  assert.equal(await abortedLibrary, undefined);
 });

@@ -23,6 +23,10 @@ jest.doMock("react-native", () => {
         ?? summary?.props?.children?.[0]?.props?.onPress;
       const mergedStyle = Object.assign({}, ...[style].flat().filter(Boolean));
       if (onPress && (mergedStyle.paddingHorizontal || mergedStyle.marginHorizontal)) fixture.cardStyles?.set(onPress, mergedStyle);
+      const author = summary?.props?.children;
+      if (mergedStyle.flexDirection === 'row' && typeof author === 'string' && author.startsWith('@')) {
+        fixture.byline?.set(author, children);
+      }
       return children;
     }
   function Text({ accessibilityRole, dynamicTypeRamp, children }) {
@@ -91,6 +95,7 @@ jest.doMock("../src/components/ui", () => {
       if (props.label === 'Save to phone to rate') fixture.saveToRate = props.onPress;
       if (props.label === 'Customize a copy') fixture.customize = props.onPress;
       if (props.label === 'Remove rating') fixture.removeRating = props.onPress;
+      if (props.label.startsWith('@')) fixture.authorLink = props;
       if (props.label === 'Report') {
         fixture.report = props;
         fixture.reports?.set(props.accessibilityLabel, props.onPress);
@@ -115,7 +120,7 @@ jest.doMock("../src/components/template-art", () => ({ TemplateCover: () => null
   } }));
 jest.doMock("../src/components/listing-podium", () => {
   const { createElement, Fragment, useLayoutEffect } = require("react");
-  function TemplateHighlight({template, position, expanded, useCount, discovery, preview, children}) {
+  function TemplateHighlight({template, position, detail, expanded, useCount, discovery, preview, children}) {
       if (preview) {
         fixture.previews?.set(preview.label, preview.onPress);
         fixture.expand = preview.onPress;
@@ -125,9 +130,10 @@ jest.doMock("../src/components/listing-podium", () => {
         fixture.podium?.set(template.id, {position, expanded, useCount, discovery});
         return () => { fixture.podium?.delete(template.id); };
       }, [template.id, position, expanded, useCount, discovery]);
-      return createElement(Fragment, null, children, preview?.trailingAction);
+      return createElement(Fragment, null, typeof detail === 'string' ? null : detail, children, preview?.trailingAction);
     }
-  return { templatePositions: [1, 2, 3], TemplatePreviewChevron: () => null, TemplateHighlight };
+  return { templatePositions: [1, 2, 3], TemplatePreviewChevron: () => null, TemplateHighlight,
+    templatePosterInk: (position, useCount) => position && (position !== 3 || useCount !== undefined) ? '#211E28' : undefined };
 });
 jest.doMock("../src/components/dialog", () => ({ Dialog: ({children, onClose}) => {
     fixture.done = onClose;
@@ -146,7 +152,10 @@ jest.doMock("../src/components/filter-chip", () => ({
     fixture.ratingChoices?.set(props.label, props);
     return null;
   } }));
-jest.doMock("../src/components/gallery-icon", () => ({ TopicIcon: () => null, GalleryIcon: () => null }));
+jest.doMock("../src/components/gallery-icon", () => ({ TopicIcon: () => null, GalleryIcon: ({ name }) => {
+  fixture.icons?.add(name);
+  return null;
+} }));
 jest.doMock("../src/components/star-score", () => ({ StarPicker: ({ onChange, value }) => { fixture.rateTemplate = onChange; fixture.myRating = value; return null; } }));
 jest.doMock("@/theme", () => {
   const bannerInk = '#211b2b', spacing = { sm: 8, md: 16, lg: 24 }, listRowInsets = { paddingHorizontal: spacing.sm },
@@ -650,7 +659,7 @@ test('Discover displays a zero-use count in the same podium layout and keeps dir
   let browse = Promise.withResolvers();
   const unusedListing = { ...listing, useCount: 0 };
   const fixture = globalThis.fixture = {
-    podium: new Map(), previews: new Map(), sorts: new Map(), text: new Set(),
+    podium: new Map(), previews: new Map(), sorts: new Map(), text: new Set(), icons: new Set(),
     search(_cursor, params) {
       return !params.favourites && params.sort === 'used' && !params.q && !params.tags
         ? browse.promise : { items: [unusedListing] };
@@ -667,7 +676,10 @@ test('Discover displays a zero-use count in the same podium layout and keeps dir
     assert.equal(fixture.resultsHeading, 'From the directory');
     assert.deepEqual(fixture.list.data, [unusedListing]);
     assert.deepEqual(fixture.podium.get(unusedListing.id), { position: 1, useCount: 0, discovery: true, expanded: false });
-    assert.ok(fixture.text.has('No ratings yet'));
+    assert.ok(fixture.text.has('@singer'));
+    assert.ok(fixture.text.has('· 1 question ·'));
+    assert.ok(fixture.text.has('0'));
+    assert.ok(fixture.icons.has('star'));
     assert.ok(fixture.text.has('Rate template'));
     assert.ok([...fixture.previews.keys()].some(label => label.includes('0 measured uses')));
 
@@ -683,6 +695,47 @@ test('Discover displays a zero-use count in the same podium layout and keeps dir
     await act(async () => fixture.list.ListEmptyComponent.props.action.onPress());
     await settleSearch();
     assert.equal(fixture.list.ListEmptyComponent.props.children[0].props.children, 'No matching templates.');
+  } finally {
+    await screen.close();
+    delete globalThis.fixture;
+  }
+});
+
+test('Favourites show the author and rating inside the card and offer author search in the preview', async () => {
+  const current = { ...listing, name: 'Template 2', author: 'lumx', owned: true, favourited: true };
+  const queries = [];
+  const fixture = globalThis.fixture = {
+    byline: new Map(), podium: new Map(), current,
+    search(_cursor, params) {
+      queries.push(params.q);
+      return { items: [current] };
+    },
+  };
+  const screen = await mountProvider(DirectoryBrowser, () => null, {
+    sessionId: 'session', owner: 'viewer', favourites: true, onUse() {},
+  });
+  const assertByline = () => {
+    const [author, questions, rating] = fixture.byline.get('@lumx');
+    assert.equal(author.props.children, '@lumx');
+    assert.equal(questions.props.children, '· 1 question ·');
+    assert.equal(rating.props.children[0].props.name, 'star');
+    assert.equal(rating.props.children[1].props.children, '0');
+  };
+  try {
+    await settleSearch();
+    assert.equal(fixture.podium.get(current.id).position, 1);
+    assertByline();
+    assert.match(fixture.listingLabel, /@lumx · 1 question/);
+    assert.equal(fixture.authorLink, undefined);
+
+    await act(async () => fixture.expand());
+    assert.equal(fixture.authorLink.label, '@lumx');
+    fixture.byline.clear();
+    await act(async () => fixture.authorLink.onPress());
+    await settleSearch();
+    assert.equal(queries.at(-1), '@lumx');
+    assert.equal(fixture.podium.size, 0);
+    assertByline();
   } finally {
     await screen.close();
     delete globalThis.fixture;
@@ -709,9 +762,16 @@ test('a minimum rating filters favourites across pages and reacts when a rating 
   try {
     await settleSearch();
     assert.ok(fixture.text.has('View questions'));
+    assert.ok(fixture.text.has('4.5'));
     assert.match(fixture.listingLabel, /View questions/);
     await act(async () => fixture.filter());
     assert.equal(fixture.ratingChoices.get('Any rating').checked, true);
+    const halfRating = fixture.ratingChoices.get('4.5+ stars');
+    assert.equal(halfRating.iconOnly, true);
+    const stars = halfRating.icon(18, '#fff').props.children;
+    assert.deepEqual(stars.slice(0, 4).map(star => star.props.name), ['star', 'star', 'star', 'star']);
+    assert.equal(stars[4].props.children[0].props.name, 'star-outline');
+    assert.equal(stars[4].props.children[1].props.children.props.name, 'star');
     await act(async () => fixture.ratingChoices.get('4.5+ stars').onPress());
     await settleSearch();
     assert.equal(fixture.ratingChoices.get('4.5+ stars').checked, true);
@@ -791,9 +851,9 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.ok([...fixture.podium.values()].every(item => item.discovery));
     assert.ok(fixture.thumbnails.has(fourth.id));
     assert.ok(fixture.headings.has('From the directory'));
-    assert.ok(fixture.text.has('1 question · 2 measured uses'));
-    assert.ok(fixture.text.has('4.5/5 · 2 ratings'));
-    assert.ok(fixture.text.has('1 question · 0 measured uses'));
+    assert.ok(fixture.text.has('2 measured uses'));
+    assert.ok(fixture.text.has('4.5'));
+    assert.ok(fixture.text.has('0 measured uses'));
     assert.ok([...fixture.previews.keys()].some(label => label.includes('Trivia') && label.includes('0 measured uses')));
     const horizontalInset = ({ paddingHorizontal, marginHorizontal }) => (paddingHorizontal ?? 0) + (marginHorizontal ?? 0);
     assert.equal(horizontalInset(fixture.list.contentContainerStyle), 0);
@@ -833,7 +893,7 @@ test('Discover ranks follow the server order across pages and open a usable temp
     assert.deepEqual(fixture.list.data.map(item => item.id), [fourth.id]);
     assert.deepEqual(ranks(), [1]);
     assert.equal(fixture.resultsHeading, 'From the directory');
-    assert.ok(fixture.text.has('4.5/5 · 2 ratings'));
+    assert.ok(fixture.text.has('4.5'));
     assert.equal(fixture.text.has(fourth.description), false);
     assert.equal(requests.at(-1).sort, 'match');
     await chooseSort(fixture, 'Most used');

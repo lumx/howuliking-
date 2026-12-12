@@ -128,10 +128,11 @@ function draft(v){
   '<p class="hint">Ask everyone in the photo before sharing.</p></section>'
   :'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><strong>Round photo</strong></div>';
  return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+photoSection+field('Round title',v.draftTitle,'draftTitle')+
- (v.gallery?'<p class="section section-break">Voting closes</p>'+button(icon('time')+esc(closingLabel(v)),'openClosing','secondary closing-trigger'):'')+
  '<p class="section'+(v.gallery?' section-break':'')+'">Questions</p>'+(!v.draftPrompts.length?'<p class="sub">Choose a set of prompts or write your own.</p>':'')+
  button('Use a template','templates','secondary question-intro')+questionFields(v,'q',v.draftPrompts)+
- button('Add a question','add','secondary',v.draftPrompts.length>=10?'disabled':'')+button('Choose friends','audience','primary',validDraft(v)?'':'disabled');
+ button('Add a question','add','secondary',v.draftPrompts.length>=10?'disabled':'')+
+ (v.gallery?'<p class="section section-break">Voting closes</p>'+button(icon('time')+esc(closingLabel(v)),'openClosing','secondary closing-trigger'):'')+
+ button('Choose friends','audience','primary',validDraft(v)?'':'disabled');
 }
 const validDraft=v=>!!v.draftTitle.trim()&&v.draftPrompts.length>0&&v.draftPrompts.every(p=>p.trim());
 function audience(v){

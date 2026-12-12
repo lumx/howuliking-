@@ -38,7 +38,8 @@ jest.doMock("expo-image-picker", () => ({ launchImageLibraryAsync: async () => f
 jest.doMock("react-native-reorderable-list", () => {
   const { createElement, Fragment, useImperativeHandle } = require("react");
   function ReorderableList({ref, data, renderItem, ListHeaderComponent, ListHeaderComponentStyle, ListFooterComponent, onLayout, onReorder}) {
-      useImperativeHandle(ref, () => ({ scrollToOffset: offset => fixture.scrolls.push(offset), scrollToIndex() {}, scrollToEnd() {} }));
+      useImperativeHandle(ref, () => ({ scrollToOffset: offset => fixture.scrolls.push(offset), scrollToIndex() {},
+        scrollToEnd: options => fixture.scrolls.push({ end: true, ...options }) }));
       fixture.questionList = { ListHeaderComponentStyle, onLayout, onReorder };
       return createElement(Fragment, null, ListHeaderComponent,
         data.map((item, index) => createElement(Fragment, {key:item.id}, renderItem({item, index}))), ListFooterComponent);
@@ -142,7 +143,11 @@ jest.doMock("@/components/ui", () => {
 });
 jest.doMock("@/theme", () => ({ bannerFills: {newRound:{main:"coral"}}, themedStyles: create => () => create({}), useColors: () => ({}), spacing: { md: 16 }, typography: { body: { lineHeight: 22 }, caption: { lineHeight: 19 } }, radius: {}, roundPhotoAspectRatio: 1.8 }));
 jest.doMock("@/test-ids", () => ({ testIds: {draft:{}} }));
-jest.doMock("@/components/round-deadline-field", () => ({ RoundDeadlineField: props => { fixture.deadline = props; return null; } }));
+jest.doMock("@/components/round-deadline-field", () => ({ RoundDeadlineField: props => {
+  fixture.deadline = props;
+  fixture.buttons.set('Voting closes', props);
+  return null;
+} }));
 
 const { default: NewRound } = require('../app/new-round.tsx');
 
@@ -419,7 +424,11 @@ test('a closing time in the past stays editable in the saved draft', async () =>
   const closesAt = '2000-01-01T12:00:00.000Z';
   await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', closesAt,
     questions: [{ id: 'one', prompt: 'How does it look?' }] });
+  assert.deepEqual([...fixture.buttons.keys()].filter(label => ['Add a question', 'Voting closes', 'Choose friends'].includes(label)),
+    ['Add a question', 'Voting closes', 'Choose friends']);
   await act(async () => fixture.buttons.get('Choose friends').onPress());
+  await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+  assert.deepEqual(fixture.scrolls, [{ end: true, animated: false }]);
   assert.equal(fixture.deadline.value, closesAt);
   assert.equal(fixture.deadline.error, 'Choose a closing date and time in the future.');
   assert.equal(fixture.uploads.length, 0);
