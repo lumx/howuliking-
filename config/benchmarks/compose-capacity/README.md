@@ -14,6 +14,8 @@ scripts/workstation-capacity replicas
 
 To reproduce the three-replica reference run, use `scripts/workstation-capacity mixed-moderation`. This starts three API replicas, one fixture sender, a moderation worker and CPU OpenModerate in the disposable project. Build the image with `docker compose --profile moderation build openmoderate` or set `CAPACITY_MODEL_IMAGE` to an existing local CPU image. After a warm-up, the profile runs 30 seconds at the baseline load with six photo uploads. Check the per-phase response codes and latency, notification counts, ballot reconciliation and final `moderation.txt`. A successful short run does not establish sustained capacity.
 
+For [sustained media tests](../../../docs/runbooks/workstation-benchmarks.md#measure-sustained-uploads), check the schedule with `scripts/workstation-capacity --validate media-sustained`. Run `scripts/workstation-capacity media-sustained` on the same isolated topology for ten minutes each at 72, 120 and 180 signed uploads per minute. Check the per-phase review totals and backlog alongside publication latency.
+
 Compare separate API builds with the same profile by passing each saved JAR in turn.
 
 ```sh

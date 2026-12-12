@@ -7,17 +7,20 @@ config="$PWD/config/benchmarks/compose-capacity"
 die() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-Usage: scripts/workstation-capacity [smoke|pool-compare|hikari-compare|replicas|mixed-moderation|PROFILE.conf]
+Usage: scripts/workstation-capacity [--validate] [smoke|pool-compare|hikari-compare|replicas|mixed-moderation|media-sustained|PROFILE.conf]
+Use --validate to check the phase schedule and fixture parameters without starting services.
 Runs disposable loopback-only load tests and saves reports under .dev/capacity-run.*.
 Set CAPACITY_REPORT_DIR to store the reports on a different filesystem.
 Copy a profile from config/benchmarks/compose-capacity/profiles to customize a run.
 Set CAPACITY_CPUSET=none and CAPACITY_RUNNER_CPUSET=none to disable preset CPU pinning.
 HELP
 }
+validate=false
+if [[ ${1:-} == --validate ]]; then validate=true; shift; fi
 [[ $# -le 1 ]] || { usage >&2; exit 2; }
 case "${1:-smoke}" in
   -h|--help) usage; exit ;;
-  smoke|pool-compare|hikari-compare|replicas|mixed-moderation) profile="$config/profiles/${1:-smoke}.conf" ;;
+  smoke|pool-compare|hikari-compare|replicas|mixed-moderation|media-sustained) profile="$config/profiles/${1:-smoke}.conf" ;;
   /*) profile="$1" ;;
   *) profile="$invocation_dir/$1" ;;
 esac
@@ -64,18 +67,23 @@ workload_args() {
   if [[ "${CAPACITY_REPLAY_BUSY_BALLOTS:-false}" == true ]]; then workload+=(--replay-busy-ballots); fi
   if [[ "$CAPACITY_ACTIVITY_REVALIDATE" == true ]]; then workload+=(--activity-revalidate); fi
 }
-declare -A names=()
+# The validation-only path also runs with macOS Bash 3.
+names=" "
 for phase in "${CAPACITY_PHASES[@]}"; do
   read_phase "$phase"
   [[ "$name" =~ ^[a-z][a-z0-9-]{0,31}$ && -z "${extra:-}" ]] || die "Invalid phase: $phase"
-  [[ -z "${names[$name]:-}" ]] || die "Duplicate phase $name"
-  names[$name]=1
+  [[ "$names" != *" $name "* ]] || die "Duplicate phase $name"
+  names+="$name "
   [[ "$apis" =~ ^[1-9][0-9]?$ && "$senders" =~ ^[1-9][0-9]?$ && "$pool" =~ ^[1-9][0-9]?$ ]] ||
     die "Invalid replica counts or PgDog pool in $name"
   [[ -n "$percent" && -n "$seconds" && -n "$uploads" && -n "$order" ]] || die "Incomplete phase $name"
   workload_args
   node scripts/beta-capacity.mjs seed capacity-validation "${workload[@]}" >/dev/null
+  if $validate; then
+    printf '%s: %ss at %s uploads/min, %s scheduled uploads\n' "$name" "$seconds" "$uploads" "$((seconds * uploads / 60))"
+  fi
 done
+if $validate; then exit 0; fi
 
 runner=(node scripts/beta-capacity.mjs)
 if [[ -n "$CAPACITY_RUNNER_CPUSET" ]]; then
@@ -220,7 +228,10 @@ sample() {
   fi
   if [[ ${CAPACITY_MODERATION:-false} == true ]]; then
     postgres -Atc "select 'moderation_pending',count(*),coalesce(round(extract(epoch from now()-min(created_at))*1000),0)
-      from moderation_reviews where state in ('QUEUED','PROCESSING')"
+      from moderation_reviews where state in ('QUEUED','PROCESSING');
+      select 'photo_due',count(*),coalesce(round(extract(epoch from statement_timestamp()-min(due_at))*1000),0)
+      from moderation_reviews where surface in ('PHOTO','AVATAR') and state in ('QUEUED','PROCESSING')
+        and attempts<8 and due_at<=statement_timestamp()"
   fi
   pgdog_metrics | awk '/^(cl_waiting|sv_active|errors|maxwait|total_wait_time|total_xact_count|max_connections)[{ ]/ {print "pgdog", $0}'
   for endpoint in "${api_addresses[@]}" "${sender_addresses[@]}"; do
@@ -249,7 +260,12 @@ accepted() {
   awk '/^push_devices_total\{outcome="accepted"[,}]/ {sum += $2} END {printf "%.0f\n", sum}' "$folder"/sender-*."$1"
 }
 
+completed_photos() {
+  postgres -Atc "select count(*) from moderation_reviews where surface='PHOTO' and state in ('ALLOWED','OBSERVED')"
+}
+
 outcome=0
+expected_photos=0
 for phase in "${CAPACITY_PHASES[@]}"; do
   read_phase "$phase"
   workload_args
@@ -284,7 +300,9 @@ for phase in "${CAPACITY_PHASES[@]}"; do
     compose logs --no-color --tail 70 pgdog >> "$folder/pgdog-ready.log" 2>&1 || true
     die "PgDog has not reported pool $pool. See $folder/pgdog-ready.log"
   fi
-  mapfile -t containers < <(compose ps -q api notification-service gateway postgres pgdog redis s3mock)
+  monitored=(api notification-service gateway postgres pgdog redis s3mock)
+  if [[ ${CAPACITY_MODERATION:-false} == true ]]; then monitored+=(moderation-worker openmoderate); fi
+  mapfile -t containers < <(compose ps -q "${monitored[@]}")
   prior_pending=$(pending_work)
   prior_accepted=$(accepted before)
   run="$project-$name"
@@ -296,8 +314,8 @@ for phase in "${CAPACITY_PHASES[@]}"; do
   printf 'Running %s (%s API, %s sender, pool %s, %s%% %s)\n' "$name" "$apis" "$senders" "$pool" "$percent" "$order"
   status=0
   NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost "${runner[@]}" run "$run" "${workload[@]}" > "$folder/result.json" 2> "$folder/runner.log" || status=$?
+  if [[ ${CAPACITY_MODERATION:-false} == true && "$uploads" != 0 ]]; then at_end=$(completed_photos); fi
   stop_sampling
-  printf '%s\n' "$status" > "$folder/exit-code"
   counters > "$folder/counters.after"
   postgres -P pager=off -c "select calls,round(total_exec_time::numeric,1) total_ms,round(mean_exec_time::numeric,3) mean_ms,round(max_exec_time::numeric,3) max_ms,shared_blks_read,round(shared_blk_read_time::numeric,1) read_ms,left(regexp_replace(query,'[[:space:]]+',' ','g'),175) query from pg_stat_statements where query not like '%pg_stat_%' order by total_exec_time desc limit 15" > "$folder/sql.txt"
   compose logs --since "$window_start" --no-color --tail 160 gateway > "$folder/gateway.log"
@@ -311,6 +329,23 @@ for phase in "${CAPACITY_PHASES[@]}"; do
     awk '/API request failed \(status=5/ {
       for (i=1; i<=NF; i++) if ($i ~ /^(exception|code)=[A-Za-z0-9_]+[,)]+$/) count[$i]++
     } END {for (key in count) print key, count[key]}' | sort > "$folder/api-errors.txt"
+  if [[ ${CAPACITY_MODERATION:-false} == true && "$uploads" != 0 ]]; then
+    expected_photos=$((expected_photos + seconds * uploads / 60))
+    completed=$at_end
+    elapsed=0
+    while (( completed < expected_photos && elapsed < 30 )); do
+      sleep 1
+      elapsed=$((elapsed + 1))
+      completed=$(completed_photos)
+    done
+    printf 'expected_total|%s\ncompleted_at_end|%s\ncompleted_after_drain|%s\ndrain_intervals|%s\n' \
+      "$expected_photos" "$at_end" "$completed" "$elapsed" > "$folder/moderation.txt"
+    if (( completed != expected_photos )); then
+      printf '%s: completed %s of %s expected photo reviews through this phase\n' "$name" "$completed" "$expected_photos" >&2
+      status=1
+    fi
+  fi
+  printf '%s\n' "$status" > "$folder/exit-code"
   for attempt in {1..30}; do
     pending=$(pending_work)
     [[ "$pending" != 0 ]] || break
@@ -356,20 +391,7 @@ JS
   (( status == 0 )) || outcome=1
 done
 if [[ ${CAPACITY_MODERATION:-false} == true ]]; then
-  expected_photos=0
-  for phase in "${CAPACITY_PHASES[@]}"; do
-    read_phase "$phase"
-    expected_photos=$((expected_photos + seconds * uploads / 60))
-  done
-  for attempt in {1..30}; do
-    allowed=$(postgres -Atc "select count(*) from moderation_reviews where surface='PHOTO' and state in ('ALLOWED','OBSERVED')")
-    [[ "$allowed" -lt "$expected_photos" ]] || break
-    sleep 1
-  done
   postgres -Atc "select surface,state,count(*) from moderation_reviews group by 1,2 order by 1,2" > "$state/moderation.txt"
-  if [[ "$allowed" != "$expected_photos" || "$expected_photos" == 0 ]]; then
-    printf 'Completed photo reviews: %s of %s expected\n' "$allowed" "$expected_photos" >&2
-    outcome=1
-  fi
+  if (( expected_photos == 0 )); then die "Moderation profile requires photo uploads"; fi
 fi
 exit "$outcome"
