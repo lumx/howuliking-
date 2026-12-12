@@ -426,6 +426,8 @@ spec:
           # Retain database totals, vacuum progress and PostgreSQL 17 checkpoint/WAL signals.
           args:
             - --collector.stat_checkpointer
+            - --collector.stat_database
+            - --collector.wal
             {{- range list "locks" "replication" "replication_slots" "roles" "settings" "stat_activity" "stat_archiver" "stat_bgwriter" "stat_replication" "stat_user_tables" "statio_user_tables" }}
             - --no-collector.{{ . }}
             {{- end }}

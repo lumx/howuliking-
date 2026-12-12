@@ -90,7 +90,7 @@ storageSize: 4Gi
 tracing:
   enabled: false
   endpoint: http://alloy:4318/v1/traces
-  # Optional senderSampleRate and privacySampleRate override the shared probability.
+  # Optional senderSampleRate, moderationSampleRate and privacySampleRate override the shared probability.
   sampleRate: 1.0
 
 # The default preserves existing disposable installations. Use values-production.yaml for live data.

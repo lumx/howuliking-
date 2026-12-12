@@ -91,27 +91,41 @@ def check_dashboards(get, expected, provisioned):
         print("No samples for at least one filter (idle or missing): " + ", ".join(sorted(empty)), flush=True)
 
 
-def signal_checks(jobs, firebase):
+def signal_checks(jobs, firebase, databases=()):
     # Check continuously exported series only. Idle services may have no request or latency data.
     checks = {f"{job} healthy and fresh": (
         f'min(up{{job="{job}"}}) * (max(time() - timestamp(up{{job="{job}"}})) < bool 90)')
         for job in jobs}
     required = {
+        "postgres": ["pg_wal_size_bytes", "pg_stat_checkpointer_num_requested_total",
+                     "pg_stat_checkpointer_num_timed_total"],
+        "redis": ["redis_mem_clients_normal", "redis_evicted_clients_total"],
         "spring": ["rating_beta_kpi_available", "rating_api_admission_queued", "rating_api_admission_inflight"],
         "moderation-worker": ["rating_moderation_oldest_pending_seconds", "rating_moderation_exhausted",
+                              "rating_moderation_oldest_exhausted_seconds", "rating_moderation_oldest_appeal_seconds",
                               "rating_moderation_appeals_pending", "rating_moderation_reviews_total",
                               "rating_photo_image_checks_total"],
         "privacy-worker": ['rating_privacy_snapshot_timestamp_seconds{lane="maintenance"}'],
         "privacy-archive-worker": ['rating_privacy_snapshot_timestamp_seconds{lane="archive"}'],
     }
+    for database in databases:
+        for name in ("pg_stat_database_numbackends", "pg_stat_database_temp_bytes"):
+            required["postgres"].append(name + '{datname=' + json.dumps(database) + '}')
+    # Idle workers pre-register each outcome. One old, event-created series is insufficient.
+    minimum = {"rating_moderation_reviews_total": 4, "rating_photo_image_checks_total": 3,
+               "push_retry_attempts_total": 2, "push_acceptance_latency_seconds_bucket": 2}
     if firebase:
-        required["notifications"] = ["push_batches_active", "push_expired_total", "push_retry_attempts_total"]
+        required["notifications"] = ["push_batches_active", "push_expired_total", "push_retry_attempts_total",
+                                     "push_acceptance_latency_seconds_bucket"]
     for job in jobs:
         for metric in required.get(job, []):
             name, _, labels = metric.partition("{")
             selector = name + '{job="' + job + '"' + ("," + labels if labels else "}")
-            checks[f"{job} {name}"] = (
-                f'count(up{{job="{job}"}} and on(job, instance) (time() - timestamp({selector}) < 90)) '
+            key = metric if job == "postgres" else name
+            checks[f"{job} {key}"] = (
+                f'count(up{{job="{job}"}} and on(job, instance) '
+                f'(count by (job, instance) ((time() - timestamp({selector}) < 90) and ({selector} >= 0)) '
+                f'>= {minimum.get(name, 1)})) '
                 f'== bool count(up{{job="{job}"}})')
     return checks
 
@@ -189,12 +203,6 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             database_board = get("/api/dashboards/uid/site-postgres")["dashboard"]
             databases = next(v["query"].split(",") for v in database_board["templating"]["list"]
                              if v["name"] == "database")
-            for database in databases:
-                checks["PostgreSQL samples for " + database] = (
-                    'count(pg_stat_database_numbackends{job="postgres",datname=' + json.dumps(database) + '}) > bool 0')
-            for metric in ("pg_wal_size_bytes", "pg_stat_checkpointer_num_requested_total",
-                           "pg_stat_database_temp_bytes", "redis_mem_clients_normal"):
-                checks[metric] = "count(" + metric + ") > bool 0"
             for name in ("redis_up", "pg_up"):
                 checks[name] = "min(" + name + ")"
             checks["API replica scrapes"] = 'count(up{job="spring"} == 1) == bool ' + str(int(
@@ -223,7 +231,7 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             sender = json.loads(read("deploy/notification-service", "-o", "json"))["spec"]["template"]["spec"]["containers"][0]
             firebase = bool(replicas) and any(e["name"] == "RATING_PUSH_WORKER_ENABLED" and e.get("value") == "true"
                                               for e in sender["env"])
-            checks.update(signal_checks(jobs, firebase))
+            checks.update(signal_checks(jobs, firebase, databases))
             if any("workstation_external_push_enabled" in dashboard for dashboard in config["data"].values()):
                 checks["external push mode matches the notification service"] = (
                     f"workstation_external_push_enabled == bool {int(firebase)}")

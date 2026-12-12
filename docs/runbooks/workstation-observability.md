@@ -41,7 +41,15 @@ The provisioning check compares Grafana panel IDs and expressions with the insta
 
 For **Photo moderation time · P95**, check **OpenModerate results in 15 minutes** and worker health together. Asynchronous mode measures calls in the moderation worker. Other enabled profiles use the API. Retries can call the provider again and reused evidence does not make a new call. A quiet window has no latency percentile. Check the product snapshot gauge before interpreting photo backlog, urgent reports or overdue push work.
 
-For trace gaps compare Alloy exports with Tempo intake and look for early sampling drops, refused spans and Tempo discards. Short differences can reflect batching. The moderation worker exports Prometheus measurements independently of OTLP trace export.
+For trace gaps compare Alloy exports with Tempo intake and look for early sampling drops, refused spans and Tempo discards. Short differences can reflect batching. With production observability enabled, search Tempo for `{ resource.service.name = "moderation-worker" && name = "moderation.review" }` after review activity. Each claimed attempt starts a trace. A fresh image check adds a `photo.moderate` child span. Idle polls produce no review spans. Both the worker sampling probability and Alloy tail sampling affect the results.
+
+After an upgrade, compare the installed chart and the API and sender image digests with the same release bundle. The moderation worker runs the API image. Check the Prometheus filters for PostgreSQL and Redis if exporter samples disappear. The full cluster check requires samples less than 90 seconds old for each target, including WAL, both checkpoint counters, temporary bytes per configured database, Redis client memory and evictions, moderation queue ages and pre-registered outcomes. Firebase mode also requires active batches, expiry, retry counters and acceptance latency buckets. A healthy target alone cannot confirm that these metrics arrived.
+
+### Investigate a Grafana timeout
+
+Record the UTC time and HTTP status. In **Telemetry pipeline**, compare **Grafana origin responses** and **Grafana time to response headers · P95**. In Explore, select Loki and use `{job="nginx"} |= " service=grafana " |= "status=504 "`. Compare the total duration, upstream status, connection time and time to response headers in seconds. A dash indicates a missing upstream measurement. The timing record excludes paths, queries, addresses and credentials.
+
+If no matching origin record appears, check log intake and the tunnel and Access routes for that interval. Compare Grafana's own request and data source timings before changing timeout settings. For repeated Live reconnections, verify an authenticated HTTP 101 upgrade on `/api/live/ws`. The [Grafana reverse proxy guide](https://grafana.com/tutorials/run-grafana-behind-a-proxy/) describes the [WebSocket headers](https://nginx.org/en/docs/http/websocket.html).
 
 ### Monitoring upgrades and pressure signals
 
@@ -51,7 +59,7 @@ With `monitoring.hostTargets`, enable the node exporter filesystem and meminfo c
 
 A two-minute connection wait warning identifies Hikari or PgDog by job. Check request latency and active connections before increasing a limit. Redis client pressure warns after five minutes at 115 clients or above 8% of maxmemory in client buffers. Investigate client evictions, rejected connections and sustained failed wake-ups alongside PostgreSQL queue age. Redis carries hints and PostgreSQL retains the work. Check WAL disk usage separately from the write rate in `pg_stat_wal`.
 
-The existing beta uses `monitoring.postgresDatabases: [howuliking, kratos]`. Fresh installations use `[howuliking_live, howuliking_identity_live]`. This site value supplies both the Prometheus database-label allowlist and the Grafana database selector. The live check requires a session-count series for each configured database, including when its session count is zero.
+The existing beta uses `monitoring.postgresDatabases: [howuliking, kratos]`. Fresh installations use `[howuliking_live, howuliking_identity_live]`. This site value supplies both the Prometheus database-label allowlist and the Grafana database selector. The live check requires session-count and temporary-byte series for each configured database, including idle databases.
 
 Metrics-server reports current per-pod CPU and memory through `kubectl top pods --containers`. The beta Prometheus scrape configuration collects application and service metrics. Historical per-pod CPU and RAM would require a workload metrics source. The optional private host disk exporter is absent on this installation. Use the read-only filesystem check below for current free capacity. The budget lists every workload’s requests, limits and measured working set. [Workstation resource budget](workstation-resource-budget.md)
 

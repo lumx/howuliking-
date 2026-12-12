@@ -8,6 +8,7 @@
       "properties": {
         "sampleRate": {"type": "number", "minimum": 0, "maximum": 1},
         "senderSampleRate": {"type": "number", "minimum": 0, "maximum": 1},
+        "moderationSampleRate": {"type": "number", "minimum": 0, "maximum": 1},
         "privacySampleRate": {"type": "number", "minimum": 0, "maximum": 1}
       }
     },

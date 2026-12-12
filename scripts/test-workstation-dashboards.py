@@ -103,9 +103,18 @@ def check_verifier():
         assert "differ" in str(error)
     else:
         raise AssertionError("A stale dashboard passed verification")
-    checks = verifier["signal_checks"](["spring", "moderation-worker", "notifications", "privacy-worker"], True)
+    checks = verifier["signal_checks"](["spring", "moderation-worker", "notifications", "privacy-worker",
+                                        "postgres", "redis"], True, ["kratos", "howuliking"])
     assert 'lane="maintenance"' in checks["privacy-worker rating_privacy_snapshot_timestamp_seconds"]
-    assert "moderation-worker rating_photo_image_checks_total" in checks
+    for key in ("postgres pg_wal_size_bytes", "postgres pg_stat_checkpointer_num_timed_total",
+                "postgres pg_stat_checkpointer_num_requested_total", "redis redis_evicted_clients_total",
+                "redis redis_mem_clients_normal", "moderation-worker rating_moderation_oldest_exhausted_seconds",
+                "moderation-worker rating_moderation_oldest_appeal_seconds", "notifications push_acceptance_latency_seconds_bucket"):
+        assert "timestamp(" in checks[key] and "on(job, instance)" in checks[key]
+    for database in ("kratos", "howuliking"):
+        assert 'postgres pg_stat_database_temp_bytes{datname="' + database + '"}' in checks
+    assert ">= 4" in checks["moderation-worker rating_moderation_reviews_total"]
+    assert ">= 3" in checks["moderation-worker rating_photo_image_checks_total"]
     assert "notifications push_batches_active" in checks
     assert "notifications push_batches_active" not in verifier["signal_checks"](["notifications"], False)
 
@@ -117,6 +126,7 @@ def main():
 
     invited = render()
     assert "site-privacy" not in invited
+    assert "service=grafana" not in queries(invited["site-telemetry"])
     assert 'rating_photo_image_checks_total{job="spring"}' in queries(invited["site-api"])
     assert 'job="spring",operation="photo.moderate"' in queries(invited["site-api"])
     assert "rating_visual_" not in queries(invited["site-api"])
@@ -125,12 +135,16 @@ def main():
     assert 'up{job="notifications"}' in queries(invited["push-delivery"])
 
     enabled = render(
+        "--set-string", "production.observabilityAccess.grafanaHost=grafana.edge.test,"
+                        "production.observabilityAccess.team=test-team,production.observabilityAccess.audience=" + "a" * 64,
         "--set", "asyncModeration.enabled=true,production.senderMode=firebase,ppocr.enabled=true,ppocr.observeOnly=true",
         "--set", "production.productAnalytics.enabled=true,production.productAnalytics.export=true",
         "--set-string", "monitoring.hostTargets[0]=10.42.0.3:9100,visualShadow.privateIP=10.42.0.4",
         "--set-string", f"ppocr.image=registry.example.test/ocr@sha256:{'2' * 64}",
         "--set-string", f"production.privacyWorkerImage=registry.example.test/privacy@sha256:{'3' * 64}")
     api = queries(enabled["site-api"])
+    assert api.count('!= " service=grafana "') == 2
+    assert queries(enabled["site-telemetry"]).count('|= " service=grafana "') == 2
     assert 'job="moderation-worker",operation="photo.moderate"' in api
     assert 'rating_photo_image_checks_total{job="moderation-worker"}' in api
     assert "rating_api_admission_queued" in api and "rating_api_admission_wait_seconds_count" in api
@@ -141,6 +155,9 @@ def main():
                    "tempo_discarded_spans_total", "loki_write_dropped_entries_total"):
         assert metric in queries(enabled["site-telemetry"])
     assert "rating_visual_shadow_decisions_total" in api and "rating_visual_ocr_checks_total" in api
+    for model in ("shadow", "ocr"):
+        for suffix in ("count", "sum"):
+            assert f'rating_visual_{model}_duration_seconds_{suffix}{{job="moderation-worker"}}' in api
     assert "rating_visual_shadow_skipped_total" not in api and "rating_analytics_export_failures_total" in api
     for metric in ("push_provider_wait", "push_acceptance_latency_seconds_bucket", "push_batches_active",
                    "push_expired_total", "push_retry_attempts_total"):

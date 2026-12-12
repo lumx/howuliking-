@@ -10,6 +10,7 @@ import app.howuliking.BetaTelemetry;
 import app.howuliking.generated.model.ModerationImageEvidence;
 import app.howuliking.generated.model.ModerationPhotoEvidence;
 import app.howuliking.generated.model.ModerationPhotoVariantEvidence;
+import io.opentelemetry.context.Context;
 import tools.jackson.databind.ObjectMapper;
 
 /** Independent providers share one bounded JPEG. Only the same leased item's evidence can be reused. */
@@ -70,8 +71,9 @@ final class PhotoChecks {
         var moderate = new FutureTask<>(image::get);
         var ocr = new FutureTask<>(() -> visual.checkOcr(variant, bytes));
         try {
-            if (!reuseImage) Thread.startVirtualThread(moderate);
-            if (!reuseOcr) Thread.startVirtualThread(ocr);
+            var parent = Context.current();
+            if (!reuseImage) Thread.startVirtualThread(parent.wrap(moderate));
+            if (!reuseOcr) Thread.startVirtualThread(parent.wrap(ocr));
             VisualShadow.SingGuardResult guard;
             if (reuseGuard) {
                 guard = new VisualShadow.SingGuardResult(old.getSingGuard(), old.getSingGuardVerdictScore());

@@ -46,7 +46,7 @@ The API authorizes and records requests. The archive worker builds ZIPs under a 
 
 ![Helm values, secret synchronization, direct migration and rollout](docs/diagrams/beta-deployment.svg)
 
-The application chart manages workloads. The data namespace, connector, mounts and host GPU service have independent lifecycles. [Chart inputs](docs/runbooks/application-chart.md) · [Secrets and rollback](docs/runbooks/production-secrets.md)
+The application chart manages workloads. With production observability enabled, the moderation worker sends sampled review spans to Alloy over OTLP/HTTP on port 4318. Alloy filters attributes and samples traces before forwarding them to Tempo. Grafana Live uses the authenticated Nginx route at `/api/live/ws`. The data namespace, connector, mounts and host GPU service have independent lifecycles. [Chart inputs](docs/runbooks/application-chart.md) · [Secrets and rollback](docs/runbooks/production-secrets.md)
 
 ![Host resources shared by the two clusters and host services](docs/diagrams/beta-capacity.svg)
 

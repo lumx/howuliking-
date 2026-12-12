@@ -4,6 +4,9 @@ import java.time.Instant;
 import java.util.List;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.trace.ReadableSpan;
@@ -12,11 +15,35 @@ import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+import org.springframework.boot.micrometer.metrics.autoconfigure.MetricsProperties;
+import org.springframework.boot.micrometer.metrics.autoconfigure.PropertiesMeterFilter;
+import org.springframework.core.io.ClassPathResource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PushTelemetryTest {
+    @Test
+    void idleSenderScrapeIncludesAcceptanceBucketsAndRetryCounters() {
+        var yaml = new YamlPropertiesFactoryBean();
+        yaml.setResources(new ClassPathResource("application.yaml"));
+        var properties = new Binder(new MapConfigurationPropertySource(yaml.getObject()))
+                .bind("management.metrics", MetricsProperties.class).get();
+        var meters = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        try {
+            meters.config().meterFilter(new PropertiesMeterFilter(properties));
+            new PushTelemetry(meters, OpenTelemetry.noop());
+            assertThat(meters.scrape()).contains("push_batches_active 0", "push_expired_total 0",
+                    "push_retry_attempts_total{outcome=\"accepted\"} 0", "push_retry_attempts_total{outcome=\"failed\"} 0",
+                    "push_acceptance_latency_seconds_bucket{le=\"0.1\"} 0");
+        } finally {
+            meters.close();
+        }
+    }
+
     @Test
     void retriesLinkDistinctValidOriginsAndRestoreTheLoggingContextAfterFailure() {
         var meters = new SimpleMeterRegistry();

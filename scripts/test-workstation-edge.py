@@ -112,7 +112,7 @@ def main():
     origin_template, replaced = re.subn(r"glitchtip\.[a-z0-9-]+\.svc\.[a-z0-9.-]+:8000",
                                        "127.0.0.1:18083", origin_template)
     require(replaced == 1, "Could not redirect the rendered crash upstream to loopback")
-    origin_template, replaced = re.subn(r"grafana\.[a-z0-9-]+\.svc\.[a-z0-9.-]+:3000",
+    origin_template, replaced = re.subn(r"grafana\.[a-z0-9-]+\.svc\.[a-z0-9.-]+:3000 resolve",
                                        "127.0.0.1:18084", origin_template)
     require(replaced == 1, "Could not redirect the rendered Grafana upstream to loopback")
 
@@ -166,6 +166,15 @@ server {
 }
 server {
     listen 127.0.0.1:18084;
+    location = /api/live/ws {
+        if ($http_upgrade != websocket) { return 400; }
+        if ($http_connection != upgrade) { return 400; }
+        if ($http_host != grafana.edge.test) { return 400; }
+        if ($http_forwarded != "") { return 400; }
+        if ($http_x_forwarded_proto != https) { return 400; }
+        if ($http_cf_connecting_ip != "") { return 400; }
+        return 200 "fixture";
+    }
     types { application/javascript js; text/css css; }
     add_header Cache-Control "public, max-age=600" always;
     location /public/build/error. { return 403; }
@@ -252,7 +261,12 @@ server {
             bundle = "/public/build/app.0123456789abcdef0123.js"
             browser = ["private, max-age=86400, immutable"]
             access = ("Cf-Access-Jwt-Assertion: fixture",)
+            upgrade = ("Connection: upgrade", "Upgrade: websocket", "Forwarded: for=fixture",
+                       "X-Forwarded-Proto: http", "CF-Connecting-IP: 192.0.2.1")
             for path, headers, code, cache in (
+                ("/api/live/ws", upgrade, 403, private),
+                ("/api/live/ws", access, 400, private),
+                ("/api/live/ws", access + upgrade, 200, private),
                 (bundle, (), 403, private),
                 (bundle, access, 200, browser),
                 (bundle.replace(".js", ".css"), access, 200, browser),

@@ -67,7 +67,7 @@ loki.process "infrastructure" {
   stage.match {
     selector = "{job=\"nginx\"}"
     stage.match {
-      selector = "{job=\"nginx\"} !~ \"^status=[0-9]{3} duration=[0-9.]+ upstream=[0-9, :.-]+[[:space:]]*$\""
+      selector = "{job=\"nginx\"} !~ \"^status=[0-9]{3} duration=[0-9.]+ upstream=[0-9, :.-]+( service=grafana connect=[0-9, :.-]+ header=[0-9, :.-]+)?[[:space:]]*$\""
       action = "drop"
     }
   }

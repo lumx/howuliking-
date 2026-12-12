@@ -3,6 +3,7 @@
 {{- $sender := gt (int $prod.senderReplicas) 0 }}
 {{- $async := .Values.asyncModeration.enabled }}
 {{- $features := dict
+    "grafanaAccess" $prod.observabilityAccess.grafanaHost
     "sender" $sender
     "delivery" (and $sender (eq $prod.senderMode "firebase"))
     "imageChecks" (not $prod.deferModeration)

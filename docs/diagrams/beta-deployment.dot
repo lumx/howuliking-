@@ -14,7 +14,7 @@ digraph beta_deployment {
   flyway [fillcolor="#fff5e4",color="#be985e",label="Flyway · pre-install / pre-upgrade hook\nApply pending migrations on the direct primary"];
   pods [fillcolor="#e9f5f0",color="#77a890",label="Application workloads\nSpring API · sender · moderation · GDPR workers\nNGINX · Kratos · PgDog · Redis · SeaweedFS\nCPU models · private monitoring · GlitchTip"];
   host [fillcolor="#f2effb",color="#9d90c1",label="Fedora services and volumes\nCloudflare connector · GPU service\nSSD media · HDD telemetry\nSeparate Umami stack"];
-  check [label="Check rollout, access and telemetry\nConfirm admission, sender mode and ready replicas"];
+  check [label="Check rollout, access and telemetry\nConfirm admission, sender mode and ready replicas\nSampled review spans → Alloy → Tempo"];
   values -> bao [label="secretsOnly"];
   eso -> synced;
   bao -> synced [weight=8];

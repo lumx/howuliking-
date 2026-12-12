@@ -1,6 +1,7 @@
 package app.howuliking.media;
 
 import java.util.UUID;
+import app.howuliking.BetaTelemetry;
 import app.howuliking.activity.ActivityWriter;
 import java.util.concurrent.atomic.AtomicBoolean;
 import app.howuliking.media.ReviewEvaluator.Job;
@@ -20,12 +21,14 @@ class ReviewWorker {
     private final TransactionTemplate transactions;
     private final ReviewEvaluator evaluator;
     private final MeterRegistry meters;
+    private final BetaTelemetry telemetry;
     private final boolean remove;
     private final boolean holdExhausted;
     private final boolean async;
     private final AtomicBoolean running = new AtomicBoolean();
 
-    ReviewWorker(JdbcClient jdbc, ActivityWriter activity, TransactionTemplate transactions, ReviewEvaluator evaluator, MeterRegistry meters,
+    ReviewWorker(JdbcClient jdbc, ActivityWriter activity, TransactionTemplate transactions, ReviewEvaluator evaluator,
+                 MeterRegistry meters, BetaTelemetry telemetry,
                  @Value("${rating.moderation.hold-exhausted:false}") boolean holdExhausted,
                  @Value("${rating.moderation.auto-remove:false}") boolean remove,
                  @Value("${rating.moderation.async:false}") boolean async) {
@@ -34,6 +37,7 @@ class ReviewWorker {
         this.transactions = transactions;
         this.evaluator = evaluator;
         this.meters = meters;
+        this.telemetry = telemetry;
         this.remove = remove;
         this.holdExhausted = holdExhausted;
         this.async = async;
@@ -58,8 +62,11 @@ class ReviewWorker {
         var job = claim();
         if (job == null) return false;
         try {
-            var verdict = evaluator.evaluate(job);
-            transactions.executeWithoutResult(tx -> finish(job, verdict));
+            telemetry.measure("moderation.review", () -> {
+                var verdict = evaluator.evaluate(job);
+                transactions.executeWithoutResult(tx -> finish(job, verdict));
+                return null;
+            });
         } catch (RuntimeException failure) {
             retry(job, null);
             LoggerFactory.getLogger(getClass()).warn("Moderation retry ({})", failure.getClass().getSimpleName());

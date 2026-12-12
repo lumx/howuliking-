@@ -83,6 +83,9 @@ spec:
             {{- end }}
             {{- end }}
             - {name: RATING_MODERATION_ASYNC, value: "true"}
+            - {name: RATING_TRACING_EXPORT, value: {{ ternary .Values.production.observability .Values.tracing.enabled $live | quote }}}
+            - {name: RATING_TRACING_SAMPLE_RATE, value: {{ dig "moderationSampleRate" .Values.tracing.sampleRate .Values.tracing | quote }}}
+            - {name: RATING_OTLP_TRACES_URL, value: {{ ternary "http://alloy:4318/v1/traces" .Values.tracing.endpoint $live | quote }}}
             {{- with .Values.visualShadow.privateIP }}
             - {name: RATING_VISUAL_SHADOW_IP, value: {{ . | quote }}}
             {{- if not $live }}

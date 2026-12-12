@@ -64,7 +64,7 @@ The production `api` build omits Tesseract. Use `api-local` for Compose and `api
 
 ## Observability settings
 
-- Helm uses `tracing.sampleRate` for the API, sender and privacy workers. Production defaults to 0.1. Set `tracing.senderSampleRate` or `tracing.privacySampleRate` between 0 and 1 to override it, including zero. Alloy can only retain traces it receives.
+- Helm uses `tracing.sampleRate` for the API, sender, moderation and privacy workers. Production defaults to 0.1. Set `tracing.senderSampleRate`, `tracing.moderationSampleRate` or `tracing.privacySampleRate` between 0 and 1 to override it, including zero. Alloy can only retain traces it receives.
 
 - [Development tools](development.md#local-observability) use [Compose budgets](../compose.observability.yaml) and the [launcher](../scripts/observability). Use a separate `OBS_SECRETS_DIR` per project.
 - Check authenticated [scrape targets](../config/observability/prometheus.yaml), [Alloy sampling](../config/observability/config.alloy) and [alert rules](../config/observability/alerts.yaml). Keep Redis addresses credential-free. Use request IDs for correlation and exclude them from metric labels.

@@ -3,14 +3,53 @@ package app.howuliking.media;
 import java.util.List;
 import app.howuliking.BetaTelemetry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.ContextKey;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class PhotoChecksTelemetryTest {
+    @Test
+    void idleWorkerScrapeIncludesAllReviewMetrics() {
+        var jdbc = mock(JdbcClient.class, RETURNS_DEEP_STUBS);
+        when(jdbc.sql(anyString()).query(Double.class).single()).thenReturn(0.0);
+        var meters = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        try {
+            new ReviewManagement().moderationPrimary(jdbc, meters);
+            var scrape = meters.scrape();
+            assertThat(scrape).contains("rating_moderation_exhausted 0", "rating_moderation_appeals_pending 0",
+                    "rating_moderation_oldest_appeal_seconds 0", "rating_moderation_oldest_exhausted_seconds 0");
+            assertThat(scrape.lines().filter(line -> line.startsWith("rating_moderation_reviews_total{"))).hasSize(4);
+            assertThat(scrape.lines().filter(line -> line.startsWith("rating_photo_image_checks_total{"))).hasSize(3);
+        } finally {
+            meters.close();
+        }
+    }
+
+    @Test
+    void parallelProvidersShareTheReviewContext() {
+        var key = ContextKey.<String>named("review");
+        var visual = mock(VisualShadow.class);
+        var bytes = new byte[0];
+        when(visual.checkSingGuard("main", bytes)).thenReturn(new VisualShadow.SingGuardResult("allow", null));
+        when(visual.checkOcr("main", bytes)).thenAnswer(invocation -> Context.current().get(key));
+        try (var scope = Context.current().with(key, "read").makeCurrent()) {
+            var result = PhotoChecks.run("main", bytes, () -> {
+                assertThat(Context.current().get(key)).isEqualTo("read");
+                return new ImageObservation(true, true, List.of());
+            }, "unavailable", visual, null);
+            assertThat(result.getOcr()).isEqualTo("read");
+        }
+        assertThat(Context.current().get(key)).isNull();
+    }
+
     @Test
     void countsOnlyActualProviderCallsAndPreservesFailureAndReuseSemantics() {
         try (var context = new AnnotationConfigApplicationContext()) {

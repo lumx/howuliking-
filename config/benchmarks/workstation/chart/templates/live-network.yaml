@@ -63,6 +63,9 @@ spec:
 {{- end }}
 {{- $_ := set (index $routes "alloy") "4318" (list "api" "notification-service" "privacy-worker" "privacy-archive-worker") }}
 {{- end }}
+{{- if .Values.asyncModeration.enabled }}
+{{- $_ := set (index $routes "alloy") "4318" (append (index $routes "alloy" "4318") "moderation-worker") }}
+{{- end }}
 {{- if .Values.production.observabilityAccess.grafanaHost }}{{- $_ := set (index $routes "grafana") "3000" (list "prometheus" "ingress") }}{{- end }}
 {{- if .Values.production.observabilityAccess.alertmanagerHost }}{{- $_ := set (index $routes "alertmanager") "9093" (list "prometheus" "ingress") }}{{- end }}
 {{- range $name, $rules := $routes }}
