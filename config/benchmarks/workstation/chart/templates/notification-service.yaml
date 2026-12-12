@@ -47,6 +47,7 @@ spec:
           envFrom: [{secretRef: {name: app-sender}}]
           {{- end }}
           env:
+            - {name: NOTIFICATION_CONCURRENT_BATCHES, value: {{ .Values.sender.concurrentBatches | quote }}}
             - {name: NOTIFICATION_DB_POOL_SIZE, value: {{ .Values.sender.pool | quote }}}
             {{- if $live }}
             - {name: SPRING_PROFILES_ACTIVE, value: {{ ternary "prod" "prod,subscriptions-only" $firebase | quote }}}

@@ -73,6 +73,7 @@ moderationShadow:
   port: 11434
   tmpSizeLimit: 256Mi
 sender:
+  concurrentBatches: 1
   pool: 3
   replicas: 1
   delayMs: 0

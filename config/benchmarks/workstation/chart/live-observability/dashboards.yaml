@@ -53,6 +53,12 @@ push-delivery:
     - {title: Worker failures in 15 minutes, expr: 'sum by (stage) (increase(push_worker_failures_total{job="notifications"}[15m]))', legend: '{{stage}}'}
     - {title: Local batch time · P96, expr: 'histogram_quantile(0.96,sum by (le,size) (rate(push_batch_local_seconds_bucket{job="notifications"}[15m])))', legend: '{{size}}', unit: s}
     - {title: Provider wait · P96, expr: 'histogram_quantile(0.96,sum by (le) (rate(push_provider_wait_seconds_bucket{job="notifications"}[15m])))', unit: s}
+    - {title: Activity to Firebase acceptance · P50, requires: delivery, expr: 'histogram_quantile(0.50,sum by (le) (rate(push_acceptance_latency_seconds_bucket{job="notifications"}[15m])))', unit: s, description: Includes queue time and retries through the batch response. Device delivery is measured separately.}
+    - {title: Activity to Firebase acceptance · P95, requires: delivery, expr: 'histogram_quantile(0.95,sum by (le) (rate(push_acceptance_latency_seconds_bucket{job="notifications"}[15m])))', unit: s}
+    - {title: Activity to Firebase acceptance · P99, requires: delivery, expr: 'histogram_quantile(0.99,sum by (le) (rate(push_acceptance_latency_seconds_bucket{job="notifications"}[15m])))', unit: s}
+    - {title: Active batches by sender, requires: delivery, expr: 'push_batches_active{job="notifications"}', legend: '{{instance}}', description: Short batches can finish between scrapes.}
+    - {title: Expired before sending in 15 minutes, requires: delivery, expr: 'sum(increase(push_expired_total{job="notifications"}[15m]))', description: These jobs also count as skipped.}
+    - {title: Retry acceptance rate, requires: delivery, expr: 'sum(rate(push_retry_attempts_total{job="notifications",outcome="accepted"}[15m])) / (sum(rate(push_retry_attempts_total{job="notifications"}[15m])) > 0)', unit: percentunit, description: Share of retry attempts accepted over 15 minutes. A gap means no retries or missing samples.}
 site-telemetry:
   folder: Diagnostics
   title: Telemetry pipeline
