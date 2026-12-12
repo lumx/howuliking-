@@ -133,8 +133,7 @@ class ReviewEvaluator {
         } catch (RuntimeException unavailable) {
             return new Variant(previous != null ? previous : new ModerationPhotoVariantEvidence().outcome("not_checked"), null, true);
         }
-        var main = PhotoChecks.run(thumbnail ? "thumbnail" : "main", bytes,
-                () -> telemetry.measure("photo.moderate", () -> images.observeBytes(bytes)),
+        var main = PhotoChecks.run(thumbnail ? "thumbnail" : "main", bytes, () -> PhotoChecks.observe(images, bytes, telemetry),
                 images.configured() ? "unavailable" : "disabled", visual, previous);
         var gate = main.getOpenModerate();
         var reason = switch (main.getSingGuard()) {

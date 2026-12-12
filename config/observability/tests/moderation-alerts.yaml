@@ -29,3 +29,15 @@ tests:
           - exp_labels: {severity: critical}
             exp_annotations: {summary: "Moderation checks exhausted retries and need human review"}
       - {eval_time: 1m30s, alertname: BetaModerationExhausted, exp_alerts: []}
+  - name: Missing worker scrape matters only when configured
+    interval: 30s
+    input_series:
+      - series: workstation_moderation_enabled
+        values: '0x6 1x8'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: BetaModerationWorkerUnavailable, exp_alerts: []}
+      - eval_time: 6m
+        alertname: BetaModerationWorkerUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Moderation worker metrics unavailable"}

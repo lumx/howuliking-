@@ -31,7 +31,7 @@ Keep the signed host, path and headers intact. The invited site accepts staging 
 
 | Store | Responsibility |
 | --- | --- |
-| Application PostgreSQL | Flyway migrates the direct primary. The API and workers use separate pools through PgDog. Business writes, Activity and notification intent commit together. [Senders](docs/adr/done/0005-push-notification-service.md#event-lifecycle) claim work and recheck authorization. Redis wakes them and polling covers missed signals. |
+| Application PostgreSQL | Flyway migrates the direct primary. The API and workers use separate pools through PgDog. Business writes, Activity and notification intent commit together. [Senders](docs/adr/done/0005-push-notification-service.md#event-lifecycle) claim work and recheck authorization. Redis wakes Firebase delivery and review workers. Polling covers missed signals. The subscriptions-only sender has no Redis route. |
 | Identity | Kratos owns sessions, credentials and migrations. It uses a separate database on the shared primary. Local Compose uses SQLite for identity. |
 | Crash reports | [GlitchTip](docs/runbooks/application-chart.md#glitchtip-crash-reporting) has a separate database on the shared primary and a retained symbol volume. Public ingress accepts opted-in envelopes. Dashboard and symbol upload stay private. |
 | Product measurement | [Umami](docs/runbooks/umami.md#live-beta-export) has an independent PostgreSQL instance, volume and backups. The API reconciles consented events over private TLS. Keep synthetic and live collectors separate. |

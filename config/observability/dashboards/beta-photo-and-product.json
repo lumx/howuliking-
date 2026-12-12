@@ -25,7 +25,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (operation,outcome) (rate(rating_operation_seconds_count[$__rate_interval]))",
+          "expr": "sum by (operation,outcome) (rate(rating_operation_seconds_count{job=\"spring\",operation=~\"(s3|photo)[.].*\"}[$__rate_interval]))",
           "legendFormat": "{{operation}} {{outcome}}",
           "editorMode": "code"
         }
@@ -58,7 +58,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le,operation) (rate(rating_operation_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le,operation) (rate(rating_operation_seconds_bucket{job=\"spring\",operation=~\"(s3|photo)[.].*\"}[$__rate_interval])))",
           "legendFormat": "{{operation}}",
           "editorMode": "code"
         }
@@ -91,13 +91,19 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by(name) (rating_beta_kpi{name=~\"photo_.*\"})",
+          "expr": "max by (name) (rating_beta_kpi{job=\"spring\",name=~\"photo_(uploading|processing|retrying)\"})",
           "legendFormat": "{{name}}",
           "editorMode": "code"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "lineInterpolation": "stepAfter"
+          }
+        },
         "overrides": []
       },
       "id": 3,
@@ -106,7 +112,46 @@
         "y": 8,
         "w": 12,
         "h": 8
-      }
+      },
+      "description": "Retrying jobs are included in processing. Dispatch delay is shown separately in seconds."
+    },
+    {
+      "type": "timeseries",
+      "title": "Oldest overdue photo dispatch",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(rating_beta_kpi{job=\"spring\",name=\"photo_dispatch_overdue_seconds\"})",
+          "legendFormat": "Dispatch overdue",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineInterpolation": "stepAfter"
+          }
+        },
+        "overrides": []
+      },
+      "id": 15,
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "description": "The dispatch alert fires after two minutes above 120 seconds."
     },
     {
       "type": "timeseries",
@@ -143,9 +188,9 @@
       },
       "id": 4,
       "gridPos": {
-        "x": 12,
-        "y": 8,
-        "w": 12,
+        "x": 0,
+        "y": 16,
+        "w": 24,
         "h": 8
       }
     },
@@ -177,7 +222,7 @@
       "id": 8,
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 24,
         "w": 12,
         "h": 8
       }
@@ -210,7 +255,7 @@
       "id": 9,
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 24,
         "w": 12,
         "h": 8
       }
@@ -229,7 +274,7 @@
             "type": "postgres",
             "uid": "mobile-diagnostics"
           },
-          "rawSql": "SELECT min(received_at) AS time, outcome, percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95 FROM mobile_diagnostics_operator WHERE operation = 'PHOTO_PUT' AND $__timeFilter(received_at) AND duration_ms IS NOT NULL GROUP BY date_bin(interval '15 minutes', received_at, timestamptz '2000-01-01 00:00:00+00'), outcome ORDER BY 1",
+          "rawSql": "SELECT date_bin(interval '15 minutes', received_at, timestamptz '2000-01-01 00:00:00+00') AS time, outcome, percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95 FROM mobile_diagnostics_operator WHERE operation = 'PHOTO_PUT' AND $__timeFilter(received_at) AND duration_ms IS NOT NULL GROUP BY 1, outcome ORDER BY 1",
           "rawQuery": true,
           "format": "time_series",
           "editorMode": "code"
@@ -244,7 +289,7 @@
       "id": 5,
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 32,
         "w": 12,
         "h": 8
       }
@@ -263,7 +308,7 @@
             "type": "postgres",
             "uid": "mobile-diagnostics"
           },
-          "rawSql": "SELECT min(received_at) AS time, COALESCE(status::text, outcome) AS result, count(*) AS attempts FROM mobile_diagnostics_operator WHERE operation = 'PHOTO_PUT' AND $__timeFilter(received_at) GROUP BY date_bin(interval '15 minutes', received_at, timestamptz '2000-01-01 00:00:00+00'), result ORDER BY 1",
+          "rawSql": "SELECT date_bin(interval '15 minutes', received_at, timestamptz '2000-01-01 00:00:00+00') AS time, COALESCE(status::text, outcome) AS result, count(*) AS attempts FROM mobile_diagnostics_operator WHERE operation = 'PHOTO_PUT' AND $__timeFilter(received_at) GROUP BY 1, result ORDER BY 1",
           "rawQuery": true,
           "format": "time_series",
           "editorMode": "code"
@@ -276,7 +321,7 @@
       "id": 6,
       "gridPos": {
         "x": 12,
-        "y": 24,
+        "y": 32,
         "w": 12,
         "h": 8
       }
@@ -326,7 +371,7 @@
       "id": 7,
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 40,
         "w": 24,
         "h": 8
       }
@@ -359,7 +404,7 @@
       "id": 10,
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -393,7 +438,7 @@
       "id": 11,
       "gridPos": {
         "x": 12,
-        "y": 40,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -427,7 +472,7 @@
       "id": 12,
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 56,
         "w": 12,
         "h": 8
       },
@@ -461,7 +506,7 @@
       "id": 13,
       "gridPos": {
         "x": 12,
-        "y": 48,
+        "y": 56,
         "w": 12,
         "h": 8
       },
@@ -495,7 +540,7 @@
       "id": 14,
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 64,
         "w": 24,
         "h": 8
       },

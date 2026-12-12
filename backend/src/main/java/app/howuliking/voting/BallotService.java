@@ -24,6 +24,7 @@ import app.howuliking.generated.model.RoundSummary;
 import app.howuliking.generated.model.Score;
 import app.howuliking.rounds.RoundService;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -63,10 +64,14 @@ public class BallotService {
 
     private final JdbcClient jdbc;
     private final RoundService rounds;
+    public record SummaryQueued() {}
+
+    private final ApplicationEventPublisher events;
     private final boolean measure;
 
-    BallotService(JdbcClient jdbc, RoundService rounds,
+    BallotService(JdbcClient jdbc, RoundService rounds, ApplicationEventPublisher events,
             @Value("${rating.product-analytics.enabled:false}") boolean measure) {
+        this.events = events;
         this.measure = measure;
         this.jdbc = jdbc;
         this.rounds = rounds;
@@ -117,6 +122,7 @@ public class BallotService {
             // A concurrent insert can win outside this statement's snapshot.
             return replay(ownBallot(roundId, voter).orElseThrow(), roundId, input);
         }
+        events.publishEvent(new SummaryQueued());
         var ballot = inserted.get();
         // Only a new committed ballot can credit this invite, even if a retry uses another entry point.
         var attribution = input.getNotificationAttribution();

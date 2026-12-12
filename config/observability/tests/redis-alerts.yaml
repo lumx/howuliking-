@@ -55,3 +55,57 @@ tests:
         exp_alerts:
           - exp_labels: {job: redis, instance: churn, severity: warning}
             exp_annotations: {summary: "Redis is near maxmemory with recurring evictions"}
+  - name: Client memory, connection refusal and dropped hints are distinct from key eviction
+    interval: 30s
+    input_series:
+      - series: 'redis_mem_clients_normal{job="redis",instance="cache"}'
+        values: '9x16'
+      - series: 'redis_memory_max_bytes{job="redis",instance="cache"}'
+        values: '100x16'
+      - series: 'redis_rejected_connections_total{job="redis",instance="cache"}'
+        values: '0 1x15'
+      - series: 'redis_evicted_clients_total{job="redis",instance="other"}'
+        values: '0 1x15'
+      - series: 'push_hints_total{job="spring",result="discarded"}'
+        values: '0+1x16'
+      - series: 'rating_moderation_hints_total{job="spring",result="discarded"}'
+        values: '0+1x16'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: RedisClientPressure, exp_alerts: []}
+      - eval_time: 6m
+        alertname: RedisClientPressure
+        exp_alerts:
+          - exp_labels: {job: redis, instance: cache, severity: warning}
+            exp_annotations: {summary: "Redis client memory or connection count is near its limit"}
+      - eval_time: 2m
+        alertname: RedisClientLoss
+        exp_alerts:
+          - exp_labels: {job: redis, instance: cache, severity: warning}
+            exp_annotations: {summary: "Redis rejected connections or evicted clients"}
+          - exp_labels: {job: redis, instance: other, severity: warning}
+            exp_annotations: {summary: "Redis rejected connections or evicted clients"}
+      - {eval_time: 6m, alertname: RedisClientLoss, exp_alerts: []}
+      - eval_time: 6m
+        alertname: RedisHintFailures
+        exp_alerts:
+          - exp_labels: {result: discarded, severity: warning}
+            exp_annotations: {summary: "Redis wake-up hints keep failing, check database queue age"}
+  - name: Brief waits clear before paging and sustained waits identify the pool
+    interval: 30s
+    input_series:
+      - series: 'hikaricp_connections_pending{job="spring"}'
+        values: '1x5 0x5'
+      - series: 'hikaricp_connections_pending{job="notifications"}'
+        values: '1 0x10'
+      - series: 'cl_waiting{job="pgdog"}'
+        values: '1x5 0x5'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: DatabasePoolWaiting, exp_alerts: []}
+      - eval_time: 2m30s
+        alertname: DatabasePoolWaiting
+        exp_alerts:
+          - exp_labels: {job: spring, severity: warning}
+            exp_annotations: {summary: "Database connections have been waiting for two minutes"}
+          - exp_labels: {job: pgdog, severity: warning}
+            exp_annotations: {summary: "Database connections have been waiting for two minutes"}
+      - {eval_time: 4m, alertname: DatabasePoolWaiting, exp_alerts: []}

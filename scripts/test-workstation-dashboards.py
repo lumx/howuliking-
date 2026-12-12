@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Check dashboard layout and metric selection across workstation profiles."""
+import contextlib
+import io
+import json
+import runpy
+
+import yaml
+
+from workstation_test_fixture import ROOT, render_workstation, resource, resources
+
+
+verifier = runpy.run_path(str(ROOT / "scripts/workstation-grafana"))
+expressions = verifier["expressions"]
+
+
+def check_layout(board):
+    occupied = set()
+    ids = set()
+    for panel in board["panels"]:
+        label = f"{board['uid']} / {panel['title']}"
+        assert panel["id"] not in ids, label
+        ids.add(panel["id"])
+        grid = panel["gridPos"]
+        x, y, w, h = (grid[k] for k in ("x", "y", "w", "h"))
+        assert 0 <= x < x + w <= 24 and 0 <= y < y + h, label
+        cells = {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
+        assert occupied.isdisjoint(cells), f"Overlapping panel: {label}"
+        occupied.update(cells)
+
+
+def render(*overrides):
+    docs = resources(render_workstation(
+        "--set-string", "production.origin.connectorIP=10.42.0.2,production.origin.backendCIDR=10.42.0.0/24",
+        *overrides))
+    metrics = resource(docs, "ConfigMap", "live-metrics")["data"]
+    prom = yaml.safe_load(metrics["prometheus.yaml"])
+    jobs = prom["scrape_configs"]
+    sources = {s["uid"]: s for s in yaml.safe_load(metrics["sources.yaml"])["datasources"]}
+    assert sources["prometheus"]["jsonData"]["timeInterval"] == prom["global"]["scrape_interval"]
+    assert sources["loki"]["jsonData"]["derivedFields"][0]["datasourceUid"] == "tempo"
+    files = resource(docs, "ConfigMap", "live-dashboards")["data"]
+    boards = {name.removesuffix(".json"): json.loads(data) for name, data in files.items()}
+    for uid, board in boards.items():
+        assert board["uid"] == uid
+        check_layout(board)
+        for panel in board["panels"]:
+            for target in panel["targets"]:
+                assert target["datasource"]["uid"] in sources
+                assert all(expressions(board, target["expr"])), panel["title"]
+                if panel["type"] == "stat":
+                    assert target["instant"] and not target["range"]
+                elif panel["type"] == "logs":
+                    assert target["maxLines"] == 200
+                elif target["datasource"]["uid"] == "loki":
+                    assert panel["interval"] == "30s"
+                if "probe_ssl_earliest_cert_expiry" in target["expr"]:
+                    assert panel["type"] == "stat" and panel["options"]["textMode"] == "value_and_name"
+    assert options(boards["site-telemetry"], "component") == {job["job_name"] for job in jobs}
+    probes = next(job["static_configs"] for job in jobs if job["job_name"] == "probes")
+    assert options(boards["site-overview"], "endpoint") == {p["labels"]["service"] for p in probes}
+    return boards
+
+
+def options(board, name):
+    variable = next(v for v in board["templating"]["list"] if v["name"] == name)
+    return set(variable["query"].split(","))
+
+
+def queries(board):
+    return " ".join(t["expr"] for p in board["panels"] for t in p["targets"])
+
+
+def check_verifier():
+    has_samples = verifier["has_samples"]
+    def reply(kind, result):
+        return {"status": "success", "data": {"resultType": kind, "result": result}}
+
+    assert has_samples(reply("vector", [{"value": [0, "0"]}]))
+    assert not has_samples(reply("vector", [{"value": [0, "NaN"]}]))
+    assert has_samples(reply("matrix", [{"values": [[0, "NaN"], [1, "0"]]}]))
+    assert has_samples(reply("streams", [{"values": [["0", "test"]]}]))
+    assert not has_samples(reply("streams", []))
+    board = {"templating": {"list": []}, "panels": [
+        {"id": 7, "datasource": {"uid": "prometheus"}, "targets": [{"expr": "up"}]}]}
+
+    def get(path, **params):
+        if path == "/api/search":
+            return [{"uid": "board", "folderTitle": "test"}]
+        if path == "/api/datasources":
+            return [{"uid": name, "type": name} for name in ("prometheus", "loki", "tempo")]
+        if path == "/api/dashboards/uid/board":
+            return {"dashboard": board}
+        return reply("vector", [])
+
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        verifier["check_dashboards"](get, {"board": "test"}, {"board": board})
+    assert "board/7" in output.getvalue()
+    try:
+        verifier["check_dashboards"](get, {"board": "test"}, {"board": {"panels": []}})
+    except ValueError as error:
+        assert "differ" in str(error)
+    else:
+        raise AssertionError("A stale dashboard passed verification")
+    checks = verifier["signal_checks"](["spring", "moderation-worker", "notifications", "privacy-worker"], True)
+    assert 'lane="maintenance"' in checks["privacy-worker rating_privacy_snapshot_timestamp_seconds"]
+    assert "moderation-worker rating_photo_image_checks_total" in checks
+    assert "notifications push_batches_active" in checks
+    assert "notifications push_batches_active" not in verifier["signal_checks"](["notifications"], False)
+
+
+def main():
+    check_verifier()
+    for path in (ROOT / "config/observability/dashboards").glob("*.json"):
+        check_layout(json.loads(path.read_text()))
+
+    invited = render()
+    assert "site-privacy" not in invited
+    assert 'rating_photo_image_checks_total{job="spring"}' in queries(invited["site-api"])
+    assert 'job="spring",operation="photo.moderate"' in queries(invited["site-api"])
+    assert "rating_visual_" not in queries(invited["site-api"])
+    assert "rating_analytics_export_failures_total" not in queries(invited["site-api"])
+    assert "push_provider_wait" not in queries(invited["push-delivery"])
+    assert 'up{job="notifications"}' in queries(invited["push-delivery"])
+
+    enabled = render(
+        "--set", "asyncModeration.enabled=true,production.senderMode=firebase,ppocr.enabled=true,ppocr.observeOnly=true",
+        "--set", "production.productAnalytics.enabled=true,production.productAnalytics.export=true",
+        "--set-string", "monitoring.hostTargets[0]=10.42.0.3:9100,visualShadow.privateIP=10.42.0.4",
+        "--set-string", f"ppocr.image=registry.example.test/ocr@sha256:{'2' * 64}",
+        "--set-string", f"production.privacyWorkerImage=registry.example.test/privacy@sha256:{'3' * 64}")
+    api = queries(enabled["site-api"])
+    assert 'job="moderation-worker",operation="photo.moderate"' in api
+    assert 'rating_photo_image_checks_total{job="moderation-worker"}' in api
+    assert "rating_api_admission_queued" in api and "rating_api_admission_wait_seconds_count" in api
+    assert "rating_moderation_reviews_total" in api and "rating_moderation_oldest_pending_seconds" in api
+    assert "No recorded reviews" not in api
+    assert "No recorded outcomes" in queries(enabled["site-privacy"])
+    for metric in ("otelcol_exporter_sent_spans_total", "tempo_distributor_spans_received_total",
+                   "tempo_discarded_spans_total", "loki_write_dropped_entries_total"):
+        assert metric in queries(enabled["site-telemetry"])
+    assert "rating_visual_shadow_decisions_total" in api and "rating_visual_ocr_checks_total" in api
+    assert "rating_visual_shadow_skipped_total" not in api and "rating_analytics_export_failures_total" in api
+    for metric in ("push_provider_wait", "push_acceptance_latency_seconds_bucket", "push_batches_active",
+                   "push_expired_total", "push_retry_attempts_total"):
+        assert metric in queries(enabled["push-delivery"])
+        assert metric not in queries(invited["push-delivery"])
+    assert "node_filesystem_avail_bytes" in queries(enabled["site-telemetry"])
+    assert 'lane="maintenance"' in queries(enabled["site-privacy"])
+    assert 'lane="archive"' in queries(enabled["site-privacy"])
+
+    minimal = render("--set", "production.deferModeration=true,production.workstationMedia=false,"
+                     "privateBetaModeration.singleOwner=false,privateBetaModeration.observeOnly=false")
+    assert not options(minimal["site-logs"], "service").intersection({"storage", "openmoderate"})
+    assert "photo.moderate" not in queries(minimal["site-api"])
+    print("Grafana layouts, sources, filters and optional panels: OK")
+
+
+if __name__ == "__main__":
+    main()

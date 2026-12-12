@@ -60,7 +60,11 @@ Coordinate [persisted timestamps](adr/done/0007-relational-integrity-and-deletio
 
 Restore matching identity, app and media backups. Reconcile subsequent deletions and withdrawals before reopening access. Exclude raw events and notification receipts from archives. [Backup retention](runbooks/releases.md#backup-retention) · [Umami restore](runbooks/umami.md#backup-and-restore-rehearsal)
 
+The production `api` build omits Tesseract. Use `api-local` for Compose and `api-ocr` for synthetic Helm trials with local OCR. The invited site uses the separate PP-OCR service when enabled. The subscriptions-only sender keeps its primary readiness check and skips Redis initialization and network access. Firebase delivery still requires a Redis URL.
+
 ## Observability settings
+
+- Helm uses `tracing.sampleRate` for the API, sender and privacy workers. Production defaults to 0.1. Set `tracing.senderSampleRate` or `tracing.privacySampleRate` between 0 and 1 to override it, including zero. Alloy can only retain traces it receives.
 
 - [Development tools](development.md#local-observability) use [Compose budgets](../compose.observability.yaml) and the [launcher](../scripts/observability). Use a separate `OBS_SECRETS_DIR` per project.
 - Check authenticated [scrape targets](../config/observability/prometheus.yaml), [Alloy sampling](../config/observability/config.alloy) and [alert rules](../config/observability/alerts.yaml). Keep Redis addresses credential-free. Use request IDs for correlation and exclude them from metric labels.

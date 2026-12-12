@@ -91,6 +91,7 @@ spec:
             {{- if $.Values.production.observability }}
             - {name: RATING_SCRAPE_TOKEN, valueFrom: {secretKeyRef: {name: app-api, key: RATING_SCRAPE_TOKEN}}}
             - {name: RATING_TRACING_EXPORT, value: "true"}
+            - {name: RATING_TRACING_SAMPLE_RATE, value: {{ dig "privacySampleRate" $.Values.tracing.sampleRate $.Values.tracing | quote }}}
             - {name: RATING_OTLP_TRACES_URL, value: "http://alloy:4318/v1/traces"}
             {{- end }}
             - name: JAVA_TOOL_OPTIONS

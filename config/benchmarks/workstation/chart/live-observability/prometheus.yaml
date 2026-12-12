@@ -17,7 +17,7 @@ scrape_configs:
   {{- if .Values.asyncModeration.enabled }}
   - job_name: moderation-worker
     metrics_path: /actuator/prometheus
-    authorization: {credentials_file: /run/bench/api}
+    authorization: {credentials_file: /run/bench/moderation}
     static_configs: [{targets: ["moderation-worker:8083"]}]
   {{- end }}
   {{- if .Values.production.privacyWorkerImage }}
@@ -41,11 +41,11 @@ scrape_configs:
   - job_name: redis
     static_configs: [{targets: ["redis-exporter:9121"]}]
     metric_relabel_configs:
-      - {source_labels: [__name__], regex: "redis_(up|memory_.*bytes|connected_clients|blocked_clients|pubsub_clients|commands_processed_total|evicted_keys_total|expired_keys_total|keyspace_(hits|misses)_total|rejected_connections_total|net_.*bytes_total|cpu_.*seconds_total)", action: keep}
+      - {source_labels: [__name__], regex: "redis_(up|memory_.*bytes|connected_clients|mem_clients_normal|evicted_clients_total|blocked_clients|pubsub_clients|commands_processed_total|evicted_keys_total|expired_keys_total|keyspace_(hits|misses)_total|rejected_connections_total|net_.*bytes_total|cpu_.*seconds_total)", action: keep}
   - job_name: postgres
     static_configs: [{targets: ["postgres-exporter:9187"]}]
     metric_relabel_configs:
-      - {source_labels: [__name__], regex: "pg_up|pg_stat_database_(numbackends|deadlocks|xact_commit|xact_rollback|blks_read|blks_hit)|pg_database_size_bytes", action: keep}
+      - {source_labels: [__name__], regex: "pg_up|pg_stat_database_(numbackends|deadlocks|xact_commit|xact_rollback|blks_read|blks_hit|temp_bytes)|pg_database_size_bytes|pg_stat_checkpointer_num_(timed|requested)_total|pg_wal_size_bytes|pg_stat_progress_vacuum_phase", action: keep}
       - {source_labels: [datname], regex: {{ printf "|%s" (join "|" .Values.monitoring.postgresDatabases) | quote }}, action: keep}
   {{- range $job, $port := dict "pgdog" 9090 "prometheus" 9090 "alloy" 12345 "loki" 3100 "tempo" 3200 "alertmanager" 9093 "grafana" 3000 }}
   - job_name: {{ $job }}
@@ -83,6 +83,5 @@ scrape_configs:
   - job_name: workstation-disk
     static_configs: [{targets: {{ toJson . }} }]
     metric_relabel_configs:
-      - {source_labels: [__name__], regex: "node_filesystem_((avail|size)_bytes|readonly)", action: keep}
-      - {source_labels: [mountpoint], regex: {{ printf "%s|%s" (regexQuoteMeta $.Values.monitoring.logMountpoint) (regexQuoteMeta $.Values.monitoring.ssdMountpoint) | quote }}, action: keep}
+      - {source_labels: [__name__, mountpoint], regex: {{ printf "node_memory_(MemAvailable|MemTotal)_bytes;|node_filesystem_((avail|size)_bytes|readonly);(%s|%s)" (regexQuoteMeta $.Values.monitoring.logMountpoint) (regexQuoteMeta $.Values.monitoring.ssdMountpoint) | quote }}, action: keep}
   {{- end }}

@@ -109,7 +109,7 @@ Packaged installs start here after `workstation-deploy bootstrap` has installed 
          app-firebase)
            [[ $sender_mode == firebase ]] || { echo 'Unexpected app-firebase target for the installed sender mode' >&2; exit 1; }
            input="${FCM_CREDENTIAL:?Set FCM_CREDENTIAL to the private service-account JSON}" ;;
-         app-migrations|app-api|app-redis|app-pgdog|app-identity|app-origin-tls|app-origin-admin|app-signer)
+         app-migrations|app-api|app-moderation|app-redis|app-pgdog|app-identity|app-origin-tls|app-origin-admin|app-signer)
            input="$PRIVATE_INPUT_DIR/$name.json" ;;
          *) echo "Unsupported app ExternalSecret target: $name" >&2; exit 1 ;;
        esac

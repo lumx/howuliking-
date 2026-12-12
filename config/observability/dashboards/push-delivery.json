@@ -243,7 +243,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(push_batch_local_seconds_bucket{job=\"notifications\",size=\"full\",le=\"0.5\"}[15m])) / sum(rate(push_batch_local_seconds_count{job=\"notifications\",size=\"full\"}[15m]))",
+          "expr": "sum(rate(push_batch_local_seconds_bucket{job=\"notifications\",size=\"full\",le=\"0.5\"}[15m])) / (sum(rate(push_batch_local_seconds_count{job=\"notifications\",size=\"full\"}[15m])) > 0)",
           "legendFormat": "Within target",
           "editorMode": "code",
           "datasource": {

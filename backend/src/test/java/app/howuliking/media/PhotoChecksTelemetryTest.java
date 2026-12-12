@@ -1,0 +1,54 @@
+package app.howuliking.media;
+
+import java.util.List;
+import app.howuliking.BetaTelemetry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.opentelemetry.api.OpenTelemetry;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+class PhotoChecksTelemetryTest {
+    @Test
+    void countsOnlyActualProviderCallsAndPreservesFailureAndReuseSemantics() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(OpenTelemetry.class, OpenTelemetry::noop);
+            context.registerBean(SimpleMeterRegistry.class, () -> new SimpleMeterRegistry());
+            context.registerBean(BetaTelemetry.class);
+            context.refresh();
+            var telemetry = context.getBean(BetaTelemetry.class);
+            var meters = context.getBean(SimpleMeterRegistry.class);
+            var images = mock(OpenModerateClient.class);
+            var bytes = new byte[0];
+            var visual = mock(VisualShadow.class);
+            when(visual.checkSingGuard("main", bytes)).thenReturn(new VisualShadow.SingGuardResult("allow", null));
+            when(visual.checkOcr("main", bytes)).thenReturn("empty");
+            when(images.observeBytes(bytes)).thenReturn(new ImageObservation(true, false, List.of()))
+                    .thenThrow(new IllegalStateException("private provider detail"))
+                    .thenReturn(new ImageObservation(false, true, List.of("gore")))
+                    .thenReturn(new ImageObservation(true, true, List.of()));
+            assertThat(PhotoChecks.observe(images, bytes, telemetry).checked()).isFalse();
+            assertThat(meters.getMeters()).isEmpty();
+            when(images.configured()).thenReturn(true);
+            var failed = PhotoChecks.run("main", bytes, () -> PhotoChecks.observe(images, bytes, telemetry),
+                    "unavailable", visual, null);
+            assertThat(failed.getOpenModerate().getOutcome()).isEqualTo("unavailable");
+            var flagged = PhotoChecks.run("main", bytes, () -> PhotoChecks.observe(images, bytes, telemetry),
+                    "unavailable", visual, failed);
+            assertThat(flagged.getOpenModerate().getOutcome()).isEqualTo("flag");
+            PhotoChecks.run("main", bytes, () -> PhotoChecks.observe(images, bytes, telemetry),
+                    "unavailable", visual, flagged);
+            assertThat(PhotoChecks.observe(images, bytes, telemetry).safe()).isTrue();
+            verify(images, times(4)).observeBytes(bytes);
+            for (String outcome : List.of("allow", "flag", "unavailable")) {
+                assertThat(meters.get("rating.photo.image.checks").tag("outcome", outcome).counter().count()).isEqualTo(1);
+            }
+            assertThat(meters.get("rating.operation").tags("operation", "photo.moderate", "outcome", "error")
+                    .timer().count()).isEqualTo(1);
+            assertThat(meters.get("rating.operation").tags("operation", "photo.moderate", "outcome", "success")
+                    .timer().count()).isEqualTo(2);
+        }
+    }
+}

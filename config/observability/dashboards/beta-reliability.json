@@ -25,7 +25,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (method,uri) (rate(http_server_requests_seconds_count{uri!~\"/actuator/.*\"}[$__rate_interval]))",
+          "expr": "sum by (method,uri) (rate(http_server_requests_seconds_count{job=\"spring\",uri!~\"/actuator/.*\"}[$__rate_interval]))",
           "legendFormat": "{{method}} {{uri}}",
           "editorMode": "code"
         }
@@ -42,6 +42,21 @@
         "y": 0,
         "w": 12,
         "h": 8
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "last",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -58,7 +73,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (method,uri,status) (rate(http_server_requests_seconds_count{uri!~\"/actuator/.*\"}[$__rate_interval]))",
+          "expr": "sum by (method,uri,status) (rate(http_server_requests_seconds_count{job=\"spring\",uri!~\"/actuator/.*\"}[$__rate_interval]))",
           "legendFormat": "{{status}} {{method}} {{uri}}",
           "editorMode": "code"
         }
@@ -75,6 +90,21 @@
         "y": 0,
         "w": 12,
         "h": 8
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "last",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -91,7 +121,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le,method,uri) (rate(http_server_requests_seconds_bucket{uri!~\"/actuator/.*\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le,method,uri) (rate(http_server_requests_seconds_bucket{job=\"spring\",uri!~\"/actuator/.*\"}[$__rate_interval])))",
           "legendFormat": "p50 {{method}} {{uri}}",
           "editorMode": "code"
         },
@@ -101,7 +131,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le,method,uri) (rate(http_server_requests_seconds_bucket{uri!~\"/actuator/.*\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le,method,uri) (rate(http_server_requests_seconds_bucket{job=\"spring\",uri!~\"/actuator/.*\"}[$__rate_interval])))",
           "legendFormat": "p95 {{method}} {{uri}}",
           "editorMode": "code"
         },
@@ -111,7 +141,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum by (le,method,uri) (rate(http_server_requests_seconds_bucket{uri!~\"/actuator/.*\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le,method,uri) (rate(http_server_requests_seconds_bucket{job=\"spring\",uri!~\"/actuator/.*\"}[$__rate_interval])))",
           "legendFormat": "p99 {{method}} {{uri}}",
           "editorMode": "code"
         }
@@ -128,6 +158,21 @@
         "y": 8,
         "w": 12,
         "h": 8
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "last",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -144,8 +189,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (instance) (jvm_memory_used_bytes{area=\"heap\"})",
-          "legendFormat": "used {{instance}}",
+          "expr": "sum by (job, instance) (jvm_memory_used_bytes{area=\"heap\"})",
+          "legendFormat": "used {{job}} · {{instance}}",
           "editorMode": "code"
         },
         {
@@ -154,8 +199,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (instance) (jvm_memory_max_bytes{area=\"heap\"} > 0)",
-          "legendFormat": "max {{instance}}",
+          "expr": "sum by (job, instance) (jvm_memory_max_bytes{area=\"heap\"} > 0)",
+          "legendFormat": "max {{job}} · {{instance}}",
           "editorMode": "code"
         }
       ],
@@ -209,8 +254,8 @@
     },
     {
       "type": "timeseries",
-      "title": "API in-flight peak per replica",
-      "description": "Highest concurrent admitted request count on any replica, by traffic lane.",
+      "title": "API requests in flight by replica",
+      "description": "Admitted requests on each API replica at scrape time, grouped by traffic lane.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -222,8 +267,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (traffic) (rating_api_admission_inflight{job=\"spring\"})",
-          "legendFormat": "{{traffic}}",
+          "expr": "rating_api_admission_inflight{job=\"spring\"}",
+          "legendFormat": "{{instance}} · {{traffic}}",
           "editorMode": "code"
         }
       ],
@@ -239,6 +284,21 @@
         "y": 16,
         "w": 12,
         "h": 8
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "last",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
@@ -256,7 +316,7 @@
             "uid": "prometheus"
           },
           "expr": "hikaricp_connections_active",
-          "legendFormat": "active {{pool}}",
+          "legendFormat": "active {{job}} · {{instance}} · {{pool}}",
           "editorMode": "code"
         },
         {
@@ -266,7 +326,7 @@
             "uid": "prometheus"
           },
           "expr": "hikaricp_connections_pending",
-          "legendFormat": "pending {{pool}}",
+          "legendFormat": "pending {{job}} · {{instance}} · {{pool}}",
           "editorMode": "code"
         },
         {
@@ -276,7 +336,7 @@
             "uid": "prometheus"
           },
           "expr": "hikaricp_connections_max",
-          "legendFormat": "max {{pool}}",
+          "legendFormat": "max {{job}} · {{instance}} · {{pool}}",
           "editorMode": "code"
         }
       ],
@@ -335,7 +395,7 @@
     },
     {
       "type": "timeseries",
-      "title": "PgDog pool and PostgreSQL reachability",
+      "title": "PgDog and PostgreSQL reachability",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -360,9 +420,37 @@
           "expr": "pg_up",
           "legendFormat": "PostgreSQL connection",
           "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "lineInterpolation": "stepAfter"
+          }
         },
+        "overrides": []
+      },
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "PgDog pool connections",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
         {
-          "refId": "C",
+          "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -376,9 +464,9 @@
         "defaults": {},
         "overrides": []
       },
-      "id": 7,
+      "id": 16,
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 32,
         "w": 12,
         "h": 8
@@ -421,8 +509,8 @@
       },
       "id": 8,
       "gridPos": {
-        "x": 12,
-        "y": 32,
+        "x": 0,
+        "y": 40,
         "w": 12,
         "h": 8
       }
@@ -454,7 +542,7 @@
       },
       "id": 9,
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 40,
         "w": 12,
         "h": 8
@@ -474,7 +562,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(100 * rating_container_memory_bytes / rating_container_memory_limit_bytes) and on(job, instance) (time() - node_textfile_mtime_seconds{file=~\".*containers[.]prom\"} < 90)",
+          "expr": "(100 * rating_container_memory_bytes / (rating_container_memory_limit_bytes > 0)) and on(job, instance) (time() - node_textfile_mtime_seconds{file=~\".*containers[.]prom\"} < 90)",
           "legendFormat": "{{container}}",
           "editorMode": "code"
         }
@@ -487,8 +575,8 @@
       },
       "id": 10,
       "gridPos": {
-        "x": 12,
-        "y": 40,
+        "x": 0,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -519,7 +607,7 @@
       },
       "id": 11,
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 48,
         "w": 12,
         "h": 8
@@ -583,9 +671,9 @@
       },
       "id": 12,
       "gridPos": {
-        "x": 12,
-        "y": 48,
-        "w": 12,
+        "x": 0,
+        "y": 56,
+        "w": 24,
         "h": 8
       }
     },
@@ -615,7 +703,7 @@
       "id": 13,
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 64,
         "w": 24,
         "h": 8
       }

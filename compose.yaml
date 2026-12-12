@@ -145,7 +145,8 @@ services:
     build: ./config/images/redis
     pull_policy: never
     mem_limit: 96m
-    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru]
+    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 48mb, --maxmemory-policy, allkeys-lru,
+      --maxclients, "128", --maxmemory-clients, "10%", --client-output-buffer-limit, "pubsub 4mb 1mb 15"]
     ports:
       - "127.0.0.1:${RATING_REDIS_PORT:-6379}:6379"
   notification-service:

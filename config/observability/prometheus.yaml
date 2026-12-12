@@ -44,7 +44,7 @@ scrape_configs:
         refresh_interval: 5s
     metric_relabel_configs:
       - source_labels: [__name__]
-        regex: 'redis_(up|memory_(used_bytes|used_rss_bytes|max_bytes)|cpu_(sys|user)_seconds_total|connected_clients|blocked_clients|pubsub_clients|commands_processed_total|evicted_keys_total|expired_keys_total|keyspace_(hits|misses)_total|rejected_connections_total|net_(input|output)_bytes_total)'
+        regex: 'redis_(up|memory_(used_bytes|used_rss_bytes|max_bytes)|cpu_(sys|user)_seconds_total|connected_clients|mem_clients_normal|evicted_clients_total|blocked_clients|pubsub_clients|commands_processed_total|evicted_keys_total|expired_keys_total|keyspace_(hits|misses)_total|rejected_connections_total|net_(input|output)_bytes_total)'
         action: keep
   - job_name: pgdog
     static_configs:

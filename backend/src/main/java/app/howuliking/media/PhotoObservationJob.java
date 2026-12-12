@@ -170,16 +170,8 @@ class PhotoObservationJob {
                     .openModerate(new ModerationImageEvidence().outcome("unavailable").categories(List.of()).scores(Map.of()))
                     .singGuard("unavailable").ocr("unavailable");
         }
-        return PhotoChecks.run("main", bytes, () -> {
-            ImageObservation image;
-            try {
-                image = telemetry.measure("photo.moderate", () -> images.observeBytes(bytes));
-            } catch (RuntimeException failure) {
-                image = new ImageObservation(false, false, List.of());
-            }
-            telemetry.count("rating.photo.image.checks", !image.checked() ? "unavailable" : image.safe() ? "allow" : "flag");
-            return image;
-        }, "unavailable", visual, claim.previous());
+        return PhotoChecks.run("main", bytes, () -> PhotoChecks.observe(images, bytes, telemetry),
+                "unavailable", visual, claim.previous());
     }
 
     @PreDestroy

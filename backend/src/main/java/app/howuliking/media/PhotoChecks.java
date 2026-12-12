@@ -6,6 +6,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.function.Supplier;
 
+import app.howuliking.BetaTelemetry;
 import app.howuliking.generated.model.ModerationImageEvidence;
 import app.howuliking.generated.model.ModerationPhotoEvidence;
 import app.howuliking.generated.model.ModerationPhotoVariantEvidence;
@@ -14,6 +15,19 @@ import tools.jackson.databind.ObjectMapper;
 /** Independent providers share one bounded JPEG. Only the same leased item's evidence can be reused. */
 final class PhotoChecks {
     private PhotoChecks() {}
+
+    // Called inside the lazy provider task so reusing a previous result cannot count as a new call.
+    static ImageObservation observe(OpenModerateClient images, byte[] bytes, BetaTelemetry telemetry) {
+        if (!images.configured()) return images.observeBytes(bytes);
+        ImageObservation image;
+        try {
+            image = telemetry.measure("photo.moderate", () -> images.observeBytes(bytes));
+        } catch (RuntimeException unavailable) {
+            image = new ImageObservation(false, false, List.of());
+        }
+        telemetry.count("rating.photo.image.checks", !image.checked() ? "unavailable" : image.safe() ? "allow" : "flag");
+        return image;
+    }
 
     static Map<String, ModerationPhotoVariantEvidence> previous(ObjectMapper json, String evidence) {
         if (evidence == null) return Map.of();

@@ -1,4 +1,17 @@
 {{- if and (eq .Values.environment "production") .Values.production.observability (not .Values.production.secretsOnly) }}
+{{- $prod := .Values.production }}
+{{- $sender := gt (int $prod.senderReplicas) 0 }}
+{{- $async := .Values.asyncModeration.enabled }}
+{{- $features := dict
+    "sender" $sender
+    "delivery" (and $sender (eq $prod.senderMode "firebase"))
+    "imageChecks" (not $prod.deferModeration)
+    "asyncModeration" $async
+    "singGuard" .Values.visualShadow.privateIP
+    "ocr" .Values.ppocr.observeOnly
+    "shadowSkips" (and (not $async) (not .Values.privateBetaModeration.observeOnly) (or .Values.visualShadow.privateIP .Values.ppocr.observeOnly))
+    "analyticsExport" $prod.productAnalytics.export
+    "hostDisk" .Values.monitoring.hostTargets }}
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: live-dashboards}
@@ -11,18 +24,23 @@ data:
     {{- if and (eq $uid "site-postgres") (eq $name "database") }}
     {{- $_ := set $v "values" $.Values.monitoring.postgresDatabases }}
     {{- end }}
-    {{- if and (eq $uid "site-logs") (eq $name "service") $.Values.monitoring.umamiJournalEnvironment }}
+    {{- if or (eq $name "service") (eq $name "component") }}
+    {{- if not $sender }}{{- $_ := set $v "values" (without $v.values "notifications") }}{{- end }}
+    {{- if $prod.privacyWorkerImage }}{{- $_ := set $v "values" (concat $v.values (list "privacy-worker" "privacy-archive-worker")) }}{{- end }}
+    {{- end }}
+    {{- if eq $name "service" }}
+    {{- if $async }}{{- $_ := set $v "values" (append $v.values "moderation-worker") }}{{- end }}
+    {{- if $.Values.ppocr.enabled }}{{- $_ := set $v "values" (append $v.values "ppocr") }}{{- end }}
+    {{- if $prod.crashReporting.enabled }}{{- $_ := set $v "values" (append $v.values "glitchtip") }}{{- end }}
+    {{- if not $prod.workstationMedia }}{{- $_ := set $v "values" (without $v.values "storage") }}{{- end }}
+    {{- if $prod.deferModeration }}{{- $_ := set $v "values" (without $v.values "openmoderate") }}{{- end }}
+    {{- if $.Values.monitoring.umamiJournalEnvironment }}
     {{- $_ := set $v "values" (concat $v.values (list "umami-web" "umami-db" "umami-retention")) }}
     {{- end }}
-    {{- if and (eq $uid "site-logs") (eq $name "service") $.Values.production.privacyWorkerImage }}
-    {{- $_ := set $v "values" (concat $v.values (list "privacy-worker" "privacy-archive-worker")) }}
     {{- end }}
-    {{- if and (eq $uid "site-telemetry") (eq $name "component") }}
-    {{- if $.Values.asyncModeration.enabled }}{{- $_ := set $v "values" (append $v.values "moderation-worker") }}{{- end }}
-    {{- if $.Values.production.privacyWorkerImage }}{{- $_ := set $v "values" (concat $v.values (list "privacy-worker" "privacy-archive-worker")) }}{{- end }}
-    {{- if $.Values.monitoring.hostTargets }}
-    {{- $_ := set $v "values" (append $v.values "workstation-disk") }}
-    {{- end }}
+    {{- if eq $name "component" }}
+    {{- if $async }}{{- $_ := set $v "values" (append $v.values "moderation-worker") }}{{- end }}
+    {{- if $.Values.monitoring.hostTargets }}{{- $_ := set $v "values" (append $v.values "workstation-disk") }}{{- end }}
     {{- end }}
     {{- if and (eq $uid "site-overview") (eq $name "endpoint") }}
     {{- if $.Values.production.deferModeration }}{{- $_ := set $v "values" (without $v.values "openmoderate") }}{{- end }}
@@ -40,18 +58,61 @@ data:
     {{- $variables = append $variables $variable }}
     {{- end }}
     {{- $panels := list }}
+    {{- /* Keep source IDs stable across profiles, but lay out only visible panels. */}}
+    {{- $x := 0 }}
+    {{- $y := 0 }}
     {{- range $i, $p := $board.panels }}
-    {{- if and (or (not $p.hostDisk) $.Values.monitoring.hostTargets) (or (not $p.asyncModeration) $.Values.asyncModeration.enabled) }}
+    {{- if and $p.requires (not (hasKey $features $p.requires)) }}{{ fail (printf "Unknown dashboard feature: %s" $p.requires) }}{{ end }}
+    {{- if or (not $p.requires) (get $features $p.requires) }}
     {{- $ds := default "prometheus" $p.source }}
     {{- $source := dict "uid" $ds "type" $ds }}
-    {{- $target := dict "refId" "A" "expr" (tpl $p.expr $) "datasource" $source "legendFormat" (default "" $p.legend) }}
-    {{- $grid := dict "x" (mul (mod $i 2) 12) "y" (mul (div $i 2) 8) "w" 12 "h" 8 }}
-    {{- if $p.wide }}{{- $grid = dict "x" 0 "y" (ternary (mul $i 8) (mul (div $i 2) 8) (eq $uid "site-logs")) "w" 24 "h" (ternary 14 8 (eq $p.type "logs")) }}{{- end }}
-    {{- $panel := dict "id" (add1 $i) "title" $p.title "description" (default "" $p.description) "type" (default "timeseries" $p.type) "gridPos" $grid "datasource" $source "targets" (list $target) "fieldConfig" (dict "defaults" (dict "unit" (default "short" $p.unit)) "overrides" (list)) }}
-    {{- if eq $p.type "logs" }}{{- $_ := set $panel "options" (dict "showTime" true "enableLogDetails" true "sortOrder" "Descending" "wrapLogMessage" true) }}{{- end }}
+    {{- $type := default "timeseries" $p.type }}
+    {{- $target := dict "refId" "A" "expr" (tpl $p.expr $) "datasource" $source "legendFormat" (default $p.title $p.legend) }}
+    {{- $h := ternary 14 (ternary 4 8 (eq $type "stat")) (eq $type "logs") }}
+    {{- if and $x (or $p.wide (ne (last $panels).gridPos.h $h)) }}
+    {{- $_ := set (last $panels).gridPos "w" 24 }}
+    {{- $y = add $y (last $panels).gridPos.h }}
+    {{- $x = 0 }}
+    {{- end }}
+    {{- $grid := dict "x" $x "y" $y "w" (ternary 24 12 (default false $p.wide)) "h" $h }}
+    {{- $x = mod (add $x $grid.w) 24 }}
+    {{- if not $x }}{{- $y = add $y $h }}{{- end }}
+    {{- $defaults := dict "unit" (default "short" $p.unit) }}
+    {{- $panel := dict "id" (add1 $i) "title" $p.title "description" (default "" $p.description) "type" $type "gridPos" $grid "datasource" $source "targets" (list $target) "fieldConfig" (dict "defaults" $defaults "overrides" (list)) }}
+    {{- if eq $type "logs" }}
+    {{- $_ := set $target "maxLines" 200 }}
+    {{- $_ := set $panel "options" (dict "showTime" true "enableLogDetails" true "sortOrder" "Descending" "wrapLogMessage" true) }}
+    {{- else if eq $type "stat" }}
+    {{- $_ := set $target "instant" true }}
+    {{- $_ := set $target "range" false }}
+    {{- $_ := set $panel "options" (dict "graphMode" "none" "textMode" (ternary "value_and_name" "value" (not (empty $p.legend))) "colorMode" "none") }}
+    {{- if $p.toggle }}
+    {{- $_ := set $defaults "mappings" (list (dict "type" "value" "options" (dict "0" (dict "text" "Disabled") "1" (dict "text" "Enabled")))) }}
+    {{- end }}
+    {{- else }}
+    {{- if eq $ds "loki" }}
+    {{- /* Bound the resolution of rolling log metrics while allowing longer ranges to scale. */}}
+    {{- $_ := set $panel "interval" "30s" }}
+    {{- end }}
+    {{- $style := dict "axisSoftMin" 0 "fillOpacity" 8 "lineWidth" 2 "showPoints" "auto" "spanNulls" false }}
+    {{- if $p.stepped }}{{- $_ := set $style "lineInterpolation" "stepAfter" }}{{- end }}
+    {{- if and $p.stepped (eq $p.unit "percentunit") }}
+    {{- $_ := set $defaults "min" 0 }}
+    {{- $_ := set $defaults "max" 1 }}
+    {{- end }}
+    {{- if $p.threshold }}
+    {{- $steps := list (dict "color" "transparent" "value" nil) (dict "color" "orange" "value" $p.threshold) }}
+    {{- $_ := set $defaults "thresholds" (dict "mode" "absolute" "steps" $steps) }}
+    {{- $_ := set $style "thresholdsStyle" (dict "mode" "dashed") }}
+    {{- end }}
+    {{- $_ := set $defaults "custom" $style }}
+    {{- $legend := dict "showLegend" true "displayMode" "table" "placement" "bottom" "calcs" (list "last" "min" "max") }}
+    {{- $_ := set $panel "options" (dict "legend" $legend "tooltip" (dict "mode" "multi" "sort" "desc")) }}
+    {{- end }}
     {{- $panels = append $panels $panel }}
     {{- end }}
     {{- end }}
+    {{- if $x }}{{- $_ := set (last $panels).gridPos "w" 24 }}{{- end }}
     {{- $links := list (dict "type" "dashboards" "title" "Workstation dashboards" "tags" (list "workstation") "asDropdown" true "keepTime" true) }}
 {{ dict "uid" $uid "title" $board.title "tags" (list "workstation" $board.folder) "links" $links "schemaVersion" 39 "version" 2 "refresh" "1m" "time" (dict "from" "now-1h" "to" "now") "templating" (dict "list" $variables) "panels" $panels | toJson | indent 4 }}
 {{- end }}

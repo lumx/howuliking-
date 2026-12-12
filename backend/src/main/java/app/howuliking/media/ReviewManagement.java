@@ -28,6 +28,13 @@ class ReviewManagement {
 
     @Bean
     HealthIndicator moderationPrimary(JdbcClient jdbc, MeterRegistry meters) {
+        // Establish a zero baseline before the first event in each series.
+        for (String outcome : java.util.List.of("ALLOWED", "STALE", "OBSERVED", "REMOVED")) {
+            meters.counter("rating.moderation.reviews", "outcome", outcome);
+        }
+        for (String outcome : java.util.List.of("allow", "flag", "unavailable")) {
+            meters.counter("rating.photo.image.checks", "outcome", outcome);
+        }
         Gauge.builder("rating.moderation.oldest.pending.seconds", jdbc, db -> db.sql("""
                 select coalesce(extract(epoch from now()-min(created_at)),0) from moderation_reviews
                 where state in ('QUEUED','PROCESSING')

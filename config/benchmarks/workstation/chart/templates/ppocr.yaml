@@ -51,6 +51,7 @@ spec:
           ports: [{name: http, containerPort: 8090}]
           resources: {{- toYaml $resources | nindent 12 }}
           startupProbe: {httpGet: {path: /ready, port: http}, periodSeconds: 3, failureThreshold: 40}
+          livenessProbe: {tcpSocket: {port: http}, periodSeconds: 20, timeoutSeconds: 4, failureThreshold: 6}
           readinessProbe: {httpGet: {path: /ready, port: http}, periodSeconds: 5, timeoutSeconds: 4}
           volumeMounts: [{name: temp, mountPath: /tmp}]
       volumes: [{name: temp, emptyDir: {sizeLimit: 32Mi}}]

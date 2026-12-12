@@ -25,6 +25,19 @@ The [ballot-lock profile](profiles/ballot-locks.conf) warms four APIs and two se
 
 The runner creates a new Compose project, starts a synthetic PostgreSQL database and fixture sender, and removes its containers and volumes when it exits. It uses loopback for the load runner, separate local signing keys, and a local S3 mock. The run exercises signed uploads and fixture push queue delivery. Firebase, Cloudflare and the live database receive no traffic from this test.
 
+## Compare Java limits
+
+On the isolated Linux workstation, run the same warm-up and measurement with two APIs, one fixture sender and a shared PgDog pool of 16. Repeat each case and compare p95/p99 latency, checkout waits, errors, memory peaks and queue drain before changing the deployed limits.
+
+```sh
+for pool in 16 12 8; do
+  HIKARI_TEST_POOL=$pool scripts/workstation-capacity hikari-compare
+done
+CAPACITY_API_HEAP_PERCENT=45 scripts/workstation-capacity hikari-compare
+```
+
+The heap trial uses the baseline 16 connections and changes only the maximum heap percentage from 55 to 45. Keep the CPU assignment and container memory limit fixed.
+
 ## Change a profile
 
 Copy and edit a profile, then pass its path to the script. Profiles are trusted Bash files. [Smoke](profiles/smoke.conf) · [Pool comparison](profiles/pool-compare.conf) · [Replica ladder](profiles/replicas.conf)

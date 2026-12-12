@@ -54,6 +54,7 @@ spec:
             - {name: RATING_PRODUCT_ANALYTICS_ENABLED, value: {{ default false $liveAnalytics.enabled | quote }}}
             {{- if $.Values.production.observability }}
             - {name: RATING_TRACING_EXPORT, value: "true"}
+            - {name: RATING_TRACING_SAMPLE_RATE, value: {{ dig "senderSampleRate" $.Values.tracing.sampleRate $.Values.tracing | quote }}}
             - {name: RATING_OTLP_TRACES_URL, value: "http://alloy:4318/v1/traces"}
             {{- end }}
             - {name: RATING_PUSH_WORKER_ENABLED, value: {{ $firebase | quote }}}
@@ -80,6 +81,7 @@ spec:
             - {name: RATING_REDIS_URL, value: "redis://redis:6379"}
             {{- include "bench.secret" (list "RATING_SCRAPE_TOKEN" "BENCH_SCRAPE_TOKEN") | nindent 12 }}
             - {name: RATING_TRACING_EXPORT, value: {{ .Values.tracing.enabled | quote }}}
+            - {name: RATING_TRACING_SAMPLE_RATE, value: {{ dig "senderSampleRate" $.Values.tracing.sampleRate $.Values.tracing | quote }}}
             - {name: RATING_OTLP_TRACES_URL, value: {{ .Values.tracing.endpoint | quote }}}
             {{- end }}
           {{- if $live }}
@@ -112,8 +114,10 @@ spec:
       ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
     - to: [{podSelector: {matchLabels: {app: pgdog}}}]
       ports: [{protocol: TCP, port: 6432}]
+    {{- if $firebase }}
     - to: [{podSelector: {matchLabels: {app: redis}}}]
       ports: [{protocol: TCP, port: 6379}]
+    {{- end }}
     {{- if .Values.production.observability }}
     - to: [{podSelector: {matchLabels: {app: alloy}}}]
       ports: [{protocol: TCP, port: 4318}]

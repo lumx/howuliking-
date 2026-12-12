@@ -7,12 +7,12 @@ groups:
         labels: {severity: critical}
         annotations: {summary: "Spring metrics unavailable"}
       - alert: BetaServerErrors
-        expr: sum(rate(http_server_requests_seconds_count{status=~"5..",uri!~"/actuator/.*"}[5m])) > 0.05
+        expr: sum(rate(http_server_requests_seconds_count{job="spring",status=~"5..",uri!~"/actuator/.*"}[5m])) > 0.05
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "Sustained API 5xx responses"}
       - alert: BetaApiSlow
-        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator/.*"}[5m]))) > 1
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="spring",uri!~"/actuator/.*"}[5m]))) > 1
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "API p95 above one second"}
@@ -36,7 +36,7 @@ groups:
         labels: {severity: critical}
         annotations: {summary: "Moderation checks exhausted retries and need human review"}
       - alert: BetaModerationWorkerUnavailable
-        expr: max(up{job="moderation-worker"}) == 0
+        expr: max(up{job="moderation-worker"}) == 0 or (workstation_moderation_enabled == 1 unless on() up{job="moderation-worker"})
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "Moderation worker metrics unavailable"}
@@ -54,12 +54,18 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "Host memory available below 15%"}
       - alert: BetaTraceLoss
-        expr: sum(increase(otelcol_exporter_send_failed_spans_total[5m])) > 0 or sum(increase(otelcol_receiver_refused_spans_total[5m])) > 0 or sum(increase(otelcol_processor_tail_sampling_sampling_trace_dropped_too_early_total[5m])) > 0
+        expr: |
+          sum(increase(otelcol_exporter_send_failed_spans_total[5m])) > 0
+          or sum(increase(otelcol_receiver_refused_spans_total[5m])) > 0
+          or sum(increase(otelcol_processor_tail_sampling_sampling_trace_dropped_too_early_total[5m])) > 0
+          or sum(increase(tempo_discarded_spans_total{job="tempo"}[5m])) > 0
         for: 1m
         labels: {severity: warning}
-        annotations: {summary: "Trace collector is dropping or failing to export spans"}
+        annotations: {summary: "Trace data lost at the collector or Tempo"}
       - alert: BetaKpisUnavailable
-        expr: max(rating_beta_kpi_available) == 0
+        expr: |
+          max(rating_beta_kpi_available{job="spring"}) == 0
+          or (max(up{job="spring"}) == 1 unless on() rating_beta_kpi_available{job="spring"})
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "Product snapshot query is unavailable"}
@@ -109,6 +115,31 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "Redis is near maxmemory with recurring evictions"}
+      - alert: RedisClientPressure
+        expr: |
+          redis_mem_clients_normal{job="redis"} / (redis_memory_max_bytes{job="redis"} > 0) > 0.08
+          or redis_connected_clients{job="redis"} >= 115
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Redis client memory or connection count is near its limit"}
+      - alert: RedisClientLoss
+        expr: increase(redis_rejected_connections_total{job="redis"}[5m]) > 0 or increase(redis_evicted_clients_total{job="redis"}[5m]) > 0
+        labels: {severity: warning}
+        annotations: {summary: "Redis rejected connections or evicted clients"}
+      - alert: RedisHintFailures
+        expr: |
+          sum by (result) (increase(push_hints_total{result=~"unavailable|discarded"}[5m])) > 0
+          or sum by (result) (increase(rating_moderation_hints_total{result=~"unavailable|discarded"}[5m])) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Redis wake-up hints keep failing, check database queue age"}
+  - name: database-pools
+    rules:
+      - alert: DatabasePoolWaiting
+        expr: sum by (job) (hikaricp_connections_pending) > 0 or sum by (job) (cl_waiting{job="pgdog"}) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Database connections have been waiting for two minutes"}
   - name: push
     rules:
       - alert: PushSenderScrapeUnavailable

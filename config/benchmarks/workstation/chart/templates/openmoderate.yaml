@@ -34,10 +34,12 @@ spec:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
           imagePullPolicy: IfNotPresent
+          startupProbe: {tcpSocket: {port: 8000}, periodSeconds: 5, failureThreshold: 60}
+          livenessProbe: {tcpSocket: {port: 8000}, periodSeconds: 20, timeoutSeconds: 4, failureThreshold: 6}
           readinessProbe: {exec: {command: [python, -c, "import json,sys,urllib.request; sys.exit(json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)).get('model_loaded') is not True)"]}, periodSeconds: 5, timeoutSeconds: 4}
           env:
             {{- if eq .Values.environment "production" }}
-            - {name: OPENMODERATE_API_KEY, valueFrom: {secretKeyRef: {name: app-api, key: RATING_MODERATION_API_KEY}}}
+            - {name: OPENMODERATE_API_KEY, valueFrom: {secretKeyRef: {name: {{ ternary .Values.asyncModeration.secret "app-api" .Values.asyncModeration.enabled | quote }}, key: RATING_MODERATION_API_KEY}}}
             {{- else }}
             {{- include "bench.secret" (list "OPENMODERATE_API_KEY" "BENCH_MODEL_KEY") | nindent 12 }}
             {{- end }}
