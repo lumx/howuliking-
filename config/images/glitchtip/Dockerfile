@@ -12,6 +12,19 @@ RUN apt-get update \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge 1.5.7+dfsg-1+deb13u1 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge 1:1.3.dfsg+really1.3.1-1+deb13u1 \
     && rm -rf /var/lib/apt/lists/*
+# Install signed fixes compatible with Trixie and remove unused infocmp.
+RUN printf '%s\n' 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian forky main' \
+      > /etc/apt/sources.list.d/security-fixes.list \
+    && apt-get update \
+    && mkdir /tmp/security-fixes && cd /tmp/security-fixes \
+    && apt-get download libacl1=2.4.0-1 libsqlite3-0=3.54.1-2 libsystemd0=262.2-1 libudev1=262.2-1 \
+    && rm /etc/apt/sources.list.d/security-fixes.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends /tmp/security-fixes/*.deb \
+    && apt-get clean \
+    && rm /usr/bin/infocmp \
+    && rm -rf /tmp/security-fixes /var/lib/apt/lists/*
+
 # Django 6.1.4 fixes CVE-2026-132092 in the upstream image's Django 6.1.1.
 RUN printf '%s\n' \
       'certifi==2026.10.18 --hash=sha256:73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62' \

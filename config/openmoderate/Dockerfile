@@ -14,6 +14,19 @@ RUN grep -E '^torch(vision)?==' /tmp/requirements.txt > /tmp/torch.txt \
 # Copy the upstream model files without running its x86 image on ARM64.
 COPY --from=ghcr.io/karammm/openmoderate:1.1.6@sha256:0cf9959b800d4ff8a99d1136a29e53d6040b30d85e41579e6c34f748d6abac57 --chown=1000:1000 /models /models
 RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
+# Install signed fixes compatible with Trixie and remove unused infocmp.
+RUN printf '%s\n' 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian forky main' \
+      > /etc/apt/sources.list.d/security-fixes.list \
+    && apt-get update \
+    && mkdir /tmp/security-fixes && cd /tmp/security-fixes \
+    && apt-get download libacl1=2.4.0-1 libsqlite3-0=3.54.1-2 libsystemd0=262.2-1 libudev1=262.2-1 \
+    && rm /etc/apt/sources.list.d/security-fixes.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends /tmp/security-fixes/*.deb \
+    && apt-get clean \
+    && rm /usr/bin/infocmp \
+    && rm -rf /tmp/security-fixes /var/lib/apt/lists/*
+
 USER moderator
 
 EXPOSE 8000

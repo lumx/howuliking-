@@ -24,6 +24,19 @@ RUN apt-get update \
     && python -m pip check \
     && python -m pip uninstall -y pip \
     && rm -rf /usr/local/lib/python3.13/ensurepip
+# Install signed fixes compatible with Trixie and remove unused infocmp.
+RUN printf '%s\n' 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian forky main' \
+      > /etc/apt/sources.list.d/security-fixes.list \
+    && apt-get update \
+    && mkdir /tmp/security-fixes && cd /tmp/security-fixes \
+    && apt-get download libacl1=2.4.0-1 libsqlite3-0=3.54.1-2 libsystemd0=262.2-1 libudev1=262.2-1 \
+    && rm /etc/apt/sources.list.d/security-fixes.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends /tmp/security-fixes/*.deb \
+    && apt-get clean \
+    && rm /usr/bin/infocmp \
+    && rm -rf /tmp/security-fixes /var/lib/apt/lists/*
+
 ENV OCR_DEVICE=$OCR_DEVICE
 USER 10001:10001
 EXPOSE 8090
