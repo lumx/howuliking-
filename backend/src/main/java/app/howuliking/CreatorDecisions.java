@@ -30,9 +30,23 @@ class CreatorDecisions implements CreatorModerationApi {
     CreatorDecisions(JdbcClient jdbc) { this.jdbc = jdbc; }
 
     @Override
-    public ResponseEntity<List<CreatorDecision>> listMyModerationDecisions() {
-        return privateResponse(jdbc.sql(OWNED + " order by v.decided_at desc,v.id limit 100")
-                .param("owner",CurrentAccount.id()).query(CreatorDecisions::decision).list());
+    public ResponseEntity<List<CreatorDecision>> listMyModerationDecisions(String cursor) {
+        PageAnchor after;
+        try {
+            after = cursor == null ? null : PageAnchor.parse(cursor);
+        } catch (IllegalArgumentException | java.time.DateTimeException invalid) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_CURSOR", "Invalid decision cursor.");
+        }
+        var query = jdbc.sql(OWNED + (after == null ? "" : """
+                and (v.decided_at < :time or (v.decided_at = :time and v.id > :id))
+                """) + " order by v.decided_at desc,v.id limit 101").param("owner",CurrentAccount.id());
+        if (after != null) query.param("time", after.time()).param("id", after.id());
+        var rows = query.query(CreatorDecisions::decision).list();
+        if (rows.size() <= 100) return privateResponse(rows);
+        var last = rows.get(99);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("X-Next-Cursor", new PageAnchor(last.getDecidedAt(), last.getId()).encode())
+                .body(rows.subList(0,100));
     }
 
     @Override
@@ -83,7 +97,7 @@ class CreatorDecisions implements CreatorModerationApi {
                     where (evidence is not null or reviewed_text is not null or explanation is not null or review_asset is not null)
                       and coalesce(resolved_at,decided_at)<now()-interval '90 days'
                       and (appealed_at is null or resolved_at is not null)
-                    order by decided_at limit 256 for update skip locked
+                    order by coalesce(resolved_at,decided_at),id limit 256 for update skip locked
                 ), clear_round as (
                     update rounds r set text_moderation_result=null,text_moderation_at=null from due d
                     where d.source_report is null and d.surface='ROUND' and d.target_id=r.id

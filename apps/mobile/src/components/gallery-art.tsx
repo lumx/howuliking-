@@ -92,10 +92,12 @@ export function GalleryBack({ onPress, label = 'Back', disabled = false }: { onP
 
 export function IdentityPoster() {
   const styles = usePosterStyles();
-  return <View style={styles.poster}>
+  const { width, fontScale } = useWindowDimensions();
+  const showArt = (width - 32) / fontScale >= 300;
+  return <View style={[styles.poster, showArt && styles.withArt]}>
     <Wordmark onPoster />
     <Text style={styles.about}>Rate things and experiences with friends.</Text>
-    <Sticker kind="star" size={84} style={styles.posterArt} />
+    {showArt && <Sticker kind="star" size={84} style={styles.posterArt} />}
   </View>;
 }
 
@@ -127,7 +129,8 @@ const styles = StyleSheet.create({
 });
 const usePosterStyles = themedStyles(colors => ({
   poster: { minHeight: 139, justifyContent: 'center', backgroundColor: colors.goldSurface, borderWidth: 1, borderColor: '#242029',
-    borderRadius: 12, overflow: 'hidden', padding: 16, paddingRight: 95, marginBottom: 16 },
+    borderRadius: 12, overflow: 'hidden', padding: 16, marginBottom: 16 },
+  withArt: { paddingRight: 95 },
   about: { fontSize: 15, lineHeight: 20, marginTop: 8, color: colors.onGold },
   posterArt: { position: 'absolute', right: 8, bottom: -1, transform: [{ rotate: '-11deg' }] },
 }));

@@ -30,31 +30,85 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
   const [items, setItems] = useState<CreatorDecision[]>();
   const [failed, setFailed] = useState(false);
   const visible = useRef(false);
+  const [cursor, setCursor] = useState<string>();
+  const [paging, setPaging] = useState(false);
+  const [pageFailed, setPageFailed] = useState(false);
+  const nextRequest = useRef<AbortController | null>(null);
   const [now, setNow] = useState(Date.now);
   const [note, setNote] = useState('');
   const { busy, error, perform } = useSettingsAction();
   const refresh = useFocusedReload(useCallback(() => {
     let request = new AbortController();
+    let hiddenAt: number | undefined;
+    function hide() {
+      hiddenAt ??= Date.now();
+      visible.current = false;
+      request.abort();
+      nextRequest.current?.abort();
+      nextRequest.current = null;
+      setItems(undefined);
+      setCursor(undefined);
+      setPaging(false);
+      setPageFailed(false);
+    }
     function load() {
+      if (hiddenAt !== undefined && Date.now() - hiddenAt >= 300_000) setNote('');
+      hiddenAt = undefined;
       visible.current = true;
+      setNow(Date.now());
       request.abort();
       request = new AbortController();
       const { signal } = request;
       setItems(undefined);
       setFailed(false);
-      const read = id ? client.getMyModerationDecision({ id }, { signal }).then(item => [item])
-        : client.listMyModerationDecisions({ signal });
-      void read.then(rows => {
-        if (!signal.aborted && isApiSessionCurrent(sessionId)) setItems(rows);
-      }).catch(() => { if (!signal.aborted) setFailed(true); });
+      async function read() {
+        if (id) {
+          const decision = await client.getMyModerationDecision({ id }, { signal });
+          if (signal.aborted || !isApiSessionCurrent(sessionId)) return;
+          if (decision.state !== 'REMOVED' || decision.appealUntil.getTime() <= Date.now()) setNote('');
+          setItems([decision]);
+        } else {
+          const page = await client.listMyModerationDecisionsRaw({}, { signal });
+          const rows = await page.value();
+          if (signal.aborted || !isApiSessionCurrent(sessionId)) return;
+          setItems(rows);
+          setCursor(page.raw.headers.get('X-Next-Cursor') || undefined);
+        }
+      }
+      void read().catch((cause) => {
+        if (signal.aborted) return;
+        if ([401, 403, 404].includes(cause?.response?.status)) setNote('');
+        setFailed(true);
+      });
     }
     load();
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') load();
-      else { visible.current = false; request.abort(); setItems(undefined); setNote(''); }
+      else hide();
     });
-    return () => { visible.current = false; request.abort(); listener.remove(); };
+    return () => { hide(); listener.remove(); };
   }, [client, id, sessionId]));
+  async function loadMore() {
+    if (!cursor || !visible.current || nextRequest.current) return;
+    const request = new AbortController();
+    nextRequest.current = request;
+    setPaging(true);
+    setPageFailed(false);
+    try {
+      const page = await client.listMyModerationDecisionsRaw({ cursor }, { signal: request.signal });
+      const rows = await page.value();
+      if (request.signal.aborted || !isApiSessionCurrent(sessionId)) return;
+      setItems(current => current && [...current, ...rows]);
+      setCursor(page.raw.headers.get('X-Next-Cursor') || undefined);
+    } catch {
+      if (!request.signal.aborted) setPageFailed(true);
+    } finally {
+      if (nextRequest.current === request) {
+        nextRequest.current = null;
+        setPaging(false);
+      }
+    }
+  }
   const item = id ? items?.[0] : undefined;
   useMarkActivityAfterLoad(readNotificationId, Boolean(item));
   const deadline = item?.state === 'REMOVED' ? item.appealUntil.getTime() : undefined;
@@ -64,6 +118,7 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
     function tick() {
       const current = Date.now();
       setNow(current);
+      if (deadline !== undefined && deadline <= current) setNote('');
       if (deadline !== undefined && deadline > current) {
         timer = setTimeout(tick, Math.min(deadline - current, 2_147_483_647));
       }
@@ -91,9 +146,15 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
           <TextField label="Explanation (optional)" multiline maxLength={1000} value={note} onChangeText={setNote} />
           <Button label="Request review" disabled={busy} onPress={appeal} />
         </> : <Text style={styles.detail}>The appeal window has ended.</Text>)}
-      </> : items.length ? items.map(row => <Button key={row.id}
-        label={surfaces[row.surface] + ' · ' + states[row.state] + ' · ' + row.decidedAt.toLocaleDateString()}
-        onPress={() => router.push({ pathname: '/moderation-decisions', params: { id: row.id } })} />)
+      </> : items.length ? <>
+        {items.map(row => <Button key={row.id}
+        label={[row.roundTitle, surfaces[row.surface], states[row.state], row.decidedAt.toLocaleDateString(),
+          row.state === 'REMOVED' && row.appealUntil.getTime() > now && 'Appeal by ' + row.appealUntil.toLocaleDateString()]
+          .filter(Boolean).join(' · ')}
+        onPress={() => router.push({ pathname: '/moderation-decisions', params: { id: row.id } })} />)}
+        {cursor && <Button label={paging ? 'Loading…' : pageFailed ? 'Retry loading older decisions' : 'Load older decisions'}
+          variant="secondary" disabled={paging} onPress={() => void loadMore()} />}
+      </>
       : <Text style={styles.detail}>You have no moderation decisions.</Text>}
     {error && <Notice message={error} />}
   </ScrollScreen>;

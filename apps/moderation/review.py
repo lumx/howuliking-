@@ -41,6 +41,8 @@ def outcome(value):
 
 def report_sections(report, submissions=()):
     sections = [('Priority', 'Urgent')] if report.get('urgent') else []
+    if report.get('roundPhoto'):
+        sections.append(('Reported item', 'Round photo'))
     if (count := report.get('reporterCount') or 0) > 1:
         sections.append(('Reporter count', str(count)))
     if submissions:
@@ -556,13 +558,13 @@ class Desk:
         choices.pack(side='bottom', fill='x')
         ttk.Separator(self.body, orient='horizontal').pack(side='bottom', fill='x', pady=(8, 0))
         content_panel.pack(fill='both', expand=True)
-        def decide(action, prompt):
+        def decide(action, prompt, shared_photo=False):
             if messagebox.askyesno('Resolve report', prompt, parent=self.root):
                 self.clear()
                 def uncertain(_):
                     self.retry_queue()
                     self.status.set('Decision unconfirmed. Reload the queue to check its current state.')
-                self.run(lambda: self.client.report(r['id'], method='PATCH', data={'action': action}),
+                self.run(lambda: self.client.report(r['id'], method='PATCH', data={'action': action, 'removeSharedPhoto': shared_photo}),
                          lambda _: back(), failed=uncertain)
         self.button(choices, 'Keep content', lambda: decide('DISMISS', 'Close this case and keep the item as it is?'))
         if detail['available']:
@@ -571,6 +573,9 @@ class Desk:
             if r['targetType'] == 'ACCOUNT':
                 prompt = 'Suspend this account, remove its rounds, unpublish its public templates and disable its push devices?'
             self.button(choices, label, lambda: decide('REMOVE', prompt))
+            if detail.get('canRemoveSharedPhoto'):
+                self.button(choices, 'Hide shared photo', lambda: decide(
+                    'REMOVE', 'Hide every round using this photo and close this report?', True))
 
     def review_photos(self, parent, report_id, detail, evidence):
         ttk.Label(parent, text='Photo preview', font=('TkDefaultFont', 12, 'bold')).pack(anchor='w', pady=(0, 6))

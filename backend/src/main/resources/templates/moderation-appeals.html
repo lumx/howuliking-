@@ -5,7 +5,7 @@
 <nav><a href="/moderation-console">Reports</a> · <a href="/moderation-console/appeals">Appeals</a></nav>
 <section th:if="${appeals != null}">
 <h1>Appeals</h1><p th:if="${appeals.empty}">No appeals awaiting review.</p>
-<ul><li th:each="item : ${appeals}"><a th:href="@{/moderation-console/appeals/{id}(id=${item.id})}" th:text="|${item.surface} · ${item.appealed_at}|"></a></li></ul>
+<ul><li th:each="item : ${appeals}"><a th:href="@{/moderation-console/appeals/{id}(id=${item.id})}" th:text="|${item.surface} · ${item.since}|"></a></li></ul>
 <h2>Checks requiring attention</h2>
 <p th:if="${exhausted.empty}">No exhausted checks.</p>
 <form th:each="item : ${exhausted}" method="post" th:action="@{/moderation-console/appeals/{id}/retry(id=${item.id})}">
@@ -15,10 +15,10 @@
 <h2>Reason for removal</h2><p th:text="${appeal.reason}"></p>
 <h2>Creator explanation</h2><p th:text="${appeal.explanation ?: 'No explanation supplied.'}"></p>
 <details><summary>Reviewed material and checks</summary><p th:text="${appeal.wording}"></p><pre th:text="${appeal.evidence}"></pre></details>
-<a th:if="${appeal.resolution == null and appeal.has_photo}"
+<a th:if="${appeal.resolution == null and appeal.hasPhoto}"
  th:href="@{/moderation-console/appeals/{id}/photo(id=${appeal.id})}">View reviewed photo</a>
 <form th:if="${appeal.resolution == null}" method="post" th:action="@{/moderation-console/appeals/{id}/resolve(id=${appeal.id})}">
 <label>Reason shown to creator <textarea name="reason" required maxlength="1000"></textarea></label>
 <button name="outcome" value="OVERTURNED">Overturn removal</button><button name="outcome" value="UPHELD">Uphold removal</button></form>
-<p th:if="${appeal.resolution != null}" th:text="|${appeal.resolution} · ${appeal.resolution_note}|"></p>
+<p th:if="${appeal.resolution != null}" th:text="|${appeal.resolution} · ${appeal.resolutionNote}|"></p>
 </section></main></body></html>

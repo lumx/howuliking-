@@ -135,6 +135,118 @@ class OwnerModerationTest {
     }
 
     @Test
+    void decisionsPageThroughEqualTimesWithoutCrossingAccounts() throws Exception {
+        jdbc.sql("update accounts set username='author_test',display_name='Author' where id=:author").param("author",AUTHOR).update();
+        jdbc.sql("""
+                insert into moderation_reviews(owner_id,surface,target_id,revision,rule_revision,state,reason,decided_at,appeal_until)
+                select :author,'ROUND',gen_random_uuid(),1,0,'REMOVED','Fixture',now(),now()+interval '90 days'
+                from generate_series(1,101)
+                """).param("author",AUTHOR).update();
+        String path = "/v1/me/moderation-decisions";
+        var first = http.perform(get(path).with(session(AUTHOR,"aal1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(100)).andExpect(header().exists("X-Next-Cursor"))
+                .andReturn().getResponse();
+        String cursor = first.getHeader("X-Next-Cursor");
+        UUID last = jdbc.sql("select id from moderation_reviews order by id desc limit 1").query(UUID.class).single();
+        http.perform(get(path).param("cursor",cursor).with(session(AUTHOR,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(last.toString())).andExpect(header().doesNotExist("X-Next-Cursor"));
+        http.perform(get(path).param("cursor",cursor).with(session(OWNER,"aal1")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        http.perform(get(path).param("cursor","broken").with(session(AUTHOR,"aal1")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void privateAppealApiRequiresAllowlistedMfaAndAuditedInspection() throws Exception {
+        String path = "/v1/moderation/appeals";
+        UUID decision = jdbc.sql("""
+                insert into moderation_reviews(owner_id,surface,target_id,revision,rule_revision,state,reason,decided_at,
+                    appealed_at,appeal_until,explanation)
+                values(:author,'ROUND',gen_random_uuid(),1,0,'REMOVED','Fixture',now(),now(),now()+interval '90 days',
+                    'Check again') returning id
+                """).param("author",AUTHOR).query(UUID.class).single();
+        String detail = path + "/" + decision;
+        String verdict = json.writeValueAsString(java.util.Map.of("outcome","OVERTURNED","reason","Permitted wording"));
+        http.perform(get(path).with(session(OWNER,"aal1"))).andExpect(status().isForbidden());
+        http.perform(get(detail).with(session(AUTHOR,"aal2"))).andExpect(status().isForbidden());
+        http.perform(get(path).with(session(OWNER,"aal2"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.appeals[0].id").value(decision.toString()));
+        http.perform(post(detail).with(session(OWNER,"aal2")).contentType(MediaType.APPLICATION_JSON).content(verdict))
+                .andExpect(status().isNotFound());
+        http.perform(get(detail).with(session(OWNER,"aal2"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.explanation").value("Check again"));
+        http.perform(post(detail).with(session(OWNER,"aal1")).contentType(MediaType.APPLICATION_JSON).content(verdict))
+                .andExpect(status().isForbidden());
+        http.perform(post(detail).with(session(OWNER,"aal2")).contentType(MediaType.APPLICATION_JSON).content(verdict))
+                .andExpect(status().isNoContent());
+        http.perform(get(path).with(session(OWNER,"aal2"))).andExpect(jsonPath("$.appeals.length()").value(0));
+    }
+
+    @Test
+    void exhaustedEvidenceExpiresWithoutLiftingTheHoldAndRetryNeedsMfa() throws Exception {
+        UUID asset = avatarOrRound("ROUND");
+        UUID review = jdbc.sql("""
+                insert into moderation_reviews(owner_id,surface,target_id,revision,rule_revision,state,decided_at,evidence,hold_for_review)
+                values(:author,'PHOTO',:asset,1,0,'EXHAUSTED',now()-interval '91 days','{"outcome":"incomplete"}',true)
+                returning id
+                """).param("author",AUTHOR).param("asset",asset).query(UUID.class).single();
+        context.getBean(CreatorDecisions.class).purgeExpiredEvidence();
+        assertThat(jdbc.sql("select evidence is null and not moderation_asset_visible(target_id) from moderation_reviews")
+                .query(Boolean.class).single()).isTrue();
+        String retry = "/v1/moderation/appeals/" + review + "/retry";
+        http.perform(post(retry).with(session(OWNER,"aal1"))).andExpect(status().isForbidden());
+        http.perform(post(retry).with(session(OWNER,"aal2"))).andExpect(status().isNoContent());
+        assertThat(jdbc.sql("""
+                select state='QUEUED' and decided_at is null and not moderation_asset_visible(target_id)
+                from moderation_reviews
+                """).query(Boolean.class).single()).isTrue();
+        jdbc.sql("update moderation_reviews set state='ALLOWED',decided_at=now()").update();
+        assertThat(jdbc.sql("select moderation_asset_visible(:asset)").param("asset",asset).query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
+    void aPhotoComplaintHasSeparateScopeAndOnlyExplicitRemovalHoldsReuse() throws Exception {
+        UUID asset = avatarOrRound("ROUND");
+        var rounds = jdbc.sql("""
+                insert into rounds(owner_id,title,closes_at,asset_id)
+                select :author,'Fixture',now()+interval '1 day',:asset from generate_series(1,2) returning id
+                """).param("author",AUTHOR).param("asset",asset).query(UUID.class).list();
+        UUID key = UUID.randomUUID();
+        for (boolean photo : new boolean[]{true,false}) {
+            String body = json.writeValueAsString(java.util.Map.of("targetType","ROUND","targetId",rounds.getFirst(),
+                    "reason","Fixture","roundPhoto",photo));
+            http.perform(post("/v1/reports").with(session(AUTHOR,"aal1")).header("Idempotency-Key",key)
+                    .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(photo ? status().isNoContent() : status().isConflict());
+            if (!photo) http.perform(post("/v1/reports").with(session(AUTHOR,"aal1"))
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        }
+        UUID report = jdbc.sql("select id from reports where round_photo").query(UUID.class).single();
+        var controller = context.getBean(ModerationController.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"async",true);
+        try {
+            http.perform(get("/v1/moderation/reports/page").with(session(OWNER,"aal1")))
+                    .andExpect(jsonPath("$.items.length()").value(2));
+            http.perform(get("/v1/moderation/reports/{id}/review",report).with(session(OWNER,"aal1")))
+                    .andExpect(jsonPath("$.roundPhoto").value(true)).andExpect(jsonPath("$.canRemoveSharedPhoto").value(true))
+                    .andExpect(jsonPath("$.submissions.length()").value(1));
+            http.perform(patch("/v1/moderation/reports/{id}",report).with(session(OWNER,"aal1"))
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                            java.util.Map.of("action","REMOVE","removeSharedPhoto",true)))).andExpect(status().isNoContent());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(controller,"async",false);
+        }
+        assertThat(jdbc.sql("select count(*) from rounds where not moderation_round_visible(id,asset_id)")
+                .query(Integer.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("select count(*) from reports where resolved_at is null and not round_photo")
+                .query(Integer.class).single()).isOne();
+        jdbc.sql("update moderation_reviews set resolution='OVERTURNED' where surface='PHOTO'").update();
+        assertThat(jdbc.sql("select count(*) from rounds where moderation_round_visible(id,asset_id)")
+                .query(Integer.class).single()).isEqualTo(2);
+    }
+
+    @Test
     void retentionPurgesExpiredEvidenceAndPreservesOpenAppealsAndHolds() {
         for (boolean openAppeal : java.util.List.of(false,true)) {
             UUID round = jdbc.sql("""

@@ -148,6 +148,7 @@ rating:
     support-case-retention-days: ${RATING_GDPR_SUPPORT_CASE_RETENTION_DAYS:90}
   moderation:
     async: ${RATING_MODERATION_ASYNC:false}
+    hold-exhausted: ${RATING_MODERATION_HOLD_EXHAUSTED:false}
     auto-remove: ${RATING_MODERATION_AUTO_REMOVE:false}
     observe-only: ${RATING_MODERATION_OBSERVE_ONLY:false}
     single-owner: ${RATING_MODERATION_SINGLE_OWNER:false}
@@ -177,6 +178,7 @@ rating:
   data-export-bucket: ${RATING_DATA_EXPORT_BUCKET:}
   data-export-from: ${RATING_DATA_EXPORT_FROM:}
   privacy-mail-from: ${RATING_PRIVACY_MAIL_FROM:${rating.data-export-from:}}
+  privacy-details: ${RATING_PRIVACY_DETAILS:}
   operator-name: ${RATING_OPERATOR_NAME:how u liking?}
   ios-app-id: ${RATING_IOS_APP_ID:}
   android-package-id: ${RATING_ANDROID_PACKAGE_ID:}

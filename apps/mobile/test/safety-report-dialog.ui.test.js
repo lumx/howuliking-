@@ -17,12 +17,12 @@ jest.doMock("../src/components/ui", () => {
 
 const { SafetyReportDialog } = require('../src/components/safety-report-dialog.tsx');
 
-test('template and photo reports send optional details to the existing moderation target', async () => {
+test('template and photo reports preserve their specific surface and optional details', async () => {
   for (const [type, targetType, note, expected] of [
     ['TEMPLATE', 'TEMPLATE', '', ''],
     ['TEMPLATE', 'TEMPLATE', '  Question two includes my name  ', 'Question two includes my name'],
-    ['PHOTO', 'ROUND', '', 'Round photo'],
-    ['PHOTO', 'ROUND', 'Shared without permission', 'Round photo: Shared without permission'],
+    ['PHOTO', 'PHOTO', '', 'Round photo'],
+    ['PHOTO', 'PHOTO', 'Shared without permission', 'Round photo: Shared without permission'],
   ]) {
     const calls = [];
     const fixture = globalThis.fixture = { send: (...args) => calls.push(args), options: new Map() };

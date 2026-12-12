@@ -234,7 +234,7 @@
                     <span th:if="${item.urgent}" class="badge tone-bad">Urgent</span>
                 </div>
                 <p class="item-meta">
-                    <span th:text="${#strings.capitalize(item.targetType.toLowerCase())}"></span>
+                    <span th:text="${item.roundPhoto == true ? 'Round photo' : #strings.capitalize(item.targetType.toLowerCase())}"></span>
                     <span th:if="${item.reporterCount != null}" th:text="|· ${item.reporterCount} ${item.reporterCount == 1 ? 'reporter' : 'reporters'}|"></span>
                     <time th:attr="datetime=${item.createdAt}" th:text="|· ${#temporals.format(item.createdAt, 'MMM d, HH:mm O')}|"></time>
                 </p>
@@ -267,7 +267,7 @@
             <div>
                 <p class="notice" th:unless="${review.available}">The reported content is unavailable.</p>
                 <section class="panel" th:if="${review.submissions != null and !review.submissions.empty}">
-                    <h2>Reported reasons</h2>
+                    <h2 th:text="${review.roundPhoto == true ? 'Reported photo' : 'Reported reasons'}">Reported reasons</h2>
                     <article class="submission" th:each="item : ${review.submissions}">
                         <strong th:if="${item.category != null}" th:text="${#strings.capitalize(#strings.replace(item.category.name().toLowerCase(), '_', ' '))}"></strong>
                         <p class="reason" th:text="${item.reason}"></p>
@@ -306,6 +306,8 @@
                 <details th:if="${review.available}" th:attr="open=${confirmationRequired == true ? 'open' : null}"><summary th:text="${removalAction}"></summary>
                     <form method="post" th:action="@{/moderation-console/cases/{id}/resolve(id=${caseId})}">
                         <p th:if="${accountReport}">Suspending this account also removes its rounds, unpublishes its public templates and disables its push devices.</p>
+                        <label th:if="${review.canRemoveSharedPhoto == true}"><input type="checkbox" name="removeSharedPhoto" value="true">
+                            Hide all rounds sharing this photo. Leave unchecked to remove only this round.</label>
                         <label th:unless="${accountReport}">Reason for the creator <input name="policyReason" maxlength="500" th:value="${policyReason}"></label>
                         <p id="removal-error" role="alert" th:if="${confirmationRequired == true}">Confirm the removal before submitting your decision.</p>
                         <label><input type="checkbox" name="confirmRemoval" value="true" required

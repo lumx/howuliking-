@@ -64,6 +64,10 @@ spec:
             - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
             - {name: RATING_TRACING_SAMPLE_RATE, value: {{ $.Values.tracing.sampleRate | quote }}}
             - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}
+            {{- if and $live $.Values.production.publicAdmission }}
+            - {name: RATING_PUBLIC_ADMISSION, value: "true"}
+            - {name: RATING_REPEATED_REPORTS_ONLY, value: "false"}
+            {{- end }}
             - {name: RATING_MODERATION_ASYNC, value: {{ $.Values.asyncModeration.enabled | quote }}}
             - {name: RATING_MODERATION_OBSERVE_ONLY, value: {{ $beta.observeOnly | quote }}}
             - {name: RATING_MODERATION_SINGLE_OWNER, value: {{ $beta.singleOwner | quote }}}

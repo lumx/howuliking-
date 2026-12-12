@@ -44,6 +44,18 @@ helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live
 helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
     "${courier_values[@]}" --set asyncModeration.enabled=true,asyncModeration.autoRemove=true \
     --set-string asyncModeration.originCaConfigMap=fixture-origin-ca > "$work/moderation.yaml"
+if helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
+    "${courier_values[@]}" --set production.publicAdmission=true > "$work/unsafe.yaml" 2>&1; then
+    echo "Invited moderation must prevent public admission" >&2
+    exit 1
+fi
+grep -Fq 'Public admission requires' "$work/unsafe.yaml"
+helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
+    "${courier_values[@]}" --set production.publicAdmission=true,production.alertmanagerRoute=staffed \
+    --set privateBetaModeration.observeOnly=false,privateBetaModeration.singleOwner=false \
+    --set asyncModeration.enabled=true,asyncModeration.autoRemove=true > "$work/public.yaml"
+grep -Fq 'name: app-public-registration, optional: true, items: [{key: qualified, path: open}]' "$work/public.yaml"
+grep -Fq 'RATING_MODERATION_HOLD_EXHAUSTED, value: "true"' "$work/public.yaml"
 test -s "$work/bundle/config/workstation/moderation-worker.sql"
 python3 - "$work/moderation.yaml" "$work/courier.yaml" <<'PYTHON'
 import sys

@@ -5,7 +5,7 @@ The operator handles workstation updates and maintenance. For read-only troubles
 | Task | Guide |
 | --- | --- |
 | Check or upgrade the invited site | [Current cluster](#existing-persistent-k3d-beta) · [Application chart](application-chart.md) · [Monitoring](workstation-observability.md) |
-| Release or recover | [Signed builds, backups and auth incidents](releases.md) · [Secrets and restore](production-secrets.md) · [Android upgrades](android-push-release-check.md) |
+| Release or recover | [Public admission](releases.md#public-admission) · [Signed builds, backups and auth incidents](releases.md) · [Secrets and restore](production-secrets.md) · [Android upgrades](android-push-release-check.md) |
 | Investigate capacity | [Resource budget](workstation-resource-budget.md) · [Tuning](workstation-production-tuning.md) · [PostgreSQL](workstation-postgres.md) · [Index rollout](workstation-postgres.md#postgresql-index-rollout) |
 | Handle user data and reports | [GDPR requests](gdpr-requests.md) · [Privacy worker](gdpr-requests.md#gdpr-workers) · [Moderation](releases.md#asynchronous-moderation-rollout) · [Analytics](umami.md) |
 | Rehearse on disposable data | [Benchmarks](workstation-benchmarks.md) · [Device checks](android-push-release-check.md#device-rehearsal) · [HTTPS origin](application-chart.md#invite-only-https-origin) |

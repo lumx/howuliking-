@@ -233,13 +233,14 @@ class ModerationWebController {
     @PostMapping("/cases/{id}/resolve")
     ModelAndView resolve(@PathVariable UUID id, @RequestParam ReportResolution.ActionEnum decision,
                          @RequestParam(defaultValue = "false") boolean confirmRemoval,
+                         @RequestParam(defaultValue = "false") boolean removeSharedPhoto,
                          @RequestParam(required = false) String policyReason) {
         if (decision == ReportResolution.ActionEnum.REMOVE && !confirmRemoval) {
             var view = report(id);
             view.setStatus(HttpStatus.BAD_REQUEST);
             return view.addObject("confirmationRequired", true).addObject("policyReason", policyReason);
         }
-        moderation.resolveReport(id, new ReportResolution(decision).policyReason(policyReason));
+        moderation.resolveReport(id, new ReportResolution(decision).policyReason(policyReason).removeSharedPhoto(removeSharedPhoto));
         return afterPost(PATH);
     }
 

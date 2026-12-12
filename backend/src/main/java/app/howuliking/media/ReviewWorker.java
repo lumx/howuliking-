@@ -19,10 +19,12 @@ class ReviewWorker {
     private final ReviewEvaluator evaluator;
     private final MeterRegistry meters;
     private final boolean remove;
+    private final boolean holdExhausted;
     private final boolean async;
     private final AtomicBoolean running = new AtomicBoolean();
 
     ReviewWorker(JdbcClient jdbc, ActivityWriter activity, TransactionTemplate transactions, ReviewEvaluator evaluator, MeterRegistry meters,
+                 @Value("${rating.moderation.hold-exhausted:false}") boolean holdExhausted,
                  @Value("${rating.moderation.auto-remove:false}") boolean remove,
                  @Value("${rating.moderation.async:false}") boolean async) {
         this.jdbc = jdbc;
@@ -31,6 +33,7 @@ class ReviewWorker {
         this.evaluator = evaluator;
         this.meters = meters;
         this.remove = remove;
+        this.holdExhausted = holdExhausted;
         this.async = async;
     }
 
@@ -68,13 +71,14 @@ class ReviewWorker {
                     select id from moderation_reviews where state='PROCESSING' and attempts>=8 and due_at<=clock_timestamp()
                     order by due_at,id limit 32 for update skip locked
                 ), exhausted as (
-                    update moderation_reviews v set state='EXHAUSTED',lease=null from abandoned a where v.id=a.id
+                    update moderation_reviews v set state='EXHAUSTED',lease=null,decided_at=clock_timestamp(),
+                        hold_for_review=v.hold_for_review or :hold from abandoned a where v.id=a.id
                 ), due as (select id from moderation_reviews where state in ('QUEUED','PROCESSING')
                     and attempts<8 and due_at<=clock_timestamp() order by due_at,id limit 1 for update skip locked)
                 update moderation_reviews v set state='PROCESSING',lease=gen_random_uuid(),
                     attempts=attempts+1,due_at=clock_timestamp()+interval '2 minutes'
                 from due where v.id=due.id returning v.id,surface,target_id,revision,rule_revision,lease
-                """).query((r,i) -> new Job(r.getObject(1,UUID.class),r.getString(2),r.getObject(3,UUID.class),
+                """).param("hold",holdExhausted).query((r,i) -> new Job(r.getObject(1,UUID.class),r.getString(2),r.getObject(3,UUID.class),
                         r.getLong(4),r.getLong(5),r.getObject(6,UUID.class))).optional().orElse(null);
     }
 
@@ -132,9 +136,11 @@ class ReviewWorker {
         jdbc.sql("""
                 update moderation_reviews set state=case when attempts>=8 then 'EXHAUSTED' else 'QUEUED' end,
                     evidence=cast(:e as jsonb), lease=null,
+                    hold_for_review=hold_for_review or (:hold and attempts>=8),
+                    decided_at=case when attempts>=8 then clock_timestamp() end,
                     due_at=clock_timestamp()+least(300, power(2,least(attempts,8))) * interval '1 second'
                 where id=:id and lease=:lease and due_at>clock_timestamp()
-                """).param("id",job.id()).param("lease",job.lease()).param("e",evidence).update();
+                """).param("hold",holdExhausted).param("id",job.id()).param("lease",job.lease()).param("e",evidence).update();
     }
 
     @Scheduled(fixedDelay=60000)

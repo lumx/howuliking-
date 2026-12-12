@@ -16,3 +16,16 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "Urgent reports are waiting in the moderation desktop"}
       - {eval_time: 2m, alertname: BetaUrgentModerationReports, exp_alerts: []}
+  - interval: 30s
+    name: Exhausted checks stay visible until retried even when the pending queue is empty
+    input_series:
+      - series: 'rating_moderation_exhausted{job="moderation-worker"}'
+        values: '0 1 1 0'
+    alert_rule_test:
+      - {eval_time: 0s, alertname: BetaModerationExhausted, exp_alerts: []}
+      - eval_time: 1m
+        alertname: BetaModerationExhausted
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Moderation checks exhausted retries and need human review"}
+      - {eval_time: 1m30s, alertname: BetaModerationExhausted, exp_alerts: []}

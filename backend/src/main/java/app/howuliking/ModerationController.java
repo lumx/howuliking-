@@ -82,6 +82,7 @@ class ModerationController implements ModerationApi {
             AccountActionBudget actionBudget, DataExports exports, MediaService media, ModerationTextRules textRules, TransactionTemplate transactions,
             ReviewDecisionMetrics decisionMetrics, ObjectMapper json, @Value("${rating.moderation.single-owner:false}") boolean singleOwner,
             @Value("${rating.moderator-ids}") String moderators,
+            @Value("${rating.public-admission:false}") boolean publicAdmission,
             @Value("${rating.repeated-reports-only:${rating.moderation-shadow.enabled}}") boolean repeatedReportsOnly) {
         this.json = json;
         this.decisionMetrics = decisionMetrics;
@@ -98,6 +99,9 @@ class ModerationController implements ModerationApi {
         this.exports = exports;
         this.moderators = Arrays.stream(moderators.split(",")).map(String::strip).filter(id -> !id.isEmpty())
                 .map(UUID::fromString).collect(Collectors.toUnmodifiableSet());
+        if (publicAdmission && (singleOwner || repeatedReportsOnly || this.moderators.isEmpty())) {
+            throw new IllegalArgumentException("Public admission requires allowlisted MFA reviewers for individual reports.");
+        }
         if (singleOwner && this.moderators.size() > 1) {
             throw new IllegalArgumentException("Private beta permits one moderator account.");
         }
@@ -155,9 +159,14 @@ class ModerationController implements ModerationApi {
                 .orElseThrow(() -> new ApiFailure(HttpStatus.FORBIDDEN, "REPORTER_UNAVAILABLE",
                         "This account is unavailable."));
         UUID target = input.getTargetId();
+        boolean photo = Boolean.TRUE.equals(input.getRoundPhoto());
+        if (photo && input.getTargetType() != ReportInput.TargetTypeEnum.ROUND) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REPORT_SURFACE", "Choose a round photo.");
+        }
         String targetQuery = switch (input.getTargetType()) {
             case ROUND -> """
                     select id from rounds r where r.id = :target and r.status <> 'DELETED'
+                        and (not :photo or r.asset_id is not null)
                         and (r.owner_id = :reporter or exists (select 1 from round_recipients rr
                             where rr.round_id = r.id and rr.user_id = :reporter and rr.status <> 'BLOCKED'
                                 and not exists (select 1 from blocks b where
@@ -179,24 +188,24 @@ class ModerationController implements ModerationApi {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "REPORT_REASON_REQUIRED", "Tell us why you’re reporting this.");
         }
         int inserted = jdbc.sql("""
-                insert into reports (reporter_id, target_type, target_id, category, reason, submission_key)
-                select a.id, :type, t.id, :category, :reason, :key
+                insert into reports (reporter_id, target_type, target_id, category, reason, submission_key, round_photo)
+                select a.id, :type, t.id, :category, :reason, :key, :photo
                 from accounts a cross join (%s) t
                 where a.id = :reporter and a.deleted_at is null
                 on conflict (reporter_id, submission_key)
                     where reporter_id is not null and submission_key is not null do nothing
-                """.formatted(targetQuery)).param("reporter", reporter).param("target", target)
+                """.formatted(targetQuery)).param("photo",photo).param("reporter", reporter).param("target", target)
                 .param("type", input.getTargetType().name()).param("category", category).param("reason", reason)
                 .param("key", idempotencyKey).update();
         if (inserted == 0) {
             // Resolve the target again under current access. Template links resolve to an internal edition ID.
             boolean matches = jdbc.sql("""
                     select r.target_type = :type and r.target_id = t.id and r.reason = :reason
-                        and r.category is not distinct from :category
+                        and r.category is not distinct from :category and r.round_photo=:photo
                     from reports r cross join (%s) t
                     where r.reporter_id = :reporter and r.submission_key = :key
                         and r.reporter_id is not null and r.submission_key is not null
-                    """.formatted(targetQuery)).param("reporter", reporter).param("target", target)
+                    """.formatted(targetQuery)).param("photo",photo).param("reporter", reporter).param("target", target)
                     .param("type", input.getTargetType().name()).param("category", category).param("reason", reason)
                     .param("key", idempotencyKey)
                     .query(Boolean.class).optional().orElseThrow(() ->
@@ -243,7 +252,7 @@ class ModerationController implements ModerationApi {
     private List<QueueReport> queueReports(PageAnchor anchor, boolean urgentPage, int limit, QueueSource source) {
         return jdbc.sql("""
                 with visible as (
-                    select id, created_at, reporter_id,
+                    select id, created_at, reporter_id, round_photo,
                         case when :singleOwner and observation_key is null then target_type end as group_type,
                         case when :singleOwner and observation_key is null then target_id else id end as group_id,
                         case when category in ('SAFETY_THREAT', 'PHOTO_WITHOUT_PERMISSION') then 0 else 1 end as severity
@@ -255,9 +264,9 @@ class ModerationController implements ModerationApi {
                         min(severity) = 0 as urgent,
                         case when :singleOwner then min(severity) else 1 end as priority,
                         count(distinct reporter_id)::integer as reporter_count
-                    from visible group by group_type, group_id
+                    from visible group by group_type, group_id, round_photo
                 )
-                select c.id, r.target_type, r.target_id, r.reason, c.created_at, r.category, c.urgent,
+                select c.id, r.target_type, r.target_id, r.reason, c.created_at, r.category, c.urgent, r.round_photo,
                     case when r.observation_key is null then c.reporter_count end as reporter_count
                 from cases c join reports r on r.id = c.summary_id
                 where cast(:time as timestamptz) is null or (c.priority, c.created_at, c.id) > (:priority, :time, :id)
@@ -268,7 +277,7 @@ class ModerationController implements ModerationApi {
                 .query((row, index) -> new QueueReport(row.getObject("id", UUID.class), row.getString("target_type"),
                         row.getObject("target_id", UUID.class), row.getString("reason"),
                         row.getObject("created_at", OffsetDateTime.class))
-                        .category(reportCategory(row.getString("category"))).urgent(row.getBoolean("urgent"))
+                        .category(reportCategory(row.getString("category"))).urgent(row.getBoolean("urgent")).roundPhoto(row.getBoolean("round_photo"))
                         .reporterCount(row.getObject("reporter_count", Integer.class))).list();
     }
 
@@ -381,7 +390,7 @@ class ModerationController implements ModerationApi {
     // Scope every private field to the target of one currently visible report.
     private ReviewMaterial reviewMaterial(UUID id, boolean includeEvidence) {
         return jdbc.sql("""
-                select r.target_type, detail.title, detail.description, detail.questions,
+                select r.target_type, r.round_photo, detail.title, detail.description, detail.questions,
                     photo.id as asset, photo.kind = 'ROUND' as thumbnail, photo.approved_upload,
                     r.observation_key is not null as model_flag, detail.recipient_count,
                     case when :evidence then nullif(jsonb_strip_nulls(jsonb_build_object(
@@ -423,6 +432,8 @@ class ModerationController implements ModerationApi {
                             : new ReportReview(true, title, row.getString("description"),
                                 Arrays.asList((String[]) row.getArray("questions").getArray()), asset != null,
                                 row.getBoolean("thumbnail"));
+                    boolean photo = row.getBoolean("round_photo");
+                    preview.roundPhoto(photo).canRemoveSharedPhoto(photo && async && asset != null);
                     preview.source(row.getBoolean("model_flag") ? ModerationCaseSource.MODEL_FLAG : ModerationCaseSource.REPORT)
                             .recipientCount(row.getObject("recipient_count", Integer.class));
                     return new ReviewMaterial(row.getString("target_type"), preview, asset, row.getBoolean("approved_upload"), row.getString("evidence"));
@@ -449,6 +460,7 @@ class ModerationController implements ModerationApi {
                              else 2 end as priority
                     from reports r
                     join reports anchor on anchor.target_type = r.target_type and anchor.target_id = r.target_id
+                        and anchor.round_photo=r.round_photo
                     where anchor.id = :id and r.observation_key is null and r.resolved_at is null
                     order by priority, r.created_at, r.id limit :lookahead
                     for key share of r
@@ -521,10 +533,10 @@ class ModerationController implements ModerationApi {
     public ResponseEntity<Void> resolveReport(UUID id, ReportResolution payload) {
         UUID moderator = requireModerator();
         var target = jdbc.sql("""
-                select target_type, target_id, observation_key
+                select target_type, target_id, observation_key, round_photo
                 from reports r where r.id = :id and %s
                 """.formatted(QUEUE_FILTER)).param("singleOwner", singleOwner).param("repeatedOnly", repeatedReportsOnly).param("id", id)
-                .query((row, index) -> new Target(row.getString(1), row.getObject(2, UUID.class), row.getObject(3, UUID.class))).optional()
+                .query((row, index) -> new Target(row.getString(1), row.getObject(2, UUID.class), row.getObject(3, UUID.class), row.getBoolean(4))).optional()
                 .orElseThrow(ModerationController::unavailableReport);
         if (payload.getAction() == ReportResolution.ActionEnum.REMOVE && "ACCOUNT".equals(target.type())) {
             deletions.lockDeletion();
@@ -532,8 +544,12 @@ class ModerationController implements ModerationApi {
         lockActiveModerator(moderator);
         var evidence = target.observationKey() == null ? null : lockCurrentFinding(target);
         boolean remove = payload.getAction() == ReportResolution.ActionEnum.REMOVE;
+        boolean sharedPhoto = Boolean.TRUE.equals(payload.getRemoveSharedPhoto());
+        if (sharedPhoto && !(remove && async && target.photo() && "ROUND".equals(target.type()))) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REMOVAL_SCOPE", "Review the reported photo first.");
+        }
         if (remove && async && !"ACCOUNT".equals(target.type())) {
-            holdReportedContent(id, target, payload.getPolicyReason(), moderator);
+            holdReportedContent(id, target, payload.getPolicyReason(), moderator, sharedPhoto);
         } else if (remove) {
             switch (target.type()) {
                 case "ROUND" -> {
@@ -575,6 +591,7 @@ class ModerationController implements ModerationApi {
                 with members as (
                     select r.id from reports r where r.resolved_at is null and (r.id = :id or (
                         :grouped and r.observation_key is null and r.target_type = :type and r.target_id = :target
+                        and r.round_photo = :photo
                         and exists (select 1 from report_review_access a where a.report_id = r.id
                             and a.moderator_id = :moderator and a.surface = 'review')))
                     order by r.id for no key update of r
@@ -583,7 +600,7 @@ class ModerationController implements ModerationApi {
                 where id in (select id from members) and exists (select 1 from members where id = :id)
                 returning coalesce(category, 'OTHER')
                 """).param("moderator", moderator).param("action", payload.getAction().name()).param("id", id)
-                .param("grouped", singleOwner && target.observationKey() == null)
+                .param("grouped", singleOwner && target.observationKey() == null).param("photo", target.photo())
                 .param("type", target.type()).param("target", target.id()).query(String.class).list();
         if (categories.isEmpty()) {
             throw unavailableReport();
@@ -592,7 +609,20 @@ class ModerationController implements ModerationApi {
         return ResponseEntity.noContent().build();
     }
 
-    private void holdReportedContent(UUID report, Target target, String message, UUID reviewer) {
+    private void holdReportedContent(UUID report, Target target, String message, UUID reviewer, boolean sharedPhoto) {
+        UUID sharedAsset = null;
+        if (sharedPhoto) {
+            // Match asset reuse and the automatic worker's lock order. Recheck the attachment under the locks.
+            sharedAsset = jdbc.sql("""
+                    select m.id from rounds r join media_assets m on m.id=r.asset_id and m.owner_id=r.owner_id
+                    where r.id=:round and m.ready and m.kind='ROUND' and exists (
+                        select from report_review_access where report_id=:report and moderator_id=:reviewer and surface='review')
+                    for update of m
+                    """).param("round",target.id()).param("report",report).param("reviewer",reviewer)
+                    .query(UUID.class).optional().orElseThrow(ModerationController::unavailableReport);
+            jdbc.sql("select id from rounds where asset_id=:id order by id for update")
+                    .param("id",sharedAsset).query(UUID.class).list();
+        }
         String sql = switch (target.type()) {
             case "ROUND" -> "select owner_id,1 as revision from rounds where id=:id and status<>'DELETED' for update";
             case "AVATAR" -> "select owner_id,1 as revision from media_assets where id=:id and ready for update";
@@ -604,7 +634,9 @@ class ModerationController implements ModerationApi {
                 .query((r,i) -> new Subject(r.getObject(1,UUID.class),r.getLong(2))).optional().orElseThrow(ModerationController::unavailableReport);
         var material=reviewMaterial(report,true);
         var preview=material.preview();
-        if (!Boolean.TRUE.equals(preview.getAvailable())) throw unavailableReport();
+        if (!Boolean.TRUE.equals(preview.getAvailable()) || (sharedPhoto && !sharedAsset.equals(material.asset()))) {
+            throw unavailableReport();
+        }
         String reason=message==null || message.isBlank() ? "A reviewer removed this content under the community rules." : message.strip();
         if (reason.length()>500) throw new ApiFailure(HttpStatus.BAD_REQUEST,"INVALID_POLICY_REASON","Use 500 characters or fewer.");
         UUID decision=jdbc.sql("""
@@ -612,7 +644,8 @@ class ModerationController implements ModerationApi {
                     appeal_until,source_report,review_asset,reviewer_id,evidence,reviewed_text)
                 values(:owner,:surface,:target,:revision,0,'REMOVED',:reason,now(),now()+interval '90 days',
                     :report,:asset,:reviewer,cast(:evidence as jsonb),cast(:wording as jsonb)) returning id
-                """).param("owner",subject.owner()).param("surface",target.type()).param("target",target.id())
+                """).param("owner",subject.owner()).param("surface",sharedPhoto ? "PHOTO" : target.type())
+                .param("target",sharedPhoto ? sharedAsset : target.id())
                 .param("revision",subject.revision()).param("reason",reason).param("report",report)
                 .param("asset",material.asset()).param("reviewer",reviewer).param("evidence",material.evidence())
                 .param("wording",json.writeValueAsString(java.util.Map.of("title",preview.getTitle(),
@@ -648,6 +681,10 @@ class ModerationController implements ModerationApi {
                 delete from reports
                 where created_at <= now() - interval '90 days'
                 """).update();
+    }
+
+    void requireMfaReviewer() {
+        requireModerator(true);
     }
 
     UUID lockReviewer() {
@@ -697,5 +734,5 @@ class ModerationController implements ModerationApi {
     }
 
     record Report(UUID id, String targetType, UUID targetId, String reason, OffsetDateTime createdAt) {}
-    private record Target(String type, UUID id, UUID observationKey) {}
+    private record Target(String type, UUID id, UUID observationKey, boolean photo) {}
 }

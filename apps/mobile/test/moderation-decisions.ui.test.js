@@ -27,6 +27,11 @@ jest.doMock('@/components/ui', () => ({
 }));
 jest.doMock('@howuliking/api-client', () => ({
   CreatorModerationApi: class {
+    async listMyModerationDecisionsRaw({ cursor }) {
+      fixture.cursor = cursor;
+      return { raw: { headers: { get: () => cursor ? null : 'next' } },
+        value: async () => [{ ...fixture.item, id: cursor || 'first', roundTitle: cursor ? 'Older' : 'Recent' }] };
+    }
     async getMyModerationDecision() { return fixture.item; }
     async appealMyModerationDecision(request) {
       fixture.request = request;
@@ -45,6 +50,9 @@ test('shows the reason, submits the creator’s explanation and displays the pen
     assert.ok(fixture.text.some(line => line.includes(fixture.item.reason)));
     assert.equal(fixture.button.label, 'Request review');
     await act(async () => fixture.field.onChangeText('  Please recheck  '));
+    await act(async () => fixture.appState('background'));
+    await act(async () => fixture.appState('active'));
+    assert.equal(fixture.field.value, '  Please recheck  ');
     await act(async () => fixture.button.onPress());
     assert.deepEqual(fixture.request, { id: 'decision', creatorAppealInput: { explanation: 'Please recheck' } });
     assert.ok(fixture.text.some(line => line.includes('Appeal awaiting review')));
@@ -80,4 +88,17 @@ test('sign-in preserves the moderation decision and unread activity only on a va
       assert.equal(profileReturnPath(invalid), undefined);
     }
   } finally { fixture.signedOut = false; fixture.params = undefined; await page.close(); }
+});
+
+test('load older decisions follows the server cursor and shows the right title', async () => {
+  fixture.text = [];
+  fixture.params = {};
+  fixture.item = { surface: 'ROUND', state: 'REMOVED', decidedAt: new Date(), appealUntil: new Date(Date.now() + 86400000) };
+  const page = await mountProvider(Screen, () => undefined);
+  try {
+    assert.equal(fixture.button.label, 'Load older decisions');
+    await act(async () => fixture.button.onPress());
+    assert.equal(fixture.cursor, 'next');
+    assert.match(fixture.button.label, /Older · Round · Removed .*Appeal by/);
+  } finally { fixture.params = undefined; await page.close(); }
 });

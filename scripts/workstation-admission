@@ -11,7 +11,25 @@ import urllib.request
 
 NAMESPACE = "howuliking-live"
 CONFIG = "app-public-registration"
+PRIVACY = "https://howuliking-api.zhaveli.com/privacy"
 STATUS = "https://howuliking-auth.zhaveli.com/admission"
+
+
+def require_public_policy(values):
+    site = values["production"]
+    invited = values.get("privateBetaModeration", {})
+    worker = values.get("asyncModeration", {})
+    if not (site.get("publicAdmission") is True and site.get("observability") is True
+            and site.get("alertmanagerRoute") == "staffed" and site.get("deferModeration") is False
+            and site.get("moderationWeb", {}).get("enabled") is False
+            and invited.get("observeOnly") is False and invited.get("singleOwner") is False
+            and worker.get("enabled") is True and worker.get("autoRemove") is True
+            and site.get("origin", {}).get("apiHost") == "howuliking-api.zhaveli.com"):
+        sys.exit("Public admission requires the qualified MFA moderation policy, enforcement and staffed alerts.")
+    with urllib.request.urlopen(PRIVACY, timeout=5) as response:
+        if (response.status != 200 or response.geturl() != PRIVACY
+                or b'data-privacy-ready="true"' not in response.read(65536)):
+            sys.exit("Public admission requires a configured support mailbox, controller and privacy notice.")
 
 
 def main():
@@ -22,7 +40,7 @@ def main():
     args = parser.parse_args()
     if not args.namespace:
         parser.error("--namespace must name the workstation app release namespace")
-    helm = ["helm", "get", "values", "app", "--kube-context", args.context, "-n", args.namespace, "-o", "json"]
+    helm = ["helm", "get", "values", "app", "--kube-context", args.context, "-n", args.namespace, "--all", "-o", "json"]
     values = json.loads(subprocess.check_output(helm))
     if (values.get("environment") != "production" or values.get("production", {}).get("runtimeAdmission") is not True
             or values["production"].get("origin", {}).get("authHost") != "howuliking-auth.zhaveli.com"):
@@ -30,8 +48,9 @@ def main():
     kube = ["kubectl", "--context", args.context, "-n", args.namespace, "--request-timeout=20s"]
     opened = args.policy == "open"
     if opened:
+        require_public_policy(values)
         marker = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": CONFIG, "namespace": args.namespace},
-                  "data": {"open": "true"}}
+                  "data": {"qualified": "true"}}
         subprocess.run(kube + ["apply", "--server-side", "--field-manager=workstation-admission", "-f", "-"],
                        input=json.dumps(marker), text=True, check=True)
     else:
