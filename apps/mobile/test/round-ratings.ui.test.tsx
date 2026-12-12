@@ -24,13 +24,13 @@ test('a voter can select zero and see it separately from an unanswered question 
 
 test.each([
   { isHost: false, votedCount: 0, expected: 'Updating count…' },
-  { isHost: false, votedCount: 1, expected: '1 of 1' },
-  { isHost: true, votedCount: 0, expected: '0 of 1' },
+  { isHost: false, votedCount: 1, expected: '1 of 1 voted' },
+  { isHost: true, votedCount: 0, expected: '0 of 1 voted' },
 ])('host=$isHost sees $expected at $votedCount counted votes', async ({ isHost, votedCount, expected }) => {
   await render(<RatingScoreboard isHost={isHost} closed={false}
     summary={{ invitedCount: 1, votedCount, average: null, questions: [] }} />);
 
   expect(screen.getByText(expected)).toBeTruthy();
-  if (!isHost) expect(screen.getByText('Saved')).toBeTruthy();
-  if (!isHost && votedCount === 0) expect(screen.queryByText('0 of 1')).toBeNull();
+  if (!isHost) expect(screen.getByText('Your ballot · Saved')).toBeTruthy();
+  if (!isHost && votedCount === 0) expect(screen.queryByText('0 of 1 voted')).toBeNull();
 });

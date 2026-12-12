@@ -41,6 +41,7 @@ async function open() {
     onInteracting: value => fixture.interaction.push(value),
     onChangePhoto: () => { fixture.photoChanges++; },
     onTakePhoto() {},
+    ref: handle => { fixture.editor = handle; },
   });
   return function redraw() {
     const pending = [...frames.values()];
@@ -61,6 +62,35 @@ test('the preview editor offers a secondary action to replace its photo', async 
   assert.equal(change.variant, 'secondary');
   await click('Change photo');
   assert.equal(fixture.photoChanges, 1);
+});
+
+test('tools return to the photo without a separate framing step', async () => {
+  await open();
+  assert.equal(fixture.buttons.has('Done framing'), false);
+  for (const tool of ['Draw on photo', 'Add text to photo']) {
+    const start = fixture.buttons.get(tool);
+    fixture.buttons.clear();
+    await act(async () => start.onPress());
+    assert.ok(fixture.buttons.has('Done'));
+    assert.equal(fixture.buttons.has('Change photo'), false);
+    await click('Done');
+    assert.equal(fixture.buttons.has('Done framing'), false);
+    assert.ok(fixture.buttons.has('Change photo'));
+  }
+});
+
+test('moving to the form preserves the caption and undo history when editing resumes', async () => {
+  await open();
+  await click('Add text to photo');
+  await act(async () => fixture.input.onChangeText('Encore!'));
+  fixture.buttons.clear();
+  await act(async () => fixture.editor.collapse());
+  assert.deepEqual([...fixture.buttons.keys()], ['Edit photo']);
+  assert.equal(fixture.previews.at(-1).overlays[0].text, 'Encore!');
+  await click('Edit photo');
+  assert.equal(fixture.committed.length, 1);
+  await click('Undo photo edit');
+  assert.deepEqual(fixture.committed.at(-1).layers, []);
 });
 
 test('a drawing gesture previews one source-relative stroke in all three crops, commits once, and can be undone', async () => {

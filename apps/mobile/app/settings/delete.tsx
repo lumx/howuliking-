@@ -3,7 +3,7 @@ import { Redirect, useNavigation, useRouter } from 'expo-router';
 import { ActivityIndicator, Keyboard, Text, type TextInput } from 'react-native';
 import { Dialog } from '@/components/dialog';
 import { exitScreen } from '@/components/done-button';
-import { ActionFooter, Button, ErrorState, FormSection, ScreenHeader, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
+import { ActionFooter, Button, ButtonRow, ErrorState, FormSection, ScreenHeader, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
 import { useColors } from '@/theme';
@@ -70,18 +70,19 @@ export default function DeleteAccount() {
         : session.sessionError ? <ErrorState message="Couldn’t load your account. Check your connection and try again."
           action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />
         : <>
-          <Text style={styles.detail}>Deleting your account removes your profile, rounds, and ballots.</Text>
-          {dataExport?.state === 'READY' && <Text style={styles.detail}>
-            Your download is ready. Use the link in your email to save it before deleting your account.
-          </Text>}
-          {dataExport?.state === 'PREPARING' && <Text style={styles.detail}>
-            We’re preparing your download. Deleting your account will cancel it.
-          </Text>}
-          {!deletionStarted && dataExport?.state !== 'UNAVAILABLE' &&
-            <Button label="Download my data first" variant="ghost" disabled={busy} onPress={() => router.push('/data-download')} />}
-          <Button label="Keep account" variant="secondary" disabled={busy} onPress={back} />
+          {!deletionStarted && <>
+            <Text style={styles.detail}>Deleting your account removes your profile, rounds, and ballots. We’ll verify your email before asking you to confirm.</Text>
+            {dataExport?.state === 'READY' && <Text style={styles.detail}>
+              Your download is ready. Use the link in your email to save it before deleting your account.
+            </Text>}
+            {dataExport?.state === 'PREPARING' && <Text style={styles.detail}>
+              We’re preparing your download. Deleting your account will cancel it.
+            </Text>}
+            {dataExport?.state !== 'UNAVAILABLE' &&
+              <Button label="Download my data first" variant="ghost" disabled={busy} onPress={() => router.push('/data-download')} />}
+          </>}
           {deletionStarted ? (
-            <FormSection>
+            <FormSection divided={false}>
               <Text style={styles.detail}>Enter the verification code sent to {session.email}.</Text>
               <VerificationCodeField ref={codeRef} autoFocus error={codeError} value={code}
                 onChangeText={(value) => { setCode(value); setCodeError(''); setError(undefined); }} editable={!busy && !codeAccepted} />
@@ -91,13 +92,16 @@ export default function DeleteAccount() {
             <Notice message={error ?? ''} />
             {deletionStarted && <Button label={busy ? 'Working…' : codeAccepted ? 'Retry deletion' : 'Delete account'} variant="danger"
               onPress={confirmDeletion} disabled={busy} />}
-            <Button label={deletionStarted ? 'Resend code' : 'Email me a code'} variant={deletionStarted ? 'ghost' : 'primary'}
-              disabled={busy || codeAccepted} onPress={() => { void perform(async () => {
-                await session.requestDeletionCode();
-                setCode('');
-                setCodeError('');
-                setDeletionStarted(true);
-              }); }} />
+            <ButtonRow>
+              <Button label={deletionStarted ? 'Resend code' : 'Send deletion code'} variant={deletionStarted ? 'ghost' : 'primary'}
+                disabled={busy || codeAccepted} onPress={() => { void perform(async () => {
+                  await session.requestDeletionCode();
+                  setCode('');
+                  setCodeError('');
+                  setDeletionStarted(true);
+                }); }} />
+              <Button label="Keep account" variant="secondary" disabled={busy} onPress={back} />
+            </ButtonRow>
           </ActionFooter>
         </>}
       {confirmation && <Dialog title="Delete your account?" message={'Your profile, rounds, and ballots will be removed.'

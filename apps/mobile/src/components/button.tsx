@@ -11,12 +11,13 @@ export type ButtonProps = {
   variant?: ButtonVariant;
   disabled?: boolean;
   busy?: boolean;
+  compact?: boolean;
   icon?: GalleryIconName;
   testID?: string;
 };
 
 export function ButtonControl({ label, onPress, variant = 'primary', disabled = false, busy = false, icon, testID,
-  accessibilityLabel = label, accent, stretch, inNotice }: ButtonProps & {
+  compact, accessibilityLabel = label, accent, stretch, inNotice }: ButtonProps & {
   accent?: string;
   stretch?: boolean;
   inNotice?: boolean;
@@ -27,7 +28,7 @@ export function ButtonControl({ label, onPress, variant = 'primary', disabled = 
   const labelColor = inNotice || fill ? bannerInk : styles[`${labelVariant}Label`].color;
   const { fontScale } = useWindowDimensions();
   const paddingVertical = Math.max(spacing.sm, Math.round(typography.button.fontSize * fontScale / 2));
-  const paddingHorizontal = Math.max(icon || busy ? spacing.sm + spacing.xs : spacing.md, paddingVertical + spacing.xs);
+  const paddingHorizontal = compact ? spacing.xs : paddingVertical + spacing.xs;
   const labelInsets = { paddingVertical, paddingHorizontal };
   const accentFill = fill ? { backgroundColor: fill } : undefined;
   const labelInk = { color: labelColor };
@@ -38,14 +39,15 @@ export function ButtonControl({ label, onPress, variant = 'primary', disabled = 
       inNotice && styles.noticeAction, stretch && styles.stretch, pressed && styles.pressed, (disabled || busy) && styles.disabled]}>
     {busy ? <ActivityIndicator accessible={false} importantForAccessibility="no" color={labelColor} size="small" />
       : icon ? <GalleryIcon name={icon} size={Math.round(typography.button.lineHeight * fontScale)} color={labelColor} /> : null}
-    <Text style={[styles.label, labelInk]}>{label}</Text>
+    <Text style={[styles.label, compact && styles.compactLabel, labelInk]}>{label}</Text>
   </Pressable>;
 }
 
 const useStyles = themedStyles(colors => ({
-  button: { minHeight: 48, borderRadius: radius.control, flexDirection: 'row', gap: spacing.sm,
+  button: { minHeight: 48, borderRadius: radius.surface, flexDirection: 'row', gap: spacing.sm,
     alignItems: 'center', justifyContent: 'center', marginVertical: spacing.xs },
   label: { ...typography.button, flexShrink: 1, textAlign: 'center' },
+  compactLabel: { ...typography.caption, fontWeight: '600' },
   stretch: { flexGrow: 1 },
   noticeAction: { alignSelf: 'center', maxWidth: '100%', marginVertical: 0 },
   accentOutline: { borderWidth: StyleSheet.hairlineWidth, borderColor: bannerInk },

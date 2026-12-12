@@ -286,7 +286,7 @@ export function OptionsButton({ label, accessibilityHint, onPress, onLongPress, 
       {children}
     </View>}
     <View pointerEvents="none" style={styles.iconButton}>
-      <GalleryIcon name="chevron-down" size={22} color={color ?? colors.muted} />
+      <GalleryIcon name="ellipsis-horizontal" size={22} color={color ?? colors.muted} />
     </View>
   </Pressable>;
 }
@@ -367,7 +367,8 @@ export function VerificationCodeField({ onChangeText, label = 'Verification code
     onChangeText={(value) => onChangeText?.(value.replace(/\D/g, '').slice(0, 6))} {...props} />;
 }
 
-export function ToggleRow({ label, detail, value, disabled, busy, onChange, style }: {
+export function ToggleRow({ label, detail, value, disabled, busy, onChange, style, action }: {
+  action?: ReactNode;
   label: string;
   detail?: string;
   value: boolean;
@@ -382,21 +383,28 @@ export function ToggleRow({ label, detail, value, disabled, busy, onChange, styl
   const checked = value && !disabled;
   const track = checked ? accent ?? colors.action : disabled ? colors.inset : colors.paper;
   const thumb = checked ? (accent ? bannerInk : colors.onAction) : colors.muted;
-  return (
-    <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityHint={detail}
-      accessibilityState={{ checked: value, disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={() => onChange(!value)}
-      style={[styles.toggle, style]}>
-      <View style={styles.fill}>
-        <Text style={styles.toggleLabel}>{label}</Text>
-        {detail ? <Text style={styles.toggleDetail}>{detail}</Text> : null}
-      </View>
-      <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-        style={[styles.toggleTrack, value && styles.toggleTrackOn,
-          { backgroundColor: track, borderColor: checked ? thumb : colors.muted }]}>
-        <View style={[styles.toggleThumb, { backgroundColor: thumb }]} />
-      </View>
-    </Pressable>
-  );
+  const copy = <View style={styles.fill}>
+    <Text style={styles.toggleLabel}>{label}</Text>
+    {detail ? <Text style={styles.toggleDetail}>{detail}</Text> : null}
+  </View>;
+  const indicator = <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    style={[styles.toggleTrack, value && styles.toggleTrackOn,
+      { backgroundColor: track, borderColor: checked ? thumb : colors.muted }]}>
+    <View style={[styles.toggleThumb, { backgroundColor: thumb }]} />
+  </View>;
+  const toggle = () => onChange(!value);
+  const control = <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityHint={detail}
+    accessibilityState={{ checked: value, disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={toggle}
+    style={[styles.toggle, !action && style]}>
+    {!action && copy}
+    {indicator}
+  </Pressable>;
+  if (!action) return control;
+  return <View style={[styles.toggle, style]}>
+    <Pressable accessible={false} style={[styles.fill, styles.toggle]} disabled={disabled || busy} onPress={toggle}>{copy}</Pressable>
+    {action}
+    {control}
+  </View>;
 }
 
 export function FieldError({ message, announce = true }: { message: string; announce?: boolean }) {
@@ -438,7 +446,7 @@ const useStyles = themedStyles((colors) => ({
   sectionStack: { flexDirection: 'column', alignItems: 'stretch' },
   sectionTitle: { ...typography.section, color: colors.ink },
   formSection: { gap: spacing.md },
-  title: { ...typography.title, ...(Platform.OS === 'android' && { letterSpacing: 0 }), color: colors.ink },
+  title: { ...typography.title, fontSize: 32, lineHeight: 38, fontWeight: '800', letterSpacing: Platform.OS === 'android' ? 0 : -1.1, color: colors.ink },
   subtitle: { ...typography.body, color: colors.muted, marginTop: spacing.xs },
   accentOutline: { borderWidth: StyleSheet.hairlineWidth, borderColor: bannerInk },
   buttonRow: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
@@ -467,10 +475,10 @@ const useStyles = themedStyles((colors) => ({
   searchSummary: { ...typography.caption, color: colors.muted },
   searchEmpty: { gap: spacing.sm, paddingTop: spacing.xs },
   searchEmptyMessage: { ...typography.body, color: colors.muted },
-  segments: { flexDirection: 'row', flex: 1, minWidth: 0, backgroundColor: colors.inset, gap: segmentGap, padding: segmentGap, borderRadius: 11 },
+  segments: { flexDirection: 'row', flex: 1, minWidth: 0, backgroundColor: colors.inset, gap: segmentGap, padding: segmentGap, borderRadius: radius.surface },
   verticalSegments: { flexDirection: 'column' },
   segment: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs, paddingVertical: spacing.xs,
-    borderRadius: radius.control - spacing.xs, borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
+    borderRadius: radius.surface - segmentGap, borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
   selectedSegment: { backgroundColor: colors.paper, borderColor: colors.line },
   segmentLabel: { ...typography.button, fontSize: 13, color: colors.muted, textAlign: 'center' },
   filledSegmentLabel: { color: bannerInk },

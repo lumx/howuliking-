@@ -19,12 +19,13 @@ type Props = {
   scrollEnabled?: boolean;
   onChange: (change: Partial<QuestionDraft>) => void;
   header: ReactElement;
-  headerInputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
+  onQuestionFocus?: () => void;
+  headerInputRefs?: RefObject<ComponentRef<typeof TextInput> | null>[];
   afterQuestions?: ReactNode;
   footer: ReactElement;
 };
 
-export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, headerInputRef, afterQuestions, footer, disabled = false, scrollEnabled }: Props) {
+export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, headerInputRefs, onQuestionFocus, afterQuestions, footer, disabled = false, scrollEnabled }: Props) {
   const styles = useStyles();
   const { top } = useSafeAreaInsets();
   const { questions, pendingPrompt = '' } = draft;
@@ -58,9 +59,9 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
   function revealFocusedHeaderInput({ nativeEvent: { layout: { height } } }: LayoutChangeEvent) {
     const shrinking = height > 0 && height < viewportHeight.current;
     viewportHeight.current = height;
-    const input = headerInputRef?.current;
+    const input = headerInputRefs?.find(ref => ref.current?.isFocused())?.current;
     const headerView = listHeader.current;
-    if (!shrinking || !input?.isFocused() || !headerView) return;
+    if (!shrinking || !input || !headerView) return;
     // Measure against the list header once the keyboard has resized the viewport.
     input.measureLayout(headerView, (_x, y, _width, fieldHeight) => {
       if (viewportHeight.current !== height || !input.isFocused()) return;
@@ -97,7 +98,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
   }
 
   return (
-    <KeyboardLayout keyboardVerticalOffset={headerInputRef && Platform.OS === 'android' ? top : undefined}>
+    <KeyboardLayout keyboardVerticalOffset={headerInputRefs ? top : undefined}>
       <ReorderableList
         ref={list}
         data={questions}
@@ -108,15 +109,15 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
         onScrollToIndexFailed={({ index, averageItemLength }) => {
           list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
         }}
-        onLayout={headerInputRef ? revealFocusedHeaderInput : undefined}
-        ListHeaderComponent={headerInputRef ? <View ref={listHeader} collapsable={false}>{header}</View> : header}
+        onLayout={headerInputRefs ? revealFocusedHeaderInput : undefined}
+        ListHeaderComponent={headerInputRefs ? <View ref={listHeader} collapsable={false}>{header}</View> : header}
         ListHeaderComponentStyle={styles.header}
         ListFooterComponent={<View style={[styles.footer, Boolean(afterQuestions) && styles.sectionedFooter]}>
           <View style={styles.addControls}>
             {editingPending || pendingPrompt ? <>
               <FormField label="New question" error={addError} spaceAfter={false}>
                 <Input
-                  ref={pendingInput}
+                  ref={pendingInput} onFocus={onQuestionFocus}
                   accessibilityLabel="New question" invalid={Boolean(addError)} accessibilityHint={addError}
                   editable={!disabled}
                   value={pendingPrompt}
@@ -140,7 +141,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
         </View>}
         onReorder={({ from, to }) => reorder(from, to)}
         renderItem={({ item, index }) => (
-          <QuestionRow
+          <QuestionRow onFocus={onQuestionFocus}
             inputRef={node => {
               if (!node) { inputs.current.delete(item.id); return; }
               inputs.current.set(item.id, node);
@@ -177,10 +178,11 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
   );
 }
 
-function QuestionRow({ inputRef, showErrors, question, index, count, focus, move, update, remove, disabled }: {
+function QuestionRow({ inputRef, onFocus, showErrors, question, index, count, focus, move, update, remove, disabled }: {
   disabled: boolean;
   question: Question;
   inputRef: Ref<ComponentRef<typeof TextInput>>;
+  onFocus?: () => void;
   showErrors: boolean;
   index: number;
   count: number;
@@ -246,11 +248,8 @@ function QuestionRow({ inputRef, showErrors, question, index, count, focus, move
     <>
       <FormField label={label} error={error}>
         <View style={styles.inputRow}>
-          {canReorder && <IconButton ref={dragHandle} icon="swap-vertical-outline" iconSize={18}
-            label={`Reorder question ${index + 1}`} accessibilityHint="Opens move actions. Touch and hold to drag."
-            disabled={disabled} onPress={() => setDialog('move')} onLongPress={drag} />}
           <Input
-            ref={inputRef}
+            ref={inputRef} onFocus={onFocus}
             accessibilityLabel={label} accessibilityHint={error} invalid={Boolean(error)}
             value={question.prompt}
             editable={!disabled}
@@ -261,6 +260,9 @@ function QuestionRow({ inputRef, showErrors, question, index, count, focus, move
             placeholder="Question"
             maxLength={maxQuestionLength}
           />
+          {canReorder && <IconButton ref={dragHandle} icon="swap-vertical-outline" iconSize={18}
+            label={`Reorder question ${index + 1}`} accessibilityHint="Opens move actions. Touch and hold to drag."
+            disabled={disabled} onPress={() => setDialog('move')} onLongPress={drag} />}
         </View>
       </FormField>
       <Dialog title={confirmingRemoval ? `Remove question ${index + 1}?` : label}

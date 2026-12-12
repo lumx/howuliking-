@@ -56,7 +56,7 @@ test('changing email advances the shared checklist only after the current addres
     await enterCode('246810');
     await press('Verify email');
     assert.equal(fixture.progress.current, 'newCode');
-    assert.equal(fixture.progress.steps[0].detail, 'current@example.test');
+    assert.equal(fixture.progress.steps[0].detail, undefined);
     assert.match(fixture.progress.description, /Request a verification code for new@example.test/);
     await press('Send a code');
     await enterCode('246810');

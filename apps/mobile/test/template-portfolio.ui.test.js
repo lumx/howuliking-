@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { act } from 'react';
+import { act, createElement, Fragment } from 'react';
 import { mountProvider } from './mount-provider';
 
 jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: true, default: {
@@ -140,7 +140,9 @@ jest.doMock("../src/components/action-row", () => ({ ChoiceRow: ({label, onPress
     fixture.sortAvailability?.set(label, !disabled);
     return null;
   } }));
-jest.doMock("../src/components/filter-chip", () => ({ FilterChip: props => {
+jest.doMock("../src/components/filter-chip", () => ({
+  FilterChipGroup: ({ inline, children }) => createElement(Fragment, null, inline, children),
+  FilterChip: props => {
     fixture.ratingChoices?.set(props.label, props);
     return null;
   } }));
@@ -175,7 +177,7 @@ test('the preview explains how to unlock ratings, then shows and updates the sav
     signal: new AbortController().signal, onUse() {}, onAuthor() {}, onUnavailable() {},
   });
   try {
-    assert.deepEqual([...fixture.sections], ['Your rating', 'Questions in this set']);
+    assert.deepEqual([...fixture.sections], ['Questions in this set', 'Your rating']);
     assert.ok(fixture.text.has('Save this template to leave a rating.'));
     assert.equal(fixture.rateTemplate, undefined);
     await act(async () => fixture.saveToRate());
@@ -706,7 +708,8 @@ test('a minimum rating filters favourites across pages and reacts when a rating 
   });
   try {
     await settleSearch();
-    assert.ok(fixture.text.has('Edit your rating'));
+    assert.ok(fixture.text.has('View questions'));
+    assert.match(fixture.listingLabel, /View questions/);
     await act(async () => fixture.filter());
     assert.equal(fixture.ratingChoices.get('Any rating').checked, true);
     await act(async () => fixture.ratingChoices.get('4.5+ stars').onPress());

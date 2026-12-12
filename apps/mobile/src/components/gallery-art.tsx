@@ -46,6 +46,8 @@ const sectionArtwork = {
   haptics: { tone: 'lavender', icon: 'vibrate' },
   diagnostics: { tone: 'lavender', icon: 'pulse-outline' },
   analytics: { tone: 'lavender', icon: 'bar-chart-outline' },
+  moderation: { tone: 'lavender', icon: 'information-outline' },
+  download: { tone: 'lavender', icon: 'documents-outline' },
   deletion: { tone: 'lavender', icon: 'trash-outline' },
   newRound: { tone: 'newRound', sticker: 'new-round-sticker' },
   audience: { tone: 'newRound', sticker: 'group-sticker' },

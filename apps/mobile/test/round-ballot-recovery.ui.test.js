@@ -10,7 +10,7 @@ jest.doMock("react-native", () => {
   const AccessibilityInfo = { announceForAccessibility(message) { fixture.announcements.push(message); }, sendAccessibilityEvent() {} },
       AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) },
       BackHandler = AppState, Platform = { OS: 'android' }, Share = {},
-      View = ({children}) => children, ScrollView = View, Pressable = View, Text = () => null, Image = Text,
+      View = ({children}) => children, ScrollView = View, Pressable = View, Text = ({ children }) => { if (typeof children === 'string') fixture.copy?.add(children); return null; }, Image = Text,
       useWindowDimensions = () => ({height: 800});
   return { AccessibilityInfo, AppState, BackHandler, Platform, Share, View, ScrollView, Pressable, Text, Image, useWindowDimensions };
 });
@@ -397,10 +397,12 @@ test('a demo ballot retries a storage failure and shows its original receipt aft
 test('a missed closed demo invitation reaches the ended state with no ballot actions', async () => {
   const demoRounds = seedDemoRounds();
   const { round } = demoRounds.find(entry => entry.round.title === 'Throwback playlist');
-  prepareRemoteBallot({ demoMode: true, demoRounds, round, errorState: undefined });
+  prepareRemoteBallot({ demoMode: true, demoRounds, round, errorState: undefined, copy: new Set() });
   await mountProvider(RoundScreen, () => undefined);
 
-  assert.equal(fixture.errorState.message, 'Voting ended before you submitted your ratings.');
+  assert.equal(fixture.errorState, undefined);
+  assert.ok(fixture.copy.has('This round closed before you voted.'));
+  assert.ok(fixture.buttons.has('Back to Home'));
   assert.equal(fixture.buttons.has('Review ratings'), false);
   assert.equal(fixture.summary, undefined);
   assert.equal(fixture.reads, 0);

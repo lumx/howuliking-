@@ -61,8 +61,9 @@ test('the picker groups loaded tags and lets a retired selection be replaced at 
     assert.equal(fixture.dividers, 0);
     assert.equal(choice('Music').accessibilityState.disabled, true);
     assert.equal(choice('Night').accessibilityState.disabled, false);
-    const selected = Object.assign({}, ...choice('Night').style({ pressed: false }).filter(Boolean));
-    const unavailable = Object.assign({}, ...choice('Music').style({ pressed: false }).filter(Boolean));
+    const chipStyle = label => Object.assign({}, ...choice(label).children.props.style.filter(Boolean));
+    const selected = chipStyle('Night');
+    const unavailable = chipStyle('Music');
     assert.equal(selected.backgroundColor, '#D5E9FF');
     assert.equal(selected.borderColor, '#211B2B');
     assert.notEqual(unavailable.backgroundColor, '#D5E9FF');

@@ -1,14 +1,28 @@
 import type { ReactNode } from 'react';
-import { Pressable } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
 import { IconLabel } from '@/components/icon-label';
 import { useSelectionColors } from '@/components/ui';
 
 const iconSize = 18;
 
-export function FilterChip({ label, checked, onPress, disabled, role = 'radio', icon }: {
+export const filterChipRow = { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm } as const;
+
+export function FilterChipGroup({ label, inline, children }: { label: string; inline: ReactNode; children?: ReactNode }) {
+  const styles = useStyles();
+  return <View accessibilityRole="radiogroup" accessibilityLabel={label}>
+    <View style={styles.header}>
+      <Text accessibilityRole="header" style={styles.heading}>{label}</Text>
+      <View style={filterChipRow}>{inline}</View>
+    </View>
+    {children && <View style={filterChipRow}>{children}</View>}
+  </View>;
+}
+
+export function FilterChip({ label, checked, onPress, disabled, role = 'radio', icon, equalWidth }: {
   label: string;
   checked: boolean;
+  equalWidth?: boolean;
   onPress: () => void;
   disabled?: boolean;
   role?: 'checkbox' | 'radio';
@@ -21,15 +35,20 @@ export function FilterChip({ label, checked, onPress, disabled, role = 'radio', 
   const ink = active ? selection.ink : disabled ? colors.muted : colors.ink;
   return <Pressable accessibilityRole={role} accessibilityLabel={label} accessibilityState={{ checked, disabled }}
     disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [styles.chip, active && { backgroundColor: selection.fill, borderColor: selection.ink },
-      disabled && styles.disabled, pressed && styles.pressed]}>
-    <IconLabel label={label} icon={icon?.(iconSize, ink)} iconSize={iconSize} lineHeight={typography.caption.lineHeight}
-      labelStyle={[styles.label, { color: ink }]} />
+    style={({ pressed }) => [styles.target, equalWidth && styles.column, pressed && styles.pressed]}>
+    <View style={[styles.chip, active && { backgroundColor: selection.fill, borderColor: selection.ink }, disabled && styles.disabled]}>
+      <IconLabel compact label={label} icon={icon?.(iconSize, ink)} iconSize={iconSize} lineHeight={typography.caption.lineHeight}
+        labelStyle={[styles.label, { color: ink }]} />
+    </View>
   </Pressable>;
 }
 
 const useStyles = themedStyles(colors => ({
-  chip: { minHeight: 48, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: spacing.md,
+  header: { ...filterChipRow, alignItems: 'center', justifyContent: 'space-between' },
+  heading: { ...typography.body, color: colors.ink, fontWeight: '700', flexShrink: 1 },
+  target: { minWidth: 48, minHeight: 48, maxWidth: '100%', justifyContent: 'center' },
+  column: { flexBasis: '30%', minWidth: 90, flexGrow: 1 },
+  chip: { minHeight: 38, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10,
     paddingVertical: spacing.xs, borderWidth: 1, borderColor: colors.line,
     borderRadius: radius.control, backgroundColor: colors.paper },
   label: { ...typography.caption, fontWeight: '600', textAlign: 'center' },

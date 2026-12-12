@@ -1,7 +1,7 @@
 import { expect, jest, test } from '@jest/globals';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
-import { Screen, ToggleRow } from '@/components/ui';
+import { Button, Screen, ToggleRow } from '@/components/ui';
 import { bannerFills, bannerInk, useColors } from '@/theme';
 
 test.each([
@@ -43,4 +43,16 @@ test.each([
   expect(wheel).toBeDefined();
   await fireEvent.press(row);
   expect(onChange.mock.calls).toEqual(busy || disabled ? [] : [[!value]]);
+});
+
+test('previewing a haptic leaves the setting unchanged', async () => {
+  const onChange = jest.fn();
+  const preview = jest.fn();
+  await render(<ToggleRow label="Vote confirmations" value={false} onChange={onChange}
+    action={<Button compact label="Try" variant="ghost" onPress={preview} />} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Try' }));
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(onChange).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('switch', { name: 'Vote confirmations' }));
+  expect(onChange).toHaveBeenCalledWith(true);
 });

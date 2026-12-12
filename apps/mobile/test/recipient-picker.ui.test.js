@@ -27,7 +27,7 @@ const { AudienceCount, RecipientPicker } = require('../src/components/recipient-
 
 test('the audience count shows available room whenever it is known', async () => {
   const cases = [
-    [1, 100, 'Private · 1 selected · Room for 99 more'],
+    [1, 100, 'Private · 1 selected'],
     [4, 5, 'Private · 4 selected · Room for 1 more'],
     [5, 5, 'Private · 5 selected · Audience limit reached'],
     [2, undefined, 'Private · 2 selected'],

@@ -4,7 +4,7 @@ import { DiscoveryApi, type TemplateTag } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { spacing, themedStyles, typography, useColors } from '@/theme';
 import { Dialog } from './dialog';
-import { FilterChip } from '@/components/filter-chip';
+import { FilterChip, filterChipRow } from '@/components/filter-chip';
 import { GalleryIcon, TopicIcon } from './gallery-icon';
 import { IconLabel } from './icon-label';
 import { Button, Divider, Notice } from './ui';
@@ -91,11 +91,11 @@ export function TagPicker({ value, onChange, sessionId, inline = false, disabled
       : !catalog.length ? <Text style={styles.count}>No tags available.</Text> : null}
     {otherTags.length > 0 && <View style={styles.group}>
       <Text accessibilityRole="header" style={styles.groupLabel}>{catalog ? 'Previously added' : 'Selected tags'}</Text>
-      <View style={styles.choices}>{otherTags.map(id => choice(id, templateTagLabel(id)))}</View>
+      <View style={filterChipRow}>{otherTags.map(id => choice(id, templateTagLabel(id)))}</View>
     </View>}
     {[...groups].map(([groupName, tags]) => <View key={groupName} style={styles.group}>
       <Text accessibilityRole="header" style={styles.groupLabel}>{groupName}</Text>
-      <View style={styles.choices}>{tags.map(tag => choice(tag.id, tag.label))}</View>
+      <View style={filterChipRow}>{tags.map(tag => choice(tag.id, tag.label))}</View>
     </View>)}
   </View>;
 
@@ -117,7 +117,6 @@ const useStyles = themedStyles(colors => ({
   group: { gap: spacing.xs },
   groupLabel: { ...typography.item, color: colors.ink },
   count: { ...typography.caption, color: colors.muted },
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   badge: { maxWidth: '100%',
     paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: 8, backgroundColor: colors.inset },

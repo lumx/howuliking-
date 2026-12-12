@@ -42,7 +42,7 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
     : `Enter the code sent to ${verificationAddress}.`;
   const screenTitle = verifyCurrent ? 'Verify current email' : 'Change email';
   const verificationSteps = [
-    { id: 'currentCode', label: 'Verify current email', detail: step === 'newCode' ? previousEmail : undefined },
+    { id: 'currentCode', label: 'Verify current email' },
     { id: 'newCode', label: 'Verify new email' },
   ];
 
@@ -113,9 +113,11 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
   return (
     <ScrollScreen keyboard accent="email">
       <ScreenHeader banner="email" title={screenTitle}
+        subtitle={step === 'address' && !verifyCurrent && session.email ? 'You’ll need access to both inboxes.' : undefined}
         back={{ disabled: busy, onPress: () => exitScreen(router, '/settings') }} />
       {alreadyVerified ? <Notice message="Your email is verified." tone="success" transient={false} />
-        : !session.email ? <Notice message="There’s no email address available for this account." />
+        : !session.email ? <Notice persistent tone="info" message="There’s no email address available for this account."
+          action={{ label: 'Back to Settings', onPress: () => exitScreen(router, '/settings') }} />
         : <>
           {step === 'address' ? (
             <TextField ref={fieldRef} error={fieldError} label="New email address" value={nextEmail}
@@ -138,7 +140,7 @@ function EmailForm({ verifyCurrent, codeSent }: { verifyCurrent: boolean; codeSe
                 onPress={submit} disabled={busy || (step !== 'address' && !verificationAddress)} />
             ) : null}
             {step !== 'address' && verificationAddress && !accepted ? (
-              <Button label={needsCode ? 'Send a code' : 'Send another code'} variant={needsCode ? 'primary' : 'secondary'}
+              <Button label={needsCode ? 'Send a code' : 'Resend code'} variant={needsCode ? 'primary' : 'secondary'}
                 disabled={busy} onPress={resend} />
             ) : null}
           </ActionFooter>

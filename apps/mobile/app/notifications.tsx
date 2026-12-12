@@ -186,7 +186,7 @@ function NotificationPreferences() {
       {banner ? <Notice message={banner} action={retry} /> : null}
       {loadState === 'checking' ? <Notice message="Checking whether your change was saved…" tone="info" /> : null}
       <Text style={styles.intro}>Open the bell on Home to see friend requests, acceptances, and round updates in the app.</Text>
-      <Text accessibilityRole="header" style={styles.section}>This phone</Text>
+      <Text accessibilityRole="header" style={styles.section}>{phone.state === 'unavailable' ? 'This phone · Unavailable' : 'This phone'}</Text>
       <ToggleRow label="Phone alerts" detail={phoneBusy ? 'Checking this phone…' : detail}
         value={phoneAction?.value ?? (phone.state === 'on' || phone.state === 'enabling')} busy={phoneBusy}
         disabled={!phoneBusy && ['loading', 'unavailable', 'unknown', 'removing', 'blocked'].includes(phone.state)}
@@ -201,7 +201,7 @@ function NotificationPreferences() {
       }} /> : null}
       {phoneError ? <Notice message={phoneError} /> : null}
       <View style={styles.categoriesBreak}><Divider /></View>
-      <Text accessibilityRole="header" style={[styles.section, styles.categoriesHeading]}>Which alerts to send to your phones</Text>
+      <Text accessibilityRole="header" style={[styles.section, styles.categoriesHeading]}>Account preferences</Text>
       <Text style={styles.note}>These choices apply to every phone where you turn on alerts for this account.</Text>
       {preferences ? (
         <RowGroup>

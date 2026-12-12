@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Platform, Text, View, useColorScheme } from 'react-native';
+import { Platform, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import {
   deadlineIssue, deadlineLabel, defaultVotingDurationMinutes, futureDeadlineMinute, isVotingDurationMinutes, localDateTimeValue, parseLocalDateTime,
@@ -27,22 +27,27 @@ const webDateTimeStyle = {
   borderRadius: radius.control, minHeight: 48, minWidth: 0, paddingInline: spacing.sm, font: 'inherit',
 };
 
-export function RoundDeadlineField({ value, durationMinutes, error, disabled, onChange }: {
+export function RoundDeadlineField({ value, durationMinutes, error, disabled, onOpen, onChange }: {
   value?: string;
   durationMinutes?: number;
   error?: string;
   disabled?: boolean;
+  onOpen?: () => void;
   onChange: (closesAt?: string, votingDurationMinutes?: number) => void;
 }) {
   const styles = useStyles();
   const colors = useColors();
   const colorScheme = useColorScheme();
+  const { height } = useWindowDimensions();
   const { onLayout, availableWidth, textWidth } = useContentWidth();
+  // Reserve room for the time and confirmation below the full iOS calendar.
+  const showCalendar = availableWidth >= 322 && height >= 960;
   const [mode, setMode] = useState<(typeof modes)[number]['key']>();
   const [duration, setDuration] = useState({ days: '', hours: '', minutes: '' });
   const [pickedDate, setPickedDate] = useState(() => new Date());
   const [webInput, setWebInput] = useState('');
   const [pickerError, setPickerError] = useState<string>();
+  const closingDate = Platform.OS === 'web' ? parseLocalDateTime(webInput) : pickedDate;
   const summary = deadlineLabel(value, durationMinutes);
   const timer = votingDurationFromParts(Number(duration.days), Number(duration.hours), Number(duration.minutes));
 
@@ -70,6 +75,7 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
   }
 
   function open() {
+    onOpen?.();
     chooseClosingTime(value && !deadlineIssue(value) ? new Date(value) : futureDeadlineMinute(defaultVotingDurationMinutes));
     chooseDuration(durationMinutes ?? 0);
     setMode(value ? 'date' : 'timer');
@@ -84,12 +90,11 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
       }
       onChange(undefined, timer === defaultVotingDurationMinutes ? undefined : timer);
     } else {
-      const date = Platform.OS === 'web' ? parseLocalDateTime(webInput) : pickedDate;
-      if (!date) {
+      if (!closingDate) {
         setPickerError('Choose a valid local date and time.');
         return;
       }
-      const closesAt = date.toISOString();
+      const closesAt = closingDate.toISOString();
       const issue = deadlineIssue(closesAt);
       if (issue) {
         setPickerError(issue);
@@ -112,6 +117,20 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
       },
     });
   }
+
+  const confirmation = mode === 'timer'
+    ? timer ? 'Set timer · ' + units.filter(unit => Number(duration[unit])).map(unit => Number(duration[unit]) + unit[0]).join(' ') : 'Set timer'
+    : closingDate ? 'Set closing time · ' + formatDate.format(closingDate) + ' ' + formatTime.format(closingDate) : 'Set closing time';
+  const shortcutRows = mode === 'timer' ? timerShortcutRows : dateShortcutRows;
+  const rows = textWidth >= 320 ? [shortcutRows.flat()] : shortcutRows;
+  const shortcuts = <View>
+    {rows.map(row => <ButtonRow key={row[0].minutes} minButtonWidth={72}>
+      {row.map(({ label, minutes }) => <Button key={minutes} compact variant="secondary" disabled={disabled}
+        label={mode === 'timer' ? `+${label}` : label}
+        accessibilityLabel={mode === 'timer' ? `Add ${label}` : `Set closing time ${label} from now`}
+        onPress={() => mode === 'timer' ? addDuration(minutes) : chooseClosingTime(futureDeadlineMinute(minutes))} />)}
+    </ButtonRow>)}
+  </View>;
 
   return <View style={styles.field}>
     <Text style={styles.label}>Voting closes</Text>
@@ -136,26 +155,11 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
                 }} />
             </View>)}
           </View>
-          <FormSection>
-            <View style={styles.shortcuts}>
-              {timerShortcutRows.map(row => <ButtonRow key={row[0].minutes} minButtonWidth={104}>
-                {row.map(({ label, minutes }) => <Button key={minutes} label={`+${label}`} accessibilityLabel={`Add ${label}`}
-                  variant="secondary" disabled={disabled} onPress={() => addDuration(minutes)} />)}
-              </ButtonRow>)}
-            </View>
-          </FormSection>
+          <FormSection><FormField label="Add time" spaceAfter={false}>{shortcuts}</FormField></FormSection>
         </> : <>
-          <FormField label="Close in" spaceAfter={false}>
-            <View style={styles.shortcuts}>
-              {dateShortcutRows.map(row => <ButtonRow key={row[0].minutes} minButtonWidth={104}>
-                {row.map(({ label, minutes }) => <Button key={minutes} label={label}
-                  accessibilityLabel={`Set closing time ${label} from now`} variant="secondary" disabled={disabled}
-                  onPress={() => chooseClosingTime(futureDeadlineMinute(minutes))} />)}
-              </ButtonRow>)}
-            </View>
-          </FormField>
+          <FormField label="From now" spaceAfter={false}>{shortcuts}</FormField>
           <FormSection>{Platform.OS === 'ios' ? <DateTimePicker accessibilityLabel="Local closing date and time"
-            mode="datetime" display={availableWidth >= 322 ? 'inline' : 'spinner'} minimumDate={futureDeadlineMinute()}
+            mode="datetime" display={showCalendar ? 'inline' : 'spinner'} minimumDate={futureDeadlineMinute()}
             minuteInterval={1} disabled={disabled} value={pickedDate} onValueChange={(_, date) => chooseClosingTime(date)} />
             : Platform.OS === 'android' ? <View style={styles.dateFields}>
               <FormField label="Date" spaceAfter={false}>
@@ -179,7 +183,7 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
             </FormField>}</FormSection>
         </>}
         {pickerError && <FieldError message={pickerError} />}
-        <ActionFooter><Button label={mode === 'timer' ? 'Set timer' : 'Set closing time'} onPress={save} disabled={disabled} /></ActionFooter>
+        <ActionFooter><Button label={confirmation} onPress={save} disabled={disabled} /></ActionFooter>
       </View>
     </Dialog>}
   </View>;
@@ -190,7 +194,6 @@ const useStyles = themedStyles(colors => ({
   label: { ...typography.item, color: colors.ink },
   picker: { gap: spacing.md },
   hint: { ...typography.caption, color: colors.muted },
-  shortcuts: { gap: spacing.sm },
   units: { flexDirection: 'row', gap: spacing.sm },
   stackedUnits: { flexDirection: 'column' },
   unit: { flex: 1, minWidth: 0 },

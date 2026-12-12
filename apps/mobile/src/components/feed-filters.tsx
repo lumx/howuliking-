@@ -4,7 +4,7 @@ import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActionFooter, Button, ButtonRow, Divider, IconButton, RowGroup, ToggleRow, useFooterLayout } from '@/components/ui';
 import { ChoiceRow } from '@/components/action-row';
-import { FilterChip } from '@/components/filter-chip';
+import { FilterChip, FilterChipGroup, filterChipRow } from '@/components/filter-chip';
 import { listRowInsets, radius, spacing, themedStyles, typography } from '@/theme';
 import { testIds } from '@/test-ids';
 import { defaultHomeFilters, roundSortOptions, statusOptions, votingSortOptions, type HomeFilters } from '@/home-filters';
@@ -66,23 +66,24 @@ export function FeedFilters({ filters, onApply, onClose }: {
                   </FilterGroup>
                   <View style={styles.group}>
                     <Divider />
-                    <FilterGroup label="Year">
+                    <FilterChipGroup label="Year" inline={<>
                       <FilterChip label="All years" checked={draft.year === undefined}
                         onPress={() => setDraft({ ...draft, year: undefined, month: undefined })} />
                       {years.map((year) => (
                         <FilterChip key={year} label={String(year)} checked={draft.year === year}
                           onPress={() => setDraft({ ...draft, year })} />
                       ))}
-                    </FilterGroup>
+                    </>} />
                     {draft.year !== undefined && (
-                      <FilterGroup label="Month">
+                      <FilterChipGroup label="Month" inline={
                         <FilterChip label="All months" checked={draft.month === undefined}
                           onPress={() => setDraft({ ...draft, month: undefined })} />
+                      }>
                         {Array.from({ length: 12 }, (_, month) => (
                           <FilterChip key={month} label={shortMonth.format(new Date(currentYear, month, 1))}
                             checked={draft.month === month} onPress={() => setDraft({ ...draft, month })} />
                         ))}
-                      </FilterGroup>
+                      </FilterChipGroup>
                     )}
                   </View>
                   <View style={styles.group}>
@@ -105,10 +106,10 @@ export function FeedFilters({ filters, onApply, onClose }: {
 function FilterGroup({ label, children, rows = false, divided = false }: { label: string; children: ReactNode; rows?: boolean; divided?: boolean }) {
   const styles = useStyles();
   return (
-    <View style={styles.group}>
+    <View style={styles.optionsGroup}>
       {divided && <Divider />}
       <Text accessibilityRole="header" style={styles.label}>{label}</Text>
-      <View accessibilityRole="radiogroup" accessibilityLabel={label} style={rows ? undefined : styles.options}>
+      <View accessibilityRole="radiogroup" accessibilityLabel={label} style={rows ? undefined : filterChipRow}>
         {rows ? <RowGroup>{children}</RowGroup> : children}
       </View>
     </View>
@@ -119,15 +120,15 @@ const useStyles = themedStyles((colors) => ({
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0, 0, 0, 0.5)' },
   backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: colors.paper, borderTopLeftRadius: radius.surface, borderTopRightRadius: radius.surface, maxHeight: '90%' },
-  header: { flexShrink: 0, gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.xs, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  header: { flexShrink: 0, gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.xs, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { ...typography.heading, color: colors.ink, flexShrink: 1 },
   scroll: { flexGrow: 0, flexShrink: 1 },
   scrollContent: { paddingHorizontal: spacing.md },
-  content: { paddingVertical: spacing.md, gap: spacing.md },
+  content: { paddingVertical: spacing.sm, gap: spacing.sm },
   hidden: { ...listRowInsets },
   group: { gap: spacing.sm },
+  optionsGroup: { gap: spacing.xs },
   label: { ...typography.body, color: colors.ink, fontWeight: '700', flexShrink: 1 },
-  options: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   footer: { flexShrink: 0 },
   pinnedActions: { flexShrink: 0, paddingHorizontal: spacing.md },
 }));

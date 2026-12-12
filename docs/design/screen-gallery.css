@@ -197,8 +197,11 @@
 .gallery .scroll>h2{margin-top:8px}
 .joinposter{position:relative;background:var(--yellow);min-height:139px;border-radius:12px;border:1px solid #242029;overflow:hidden;padding:22px 15px;margin-bottom:18px;color:#211d13}
 .joinposter .sticker{width:80px;position:absolute;right:9px;bottom:-1px;transform:rotate(-11deg)}
-.draft-photo-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));gap:8px}
-.draft-photo-actions span{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:0}
+.draft-canvas-reference .draft-change-photo{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:0;color:var(--ink)}
+.draft-compact,.draft-canvas-reference.compact>:not(.draft-compact,:last-child){display:none}
+.compact .draft-compact{display:flex;align-items:center;gap:16px}
+.draft-compact img{width:76px;aspect-ratio:1;object-fit:cover;border-radius:12px}
+.draft-compact .secondary{width:auto;margin:0}
 .draft-canvas-toolbar span{display:flex;align-items:center;gap:12px}
 .draft-canvas-previews figure{padding:4px 0;gap:8px;color:var(--sub)}
 .draft-canvas-previews .square{width:36px}

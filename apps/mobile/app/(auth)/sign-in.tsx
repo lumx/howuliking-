@@ -92,7 +92,8 @@ export default function SignIn() {
     <ScrollScreen keyboard>
       {redirect && <GalleryBack onPress={() => exitScreen(router)} />}
       <IdentityPoster />
-      <Header title={mode === 'sign-in' ? 'Sign in' : 'Create an account'} />
+      <Header title={mode === 'sign-in' ? 'Sign in' : 'Create an account'}
+        subtitle={mode === 'sign-up' ? 'We’ll email you a code to verify your address.' : undefined} />
       <TextField ref={emailRef} error={emailError} testID={testIds.auth.email} label="Email address" value={email} onChangeText={(value) => { setEmail(value); setError(''); setEmailError(''); }} autoCapitalize="none"
         autoCorrect={false} autoComplete="email" keyboardType="email-address" placeholder="you@example.com"
         returnKeyType="done" onSubmitEditing={continueWithEmail} editable={!sending} />

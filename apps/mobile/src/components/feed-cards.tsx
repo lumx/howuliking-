@@ -11,6 +11,7 @@ import type { ActivityItem, RoundCard } from '@howuliking/api-client';
 import { exitScreen } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
 import { FeaturedInvitation } from '@/components/featured-invitation';
+import { averageFormat } from '@/score-format';
 import type { DemoRoundCard } from '@/demo-data';
 import { demoRoundPhoto } from '@/demo-photos';
 import { Button, ErrorState, Divider, IconButton, iconButtonSize, KeyboardLayout, Notice, OptionsButton, Screen, ScreenHeader, SearchField, SearchToggleButton, SectionHeading, type SearchFilter } from '@/components/ui';
@@ -388,7 +389,11 @@ function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPhoto }: {
             <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventTitle}>{title}</Text>
             {inbox && <View style={[styles.unreadDot, showDot && styles.visibleDot]} />}
           </View>
-          <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>
+          {active && item.pending && !item.roundClosesAt ? <>
+            {host && <Text style={styles.eventDetail}>{host}</Text>}
+            <Text style={styles.vote}>Vote now</Text>
+          </> : <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>}
+          {view === 'submitted' && item.submittedAt && <Text style={styles.eventDetail}>{inboxDate.format(item.submittedAt)}</Text>}
           {when && <Text style={styles.eventDetail}>{when}</Text>}
           {readMessage && <Text accessibilityLiveRegion="polite" style={styles.eventDetail}>{readMessage}</Text>}
         </View>
@@ -438,7 +443,7 @@ function RoundRow({ round, sessionId, onChangeVisibility, updatePending, updateE
   const timeLeft = stillOpen && round.closesAt ? votingTimeLeft(round.closesAt, now) : undefined;
   const participation = `${round.votedCount} of ${round.invitedCount} voted`;
   const label = round.hidden ? 'Unhide' : 'Hide';
-  const average = round.average == null ? 'No ratings yet' : `Average ${round.average.toFixed(1)} / 5`;
+  const average = round.average == null ? 'No ratings yet' : `Average ${averageFormat.format(round.average)} / 5`;
   const status = round.hidden ? 'Hidden' : stillOpen ? 'Open' : 'Closed';
 
   const confirmLabel = `${label} round`;
@@ -549,6 +554,8 @@ const useStyles = themedStyles((colors) => ({
     backgroundColor: '#D7BDF7', alignItems: 'center', justifyContent: 'center' },
   eventInitials: { fontSize: 15, color: '#211D31', fontWeight: '800' },
   eventTitle: { flexShrink: 1, fontSize: 16, lineHeight: 21, fontWeight: '700', letterSpacing: -0.45, color: colors.ink },
+  vote: { ...typography.caption, color: colors.onGold, fontWeight: '700', alignSelf: 'flex-start',
+    backgroundColor: colors.goldSurface, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: 6 },
   eventDetail: { fontSize: 13, lineHeight: 18, color: colors.muted },
   roundForeground: { flexDirection: 'row', alignItems: 'center', ...listRowInsets,
     paddingVertical: spacing.sm, backgroundColor: colors.canvas },
@@ -568,6 +575,6 @@ const useStyles = themedStyles((colors) => ({
     width: 48, height: 48, borderRadius: radius.control, backgroundColor: colors.inset, overflow: 'hidden',
     justifyContent: 'center', alignItems: 'center',
   },
-  photo: StyleSheet.absoluteFill,
+  photo: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   swipe: { width: 84, gap: 4, alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs, backgroundColor: colors.actionSoft },
 }));
