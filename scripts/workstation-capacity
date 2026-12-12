@@ -290,6 +290,10 @@ for phase in "${CAPACITY_PHASES[@]}"; do
   prior_accepted=$(accepted before)
   run="$project-$name"
   node scripts/beta-capacity.mjs seed "$run" "${workload[@]}" | postgres -q
+  # A large phase can follow a tiny warm-up. Plan against the newly committed
+  # cohort immediately, independent of the next autovacuum cycle.
+  postgres -qAtc 'ANALYZE accounts, push_devices, friendships, rounds, round_questions, round_recipients,
+    activity_items, ballots, ballot_scores, round_summaries'
   postgres -qAtc 'SELECT pg_stat_statements_reset()' >/dev/null
   counters > "$folder/counters.before"
   window_start=$(date -Iseconds)
