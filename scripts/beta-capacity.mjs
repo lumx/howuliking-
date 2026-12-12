@@ -164,7 +164,7 @@ async function stream(operation, count, send, targetP95, observe, { from = start
   const period = duration * 1000 / count;
   const windowSizeMs = 10_000;
   const timeWindows = Array.from({ length: Math.ceil(duration * 1000 / windowSizeMs) }, (_, index) => ({
-    startSecond: index * windowSizeMs / 1000, offered: 0, succeeded: 0, overloaded: 0,
+    startSecond: index * windowSizeMs / 1000, offered: 0, succeeded: 0, overloaded: 0, maxScheduleLagMs: 0,
   }));
 
   async function measure(n, window) {
@@ -213,7 +213,9 @@ async function stream(operation, count, send, targetP95, observe, { from = start
     const scheduled = from + offset;
     const delay = scheduled - performance.now();
     if (delay > 0) await sleep(delay);
-    if (performance.now() - scheduled > Math.max(100, period) || pending.size >= 2048) {
+    const lag = performance.now() - scheduled;
+    window.maxScheduleLagMs = Math.max(window.maxScheduleLagMs, Math.round(lag));
+    if (lag > Math.max(100, period) || pending.size >= 2048) {
       dropped++;
       continue;
     }

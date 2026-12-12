@@ -222,7 +222,8 @@ sample() {
   postgres -Atc "
     select coalesce(wait_event_type,'CPU'),coalesce(wait_event,''),count(*) from pg_stat_activity
       where datname=current_database() and pid<>pg_backend_pid() and state='active' group by 1,2 order by 3 desc;
-    select 'wal_sync',wal_sync,round(wal_sync_time::numeric,3) from pg_stat_wal;"
+    select 'wal_sync',wal_sync,round(wal_sync_time::numeric,3) from pg_stat_wal;
+    select 'checkpoints',num_timed,num_requested,write_time,sync_time from pg_stat_checkpointer;"
   if [[ "$summary_queue" == t ]]; then
     postgres -Atc "select 'summary_queue',count(*),coalesce(round(extract(epoch from clock_timestamp()-min(queued_at))*1000),0) from round_summary_work"
   fi
@@ -307,6 +308,10 @@ for phase in "${CAPACITY_PHASES[@]}"; do
   prior_accepted=$(accepted before)
   run="$project-$name"
   node scripts/beta-capacity.mjs seed "$run" "${workload[@]}" | postgres -q
+  # A large phase can follow a tiny warm-up. Plan against the newly committed
+  # cohort immediately, independent of the next autovacuum cycle.
+  postgres -qAtc 'ANALYZE accounts, push_devices, friendships, rounds, round_questions, round_recipients,
+    activity_items, ballots, ballot_scores, round_summaries'
   postgres -qAtc 'SELECT pg_stat_statements_reset()' >/dev/null
   counters > "$folder/counters.before"
   window_start=$(date -Iseconds)
