@@ -2,6 +2,15 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "tracing": {
+      "type": "object",
+      "required": ["sampleRate"],
+      "properties": {
+        "sampleRate": {"type": "number", "minimum": 0, "maximum": 1},
+        "senderSampleRate": {"type": "number", "minimum": 0, "maximum": 1},
+        "privacySampleRate": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
     "sender": {
       "type": "object",
       "required": ["concurrentBatches"],

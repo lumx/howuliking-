@@ -31,8 +31,11 @@ def render(*overrides):
         "--set-string", "production.origin.connectorIP=10.42.0.2,production.origin.backendCIDR=10.42.0.0/24",
         *overrides))
     metrics = resource(docs, "ConfigMap", "live-metrics")["data"]
-    jobs = yaml.safe_load(metrics["prometheus.yaml"])["scrape_configs"]
-    sources = {s["uid"] for s in yaml.safe_load(metrics["sources.yaml"])["datasources"]}
+    prom = yaml.safe_load(metrics["prometheus.yaml"])
+    jobs = prom["scrape_configs"]
+    sources = {s["uid"]: s for s in yaml.safe_load(metrics["sources.yaml"])["datasources"]}
+    assert sources["prometheus"]["jsonData"]["timeInterval"] == prom["global"]["scrape_interval"]
+    assert sources["loki"]["jsonData"]["derivedFields"][0]["datasourceUid"] == "tempo"
     files = resource(docs, "ConfigMap", "live-dashboards")["data"]
     boards = {name.removesuffix(".json"): json.loads(data) for name, data in files.items()}
     for uid, board in boards.items():
@@ -42,6 +45,14 @@ def render(*overrides):
             for target in panel["targets"]:
                 assert target["datasource"]["uid"] in sources
                 assert all(expressions(board, target["expr"])), panel["title"]
+                if panel["type"] == "stat":
+                    assert target["instant"] and not target["range"]
+                elif panel["type"] == "logs":
+                    assert target["maxLines"] == 200
+                elif target["datasource"]["uid"] == "loki":
+                    assert panel["interval"] == "30s"
+                if "probe_ssl_earliest_cert_expiry" in target["expr"]:
+                    assert panel["type"] == "stat" and panel["options"]["textMode"] == "value_and_name"
     assert options(boards["site-telemetry"], "component") == {job["job_name"] for job in jobs}
     probes = next(job["static_configs"] for job in jobs if job["job_name"] == "probes")
     assert options(boards["site-overview"], "endpoint") == {p["labels"]["service"] for p in probes}
@@ -78,6 +89,9 @@ def main():
     api = queries(enabled["site-api"])
     assert "photo.moderate" not in api and "rating_photo_image_checks_total" not in api
     assert "rating_moderation_reviews_total" in api and "rating_moderation_oldest_pending_seconds" in api
+    assert "No recorded reviews" in api
+    assert "No recorded outcomes" in queries(enabled["site-privacy"])
+    assert "otelcol_exporter_sent_spans_total" in queries(enabled["site-telemetry"])
     assert "rating_visual_shadow_decisions_total" in api and "rating_visual_ocr_checks_total" in api
     assert "rating_visual_shadow_skipped_total" not in api and "rating_analytics_export_failures_total" in api
     for metric in ("push_provider_wait", "push_acceptance_latency_seconds_bucket", "push_batches_active",

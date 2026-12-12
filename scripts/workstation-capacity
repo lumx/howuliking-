@@ -7,7 +7,7 @@ config="$PWD/config/benchmarks/compose-capacity"
 die() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
   cat <<'HELP'
-Usage: scripts/workstation-capacity [smoke|pool-compare|replicas|mixed-moderation|PROFILE.conf]
+Usage: scripts/workstation-capacity [smoke|pool-compare|hikari-compare|replicas|mixed-moderation|PROFILE.conf]
 Runs disposable loopback-only load tests and saves reports under .dev/capacity-run.*.
 Set CAPACITY_REPORT_DIR to store the reports on a different filesystem.
 Copy a profile from config/benchmarks/compose-capacity/profiles to customize a run.
@@ -17,7 +17,7 @@ HELP
 [[ $# -le 1 ]] || { usage >&2; exit 2; }
 case "${1:-smoke}" in
   -h|--help) usage; exit ;;
-  smoke|pool-compare|replicas|mixed-moderation) profile="$config/profiles/${1:-smoke}.conf" ;;
+  smoke|pool-compare|hikari-compare|replicas|mixed-moderation) profile="$config/profiles/${1:-smoke}.conf" ;;
   /*) profile="$1" ;;
   *) profile="$invocation_dir/$1" ;;
 esac
@@ -38,6 +38,8 @@ CAPACITY_RUNNER_CPUSET=${CAPACITY_RUNNER_CPUSET:-}
 CAPACITY_PHASES=()
 # Profiles are local, trusted Bash configuration.
 source "$profile"
+export CAPACITY_API_HEAP_PERCENT=${CAPACITY_API_HEAP_PERCENT:-55}
+[[ $CAPACITY_API_HEAP_PERCENT =~ ^(4[0-9]|5[0-9]|60)$ ]] || die "API heap percentage must be between 40 and 60"
 CAPACITY_ACTIVITY_HISTORY=${CAPACITY_ACTIVITY_HISTORY:-0}
 CAPACITY_ACTIVITY_REVALIDATE=${CAPACITY_ACTIVITY_REVALIDATE:-false}
 CAPACITY_SAMPLE_SECONDS=${CAPACITY_SAMPLE_SECONDS:-4}
@@ -153,6 +155,7 @@ export BENCH_UPLOAD_ORIGIN="http://127.0.0.1:$CAPACITY_UPLOAD_PORT"
   git rev-parse HEAD
   node --version
   docker compose version
+  printf 'api_heap_percent=%s\n' "$CAPACITY_API_HEAP_PERCENT"
   printf 'profile=%s\napi_pool=%s\nsender_pool=%s\nfixture_devices=%s\nservice_cpu=%s\nrunner_cpu=%s\npostgres_memory=%s\nshared_buffers=%s\neffective_cache=%s\nphoto_workers=%s\nphoto_poll_ms=%s\n' \
     "$profile" "$CAPACITY_API_POOL" "$CAPACITY_SENDER_POOL" "$CAPACITY_FIXTURE_DEVICES" "$CAPACITY_CPUSET" "$CAPACITY_RUNNER_CPUSET" \
     "$CAPACITY_POSTGRES_MEMORY" "$CAPACITY_SHARED_BUFFERS" "$CAPACITY_CACHE_SIZE" "$CAPACITY_PHOTO_WORKERS" "$CAPACITY_PHOTO_POLL_MS"

@@ -40,6 +40,8 @@ spec:
           env:
             - {name: REDISCLI_AUTH, valueFrom: {secretKeyRef: {name: app-redis, key: password}}}
           {{- end }}
+          startupProbe: {tcpSocket: {port: 6379}, periodSeconds: 2, failureThreshold: 30}
+          livenessProbe: {tcpSocket: {port: 6379}, timeoutSeconds: 3, periodSeconds: 15, failureThreshold: 4}
           readinessProbe: {exec: {command: [sh, -ec, 'test "$(redis-cli --raw ping)" = PONG']}}
       {{- if eq .Values.environment "production" }}
       volumes: [{name: redis-config, secret: {secretName: app-redis, items: [{key: redis.conf, path: redis.conf}]}}]

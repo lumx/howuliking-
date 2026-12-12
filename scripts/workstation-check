@@ -220,8 +220,11 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
         secrets.append("glitchtip")
     if firebase:
         secrets.append("firebase")
-    command("Credential synchronization incomplete", k + ["wait", "--for=condition=Ready", "--timeout=60s",
-            *["externalsecret/app-" + name for name in secrets]])
+    references = ["externalsecret/app-" + name for name in secrets]
+    moderation = values.get("asyncModeration", {})
+    if moderation.get("enabled"):
+        references.append("externalsecret/" + moderation["secret"])
+    command("Credential synchronization incomplete", k + ["wait", "--for=condition=Ready", "--timeout=60s", *references])
     command("OpenBao pod is unready", k + ["wait", "--for=condition=Ready", "--timeout=60s", "pod/openbao-0"])
     desired_bao = command("Cannot read the OpenBao StatefulSet revision", k + [
         "get", "statefulset/openbao", "-o", "jsonpath={.status.updateRevision}"]).strip()
@@ -229,7 +232,7 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
         "get", "pod/openbao-0", "-o", "jsonpath={.metadata.labels.controller-revision-hash}"]).strip()
     require(bool(desired_bao) and running_bao == desired_bao,
             "OpenBao is still on a previous revision. Follow the single-member snapshot and unseal procedure.")
-    print("PASS OpenBao and", len(secrets), "synchronized credentials", flush=True)
+    print("PASS OpenBao and", len(references), "synchronized credentials", flush=True)
     manifest = command("Could not read the deployed Helm manifest",
                        ["helm", "get", "manifest", "app", "--kube-context", context, "-n", namespace])
     resolver = subprocess.run([Path(__file__).with_name("workstation-workloads")], input=manifest.decode(),

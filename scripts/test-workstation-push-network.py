@@ -62,7 +62,12 @@ class SenderNetworkPolicyTest(unittest.TestCase):
                     rules = policy["spec"]["egress"]
                     apps = {peer.get("podSelector", {}).get("matchLabels", {}).get("app")
                             for rule in rules for peer in rule.get("to", [])}
-                    self.assertTrue({"pgdog", "redis"}.issubset(apps))
+                    self.assertIn("pgdog", apps)
+                    self.assertEqual("redis" in apps, mode == "firebase")
+                    for target in ("redis", "pgdog"):
+                        ingress = resource(docs, "NetworkPolicy", target)["spec"]["ingress"]
+                        callers = {peer["podSelector"]["matchLabels"]["app"] for rule in ingress for peer in rule["from"]}
+                        self.assertEqual("notification-service" in callers, target == "pgdog" or mode == "firebase")
                     self.assertEqual("alloy" in apps, monitoring)
                     self.assertTrue(any(any(peer.get("namespaceSelector", {}).get("matchLabels", {}).get(
                         "kubernetes.io/metadata.name") == "kube-system" for peer in rule.get("to", []))

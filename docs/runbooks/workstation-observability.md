@@ -17,6 +17,8 @@ Carry the private `production.observabilityAccess` values into the next Helm ren
 
 A signed-out redirect verifies the Cloudflare Access entry point. To check for a missing origin virtual host, send an unsigned request from the connector network using the dashboard HTTP Host and the configured API TLS server name. The dashboard virtual host should return HTTP 403. A 404 calls for checking `server_name` in the running Nginx configuration. Umami uses its own Compose proxy and tunnel route. Verify its private heartbeat and dashboard proxy separately. [Umami dashboard verification](umami.md#owner-dashboard-through-cloudflare)
 
+On repeat visits, the browser can reuse fingerprinted Grafana JavaScript and CSS under `/public/build/` for one day. Verify that only successful bundle requests without a response cookie receive `private, max-age=86400, immutable`. Dashboard pages, queries, logs and errors retain `private, no-store`. No shared cache is needed.
+
 The invited Grafana home page opens **Operations → Service overview** by default. The firing-alerts graph shows a zero line while the site rules are evaluating and no alert is firing. It leaves a gap when that evaluation signal is stale. Choose the affected endpoint and time range. The **Workstation dashboards** menu carries that time range into the next dashboard. Dashed orange lines mark thresholds. Check **Firing alerts** for rules that have met their duration and volume requirements. The six standard dashboards show panels for the services configured in the release. A separate GDPR dashboard appears with dedicated privacy workers. Configuring a private node exporter adds a capacity panel comparing the HDD and capped SSD filesystems.
 
 | Folder | Dashboard | Question it answers |
@@ -30,6 +32,14 @@ The invited Grafana home page opens **Operations → Service overview** by defau
 | Diagnostics | [Telemetry pipeline](https://howuliking-grafana.zhaveli.com/d/site-telemetry) | Which scrape targets are healthy? Are logs arriving, spans being refused or alert notifications failing? |
 
 The invited profile provisions nine monitoring deployments and six retained HDD claims. Loki stores logs, Prometheus stores metrics, Tempo stores traces, Grafana stores its database, Alertmanager stores silences and notification state, and Alloy stores collection positions. Grafana queries Prometheus, Loki and Tempo. Alertmanager receives firing alerts privately. The invited beta uses a receiver with zero notification integrations. On an upgrade, the file provider retires obsolete dashboards it owned. Grafana may retain an empty legacy folder named **Workstation services**. The fresh installation creates the three folders above.
+
+### Monitoring upgrades and pressure signals
+
+The first upgrade to chart 0.17.2 changes pod annotations across the monitoring stack. Plan a collection gap for the single-replica services. Subsequent changes to replica-count rules or the database allowlist restart only Prometheus. Grafana reads live dashboard files through its file provider. Restart Alertmanager after changing the contents of its external route secret.
+
+With `monitoring.hostTargets`, enable the node exporter filesystem and meminfo collectors. Only the configured data mountpoints and available and total memory are retained. The live checker verifies these samples and the enabled worker scrapes. When asynchronous moderation is enabled, Prometheus and OpenModerate read their respective keys from the configured moderation secret. Keep the model key identical across the API and worker during the transition.
+
+A two-minute connection wait warning identifies Hikari or PgDog by job. Check request latency and active connections before increasing a limit. Redis client pressure warns after five minutes at 115 clients or above 8% of maxmemory in client buffers. Investigate client evictions, rejected connections and sustained failed wake-ups alongside PostgreSQL queue age. Redis carries hints and PostgreSQL retains the work. Check WAL disk usage separately from the write rate in `pg_stat_wal`.
 
 The existing beta uses `monitoring.postgresDatabases: [howuliking, kratos]`. Fresh installations use `[howuliking_live, howuliking_identity_live]`. This site value supplies both the Prometheus database-label allowlist and the Grafana database selector. The live check requires a session-count series for each configured database, including when its session count is zero.
 
@@ -107,11 +117,13 @@ The production chart sizes query work and recovery for one Grafana operator and 
 | Loki | 128 / 384 MiB | WAL replay flushes at a 128 MB ceiling. The candidate limits background chunk flushes, retention deletion workers and concurrent query work to two each. Check replay time, compactor progress and free space after a long outage. [WAL recovery](https://grafana.com/docs/loki/latest/operations/storage/wal/) · [Compactor settings](https://grafana.com/docs/loki/latest/configure/#compactor) |
 | Tempo | 256 / 1,024 MiB | Two Go execution threads, four concurrent querier jobs, up to eight search or metrics jobs per incoming query, and eight backend reader workers. Excess work queues. Check search latency and queue errors before increasing parallelism. [Tempo 2.10 configuration](https://grafana.com/docs/tempo/v2.10.x/configuration/) |
 | Alloy | 128 / 320 MiB | 4 MiB HTTP input limit, 224 MiB collector memory limit with 48 MiB spike allowance. The invited collector holds up to 12,000 traces for a 30-second tail sampling decision window. The sampler retains errors, slow traces and a sample of healthy traffic. The log sender batches up to 1 MiB or five seconds. |
-| Grafana | 192 / 512 MiB | SQLite uses write-ahead logging. The file provider checks dashboard definitions every 30 seconds. |
+| Grafana | 192 / 512 MiB | SQLite uses write-ahead logging. The file provider checks dashboard definitions every 30 seconds. The Prometheus data source takes its minimum interval from the scrape configuration. Loki graphs use a 30-second minimum interval. |
 | Alertmanager | 32 / 128 MiB | A single instance uses the retained claim with cluster gossip disabled. |
-| PostgreSQL exporter | 32 / 96 MiB | Queries the `database` and `stat_database` collectors. The live scrape retains database size, sessions, deadlocks, transactions, block reads/hits and availability. [Exporter collectors](https://github.com/prometheus-community/postgres_exporter#flags) |
+| PostgreSQL exporter | 32 / 96 MiB | Tracks database size, sessions, deadlocks, transactions, block reads/hits, temporary writes, retained WAL bytes, PostgreSQL 17 checkpoints and active vacuum phases. Vacuum samples appear only during a vacuum. [Exporter collectors](https://github.com/prometheus-community/postgres_exporter#flags) |
 | Redis exporter | 16 / 48 MiB | Two-second connection timeout. The scrape excludes key values, key scans and command-latency histograms. |
 | Blackbox exporter | 32 / 96 MiB | TCP, model and OpenBao probes time out after four seconds, HTTP after five and HTTPS after seven. |
+
+For a quick performance check, select the last hour and open **Inspect → Stats** on **Endpoint availability**. With 30-second scrapes, expect about 121 rows per continuously reporting endpoint. Compare request time at the same range and endpoint selection. The certificate panel fetches one remaining lifetime per HTTPS endpoint at the end of the range.
 
 Verify dashboard queries over the full retention window under representative load. In isolation, test sample limits, Loki recovery after an abrupt stop, trace retrieval and exporter coverage. [Earlier monitoring trials](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/runbooks/workstation-observability.md#monitoring-limits-on-the-invited-workstation)
 
@@ -121,7 +133,7 @@ Open **Application → Requests and dependencies** on the invited workstation or
 
 ## Find an event in Loki
 
-Open **Diagnostics → Service logs**, select one or more log sources, and narrow the time around the incident. **Contains any** filters both panels. The default opens the last hour of API logs. To search for an exact phrase, a numeric field, or a known request ID, open Grafana Explore, choose Loki, and use LogQL. Narrow the stream and time first, apply a literal line filter next, then parse the remaining records. Request and trace IDs stay in the record body. For a sampled trace still in retention, expand the API or sender record and follow its **Trace** link. [Loki query practices](https://grafana.com/docs/loki/latest/query/bp-query/)
+Open **Diagnostics → Service logs**, select one or more log sources, and narrow the time around the incident. **Contains any** filters both panels. The default opens the last hour of API logs. **Matching records** previews the newest 200 matches. The volume graph covers the selected time range. To see more records or search for an exact phrase, a numeric field, or a known request ID, open Grafana Explore, choose Loki, and use LogQL. Narrow the stream and time first, apply a literal line filter next, then parse the remaining records. Request and trace IDs stay in the record body. For a sampled trace still in retention, expand the API or sender record and follow its **Trace** link. [Loki query practices](https://grafana.com/docs/loki/latest/query/bp-query/)
 
 | Investigation | Explore query |
 | --- | --- |

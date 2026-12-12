@@ -26,7 +26,7 @@ discovery.relabel "logs" {
   }
   rule {
     source_labels = ["__meta_kubernetes_pod_container_name"]
-    regex = "(api|notification-service|privacy-worker|privacy-archive-worker|storage|kratos|nginx|openmoderate|pgdog|redis|openbao|external-secrets|cert-controller|webhook|grafana|alloy|loki|tempo|prometheus|alertmanager|redis-exporter|postgres-exporter|blackbox)"
+    regex = "(api|notification-service|privacy-worker|privacy-archive-worker|storage|kratos|nginx|openmoderate|moderation-worker|ppocr|glitchtip|pgdog|redis|openbao|external-secrets|cert-controller|webhook|grafana|alloy|loki|tempo|prometheus|alertmanager|redis-exporter|postgres-exporter|blackbox)"
     action = "keep"
   }
   rule {

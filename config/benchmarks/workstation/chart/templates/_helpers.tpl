@@ -82,7 +82,12 @@ http {
 {{- $upstream := printf "%s.%s.svc.%s:%d" $host $.Release.Namespace $.Values.clusterDomain $port -}}
 {{- $login := ternary ($.Files.Get "files/glitchtip-access.conf") "location = /login { return 403; }" (eq $host "glitchtip") -}}
 {{- $server := $.Files.Get "files/observability-access.conf" | replace "OPERATOR_HOST" . | replace "OPERATOR_SERVICE" $upstream | replace "# OPERATOR_LOGIN" $login -}}
-{{- $base = printf "%s\n%s" $base $server -}}
+{{- $cache := "\"private, no-store\"" -}}
+{{- if eq $host "grafana" -}}
+{{- $base = printf "%s\n%s" $base ($.Files.Get "files/grafana-cache.conf") -}}
+{{- $cache = "$grafana_cache_control" -}}
+{{- end -}}
+{{- $base = printf "%s\n%s" $base (replace "OPERATOR_CACHE" $cache $server) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

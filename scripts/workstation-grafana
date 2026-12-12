@@ -69,6 +69,10 @@ def filesystem_checks(mounts):
     checks = {}
     if mounts:
         checks["disk exporter scrapes"] = 'min(up{job="workstation-disk"})'
+        checks["host memory samples"] = (
+            'count(node_memory_MemAvailable_bytes{job="workstation-disk"} and '
+            '(node_memory_MemTotal_bytes{job="workstation-disk"} > 0)) '
+            '== bool count(up{job="workstation-disk"})')
     for mount in mounts:
         selector = '{job="workstation-disk",mountpoint=' + json.dumps(mount) + '}'
         writable = f'node_filesystem_readonly{selector} == 0'
@@ -121,6 +125,9 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             replicas = int(read("deploy/notification-service", "-o", "jsonpath={.spec.replicas}"))
             if replicas:
                 jobs.append("notifications")
+            for worker in ("moderation-worker", "privacy-worker", "privacy-archive-worker"):
+                if read("deployment/" + worker, "--ignore-not-found", "-o", "name"):
+                    jobs.append(worker)
             checks = {job: f'min(up{{job="{job}"}})' for job in jobs}
             mounts = json.loads(read("configmap/live-metrics", "-o",
                                      r"jsonpath={.data.workstation-filesystems\.json}"))
@@ -133,6 +140,9 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             for database in databases:
                 checks["PostgreSQL samples for " + database] = (
                     'count(pg_stat_database_numbackends{job="postgres",datname=' + json.dumps(database) + '}) > bool 0')
+            for metric in ("pg_wal_size_bytes", "pg_stat_checkpointer_num_requested_total",
+                           "pg_stat_database_temp_bytes", "redis_mem_clients_normal"):
+                checks[metric] = "count(" + metric + ") > bool 0"
             for name in ("redis_up", "pg_up"):
                 checks[name] = "min(" + name + ")"
             checks["API replica scrapes"] = 'count(up{job="spring"} == 1) == bool ' + str(int(

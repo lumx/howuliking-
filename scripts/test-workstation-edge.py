@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from workstation_test_fixture import ROOT, render_workstation, resource, resources
+from workstation_test_fixture import IMAGES, ROOT, render_workstation, resource, resources
 
 IMAGE_BASE = ROOT / "config/images/auth-ingress/Dockerfile"
 
@@ -40,7 +40,10 @@ def render_origin():
     require(shutil.which(engine) is not None, "Docker or Podman is required for this fixture")
 
     rendered = render_workstation(
-        "--set", "production.observability=false",
+        "--set", "production.observability=true",
+        "--set-string", "production.observabilityAccess.grafanaHost=grafana.edge.test",
+        "--set-string", "production.observabilityAccess.team=test-team",
+        "--set-string", "production.observabilityAccess.audience=" + "a" * 64,
         "--set", "production.deferModeration=true",
         "--set", "production.secretsOnly=false",
         "--set", "production.crashReporting.enabled=true",
@@ -56,7 +59,7 @@ def render_origin():
         "--set-string", "production.origin.backendCIDR=10.42.0.0/24",
         "--set-string", "production.playSigningSha256=" + ":".join(["AA"] * 32),
         release="edge-review",
-        images=("api", "migrate", "sender", "nginx", "kratos", "redis", "pgdog", "storage", "glitchtip"),
+        images=(*IMAGES, "glitchtip"),
     )
     origin = resource(resources(rendered), "ConfigMap", "origin-template")
     return engine, image, origin["data"]["nginx.conf"], origin["data"]["default.conf.template"]
@@ -109,6 +112,9 @@ def main():
     origin_template, replaced = re.subn(r"glitchtip\.[a-z0-9-]+\.svc\.[a-z0-9.-]+:8000",
                                        "127.0.0.1:18083", origin_template)
     require(replaced == 1, "Could not redirect the rendered crash upstream to loopback")
+    origin_template, replaced = re.subn(r"grafana\.[a-z0-9-]+\.svc\.[a-z0-9.-]+:3000",
+                                       "127.0.0.1:18084", origin_template)
+    require(replaced == 1, "Could not redirect the rendered Grafana upstream to loopback")
 
     fixture = """server {
     listen 127.0.0.1:18080;
@@ -158,6 +164,15 @@ server {
     }
     location / { return 418; }
 }
+server {
+    listen 127.0.0.1:18084;
+    types { application/javascript js; text/css css; }
+    add_header Cache-Control "public, max-age=600" always;
+    location /public/build/error. { return 403; }
+    location /public/build/session. { add_header Set-Cookie "fixture=1"; return 200 "fixture"; }
+    location /public/build/login. { types { } default_type text/html; return 200 "fixture"; }
+    location / { return 200 "fixture"; }
+}
 """
     name = f"edge-check-{os.getpid()}-{time.time_ns()}"
     # Docker resolves bind paths from the host, outside the build mount namespace.
@@ -184,7 +199,8 @@ server {
             "openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048",
             "-keyout", str(tls / "private.key"), "-out", str(tls / "fullchain.pem"),
             "-days", "1", "-subj", "/CN=api.edge.test",
-            "-addext", "subjectAltName=DNS:api.edge.test,DNS:auth.edge.test,DNS:admin.edge.test,DNS:review.edge.test",
+            "-addext", "subjectAltName=DNS:api.edge.test,DNS:auth.edge.test,DNS:admin.edge.test,"
+                       "DNS:review.edge.test,DNS:grafana.edge.test",
         ])
         for path in (tls / "private.key", tls / "fullchain.pem"):
             path.chmod(0o644)
@@ -233,6 +249,22 @@ server {
             api, auth, review = "api.edge.test", "auth.edge.test", "review.edge.test"
             private = ["private, no-store"]
             public = ["public, max-age=600"]
+            bundle = "/public/build/app.0123456789abcdef0123.js"
+            browser = ["private, max-age=86400, immutable"]
+            access = ("Cf-Access-Jwt-Assertion: fixture",)
+            for path, headers, code, cache in (
+                (bundle, (), 403, private),
+                (bundle, access, 200, browser),
+                (bundle.replace(".js", ".css"), access, 200, browser),
+                (bundle.replace("app.", "error."), access, 403, private),
+                (bundle.replace("app.", "session."), access, 200, private),
+                (bundle.replace("app.", "login."), access, 200, private),
+                ("/public/build/app.js", access, 200, private),
+                ("/api/ds/query", access, 200, private),
+                ("/d/site-overview", access, 200, private),
+            ):
+                _, response, _ = fetch(engine, name, "grafana.edge.test", path, code, request_headers=headers)
+                expect_cache(response, cache)
             denied = ("/v1/moderation", "/v1/moderation/", "/v1/moderation/reports/page")
             links = ("/r/123e4567-e89b-12d3-a456-426614174000", "/f/abcdefgh", "/t/abcdefgh")
             legal = ("/", "/support", "/terms", "/privacy", "/.well-known/apple-app-site-association")

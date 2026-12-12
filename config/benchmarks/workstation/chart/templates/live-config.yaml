@@ -1,11 +1,12 @@
 {{- if and (eq .Values.environment "production") .Values.production.observability (not .Values.production.secretsOnly) }}
+{{- $prometheus := tpl (.Files.Get "live-observability/prometheus.yaml") . }}
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: live-metrics}
 data:
   workstation-filesystems.json: {{ ternary (list .Values.monitoring.logMountpoint .Values.monitoring.ssdMountpoint) (list) (not (empty .Values.monitoring.hostTargets)) | toJson | quote }}
   prometheus.yaml: |
-{{ tpl (.Files.Get "live-observability/prometheus.yaml") . | indent 4 }}
+{{ $prometheus | indent 4 }}
   site-alerts.yaml: |
 {{ .Files.Get "live-observability/site-alerts.yaml" | indent 4 }}
       - name: optional-services
@@ -55,6 +56,8 @@ data:
             annotations: {summary: "A required workstation filesystem is missing from the node exporter"}
           {{- end }}
           {{- end }}
+          - record: workstation_moderation_enabled
+            expr: vector({{ ternary 1 0 .Values.asyncModeration.enabled }})
           - record: workstation_sender_replicas
             expr: vector({{ int .Values.production.senderReplicas }})
           - record: workstation_external_push_enabled
@@ -71,6 +74,10 @@ data:
     datasources:
     {{- range (.Files.Get "metrics/sources.yaml" | fromYaml).datasources }}
     {{- if ne .type "postgres" }}
+    {{- if eq .type "prometheus" }}
+    {{- $interval := required "Missing Prometheus scrape interval" (fromYaml $prometheus).global.scrape_interval }}
+    {{- $_ := set . "jsonData" (merge (dict "timeInterval" $interval) (default dict .jsonData)) }}
+    {{- end }}
 {{ list . | toYaml | indent 6 }}
     {{- end }}
     {{- end }}

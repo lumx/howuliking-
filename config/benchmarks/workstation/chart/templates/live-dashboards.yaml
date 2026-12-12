@@ -29,6 +29,9 @@ data:
     {{- if $prod.privacyWorkerImage }}{{- $_ := set $v "values" (concat $v.values (list "privacy-worker" "privacy-archive-worker")) }}{{- end }}
     {{- end }}
     {{- if eq $name "service" }}
+    {{- if $async }}{{- $_ := set $v "values" (append $v.values "moderation-worker") }}{{- end }}
+    {{- if $.Values.ppocr.enabled }}{{- $_ := set $v "values" (append $v.values "ppocr") }}{{- end }}
+    {{- if $prod.crashReporting.enabled }}{{- $_ := set $v "values" (append $v.values "glitchtip") }}{{- end }}
     {{- if not $prod.workstationMedia }}{{- $_ := set $v "values" (without $v.values "storage") }}{{- end }}
     {{- if $prod.deferModeration }}{{- $_ := set $v "values" (without $v.values "openmoderate") }}{{- end }}
     {{- if $.Values.monitoring.umamiJournalEnvironment }}
@@ -77,15 +80,20 @@ data:
     {{- $defaults := dict "unit" (default "short" $p.unit) }}
     {{- $panel := dict "id" (add1 $i) "title" $p.title "description" (default "" $p.description) "type" $type "gridPos" $grid "datasource" $source "targets" (list $target) "fieldConfig" (dict "defaults" $defaults "overrides" (list)) }}
     {{- if eq $type "logs" }}
+    {{- $_ := set $target "maxLines" 200 }}
     {{- $_ := set $panel "options" (dict "showTime" true "enableLogDetails" true "sortOrder" "Descending" "wrapLogMessage" true) }}
     {{- else if eq $type "stat" }}
     {{- $_ := set $target "instant" true }}
     {{- $_ := set $target "range" false }}
-    {{- $_ := set $panel "options" (dict "graphMode" "none" "textMode" "value" "colorMode" "none") }}
+    {{- $_ := set $panel "options" (dict "graphMode" "none" "textMode" (ternary "value_and_name" "value" (not (empty $p.legend))) "colorMode" "none") }}
     {{- if $p.toggle }}
     {{- $_ := set $defaults "mappings" (list (dict "type" "value" "options" (dict "0" (dict "text" "Disabled") "1" (dict "text" "Enabled")))) }}
     {{- end }}
     {{- else }}
+    {{- if eq $ds "loki" }}
+    {{- /* Bound the resolution of rolling log metrics while allowing longer ranges to scale. */}}
+    {{- $_ := set $panel "interval" "30s" }}
+    {{- end }}
     {{- $style := dict "axisSoftMin" 0 "fillOpacity" 8 "lineWidth" 2 "showPoints" "auto" "spanNulls" false }}
     {{- if $p.stepped }}{{- $_ := set $style "lineInterpolation" "stepAfter" }}{{- end }}
     {{- if and $p.stepped (eq $p.unit "percentunit") }}

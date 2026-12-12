@@ -8,7 +8,7 @@ site-overview:
     - {title: Probe time, expr: 'max by (service) (probe_duration_seconds{service=~"${endpoint:regex}"})', legend: '{{service}}', unit: s}
     - {title: Firing alerts, stepped: true, expr: 'sum by (alertname) (ALERTS{alertstate="firing"}) or on() label_replace(0 * max((time() - prometheus_rule_group_last_evaluation_timestamp_seconds{job="prometheus",rule_group="/etc/prometheus/site-alerts.yaml;site"}) < 120), "alertname", "None firing", "", "")', legend: '{{alertname}}', description: Zero means no alerts are firing and Prometheus evaluated the site rules in the last two minutes. A gap calls for checking Telemetry pipeline.}
     - {title: Application credential synchronization, stepped: true, expr: 'sum by (status) (externalsecret_status_condition{namespace="{{ .Release.Namespace }}",name=~"app-.*",condition="Ready"})', legend: 'Ready = {{status}}'}
-    - {title: Public certificate lifetime, description: Only public HTTPS endpoints provide certificate data., expr: 'min by (service) (probe_ssl_earliest_cert_expiry{service=~"${endpoint:regex}",module=~"https.*"}) - time()', legend: '{{service}}', unit: s}
+    - {title: Public certificate lifetime, type: stat, description: Time remaining at the end of the selected range. Only public HTTPS endpoints provide certificate data., expr: 'min by (service) (probe_ssl_earliest_cert_expiry{service=~"${endpoint:regex}",module=~"https.*"}) - time()', legend: '{{service}}', unit: s}
     - {title: API server error rate, expr: '(sum(rate(http_server_requests_seconds_count{job="spring",uri!~"/actuator/.*",status=~"5.."}[5m])) or vector(0)) / (sum(rate(http_server_requests_seconds_count{job="spring",uri!~"/actuator/.*"}[5m])) > 0)', legend: HTTP 5xx, unit: percentunit, description: Share of API responses returning 5xx over five minutes. Gaps indicate no requests or missing samples.}
 site-api:
   folder: Application
@@ -29,14 +29,14 @@ site-api:
     - {title: OCR observations in 15 minutes, requires: ocr, expr: 'sum by (variant,outcome) (increase(rating_visual_ocr_checks_total[15m]))', legend: '{{variant}} · {{outcome}}', description: 'Distinct JPEG checks over 15 minutes. Read and empty are both successful OCR outcomes.'}
     - {title: Analytics export failures in 15 minutes, requires: analyticsExport, expr: 'sum(increase(rating_analytics_export_failures_total{job="spring"}[15m])) or (0 * max(rating_analytics_export_last_success_seconds{job="spring"}))', description: The exporter creates its failure counter on the first failure.}
     - {title: Oldest pending moderation review, requires: asyncModeration, expr: 'max(rating_moderation_oldest_pending_seconds{job="moderation-worker"})', unit: s, description: Age since creation of the oldest queued or processing review. Zero means the queue is empty.}
-    - {title: Moderation review outcomes in 15 minutes, requires: asyncModeration, expr: 'sum by (outcome) (increase(rating_moderation_reviews_total{job="moderation-worker"}[15m]))', legend: '{{outcome}}'}
+    - {title: Moderation review outcomes in 15 minutes, requires: asyncModeration, expr: 'sum by (outcome) (increase(rating_moderation_reviews_total{job="moderation-worker"}[15m])) or on() label_replace(0 * max(rating_moderation_oldest_pending_seconds{job="moderation-worker"}), "outcome", "No recorded reviews", "", "")', legend: '{{outcome}}', description: The worker creates counters on first use. The idle line requires a queue sample.}
     - {title: Photo job backlog, expr: 'max by (name) (rating_beta_kpi{job="spring",name=~"photo_(uploading|processing|retrying)"})', legend: '{{name}}', stepped: true, description: Retrying jobs are a subset of processing jobs.}
     - {title: Oldest overdue photo dispatch, threshold: 120, expr: 'max(rating_beta_kpi{job="spring",name="photo_dispatch_overdue_seconds"})', unit: s, stepped: true, description: The dispatch alert fires after two minutes above 120 seconds.}
     - {title: Checks requiring intervention, requires: asyncModeration, expr: 'max(rating_moderation_exhausted{job="moderation-worker"})'}
     - {title: Oldest exhausted check, requires: asyncModeration, expr: 'max(rating_moderation_oldest_exhausted_seconds{job="moderation-worker"})', unit: s}
     - {title: Appeals awaiting review, requires: asyncModeration, expr: 'max(rating_moderation_appeals_pending{job="moderation-worker"})'}
     - {title: Oldest pending appeal, requires: asyncModeration, expr: 'max(rating_moderation_oldest_appeal_seconds{job="moderation-worker"})', unit: s}
-    - {title: Moderation worker available, requires: asyncModeration, expr: 'max(up{job="moderation-worker"})'}
+    - {title: Moderation worker available, requires: asyncModeration, expr: 'max(up{job="moderation-worker"})', stepped: true, unit: percentunit}
 site-postgres:
   folder: Application
   title: Databases and connection pools
@@ -45,9 +45,19 @@ site-postgres:
   panels:
     - {title: Sessions by database, expr: 'pg_stat_database_numbackends{datname=~"${database:regex}",datname!=""}', legend: '{{datname}}'}
     - {title: Deadlocks in 15 minutes, expr: 'sum by (datname) (increase(pg_stat_database_deadlocks{datname=~"${database:regex}",datname!=""}[15m]))', legend: '{{datname}}'}
+    - {title: WAL retained on disk, expr: 'pg_wal_size_bytes{job="postgres"}', unit: bytes}
+    - {title: Requested checkpoints in 15 minutes, expr: 'increase(pg_stat_checkpointer_num_requested_total[15m])'}
+    - {title: Timed checkpoints in 15 minutes, expr: 'increase(pg_stat_checkpointer_num_timed_total[15m])'}
+    - {title: Temporary file writes, expr: 'rate(pg_stat_database_temp_bytes{datname=~"${database:regex}",datname!=""}[5m])', unit: Bps, legend: '{{datname}}'}
+    - {title: Active vacuums by phase, expr: 'sum by (phase) (pg_stat_progress_vacuum_phase{datname=~"${database:regex}"} == 1)', legend: '{{phase}}'}
     - {title: Hikari waiters by replica, expr: 'hikaricp_connections_pending', legend: '{{job}} · {{instance}} · {{pool}}'}
     - {title: PgDog clients waiting, expr: 'sum(cl_waiting{job="pgdog"})'}
     - {title: Redis evictions in 15 minutes, expr: 'sum(increase(redis_evicted_keys_total[15m]))'}
+    - {title: Redis client memory, expr: 'redis_mem_clients_normal{job="redis"}', unit: bytes}
+    - {title: Redis clients evicted in 15 minutes, expr: 'sum(increase(redis_evicted_clients_total[15m]))'}
+    - {title: Redis connections rejected in 15 minutes, expr: 'sum(increase(redis_rejected_connections_total[15m]))'}
+    - {title: Failed push hints in 15 minutes, requires: delivery, expr: 'sum by (result) (increase(push_hints_total{result=~"unavailable|discarded"}[15m]))', legend: '{{result}}'}
+    - {title: Failed review hints in 15 minutes, requires: asyncModeration, expr: 'sum by (result) (increase(rating_moderation_hints_total{result=~"unavailable|discarded"}[15m]))', legend: '{{result}}'}
     - {title: Redis memory, expr: 'redis_memory_used_bytes{job="redis"}', unit: bytes}
     - {title: PostgreSQL and Redis availability, stepped: true, expr: 'min by (job) (pg_up or redis_up)', legend: '{{job}}', unit: percentunit}
     - {title: Hikari pool utilization, expr: 'hikaricp_connections_active / (hikaricp_connections_max > 0)', legend: '{{job}} · {{instance}} · {{pool}}', unit: percentunit}
@@ -82,8 +92,8 @@ site-telemetry:
     - {title: Log intake before compression, expr: 'sum(rate(loki_distributor_bytes_received_total[5m]))', unit: Bps}
     - {title: Alerts held by Alertmanager, expr: 'sum by (state) (alertmanager_alerts{job="alertmanager"})', legend: '{{state}}', description: Current alerts received by the private Alertmanager. Silences suppress notifications while the alert remains visible.}
     - {title: Prometheus handoff errors in 15 minutes, expr: 'label_replace(sum(increase(prometheus_notifications_errors_total{job="prometheus"}[15m])), "reason", "Delivery failed", "", "") or label_replace(sum(increase(prometheus_notifications_dropped_total{job="prometheus"}[15m])), "reason", "Queue dropped", "", "")', legend: '{{reason}}', description: Errors and drops are independent. One counter may be absent.}
-    - {title: Span export failures in 15 minutes, expr: 'sum(increase(otelcol_exporter_send_failed_spans_total[15m]))'}
-    - {title: Spans refused in 15 minutes, expr: 'sum(increase(otelcol_receiver_refused_spans_total[15m]))'}
+    - {title: Span export failures in 15 minutes, expr: 'sum(increase(otelcol_exporter_send_failed_spans_total{job="alloy"}[15m])) or on() (0 * max(otelcol_exporter_sent_spans_total{job="alloy"}))'}
+    - {title: Spans refused in 15 minutes, expr: 'sum(increase(otelcol_receiver_refused_spans_total{job="alloy"}[15m])) or on() (0 * max(otelcol_receiver_accepted_spans_total{job="alloy"}))'}
     - {title: Free space by filesystem, threshold: 0.2, requires: hostDisk, expr: 'node_filesystem_avail_bytes{job="workstation-disk"} / (node_filesystem_size_bytes{job="workstation-disk"} > 0)', legend: '{{instance}} · {{mountpoint}}', unit: percentunit, wide: true}
 site-privacy:
   folder: Diagnostics
@@ -93,7 +103,7 @@ site-privacy:
     - {title: Queue snapshot age, threshold: 600, expr: 'time() - ((rating_privacy_snapshot_timestamp_seconds{job="privacy-worker",lane="maintenance"} or rating_privacy_snapshot_timestamp_seconds{job="privacy-archive-worker",lane="archive"}) > 0)', legend: '{{job}} · {{instance}}', unit: s, description: Each replica reports its own lane. No value appears before its first successful snapshot.}
     - {title: Pending jobs, expr: 'max by (queue) (rating_privacy_queue_pending{job="privacy-archive-worker",queue="archive"} or rating_privacy_queue_pending{job="privacy-worker",queue!="archive"})', legend: '{{queue}}'}
     - {title: Age of oldest pending job, expr: 'max by (queue) (rating_privacy_queue_oldest_seconds{job="privacy-archive-worker",queue="archive"} or rating_privacy_queue_oldest_seconds{job="privacy-worker",queue!="archive"})', legend: '{{queue}}', unit: s}
-    - {title: Outcomes over 15 minutes, expr: 'sum by (outcome) (increase(rating_privacy_jobs_total{job=~"privacy-.*worker"}[15m]))', legend: '{{outcome}}'}
+    - {title: Outcomes over 15 minutes, expr: 'sum by (outcome) (increase(rating_privacy_jobs_total{job=~"privacy-.*worker"}[15m])) or on() label_replace(0 * max(rating_privacy_snapshot_timestamp_seconds{job=~"privacy-.*worker"} > 0), "outcome", "No recorded outcomes", "", "")', legend: '{{outcome}}', description: The idle line requires a successful queue snapshot. Check worker health and snapshot age for each lane.}
     - {title: Mean job poll duration, expr: 'sum by (operation) (rate(rating_operation_seconds_sum{job=~"privacy-.*worker",operation=~"privacy[.].*"}[15m])) / (sum by (operation) (rate(rating_operation_seconds_count{job=~"privacy-.*worker",operation=~"privacy[.].*"}[15m])) > 0)', legend: '{{operation}}', unit: s}
 site-logs:
   folder: Diagnostics
@@ -103,4 +113,4 @@ site-logs:
     signal: {label: Contains any, all: ".*", values: [error, failed, warn, ready, started, shutdown, retry, completed, status=5]}
   panels:
     - {title: Matching lines per minute, source: loki, expr: 'sum by (job) (count_over_time({job=~"${service:regex}"} |~ "(?i)${signal:regex}" [1m]))', legend: '{{job}}', wide: true}
-    - {title: Matching records, type: logs, source: loki, expr: '{job=~"${service:regex}"} |~ "(?i)${signal:regex}"', wide: true, description: Select a source and a short time window. Use Explore for free-text or field queries. Expand a structured record to follow a sampled trace in Tempo.}
+    - {title: Matching records, type: logs, source: loki, expr: '{job=~"${service:regex}"} |~ "(?i)${signal:regex}"', wide: true, description: Shows the newest 200 matches. Narrow the time range or use Explore for more records. Expand a structured record to follow a sampled trace in Tempo.}

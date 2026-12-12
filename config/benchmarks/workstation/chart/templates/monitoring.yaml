@@ -2,6 +2,7 @@
 {{- if or $live (and (eq .Values.environment "workstation") .Values.monitoring.enabled) }}
 {{- $observabilityClass := and $live .Values.production.observabilityStorageClass }}
 {{- $config := ternary "live-metrics" "bench-metrics" $live }}
+{{- $metrics := (include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | fromYaml).data }}
 {{- $alertmanagerConfig := ternary "alertmanager-staffed.yaml" "alertmanager.yaml" (eq .Values.production.alertmanagerRoute "staffed") }}
 {{- $folders := dict }}
 {{- if $live }}
@@ -30,7 +31,7 @@ spec:
     metadata:
       labels: {app: prometheus}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
+        checksum/config: {{ pick $metrics "prometheus.yaml" "alerts.yaml" "site-alerts.yaml" "alertmanager.json" "postgres.json" "redis.json" "alloy.json" "host.json" | toJson | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 65534}
@@ -59,6 +60,9 @@ spec:
           projected:
             sources:
               - secret: {name: app-api, items: [{key: RATING_SCRAPE_TOKEN, path: api}]}
+              {{- if .Values.asyncModeration.enabled }}
+              - secret: {name: {{ .Values.asyncModeration.secret | quote }}, items: [{key: RATING_SCRAPE_TOKEN, path: moderation}]}
+              {{- end }}
               {{- if gt (int .Values.production.senderReplicas) 0 }}
               - secret: {name: app-sender, items: [{key: RATING_SCRAPE_TOKEN, path: sender}]}
               {{- end }}
@@ -85,8 +89,10 @@ spec:
   template:
     metadata:
       labels: {app: alertmanager}
+      {{- if not $live }}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
+        checksum/config: {{ pick $metrics "alertmanager-local.yaml" | toJson | sha256sum }}
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 65534}
@@ -127,7 +133,7 @@ spec:
     metadata:
       labels: {app: alloy}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
+        checksum/config: {{ pick $metrics "config.alloy" | toJson | sha256sum }}
     spec:
       {{- if $live }}
       serviceAccountName: live-log-reader
@@ -193,7 +199,7 @@ spec:
     metadata:
       labels: {app: loki}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
+        checksum/config: {{ pick $metrics "loki.yaml" | toJson | sha256sum }}
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 90
@@ -231,7 +237,7 @@ spec:
     metadata:
       labels: {app: tempo}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
+        checksum/config: {{ pick $metrics "tempo.yaml" | toJson | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 10001}
@@ -270,7 +276,7 @@ spec:
     metadata:
       labels: {app: grafana}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
+        checksum/config: {{ pick $metrics "sources.yaml" "boards.yaml" "beta-photo-and-product.json" "beta-reliability.json" "push-delivery.json" "redis-health.json" | toJson | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: {fsGroup: 472}
@@ -361,8 +367,6 @@ spec:
   template:
     metadata:
       labels: {app: redis-exporter}
-      annotations:
-        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       containers:
@@ -395,8 +399,10 @@ spec:
   template:
     metadata:
       labels: {app: postgres-exporter}
+      {{- if not $live }}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath (ternary "/live-config.yaml" "/monitoring-config.yaml" $live)) . | sha256sum }}
+        checksum/config: {{ pick $metrics "roles.sql" | toJson | sha256sum }}
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       {{- if not $live }}
@@ -417,9 +423,10 @@ spec:
           image: {{ index .Values.images "postgres-exporter" }}
           resources: {{- toYaml (index .Values.resources "postgres-exporter") | nindent 12 }}
           {{- if $live }}
-          # The live scrape retains the database and stat_database collectors.
+          # Retain database totals, vacuum progress and PostgreSQL 17 checkpoint/WAL signals.
           args:
-            {{- range list "locks" "replication" "replication_slots" "roles" "settings" "stat_activity" "stat_archiver" "stat_bgwriter" "stat_progress_vacuum" "stat_replication" "stat_user_tables" "statio_user_tables" "wal" }}
+            - --collector.stat_checkpointer
+            {{- range list "locks" "replication" "replication_slots" "roles" "settings" "stat_activity" "stat_archiver" "stat_bgwriter" "stat_replication" "stat_user_tables" "statio_user_tables" }}
             - --no-collector.{{ . }}
             {{- end }}
           {{- end }}
