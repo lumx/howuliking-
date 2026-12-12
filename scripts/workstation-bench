@@ -20,7 +20,7 @@ case "$action" in
       "$engine" build -t "localhost/howuliking-$item" "config/images/${item%%:*}"
     done
     if [[ ${BENCH_MODEL:-false} == true ]]; then
-      "$engine" build -t localhost/howuliking-openmoderate:1.1.6-r2 config/openmoderate
+      "$engine" build -t localhost/howuliking-openmoderate:1.1.6-r2 -f config/openmoderate/Dockerfile .
     fi
     # A changed build must change the pod template even when the checkout revision is the same.
     refs=(api:bench migrate:bench notification-service:bench postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r5 auth-ingress:1.30.7-r2 benchmark-fixture:1)

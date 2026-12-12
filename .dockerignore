@@ -23,3 +23,12 @@
 !db-migrations/src/main/**
 !scripts/
 !scripts/container-readiness
+!config/
+!config/images/
+!config/images/workstation-python/
+!config/images/workstation-python/rebuild-util-linux
+!config/images/ppocr/
+!config/images/ppocr/requirements-*.txt
+!config/images/ppocr/server.py
+!config/openmoderate/
+!config/openmoderate/requirements-*.txt

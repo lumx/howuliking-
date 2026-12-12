@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+
+debian_version=2.41.5-0+deb13u1
+release=2.41.6
+source_url=https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41
+source_sha256=e596083744e746be7d2823b62b43f4418dd7bf56303b4dc09e6fe8112fe3d7ed
+
+export DEBIAN_FRONTEND=noninteractive
+export DEB_BUILD_OPTIONS="nocheck nodoc parallel=6"
+export DEB_BUILD_PROFILES="nocheck nodoc"
+
+sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
+apt-get update
+apt-get install -y --no-install-recommends build-essential dpkg-dev fakeroot wget ca-certificates
+apt-get build-dep -y --no-install-recommends --only-source "util-linux=$debian_version"
+
+mkdir -p /work /out
+cd /work
+apt-get source "util-linux=$debian_version"
+wget -q "$source_url/util-linux-$release.tar.xz"
+printf '%s  %s\n' "$source_sha256" "util-linux-$release.tar.xz" | sha256sum -c -
+tar -xf "util-linux-$release.tar.xz"
+cp -a util-linux-2.41.5/debian "util-linux-$release/debian"
+cd "util-linux-$release"
+
+# Upstream 2.41.6 already includes these two Debian carry patches.
+sed -i '\#^upstream/loopdev-use-openat2-RESOLVE_NO_SYMLINKS-for-backing-file.patch$#d;\#^upstream/libmount-restrict-source-path-canonicalization-for-non-ro.patch$#d' \
+    debian/patches/series
+# The idmap hardening uses Linux's openat2 flags directly.
+sed -i '1i #include <linux/openat2.h>' libmount/src/hook_idmap.c
+printf 'util-linux (%s-0+deb13u1+hul1) trixie; urgency=medium\n\n  * Rebuild the 2.41 stable security release against Trixie.\n\n -- How U Liking <security@example.invalid>  Sun, 13 Dec 2026 00:00:00 +0100\n\n' \
+    "$release" > debian/changelog.new
+cat debian/changelog >> debian/changelog.new
+mv debian/changelog.new debian/changelog
+dpkg-buildpackage -b -uc -us
+
+for package in bsdutils libblkid1 liblastlog2-2 libmount1 libsmartcols1 libuuid1 login mount util-linux; do
+    set -- /work/"${package}"_*.deb
+    test "$#" -eq 1
+    cp "$1" /out/
+done

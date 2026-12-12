@@ -133,7 +133,9 @@ services:
       - tempo:/var/tempo
   glitchtip:
     image: localhost/howuliking-glitchtip:7.0.0-r1
-    build: ./config/images/glitchtip
+    build:
+      context: .
+      dockerfile: config/images/glitchtip/Dockerfile
     pull_policy: never
     # The published 7.0.0 arm64 image fails to start on the workstation.
     platform: ${OBS_CRASH_PLATFORM:-linux/amd64}

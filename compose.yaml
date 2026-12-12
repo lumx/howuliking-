@@ -295,7 +295,9 @@ services:
     profiles: [moderation]
     image: localhost/howuliking-openmoderate:1.1.6-r2
     pull_policy: never
-    build: ./config/openmoderate
+    build:
+      context: .
+      dockerfile: config/openmoderate/Dockerfile
     environment:
       OPENMODERATE_API_KEY: ${RATING_MODERATION_API_KEY:-local-moderation}
       OPENMODERATE_ALLOW_URLS: "false"

@@ -81,8 +81,12 @@ def build(directory, monitoring=False, with_privacy_worker=False):
                 else:
                     run("podman", "machine", "ssh", shlex.join(["env", f"TMPDIR={temp}", *copy]))
             else:
-                context = ["--target", TARGETS.get(name, name), "."] if name in TARGETS or name == "privacy-worker" else [
-                    MONITORING_CONTEXTS[name] if monitoring else CONTEXTS[name]]
+                if name in TARGETS or name == "privacy-worker":
+                    context = ["--target", TARGETS.get(name, name), "."]
+                elif name in {"model", "ppocr", "glitchtip"}:
+                    context = ["-f", f"{CONTEXTS[name]}/Dockerfile", "."]
+                else:
+                    context = [MONITORING_CONTEXTS[name] if monitoring else CONTEXTS[name]]
                 host_options = []
                 if platform.system() == "Darwin" and platform.machine() == "arm64" and name in {"nginx", "redis", "kratos", "grafana", "tempo", "storage"}:
                     # Alpine's emulated resolver can fail even when the Mac resolves these build endpoints.

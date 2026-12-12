@@ -64,7 +64,7 @@ For infrastructure qualification, compare the fast fixture with the real CPU mod
 ```sh
 chart=config/benchmarks/workstation/chart
 gpu=localhost/howuliking-openmoderate:1.1.6-cu132
-podman build --build-arg TORCH_WHEEL=cu132 -t "$gpu" config/openmoderate
+podman build --build-arg TORCH_WHEEL=cu132 -t "$gpu" -f config/openmoderate/Dockerfile .
 podman save --format docker-archive "$gpu" | sudo k3s ctr images import -
 kubectl --context "$BENCH_CONTEXT" get nodes -o 'custom-columns=NAME:.metadata.name,GPU:.status.allocatable.nvidia\.com/gpu'
 scripts/workstation-bench install -f "$chart/values-workstation.yaml" -f "$chart/values-rtx3090.yaml"
