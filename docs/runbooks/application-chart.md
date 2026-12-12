@@ -16,7 +16,7 @@ The invited site selects `privateBetaModeration.observeOnly=true` and `privateBe
 
 Apply pending migrations and refresh API runtime grants. All API and photo worker replicas must support the main JPEG and crop format introduced with V62. Older clients finish both transfers. In the invited beta the worker generates their display thumbnail from the main JPEG using a center crop. Inventory accessible older rounds with separately submitted thumbnails before expanding beta. Their stored images and observations retain the earlier publication format.
 
-The packaged `howuliking-visual-shadow.service` runs as a systemd user service. Install the benchmark llama.cpp binary and shared libraries under `~/.local/share/howuliking-beta/visual-shadow/bin/`. Set `RUNTIME`, `LD_LIBRARY_PATH` and `BRIDGE_IP` in `~/.config/howuliking/visual-shadow.env`. Place `model.gguf`, `projector.gguf` and `chat_template.jinja` in the parent of `bin/`. The selected 8B weights and projector are from inclusionAI/SingGuard-8b-GGUF revision `297536324d7d3a58bc851730ab9388d5b8eaadc0`. Store the same private bearer credential in the service’s mode-0600 `api-key` file and the OpenBao `app-api` field `RATING_VISUAL_SHADOW_KEY`. Keep port 19442 off the public tunnel. Enable the user service and lingering for restarts after reboot. [Benchmark runtime and template](../research/moderation-stock-image-benchmarks.md)
+The packaged `howuliking-visual-shadow.service` runs as a systemd user service. Install the benchmark llama.cpp binary and shared libraries under `~/.local/share/howuliking-beta/visual-shadow/bin/`. Set `RUNTIME`, `LD_LIBRARY_PATH` and `BRIDGE_IP` in `~/.config/howuliking/visual-shadow.env`. Place `model.gguf`, `projector.gguf` and `chat_template.jinja` in the parent of `bin/`. The selected 8B weights and projector are from inclusionAI/SingGuard-8b-GGUF revision `297536324d7d3a58bc851730ab9388d5b8eaadc0`. Store the same private bearer credential in the service’s mode-0600 `api-key` file and the OpenBao `app-api` field `RATING_VISUAL_SHADOW_KEY`. Keep port 19442 off the public tunnel. Enable the user service and lingering for restarts after reboot. [Benchmark runtime and template](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/research/moderation-stock-image-benchmarks.md)
 
 The SingGuard unit uses one CUDA slot with a 4,096-token context and a 1,024 image-token cap. It reuses the active slot's shared prompt prefix with the RAM prompt cache disabled. The CPU OCR worker uses two ONNX inference threads and one OpenCV thread and decodes each JPEG once. Each API observation worker processes up to eight ready assets per dispatch and polls every 500 ms when idle by default.
 
@@ -32,49 +32,26 @@ A future enforcement cutover needs a decision about already-published items and 
 
 | Setting | Synthetic workstation | Persistent workstation beta and Hetzner |
 | --- | --- | --- |
-| Clients | Physical Android and iPhone Simulator in the isolated device run. Load runner in a separate fixture installation. | Invited devices through Cloudflare DNS and Tunnel, with media caching deferred |
+| Clients | Android on any supported host and iOS Simulator on Mac. Isolate the load runner from device tests. | Invited devices through Cloudflare DNS and Tunnel, with media caching deferred |
 | Ingress and storage | Private Nginx for API, auth and signed PUTs. Java reaches SeaweedFS privately. | Connector to Nginx on 8443. API-only identity lookup and deletion on private 9443. Invited-workstation signed PUTs enter the API hostname and reach private SSD-backed SeaweedFS. The Hetzner profile signs against its provider. Reads require API authorization. |
 | PostgreSQL | Primary and streaming standby. Separate logical databases for Kratos and app data. | External durable primary with separate app and identity databases and roles. Size the standby and rehearse restore and failover independently. |
-| Telemetry and push | In-cluster Prometheus, Alloy, Loki, Tempo, Grafana and Mailpit. Native JVM logs stay on Mac. Fixture workers carry bulk load. | Site-configured monitoring. `subscriptions-only` serves worker readiness and metrics. `firebase` enables API enqueue and sender dispatch. App opt-in is separate, and Activity remains available when push is off or declined. |
+| Telemetry and push | In-cluster Prometheus, Alloy, Loki, Tempo, Grafana and Mailpit. Fixture workers carry bulk load. | Site-configured monitoring. `subscriptions-only` serves worker readiness and metrics. `firebase` enables API enqueue and sender dispatch. App opt-in is separate, and Activity remains available when push is off or declined. |
 | Credentials | The launcher generates Kubernetes Secrets for synthetic services. | The chart installs private OpenBao. A namespace-scoped External Secrets Operator syncs each service’s credentials before rollout. [Bootstrap, rotation and restore](production-secrets.md) |
-| Analytics | Optional isolated upstream Umami release and its own PostgreSQL | Separate live Umami store, access and backup policy when consented analytics launches |
+| Analytics | Optional isolated upstream Umami release and its own PostgreSQL | [Separate live Umami store](umami.md#live-beta-export) with private access, independent backups and account opt-in |
 
 ## Workstation sizing
 
-Start a **fresh** workstation installation with `-f config/benchmarks/workstation/chart/values-workstation.yaml` and pass that file on every upgrade. The smaller defaults still serve disposable Mac checks. The workstation overlay requests 32 Gi PVCs for the primary, standby and S3 fixture. Check real free space and storage class behavior before seeding. The telemetry claims use the base 4 Gi size each. Record the volume medium, filesystem, free space and competing I/O. StatefulSet claim size changes on an existing installation need a separate storage migration.
+For **synthetic benchmarks only**, pass [values-workstation.yaml](../../config/benchmarks/workstation/chart/values-workstation.yaml) on install and every upgrade. Check free space and storage class behavior before seeding. Resizing existing StatefulSet claims needs its own migration. For the persistent beta, use the [site inputs](#production-site-inputs) and [combined resource budget](workstation-resource-budget.md).
 
-| Workload | Starting budget for the 5950X | Measurement that would justify changing it |
-| --- | --- | --- |
-| API and sender | Each JVM sees 2 processors and targets a 55% maximum heap. Pod memory limits are 768 Mi and 512 Mi respectively. Hikari maxima are 8 per API and 3 per sender. Each API has 4 photo workers. Native JVMs use the same heap calculation. | JFR CPU, allocations, live heap after GC, resident memory, Hikari acquisition and photo queue age |
-| PostgreSQL | Each server requests 1 CPU / 2 Gi, with a 4 Gi memory limit, 1 Gi shared buffers and 3 Gi planner cache estimate. Memory-backed shared memory is capped at 256 Mi within that limit. Durable commits, LZ4 WAL compression, I/O timing and statement statistics are enabled. | Checkpoint duration, WAL rate, temp spills, lock and I/O waits and replay lag under mixed traffic |
-| PgDog and Redis | PgDog requests 250m CPU and starts with 8 shared primary connections per configured pool. Redis has a 48 MB eviction budget and a 96 Mi container limit. PostgreSQL owns durable work. | Checkout wait, active backends per role, Redis eviction rate, cache miss cost and oldest due work |
-| Moderation and S3 | CPU OpenModerate requests 4 CPUs / 2 Gi, with 4 inference threads and a 6 Gi limit. SeaweedFS requests 500m / 512 Mi, with a 2 Gi limit. | Per-image latency, moderation throughput, final PUT to publication, volume latency and object bytes/s |
-| Observability and host | Individual resources are specified for every collector, exporter and init container. Prometheus can use up to 1 Gi. Record real host and generator utilisation alongside the pods. | Missed scrapes, telemetry drops, memory pressure, CPU throttling, runner drops and disk contention |
+Record installed requests, limits and actual usage. Keep PgDog’s upstream budget fixed when comparing one and two API pods. Count Hikari connections and photo workers per replica. Monitor process RSS separately from JVM heap. Reserve room for startup jobs, the load generator and the host. [Benchmark procedure](workstation-benchmarks.md) · [Runtime settings](workstation-production-tuning.md#runtime-settings)
 
-With the CPU model, monitoring and tracing enabled, the steady Linux containers in the native split request a combined 7.75 CPUs and 7.63 GiB of memory. Their combined memory limits are 19.55 GiB. Moving one API and one sender onto Linux brings requests to 9.25 CPUs and 8.38 GiB. A second API adds 1 CPU and 512 MiB of requests. These sums exclude startup jobs, Kubernetes, the generator, page cache outside the containers and optional Umami. On this 64 GB host, keep the remaining capacity available during the baseline and measure how much the database, model and runner actually use.
-
-Both Nginx profiles start with two workers, 4,096 worker connections, a 64-connection upstream API keepalive cache per worker and a two-second proxy connect timeout. Nginx closes an idle upstream connection after three seconds and retires a reused connection after a request once its age reaches three seconds. During an ordinary API pod replacement, Kubernetes waits eight seconds for endpoint removal and connection turnover before sending TERM. The application then has its 30-second shutdown budget. The deliberate fault profile still removes a lease holder abruptly.
-
-CPU requests set scheduling and contention weights. The workstation profile permits CPU bursts. `ActiveProcessorCount` controls JVM ergonomics, and a native heap budget does not cap the process RSS. Count both Hikari pools and both sets of photo workers for two APIs. Keep the PgDog upstream pool fixed for the first comparison. Record requests and limits from the installed release, including host metrics, on every run. [Kubernetes resource management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) · [PostgreSQL resource settings](https://www.postgresql.org/docs/17/runtime-config-resource.html)
+Ordinary API replacement allows eight seconds for endpoints and upstream connections to drain before TERM, followed by a 30-second shutdown budget. Deliberate fault tests remove a lease holder abruptly.
 
 ### CPU clocks and optional RTX 3090 run
 
-The workstation has 16 physical Ryzen 9 5950X cores, 32 hardware threads and 64 GB RAM. The owner reports aggressive PBO with 4.4–4.6 GHz boost and a stable RTX 3090 configured at 1800 MHz. Keep the existing firmware, PBO, GPU, governor and cooling settings fixed across A/B runs. Record BIOS, kernel, governor, ambient conditions if available, and CPU frequency and temperature under sustained load. Keep gaming, rendering and unrelated compiles out of the measurement window. Reserve runner capacity or move the generator if it drops iterations. Record Mac power mode, CPU use and simulator activity separately.
+Keep firmware, power, cooling, CPU allocation and unrelated workloads stable. Record clock speed, temperatures, GPU utilization and generator drops. If the generator saturates, isolate it on complete physical cores or a separate wired host. [Original hardware notes and commands](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/runbooks/application-chart.md#cpu-clocks-and-optional-rtx-3090-run)
 
-On the Linux host, capture the CPU/SMT layout and identify any telemetry counters available on this kernel. Start sampling before warm-up and keep the timestamps with the request and queue series.
-
-```sh
-lscpu -e=CPU,CORE,SOCKET,NODE
-cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
-lsblk -o NAME,MODEL,ROTA,SIZE,FSTYPE,MOUNTPOINTS
-sensors
-# Where the AMD MSR counters are available, sample busy-core MHz over each interval.
-sudo turbostat --quiet --interval 5 --show Busy%,Bzy_MHz
-```
-
-If the generator is the bottleneck, select two complete physical cores and their SMT siblings from the actual topology for a controlled runner trial, or use a separate wired generator. Keep the CPU allocation identical across placements. Report a run curtailed by runner drops as a lower bound.
-
-Use the RTX 3090 immediately for synthetic moderation prototypes. The [context moderation prototype](../../scripts/moderation-prototype.py) compares a local model’s decisions with and without the image on the same examples. For infrastructure qualification, compare the fast fixture with the real CPU model, then use the same candidate, JPEG corpus, model weights, offered rates and warm-up on the GPU. On Linux with a compatible NVIDIA driver, Container Toolkit, K3s NVIDIA runtime and device plugin, build the CUDA variant, import it and confirm the node advertises one GPU. [K3s NVIDIA runtime](https://docs.k3s.io/advanced#nvidia-container-runtime-support) · [OpenModerate device selection](https://github.com/karammm/openmoderate-image-moderation/blob/5c2c734fe5774726237eeb19d28cacb6f08b386f/src/openmoderate/server/app.py)
+For infrastructure qualification, compare the fast fixture with the real CPU model, then use the same candidate, JPEG corpus, model weights, offered rates and warm-up on the GPU. On Linux with a compatible NVIDIA driver, Container Toolkit, K3s NVIDIA runtime and device plugin, build the CUDA variant, import it and confirm the node advertises one GPU. [K3s NVIDIA runtime](https://docs.k3s.io/advanced#nvidia-container-runtime-support) · [OpenModerate device selection](https://github.com/karammm/openmoderate-image-moderation/blob/5c2c734fe5774726237eeb19d28cacb6f08b386f/src/openmoderate/server/app.py)
 
 ```sh
 chart=config/benchmarks/workstation/chart
@@ -82,29 +59,14 @@ gpu=localhost/howuliking-openmoderate:1.1.6-cu132
 podman build --build-arg TORCH_WHEEL=cu132 -t "$gpu" config/openmoderate
 podman save --format docker-archive "$gpu" | sudo k3s ctr images import -
 kubectl --context "$BENCH_CONTEXT" get nodes -o 'custom-columns=NAME:.metadata.name,GPU:.status.allocatable.nvidia\.com/gpu'
-scripts/workstation-bench install -f "$chart/values-workstation.yaml" -f "$chart/values-rtx3090.yaml" --set-string nativeHost="$BENCH_MAC_IP"
+scripts/workstation-bench install -f "$chart/values-workstation.yaml" -f "$chart/values-rtx3090.yaml"
 kubectl --context "$BENCH_CONTEXT" -n howuliking-bench exec deploy/openmoderate -- python -c 'import torch; print(torch.cuda.get_device_name(), torch.ones(1,device="cuda").sum().item())'
 nvidia-smi --query-gpu=timestamp,name,clocks.current.graphics,temperature.gpu,power.draw,utilization.gpu,memory.used --format=csv -l 5
 ```
 
 The GPU overlay requests one GPU, selects the NVIDIA runtime and explicitly selects CUDA in OpenModerate. Verify a known image decision and watch the model process use GPU memory and compute during uploads. Record actual clocks, temperatures, driver, CUDA build, GPU utilization and errors during the sustained window. Keep one run with identical inputs on CPU. Report the change in both moderation latency and completed publications/s while the API stays within its targets. A cloud CPU deployment needs the CPU results for its capacity estimate. [NVIDIA telemetry](https://docs.nvidia.com/deploy/nvidia-smi/index.html)
 
-### Inspect moderation decisions before changing the policy
-
-For a synthetic **publication** rehearsal on one RTX 3090, layer `values-moderation-enforcement.yaml` over the workstation values and supply the private IP and matching text URL. It starts with one API replica, one photo worker, a CPU image endpoint and a GPU text endpoint. The observation-only overlay below exercises a different experiment. [Exact model, commands and Grafana checks](../research/moderation-model-selection.md)
-
-
-For the Java upload and shared-template trial, including Helm values and queries for comparing actual rejections with shadow reasons, use the [moderation prototype runbook](../research/moderation-prototype.md).
-
-Start a local Ollama server with the cached `gemma3:4b` model (use `ollama pull gemma3:4b` on first use). The prototype uses Python 3.10+, Pillow and Tesseract with English language data. It sends the fixtures to loopback and writes synthetic results under `.data/moderation-prototype/`. Run it from the repository root.
-
-```sh
-python3 scripts/moderation-prototype.py
-```
-
-Open the printed run directory. Start with `review.md` for the items that would be blocked, the policy reason, which checks flagged them and where the model disagreed with the fixture label. `decisions.jsonl` records each completed case as it finishes. `run.json` records the model digest, policy, enabled checks and run status. A failed check leaves the item undecided unless a successful check already supplied a block reason. A failed run exits nonzero.
-
-Edit a copy of the [trial policy](../../scripts/fixtures/moderation-prototype-policy.json), give it a new version and vary one rule at a time. Rerun with `--policy path/to/policy.json --compare path/to/prior-run` to see changed decisions and reasons. Keep good-faith discussion, family activities and generic teasing in the comparison alongside the harmful examples. Use `--cases path/to/cases.json` for a fresh labelled set. Each case takes a synthetic ID, title, question, expected reason and an optional sign (`card`) or local fixture image (`image`, relative to the case file). Use synthetic or appropriately licensed fixtures. Child-exploitation examples in this trial use harmless text or approved benign fixtures. Visual detection of sexual imagery and child exploitation requires separate qualification. These experiments are independent of real-user publication and reporting.
+For moderation changes, compare stored evidence on labeled synthetic uploads. Check handling of unavailable services and reviewer authorization. Keep experimental enforcement settings out of the invited site. [Moderation decision](../adr/done/0015-private-beta-moderation.md)
 
 ## Checking the existing Fedora private beta
 
@@ -212,12 +174,13 @@ The sender claims up to 25 deliveries at a time and calls Firebase `sendEach` wi
 
 Ship the Courier assets in the application chart and deploy the Java worker image for privacy copy. The chart checksum restarts Kratos to reload its in-memory templates. Activity and settings copy reach installed phones in the new mobile build.
 
+Run `node scripts/test-local-auth.mjs` with local Kratos, Mailpit and Spring. Verify both message formats, expiry, code submission and delivery timing. [Courier configuration](../../config/auth/kratos.yaml)
 
-The shared Courier configuration checks its queue every 500 ms. In a local comparison with the same branded templates, request-to-Mailpit P95 was 510 ms at 500 ms and 1,023 ms at the previous one-second interval. Each sample contained 36 sign-in messages. Run `node scripts/test-local-auth.mjs` with local Kratos, Mailpit and Spring to check both email formats, code submission and request-to-inbox timing. [Courier configuration](../../config/auth/kratos.yaml) · [Local auth check](../../scripts/test-local-auth.mjs)
+In Gmail for Android, open a synthetic message in light and dark mode. Check yellow digits (`#FFE600`) on the dark badge (`#211D13`). Keep all six digits in one text node and verify they copy together. Test keyboard suggestions separately on the target device.
 
 For delayed mail, check Loki with `{job="kratos"} |= "Unable to"`. The filter preserves known Courier template, SMTP connection and SMTP send failures as fixed messages. Investigate template errors in the deployed revision and use the private relay's acceptance, deferral and bounce records for transport failures. A template body error can fall back to plain text. Check the recipient inbox separately after SMTP acceptance. Record only timings and outcomes in shared evidence. [Kratos SMTP behavior](https://github.com/ory/kratos/blob/v26.2.0/courier/smtp_channel.go#L89-L149)
 
-In the local outage drill, Kratos logged the SMTP connection failure while Mailpit was stopped. After Mailpit restarted, the queued email arrived and its original code completed sign-in.
+After restoring mail delivery, verify the queued message arrives and its code still works.
 
 ## Invited workstation media
 

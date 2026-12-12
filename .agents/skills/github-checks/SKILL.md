@@ -1,12 +1,16 @@
 ---
 name: github-checks
-description: Run, monitor or diagnose development CI for how u liking? changes and reproduce checks in the current checkout.
+description: Inspect, monitor or troubleshoot GitHub Actions checks for a branch, commit or pull request.
 ---
 
-Use [Checks](../../../.github/workflows/checks.yml) for PRs and pushes to main. Run GitHub CLI from this checkout. Match the ref, head SHA and run attempt before reporting a result.
+From this checkout, identify the [Checks](../../../.github/workflows/checks.yml) run by branch, head SHA and attempt. For [Local auth smoke](../../../.github/workflows/auth-smoke.yml) substitute `auth-smoke.yml`.
 
-- Inspect with `gh pr checks PR` or `gh run list --workflow checks.yml --branch REF --limit 10`.
-- Only on request, dispatch with `gh workflow run checks.yml --ref REF` or retry with `gh run rerun RUN_ID --failed`. Confirm the run URL and status.
-- Watch with `gh run watch RUN_ID --exit-status` when asked to wait or a later step depends on completion. Otherwise take one snapshot.
-- Diagnose with `gh run view RUN_ID --log-failed`. Report the failing job, first actionable error and run link. Redact logs.
-- For local reproduction follow the workflow’s tool versions and [verification guide](../../../README.md#verify). Run backend containers on the Linux workstation. Release validation does not deploy.
+```sh
+gh pr checks "$PR"
+gh run list --workflow checks.yml --branch "$REF" --limit 5 --json databaseId,headSha,attempt,status,conclusion,url
+gh run view "$RUN_ID" --attempt "$ATTEMPT" --log-failed
+```
+
+Take one snapshot unless completion matters. To wait, use `gh run watch "$RUN_ID" --exit-status`. Report the run URL, failing job and first actionable error. Redact logs. [Local reproduction](../../../README.md#verify)
+
+Only on request, dispatch with `gh workflow run checks.yml --ref "$REF"` or retry with `gh run rerun "$RUN_ID" --failed`. Verify the new run or attempt.

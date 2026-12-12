@@ -6,6 +6,7 @@ const journeys = [
     ['ballot','Vote','Try a zero and leave another question unanswered. Review becomes available after every answer.'],
     ['ballotreview','Review ratings','Check what the host can see, then edit or submit the sample ballot.'],
     ['hostresult','Host results','Open a named ballot from a host’s result.'],
+    ['hostClosed','Closed host results','Compare the host’s two named ballots with the voter’s Closed below threshold view.'],
     ['below','Two ballots','A voter can read their own scores while the group average is still private.'],
     ['closed','Closed below threshold','Closing the round below three ballots keeps the group average private.'],
     ['missed','Voting ended','An invited friend who missed the vote gets a clear ending.']]},
@@ -15,7 +16,7 @@ const journeys = [
     ['audience','Private audience','Select a saved group and one of its members. Count the unique friends before sending.'],
     ['sending','Sending round','Compare the photo progress ring with the two send steps.'],
     ['pendingSend','Uncertain send','Check the existing attempt to recover its confirmed result.'],
-    ['sent','Round sent','The confirmation names the invited people. Reopen the round from My rounds.']]},
+    ['sent','Round sent','The confirmation shows how many friends were invited. Reopen the round from My rounds.']]},
   {name:'Friends & groups',start:['friends','groups','addFriend'],screens:[
     ['friends','Friends','Switch to Requests, accept River, then find River among your friends.'],
     ['groups','Groups','A named group has a headcount. Open it to review membership.'],
@@ -31,9 +32,13 @@ const journeys = [
     ['friendLink','Friend invitation','Follow a friend link through sign-in, then decide whether to accept River.'],
     ['templateLink','Shared template link','Sign in to see a shared set of prompts, then start a draft with them.'],
     ['unavailable','Unavailable link','A revoked invitation or a different account opens a neutral screen.']]},
-  {name:'Account & privacy',start:['settings','preferences','blocked'],screens:[
+  {name:'Account & privacy',start:['settings','preferences','download'],screens:[
     ['settings','Settings and privacy','Identity, notifications and safety each have a named destination.'],
     ['preferences','Notification settings','The device’s push status and the account’s category switches have separate sections.'],
+    ['download','Download my data','Request a sample archive with code 246810. Check its status to see how the private link arrives.'],
+    ['moderation','Moderation decisions','Open a removal and request a human review. Return to the list to check its status.'],
+    ['haptics','Haptic feedback','Choose an intensity and preview a pattern. This study shows the feedback without vibrating.'],
+    ['analytics','Product analytics','Allow measurement, then withdraw consent. Check the account status after each choice.'],
     ['blocked','Blocked accounts','Review an unblock action. The account will need a new friend request.'],
     ['changeEmail','Change email','Verify the current address, then the new one. Use the sample code 246810 for each step.'],
     ['diagnostics','Diagnostic sharing','Technical diagnostics and crash reports are independent choices.'],
@@ -54,13 +59,14 @@ const galleryAccents = {
   groups: 'lavender', activity: 'lavender', settings: 'lavender',
   members: 'lavender-detail', newGroup: 'lavender-detail', editGroup: 'lavender-detail', verifyCode: 'lavender-detail',
   changeEmail: 'lavender-detail', currentEmailCode: 'lavender-detail', newEmailCode: 'lavender-detail',
+  download: 'lavender-detail', moderation: 'lavender-detail', decision: 'lavender-detail', haptics: 'lavender-detail',
   diagnostics: 'lavender-detail', blocked: 'lavender-detail', unblockConfirm: 'lavender-detail', analytics: 'lavender-detail',
   deleteAccount: 'lavender-detail', setup: 'profile-detail', edit: 'profile-detail',
   bell: 'mint', preferences: 'mint-detail',
   templates: 'sky', newTemplate: 'sky-detail', editTemplate: 'sky-detail', preview: 'sky-detail', savedTemplate: 'sky-detail', sharedQuestions: 'sky-detail',
   draft: 'coral', sent: 'coral',
   audience: 'coral-detail', sending: 'coral-detail', pendingSend: 'coral-detail', ballot: 'coral-detail', ballotreview: 'coral-detail',
-  result: 'coral-detail', hostresult: 'coral-detail', below: 'coral-detail', closed: 'coral-detail', missed: 'coral-detail',
+  result: 'coral-detail', hostresult: 'coral-detail', hostClosed: 'coral-detail', below: 'coral-detail', closed: 'coral-detail', missed: 'coral-detail',
   unavailable: 'coral-detail', namedBallots: 'coral-detail', individual: 'coral-detail',
 };
 const queries = Array.from(document.querySelectorAll('.lanehead select'));
@@ -69,19 +75,25 @@ const themeButtons = Array.from(document.querySelectorAll('[data-mode]'));
 let journeyIndex = 0;
 let mode = 'mixed';
 const prompts = packs[0].prompts;
+const closedTitle='Friday night karaoke with friends';
+const hostBallots=[[4,5,4],[4,5,5],[4,4,3]];
+const mean=values=>values.reduce((sum,n)=>sum+n,0)/values.length;
+const roundAverage=ballots=>mean(ballots.flat());
 const summaryCards = (v, host, state) => {
-  if(host && v.committed) return result(v,true);
-  const count = state === 'closed' || state === 'below' ? 2 : v.count;
-  const visible = host || count >= 3;
-  const values = v.submitted || [4,5,4];
-  const scores = [4.0,4.7,4.0];
-  const subject = host ? 'Karaoke encore' : 'Friday night set';
-  return '<article class="receipt"><div class="result-photo"><img class="photo" src="'+photo+'" alt="Microphone on a karaoke stage">'+sticker('tape')+'</div><p class="meta">'+(host?'Hosted by you':'Hosted by Jules')+'</p><div class="occasion">'+subject+'</div><p class="sub">'+(state==='closed'?'Voting ended':'Closes Dec 4, 2026 at 10:00 pm')+'</p><div class="result-stats">'+
-    (visible?'<div><div class="meta">Overall average</div><span class="score">4.2<small> / 5</small></span></div>':'<div><div class="meta">Your ballot</div><strong>Saved</strong></div>')+
-    '<div><div class="meta">Participation</div>'+participation(count,5)+
+  if(state==='hostresult' && v.committed) return result(v,true);
+  const closed=state==='closed'||state==='hostClosed';
+  const count=closed||state==='below'?2:host?hostBallots.length:v.count;
+  const visible=host||count>=3;
+  const values=v.submitted||hostBallots[0];
+  const ballots=hostBallots.slice(0,count);
+  const scores=prompts.map((_,i)=>mean(ballots.map(b=>b[i])));
+  const subject=host?(closed?closedTitle:'Karaoke encore'):'Friday night set';
+  return '<article class="receipt"><div class="result-photo"><img class="photo" src="'+photo+'" alt="Microphone on a karaoke stage">'+sticker('tape')+'</div><p class="meta">'+(host?'Hosted by you':'Hosted by Jules')+'</p><div class="occasion">'+subject+'</div><p class="sub">'+(closed?'Voting ended':'2d 4h left')+'</p><div class="result-stats">'+
+    (visible?'<div><div class="meta">Overall average</div><span class="score">'+roundAverage(ballots).toFixed(1)+'<small> / 5</small></span></div>':'<strong>Your ballot · Saved</strong>')+
+    (visible?'<div><div class="meta">Participation</div>'+participation(count,5)+'</div>':'<strong>'+count+' of 5 voted</strong>')+'</div>'+
     (!visible?'<p class="hint">'+(state==='closed'?'Fewer than three friends voted. Group averages stay private.':'Group averages need three votes.')+'</p>':'')+
-    '</div></div></article>'+
-    (host?'<h3>Live results</h3>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join('')+row('View ballots','3 submitted','namedBallots','friends'):
+    '</article>'+
+    (host?'<h3>'+(closed?'Final results':'Live results')+'</h3>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join('')+row('View ballots',count+' submitted','namedBallots','friends'):
      '<h3>Your ratings</h3>'+prompts.map((q,i)=>read(q,values[i]+' / 5')).join('')+'<p class="hint">Jules can see your name and scores.</p>'+
      (visible?'<h3 class="section section-break">Group averages</h3>'+prompts.map((q,i)=>read(q,scores[i].toFixed(1)+' / 5')).join(''):''));
 };
@@ -104,7 +116,7 @@ const directoryExamples=[
  {id:'impressions',title:'First impressions',topic:'friends',prompts:packs[2].prompts,uses:0,tags:['Friends']},
 ];
 const directorySorts=['Best match','Newest','Top rated','Most used'];
-const directoryMinimumRatings=[0,1,1.5,2,2.5,3,3.5,4,4.5,5];
+const directoryMinimumRatings=[1,1.5,2,2.5,3,3.5,4,4.5,5];
 const currentTemplateSort=v=>v.query.trim()?(v.searchSort??(v.query.trim().startsWith('@')?1:0)):v.tab===2?v.favouriteSort:(v.discoverSort??v.defaultDirectorySort);
 const directoryFilterSummary=v=>[directorySorts[currentTemplateSort(v)],v.directoryMinRating&&v.directoryMinRating+'+ stars',...v.directoryTags].filter(Boolean).join(' · ');
 const directoryFilterActive=v=>Boolean(v.directoryMinRating)||(v.tab===2&&(v.directoryTags.length>0||currentTemplateSort(v)!==(v.query.trim()&&!v.query.trim().startsWith('@')?0:1)));
@@ -147,7 +159,7 @@ function galleryDirectory(v,q){
    p.id===v.personalTemplate?.id?'toggleOwnFavourite':'favouriteDirectory-'+p.id);
   const rating='<small class="directory-rating">'+directoryRating(v,p)+'</small>';
   const {count,average}=directoryStats(v,p);
-  const rateAction=open||p.id===v.personalTemplate?.id?'':v.directoryRatings.has(p.id)?'Edit your rating':'Rate template';
+  const rateAction=open||p.id===v.personalTemplate?.id?'':favourites?'View questions':v.directoryRatings.has(p.id)?'Edit your rating':'Rate template';
   const rateCue=rateAction?'<small class="directory-rate-action">'+rateAction+'</small>':'';
   const compact='<button class="directory-compact" data-act="'+action+'" '+attrs+'><span><strong>'+esc(p.title)+'</strong><small>'+
    questionCount(p)+' · '+uses+'</small>'+rating+rateCue+'</span><span class="highlight-art">'+templateArt(p)+'</span></button>';
@@ -156,13 +168,18 @@ function galleryDirectory(v,q){
    (rank?templateHighlight(p,rank,action,p.author?'@'+p.author:'',attrs,{
     uses,rating:(favourites?'':rating)+rateCue,edgeChevron:true,expanded:open
    }):favourites?smallPack(p,action,[sort===3?uses:count?'Template rating '+average.toFixed(1)+' out of 5':'',rateAction].filter(Boolean).join(' · '),attrs):compact)+heart+chevron+'</div>'+
-   (open?directoryRatingSection(v,p)+templateQuestions(p)+directoryPreviewActions(v,p):'')+'</article>';
+   (open?templateQuestions(p)+directoryPreviewActions(v,p)+directoryRatingSection(v,p):'')+'</article>';
  }).join('');
  return results?'<p class="section section-break">'+(favourites?'Favourited listings':'From the directory')+'</p>'+results:
   notice(favourites?'No matching favourites.':'No matching templates.')+
   (q||v.directoryTags.length||v.directoryMinRating||directoryFilterActive(v)?button('Clear search and filters','clearDirectoryFilters','secondary'):'');
 }
+function filterHeading(label,choices){
+ return '<div class="filter-heading"><h4>'+label+'</h4><div class="mock-tags">'+choices+'</div></div>';
+}
 function templateSortDialog(v){
+ const ratingChoice=value=>button(value?value+'+ stars':'Any rating','directoryMinRating-'+value,'secondary filter-chip',
+   'aria-pressed="'+(value===(v.directoryMinRating??0))+'"');
  const sort=currentTemplateSort(v),descriptions=['Exact title matches come first. Available only for title searches.','Shows the most recently listed templates first.',
   'Ranks rated templates by their average and number of ratings.','Shows templates with the most measured round uses first.'];
  return '<div class="template-overlay"><div class="template-dialog directory-filter-dialog" role="dialog" aria-modal="true" aria-label="Filter and sort">'+
@@ -172,15 +189,14 @@ function templateSortDialog(v){
    (sort===i?'checked ':'')+(!i&&(!v.query.trim()||v.query.trim().startsWith('@'))?'disabled':'')+'></label>').join('')+'</div>'+
   '<p class="sub directory-sort-description">'+descriptions[sort]+'</p>'+
   (v.tab===2?'':button('Set as my default','saveDirectoryDefault','secondary',sort?'':'disabled'))+
-  '<section class="directory-tag-section"><h4>Minimum rating</h4><div class="mock-tags">'+directoryMinimumRatings.map(value=>
-   button(value?value+'+ stars':'Any rating','directoryMinRating-'+value,'secondary filter-chip',
-    'aria-pressed="'+(value===(v.directoryMinRating??0))+'"')).join('')+'</div></section>'+
+  '<section class="directory-tag-section">'+filterHeading('Minimum rating',ratingChoice(0))+
+  '<div class="mock-tags rating-options">'+directoryMinimumRatings.map(ratingChoice).join('')+'</div></section>'+
   '<section class="directory-tag-section"><div class="spaced"><h4>Filter by tag</h4><span class="sub">'+v.directoryTags.length+' of 3 selected</span></div>'+
   directoryTagGroups.map(([group,tags])=>'<p class="sub">'+group+'</p><div class="mock-tags">'+tags.map(tag=>{
    const active=v.directoryTags.includes(tag);
    return button(icon(active?'check':tag.toLowerCase())+tag,'directoryTag-'+tag,'secondary filter-chip','aria-pressed="'+active+'"'+
     (!active&&v.directoryTags.length===3?' disabled':''));
-  }).join('')+'</div>').join('')+'</section></div><div class="form-actions">'+button('Done','closeDirectorySort','ghost')+'</div></div></div>';
+  }).join('')+'</div>').join('')+'</section></div><div class="form-actions">'+button('Done','closeDirectorySort','secondary')+'</div></div></div>';
 }
 function eventRow(person,label,detail,action,when){
   return '<button class="eventrow" data-act="'+action+'">'+avatar(person)+'<span><strong>'+esc(label)+'</strong><small>'+esc(detail)+'</small>'+
@@ -195,18 +211,27 @@ function stepList(steps,active){
       (detail?'<small>'+esc(detail)+'</small>':'')+'</span></li>';
   }).join('')+'</ol>';
 }
-function invite(v){return '<article class="photo-poster"><img src="'+photo+'" alt="A microphone on the karaoke stage">'+sticker('tape')+'<div class="poster-copy"><p class="meta">Jules invited you</p><h3>Friday night set</h3><p class="sub">3 questions · Closes Dec 4, 2026 at 10:00 pm</p>'+button('Vote now','ballot')+'</div></article>';}
-function hostedRound(title, count, invited, time, action){
-  return '<article class="hosted-round"><button class="hosted-link" data-act="'+action+'" aria-label="'+esc([title,time?'Open':'Closed',count+' of '+invited+' voted',time].filter(Boolean).join(', '))+'"></button>'+
+function invite(v){return '<article class="photo-poster"><img src="'+photo+'" alt="A microphone on the karaoke stage">'+sticker('tape')+'<div class="poster-copy"><p class="meta">Jules invited you</p><h3>Friday night set</h3><p class="sub">3 questions · 2d 4h left</p>'+button('Vote now','ballot')+'</div></article>';}
+function hostedRound(title, count, invited, time, action, score){
+  const average=score==null?'No ratings yet':'Average '+score.toFixed(1)+' / 5';
+  return '<article class="hosted-round"><button class="hosted-link" data-act="'+action+'" aria-label="'+esc([title,time?'Open':'Closed',count+' of '+invited+' voted',time,average].filter(Boolean).join(', '))+'"></button>'+
     '<div class="hosted-copy" aria-hidden="true"><div class="hosted-title"><strong>'+esc(title)+'</strong><span class="hosted-status'+(time?' open':'')+'">'+(time?'Open':'Closed')+'</span></div>'+
-    '<small><b>'+count+'</b> of <b>'+invited+'</b> voted'+(time?' · '+esc(time):'')+'</small></div>'+
+    '<small><b>'+count+'</b> of <b>'+invited+'</b> voted'+(time?' · '+esc(time):'')+'</small><strong class="hosted-average">'+average+'</strong></div>'+
     button(icon('down'),'roundOptions-'+action,'hosted-options','aria-label="Options for '+esc(title)+'"')+
     '<img class="hosted-thumbnail" src="'+photo+'" alt=""></article>';
 }
 const homeStatuses = ['Open','Closed','All'];
 const homeSorts = [['Newest first','Oldest first','Earliest deadline'],['Newest first','Highest participation','Highest average']];
 const homeDefaults = [{status:'Open',sort:0},{status:'All',sort:0,period:'',hidden:false}];
-const homePeriods = ['','2026','November 2026','December 2026'];
+const homePeriods = ['','2026',...Array.from({length:12},(_,month)=>
+  new Date(2026,month,1).toLocaleString('en',{month:'long',year:'numeric'}))];
+function homeDateFilters(period){
+  const chip=(label,index,selected)=>button(label,'homePeriod-'+index,'secondary filter-chip','aria-pressed="'+selected+'"');
+  const year=filterHeading('Year',chip('All years',0,!period)+chip('2026','year',Boolean(period)));
+  const months=filterHeading('Month',chip('All months',1,period==='2026'))+'<div class="mock-tags">'+
+    homePeriods.slice(2).map((month,i)=>chip(month.slice(0,3),i+2,period===month)).join('')+'</div>';
+  return '<div class="filter-break">'+year+(period?months:'')+'</div>';
+}
 function homeFilterSummary(v){
   const {status,sort,period,hidden}=v.homeFilters[v.homeTab];
   return [status!==homeDefaults[v.homeTab].status?(status==='All'?'Open and closed':status+' only'):'',
@@ -220,20 +245,20 @@ function homeFilterDialog(v){
       'secondary filter-chip','aria-pressed="'+(status===draft.status)+'"')).join('')+'</div>'+
     '<h4 class="filter-break">Sort by</h4><div class="choice-list">'+homeSorts[v.homeTab].map((sort,index)=>
       '<label class="pick"><span>'+sort+'</span><input type="radio" name="home-sort-'+v.key+'" data-home-sort="'+index+'" '+(index===draft.sort?'checked':'')+'></label>').join('')+'</div>'+
-    (v.homeTab?'<h4 class="filter-break">Date</h4><div class="mock-tags">'+homePeriods.map((period,index)=>
-      button(period||'All years','homePeriod-'+index,'secondary filter-chip','aria-pressed="'+(period===draft.period)+'"')).join('')+'</div>'+
+    (v.homeTab?homeDateFilters(draft.period)+
       '<div class="filter-break"><label class="pick"><span>Include hidden rounds</span><input type="checkbox" data-home-hidden '+(draft.hidden?'checked':'')+'></label></div>':'')+
     '</div><div class="home-filter-actions filter-break">'+button('Reset','resetHomeFilters','ghost')+button('Apply filters','applyHomeFilters')+'</div></div></div>';
 }
 function homeResults(v){
   const {status,sort,period,hidden}=v.homeFilters[v.homeTab];
   const title=v.committed?.title??'Karaoke encore';
-  const closedTitle='Friday night karaoke with friends';
+  const openAverage=v.committed?null:roundAverage(hostBallots);
+  const closedAverage=roundAverage(hostBallots.slice(0,2));
   const entries=v.homeTab?[
-    {title,status:'Open',period:'December 2026',participation:v.committed?0:0.6,average:v.committed?0:4.2,action:'hostresult',
-      html:hostedRound(title,v.committed?0:3,v.committed?.to.length??5,'2d 4h left','hostresult')},
-    {title:closedTitle,status:'Closed',period:'November 2026',participation:0.4,average:4.5,action:'closed',
-      html:hostedRound(closedTitle,2,5,undefined,'closed')},
+    {title,status:'Open',period:'December 2026',participation:v.committed?0:0.6,average:openAverage,action:'hostresult',
+      html:hostedRound(title,v.committed?0:3,v.committed?.to.length??5,'2d 4h left','hostresult',openAverage)},
+    {title:closedTitle,status:'Closed',period:'November 2026',participation:0.4,average:closedAverage,action:'hostClosed',
+      html:hostedRound(closedTitle,2,5,undefined,'hostClosed',closedAverage)},
   ]:[
     ...(!v.submitted?[{title:'Friday night set',host:'Jules',status:'Open',html:invite(v)}]:[]),
     {title:'Throwback playlist',host:'Jules',status:'Closed',html:eventRow('Jules','Throwback playlist','Hosted by Jules · Voting ended','missed')},
@@ -263,10 +288,11 @@ function homeResults(v){
 }
 function home(v){
   const title=v.committed?.title??'Karaoke encore';
-  const closedTitle='Friday night karaoke with friends';
-  const options=v.roundOptions?'<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Hide round?">'+
-    '<h3>Hide round?</h3><p class="sub">'+esc(v.roundOptions==='closed'?closedTitle:title)+' will be hidden from My rounds.</p>'+
-    button('Hide round','hideHostedRound')+button('Cancel','cancelRoundOptions','ghost')+'</div></div>':'';
+  const restore=v.hiddenHosted.has(v.roundOptions);
+  const label=restore?'Show round':'Hide round';
+  const options=v.roundOptions?'<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="'+label+'?">'+
+    '<h3>'+label+'?</h3><p class="sub">'+esc(v.roundOptions==='hostClosed'?closedTitle:title)+(restore?' will appear in My rounds again.':' will be hidden from My rounds.')+'</p>'+
+    button(label,'toggleHostedRound')+button('Cancel','cancelRoundOptions','ghost')+'</div></div>':'';
   const summary=homeFilterSummary(v);
   return searchControls(v.homeTab?'Search rounds':'Search invitations','homeSearch',v.homeSearches[v.homeTab],
     button(icon('settings'),'openHomeFilters','search-filter','aria-label="'+(summary?'Filters applied':'Filters')+'" aria-pressed="'+Boolean(summary)+'"'),
@@ -290,7 +316,7 @@ function earlierNotifications(v){
 }
 function formField(v,label,value,key){
  const error=v.fieldErrors[key],id=v.key+'-'+key+'-error';
- const attributes=(key==='sampleCode'||key==='addressCode')?'inputmode="numeric" autocomplete="one-time-code" maxlength="6"':
+ const attributes=(key==='sampleCode'||key==='addressCode'||key==='downloadCode')?'inputmode="numeric" autocomplete="one-time-code" maxlength="6"':
   key==='templateDescription'?'maxlength="160"':'maxlength="120"';
  return '<label class="field">'+esc(label)+'<input data-field="'+key+'" value="'+esc(value)+'" '+attributes+
    (error?' aria-invalid="true" aria-describedby="'+id+'"':'')+'></label>'+
@@ -309,7 +335,7 @@ function voting(v,review){
       const val=v.votes[i];
       if(review)return read(q,val===null?'Unanswered':val+' / 5');
       return '<section class="ballot-row"><div class="spaced"><h3>'+q+'</h3><span class="meta">'+(val===null?'Unanswered':'')+'</span></div><div class="scale" role="group" aria-label="'+q+'">'+[0,1,2,3,4,5].map(n=>button(n===0?'0':icon('star'),'vote-'+i+'-'+n,n===0?'zero':n<=val?'filled':'','aria-label="'+n+' out of 5 for '+q+'" aria-pressed="'+(val===n)+'"')).join('')+'</div></section>';
-    }).join('')+(review?notice('Jules can see your name and scores.')+button('Submit ratings','submitSample','primary',complete?'':'disabled')+button('Edit ratings','editVotes','secondary'):button('Review ratings','ballotreview','primary',complete?'':'disabled'));
+    }).join('')+(review?'<p><strong>Jules</strong> can see your name and scores.</p>'+button('Submit ratings','submitSample','primary',complete?'':'disabled')+button('Edit ratings','editVotes','secondary'):'<p class="hint">'+v.votes.filter(x=>x!==null).length+' of '+v.votes.length+' rated</p>'+button('Review ratings','ballotreview',complete?'primary':'secondary',complete?'':'disabled'));
 }
 const identityCard=() => '<div class="joinposter"><span class="word">how u liking<b>?</b></span>'+sticker('star')+'<p>Rate things and experiences with friends.</p></div>';
 function groupDetail(v,editing){
@@ -321,7 +347,7 @@ function groupDetail(v,editing){
 function groupEditor(v,label,name){
  return banner(label,'group-sticker')+field('Group name',name,'groupName')+'<div class="group-editor-members">'+contentGroup('Members',
   eligiblePeople(v).map(p=>pickRow('member-'+p,p,'',v.groupEdits.has(p))).join(''))+'</div>'+
-  '<div class="form-actions">'+button('Save group','saveGroup','primary',name.trim()?'':'disabled')+'</div>';
+  '<div class="form-actions"><p class="hint" data-member-total>'+v.groupEdits.size+' selected</p>'+button('Save group','saveGroup','primary',name.trim()?'':'disabled')+'</div>';
 }
 function lookupResult(v){
  const handle=v.lookup.trim().toLowerCase().replace(/^@/,'');
@@ -357,10 +383,10 @@ function templateEditor(v){
    'aria-pressed="'+v.templateTags.includes(tag)+'"')).join('')+'</div>':v.templateTags.length?'<p class="sub">'+v.templateTags.map(esc).join(' · ')+'</p>':'');
  return glyphBanner(editing?'Edit template':'New template','sheets')+'<div class="template-form">'+formField(v,'Name (required)',v.templateName,'templateName')+
   templateGroup('Questions','<div>'+questionFields(v,'templateQ',v.templateQuestions)+button(icon('plus')+'Add a question','addTemplateQ','secondary',v.templateQuestions.length>=10?'disabled':'')+'</div>')+
-  templateGroup('Save location','<div class="choice-list">'+rows+'</div>'+(editing&&v.personalTemplate.storage==='Listed publicly'?'<p class="sub">Changing the questions creates a new edition with its own ratings.</p>':''))+
+  templateGroup('Save location and visibility','<div class="choice-list">'+rows+'</div>'+(editing&&v.personalTemplate.storage==='Listed publicly'?'<p class="sub">Changing the questions creates a new edition with its own ratings.</p>':''))+
   templateGroup('Description and tags',((listed||v.showTemplateDetails)?'<div class="template-metadata">'+detailFields+'</div>':'')+
    (listed?'':button(v.showTemplateDetails?'Hide description and tags':icon('plus')+'Add description or tags','toggleTemplateDetails',v.showTemplateDetails?'ghost':'secondary')))+
-  '<div class="form-actions">'+button(icon('check')+'Save template','saveTemplate')+'</div></div>';
+  '<div class="form-actions">'+button(icon('check')+(listed?'Save to public directory':'Save template'),'saveTemplate')+'</div></div>';
 }
 function savedTemplate(v){
  const t=v.savedDirectoryCopy??v.personalTemplate;
@@ -407,15 +433,48 @@ function closingDialog(v){
  const date=v.closingChoice==='date';
  return '<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Voting closes">'+
   '<header><h3>Voting closes</h3></header>'+switcher(['Timer','Date and time'],Number(date),'closingMode-')+
-  (date?'<p class="sub">Close in</p><div class="closing-shortcuts">'+
+  (date?'<p class="sub">From now</p><div class="closing-shortcuts">'+
    [[15,'15 min'],[60,'1 hour'],[1440,'1 day'],[10080,'7 days']].map(([n,label])=>button(label,'closingShortcut-'+n,'secondary')).join('')+'</div>'+
    '<label class="field filter-break">Local date and time<input type="datetime-local" data-closing-date value="'+esc(v.closingDate)+'" min="'+closingShortcut(0)+'" required></label>':
    '<p class="sub">The timer starts when the round is published.</p><div class="closing-fields">'+
    v.closingParts.map((n,i)=>'<label class="field">'+['Days','Hours','Minutes'][i]+
     '<input type="number" min="0" max="'+[14,23,59][i]+'" step="1" value="'+esc(n)+'" data-closing-part="'+i+'"></label>').join('')+
-   '</div><div class="closing-shortcuts filter-break">'+
+   '</div><p class="sub">Add time</p><div class="closing-shortcuts">'+
    [[5,'5 min'],[15,'15 min'],[60,'1 hour'],[180,'3 hours']].map(([n,label])=>button('+'+label,'addClosingTime-'+n,'secondary')).join('')+'</div>')+
   '<p class="sub" data-closing-error></p><div class="form-actions">'+button(date?'Set closing time':'Set timer','saveClosing')+'</div>'+button('Cancel','cancelClosing','ghost')+'</div></div>';
+}
+const patterns=['Photo uploads','Vote confirmations','In-app notifications','Round celebrations'];
+function preference(label,detail,attrs,on){
+ return '<label class="pick"><span>'+label+(detail?'<small>'+esc(detail)+'</small>':'')+'</span><input type="checkbox" role="switch" '+attrs+(on?' checked':'')+'></label>';
+}
+function phoneSettings(v){
+ const categories=[
+  ['Friend activity','New requests and when someone accepts yours'],
+  ['Round invites','Invitations and reminders from the host to vote'],
+  ['Round and moderation updates','Round delivery, voting milestones, moderation decisions, and appeal results']
+ ];
+ return banner('Notification settings','bell-sticker')+
+  '<p class="hint">Open the bell on Home to see friend requests, acceptances, and round updates in the app.</p>'+
+  contentGroup('This phone',preference('Phone alerts',v.alerts?'On for this account on this phone.':'Off on this phone.','data-alerts',v.alerts))+
+  contentGroup('Account preferences','<p class="hint">These choices apply to every phone where you turn on alerts for this account.</p>'+
+    categories.map(([label,detail],i)=>preference(label,detail,'data-pref="'+i+'"',v.pref[i])).join(''),true);
+}
+function hapticSettings(v){
+ return glyphBanner('Haptic feedback','haptics')+
+  preference('In-app haptics','These settings apply on this device.','data-haptics',v.haptics)+
+  '<fieldset class="pattern-options" '+(v.haptics?'':'disabled')+'>'+
+  contentGroup('Intensity',switcher(['Light','Medium','Strong'],v.intensity,'strength-'),true)+
+  contentGroup('Haptic patterns',patterns.map((label,i)=>'<div class="pattern-row">'+
+   preference(label,'','data-pattern="'+i+'"',v.patterns[i])+button('Try','previewPattern-'+i,'smallbtn','aria-label="Try '+label+'"')+'</div>').join(''),true)+
+  '<div role="status" class="hint">'+(v.previewPattern!==null?patterns[v.previewPattern]+' · '+['Upload progress','One tap','Two pulses','Three pulses'][v.previewPattern]:'')+'</div></fieldset>';
+}
+function dataDownload(v){
+ const heading=glyphBanner('Download my data','sheets');
+ if(v.download==='ready')return heading+notice('Open the download link in your email.');
+ if(v.download==='pending')return heading+notice('We’re preparing your download. We’ll email you and notify you here when it’s ready.')+button('Check status','checkDownload','secondary');
+ return heading+'<p class="sub">Get a ZIP with selected app records and photos you uploaded.</p>'+
+  (v.download==='code'?formField(v,'GDPR data download code sent to '+v.email,v.downloadCode,'downloadCode')+
+   button('Confirm request','confirmDownload')+button('Resend code','requestDownload','secondary'):button('Request download','requestDownload'));
 }
 function galleryScreen(v,s){
  switch(s){
@@ -424,15 +483,15 @@ function galleryScreen(v,s){
  case 'bell':return notifications(v);
  case 'ballot':return voting(v,false);
  case 'ballotreview':return voting(v,true);
- case 'result':case 'hostresult':case 'below':case 'closed':return summaryCards(v,s==='hostresult',s);
- case 'missed':return title('Voting ended')+notice('This round closed before you submitted a ballot.')+button('Back to Home','tab-home','secondary');
- case 'namedBallots':return title('Submitted ballots')+['Milo Park','Sam','Noor'].map((p,i)=>eventRow(p,p,'Submitted','personBallot-'+i)).join('');
- case 'individual':return title(v.selectedPerson)+'<p class="sub">Karaoke encore · Submitted ballot</p>'+prompts.map((p,i)=>read(p,v.personScores[i]+' / 5')).join('');
- case 'friends':return banner('Friends','friend-sticker')+switcher(['Your friends','Requests'],v.friendsTab,'fr-')+button('Add friends','addFriend')+(v.friendsTab?requests(v):items(eligiblePeople(v)));
+ case 'result':case 'hostresult':case 'hostClosed':case 'below':case 'closed':return summaryCards(v,s==='hostresult'||s==='hostClosed',s);
+ case 'missed':return title('Voting ended')+'<p class="sub">This round closed before you voted.</p>'+button('Back to Home','tab-home');
+ case 'namedBallots':return title('Submitted ballots')+['Milo Park','Sam','Noor'].slice(0,v.stack.includes('hostClosed')?2:3).map((p,i)=>eventRow(p,p,'Submitted','personBallot-'+i)).join('');
+ case 'individual':return title(v.selectedPerson)+'<p class="sub">'+(v.stack.includes('hostClosed')?closedTitle:'Karaoke encore')+' · Submitted ballot</p>'+prompts.map((p,i)=>read(p,v.personScores[i]+' / 5')).join('');
+ case 'friends':return banner('Friends','friend-sticker')+switcher(['Your friends','Requests'],v.friendsTab,'fr-')+button('Add friends','addFriend','primary compact-create')+(v.friendsTab?requests(v):items(eligiblePeople(v)));
  case 'requestDetail':return title('Friend request')+avatar('River')+'<h3>River</h3><p class="sub">@river</p>'+button('Accept request','resolve-accept')+button('Decline request','resolve-decline','secondary');
  case 'addFriend':return banner('Add friends','friend-sticker')+searchControls('Name or username','lookup',v.lookup)+'<div data-lookup-result aria-live="polite">'+lookupResult(v)+'</div>'+
-    '<div class="form-actions">'+button('Share invite link','shareFriendLink','share-link')+'<div data-share-feedback role="status"></div></div>';
- case 'groups':return banner('Groups','group-sticker')+button('New group','newGroup')+v.savedGroups.map((g,i)=>'<button class="groupTile" data-act="group-'+i+'"><span><strong>'+esc(g.name)+'</strong><small>'+g.members.length+' members</small></span>'+icon('chev')+'</button>').join('');
+    '<div class="form-actions">'+button(icon('share')+'Share invite link','shareFriendLink','secondary')+'<div data-share-feedback role="status"></div></div>';
+ case 'groups':return banner('Groups','group-sticker')+button('New group','newGroup','primary compact-create')+v.savedGroups.map((g,i)=>'<button class="groupTile" data-act="group-'+i+'"><span><strong>'+esc(g.name)+'</strong><small>'+g.members.length+' members</small></span>'+icon('chev')+'</button>').join('');
  case 'members':return groupDetail(v,false);
  case 'editGroup':return groupDetail(v,true);
  case 'newGroup':return groupEditor(v,'New group',v.groupName);
@@ -444,7 +503,7 @@ function galleryScreen(v,s){
  case 'sharedQuestions':{
   const p=v.sharedDirectoryTemplate??directoryExamples[0];
   return title('Shared template')+cover(p)+(p.author?'<p class="sub">@'+esc(p.author)+'</p>':'')+
-   '<p class="sub directory-rating">'+directoryRating(v,p)+'</p>'+directoryRatingSection(v,p)+templateQuestions(p)+directoryPreviewActions(v,p);
+   '<p class="sub directory-rating">'+directoryRating(v,p)+'</p>'+templateQuestions(p)+directoryPreviewActions(v,p)+directoryRatingSection(v,p);
  }
  case 'pendingSend':return title('Delivery unconfirmed')+'<img class="photo" src="'+photo+'" alt="Photo from the pending round"><h3>Friday night set</h3>'+notice('We couldn’t confirm whether your round was sent.')+button('Check delivery','checkSend');
  case 'sending':return title('Sending round')+'<div class="sending-photo"><img class="photo" src="'+photo+'" alt="Round photo">'+
@@ -457,25 +516,40 @@ function galleryScreen(v,s){
  case 'unavailable':return title('Round unavailable')+'<div class="error-recovery">'+
    warningCopy('Open the link with the account your friend invited, or ask them for a new invitation.')+
    button('Go to Home','tab-home','secondary')+'</div>';
- case 'settings':return title('Settings and privacy')+(v.emailChanged?notice('Email changed.'):'')+
-  contentGroup('Account',row('Edit profile','','edit','person')+row('Change email','','changeEmail')+row('Notification settings','','preferences','bell'))+
-  contentGroup('Privacy',row('Blocked accounts','','blocked')+row('Diagnostic sharing','','diagnostics')+row('Product analytics','','analytics'),true)+
-  '<div class="form-actions">'+button('Delete account','deleteAccount','warnBtn','data-danger')+'</div>';
- case 'blocked':return title('Blocked accounts')+(v.unblocked?notice('No blocked accounts.'):eventRow('Kai','Kai','@kai · Blocked','unblockConfirm'));
+ case 'settings':return glyphBanner('Settings and privacy','settings')+'<p class="sub">'+esc(v.email)+'</p>'+(v.emailChanged?notice('Email changed.'):'')+
+  contentGroup('Account',row('Edit profile','','edit','person')+row('Change email','','changeEmail','mail')+
+    row('Notification settings','','preferences','bell')+row('Haptic feedback','','haptics','haptics'))+
+  contentGroup('Privacy',row('Download my data','','download','mail')+row('Moderation decisions','','moderation','info')+
+    row('Blocked accounts','','blocked','blocked')+row('Diagnostic sharing','','diagnostics','diagnostics')+row('Product analytics','','analytics','analytics'),true)+
+  contentGroup('Support',['Help and support','Privacy policy','Terms of Use'].map(label=>'<div class="readrow">'+label+'</div>').join(''),true)+
+  '<div class="form-actions">'+button('Sign out','sampleSignOut','secondary')+button('Delete account','deleteAccount','warnBtn','data-danger')+'</div>';
+ case 'preferences':return phoneSettings(v);
+ case 'download':return dataDownload(v);
+ case 'haptics':return hapticSettings(v);
+ case 'moderation':return glyphBanner('Moderation decisions','info')+row('Open mic night',v.appealed?'Round · Appeal awaiting review':'Round · Removed','decision','info');
+ case 'decision':return glyphBanner('Open mic night','info')+
+  (v.appealed?notice('Round · Appeal awaiting review'):'<h3>Round · Removed</h3><p class="sub">Personal information in the round title.</p>'+
+    '<label class="field">Explanation (optional)<textarea maxlength="1000"></textarea></label>'+button('Request review','submitAppeal'));
+ case 'blocked':return glyphBanner('Blocked accounts','blocked')+(v.unblocked?notice('No blocked accounts.'):eventRow('Kai','Kai','@kai · Blocked','unblockConfirm'));
  case 'unblockConfirm':return title('Unblock Kai?')+notice('Either of you can send a new friend request after unblocking.')+button('Unblock','unblockSample')+button('Keep blocked','back','secondary');
- case 'changeEmail':return title('Change email')+formField(v,'New email address',v.nextEmail,'nextEmail')+'<div class="form-actions">'+button('Send verification codes','changeCodes')+'</div>';
+ case 'changeEmail':return glyphBanner('Change email','mail')+'<p class="sub">You’ll need access to both inboxes.</p>'+formField(v,'New email address',v.nextEmail,'nextEmail')+'<div class="form-actions">'+button('Send verification codes','changeCodes')+'</div>';
  case 'currentEmailCode':
  case 'newEmailCode':{
    const current=s==='currentEmailCode';
-   return title('Change email')+stepList([{label:'Verify current email',detail:current?'':v.email},{label:'Verify new email'}],current?0:1)+
+   return glyphBanner('Change email','mail')+stepList([{label:'Verify current email'},{label:'Verify new email'}],current?0:1)+
      '<p class="sub">Enter the code sent to '+esc(current?v.email:v.nextEmail)+'.</p>'+
      formField(v,current?'Code for current email':'Code for new email',v.addressCode,'addressCode')+
      '<div class="form-actions">'+(v.resentEmailCode?notice('A new code is on its way.'):'')+
-     button('Verify email','verifyAddress')+button('Send another code','resendAddressCode','secondary')+'</div>';
+     button('Verify email','verifyAddress')+button('Resend code','resendAddressCode','secondary')+'</div>';
  }
- case 'diagnostics':return title('Diagnostic sharing')+['App diagnostics','Crash reports'].map((x,i)=>'<div class="diagnostic-choice"><label class="pick"><span>'+x+'</span><input type="checkbox" data-localtoggle="'+i+'" '+(v.diag[i]?'checked':'')+'></label></div>').join('');
- case 'analytics':return title('Product analytics')+notice('Allow measurement of product use for this account. Turn it off to erase linked measurements.')+'<div class="form-actions">'+button(v.analytics?'Turn off and erase analytics':'Allow analytics','toggleAnalytics','secondary')+'</div>';
- case 'deleteAccount':return title('Delete account')+notice('Deleting your account removes your profile, rounds and ratings. The app asks you to verify your identity first.')+button('Keep account','settings','secondary')+'<p class="hint">Identity verification and deletion are outside this sample.</p>';
+ case 'diagnostics':return glyphBanner('Diagnostic sharing','diagnostics')+
+  preference('App diagnostics','Share technical details about session, API and photo transfer failures for up to 14 days.','data-localtoggle="0"',v.diag[0])+
+  preference('Crash reports','Share the app stack, build and operating system after a crash for up to 14 days.','data-localtoggle="1"',v.diag[1]);
+ case 'analytics':return glyphBanner('Product analytics','analytics')+notice(v.analytics?'On for this account.':'Off for this account.')+
+  '<p class="sub">Across your phones, we measure selected actions, rounds, votes, notification delivery and opens. Using a listed template contributes to its public use count.</p>'+
+  '<p class="sub">Linked events last up to 90 days. Your contribution total stays until you withdraw. Turning this off erases linked analytics across your phones.</p>'+
+  '<div class="form-actions">'+button(v.analytics?'Turn off and erase analytics':'Allow analytics','toggleAnalytics','secondary')+'</div>';
+ case 'deleteAccount':return glyphBanner('Delete account','delete')+notice('Deleting your account removes your profile, rounds and ratings. The app asks you to verify your identity first.')+button('Keep account','settings','secondary')+'<p class="hint">Identity verification and deletion are outside this sample.</p>';
  case 'activity':return glyphBanner('Your activity','time')+eventRow('Jules','Friday night set','Jules · Your ratings saved','result');
  default:return undefined;
  }
@@ -524,7 +598,7 @@ function galleryAction(v,action){
  }
  if(action.startsWith('personBallot-')){
    const i=Number(action.split('-')[1]);v.selectedPerson=['Milo Park','Sam','Noor'][i];
-   v.personScores=[[4,5,4],[4,5,5],[4,4,3]][i];go(v,'individual');return true;
+   v.personScores=hostBallots[i];go(v,'individual');return true;
  }
  if(action==='openHomeFilters'){
    v.homeFilterDraft={...v.homeFilters[v.homeTab]};render(v);
@@ -539,12 +613,13 @@ function galleryAction(v,action){
  if(action==='resetHomeFilters'||action.startsWith('homeStatus-')||action.startsWith('homePeriod-')){
    if(action==='resetHomeFilters')v.homeFilterDraft={...homeDefaults[v.homeTab]};
    if(action.startsWith('homeStatus-'))v.homeFilterDraft.status=action.slice('homeStatus-'.length);
-   if(action.startsWith('homePeriod-'))v.homeFilterDraft.period=homePeriods[Number(action.slice('homePeriod-'.length))];
+   if(action==='homePeriod-year')v.homeFilterDraft.period||='2026';
+   else if(action.startsWith('homePeriod-'))v.homeFilterDraft.period=homePeriods[Number(action.slice('homePeriod-'.length))];
    render(v);v.el.querySelector('[data-act="'+action+'"]').focus({preventScroll:true});return true;
  }
  if(action.startsWith('roundOptions-')){v.roundOptions=action.slice('roundOptions-'.length);render(v);return true;}
- if(action==='hideHostedRound'||action==='cancelRoundOptions'){
-   if(action==='hideHostedRound')v.hiddenHosted.add(v.roundOptions);
+ if(action==='toggleHostedRound'||action==='cancelRoundOptions'){
+   if(action==='toggleHostedRound'&&!v.hiddenHosted.delete(v.roundOptions))v.hiddenHosted.add(v.roundOptions);
    v.roundOptions=undefined;render(v);return true;
  }
  if(action==='editVotes'){if(v.stack.at(-2)==='ballot')handle(v,'back');else go(v,'ballot');return true;}
@@ -712,6 +787,20 @@ function galleryAction(v,action){
    v.name=name;v.username=handleValue;v.stack=v.returnTo==='friendLink'?['linkSender']:v.returnTo==='templateLink'?['sharedQuestions']:['home','ballot'];render(v,true);return true;
  }
  if(action==='unblockSample'){v.unblocked=true;v.stack=['settings','blocked'];render(v,true);return true;}
+ if(action==='sampleSignOut'){v.stack=['landing'];v.returnTo='landing';render(v,true);return true;}
+ if(action==='submitAppeal'){v.appealed=true;render(v,true);return true;}
+ if(action==='requestDownload'){v.download='code';v.downloadCode='';delete v.fieldErrors.downloadCode;render(v,true);return true;}
+ if(action==='confirmDownload'){
+   if(v.downloadCode!=='246810')return showFieldErrors(v,{downloadCode:'Check the six-digit code and try again.'});
+   v.download='pending';render(v,true);return true;
+ }
+ if(action==='checkDownload'){v.download='ready';render(v,true);return true;}
+ if(action.startsWith('strength-')||action.startsWith('previewPattern-')){
+   const index=Number(action.split('-')[1]);
+   if(action.startsWith('strength-'))v.intensity=index;
+   v.previewPattern=action.startsWith('previewPattern-')?index:null;
+   render(v);v.el.querySelector('[data-act="'+action+'"]').focus();return true;
+ }
  if(action==='toggleAnalytics'){v.analytics=!v.analytics;render(v,true);return true;}
  return false;
 }
@@ -732,7 +821,7 @@ function galleryInput(v,target){
    target.removeAttribute('aria-invalid');
    target.removeAttribute('aria-describedby');
  }
- if(pick?.startsWith('member-')){const name=pick.slice(7);if(target.checked)v.groupEdits.add(name);else v.groupEdits.delete(name);return true;}
+ if(pick?.startsWith('member-')){const name=pick.slice(7);if(target.checked)v.groupEdits.add(name);else v.groupEdits.delete(name);v.el.querySelector('[data-member-total]').textContent=v.groupEdits.size+' selected';return true;}
  if(target.dataset.dest!==undefined){v.templateDest=Number(target.dataset.dest);render(v);return true;}
  if(target.dataset.templateSort!==undefined){
    const sort=Number(target.dataset.templateSort);
@@ -741,8 +830,11 @@ function galleryInput(v,target){
    else v.discoverSort=sort;
    render(v);return true;
  }
+ if(target.hasAttribute('data-alerts')){v.alerts=target.checked;render(v);v.el.querySelector('[data-alerts]').focus();return true;}
+ if(target.hasAttribute('data-haptics')){v.haptics=target.checked;v.previewPattern=null;render(v);v.el.querySelector('[data-haptics]').focus();return true;}
+ if(target.dataset.pattern!==undefined){v.patterns[Number(target.dataset.pattern)]=target.checked;return true;}
  if(localtoggle!==undefined){v.diag[Number(localtoggle)]=target.checked;return true;}
- const fieldKeys={lookup:'lookup',groupName:'groupName',sampleEmail:'email',sampleCode:'code',setupName:'name',setupHandle:'username',nextEmail:'nextEmail',addressCode:'addressCode',templateName:'templateName',templateDescription:'templateDescription'};
+ const fieldKeys={downloadCode:'downloadCode',lookup:'lookup',groupName:'groupName',sampleEmail:'email',sampleCode:'code',setupName:'name',setupHandle:'username',nextEmail:'nextEmail',addressCode:'addressCode',templateName:'templateName',templateDescription:'templateDescription'};
  if(fieldKeys[field]){
    v[fieldKeys[field]]=target.value;
    if(field==='lookup')v.el.querySelector('[data-lookup-result]').innerHTML=lookupResult(v);
@@ -755,6 +847,8 @@ function setScreen(index,key){
  const v=views[index], demo=journeys[journeyIndex];
  Object.assign(v,make(v.el.id,key),{
    gallery:true,votes:key==='ballotreview'?[0,5,4]:[null,null,null],submitted:null,
+   alerts:false,pref:[true,true,true],haptics:true,intensity:1,patterns:patterns.map(()=>true),previewPattern:null,
+   appealed:false,download:'idle',downloadCode:'',
    lookup:'',sentRequest:false,fieldErrors:{},earlierPage:'idle',unblocked:false,analytics:false,email:'milo@example.test',code:'',name:'Milo Park',username:'milopark',
    nextEmail:'milo.new@example.test',addressCode:'',emailChanged:false,resentEmailCode:false,diag:[false,false],savedGroups:groups.map(g=>({name:g.name,members:[...g.members]})),
    returnTo:key==='friendLink'||key==='templateLink'?key:'landing',personalTemplate:null,justSavedTemplate:false,
@@ -771,12 +865,12 @@ function setScreen(index,key){
  if(key==='editTemplate'){v.personalTemplate=sampleEditTemplate;loadTemplateDraft(v,v.personalTemplate);}
  if(key==='templateOptions'){v.personalTemplate=sampleEditTemplate;v.templateOptions=true;}
  if(key==='discover')v.tab=1;
- if(key==='below'||key==='closed')v.count=2;
+ if(key==='hostresult'||key==='hostClosed')v.homeTab=1;
  // Give every starting screen a way back into its app flow.
- const parents={bell:'home',result:'activity',hostresult:'home',below:'activity',closed:'activity',missed:'home',
+ const parents={bell:'home',result:'activity',hostresult:'home',hostClosed:'home',below:'activity',closed:'activity',missed:'home',
    ballot:'home',ballotreview:'ballot',draft:'home',preview:'templates',audience:'draft',sending:'audience',friends:'profile',groups:'profile',
    members:'groups',newGroup:'groups',newTemplate:'templates',editTemplate:'templates',editGroup:'members',addFriend:'friends',settings:'profile',preferences:'settings',diagnostics:'settings',
-   changeEmail:'settings',blocked:'settings',deleteAccount:'settings',templates:'profile',activity:'profile',edit:'profile',
+   download:'settings',haptics:'settings',analytics:'settings',moderation:'settings',changeEmail:'settings',blocked:'settings',deleteAccount:'settings',templates:'profile',activity:'profile',edit:'profile',
    verifyCode:'signIn',setup:'verifyCode',signIn:'landing'};
  const start=['templateOptions','discover'].includes(key)?'templates':key;
  const stack=[start];let parent=parents[start];while(parent){stack.unshift(parent);parent=parents[parent];}v.stack=stack;

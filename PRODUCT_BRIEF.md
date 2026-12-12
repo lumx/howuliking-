@@ -1,114 +1,96 @@
-# how u liking? product brief
+# how u liking?
 
-how u liking? lets you rate things and experiences with friends. Pick a photo of a meal, a game, a movie night, or a new find. Choose what to rate and ask invited friends for 0–5 stars. For a homemade pizza, try **Flavor**, **Crust**, and **Would order again**.
+Friends privately rate a shared experience. A host posts a photo, asks up to ten questions and invites friends to give each answer zero to five stars. For homemade pizza, try **Flavor**, **Crust** and **Would order again**.
 
-The host creates and shares the round from the mobile app. Only the host and signed-in friends with an active invitation can view its private details. Start with adult friend groups. The design baseline is iPhone, and the current invite-only workstation distribution is Android. Signed iPhone and TestFlight checks remain on the beta checklist. Hosts choose the subject and questions. Photos require permission, and the app prohibits appearance ratings and abusive content. [Beta status](TODO.md#private-beta-follow-ups) · [iPhone checks](TODO.md#deferred-iphone-checks)
-
-## What to take from other apps
-
-- **BeReal.** Put **New round** on Home and make taking or retaking a photo a short interaction. Use username or display-name search and a shareable friend invitation, with a clear place to see or cancel pending requests. [BeReal capture flow](https://help.bereal.com/hc/en-us/articles/7350386715165--Time-to-BeReal), [adding friends](https://help.bereal.com/hc/en-us/articles/7537949847069-Invite-Add-Friends), [canceling a request](https://help.bereal.com/hc/en-us/articles/7539553579677-I-sent-a-Friend-Request-by-mistake)
-- **TikTok.** Use a familiar **Profile → Settings and privacy** path, with an obvious **Edit profile** action and a distinct place for sign-in details, account security, and deletion. [TikTok account security](https://newsroom.tiktok.com/introducing-tiktok-security-checkup/?lang=en), [TikTok privacy policy and account controls](https://t.tiktok.com/legal/page/us/privacy-policy/en?lang=en)
-- **Instagram.** Keep personal account details and security settings together. Put **Block** where the person is already looking, such as an incoming request or the sender’s profile. The settings list gives account, notification, and privacy controls a common entry point. [Meta account settings](https://about.fb.com/news/2026/04/meta-account/amp/), [Instagram blocking controls](https://about.fb.com/news/2022/10/protecting-people-on-instagram-from-abuse/)
+Rate things and experiences. Prohibit appearance rankings, humiliation and photos shared without permission. The invited beta is for adults. [Beta status](TODO.md#private-beta-follow-ups) · [iPhone qualification](TODO.md#deferred-iphone-checks)
 
 ## Navigation
 
-- **Home** separates invitations in **To vote** from rounds you started in **My rounds**. Each list has its own search, status filter, and sort. **To vote** defaults to **Open** and can show closed invitations where you did not vote. **My rounds** defaults to **All** and also filters by date or hidden status. The center tab opens **New round**.
-- **Notifications** opens from Home’s top-right bell and shows round invites, friend requests, and round updates.
-- **Profile** shows your name, username, profile picture, and **Edit profile**, with entries for **Your activity**, **Friends**, **Groups**, **Templates**, **Notification settings**, and **Settings and privacy**. Open past votes and their results from **Your activity**.
+| Destination | What belongs here |
+| --- | --- |
+| Home → To vote | Invitations, initially open. Include missed closed rounds on request. |
+| Home → My rounds | Hosted rounds, initially all visible rounds. Continue a draft, check results or manage a round. |
+| New round | The center action starts photo capture or selection. |
+| Bell | Notifications for invitations, friend requests and updates. Activity works with push turned off. |
+| Profile | Edit profile, friends, groups, templates, notifications, settings and **Your activity** for private voting history. |
 
 ## Functional requirements
 
-| Area | Proposed MVP behavior |
-| --- | --- |
-| Sign up and sign in | For the invite-only workstation beta, an operator admits each tester's email in advance. Testers enter their email address, tap **Email me a code**, and enter the code. On first sign-in, choose a display name and unique username. Email stays private. Friends find each other by username. The avatar is optional. Offer **Resend code** and **Use a different email**. Return to the invitation after sign-in or profile setup. Ask for camera access when the tester first uses the camera. |
-| Personal data | In **Profile → Settings and privacy → Download my data**, confirm a fresh email code and track the request. Eligible exports become ready automatically. A signed-in owner can open the ready-email link, download the ZIP, or request another email while the archive is available. The Activity notice follows the same availability window. [Export and erasure rules](docs/runbooks/gdpr-requests.md) |
-| Home | Show the photo thumbnail, title, status, average out of 5, and participation such as **3 of 5 invited friends voted**. Before voting starts, show **No ratings yet**. A first-time host sees **New round** and can add friends from the recipient picker. |
-| Create a round | Require one photo, a nonblank title, and 1–10 questions before continuing. The host can frame a photo, add editable text or emoji, and choose a voting timer or a closing date and time. Photo edits stay on the device until the host taps **Send round**. Selecting a template imports its questions in order. Offer **Continue draft** from **My rounds** and preserve the draft through navigation, app resume and upload retries. Keep the photo, title and questions fixed once published. |
-| Questions and templates | **My templates** includes starter questions, authored editions and saved copies. Open a template preview to read the questions and use them in a draft. Edit or reorder questions in place. Clearing an existing question offers to remove it. Save on this phone, privately online, by link or in the public directory. An edited borrowed copy becomes a separate edition. Owners can correct listed metadata in place. Changing questions on an edition that has ever been listed creates a new edition. |
-| Public templates | **Discover** opens on **Most used** unless the account has saved another default. It searches titles and exact @usernames and can combine up to three curated tags. Every sort, search and tag filter uses numbered gold, silver and bronze medals for the first three results in the current order, followed by compact rows. Every listing shows question and measured use counts, including zero. Expand inline to read the description, questions and ratings or to save, customize, favourite, rate or report. An author's portfolio combines individual star votes across their visible listings. Public links open a neutral landing page and require sign-in to read questions. Withdrawing a listing removes it from discovery. Saved copies and published rounds preserve the questions they contain. |
-| Friends | Search **Your friends** to filter accepted friends and **Requests** to filter incoming and outgoing requests. Under **Add friends**, find a registered person by username or display name, including partial matches or use **Share invite link** to reach someone through the phone’s share sheet. The sender can cancel a pending request. The recipient can accept, decline, or decline and block. Accepted friends appear in the recipient picker. Provide **Remove friend** and **Block** from the friend’s options menu and **Unblock** in settings. Unblocking lets either person send a new request. |
-| Friend groups | Under **Profile → Groups**, create and open named private lists of accepted friends. Add or remove people, rename the group, or delete it. Show the selected recipient count at send time. The send captures the current eligible recipients. Later changes to the group apply to future sends. |
-| Share a round | Select accepted friends or saved groups and tap **Send round**. Show the unique recipient count and remaining room in the 100-recipient audience. A progress ring on the photo accompanies preparation, then upload and publication. Confirm delivery in the app and Activity. Publishing creates a round URL and hosts can send to more friends while voting is open. **Share round link** points existing recipients back to the round. The host can send one reminder per round to eligible friends who can still vote. The host can add friends and resume an unsent draft when nobody is eligible. |
-| Open a link | A friend link shows who sent it and asks the signed-in recipient to accept. A round link opens the ballot, results, or round status for the signed-in account. If the app is missing, show a neutral install page with an instruction to reopen the original link after installation. Round previews and unauthorized screens keep the photo, title, scores, and invite list private. Show next steps for the wrong account, expired links, and removed rounds. [Apple Universal Links behavior](https://developer.apple.com/documentation/technotes/tn3155-debugging-universal-links?changes=l_5) |
-| Vote | Place the title first, then the photo, the host’s name in bold, and the ballot. Each row starts blank and requires an explicit score of **0, 1, 2, 3, 4, or 5**. Before submission, show the selected scores and say **The host can see your name and scores.** Confirm once and lock the ballot. Keep selections on connection failure. If a retry follows a successful submission, reopen the existing receipt. Recipients can decline a round invite from Activity. |
-| View results and close a round | Show the host live averages, participation, and named ballots. Voters can see their own scores after submitting. Voter aggregates appear once the round has three ballots. Show the closing time on the invite and results screens. A voting timer starts when the round publishes and supports whole minutes from 1 minute to 14 days. The default is 14 days. Hosts can also pick any future closing date and time or use **End voting** after publication. After close, the host and voters who submitted can reopen their results. Other invited friends see **Voting ended**. |
-| Manage profile and account | **Edit profile** manages display name, unique username, and an optional profile picture visible to accepted friends. **Settings and privacy** links directly to email change, notification settings, blocked accounts, and help. It also offers sign-out and a dedicated deletion screen. Verify email changes and confirm deletion with a fresh code. Name or username changes preserve the current profile picture, friendships, group membership, and invitations. Provide a help path for lost access to the email inbox. [Apple account management](https://developer.apple.com/design/human-interface-guidelines/managing-accounts) |
-| Haptic feedback | Under **Settings and privacy → Haptic feedback**, choose Light, Medium or Strong and preview each pattern. Photo upload starts with a half-second rise on supported hardware. A saved vote, a foreground notification and the host’s final-vote celebration have distinct patterns. The master switch, per-pattern switches and intensity are saved on this device. Background alerts follow the phone’s notification settings. |
-| Manage notifications | Activity shows invites, friend requests, and round updates even when push is off. Offer push controls for **Friend activity**, **Round invites**, and **Round updates**. Round invites also covers reminders. Round updates cover the send receipt, the first ballot, the first time all votes are in, and closure. A sole voter’s ballot triggers the all-votes-in update. Tapping a push opens the relevant item and fetches its current state. If phone-level notifications are off, offer to open the phone’s settings. Show the receipt in the app and use a quiet alert for a background completion when the host enables round updates. Keep photos, voting links, and scores out of lock-screen previews. |
-| Hide, delete, and report | **Hide** controls Home visibility. **End voting** closes submissions and preserves results. **Delete round** takes the round and its photo offline after confirmation. Put **Report** in the recipient’s round menu. Blocking prevents new requests and invites and revokes private round access between the accounts. |
+### Join and return
 
-### Sorting and hiding on Home
+An admitted tester signs in by email code. Offer resend and email correction. First use requires a display name and unique username. Email stays private. A profile picture is optional.
 
-| Sort | Navigation and ordering |
-| --- | --- |
-| Date | Default to newest first. Group rounds by month and year, with a scrollable month/year picker that jumps to that part of the list. Use the opening date in the host’s local time zone. |
-| Completion | Show the highest tracked completion first, in 10-percentage-point bands such as **90–99%** and **80–89%**, with **100%** in its own band. Use the whole percentage rounded down for the label and the exact fraction for ordering. Put rounds with zero tracked recipients last and show their response count. |
-| Average rating | Show the highest average first, in half-star bands such as **4.5–4.9** and **4.0–4.4**, with **5.0** in its own band. Use the displayed one-decimal average for both ordering and grouping so each card matches its band. Put **No ratings yet** last and treat a rated **0.0** as a real average. |
+Return to the original invitation after sign-in and profile setup. A link identifies a destination. Require current access before showing a private title, photo, scores or recipients. Show a neutral install page when the app is missing and explain how to reopen the link. Explain wrong-account, expired and removed states without disclosing content.
 
-Resolve completion or rating ties newest first. Swipe right on a round card to reveal **Hide**, then tap it to remove the round from the default list. The card menu offers the same action. **Include hidden** is off by default. Turning it on adds marked hidden cards to the current sort, where the host can choose **Unhide**. Hiding applies to the host’s Home list and open invites can still receive ballots.
+### Friends and groups
+
+Search accepted friends and incoming or outgoing requests separately.
+Under **Add friends**, find partial username or display-name matches or share a friend link. Keep sharing available during search. Let senders cancel and recipients accept, decline or block. Unblocking permits a new request.
+
+Groups are private named lists of accepted friends. A send captures the selected people. Renaming, editing or deleting a group affects future sends.
+
+### Create and share
+
+1. Ask for camera permission at first use. Require a photo, nonblank title and 1–10 ordered questions. Keep framing, text and emoji editable locally until send. Preserve drafts across navigation, relaunch and failed uploads.
+2. Choose a timer of 1 minute to 14 days, defaulting to 14 days from publication, or a future closing date and time.
+3. Select friends or groups. Preview the unique count and remaining space for up to 100 active recipients. If nobody qualifies, offer to add friends and resume the draft.
+4. Show preparation, upload and publication progress. Reconcile a lost reply before retrying. Confirm the send once in the app and Activity.
+5. Publication fixes the photo, title and questions. While open, a host can add recipients, share a link with existing recipients, send one reminder to eligible nonvoters or end voting early.
+
+### Vote and close
+
+Show the title, photo, host and questions. Start each answer blank. Require an explicit integer from 0 to 5. Show all selections and **The host can see your name and scores.** Confirm once and lock the ballot. Keep answers through connection errors and reopen the saved receipt after an uncertain submission.
+
+After close, hosts and voters can reopen their results. Other invitees see **Voting ended**. Hiding a round only changes the host’s list. Deleting it takes the round and photo offline after confirmation.
 
 ### Counting and visibility
 
-- **Invite progress:** Count unique accounts successfully invited, even when groups overlap or the host sends twice. The numerator counts recipients with a submitted ballot. Declining clears the invitation from **To vote** and frees an audience slot. The historical count of friends invited still includes that invitation. Group edits keep past sends intact. Freeze completion and results at close, subject to account deletion and moderation policy.
-- **Average** Give every submitted ballot and every category equal weight. Include zero scores and round displayed averages to one decimal place. Show **No ratings yet** for zero submitted ballots. Three ballots with category scores of `0, 5, 5`, `5, 4, 5`, and `5, 4, 5` produce an overall score of **4.2 / 5**.
-- **Who can see what:** The host sees named ballots, completion totals, and aggregate scores. A voter who submitted sees their own ballot and sees averages when three ballots count toward the total. Averages remain hidden from voters when a round closes below that threshold. Authorized recipients who have yet to vote see the prompt and voting status.
+- Count unique invited accounts across groups and repeat sends. Declining removes the invitation and frees a slot while preserving the historical invitation count. One account contributes at most one ballot. Apply deletion and moderation changes even after close.
+- Weight all questions and ballots equally, including zero. Round once for display. Show **No ratings yet** before the first ballot.
+- Hosts see participation, named ballots and averages. Voters see their own submission and see averages only while at least three ballots count. Someone who has yet to vote sees the prompt and status.
+- Refresh on focus, resume and reconnect. Clear private views on denial, background or loss of focus. Even offline, hide them within 30 seconds from the start of the last successful access check. [Visibility rules](docs/adr/done/0004-closed-round-privacy-and-beta-capacity.md#visibility-of-private-round-content)
+
+### Sorting and hiding on Home
+
+Each list keeps its own search, filters and sort. Cards show a thumbnail, title, status and permitted results.
+
+| Sort | My rounds |
+| --- | --- |
+| Date | Newest first by default. Group by local opening month and year and support jumping to a month. |
+| Completion | Sort by exact fraction descending. Group by floored percentage in ten-point bands, with 100% separate. Put zero-recipient rounds last and show the response count. |
+| Average | Sort and group by the displayed one-decimal average in half-star bands, with 5.0 separate. Put unrated rounds after 0.0. |
+
+Break ties newest first. Offer **Hide** by swipe and menu. **Include hidden** starts off. When enabled, mark hidden cards and offer **Unhide**.
+
+### Templates
+
+Preview starter, authored or saved questions. Import them in order, then edit, reorder or remove them. Support on-device, private online, link and public editions. Customizing a borrowed template or changing previously listed questions creates an independent edition. Metadata corrections can stay in place.
+
+Discover defaults to **Most used** unless the account chose another sort. Search by title or exact @username with up to three tags. Show ranks, use counts including zero, questions and ratings. Support saving, customizing, favourites, rating and reporting. Unpublishing removes discovery and link access while preserving saved copies and published rounds. [Attribution, ranking and statistics](docs/runbooks/template-directory.md)
+
+### Settings, safety and notifications
+
+- Keep friendships, groups, photos and invitations through username or verified email changes. Offer help for lost inbox access. Require fresh authentication for [data download and account deletion](docs/runbooks/gdpr-requests.md).
+- Blocking revokes shared private access and prevents new requests and invitations. Offer reports for rounds, accounts and public templates. The [invited beta owner](docs/adr/done/0015-private-beta-moderation.md) reviews reports and model findings and can dismiss, remove or suspend.
+- Offer **Friend activity**, **Round invites** including reminders, and **Round updates** including send, first ballot, all votes and close. A sole ballot triggers the all-votes update. Keep private details off the lock screen. Recheck access when opening a notification.
+- Save [haptics](docs/design/README.md#haptic-feedback) per device. Keep push, diagnostics, crash reporting and product measurement choices independent.
 
 ## Non-functional requirements
 
-| Area | Proposed acceptance target |
+| Measure | Target |
 | --- | --- |
-| Mobile experience | Test iOS first, then the same flows on Android. Use a single-column layout with large rating controls and one primary action per screen. In a first usability check, aim for a returning host to take or choose a photo and send a round within 60 seconds and an invited, signed-in friend to complete a three-question round within 30 seconds. Test the install-to-invite flow separately. |
-| Accessibility | Give each rating control a readable label with the question and score, and expose its selected state to screen readers. Support keyboard navigation, increased text size, strong contrast, and selection indicators that use more than color. Verify that users can reorder questions and hide or unhide rounds without using gestures. Test the iOS host and voter flows with VoiceOver, and Android with TalkBack. |
-| Performance | Target a usable ballot within three seconds for at least 75% of authorized opens on a representative mid-range phone over simulated 4G. Prepare photos on the device before upload, serve small thumbnails on Home, and show upload progress and retry controls. [Photo uploads and storage](docs/media.md#photo-uploads-and-storage) |
-| Reliability | Enforce one ballot per signed-in account per round, including concurrent submissions and retries. A retry after a successful send should keep the same recipient set and avoid duplicate Activity entries. Show clear states for wrong account, pending friend request, expired code, already voted, closed, and deleted rounds. |
-| Privacy | Keep rounds out of public search, feeds, and link previews. Protect photo access with the same permissions as the round, strip photo location metadata, and avoid recording invite links in analytics. Deletion immediately takes a round and its photo offline. Define retention for deleted data, backups, and moderation records before beta. |
-| Abuse and moderation | Use starter questions about things and experiences. Prohibit appearance-ranking, humiliating prompts, and unauthorized images. The invited beta publishes validated content and records automated image and text findings in PostgreSQL for the site owner. Users can report rounds, accounts and public templates. The owner reviews reports and flagged items in the internal desktop and can dismiss a case, remove content or suspend an account. Assign the owner’s account before opening reviewer access and provide a support contact for removal requests. [Private-beta moderation](docs/adr/done/0015-private-beta-moderation.md) |
-
-## Technical baseline
-
-- **Monorepo.** Keep the backend, Expo app, API contract, and local development setup in one repository. Serve the small public install, template, and support pages from the backend for the MVP.
-- **Mobile app.** Use Expo, React Native, and TypeScript for the same host and voter flows on iPhone and Android. Check camera capture, photo picking, sharing, email sign-in, verified links and in-app Activity on the physical devices. The invited beta backend enables Firebase delivery for opted-in installations. Each push-enabled release build requires its own signed-device delivery check. [Device and workstation checks](docs/archive/workstation-beta-review.md#physical-android-and-the-workstation) · [Push delivery decision](docs/adr/done/0005-push-notification-service.md)
-- **Backend.** Use the latest stable Spring Boot 4.x release and Java 25 LTS with current security updates. As of November 18, 2026, Spring lists Boot 4.1.2 as stable. It supports Java 25 and uses Spring Framework 7. Recheck the stable release before pinning dependencies at implementation. [Spring Boot system requirements](https://docs.spring.io/spring-boot/system-requirements.html), [Oracle Java 25 announcement](https://www.oracle.com/news/announcement/oracle-releases-java-25-2025-09-16/)
-- **Java and Spring conventions.** Use records for handwritten immutable values and stable Java features such as switch expressions and pattern matching where they simplify the code. Use Spring MVC with request validation, typed `@ConfigurationProperties`, RFC 9457 Problem Details for API errors, and Actuator health checks. Use the generator’s standard Java DTO output and adopt record output when the pinned stable version supports it for the required schemas. [Java language updates](https://docs.oracle.com/en/java/javase/25/language/index.html), [Spring Boot configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html), [Spring MVC error responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html), [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
-- **Spring Security.** Use a `SecurityFilterChain` with explicit public routes and authenticated app routes. Verify ownership, signed-in recipient access, and blocking on the server for every private round, photo, and result. Apply separate owner and voter permissions to named ballots and aggregates. A round URL is a locator. Keep invite tokens out of logs and API error bodies. Sign-in uses an email code. [Spring Security request authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html)
-- **Data.** Use PostgreSQL for accounts, friendships, groups, templates, rounds, tracked recipients, and ballots. Enforce uniqueness on the round and the voter’s account. Keep one summary row per round with the counts and score totals needed for live updates. Update the summary in the same transaction as the ballot. PostgreSQL stores push subscriptions and pending deliveries. Redis wakes the sender after commit. Polling covers missed wake-ups.
-- **Template discovery.** PostgreSQL indexes listed titles, curated tags, authors, and sort keys. Top-rated ordering uses a periodically refreshed score. Live cards display the arithmetic average and vote count. [Directory behavior and verification](docs/runbooks/template-directory.md)
-
-### Local development
-
-- Use the Linux workstation’s disposable Docker Compose project. Redis and the fixture sender start by default. Keep external delivery off.
-- Run Android on any supported host and the iOS Simulator on Mac. Connect both to the [workstation backend](README.md#run-locally).
-
-### API generation and mapping
-
-- **One backend-owned contract.** Version an `openapi.yaml` in the backend. Edit it first for changes to routes, request and response fields, validation rules, status codes, or response headers. The backend build generates Spring MVC API interfaces and Java DTOs with OpenAPI Generator’s `spring` target in interface-only mode and with Spring Boot 4 support enabled. Handwritten controllers implement those interfaces and call the application code. [OpenAPI Generator Spring options](https://openapi-generator.tech/docs/generators/spring/)
-- **One frontend client.** From the same contract and generation task, produce a `typescript-fetch` client and models in a shared workspace package that Expo imports. Pin the generator version, use its standard templates, and regenerate outputs during local setup and CI. Commit the contract, generator settings, and handwritten code. Have CI validate the contract, regenerate from a clean checkout, and compile the backend and Expo app. Keep API changes backward-compatible once released mobile builds depend on the contract. [OpenAPI Generator TypeScript Fetch options](https://openapi-generator.tech/docs/generators/typescript-fetch/), [React Native Fetch support](https://reactnative.dev/docs/network)
-- **Compile-time mapping.** Use MapStruct as a Spring bean to map database entities or query projections to response DTOs and to map writable request fields into application inputs where useful. Fail compilation on unmapped target properties. Keep database models internal, and let application services assign ownership, server-generated IDs, timestamps, and computed fields. Use explicit field mappings for updates that accept only a subset of writable fields. [MapStruct reference guide](https://mapstruct.org/documentation/stable/reference/html/index.html)
-
-### Live score delivery
-
-- **Recheck visible rounds.** Fetch on focus, resume and reconnect. While open, check every 10 seconds for the host and every 15 seconds for a voter. After close, check every 15 seconds, including for someone who missed voting. Hide round details, photos and results when access is denied or when 30 seconds have elapsed since the start of the last successful check. Clear the view on blur or background. Home and Activity recheck the first and visible pages about every 30 seconds. [Closed-round privacy and beta capacity](docs/adr/done/0004-closed-round-privacy-and-beta-capacity.md)
-- **Revalidate the summary.** Keep the last fetched results on screen while checking for newer data. Use an `ETag` and conditional requests for the authorized summary. A `304 Not Modified` response saves the response body, and reading a small PostgreSQL summary keeps the server work bounded. Declare the conditional response in OpenAPI and handle `304` as a successful cache hit in the shared client wrapper if the generated runtime raises a non-2xx response error. Verify the conditional refresh using the pinned client on iOS. [HTTP semantics, RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.2), [OpenAPI Generator Fetch runtime](https://raw.githubusercontent.com/OpenAPITools/openapi-generator/v7.26.0/modules/openapi-generator/src/main/resources/typescript-fetch/runtime.mustache)
-- **Use push for events.** Push can bring the host back to a round. The app fetches the current score when it opens, even if its local copy would otherwise still be fresh. iOS can delay or throttle background pushes, so score freshness comes from foreground refresh. Measure refresh request volume, database load, and time from submitted ballot to displayed score before considering a streaming connection or a shared cache. [Apple background push documentation](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)
-
-## Growth
-
-Keep accounts and voting free. Friend links introduce new people to the app. After a new account accepts the friend connection, the host can send a round from the app. After a vote, offer one optional action, **Start your own round**. Public templates give hosts another reason to share and give new hosts a starting point.
-
-Measure how many invited people accept a friend request, get a round invite, and cast their first ballot. Measure how many first-time hosts start a second round within 30 days. Keep invite tokens, images, and rating content out of analytics.
+| Returning host | Choose or take a photo and send within 60 seconds. |
+| Signed-in invitee | Complete three questions within 30 seconds. |
+| Ballot readiness | Usable within three seconds for at least 75% of authorized opens on a representative mid-range phone over simulated 4G. |
+| Accessibility | Label questions, scores and selected states. Support keyboard navigation, larger text, sufficient contrast, non-color cues and alternatives to gestures. |
+| Reliability and privacy | Concurrent retries count once. Preserve drafts and ratings. Strip photo location metadata and protect every image with the round’s current access rules. |
 
 ## End-to-end acceptance check
 
-1. **New to the app.** On a phone without the app installed, open a friend link from Messages. Install the app, reopen the link, and sign up with an email code. Finish the original request, then let the sender invite the new account to a round. Repeat with push disabled and verify the invite appears in Activity.
-2. **Create and send.** Start on an empty Home, capture or select a photo, and move the last question to the top of a saved template. Interrupt the draft and resume. Send to overlapping groups with five unique recipients. Follow the link as an intended recipient, a signed-out recipient, and a signed-in friend outside the send. Check privacy on the link preview and photo as well as the round page.
-3. **Vote and retrieve results.** Submit the three example ballots, including the zero, and retry one after a dropped connection. The duplicate counts once. Home shows **3 of 5 invited friends voted** in the **60–69%** band and **4.2** in the **4.0–4.4** band. Verify that a voter can reopen their saved ratings when the aggregate is still private, and that the host sees names. Hide and restore the round, close it, and check that a late voter sees **Voting ended**.
-4. **Manage people and profile.** Cancel an outgoing request and decline and block a different one. Edit and delete a saved group after a send and verify the prior recipient count. Block a friend and check private links previously shared with that account. Change the username and email, sign out, sign back in, and verify continuity. Initiate account deletion from Settings and confirm that old sessions and links to the deleted host’s rounds lose access.
-5. **Share and unpublish a template.** Open the public link from a second account, copy and reorder the questions, and unpublish the original template. Confirm the original link is unavailable and existing copies and rounds preserve their questions.
+1. Install from a friend link, reopen it, sign in and accept. With push off, verify the round invitation appears in Activity. Check signed-out, invited and outsider access.
+2. Resume a photo draft, reorder saved questions and send to overlapping groups with five unique recipients. Edit a group and verify the prior audience stays fixed.
+3. Submit `0,5,5`, `5,4,5` and `5,4,5`. Lose one response and retry. Expect **3 of 5** in **60–69%** and **4.2** in **4.0–4.4**. Check voter privacy before and after the third ballot.
+4. Hide, restore and close. Verify late voting fails. Block a friend and check earlier links. Delete the host account and check old sessions and access.
+5. Copy a public template from another account. Unpublish it and verify the link closes while copies and prior rounds retain their questions.
 
-Verify the engineering flows with synthetic accounts before timing them with adult friend groups. Observe first use, send and vote, and finding results without coaching. Use those observations to evaluate the 60-second host and 30-second voter goals. Measure repeat hosting separately with consented beta events. [Participant protocol](docs/adr/todo/0008-beta-user-testing-and-release-evidence.md#a-session-a-tester-can-run) · [Product measurement](docs/adr/todo/0006-beta-product-analytics.md)
-
-## Decisions before implementation
-
-- **Removal and retention.** Blocking revokes access to affected rounds, including photos and Activity. Account deletion removes that account’s votes from the aggregate. Confirm final moderation and retention rules for deleted data, backups, and moderation records before beta.
-
-Apple’s App Review Guidelines call out apps primarily used for objectification of real people, including hot-or-not voting, and set moderation requirements for user-generated content. Google Play also requires ongoing moderation of user-generated content. Keep the experience centered on opted-in people and what happened in the photo, and treat store acceptance as an open launch risk. [Apple App Review Guidelines §1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content), [Google Play user-generated content policy](https://support.google.com/googleplay/android-developer/answer/9876937?hl=en)
+Use [synthetic accounts](docs/development.md#review-the-local-app) before [participant sessions](docs/adr/todo/0008-beta-user-testing-and-release-evidence.md#a-session-a-tester-can-run). Keep accounts and voting free. Offer **Start your own round** after voting. With [explicit consent](docs/adr/todo/0006-beta-product-analytics.md), measure invitation conversion and repeat hosting within 30 days.

@@ -1,10 +1,18 @@
 ---
 name: api-contract-change
-description: Change or verify the shared how u liking? OpenAPI contract across Spring and the generated TypeScript mobile client, including compatibility with installed apps.
+description: Change or verify OpenAPI compatibility across Spring and the generated TypeScript mobile client.
 ---
 
-Start with the [OpenAPI schema](../../../backend/openapi/openapi.yaml). Follow the changed operation through the Spring implementation and its mobile caller. Edit the schema and handwritten consumers, then regenerate the mobile client and server bindings with `./scripts/dev api:generate`. The generator owns the ignored output directories. [Generation and compatibility conventions](../../../docs/development.md#api-contract-and-code-generation)
+Edit [OpenAPI](../../../backend/openapi/openapi.yaml) first. Trace the operation ID through Spring and the [mobile adapter](../../../apps/mobile/src/api.ts). Regenerate with `./scripts/dev api:generate` or `./scripts/dev api:generate client` in a separate mobile checkout. Keep generated output ignored.
 
-For enum or query changes, exercise a shipped wire value and an unsupported value through Spring MVC. For pagination changes, verify that an existing client can pass the returned cursor with the original filters and sort. For a round payload shared by both suites, update the [wire fixture](../../../scripts/fixtures/round-api.json) and exercise the server response and the generated client's decoding. [Test fixtures](../../../docs/development.md#test-fixtures)
+- Test shipped and unsupported enum/query values. Reuse returned cursors with the original sort and filters.
+- For shared round payloads, update [wire examples](../../../scripts/fixtures/round-api.json) and exercise both sides.
 
-Run `./scripts/dev check` from a workstation session that has the candidate changes. Follow the [environment rules](../../../AGENTS.md#environments) for other checkouts. Regenerate the ignored client in each separate mobile checkout with `./scripts/dev api:generate client`. Report the operation and compatibility case exercised.
+```sh
+# Mobile checkout
+pnpm --filter @howuliking/mobile test:ui --runTestsByPath test/round-api.ui.test.ts
+# Workstation with the same changes
+./scripts/dev backend:verify -pl backend -am -Dtest=RoundBallotApiTest
+```
+
+Run `./scripts/dev check` on the workstation for shared changes. [Contract conventions](../../../docs/development.md#api-contract-and-code-generation)

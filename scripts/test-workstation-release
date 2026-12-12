@@ -29,6 +29,10 @@ WORKSTATION_REHEARSAL_CERT=$(printf 'AB:%.0s' {1..31})AB scripts/workstation-rel
     cd "$work/bundle"
     sha256sum --quiet -c SHA256SUMS
     test -s scripts/restore-push-audience.sql
+    test -s docs/runbooks/README.md
+    test -s docs/runbooks/releases.md
+    test ! -e docs/design
+    test ! -e apps/mobile
 )
 
 # Verify that the invited release actually mounts every Courier template from source.

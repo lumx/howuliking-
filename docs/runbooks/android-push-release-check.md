@@ -1,12 +1,6 @@
 # Signed Android push release check
 
-**The Mac rehearsal passed background and cold tray taps, voting, Android hosting, installation withdrawal, stale-invite access checks and analytics erasure on Android 17 on 24 November 2026.** The ten-minute secure-lock check was deferred. [Handset results and remaining gates](../archive/device-sessions.md#results-and-exit) The local fixture exercises registration, queueing, retries and revocation. This rehearsal checks the signed Android build, Google Play services, the matching Firebase project and the system notification tray together. Keep live customer delivery disabled until the release gates pass.
-
-The 30 November Fedora Local rehearsal used in-app Activity with external push disabled. It verified offline local sign-out and found the emulator’s provider session still active 32 seconds after reconnect. Secure-lock delivery still needs a fresh send to an authorized recipient on the matching isolated push environment. [Device and provider evidence](../archive/device-sessions.md#fedora-continuation--30-november-2026)
-
-On 23 November 2026 a cold Activity link opened sign-in on the Android Emulator and iPhone Simulator. Both returned to the Notifications feed after an email-code login through local Kratos and the API. These runs entered through the app URL. The handset ledger records subsequent Android tray taps and Firebase delivery.
-
-For the split-host workstation run, use the [device DNS, TLS, native sender and profiling instructions](../archive/split-host-rehearsal.md#physical-android-and-iphone-simulator). The physical Android is the Firebase target and the iPhone Simulator on the Mac is the second account.
+Use the Linux workstation backend. Test Android from any supported host and the iOS Simulator from the Mac. Use physical devices for provider delivery and lock-screen behavior. Record the exact build and distinguish fixture results from signed-device results. [Previous sessions](../archive/device-sessions.md)
 
 ## Private beta release
 
@@ -54,45 +48,6 @@ Keep the beta Android emulator open with its sender account signed in. Preserve 
 
 For a notification settings regression, use an APK whose mobile source hash matches the candidate. Verify switch and label taps and the saved value after reopening settings. Run the failure cases against a disposable environment. [Mobile feedback release checks](../design/README.md#verify-feedback-on-a-release-candidate)
 
-## MacBook with one Android phone
-
-This section reproduces the November 2026 Mac rehearsal only when explicitly requested. For normal development use the [workstation backend](../../README.md#connect-a-local-client). In this historical setup the Mac runs all backend services. The iPhone Simulator hosts the round and the physical Android receives FCM. Use a zsh login shell in the repository. The project settings in `~/.zprofile` end in `_HOW_U_LIKING_ENV`.
-
-| When | Operator action | Evidence |
-| --- | --- | --- |
-| Before connecting | On the prepared Mac run `scripts/mac-device check`. After a shutdown, run `scripts/mac-device observe` first. | The check refreshes the container sample, checks the three HTTPS origins, four dashboards, seven scrape targets and recent Umami export, then follows one denied API request through Loki and Tempo. Allow about a minute for tail sampling. |
-| At the desk | Open [Push delivery](http://127.0.0.1:3000/d/push-delivery?from=now-15m&to=now), [synthetic Umami](http://127.0.0.1:3302) and [Mailpit](http://127.0.0.1:18025). Both dashboards use the local `admin` login. Password files are `.data/mac-device/observability/grafana-password` and `.data/umami/mac-device/admin-password`. | Use the dashboard menu to keep the same time window across API logs, photo and product activity, push and Redis. Healthy-trace sampling is 100% for this device session. |
-| Connect | Unlock the phone. For USB, authorize debugging and run `scripts/mac-device install`. For paired Wi-Fi debugging, use `scripts/mac-device install "<wireless serial>"` with the online wireless entry from `adb devices -l`. If it is missing, use `adb connect` with the address and connection port shown in Wireless debugging. Sign in using the voter from `.data/mac-device/handset-accounts.txt`. The simulator is signed in as the host and has a photo ready. Dismiss or answer its analytics choice before starting the round. | Record the UTC start, APK build, handset model and Android version. The installer forwards 18443 for API, 18444 for auth and 18445 for signed uploads. |
-| First friend request | Finish Android onboarding and decline the notification permission. Send a friend request from the simulator. Check Android Activity and accept the request. Then grant OS permission and enable **Push on this phone**. | Activity appears with delivery off. After explicit opt-in the same installation has one current registration. |
-| One invite and one vote | On Android opt in to product measurement. Background the app. On the simulator publish a photo round inviting the voter. Observe the Android tray, tap once, cast the ballot and view the result on the simulator. | Record provider acceptance, observed arrival, destination and committed vote separately. In Grafana select the handset time window, expand the sender event from `worker.log` and follow **Trace**. In Umami check the invite open and attributed ballot after the next export. |
-| Privacy and follow-up | Withdraw product consent and verify erasure for the test visitor after reconciliation. Use the matrix below for cold-start taps, revoked access, and token or session lifecycle. A second independent handset is required for the two-phone arrival claim. End with `scripts/mac-device stop`. | Record remaining rows individually. Mobile diagnostics and fatal crash capture each have a separate consent control. The prepared Firebase builds have crash capture disabled. [Crash and symbolication checks](../adr/todo/0003-privacy-and-gdpr.md) |
-
-**Preflight on 24 November 2026.** The simulator passed sign-in, Notifications and process relaunch. Disposable accounts completed the photo and vote flow. The fixture sender produced an accepted batch with a Loki record and a Tempo link to the API origin. The synthetic analytics exporter mirrored one duplicate-submitted event once, then erased the event and visitor on withdrawal. The diagnostics view passed opt-in, deduplication and erasure. A local test alert reached Mailpit and a synthetic envelope appeared in GlitchTip. Fixture sender records use `preflight.log`. The final handset run uses the dev Firebase sender.
-
-For a fresh rehearsal database, provision the two synthetic identities with `scripts/admit-beta-account.mjs`. Keep the sender credential private to the worker. Its single Firebase permission is `cloudmessaging.messages.create`.
-
-The signed APK is already prepared. After app, Firebase or endpoint changes, rebuild with `scripts/android-device-apk`, which regenerates the API client. Both Android registrations share `how-u-liking`: `com.howuliking.app.dev` for this session and `com.howuliking.app` for public beta. Keep the private signing files backed up. For Play distribution, supply the Firebase client file for `com.howuliking.app` as `GOOGLE_SERVICES_ANDROID` in the EAS production environment and use the distribution signing process. [FCM pricing](https://firebase.google.com/pricing)
-
-### Rebuild the iPhone Simulator app
-
-From the mobile workspace in an isolated checkout with dependencies installed and the API client generated, build the simulator variant with these settings. The simulator-specific Keychain group is needed for native session storage. The output directory is the original checkout's ignored `.dev/mobile` directory.
-
-```sh
-export APP_PROFILE=dev EXPO_NO_DOTENV=1 NODE_ENV=production
-export EXPO_PUBLIC_API_URL=https://localhost:18443 EXPO_PUBLIC_AUTH_URL=https://localhost:18444
-unset GOOGLE_SERVICES_IOS GOOGLE_SERVICES_ANDROID
-pnpm exec expo prebuild --platform ios --no-install
-(cd ios && pod install)
-entitlements=ios/howulikingDev/howulikingDev.entitlements
-group=SIMULATOR.com.howuliking.app.dev
-plutil -replace application-identifier -string "$group" "$entitlements"
-plutil -replace keychain-access-groups -json "[\"$group\"]" "$entitlements"
-pnpm exec expo run:ios --device generic --configuration Release --no-bundler --output ./simulator-output
-ditto ./simulator-output/howulikingDev.app "$REHEARSAL_REPO/.dev/mobile/ios-dev-simulator.app"
-```
-
-Set `REHEARSAL_REPO` to the original checkout before copying. Run `scripts/mac-device simulator` from that checkout. For a fresh simulator, add the sample to Photos with `xcrun simctl addmedia booted scripts/fixtures/review-karaoke-square.jpg`.
-
 ## Set up an isolated rehearsal
 
 Use a release-signed internal Android build from the candidate commit, a physical phone with Google Play services and Android 13 or later, and two synthetic accounts. Record the commit, build number, package ID, Android version, device model, test date and operator. Record the signing-certificate fingerprint and Firebase project alias from the release configuration. Use nonproduction credentials and a separate database containing only rehearsal accounts.
@@ -105,7 +60,7 @@ For a USB-only local rehearsal select the physical serial explicitly with `./scr
 
 ## Run and record
 
-After the first physical round passes, use the [extended device rehearsal](android-push-release-check.md#device-rehearsal) for agent assignments, the longer sequence and its results.
+After the first physical round passes, use the [extended device rehearsal](android-push-release-check.md#device-rehearsal) to check recovery, consent and access changes.
 
 | Check | Action and pass evidence |
 | --- | --- |
@@ -135,7 +90,7 @@ Crash reporting is required in distributed iOS and Android builds. EAS `dev` and
 
 For a disposable iOS simulator check, set `APP_PROFILE=local`, `CRASH_REPORTS_ENABLED=true`, `CRASH_REPORTS_SMOKE=true`, `SENTRY_DISABLE_AUTO_UPLOAD=true` and `EXPO_PUBLIC_CRASH_DSN` to the workstation profile's DSN. Run Expo prebuild for iOS with those settings, then run `./scripts/dev ios:release` in the same environment. Open **Diagnostic sharing**, enable **Crash reports** and tap **Trigger test native crash**. Use **Continue with Cloudflare Access** if reviewing the report in the browser dashboard.
 
-On each platform, use an opted-in release-mode test build to trigger a native crash. Relaunch the app and confirm that the new report appears in the intended GlitchTip project with the expected release and symbols. For network recovery, trigger the crash offline and verify delivery after reconnect. A protocol-only envelope test checks the public route and project key. The native test also checks capture, local queueing, and delivery by the app. [Private GlitchTip access and rollout checks](application-chart.md#glitchtip-crash-reporting) · [Prior native rehearsal](../adr/done/workstation-and-privacy-evidence.md)
+On each platform, use an opted-in release-mode test build to trigger a native crash. Relaunch the app and confirm that the new report appears in the intended GlitchTip project with the expected release and symbols. For network recovery, trigger the crash offline and verify delivery after reconnect. A protocol-only envelope test checks the public route and project key. The native test also checks capture, local queueing, and delivery by the app. [Private GlitchTip access and rollout checks](application-chart.md#glitchtip-crash-reporting) · [Android observability rehearsal](../adr/done/mobile-rehearsal-evidence.md#android-observability-rehearsal--9-december-2026)
 
 ## Firebase sender network path
 
@@ -175,11 +130,5 @@ With haptics enabled again, start a photo upload and feel for one rising pulse a
 ### Correlating evidence
 
 - **Push and traces.** Use the handset UTC window in Grafana. Check API event creation, queue age, worker outcome from `worker.log`, API-to-worker span link, Android arrival and actual tap separately. Use the foreground Activity observation when the app is open. Inspect allowed fields and labels for leaks without copying sensitive values. [Push dashboard](http://127.0.0.1:3000/d/push-delivery) · [Sender telemetry](../adr/done/0005-push-notification-service.md)
-- **Product and diagnostics.** Compare the consenting visitor's application projection and Umami after a successful export. Verify accepted, opened, ballot-ready, push-attributed vote and ordinary vote counts by case. Check deduplication and withdrawal in both stores. Use the Grafana diagnostics view for consented mobile samples. Allow for the export interval and record its success time before calling an event missing. [Synthetic Umami](http://127.0.0.1:3302) · [Measurement definitions](../adr/todo/0006-beta-product-analytics.md)
+- **Product and diagnostics.** Compare the consenting visitor's application projection and Umami after a successful export. Verify accepted, opened, ballot-ready, push-attributed vote and ordinary vote counts by case. Check deduplication and withdrawal in both stores. Use the Grafana diagnostics view for consented mobile samples. Allow for the export interval and record its success time before calling an event missing. [Synthetic Umami](http://127.0.0.1:3300) · [Measurement definitions](../adr/todo/0006-beta-product-analytics.md)
 - **Failures.** Pause dependent actions on wrong-recipient delivery, unauthorized data, duplicate commits, stale-grant collection or a suspected secret leak. Preserve a redacted time window. Keep the original failure and record one controlled retest after repair. A telemetry outage leaves affected assertions pending until the evidence can be recovered.
-
-#### Using the prepared Fedora practice session
-
-On the workstation used on 30 November, keep the host awake, connect the approved phone by USB and open **how u liking? (Local)**. Open **Profile → Your activity** to find a submitted vote. For another ballot, have the companion host send a fresh invitation and open it under **Home → To vote**. Under **My rounds**, open **Practice host result → View ballots** and select its voter. To try hosting, choose the generated photo from the **HowULikingPractice** gallery album and invite **Practice Host**.
-
-The private helper and `START-HERE.md` are stored in `.data/android-usb-rehearsal/2026-11-30/` on that workstation. In that directory, run `./practice status` to check readiness, `./practice start` after a restart or USB reconnect, and `./practice host` from the desktop to open the companion emulator. Use `./practice accounts` locally if either account needs a fresh email code. When finished, `./practice remove-photo` removes the generated picture and `./practice stop` stops the session while retaining its progress.

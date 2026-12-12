@@ -21,14 +21,13 @@ The invited Grafana home page opens **Operations → Service overview** by defau
 
 | Folder | Dashboard | Question it answers |
 | --- | --- | --- |
-| Operations | Service overview | Can the workstation reach the two Cloudflare routes, Kratos, OpenBao, OpenModerate, SeaweedFS and the optional Umami heartbeat? Are credentials ready or alerts firing? |
-| Application | Requests and dependencies | Which HTTP status classes are affected? Compare HTTP traffic and p95 latency with image gate outcomes, SingGuard disagreements, skipped observations and CPU OCR outcomes. |
-| Application | Databases and connection pools | Which PostgreSQL database has more sessions or deadlocks? Are PgDog clients waiting or Redis keys being evicted? |
-| Application | Push delivery | Is the sender enabled? Is work overdue, failing, slow locally or waiting on the provider? |
-| Diagnostics | Service logs | Which services emitted the selected signal? Compare counts and inspect the matching records on the same screen. |
-| Diagnostics | Telemetry pipeline | Which scrape targets are healthy? Are logs arriving, spans being refused or alert notifications failing? |
-
-Grafana recommends reusing dashboards through variables. Google's SRE practice starts with traffic, errors, latency and saturation. These informed the shared status and database panels, and the decision to keep sender queue age and provider time together. The alert rules and underlying metrics remain available for deeper investigation in Explore. [Grafana dashboard practices](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/best-practices/) · [Google SRE monitoring](https://sre.google/sre-book/monitoring-distributed-systems/)
+| Operations | [Service overview](https://howuliking-grafana.zhaveli.com/d/site-overview) | Can the workstation reach the two Cloudflare routes, Kratos, OpenBao, OpenModerate, SeaweedFS and the optional Umami heartbeat? Are credentials ready or alerts firing? |
+| Application | [Requests and dependencies](https://howuliking-grafana.zhaveli.com/d/site-api) | Which HTTP status classes are affected? Compare HTTP traffic and p95 latency with image gate outcomes, SingGuard disagreements, skipped observations and CPU OCR outcomes. |
+| Application | [Databases and connection pools](https://howuliking-grafana.zhaveli.com/d/site-postgres) | Which PostgreSQL database has more sessions or deadlocks? Are PgDog clients waiting or Redis keys being evicted? |
+| Application | [Push delivery](https://howuliking-grafana.zhaveli.com/d/push-delivery) | Is the sender enabled? Is work overdue, failing, slow locally or waiting on the provider? |
+| Diagnostics | [GDPR workers](https://howuliking-grafana.zhaveli.com/d/site-privacy) | When privacy workers are enabled, check scrape health and snapshot age before comparing pending jobs, oldest age and outcomes. |
+| Diagnostics | [Service logs](https://howuliking-grafana.zhaveli.com/d/site-logs) | Which services emitted the selected signal? Compare counts and inspect the matching records on the same screen. |
+| Diagnostics | [Telemetry pipeline](https://howuliking-grafana.zhaveli.com/d/site-telemetry) | Which scrape targets are healthy? Are logs arriving, spans being refused or alert notifications failing? |
 
 The invited profile provisions nine monitoring deployments and six retained HDD claims. Loki stores logs, Prometheus stores metrics, Tempo stores traces, Grafana stores its database, Alertmanager stores silences and notification state, and Alloy stores collection positions. Grafana queries Prometheus, Loki and Tempo. Alertmanager receives firing alerts privately. The invited beta uses a receiver with zero notification integrations. On an upgrade, the file provider retires obsolete dashboards it owned. Grafana may retain an empty legacy folder named **Workstation services**. The fresh installation creates the three folders above.
 
@@ -85,10 +84,6 @@ receivers:
 
 A staffed destination is an optional site change. Set `production.alertmanagerRoute=staffed` only after placing a complete, validated `alertmanager-staffed.yaml` under the same `app-observability` OpenBao object. The chart mounts that key as Alertmanager's active configuration; store any provider URL, credential or recipient inside OpenBao, never in the site values file or release archive. The default dashboard receiver remains available as a separate key for rollback. The post-deploy checker confirms which Secret key the pod mounts and that Alertmanager loaded a configuration. It does not send a test notification. Validate a future receiver with `amtool check-config` in a `--network=none` container, then verify firing and recovery against a local fake receiver before enabling a staffed destination. Keep the current workstation route local until that operator arrangement is explicitly ready.
 
-On 1 December, revision 15 reported one configured Alertmanager receiver with zero notification integrations. With a loopback Telegram stand-in and dummy credentials, the example receiver delivered both firing and resolved notifications with only the fields shown above. The live cluster check passed 50 Grafana panel queries and 27 metric and endpoint checks.
-
-On 28 November 2026, beta revision 12 fired a temporary rule in the live Prometheus. Alertmanager received it on the private receiver and cleared it on recovery. Grafana passed 50 panel queries and 25 metric and endpoint checks. On 1 December 2026, the pinned Alertmanager image validated the local configuration and delivered synthetic firing and recovery emails to a loopback-only Mailpit fixture; no external receiver was used.
-
 Private monitoring shares the workstation’s failure domain. If the host is off, its dashboards and alert evaluator are offline too. [Site rules](../../config/benchmarks/workstation/chart/live-observability/site-alerts.yaml) · [Application and Redis rules](../../config/observability/alerts.yaml) · [Alertmanager routing configuration](https://prometheus.io/docs/alerting/latest/configuration/)
 
 ## Origin certificate expiry
@@ -118,9 +113,7 @@ The production chart sizes query work and recovery for one Grafana operator and 
 | Redis exporter | 16 / 48 MiB | Two-second connection timeout. The scrape excludes key values, key scans and command-latency histograms. |
 | Blackbox exporter | 32 / 96 MiB | TCP, model and OpenBao probes time out after four seconds, HTTP after five and HTTPS after seven. |
 
-On 28 November 2026 the live Prometheus had about 11,600 active series. All 41 distinct provisioned PromQL expressions succeeded over a one-hour range at 30-second steps and over a 14-day range at 10-minute steps. The largest query held 28,344 samples with the data then available. Before tuning, Prometheus permitted 20 queries of 50 million samples each, Loki allowed 4 GB for WAL replay and 150 deletion workers, and Tempo allowed 20 concurrent queries and 400 storage readers. These checks exercise current dashboards. A full retention window at peak beta traffic still needs measurement.
-
-With disposable fixtures, the pinned Prometheus returned a normal query and rejected one over the sample ceiling. Loki recovered an acknowledged record after abrupt termination. Tempo accepted an OTLP gRPC span and returned it by trace ID. PostgreSQL exporter returned the same 15 allowlisted series across two fixture databases with two collectors instead of 15.
+Verify dashboard queries over the full retention window under representative load. In isolation, test sample limits, Loki recovery after an abrupt stop, trace retrieval and exporter coverage. [Earlier monitoring trials](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/runbooks/workstation-observability.md#monitoring-limits-on-the-invited-workstation)
 
 ## Read an API burst in Grafana
 
@@ -191,11 +184,11 @@ Use the same file set when starting the API, sender and collectors so producers 
 
 ### Place the workstation filesystems before starting K3s
 
-### Existing private beta k3d node
+#### Existing private beta k3d node
 
-The 1 TB HGST uses the existing ext4 partition. The Fedora SSD has a 100 GB decimal ext4 image. On 28 November the operator approved a maintenance window for the existing audit claim and node logs. The cutover verified restore copies, stopped the node, recopied the quiescent sources and compared contents, ownership, ACLs and extended attributes. Systemd mounts the audit and pod log directories back at their existing Docker sources. The original files are retained under the bind mounts; the protected restore set is under `/var/backups/howuliking-beta/`. The service `howuliking-beta-node.service` depends on both filesystems and the bind mounts. Docker starts the node through this service. The node restart, unseal, application readiness and before/after database counts passed. A cold host reboot has yet to be rehearsed.
+The k3d node starts through `howuliking-beta-node.service`, which depends on both filesystems and the audit and pod log bind mounts. Check the original files beneath the mounts and the protected restore set under `/var/backups/howuliking-beta/` before any storage work. Fedora’s journal and container images are separate.
 
-The six observability claims and the 40 GiB media claim have explicit local paths and Retain policy. On 28 November, Helm revision 9 passed six Grafana dashboards, 49 panel queries and 23 live health checks. Both configured PostgreSQL databases had session metrics. The public HTTPS probes prefer IPv4 on this IPv4-only Kubernetes network. A controlled denied API request was found by request ID in Loki and by trace ID in Tempo. The invited beta uses the [private alert inbox](#private-alert-inbox). The existing OpenBao audit claim kept its original identity and storage class. Its underlying directory and the node's `/var/log` now use the HGST. Fedora's system journal and the container image store are outside this k3d cutover. The 2 TB SSD is outside the deployment.
+The six observability claims and 40 GiB media claim use explicit local paths and the Retain policy. Keep the OpenBao audit claim’s identity and storage class. Verify the audit directory and node logs on the HDD and media on the SSD. [Original storage cutover](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/runbooks/workstation-observability.md#existing-private-beta-k3d-node)
 
 To verify the seven bound claims on the running site, point `KUBECONFIG` at the site's kubeconfig and use the host-side mount anchors. They are present before the node starts.
 
@@ -208,7 +201,7 @@ volumes="$HOME/.local/share/howuliking-beta/kubernetes/volumes"
 
 The one-time cutover helper is `scripts/workstation-k3d-mounts`. Run it as root only for the verified workstation disk, original SSD image and existing claim in an authorized maintenance window. It verifies physical backing, saves and tests protected restore copies, leaves the original directories intact and compares device/inode identities after restart. On recovery, stop the node before changing its mounts. The copy in the old directories reflects the time of cutover. Preserve subsequent writes from the HDD before using a previous copy.
 
-### Native K3s installations
+#### Native K3s installations
 
 1. Mount the verified ext4 HDD at `/srv/howuliking-hdd` and the separately capped Fedora SSD filesystem at `/srv/howuliking-ssd` before provisioning volumes. Verify both physical devices and available space.
 2. On the fresh machine, bind a dedicated HDD directory at `/var/log` and another at `/var/lib/rancher/k3s/agent/containerd` before installing K3s. The latter covers containerd's rotating log and puts its image cache and snapshots on the HDD too. The K3s datastore and local SeaweedFS volume can still use the SSD. For an existing installation, stop writers and migrate the directories offline with ownership, ACLs, xattrs and SELinux contexts preserved. Confirm the copy before mounting over existing paths. Configure PostgreSQL operational logs under `/var/log/postgresql` or send them to journald. For standalone Umami Compose on Fedora, add `-f config/workstation/compose.umami-journal.yaml` after `-f compose.umami.yaml` in the checkout. [Kubernetes node logging](https://kubernetes.io/docs/concepts/cluster-administration/logging/) · [K3s containerd paths](https://github.com/k3s-io/k3s/blob/main/pkg/agent/config/config.go)

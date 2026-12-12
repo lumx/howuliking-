@@ -24,7 +24,7 @@ Invited workstation photos use private SeaweedFS on the capped SSD. [Workstation
 
 Host OpenModerate on the backend's private container network without publishing its port. Set `RATING_MODERATION_URL` to its private origin (for example `http://openmoderate:8000`) and set `RATING_MODERATION_API_KEY` to the secret supplied as `OPENMODERATE_API_KEY` on the model container. Use HTTPS if the request crosses hosts. Hosted profiles require these settings. In enforced mode a model outage leaves the upload pending for retry. The invited workstation publishes validated media and records the model outcome afterward. Measure the selected model's throughput and review its decisions on labeled examples before enabling public uploads.
 
-The [moderation prototype runbook](research/moderation-prototype.md) covers shadow decisions and the opt-in publication check. The [image benchmark](research/moderation-stock-image-benchmarks.md) includes per-model results and commands for replaying them on a stock RTX 3090.
+See [moderation policy](adr/done/0015-private-beta-moderation.md) for what the worker records and [model evaluation](research/moderation-model-selection.md) for the limits of the evidence.
 
 Hosted backend URLs for the public site, Kratos admin proxy, storage, JWT issuer, and JWKS must use HTTPS. The backend container requires exactly one hosted profile. Photo uploads share a PostgreSQL-backed limit of 10 attempts per account per minute. Clients that hit the limit receive HTTP 429 with a `Retry-After` header.
 

@@ -1,29 +1,29 @@
-// Deploy-time dependencies for the persistent workstation. Arrows point to consumers.
+// Prerequisites and rollout gates. Live revisions and secret counts vary by site.
 digraph beta_deployment {
-  graph [rankdir=TB, bgcolor="white", pad=0.25, nodesep=0.4, ranksep=0.38,
+  graph [bgcolor="white", pad=0.28, nodesep=0.4, ranksep=0.42,
          fontname="Helvetica", fontcolor="#19344a", fontsize=23, labelloc=t,
-         label="How Helm brings up the invited beta\n"];
-  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=12,
-        fillcolor="#edf5ff", color="#719cc5", fontcolor="#19344a", margin="0.16,0.11"];
-  edge [fontname="Helvetica", fontsize=10, color="#577487", fontcolor="#365669", arrowsize=0.7];
-  values [label="Application values · later files override earlier keys\nChart defaults → values-production.yaml → values-invited.yaml → private site values\nImage overlays pin the deployable artifacts"];
-  app [label="Helm release app · howuliking-beta\nhowuliking-workstation 0.15.0 · revision 13"];
-  eso [label="Helm release external-secrets\nChart 2.15.0 · namespace external-secrets"];
-  {rank=same; app; eso}
-  bao [label="OpenBao subchart\nPrivate Raft member · TLS · HDD audit"];
-  synced [fillcolor="#e9f5f0",color="#77a890",label="External Secrets reconciliation\n11 scoped Kubernetes Secrets · 5 min refresh"];
-  flyway [fillcolor="#fff5e4",color="#be985e",label="Flyway pre-install / pre-upgrade Job\nUses the direct primary · live schema V49"];
-  db [fillcolor="#fff5e4",color="#be985e",label="PostgreSQL primary\nSeparate namespace howuliking-beta-data"];
-  pods [fillcolor="#e9f5f0",color="#77a890",label="Application release workloads\nSpring API (1–3 replicas) · notification service (1 replica)\nNGINX, Kratos, PgDog, Redis, SeaweedFS, CPU models\nPrivate Grafana, Prometheus, Loki, Tempo, Alloy, alerts and exporters"];
-  host [fillcolor="#f2effb",color="#9d90c1",label="Provisioned on Fedora\ncloudflared connector · SingGuard GPU service\nSSD and HDD mounts for retained volumes"];
-  values -> app;
-  app -> bao [label="fresh install · secretsOnly"];
-  bao -> synced [label="KV v2 service bundles"];
-  eso -> synced [label="controller reconciles"];
-  synced -> flyway [label="8 bootstrap secrets ready"];
-  flyway -> db [label="migrates before rollout",constraint=false];
-  {rank=same; flyway; db}
-  flyway -> pods [label="successful hook permits rollout"];
-  host -> pods [label="ingress, shadow inference and storage",constraint=false];
-  {rank=same; host; pods}
+         label="Invited beta  ·  Helm rollout\n"];
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=13,
+        fillcolor="#edf5ff", color="#719cc5", fontcolor="#19344a", margin="0.18,0.13"];
+  edge [fontname="Helvetica", fontsize=11, color="#577487", fontcolor="#365669", arrowsize=0.7];
+  values [label="Helm release app  /  howuliking-beta\nChart defaults → production → invited → private site and Access values → image overrides"];
+  eso [label="External Secrets Operator\nController, CRDs and webhook"];
+  bao [label="OpenBao · bootstrap on first install\nUnseal and configure service credentials"];
+  synced [fillcolor="#e9f5f0",color="#77a890",label="External Secrets ready\nVerify each required Kubernetes Secret"];
+  db [label="PostgreSQL primary\nhowuliking-beta-data\nProvision databases and roles"];
+  flyway [fillcolor="#fff5e4",color="#be985e",label="Flyway · pre-install / pre-upgrade hook\nApply pending migrations on the direct primary"];
+  pods [fillcolor="#e9f5f0",color="#77a890",label="Application workloads\nSpring API · sender · moderation · GDPR workers\nNGINX · Kratos · PgDog · Redis · SeaweedFS\nCPU models · private monitoring · GlitchTip"];
+  host [fillcolor="#f2effb",color="#9d90c1",label="Fedora services and volumes\nCloudflare connector · GPU service\nSSD media · HDD telemetry\nSeparate Umami stack"];
+  check [label="Check rollout, access and telemetry\nConfirm admission, sender mode and ready replicas"];
+  values -> bao [label="secretsOnly"];
+  eso -> synced;
+  bao -> synced [weight=8];
+  synced -> flyway [weight=8];
+  db -> flyway;
+  flyway -> pods [weight=8,label="successful migration"];
+  host -> pods;
+  pods -> check;
+  {rank=same; eso; bao}
+  {rank=same; db; synced}
+  {rank=same; host; flyway}
 }

@@ -2,11 +2,11 @@
 
 Decision recorded 22 November 2026.
 
-**Done · privacy and audience implementation reviewed 28 November 2026.** The app expires private round content from the start of the authorization request. The server enforces the 100-recipient cap, and paged APIs serve the bounded lists below. Recorded checks cover cross-instance retries, stale replica denial and private content expiry on both mobile platforms. [Mobile access window](../../../apps/mobile/src/round-access.ts) · [Round service](../../../backend/src/main/java/app/howuliking/rounds/RoundService.java) · [API integration tests](../../../backend/src/test/java/app/howuliking/RoundBallotApiTest.java) · [Verification history](workstation-and-privacy-evidence.md#adr-0004)
+**Done · privacy and audience implementation reviewed 28 November 2026.** The app expires private round content from the start of the authorization request. The server enforces the 100-recipient cap, and paged APIs serve the bounded lists below. Recorded checks cover cross-instance retries, stale replica denial and private content expiry on both mobile platforms. [Mobile access window](../../../apps/mobile/src/round-access.ts) · [Round service](../../../backend/src/main/java/app/howuliking/rounds/RoundService.java) · [API integration tests](../../../backend/src/test/java/app/howuliking/RoundBallotApiTest.java) · [Verification history](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/workstation-and-privacy-evidence.md#adr-0004)
 
 On 30 November the physical Android voter retained their own ratings as the count rose from one ballot to three. Group averages appeared at three and disappeared from the foreground phone when the third voter was removed after closure. The primary then held two ballots, and the removed voter’s round, results and both photo requests returned 404. [Android device evidence](../../archive/device-sessions.md#fedora-continuation--30-november-2026)
 
-The Linux sustained-load and primary-recovery checks passed. ADR 0001 remains open for the matched native Mac comparison. [Capacity evidence](../in-progress/0001-workstation-beta-and-performance-testing.md#linux-workstation-measurements-29-november-2026)
+The Linux sustained-load and primary-recovery checks passed. [Capacity evidence](../in-progress/0001-workstation-beta-and-performance-testing.md#linux-workstation-measurements-29-november-2026)
 
 ## Visibility of private round content
 

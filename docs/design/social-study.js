@@ -20,13 +20,13 @@ const views=[make('personal','profile'),make('host','templates'),make('voter','r
 const phoneHeader=(v,screen)=>{
  const root=v.stack.length===1;
  if(v.gallery&&screen==='home')return '<div class="top homebrand"><span class="word">how u liking<b>?</b></span><span class="space"></span>'+button(icon('bell'),'bell','bellAction','aria-label="Notifications"')+'</div>';
- const titles={profile:'Profile',edit:'Edit profile',activity:'Your activity',result:'Round results',hostresult:'Host results',templates:'Templates',preview:'Template preview',savedTemplate:'Template preview',home:'Home',draft:'New round',audience:'Send to',sent:'Round sent',friends:'Friends',groups:'Groups',members:'Group members',settings:'Settings and privacy',preferences:'Notification settings',bell:'Notifications',requests:'Friend requests'};
+ const titles={profile:'Profile',edit:'Edit profile',activity:'Your activity',result:'Round results',hostresult:'Host results',hostClosed:'Host results',templates:'Templates',preview:'Template preview',savedTemplate:'Template preview',home:'Home',draft:'New round',audience:'Send to',sent:'Round sent',friends:'Friends',groups:'Groups',members:'Group members',settings:'Settings and privacy',preferences:'Notification settings',bell:'Notifications',requests:'Friend requests'};
  const entryParent=root&&['templates','result'].includes(screen)?(screen==='templates'?'profile':'activity'):null;
  const templatePreview=['preview','savedTemplate'].includes(screen);
  const backLabel=templatePreview?'Back to Templates':['newTemplate','editTemplate'].includes(screen)?'Cancel editing':'Back';
  const left=entryParent?button(icon('back'),'entry-'+entryParent,'back','aria-label="Back to '+(entryParent==='profile'?'Profile':'Your activity')+'"'):root?'':button(icon('back'),'back','back','aria-label="'+backLabel+'"');
  const right=screen==='home'?button(icon('bell'),'bell','smallbtn','aria-label="Notifications"'):'';
- const named=templatePreview||['profile','result','hostresult','members'].includes(screen);
+ const named=templatePreview||['profile','result','hostresult','hostClosed','members'].includes(screen);
  if(!named&&!left&&!right)return '<div style="height:16px;flex:none"></div>';
  return '<div class="top">'+left+'<strong'+(templatePreview?' role="heading" aria-level="2" tabindex="-1" data-preview-heading':'')+'>'+(named?esc(titles[screen]):'')+'</strong><span class="space"></span>'+right+'</div>';
 };
@@ -58,8 +58,8 @@ function questionFields(v, prefix, questions){
   const move=(text,operation,glyph)=>button(icon(glyph)+text,'question-'+operation+'-'+key,'secondary');
   const handle=questions.length>1?'<details class="question-menu" name="'+v.key+'-questions"><summary aria-label="Reorder '+label.toLowerCase()+'">'+icon('reorder')+'</summary><div>'+
    (i>0?move('Move question up','up','move-up'):'')+(i+1<questions.length?move('Move question down','down','move-down'):'')+'</div></details>':'';
-  return '<div class="question-field"><label class="question-label" for="'+id+'">'+label+'</label><div class="question-input-row">'+handle+
-   '<textarea id="'+id+'" data-field="'+key+'" maxlength="120" rows="1"'+(error?' aria-invalid="true" aria-describedby="'+id+'-error"':'')+'>'+esc(prompt)+'</textarea></div>'+
+  return '<div class="question-field"><label class="question-label" for="'+id+'">'+label+'</label><div class="question-input-row">'+
+   '<textarea id="'+id+'" data-field="'+key+'" maxlength="120" rows="1"'+(error?' aria-invalid="true" aria-describedby="'+id+'-error"':'')+'>'+esc(prompt)+'</textarea>'+handle+'</div>'+
    (error?'<div class="field-error">'+warningCopy(error,'id="'+id+'-error"')+'</div>':'')+'</div>';
  }).join('');
 }
@@ -118,12 +118,12 @@ function templates(v){
 }
 const templateQuestions=p=>'<section class="template-form-section"><h3>Questions in this set</h3><div>'+p.prompts.map((q,i)=>read(q,String(i+1))).join('')+'</div></section>';
 function draft(v){
- const photoSection=v.gallery?'<section class="draft-canvas-reference"><div class="hrow draft-canvas-toolbar"><strong>Round photo</strong><span>Text · Draw</span></div>'+
+ const photoSection=v.gallery?'<section class="draft-canvas-reference"><div class="hrow draft-canvas-toolbar"><strong>Round photo</strong><span>Text &nbsp; Draw &nbsp; '+icon('more')+'</span></div>'+
   '<img src="'+photo+'" class="draft-canvas-photo" alt="Selected karaoke microphone photo">'+
   '<p class="hint">Drag to move · Pinch to zoom</p>'+
   '<div class="draft-canvas-previews">'+[['Thumbnail','square'],['Home poster','wide']].map(([label,shape])=>
    '<figure><img src="'+photo+'" class="'+shape+'" alt=""><figcaption>'+label+'</figcaption></figure>').join('')+'</div>'+
-  '<span class="secondary draft-change-photo" aria-hidden="true">'+icon('photos')+'Change photo</span></section>'
+  '<div class="draft-photo-actions" aria-hidden="true"><span class="secondary">'+icon('photos')+'Change photo</span><span class="primary">'+icon('check')+'Done framing</span></div><p class="hint">Ask everyone in the photo before sharing.</p></section>'
   :'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><strong>Round photo</strong></div>';
  return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+photoSection+field('Round title',v.draftTitle,'draftTitle')+
  (v.gallery?'<p class="section section-break">Voting closes</p>'+button(icon('time')+esc(closingLabel(v)),'openClosing','secondary closing-trigger'):'')+
@@ -133,9 +133,10 @@ function draft(v){
 }
 const validDraft=v=>!!v.draftTitle.trim()&&v.draftPrompts.length>0&&v.draftPrompts.every(p=>p.trim());
 function audience(v){
- const section=v.gallery?'section section-break':'section';
- return (v.gallery?banner('Send to','group-sticker'):title('Send to'))+'<p class="'+section+'">Saved groups</p>'+groupsFor(v).map((g,i)=>pickRow('g'+i,g.name,g.members.length+' members',v.chosen.has('g'+i))).join('')+'<p class="'+section+'">Friends</p>'+eligiblePeople(v).map((p,i)=>pickRow('p'+i,p,'',v.chosen.has('p'+i))).join('')+'<div class="form-actions"><p class="hint" aria-live="polite" data-total></p>'+button('Send round','confirm','primary',unique(v).size?'':'disabled')+'</div>';
+ const section=v.gallery?'section section-break audience-heading':'section';
+ return (v.gallery?banner('Send to','group-sticker'):title('Send to'))+'<p class="sub">'+esc(v.draftTitle)+'</p><p class="'+section+'">Saved groups</p>'+groupsFor(v).map((g,i)=>pickRow('g'+i,g.name,g.members.length+' members',v.chosen.has('g'+i))).join('')+'<p class="'+section+'">Friends</p>'+eligiblePeople(v).map((p,i)=>pickRow('p'+i,p,'',v.chosen.has('p'+i))).join('')+'<div class="form-actions"><p class="hint" aria-live="polite" data-total></p>'+button(sendLabel(v),'confirm','primary',unique(v).size?'':'disabled')+'</div>';
 }
+function sendLabel(v){const n=unique(v).size;return n?'Send to '+n+(n===1?' friend':' friends'):'Send round';}
 function total(v){return 'Private · '+unique(v).size+' selected';}
 function screenContent(v,s){
  if(v.gallery){const extra=galleryScreen(v,s);if(extra!==undefined)return extra;}
@@ -149,7 +150,7 @@ function screenContent(v,s){
  case 'preview':return cover(v.pack)+templateQuestions(v.pack)+button('Use '+questionCount(v.pack),'import');
  case 'draft':return draft(v);
  case 'audience':return audience(v);
- case 'sent':return '<div class="sent">'+sticker('star').replace('sticker ','sticker successArt ')+title('Round sent')+'<h3>'+esc(v.committed.title)+'</h3><p class="hint">Invited '+esc(v.committed.to.join(', '))+'.</p>'+button('Go to My rounds','my-rounds')+'</div>';
+ case 'sent':return '<div class="sent">'+sticker('star').replace('sticker ','sticker successArt ')+title('Round sent')+'<h3>'+esc(v.committed.title)+'</h3><p class="hint">Invited '+v.committed.to.length+(v.committed.to.length===1?' friend.':' friends.')+'</p>'+button('Go to My rounds','my-rounds')+'</div>';
  case 'friends':return title('Friends')+switcher(['Your friends','Requests'],v.friendsTab,'fr-')+(v.friendsTab?(v.request==='pending'?'<p class="section">Received</p><div class="readrow">'+avatar('River')+'<span><strong>River</strong><br><span class="sub">Wants to be friends</span></span></div>'+button('Accept request','accept')+button('Decline request','decline','secondary'):notice(v.request==='accepted'?'Request accepted. River is now in Your friends.':'Request declined.')):items(v.request==='accepted'?[...people,'River']:people));
  case 'groups':return title('Groups')+groups.map((g,i)=>row(g.name,g.members.length+' members','group-'+i,'groups')).join('');
  case 'members':return title(groups[v.pendingGroup].name)+'<p class="sub">Members of this saved group</p>'+items(groups[v.pendingGroup].members);
@@ -253,7 +254,7 @@ for(const v of views){
    }
    return;
   }
-  if(pick){e.target.checked?v.chosen.add(pick):v.chosen.delete(pick);v.el.querySelector('[data-total]').textContent=total(v);v.el.querySelector('[data-act="confirm"]').disabled=!unique(v).size;}
+  if(pick){e.target.checked?v.chosen.add(pick):v.chosen.delete(pick);v.el.querySelector('[data-total]').textContent=total(v);const send=v.el.querySelector('[data-act="confirm"]');send.disabled=!unique(v).size;send.textContent=sendLabel(v);}
   if(pref!==undefined)v.pref[Number(pref)]=e.target.checked;
   if(field==='editName'||field==='editUsername'){v.el.querySelector('[data-act="save-name"]').disabled=!v.el.querySelector('[data-field="editName"]').value.trim()||!/^@?\w{3,24}$/.test(v.el.querySelector('[data-field="editUsername"]').value.trim());return;}
   if(field==='draftTitle')v.draftTitle=e.target.value;
@@ -268,6 +269,6 @@ for(const v of views){
  });render(v);
 }
 if(document.getElementById('compare')){
-document.getElementById('compare').onclick=e=>{const v=views[0];v.baseline=!v.baseline;v.stack=['profile'];document.getElementById('profilelabel').textContent=v.baseline?'Current Profile · reconstructed from source':'Find a past vote';e.currentTarget.setAttribute('aria-pressed',v.baseline);e.currentTarget.textContent=v.baseline?'Show proposed Profile':'Compare current Profile';render(v);};
+document.getElementById('compare').onclick=e=>{const v=views[0];v.baseline=!v.baseline;v.stack=['profile'];document.getElementById('profilelabel').textContent=v.baseline?'Earlier list layout':'Find a past vote';e.currentTarget.setAttribute('aria-pressed',v.baseline);e.currentTarget.textContent=v.baseline?'Show Profile poster':'Compare earlier layout';render(v);};
 document.getElementById('dark').onclick=e=>{e.currentTarget.setAttribute('aria-pressed',document.body.classList.toggle('dark'));};
 }

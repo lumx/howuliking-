@@ -4,7 +4,7 @@
 
 **Done · implementation reviewed 28 November 2026.** PostgreSQL owns recipient intents, device claims and eligibility. Redis accelerates wake-up through Pub/Sub. The sender tests cover competing workers, mixed provider outcomes, token rotation, expired claims, Redis loss and logical restore. A signed Android phone received real notifications and opened the authorized ballot from background and cold starts. [Queue integration tests](../../../notification-service/src/test/java/app/howuliking/notifications/PushQueueTest.java) · [Handset results](../../archive/device-sessions.md#results-and-exit)
 
-External delivery stays disabled in the first public beta. Capacity, device and hosted checks are tracked below.
+External delivery stays disabled in the first public beta. The invited site has its own [sender mode](../../runbooks/README.md#firebase-alerts-and-moderation).
 
 - **Capacity.** On 29 November both worker counts passed all 24 immediate, delayed and degraded-cache trials. Each trial recorded at least 1,000 warm full batches. The highest local P96 was 258.215 ms. [ADR 0001 workload](../in-progress/0001-workstation-beta-and-performance-testing.md#push-sender-qualification)
 - **Devices.** Record secure-lock arrival, delivery to two physical installations, same-install rotation, push-binding cleanup after offline account switching and signed iPhone APNs. The Local Android phone passed offline sign-out, relaunch and account isolation with push disabled. [Android device evidence](../../archive/device-sessions.md#fedora-continuation--30-november-2026) · [ADR 0008 facilitator matrix](../todo/0008-beta-user-testing-and-release-evidence.md#device-checks-that-need-a-facilitator)
@@ -12,27 +12,29 @@ External delivery stays disabled in the first public beta. Capacity, device and 
 
 ## Architecture
 
+The diagram shows Firebase mode. In subscriptions-only mode the sender exposes health and metrics without claiming deliveries. [Check sender mode](../../runbooks/README.md#firebase-alerts-and-moderation)
+
 ```mermaid
 flowchart LR
     Phone["Opted-in phone"] -->|Register FCM token or change settings| API["Spring API"]
     API -->|Commit business change, Activity and intent| PG[("PostgreSQL primary")]
     API -.->|After commit · batch ID| Redis[("Redis · Pub/Sub")]
     Redis -.->|Wake sender| Worker["Notification service"]
-    Worker -->|Expand intents, claim and authorize| PG
+    Worker -->|Poll, claim and recheck access| PG
     Worker -->|Up to 25 personalized messages| FCM["Firebase Cloud Messaging"]
     FCM -->|Android or APNs| Phone
     Worker -->|Commit per-device outcomes in batches| PG
     Phone -->|Tap · fetch current authorized state| API
-    API -->|Primary queue age and Redis hint counters| Prom[Prometheus]
-    Worker -->|Private scrape · local time, provider wait and outcomes| Prom
-    Redis -->|Server statistics| Exporter[Private Redis exporter]
-    Exporter -->|30 s scrape| Prom
+    Prom[Prometheus] -->|Scrape queue age and wake-ups| API
+    Prom -->|Scrape batch time, provider wait and outcomes| Worker
+    Exporter[Private Redis exporter] -->|Read server statistics| Redis
+    Prom -->|Scrape| Exporter
     Worker -->|Structured logs and linked spans| Alloy[Alloy]
     Alloy --> Loki[Loki]
     Alloy --> Tempo[Tempo]
-    Prom --> Grafana[Grafana]
-    Loki --> Grafana
-    Tempo --> Grafana
+    Grafana[Grafana] --> Prom
+    Grafana --> Loki
+    Grafana --> Tempo
 ```
 
 | Module | Owns |
@@ -45,11 +47,7 @@ The Maven reactor builds all three projects with Java 25 and a common Spring Boo
 
 ## Subscriptions-only worker hardening
 
-Chart 0.15.3 runs the worker container as non-root with all Linux capabilities dropped, privilege escalation disabled and the runtime-default seccomp filter. The invited subscriptions-only pod may reach cluster DNS over UDP/TCP 53, same-namespace PgDog on TCP 6432, Redis on TCP 6379, and Alloy on TCP 4318 when production observability is enabled. The policy selects the subscriptions-only pod label so a separately configured Firebase sender keeps its provider connectivity.
-
-On 29 November 2026, the labeled disposable workstation namespace ran a temporary pod with the rendered production controls, the subscriptions-only image (configuration `39529af394d40af0`), and synthetic connections. The process reported a nonzero UID, zero effective capabilities, no-new-privileges and an active seccomp filter. Readiness passed. A seeded dirty revision reached Redis with the expected value and cleared on the primary. Connections to PgDog, Redis and Alloy succeeded. Direct PostgreSQL, Kratos admin and PgDog metrics connections failed from the hardened pod and succeeded from the control worker. Earlier setup attempts used an older fixture binary and an unavailable local digest reference. The passing run used the verified release binary already imported into the disposable node.
-
-The test pod, test policy, scratch schema and cache entry were removed. The packaged chart and its Firebase render passed verification. The current implementation uses the same deployment mode for private readiness and metrics with external delivery disabled. The original role grants support rollback to the cache worker. [Dependency dispositions](../../archive/public-beta-security-review.md#candidate-worker-and-dependency-triage--29-november-2026)
+The [sender chart](../../../config/benchmarks/workstation/chart/templates/notification-service.yaml) runs the worker as non-root with all capabilities dropped, privilege escalation disabled and the runtime-default seccomp filter. Subscriptions-only egress permits cluster DNS, PgDog, Redis and optionally Alloy. Firebase has a separate policy. Verify the selected mode and readiness before testing delivery. [Original isolation test](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/0005-push-notification-service.md#subscriptions-only-worker-hardening)
 
 ## Event lifecycle
 
@@ -103,7 +101,7 @@ Use the linked **Redis health and capacity** dashboard to compare server reachab
 
 On **Push notification delivery**, a wake-up records its source (`hint` or `poll`) and whether it consumed work, found an empty queue, coalesced while busy, or failed. A full hint callback buffer also counts as coalesced and requests a follow-up scan. Expansion counts durable recipient intents consumed, including those with zero eligible installations. Claims count leased device jobs, including retries. After eight batches with more work possible, the worker yields and schedules an immediate follow-up. Both follow-ups and periodic recovery use the `poll` label. During a Redis outage, rising poll claims and a steady queue age show that the primary is keeping delivery moving.
 
-With one Redis wake-up and 300 fixture deliveries, the immediate follow-up reduced completion time from 15.03 seconds to 0.20 seconds. Building 25 Firebase payloads took 0.16 ms at P95 across 1,000 batches. Loki's `Push provider failure` events include a code and affected count for quota errors and sender-project mismatch. Use those counts with provider wait and overdue work to check for backpressure. The `Firebase project cooldown extended` log includes the stored deadline. Operators can check active deadlines with `select project_id, blocked_until from push_firebase_cooldowns where blocked_until > now()` on the primary. Record actual phone arrival and the tap destination during signed release rehearsals. [Gateway](../../../notification-service/src/main/java/app/howuliking/notifications/FirebasePushGateway.java) · [Device rehearsal](../../runbooks/android-push-release-check.md#run-and-record)
+Check Loki’s `Push provider failure` counts alongside provider wait and overdue work. For a cooldown, inspect `select project_id, blocked_until from push_firebase_cooldowns where blocked_until > now()` on the primary. Confirm actual arrival and tap destination in a [device rehearsal](../../runbooks/android-push-release-check.md#run-and-record).
 
 The API writes its current server-generated trace and span IDs alongside the intent. Fan-out copies them to each device job and retries keep them. A nonempty claim starts a fresh consumer trace linked to the distinct valid origins in that batch. A provider child span covers the send. Pre-V27 jobs and work created without a trace still dispatch. Redis wake-ups and handset payloads keep their existing format. Queue rows release the diagnostic fields when settled. API and worker traces can be sampled independently. [OpenTelemetry span links](https://opentelemetry.io/docs/specs/otel/trace/api/#link)
 
@@ -126,11 +124,11 @@ Before enabling a hosted sender, verify the private probes, every replica’s sc
 
 ## Deployment, recovery and scaling
 
-The [Mac device rehearsal](../../archive/split-host-rehearsal.md#physical-android-and-iphone-simulator) uses a dedicated native sender and synthetic accounts. For a fresh native K3s installation, follow the [isolated Firebase rehearsal](0013-workstation-acceptance-and-store-review.md#4-qualify-android-notifications-on-the-workstation). Bulk dispatch uses the fixture installation. The invited base values select `subscriptions-only`. To confirm whether the persistent beta enqueues and dispatches notifications, use the [read-only cluster check](../../runbooks/README.md#existing-persistent-k3d-beta).
+Verify the [installed sender mode](../../runbooks/README.md#existing-persistent-k3d-beta). The invited base values select `subscriptions-only`. Use the fixture for bulk tests and a [separate Firebase rehearsal](0013-workstation-acceptance-and-store-review.md#4-qualify-android-notifications-on-the-workstation) for provider checks.
 
-The API and sender initially share the application database through PgDog. Kratos owns a separate database and login, and Umami owns its own PostgreSQL installation. Benchmark one and two sender processes with the API count fixed. If notification history and delivery writes begin to constrain the primary, move sender-owned delivery state and history to a separate database. Keep the transactional outbox with the API and use idempotent handoff and replay before cutting over. [Database ownership and recovery](../../../ARCHITECTURE_REVIEW.md#database-ownership-and-recovery)
+Apply the candidate’s pending Flyway migrations on the direct primary and refresh sender grants. Keep worker reads and writes on the primary. Stop any older delivery process before transferring ownership. Start the compatible sender before enabling new API events. Confirm existing jobs drain.
 
-Apply Flyway through V52 against the primary before starting the new worker. Refresh the Firebase sender database grants after migration. Pause older in-process Firebase workers during cutover. Select the sender profile explicitly. Local Compose sets `local` for the fixture. If an eligible token lacks the synthetic prefix, the fixture stops that batch before returning any provider outcomes and leaves the jobs recoverable. A hosted sender requires `dev` or `prod`, the worker enable flag and Firebase credentials. A missing or conflicting delivery profile fails startup before the worker can claim work. Start the new sender, then enable API enqueueing. Existing durable device jobs drain under the new worker. Keep one private Redis instance per environment with bounded memory and evictable keys. The recovery poll scans the durable queue because Pub/Sub has no replay log. In hosted environments use restricted credentials, private network access and TLS where required. Route all worker reads and writes to the primary.
+Local Compose uses the fixture profile and rejects non-synthetic tokens. Hosted delivery requires the matching deployed profile, worker enablement and Firebase credentials. Keep Redis private and bounded. Poll PostgreSQL for recovery after missed hints.
 
 On a normal stop the sender stops claiming new pages and waits up to 45 seconds for its active page to acknowledge outcomes before Spring closes callbacks and the database pool. Compose grants 60 seconds to exit. Configure the same grace period on hosted instances. An interrupted or timed-out shutdown emits `Push shutdown incomplete`. An unsettled lease remains available for recovery, with the same duplicate-delivery window as a crash.
 

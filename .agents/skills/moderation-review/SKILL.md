@@ -1,8 +1,15 @@
 ---
 name: moderation-review
-description: Test how u liking? moderation, rule editing and GDPR flows with synthetic fixtures in the development console, desktop desk and Spring API.
+description: Test the moderation desk, report decisions, publication rules and GDPR support queues with synthetic development cases.
 ---
 
-Use only synthetic cases in a disposable development environment. Use the [console guide](../../../apps/moderation/README.md) to identify the operator surface and its authentication. A mobile report, a model flag, and a GDPR support request enter different queues. Follow the relevant entry through a decision, then re-open the case to check its recorded outcome. For a rejected decision, verify that the case remains open, its authorized details are available for correction, and resubmitting records one decision. For exports, distinguish the request receipt, archive generation, ready email, and signed-in download. [GDPR operator guide](../../../docs/runbooks/gdpr-requests.md)
+Use the disposable workstation stack. Launch the [desktop desk](../../../apps/moderation/README.md#private-desktop-client) with `python3 apps/moderation/review.py --local` only after confirming loopback. Omitting `--local` selects beta authentication.
 
-Use synthetic fixtures and follow the [workstation rules](../../../AGENTS.md#environments) for backend tests. For desktop desk changes, run `./scripts/dev moderation:verify`. For owner decisions, rules, or GDPR cases, select the corresponding backend suite. For example, use `./scripts/dev backend:verify -pl backend -am -Dtest=OwnerModerationTest` for owner decisions. Use `ModerationRulesTest` for rules and `GdprSupportCasesTest` for support cases. For changes to publication decisions, include `PublicationModerationEnforcementTest` and `ModerationRuleCacheTest`. Exercise draft evaluation and concurrent edits using the synthetic fixtures.
+| Change | Check |
+| --- | --- |
+| Desktop desk | `./scripts/dev moderation:verify` |
+| Owner decisions | `./scripts/dev backend:verify -pl backend -am -Dtest=OwnerModerationTest` |
+| Rules or publication | `./scripts/dev backend:verify -pl backend -am -Dtest=ModerationRulesTest,PublicationModerationEnforcementTest,ModerationRuleCacheTest` |
+| Support or export | `./scripts/dev backend:verify -pl backend -am -Dtest=GdprSupportCasesTest,DataExportFlowTest` |
+
+Follow the relevant report, model flag or support case. Verify denial for unauthorized reviewers. A rejected edit leaves the case open for correction. Reopen after retry and verify one recorded decision. Exercise draft rules and concurrent edits. For exports distinguish receipt, archive generation, ready email and signed-in download.

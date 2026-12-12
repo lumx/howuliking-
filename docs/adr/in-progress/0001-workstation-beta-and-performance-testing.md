@@ -20,33 +20,29 @@ Record the revision, machine, limits, offered and achieved rates, latency percen
 
 ## Linux workstation measurements, 29 November 2026
 
-Both Linux placements passed the full five-minute target with photo uploads. The higher-load two-pod trials ran on an otherwise quiet host. The full table identifies which earlier samples overlapped other work. [Completed workstation measurements](../done/workstation-and-privacy-evidence.md#linux-workstation-measurements-29-november-2026)
+Both Linux placements passed the full five-minute target with photo uploads. The higher-load two-pod trials ran on an otherwise quiet host. The full table identifies which earlier samples overlapped other work. [Completed workstation measurements](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/workstation-and-privacy-evidence.md#linux-workstation-measurements-29-november-2026)
 
 ### Thirty minutes with eight stalled uploads
 
-Two pods committed all 144,000 ballots and served all 288,000 Activity and 240,000 closed-result reads. Vote and Activity p95 were 5.4 ms and 3.0 ms. Both APIs recovered from a primary restart within 2.5 seconds. The surviving API published all eight uploads once. [Load, transaction and recovery evidence](../done/workstation-and-privacy-evidence.md#thirty-minutes-with-eight-stalled-uploads)
+Two pods committed all 144,000 ballots and served all 288,000 Activity and 240,000 closed-result reads. Vote and Activity p95 were 5.4 ms and 3.0 ms. Both APIs recovered from a primary restart within 2.5 seconds. The surviving API published all eight uploads once. [Load, transaction and recovery evidence](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/workstation-and-privacy-evidence.md#thirty-minutes-with-eight-stalled-uploads)
 
 ### API version rollout and rollback
 
-Six of 322 requests initially returned 502. After allowing connections to drain before API shutdown, all 532 requests passed across four version changes. The original ballot and both photo variants survived. This fix is in the next chart release. [Failure and matched retest](../done/workstation-and-privacy-evidence.md#api-version-rollout-and-rollback)
+Six of 322 requests initially returned 502. After allowing connections to drain before API shutdown, all 532 requests passed across four version changes. The original ballot and both photo variants survived. [Failure and matched retest](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/workstation-and-privacy-evidence.md#api-version-rollout-and-rollback)
 
 ## Umami Helm qualification
 
-The disposable Helm installation retained its website and event across a database restart, expired the 91-day fixture and restored its archive without raw events or sessions. The signed API and dashboard agreed on all 120 consented events. Withdrawing consent removed them from both stores. [Completed workload and timings](../done/workstation-and-privacy-evidence.md#adr-0006-workstation-analytics-29-november-2026) · [Live measurement gates](../todo/0006-beta-product-analytics.md)
+The disposable Helm installation retained its website and event across a database restart, expired the 91-day fixture and restored its archive without raw events or sessions. The signed API and dashboard agreed on all 120 consented events. Withdrawing consent removed them from both stores. [Completed workload and timings](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/adr/done/workstation-and-privacy-evidence.md#adr-0006-workstation-analytics-29-november-2026) · [Live measurement gates](../todo/0006-beta-product-analytics.md)
 
 ## Invite-only beta hosting
 
 The [persistent workstation](../../runbooks/README.md#existing-persistent-k3d-beta) serves the invited beta. Keep its databases, media, keys and certificates independent of all test installations. Check the installed release and sender mode before making changes. [Promotion decision](../todo/0014-promote-the-running-workstation.md)
 
-Use Cloudflare DNS for the tester domain. Route its public HTTPS API and Kratos hostnames through a named Cloudflare Tunnel on the planned Free tier to the restricted Nginx origin. On the workstation the phone sends signed photo PUTs through the restricted Nginx route to private SeaweedFS and reads approved photos through Spring. A later Hetzner installation would use a private bucket directly. The synthetic measurements use private test names and local object storage. Keep internal services private and use real moderation for tester uploads. The subsequent [promotion decision](../todo/0014-promote-the-running-workstation.md) keeps the first store release and larger beta on the qualified workstation. Its live photos use SSD-backed SeaweedFS. Keep the API and auth names across any later host move. [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/) · [Storage decision](../done/0002-private-beta-photo-storage.md)
+Keep the API and auth names stable across a later move. The [restricted origin](../../runbooks/application-chart.md#invite-only-https-origin) routes signed uploads to private SeaweedFS and approved reads through Spring. [Storage decision](../done/0002-private-beta-photo-storage.md)
 
 ### Workstation bring-up and first Android check
 
-Start with one Linux API pod on single-node K3s for a wiring check. Keep the benchmark Nginx, identity store and signing keys in the private synthetic installation. Exercise the public route with a separately admitted synthetic account, a separate database and signer, closed registration and the restricted beta Nginx template. A private mail sink lets the operator verify code delivery during this check. The named tunnel routes only the public API and identity hosts to HTTPS on port 8443, verifies the matching origin certificate for each host and ends with a 404 catch-all. The API reaches JWKS and identity deletion on private port 9443. [Origin settings](../../runbooks/application-chart.md#invite-only-https-origin)
-
-Build the internal Android `dev` variant with the two public HTTPS origins and the rehearsal signer. Match the package and signing certificate in the API’s Android association file. Install the APK directly with ADB on the emulator and use normal DNS, system TLS and a bundled JavaScript release. Exercise email-code sign-in, an authenticated profile read and session relaunch. Check an anonymous API request, closed registration and public denial of the admin and management paths from outside the cluster. Record the APK digest and distinguish the Android rehearsal signer from the eventual distribution signer. [Android HTTPS build](../../../scripts/android-https-apk) · [Device and admission checks](../todo/0008-beta-user-testing-and-release-evidence.md#engineering-and-release-gates)
-
-Before admitting testers, verify signed uploads, closed registration, email, device behavior, backup recovery and the capacity gate. Use [site-specific settings](../../runbooks/application-chart.md#production-site-inputs).
+For a fresh installation use the [commissioning guide](../done/0013-workstation-acceptance-and-store-review.md#1-connect-and-prepare-the-workstation). Verify [Android signing and admission](../../runbooks/android-push-release-check.md#private-beta-release), private route denial, authenticated uploads and recovery before admitting testers. Keep the capacity workload separate.
 
 ## Consequences
 
