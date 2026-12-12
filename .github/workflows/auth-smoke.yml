@@ -10,6 +10,10 @@ on:
         description: Add a 30-second light warm-up before the optional load test
         type: boolean
         default: false
+      sustained:
+        description: Run the 30-minute two-API workload instead of the auth and short capacity tests
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/auth-smoke.yml
@@ -17,6 +21,7 @@ permissions:
   contents: read
 jobs:
   auth:
+    if: ${{ !inputs.sustained }}
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
@@ -67,3 +72,44 @@ jobs:
       - name: Remove disposable services and volumes
         if: always()
         run: docker compose down --volumes --remove-orphans
+
+  sustained:
+    if: inputs.sustained
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build disposable services and extract their packaged JARs
+        run: |
+          docker compose build migrate api notification-service postgres redis s3mock auth-ingress
+          docker compose pull pgdog
+          for service in migrate api notification-service; do
+            container=$(docker create "localhost/howuliking-$service:local")
+            docker cp "$container:/app/app.jar" "$RUNNER_TEMP/$service.jar"
+            docker rm "$container"
+          done
+      - name: Run two API replicas and a fixture sender at the reference load
+        env:
+          CAPACITY_API_JAR: ${{ runner.temp }}/api.jar
+          CAPACITY_MIGRATION_JAR: ${{ runner.temp }}/migrate.jar
+          CAPACITY_SENDER_JAR: ${{ runner.temp }}/notification-service.jar
+          CAPACITY_REPORT_DIR: ${{ runner.temp }}/capacity
+        run: scripts/workstation-capacity config/benchmarks/compose-capacity/profiles/beta-sustained.conf
+      - name: Report aggregate counts without credentials or raw logs
+        if: always()
+        run: |
+          shopt -s nullglob
+          for phase in "$RUNNER_TEMP"/capacity/capacity-run.*/{warm,sustained}; do
+            echo "Phase ${phase##*/}"
+            if [[ -s "$phase/result.json" ]]; then
+              jq '{seconds,viewers,verifiedBallots,admission,streams:[.streams[]|{operation,offered,completed,statuses,failures,dropped,p95,passed}]}' "$phase/result.json"
+            fi
+            if [[ -f "$phase/notifications.txt" ]]; then cat "$phase/notifications.txt"; fi
+            if [[ -f "$phase/summaries.txt" ]]; then head -1 "$phase/summaries.txt"; fi
+          done
