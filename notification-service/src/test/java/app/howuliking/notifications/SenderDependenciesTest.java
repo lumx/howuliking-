@@ -43,13 +43,21 @@ class SenderDependenciesTest {
     @EnableAutoConfiguration
     static class SenderConfig {}
 
+    private final ApplicationContextRunner sender = new ApplicationContextRunner()
+            .withInitializer(new ConfigDataApplicationContextInitializer())
+            .withUserConfiguration(SenderConfig.class, WorkerManagement.class)
+            .withPropertyValues("RATING_JDBC_URL=jdbc:postgresql://127.0.0.1:1/fixture",
+                    "RATING_DB_USER=fixture", "RATING_DB_PASSWORD=fixture", "spring.sql.init.mode=never");
+
+    @Test
+    void deliveryStillConfiguresRedis() {
+        sender.withPropertyValues("spring.profiles.active=prod", "RATING_REDIS_URL=redis://127.0.0.1:1")
+                .run(context -> assertThat(context).hasNotFailed().hasSingleBean(RedisConnectionFactory.class));
+    }
+
     @Test
     void subscriptionsOnlyStartsWithoutRedis() {
-        new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
-                .withUserConfiguration(SenderConfig.class, WorkerManagement.class)
-                .withPropertyValues("spring.profiles.active=prod,subscriptions-only",
-                        "RATING_JDBC_URL=jdbc:postgresql://127.0.0.1:1/fixture",
-                        "RATING_DB_USER=fixture", "RATING_DB_PASSWORD=fixture", "spring.sql.init.mode=never")
+        sender.withPropertyValues("spring.profiles.active=prod,subscriptions-only")
                 .run(context -> assertThat(context).hasNotFailed().doesNotHaveBean(RedisConnectionFactory.class));
     }
 }

@@ -224,14 +224,16 @@ sample() {
   fi
   pgdog_metrics | awk '/^(cl_waiting|sv_active|errors|maxwait|total_wait_time|total_xact_count|max_connections)[{ ]/ {print "pgdog", $0}'
   for endpoint in "${api_addresses[@]}" "${sender_addresses[@]}"; do
-    java_metrics "$endpoint" | awk -v p="$endpoint" '/^(hikaricp_connections_(active|pending|max|timeout_total|acquire_seconds_(sum|count))|rating_api_admission_(inflight|queued|wait_seconds_(count|sum|max)|rejected_total)|process_cpu_usage|jvm_gc_pause_seconds_(sum|count))([ {])/ { print p,$0 }'
+    java_metrics "$endpoint" | awk -v p="$endpoint" '/^(hikaricp_connections_(active|pending|max|timeout_total|acquire_seconds_(sum|count))|rating_api_admission_(inflight|queued|wait_seconds_(count|sum|max)|rejected_total)|process_cpu_usage|jvm_memory_(used|max|committed)_bytes|jvm_gc_pause_seconds_(sum|count))([ {])/ { print p,$0 }'
   done
   docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}} {{.BlockIO}}' "${containers[@]}"
 }
 counters() {
-  postgres -Atc "select 'wal',wal_records,wal_fpi,wal_bytes,wal_write,wal_sync,round(wal_sync_time::numeric,3) from pg_stat_wal; select 'database',xact_commit,xact_rollback,blks_hit,blks_read,deadlocks,temp_bytes from pg_stat_database where datname=current_database()"
-  for section in memory stats; do
-    compose exec -T redis redis-cli INFO "$section" | awk -F: '/^used_memory:|^used_memory_rss:|^used_memory_peak:|^total_commands_processed:|^evicted_keys:|^rejected_connections:/{gsub(/\r/, "", $2); print $1 "|" $2}'
+  postgres -Atc "select 'wal',wal_records,wal_fpi,wal_bytes,wal_write,wal_sync,round(wal_sync_time::numeric,3) from pg_stat_wal;
+    select 'checkpoints',num_timed,num_requested,write_time,sync_time from pg_stat_checkpointer;
+    select 'database',xact_commit,xact_rollback,blks_hit,blks_read,deadlocks,temp_bytes from pg_stat_database where datname=current_database()"
+  for section in memory stats clients; do
+    compose exec -T redis redis-cli INFO "$section" | awk -F: '/^used_memory:|^used_memory_rss:|^used_memory_peak:|^total_commands_processed:|^evicted_keys:|^rejected_connections:|^evicted_clients:|^mem_clients_normal:|^connected_clients:|^pubsub_clients:/{gsub(/\r/, "", $2); print $1 "|" $2}'
   done
 }
 pending_work() {
