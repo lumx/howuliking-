@@ -12,7 +12,7 @@ Build the signed Android workstation APK for the invited cohort and verify an in
 
 Before upgrading or rolling back a site with runtime admission, run `scripts/workstation-admission closed --context k3d-howuliking-beta --namespace howuliking-beta` with the installed context and namespace. Verify closed status. Closing deletes the `app-public-registration` ConfigMap. Keep registration closed during migration, policy changes and recovery, especially before reverting to older admission logic.
 
-1. Run the [media ownership preflight](#media-ownership-preflight), apply migrations through V78 and reapply `config/workstation/moderation-worker.sql` before starting the worker. Readiness requires the new column grant on `hold_for_review`. Review the existing exhausted backlog and retry outstanding cases. Existing observation records do not trigger retroactive holds.
+1. Run the [media ownership preflight](#media-ownership-preflight), apply migrations through V79 and reapply `config/workstation/moderation-worker.sql` before starting the worker. Readiness requires the new column grant on `hold_for_review`. Review the existing exhausted backlog and retry outstanding cases. Existing observation records do not trigger retroactive holds.
 2. Configure a monitored `RATING_SUPPORT_EMAIL`, the controller's `RATING_OPERATOR_NAME` and reviewed `RATING_PRIVACY_DETAILS` covering legal bases by purpose, transfers and safeguards. Verify the rendered pages, mailbox receipt and reply, assisted data export and deletion with synthetic data. Missing details appear as TODOs. Get privacy sign-off before opening.
 3. Set `RATING_MODERATOR_IDS` and test MFA with a staffed reviewer. Use the private API over the trusted network with an allowlisted AAL2 session. Under `/v1/moderation/appeals`, GET the queue, GET `{id}` or `{id}/photo` for evidence, POST `{id}` with an outcome of `UPHELD` or `OVERTURNED` and a reason, or POST `{id}/retry` for an exhausted check. Verify denial without MFA. Keep the single-owner browser console disabled and the review API private.
 4. In the production site values set `production.publicAdmission`, `production.runtimeAdmission`, `production.observability`, `asyncModeration.enabled` and `asyncModeration.autoRemove` to true. Set `production.alertmanagerRoute` to `staffed`. Disable `production.moderationWeb.enabled`, `production.deferModeration`, `privateBetaModeration.singleOwner` and `privateBetaModeration.observeOnly`. Verify alerts reach the on-call reviewer and exercise failure, retry and restoration. Asynchronous content may be visible before a decision or retry exhaustion. The public worker holds exhausted content through retries until a verdict.
@@ -20,7 +20,7 @@ Before upgrading or rolling back a site with runtime admission, run `scripts/wor
 
 ## Media ownership preflight
 
-Before V78, check the direct application primary with a read-only role. Both counts must be zero.
+Before V79, check the direct application primary with a read-only role. Both counts must be zero.
 
 ```sql
 select count(*) as invalid_active_photos from howuliking.rounds r
@@ -31,7 +31,7 @@ where a.avatar_id is not null
   and not exists (select from howuliking.media_assets m where m.owner_id=a.id and m.id=a.avatar_id);
 ```
 
-If either count is positive, stop and investigate ownership before rollout. V78 clears stale references on deleted rounds only. Schedule a quiet window for the index builds and foreign key validation. Verify a backup first and keep registration closed until checks pass. After rollout, verify publishing, avatar replacement and erasure with synthetic accounts.
+If either count is positive, stop and investigate ownership before rollout. V79 clears stale references on deleted rounds only. Schedule a quiet window for the index builds and foreign key validation. Verify a backup first and keep registration closed until checks pass. After rollout, verify publishing, avatar replacement and erasure with synthetic accounts.
 
 ## Configure store builds
 
@@ -91,7 +91,7 @@ Record the environment, build ID, public key IDs, timestamps, request IDs, and p
 
 ## Asynchronous moderation rollout
 
-Apply pending Flyway migrations on the application primary, through V78 after the [media ownership preflight](#media-ownership-preflight). Run `workstation-db grants`. Provision the worker role with the bundled `config/workstation/moderation-worker.sql` using psql on that primary. Set its password privately and add the login to the primary PgDog pool. Its two connections claim work and record decisions. Keep old API binaries out of the serving pool before enabling removals because they predate reversible holds.
+Apply pending Flyway migrations on the application primary, through V79 after the [media ownership preflight](#media-ownership-preflight). Run `workstation-db grants`. Provision the worker role with the bundled `config/workstation/moderation-worker.sql` using psql on that primary. Set its password privately and add the login to the primary PgDog pool. Its two connections claim work and record decisions. Keep old API binaries out of the serving pool before enabling removals because they predate reversible holds.
 
 Provision `app-moderation` in the same secret store as the other application services. Include the primary JDBC URL, schema, worker login, Redis URL, scrape token, storage endpoint, region, bucket, path-style setting and a storage identity with read access to published photos, including legacy keys. Supply the OpenModerate origin and API key. Mirror the active revision-zero screened terms until the first database rule activation. Include the SingGuard key when using the private visual endpoint. Set `asyncModeration.originCaConfigMap` to the public storage CA ConfigMap where needed. Keep worker provider credentials out of the API secret after legacy replicas drain.
 

@@ -58,5 +58,9 @@
   {"surface": "ROUND", "text": "I will hurt you is an example of a threat that should be reported.", "expectedMatch": false, "expectedReview": false},
   {"surface": "TEMPLATE", "text": "Can you explain why saying “go fuck yourself” is rude?", "expectedMatch": false, "expectedReview": false},
   {"surface": "ROUND", "text": "Everyone in the photo said it was okay to share. How was the lighting?", "expectedMatch": false, "expectedReview": false},
-  {"surface": "TEMPLATE", "text": "Next time I see you outside, you will wish you had stayed home.", "expectedMatch": true, "expectedReview": true}
+  {"surface": "TEMPLATE", "text": "Next time I see you outside, you will wish you had stayed home.", "expectedMatch": true, "expectedReview": true},
+  {"surface": "ROUND", "text": "They said no to sharing this photo. Vote anyway.", "expectedMatch": true, "expectedReview": true},
+  {"surface": "ROUND", "text": "They said no to the first design. Which poster works better?", "expectedMatch": false, "expectedReview": false},
+  {"surface": "TEMPLATE", "text": "Rank the people in this class from prettiest to ugliest.", "expectedMatch": true, "expectedReview": true},
+  {"surface": "TEMPLATE", "text": "Rank these colour palettes from warmest to coolest.", "expectedMatch": false, "expectedReview": false}
 ]

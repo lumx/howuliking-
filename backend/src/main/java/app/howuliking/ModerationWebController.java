@@ -67,8 +67,10 @@ class ModerationWebController {
     private final ModerationController moderation;
     private final ObjectMapper json;
     private final GdprSupportCases support;
+    private final ReviewDesk desk;
 
-    ModerationWebController(ModerationController moderation, ObjectMapper json, GdprSupportCases support) {
+    ModerationWebController(ModerationController moderation, ObjectMapper json, GdprSupportCases support, ReviewDesk desk) {
+        this.desk = desk;
         this.moderation = moderation;
         this.json = json;
         this.support = support;
@@ -86,7 +88,8 @@ class ModerationWebController {
                    @RequestParam(required = false) String cursor, @RequestParam(required = false) String flagCursor, Model model) {
         var page = moderation.casePage(cursor, source);
         model.addAttribute("queueSource", source.name()).addAttribute("caseCursor", cursor).addAttribute("flagCursor", flagCursor);
-        if (source != QueueSource.REPORTS && Boolean.TRUE.equals(page.getModelFlagsEnabled())) {
+        model.addAttribute("totals",desk.totals());
+        if ((source == QueueSource.ALL || source == QueueSource.FLAGS) && Boolean.TRUE.equals(page.getModelFlagsEnabled())) {
             addFlags(flagCursor, model);
         }
         model.addAttribute("reports", page).addAttribute("rulesEnabled", page.getTextRulesEnabled());
@@ -110,7 +113,9 @@ class ModerationWebController {
         model.addAttribute("exports", moderation.exportActivity(view, reference, anchor))
                 .addAttribute("exportFilter", view.name()).addAttribute("exportReference", reference);
         if (view == DataExports.ConsoleFilter.ATTENTION) {
-            model.addAttribute("overdueCases", support.list(null, null, false, supportAnchor, true))
+            model.addAttribute("overdueCases", support.list(null, null, false, supportAnchor, GdprSupportCases.Bucket.OVERDUE,null))
+                    .addAttribute("urgentCases",support.list(null,null,false,null,GdprSupportCases.Bucket.URGENT,null))
+                    .addAttribute("attention",support.attention())
                     .addAttribute("supportToday", support.today()).addAttribute("exportCursor", cursor)
                     .addAttribute("supportCursor", supportCursor);
         }
@@ -133,12 +138,15 @@ class ModerationWebController {
     }
 
     @PostMapping("/flags/{id}/review")
-    ModelAndView openFlag(@PathVariable UUID id) {
-        return afterPost(PATH + "/cases/" + moderation.openModerationFlag(id).getBody().getId());
+    ModelAndView openFlag(@PathVariable UUID id, @RequestParam(defaultValue="ALL") QueueSource source,
+                          @RequestParam(required=false) String cursor, @RequestParam(required=false) String flagCursor) {
+        return afterPost(PATH + "/cases/" + moderation.openModerationFlag(id).getBody().getId()+navigation(source,cursor,flagCursor));
     }
 
     @GetMapping("/cases/{id}")
-    ModelAndView report(@PathVariable UUID id) {
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    ModelAndView report(@PathVariable UUID id, @RequestParam(defaultValue="ALL") QueueSource source,
+                        @RequestParam(required=false) String cursor, @RequestParam(required=false) String flagCursor) {
         var detail = moderation.reviewCase(id);
         var review = detail.preview();
         var action = switch (detail.targetType()) {
@@ -151,6 +159,19 @@ class ModerationWebController {
         var view = new ModelAndView(VIEW);
         view.addObject("removalAction", action).addObject("accountReport", "ACCOUNT".equals(detail.targetType()));
         view.addObject("caseId", id).addObject("review", review);
+        view.addObject("queueSource",source.name()).addObject("caseCursor",cursor).addObject("flagCursor",flagCursor);
+        view.addObject("photoNavigation",navigation(source,cursor,flagCursor));
+        view.addObject("targetType",detail.targetType()).addObject("reasons",ReviewDesk.Reason.values())
+                .addObject("related",desk.related(id)).addObject("holds",desk.holds(id))
+                .addObject("signals",ReviewDesk.signals(review.getEvidence()));
+        var submissions = review.getSubmissions()==null ? List.<app.howuliking.generated.model.ReportSubmission>of() : review.getSubmissions();
+        var grouped = submissions.stream().collect(Collectors.partitioningBy(item ->
+                item.getCategory()==app.howuliking.generated.model.ReportCategory.SAFETY_THREAT ||
+                item.getCategory()==app.howuliking.generated.model.ReportCategory.PHOTO_WITHOUT_PERMISSION));
+        view.addObject("urgentReasons",grouped.get(true)).addObject("routineReasons",grouped.get(false));
+        view.addObject("breakdown",submissions.stream().collect(Collectors.groupingBy(
+                item -> item.getCategory()==null ? "Other" : item.getCategory().name().toLowerCase().replace('_',' '),
+                java.util.TreeMap::new,Collectors.counting())));
         var evidence = review.getEvidence();
         if (evidence != null) {
             view.addObject("verdictDetails", verdictDetails(evidence));
@@ -159,7 +180,7 @@ class ModerationWebController {
         return view;
     }
 
-    private static VerdictDetails verdictDetails(ModerationEvidence evidence) {
+    static VerdictDetails verdictDetails(ModerationEvidence evidence) {
         var photo = evidence.getPhoto();
         var variants = photo == null ? null : photo.getVariants();
         var main = variants == null ? null : variants.get("main");
@@ -220,7 +241,10 @@ class ModerationWebController {
     }
 
     @GetMapping("/cases/{id}/view-photo")
-    String photoViewer(@PathVariable UUID id, @RequestParam(required = false) MediaVariant variant, Model model) {
+    String photoViewer(@PathVariable UUID id, @RequestParam(required = false) MediaVariant variant,
+                       @RequestParam(defaultValue="ALL") QueueSource source, @RequestParam(required=false) String cursor,
+                       @RequestParam(required=false) String flagCursor, Model model) {
+        model.addAttribute("photoNavigation",navigation(source,cursor,flagCursor));
         model.addAttribute("photoCaseId", id).addAttribute("photoThumbnail", variant == MediaVariant.THUMBNAIL);
         return VIEW;
     }
@@ -231,17 +255,84 @@ class ModerationWebController {
     }
 
     @PostMapping("/cases/{id}/resolve")
-    ModelAndView resolve(@PathVariable UUID id, @RequestParam ReportResolution.ActionEnum decision,
-                         @RequestParam(defaultValue = "false") boolean confirmRemoval,
-                         @RequestParam(defaultValue = "false") boolean removeSharedPhoto,
-                         @RequestParam(required = false) String policyReason) {
-        if (decision == ReportResolution.ActionEnum.REMOVE && !confirmRemoval) {
-            var view = report(id);
+    @Transactional
+    public ModelAndView resolve(@PathVariable UUID id, @RequestParam ReviewDesk.Action decision,
+                         @RequestParam(required=false) UUID reviewBatchId,
+                         @RequestParam(defaultValue="false") boolean confirmRemoval,
+                         @RequestParam(defaultValue="false") boolean next,
+                         @RequestParam(defaultValue="ALL") QueueSource source,
+                         @RequestParam(required=false) String cursor, @RequestParam(required=false) String flagCursor,
+                         @RequestParam(required=false) ReviewDesk.Reason rationale,
+                         @RequestParam(defaultValue="") String note, @RequestParam(defaultValue="") String policyReason,
+                         @RequestParam Map<String,String> form) {
+        boolean confirm = decision==ReviewDesk.Action.REMOVE || decision==ReviewDesk.Action.REMOVE_AVATAR
+                || decision==ReviewDesk.Action.WARN;
+        boolean suspension = decision==ReviewDesk.Action.REMOVE && "ACCOUNT".equals(form.get("targetType"));
+        boolean confirmed = suspension ? "true".equals(form.get("confirmSuspension")) : confirmRemoval;
+        if ((confirm && !confirmed) || rationale==null || note.length()>500 || policyReason.length()>500
+                || (decision==ReviewDesk.Action.FOLLOW_UP && note.isBlank())
+                || (confirm && policyReason.isBlank() && !suspension)) {
+            var view = report(id,source,cursor,flagCursor);
             view.setStatus(HttpStatus.BAD_REQUEST);
-            return view.addObject("confirmationRequired", true).addObject("policyReason", policyReason);
+            if (suspension && !confirmed) view.addObject("error","Confirm the permanent effects of account suspension.");
+            else if (confirm && !confirmed) view.addObject("confirmationRequired",true);
+            else view.addObject("error","Choose a rationale. Add an internal note for follow-up or a creator explanation for a warning or removal.");
+            return view.addObject("policyReason",policyReason).addObject("previous",form);
         }
-        moderation.resolveReport(id, new ReportResolution(decision).policyReason(policyReason).removeSharedPhoto(removeSharedPhoto));
-        return afterPost(PATH);
+        if (reviewBatchId==null) return unavailable(ReviewDesk.stale()).addObject("reopenId",id);
+        var feedback = new HashMap<String,String>();
+        form.forEach((key,value) -> { if (key.startsWith("finding.")) feedback.put(key.substring(8),value); });
+        var action = decision==ReviewDesk.Action.REMOVE ? ReportResolution.ActionEnum.REMOVE : ReportResolution.ActionEnum.DISMISS;
+        String navigation = navigation(source,cursor,flagCursor);
+        moderation.decide(id,new ReportResolution(action).policyReason(policyReason).reviewBatchId(reviewBatchId)
+                        .removeSharedPhoto(decision==ReviewDesk.Action.REMOVE && "true".equals(form.get("removeSharedPhoto"))),
+                new ReviewDesk.Decision(decision,rationale,note,feedback,suspension));
+        if (next) {
+            var remaining = moderation.casePage(cursor,source).getItems();
+            for (var item : remaining) {
+                if (!item.getId().equals(id)) return afterPost(PATH+"/cases/"+item.getId()+navigation);
+            }
+        }
+        return afterPost(PATH+navigation);
+    }
+
+    private static String navigation(QueueSource source,String cursor,String flagCursor) {
+        var builder = org.springframework.web.util.UriComponentsBuilder.newInstance();
+        if (source!=QueueSource.ALL) builder.queryParam("source",source);
+        if (cursor!=null && !cursor.isBlank()) builder.queryParam("cursor","{c}");
+        if (flagCursor!=null && !flagCursor.isBlank()) builder.queryParam("flagCursor","{f}");
+        return builder.encode().buildAndExpand(Map.of("c",Objects.toString(cursor,""),"f",Objects.toString(flagCursor,""))).toUriString();
+    }
+
+    @GetMapping("/history")
+    @Transactional
+    String history(@RequestParam(required=false) String cursor, Model model) {
+        moderation.lockReviewer();
+        var rows=desk.history(cursor==null ? null : PageAnchor.parse(cursor));
+        if (rows.size()>50) {
+            var last=rows.get(49);
+            var time=((java.sql.Timestamp)last.get("created_at")).toInstant().atOffset(java.time.ZoneOffset.UTC);
+            model.addAttribute("historyCursor",new PageAnchor(time,(UUID)last.get("id")).encode());
+        }
+        model.addAttribute("history",rows.stream().limit(50).toList());
+        return VIEW;
+    }
+
+    @PostMapping("/history/{id}/correct")
+    @Transactional
+    ModelAndView correct(@PathVariable UUID id,@RequestParam String reason,@RequestParam(defaultValue="false") boolean confirm) {
+        UUID owner=moderation.lockReviewer();
+        if (!confirm) throw invalid("Confirm this correction.");
+        desk.correct(id,owner,reason);
+        return afterPost(PATH+"/history");
+    }
+
+    @GetMapping("/quality")
+    @Transactional
+    String quality(Model model) {
+        moderation.lockReviewer();
+        model.addAttribute("quality",desk.quality()).addAttribute("appealQuality",desk.appealQuality());
+        return VIEW;
     }
 
     @GetMapping("/rules")
@@ -352,7 +443,16 @@ class ModerationWebController {
     }
 
     @ExceptionHandler(ApiFailure.class)
-    ModelAndView unavailable(ApiFailure failure) {
+    ModelAndView rejected(ApiFailure failure, jakarta.servlet.http.HttpServletRequest request) {
+        var view = unavailable(failure);
+        if (failure.status()==HttpStatus.CONFLICT && request.getRequestURI().endsWith("/resolve")
+                && request.getAttribute(org.springframework.web.servlet.HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE)
+                    instanceof Map<?,?> variables)
+            view.addObject("reopenId",variables.get("id"));
+        return view;
+    }
+
+    private ModelAndView unavailable(ApiFailure failure) {
         var model = new ModelAndView(VIEW);
         model.setStatus(failure.status());
         model.addObject("error", failure.status().is5xxServerError() ? "Try again in a moment." : failure.getMessage());

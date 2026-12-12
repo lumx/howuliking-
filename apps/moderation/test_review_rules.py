@@ -17,6 +17,21 @@ FLOW = '4a98d71d-82b9-4ad0-9c2c-d9a0a8489d82'
 
 
 class ClientLoginPurposeTest(unittest.TestCase):
+    def test_referrals_use_protected_endpoints_and_only_send_the_selected_id(self):
+        client = review.Client(local=True)
+        with patch.object(client, 'protected') as request:
+            client.referrals()
+            request.assert_called_once_with('/v1/moderation/data-exports')
+            client.allow_retry(RULE_A)
+            request.assert_called_with('/v1/moderation/data-exports/' + RULE_A, 'POST', {'decision': 'ALLOW_RETRY'})
+            with self.assertRaises(ValueError):
+                client.allow_retry('../bad')
+
+    def test_urgent_report_precedes_ordinary_reports(self):
+        data = [{'category': category, 'createdAt': '2026-03-12T10:00:00Z', 'reason': category}
+                for category in ('OTHER', 'SAFETY_THREAT')]
+        self.assertIn('SAFETY_THREAT', review.report_sections({}, data)[0][1])
+
     def test_moderator_login_requests_the_review_email_purpose(self):
         client = review.Client(local=True)
         with patch.object(client, 'request', side_effect=[{'id': FLOW}, {}]) as request:

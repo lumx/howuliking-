@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Text } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { CreatorModerationApi, type CreatorDecision } from '@howuliking/api-client';
+import { CreatorModerationApi, type CreatorDecision, type CreatorWarning } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { ActionRow } from '@/components/action-row';
 import { Button, ErrorState, Notice, RowGroup, ScreenHeader, ScrollScreen, TextField } from '@/components/ui';
@@ -11,12 +11,6 @@ import { moderationReturnPath } from '@/auth-return';
 import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
-
-// The generated client may predate the optional warnings endpoint.
-type CreatorWarning = { id: string; issuedAt: Date; message: string };
-type ModerationClient = CreatorModerationApi & {
-  listMyModerationWarnings?(options: RequestInit): Promise<CreatorWarning[]>;
-};
 
 const surfaces = { ROUND: 'Round', AVATAR: 'Profile photo', PHOTO: 'Round photo', TEMPLATE: 'Shared template' };
 const states = { REMOVED: 'Removed', PENDING: 'Appeal awaiting review', UPHELD: 'Removal upheld', OVERTURNED: 'Removal overturned' };
@@ -31,7 +25,7 @@ export default function ModerationDecisions() {
 }
 
 function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; id?: string; readNotificationId?: string }) {
-  const client: ModerationClient = useMemo(() => new CreatorModerationApi(createApiConfiguration({ sessionId })), [sessionId]);
+  const client = useMemo(() => new CreatorModerationApi(createApiConfiguration({ sessionId })), [sessionId]);
   const router = useRouter();
   const styles = useSettingsStyles();
   const [items, setItems] = useState<CreatorDecision[]>();
@@ -71,7 +65,7 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
       setItems(undefined);
       setFailed(false);
       setWarnings([]);
-      if (!id && client.listMyModerationWarnings) {
+      if (!id) {
         void client.listMyModerationWarnings({ signal }).then(rows => {
           if (!signal.aborted && isApiSessionCurrent(sessionId)) setWarnings(rows);
         }).catch(() => {

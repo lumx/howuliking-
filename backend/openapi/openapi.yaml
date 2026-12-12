@@ -11,6 +11,16 @@ security:
   -
     bearerAuth: []
 paths:
+  /v1/me/moderation-warnings:
+    get:
+      operationId: listMyModerationWarnings
+      tags: [CreatorModeration]
+      responses:
+        '200':
+          description: Recent policy warnings for the signed-in account
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/CreatorWarning'}}
   /v1/me/moderation-decisions:
     get:
       operationId: listMyModerationDecisions
@@ -2152,6 +2162,13 @@ components:
       properties:
         outcome: {type: string, enum: [UPHELD, OVERTURNED]}
         reason: {type: string, minLength: 1, maxLength: 1000}
+    CreatorWarning:
+      type: object
+      required: [id, issuedAt, message]
+      properties:
+        id: {type: string, format: uuid}
+        issuedAt: {type: string, format: date-time}
+        message: {type: string, maxLength: 500}
     CreatorDecision:
       type: object
       required: [id, surface, reason, decidedAt, appealUntil, state]
@@ -2869,6 +2886,7 @@ components:
       properties:
         action: {type: string, enum: [DISMISS, REMOVE]}
         removeSharedPhoto: {type: boolean, description: Explicitly apply REMOVE to the reported photo across all its rounds. Requires a roundPhoto case and asynchronous moderation.}
+        reviewBatchId: {type: string, format: uuid, description: Echo the batch returned by the review to limit the decision to those submissions and that revision.}
         policyReason: {type: string, maxLength: 500, description: Explanation shown to the creator of removed content.}
     ModerationCaseSource:
       type: string
@@ -2885,6 +2903,7 @@ components:
         questions: {type: array, items: {type: string}}
         hasPhoto: {type: boolean}
         hasThumbnail: {type: boolean}
+        reviewBatchId: {type: string, format: uuid, description: Opaque reviewer-bound snapshot of this review.}
         source: {$ref: '#/components/schemas/ModerationCaseSource'}
         submissions:
           type: array

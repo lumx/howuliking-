@@ -1,7 +1,6 @@
 package app.howuliking;
 
 import java.time.OffsetDateTime;
-import java.util.List;
 import java.util.UUID;
 import app.howuliking.activity.ActivityWriter;
 import app.howuliking.generated.model.AppealMaterial;
@@ -90,10 +89,15 @@ class AppealReviews {
                 .orElseThrow(CreatorDecisions::unavailable);
     }
 
+    static boolean validDecision(String outcome, String reason) {
+        return ("UPHELD".equals(outcome) || "OVERTURNED".equals(outcome))
+                && reason != null && !reason.isBlank() && reason.length() <= 1000;
+    }
+
     @Transactional
     void resolve(UUID id, String outcome, String reason) {
         UUID reviewer=moderation.lockReviewer();
-        if (!List.of("UPHELD","OVERTURNED").contains(outcome) || reason.isBlank() || reason.length()>1000)
+        if (!validDecision(outcome, reason))
             throw new ApiFailure(HttpStatus.BAD_REQUEST,"APPEAL_DECISION_INVALID","Choose a decision and give a short reason.");
         var owner=jdbc.sql("""
                 update moderation_reviews set resolution=:outcome,resolution_note=:reason,
@@ -107,13 +111,13 @@ class AppealReviews {
     }
 
     @Transactional
-    void retry(UUID id) {
+    boolean retry(UUID id) {
         moderation.lockReviewer();
         int updated = jdbc.sql("""
                 update moderation_reviews set state='QUEUED',attempts=0,due_at=now(),decided_at=null,evidence=null
                 where id=:id and state='EXHAUSTED'
                 """).param("id",id).update();
-        if (updated == 0) throw CreatorDecisions.unavailable();
+        return updated == 1;
     }
 
     private void audit(UUID id, UUID reviewer, String surface) {

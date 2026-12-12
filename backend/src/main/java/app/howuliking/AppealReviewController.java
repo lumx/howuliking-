@@ -51,7 +51,7 @@ class AppealReviewController implements AppealReviewApi {
     @Override
     public ResponseEntity<Void> retryExhaustedReview(UUID id) {
         moderation.requireMfaReviewer();
-        reviews.retry(id);
+        if (!reviews.retry(id)) throw CreatorDecisions.unavailable();
         return ResponseEntity.noContent().build();
     }
 }

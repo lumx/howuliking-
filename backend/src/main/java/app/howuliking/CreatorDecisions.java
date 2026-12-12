@@ -8,6 +8,7 @@ import java.util.UUID;
 import app.howuliking.generated.api.CreatorModerationApi;
 import app.howuliking.generated.model.CreatorAppealInput;
 import app.howuliking.generated.model.CreatorDecision;
+import app.howuliking.generated.model.CreatorWarning;
 import org.springframework.http.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +29,16 @@ class CreatorDecisions implements CreatorModerationApi {
     private final JdbcClient jdbc;
 
     CreatorDecisions(JdbcClient jdbc) { this.jdbc = jdbc; }
+
+    @Override
+    public ResponseEntity<List<CreatorWarning>> listMyModerationWarnings() {
+        return privateResponse(jdbc.sql("""
+                select w.id, w.issued_at, w.message from creator_warnings w
+                join accounts a on a.id=w.owner_id and a.deleted_at is null and a.suspended_at is null
+                where w.owner_id=:owner order by issued_at desc,w.id limit 100
+                """).param("owner", CurrentAccount.id()).query((row, i) -> new CreatorWarning(
+                row.getObject(1, UUID.class), row.getObject(2, OffsetDateTime.class), row.getString(3))).list());
+    }
 
     @Override
     public ResponseEntity<List<CreatorDecision>> listMyModerationDecisions(String cursor) {

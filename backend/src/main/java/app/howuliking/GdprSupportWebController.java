@@ -60,14 +60,19 @@ class GdprSupportWebController {
     public String list(@RequestParam(required = false) UUID reference,
                        @RequestParam(required = false) UUID accountReference,
                        @RequestParam(defaultValue = "false") boolean includeClosed,
-                       @RequestParam(required = false) String cursor, Model model) {
+                       @RequestParam(required = false) String cursor,
+                       @RequestParam(defaultValue = "OPEN") GdprSupportCases.Bucket bucket,
+                       @RequestParam(required = false) String ticket, Model model) {
         moderation.requirePrivacyConsoleOperator();
         if (reference != null && accountReference != null) {
             throw invalid("Use either a case or export reference, or a deletion reference.");
         }
-        boolean exact = reference != null || accountReference != null;
+        ticket = ticket == null || ticket.isBlank() ? null : ticket.strip();
+        boolean exact = reference != null || accountReference != null || ticket != null;
         var anchor = cursor == null || cursor.isBlank() ? null : PageAnchor.parse(cursor);
-        var page = cases.list(reference, accountReference, exact || includeClosed, anchor);
+        var page = cases.list(reference, accountReference, exact || includeClosed, anchor, bucket, ticket);
+        model.addAttribute("supportBuckets", GdprSupportCases.Bucket.values())
+                .addAttribute("supportBucket", bucket).addAttribute("supportTicket",ticket);
         UUID prefillExport = page.items().stream().anyMatch(item -> item.id().equals(reference)) ? null : reference;
         model.addAttribute("gdprSupport", true)
                 .addAttribute("supportToday", cases.today())
@@ -93,12 +98,14 @@ class GdprSupportWebController {
     private String detailView(UUID id, Model model) {
         var item = cases.get(id);
         var outcomes = cases.availableDispositions(item);
+        String status = item.exportReference()==null ? null : cases.exportStatus(id);
+        model.addAttribute("amendments",cases.amendments(id)).addAttribute("linkedStatus",status);
         model.addAttribute("gdprSupport", true)
                 .addAttribute("supportToday", cases.today())
                 .addAttribute("supportCase", item)
                 .addAttribute("needsRevocation", item.kind() == GdprSupportCases.Kind.UNEXPECTED_EXPORT
                         && item.resolution() == null && item.verification() != null
-                        && !outcomes.contains(GdprSupportCases.Disposition.SECURITY_RESOLVED))
+                        && java.util.Set.of("Ready","Queued","Review").contains(status))
                 .addAttribute("supportVerificationMethods", GdprSupportCases.VerificationMethod.values())
                 .addAttribute("supportExtensionReasons", GdprSupportCases.ExtensionReason.values())
                 .addAttribute("supportDispositions", outcomes);
@@ -116,6 +123,15 @@ class GdprSupportWebController {
         var operator = moderation.requirePrivacyConsoleOperator();
         cases.create(caseId, kind, accessScope, source, contactReference, receivedOn, exportReference, erasureReference, operator);
         return afterPost(caseId);
+    }
+
+    @PostMapping("/{id}/amend")
+    @Transactional
+    public ModelAndView amend(@PathVariable UUID id, @RequestParam String ticket,
+                              @RequestParam @DateTimeFormat(iso = DATE) LocalDate received,
+                              @RequestParam(required=false) UUID replacement, @RequestParam String reasonTicket, @RequestParam int revision) {
+        cases.amend(id,ticket,received,replacement,reasonTicket,revision,moderation.requirePrivacyConsoleOperator());
+        return afterPost(id);
     }
 
     @PostMapping("/{id}/verify")
@@ -201,7 +217,7 @@ class GdprSupportWebController {
         try {
             transactions.executeWithoutResult(status -> {
                 if ("create".equals(action)) {
-                    list(null, null, false, null, model);
+                    list(null, null, false, null, GdprSupportCases.Bucket.OPEN, null, model);
                     String caseId = request.getParameter("caseId");
                     if (caseId != null) {
                         try {

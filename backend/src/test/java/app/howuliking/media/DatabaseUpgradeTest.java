@@ -42,16 +42,16 @@ class DatabaseUpgradeTest {
                 """;
         measure("account-v76", accountLookup, 1);
         measure("retention-v76", retention, 25);
-        migration.target("77").load().migrate();
+        migration.target("78").load().migrate();
         assertThat(jdbc.sql("""
                 select decided_at=due_at and not hold_for_review from moderation_reviews where state='EXHAUSTED'
                 """).query(Boolean.class).single()).isTrue();
         jdbc.sql("analyze").update();
-        measure("account-v77", accountLookup, 1);
-        measure("retention-v77", retention, 25);
+        measure("account-v78", accountLookup, 1);
+        measure("retention-v78", retention, 25);
         var previous = datePage(false);
         var ids = jdbc.sql(previous).query(UUID.class).list();
-        measure("date-v77", previous, 101);
+        measure("date-v78", previous, 101);
         String cleanup = """
                 select m.id from media_assets m
                 where m.created_at < now() - interval '1 day'
@@ -64,7 +64,7 @@ class DatabaseUpgradeTest {
                 """;
         var unused = jdbc.sql(cleanup).query(UUID.class).list();
         assertThat(unused.getFirst()).isEqualTo(UUID.fromString("00000000-0000-0000-0000-000000000501"));
-        measure("purge-v77", cleanup, 20);
+        measure("purge-v78", cleanup, 20);
         var current = migration.target("latest").load();
         current.migrate();
         current.validate();

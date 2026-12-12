@@ -6,7 +6,7 @@ from datetime import datetime
 from io import BytesIO
 import json
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPRedirectHandler, Request
@@ -46,7 +46,8 @@ def report_sections(report, submissions=()):
     if (count := report.get('reporterCount') or 0) > 1:
         sections.append(('Reporter count', str(count)))
     if submissions:
-        for item in submissions:
+        urgent = {'SAFETY_THREAT', 'PHOTO_WITHOUT_PERMISSION'}
+        for item in sorted(submissions, key=lambda row: row.get('category') not in urgent):
             category = REPORT_CATEGORIES.get(item.get('category'), 'Reported reason')
             sections.append((category, '\n'.join(filter(None, (display_time(item['createdAt']), item.get('reason'))))))
     else:
@@ -180,12 +181,19 @@ class Client:
         self.request(self.auth + '/self-service/settings?' + urlencode({'flow': flow}), 'POST',
                      {'method': 'totp', 'totp_code': code}, self.session_headers())
 
-    def authenticate(self, code):
+    def authenticate(self, code, *, referrals=False):
         flow = self.request(self.auth + '/self-service/login/api?aal=aal2', headers=self.session_headers())
         self.flow = str(UUID(flow['id']))
         result = self.login({'method': 'totp', 'totp_code': code})
         self.session = result.get('session_token') or self.session
-        return self.page()
+        return self.referrals() if referrals else self.page()
+
+    def referrals(self):
+        return self.protected('/v1/moderation/data-exports')
+
+    def allow_retry(self, reference):
+        return self.protected('/v1/moderation/data-exports/' + str(UUID(reference)), 'POST',
+                              {'decision': 'ALLOW_RETRY'})
 
     def protected(self, path, method='GET', data=None, **options):
         session = self.request(self.auth + '/sessions/whoami?tokenize_as=api', headers=self.session_headers())
@@ -304,7 +312,9 @@ class Desk:
                 done(future.result())
             except (OSError, ValueError, KeyError, RequestFailure) as error:
                 code = getattr(error, 'status', None)
-                if self.signed_in and code in (401, 403):
+                if self.signed_in and code == 403 and getattr(error, 'code', '') == 'MODERATOR_MFA_REQUIRED':
+                    self.referral_auth()
+                elif self.signed_in and code in (401, 403):
                     self.signed_in = False
                     self.login_screen('email')
                     self.run(self.client.sign_out, lambda _: self.status.set('Session ended. Sign in again.'),
@@ -396,6 +406,8 @@ class Desk:
                 flags_button.state(['disabled'])
         if not model_flags and page.get('textRulesEnabled'):
             self.button(bar, 'Rules', self.open_rules)
+        if not model_flags:
+            self.button(bar, 'Export referrals', self.open_referrals)
         self.button(bar, 'Refresh', lambda: self.run(fetch, show_page))
         self.button(bar, 'Sign out', self.sign_out)
         items = {item['id']: item for item in page['items']}
@@ -487,6 +499,71 @@ class Desk:
         self.clear()
         self.run(self.client.page, self.queue, failed=lambda _: self.retry_queue())
 
+    def open_referrals(self):
+        self.run(self.client.referrals, self.referral_screen)
+
+    def referral_auth(self):
+        self.clear()
+        self.heading('Export referrals')
+        ttk.Label(self.body, text='Confirm access with your authenticator code.').pack(anchor='w')
+        entry = ttk.Entry(self.body, width=20, show='•')
+        entry.pack(anchor='w', pady=12)
+        entry.focus_set()
+
+        def verify():
+            if self.busy or not (code := entry.get().strip()):
+                return
+            entry.delete(0, 'end')
+            self.run(lambda: self.client.authenticate(code, referrals=True), self.referral_screen)
+
+        bar = ttk.Frame(self.body)
+        bar.pack(anchor='w')
+        self.button(bar, 'Verify', verify)
+        self.button(bar, 'Set up an authenticator',
+                    lambda: self.run(self.client.begin_enrollment, self.enrollment_screen))
+        self.button(bar, 'Back to reports', self.reload)
+        entry.bind('<Return>', lambda _: verify())
+
+    def referral_screen(self, rows):
+        self.clear()
+        self.heading('Export referrals')
+        bar = ttk.Frame(self.body)
+        bar.pack(fill='x', pady=(0, 12))
+        self.button(bar, 'Back to reports', self.reload)
+        self.button(bar, 'Refresh', self.open_referrals)
+        self.button(bar, 'Sign out', self.sign_out)
+        if not rows:
+            ttk.Label(self.body, text='No pending export referrals.').pack(anchor='w')
+            return
+        ttk.Label(self.body, wraplength=600, text='Match the export reference to the verified support case. '
+                  'Allowing a retry lets the requester start a fresh export in the app.').pack(anchor='w', pady=(0, 12))
+        table = ttk.Treeview(self.body, columns=('reference', 'received'), show='headings', selectmode='browse')
+        table.heading('reference', text='Export reference')
+        table.column('reference', width=380)
+        table.heading('received', text='Requested')
+        for row in rows:
+            table.insert('', 'end', iid=row['id'], values=(row['id'], display_time(row['requestedAt'])))
+
+        def allow():
+            if self.busy or not table.selection():
+                self.status.set('Select a referral first.')
+                return
+            reference = table.selection()[0]
+            if messagebox.askyesno('Allow a new export?',
+                                   f'Have you verified the requester and matched this reference?\n\n{reference}\n\n'
+                                   'This closes the referral. It does not send an archive.', parent=self.root):
+                self.run(lambda: self.client.allow_retry(reference), lambda _: self.open_referrals(),
+                         failed=lambda _: self.status.set('Retry unconfirmed. Refresh before deciding again.'))
+
+        actions = ttk.Frame(self.body)
+        actions.pack(side='bottom', fill='x', pady=(12, 0))
+        self.button(actions, 'Allow self-service retry', allow)
+        scroll = ttk.Scrollbar(self.body, command=table.yview)
+        scroll.pack(side='right', fill='y')
+        table.configure(yscrollcommand=scroll.set)
+        table.pack(fill='both', expand=True)
+        table.focus_set()
+
     def open_rules(self):
         def loaded(state):
             self.clear()
@@ -559,12 +636,25 @@ class Desk:
         ttk.Separator(self.body, orient='horizontal').pack(side='bottom', fill='x', pady=(8, 0))
         content_panel.pack(fill='both', expand=True)
         def decide(action, prompt, shared_photo=False):
+            payload = {'action': action}
+            if shared_photo:
+                payload['removeSharedPhoto'] = True
+            if detail.get('reviewBatchId'):
+                payload['reviewBatchId'] = detail['reviewBatchId']
+            if action == 'REMOVE' and kind != 'ACCOUNT':
+                reason = simpledialog.askstring('Policy reason', 'Explain the restriction to the creator. Omit reporter details.', parent=self.root)
+                if reason is None:
+                    return
+                if not reason.strip() or utf16_length(reason.strip()) > 500:
+                    self.status.set('Use a reason between 1 and 500 characters.')
+                    return
+                payload['policyReason'] = reason.strip()
             if messagebox.askyesno('Resolve report', prompt, parent=self.root):
                 self.clear()
                 def uncertain(_):
                     self.retry_queue()
                     self.status.set('Decision unconfirmed. Reload the queue to check its current state.')
-                self.run(lambda: self.client.report(r['id'], method='PATCH', data={'action': action, 'removeSharedPhoto': shared_photo}),
+                self.run(lambda: self.client.report(r['id'], method='PATCH', data=payload),
                          lambda _: back(), failed=uncertain)
         self.button(choices, 'Keep content', lambda: decide('DISMISS', 'Close this case and keep the item as it is?'))
         if detail['available']:
