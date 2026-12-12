@@ -158,7 +158,27 @@ def verify_store_site(values, play_cert):
     require(site.get("playSigningSha256") == play_cert, "Helm and Play app-signing fingerprints differ")
 
 
-def cluster(context, play_cert=None, expected_revision=None, namespace=NS, connector_container=None):
+def check_observability_access(k, site, expected_file):
+    expected = json.loads(expected_file.read_text())["production"]["observabilityAccess"]
+    hosts = {key: expected[key] for key in ("grafanaHost", "alertmanagerHost", "glitchtipHost")
+             if expected.get(key)}
+    require(hosts, "No dashboard hostnames in the observability Access values file")
+    installed = site.get("observabilityAccess", {})
+    require(site.get("observability"), "The Helm release has disabled observability")
+    for key in (*hosts, "team", "audience"):
+        require(expected.get(key) and installed.get(key) == expected[key],
+                f"Helm observability Access setting {key} differs from the private site values")
+    nginx = command("Could not read the running Nginx configuration",
+                    [*k, "exec", "deploy/ingress", "--", "nginx", "-T"]).decode()
+    names = {name for directive in re.findall(r"^\s*server_name\s+([^;]+);", nginx, re.MULTILINE)
+             for name in directive.split()}
+    for host in hosts.values():
+        require(host in names, f"Nginx has no origin route for {host}")
+        print("PASS Nginx observability route", host, flush=True)
+
+
+def cluster(context, play_cert=None, expected_revision=None, namespace=NS, connector_container=None,
+            observability_access_file=None):
     k = kubectl(context, namespace)
 
     if connector_container:
@@ -176,6 +196,8 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
     values = json.loads(command("Could not read release values", ["helm", "get", "values", "app",
                                 "--kube-context", context, "-n", namespace, "--all", "-o", "json"]))
     site = values["production"]
+    if observability_access_file:
+        check_observability_access(k, site, observability_access_file)
     require(site["apiReplicas"] in (1, 2, 3), "Production requires one to three API replicas")
     require(site["senderReplicas"] == 1, "Production requires one notification-service replica")
     sender_mode = site["senderMode"]
@@ -266,6 +288,8 @@ if __name__ == "__main__":
     parser.add_argument("--rehearsal-cert", default=CERT, help="SHA-256 from the signed commissioning APK")
     parser.add_argument("--play-cert", help="verify the Play app-signing SHA-256 for the store package")
     parser.add_argument("--expect-revision", type=int, help="require the Helm revision recorded before promotion")
+    parser.add_argument("--observability-access-file", type=Path,
+                        help="private JSON values containing the expected dashboard Access configuration")
     parser.add_argument("--origin-min-days", type=int, default=30, help="minimum remaining origin certificate lifetime")
     parser.add_argument("--origin-ca-file", type=Path, help="public CA bundle used by the app tunnel")
     args = parser.parse_args()
@@ -279,13 +303,16 @@ if __name__ == "__main__":
         parser.error("store requires --play-cert from Play Console")
     if args.mode not in ("cluster", "store", "all") and args.expect_revision is not None:
         parser.error("--expect-revision requires a cluster check")
+    if args.mode not in ("cluster", "store", "all") and args.observability_access_file:
+        parser.error("--observability-access-file requires a cluster check")
     if args.origin_min_days < 0:
         parser.error("--origin-min-days must be nonnegative")
     if args.mode == "all" and not (args.avd and args.mailbox):
         parser.error("all requires --avd and --mailbox for the signed-in rehearsal")
     try:
         if args.mode in ("cluster", "store", "all"):
-            cluster(args.context, args.play_cert if args.mode == "store" else None, args.expect_revision, args.namespace, args.connector_container)
+            cluster(args.context, args.play_cert if args.mode == "store" else None, args.expect_revision,
+                    args.namespace, args.connector_container, args.observability_access_file)
         if args.mode in ("cluster", "store", "all", "origin-tls"):
             origin_tls(kubectl(args.context, args.namespace), args.origin_min_days, args.origin_ca_file)
         if args.mode == "api-admission":

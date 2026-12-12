@@ -2,6 +2,12 @@
 
 These dated records cover the Mac, the disposable workstation benchmark, and the persistent private installation. Each environment has its own credentials, workloads, and acceptance criteria. The sections below identify where each check ran. Current release work belongs to [commissioning](0013-workstation-acceptance-and-store-review.md), [store promotion](../todo/0014-promote-the-running-workstation.md) and [moderation](0015-private-beta-moderation.md). The [Mac preparation record](0012-workstation-invited-release.md) contains the original bundle and APK checks.
 
+## Dashboard route recovery on 12 December 2026
+
+Invited beta Helm revision 58 omitted the dashboard Access values. Nginx returned 404 for the Grafana hostname while Grafana was healthy and signed-out traffic still reached Cloudflare Access. Revision 59 restored the Grafana, Alertmanager and GlitchTip virtual hosts using the saved site values on chart 0.16.4 with the same image pins. The origin returned 403 for all three hosts without an Access assertion, and Grafana returned 401 for an invalid assertion. Signed-out requests to all three dashboard hostnames reached Cloudflare Access.
+
+Grafana could reach the private Loki, Tempo and Prometheus readiness endpoints. Umami uses a separate Compose proxy. Its private heartbeat returned 200, the Cloudflare hostname redirected to Access, and the proxy denied unsigned requests. API and identity discovery responded successfully, and signed-out moderation redirected to Access. The owner browser session remains to be verified. [Access verification](../../runbooks/workstation-observability.md#cloudflare-access)
+
 ## Photo storage cleanup on 10 December 2026
 
 The invited beta deployed `b10a623` in Helm revision 56 with Flyway V76. Revision 57 retained the scanned images. The encrypted pre-migration archive passed checksum and decryption checks and contained 604 entries. The API runtime role had SELECT and UPDATE on the sweep cursor. A live Prometheus scrape recorded successful approved-object listings, and admission checks passed on both ready API pods in revision 57. Public registration remained closed.

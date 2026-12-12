@@ -10,7 +10,8 @@ From the repository root on the beta workstation, use the private kubeconfig and
 export KUBECONFIG="$HOME/.local/share/howuliking-beta/kubernetes/kubeconfig"
 export PATH="${KUBECONFIG%/*}/tools:$PATH"
 scripts/workstation-check cluster --context k3d-howuliking-beta --namespace howuliking-beta \
-  --connector-container howuliking-beta-cloudflared
+  --connector-container howuliking-beta-cloudflared \
+  --observability-access-file "${KUBECONFIG%/*}/observability-access.values.json"
 ```
 
 For a closed-admission site, the public check verifies the Cloudflare-facing routes and the signing association. Set `APK_SHA256_FINGERPRINT` to the fingerprint of the exact signed commissioning APK.
@@ -25,6 +26,8 @@ For a rollout comparison, set `CHART_ARCHIVE` to the exact application chart in 
 helm show chart "$CHART_ARCHIVE"
 helm --kube-context k3d-howuliking-beta -n howuliking-beta list --filter '^app$' -o json
 ```
+
+For the invited beta, carry the private observability Access values file in the exact values sequence used for both the candidate render and the Helm upgrade. Before applying the candidate, compare its dashboard hostnames, Grafana JWT configuration, and dashboard network policies with the installed manifest. The cluster check above compares the deployed Access settings and running Nginx routes against the private file after rollout. [Observability Access verification](workstation-observability.md#cloudflare-access)
 
 When a shared Java base changes, rebuild the API, migration runner, notification sender and both privacy deployments’ shared image. Scan the exact OCI digests, including Ubuntu packages and Java dependencies. Record scanner severity and database date. An image-only rollout can reuse the installed chart and schema. Confirm the rendered diff changes only the intended image references. [Worker packaging](privacy-worker.md)
 

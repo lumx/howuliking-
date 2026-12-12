@@ -15,6 +15,8 @@ Create the self-hosted application for the four complete hostnames and verify it
 
 Carry the private `production.observabilityAccess` values into the next Helm render. Confirm the three dashboard origin routes, `GF_AUTH_JWT_ENABLED`, and the two ingress-to-dashboard network policy entries before applying the candidate. Keep Prometheus, Loki, Tempo, Alloy, telemetry ingestion and storage on their private paths. To withdraw dashboard access, revoke the owner’s Access sessions and remove the Allow policy or the corresponding tunnel rules. Check each published hostname signed out and verify the owner’s dashboard view after authenticating.
 
+A signed-out redirect verifies the Cloudflare Access entry point. To check for a missing origin virtual host, send an unsigned request from the connector network using the dashboard HTTP Host and the configured API TLS server name. The dashboard virtual host should return HTTP 403. A 404 calls for checking `server_name` in the running Nginx configuration. Umami uses its own Compose proxy and tunnel route. Verify its private heartbeat and dashboard proxy separately. [Umami dashboard verification](umami.md#owner-dashboard-through-cloudflare)
+
 The invited Grafana home page opens **Operations → Service overview** by default. The firing-alerts graph shows a zero line while the site rules are evaluating and no alert is firing. It leaves a gap when that evaluation signal is stale. Choose the affected endpoint and time range. The **Workstation dashboards** menu carries that time range into the next dashboard. Grafana has six dashboards with 36 panels by default. Configuring a private node exporter adds one capacity panel comparing the HDD and capped SSD filesystem.
 
 | Folder | Dashboard | Question it answers |
