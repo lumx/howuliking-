@@ -68,13 +68,13 @@ class ReviewWorker {
     private Job claim() {
         return jdbc.sql("""
                 with abandoned as (
-                    select id from moderation_reviews where state='PROCESSING' and attempts>=8 and due_at<=clock_timestamp()
+                    select id from moderation_reviews where state='PROCESSING' and attempts>=8 and due_at<=statement_timestamp()
                     order by due_at,id limit 32 for update skip locked
                 ), exhausted as (
                     update moderation_reviews v set state='EXHAUSTED',lease=null,decided_at=clock_timestamp(),
                         hold_for_review=v.hold_for_review or :hold from abandoned a where v.id=a.id
                 ), due as (select id from moderation_reviews where state in ('QUEUED','PROCESSING')
-                    and attempts<8 and due_at<=clock_timestamp() order by due_at,id limit 1 for update skip locked)
+                    and attempts<8 and due_at<=statement_timestamp() order by due_at,id limit 1 for update skip locked)
                 update moderation_reviews v set state='PROCESSING',lease=gen_random_uuid(),
                     attempts=attempts+1,due_at=clock_timestamp()+interval '2 minutes'
                 from due where v.id=due.id returning v.id,surface,target_id,revision,rule_revision,lease

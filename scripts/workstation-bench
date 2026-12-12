@@ -12,7 +12,9 @@ case "$action" in
     [[ -s $state/settings.env ]] || { echo 'Initialize the benchmark state first.' >&2; exit 1; }
     engine=${CONTAINER_ENGINE:-podman}
     for part in migrate api notification-service; do
-      "$engine" build --target "$part" -t "localhost/howuliking-$part:bench" .
+      target=$part
+      if [[ $part == api ]]; then target=api-ocr; fi
+      "$engine" build --target "$target" -t "localhost/howuliking-$part:bench" .
     done
     for item in postgres:17-r2 redis:8.10.1-r1 kratos:v26.2.0-r5 auth-ingress:1.30.7-r2 benchmark-fixture:1; do
       "$engine" build -t "localhost/howuliking-$item" "config/images/${item%%:*}"

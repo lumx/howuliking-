@@ -7,7 +7,6 @@ import app.howuliking.activity.ActivityWriter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.SqlArrayValue;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,10 +34,8 @@ public class RoundSummaries {
                 .param("rounds", new SqlArrayValue("uuid", ids)).query(Integer.class).single();
     }
 
-    @Scheduled(fixedDelayString = "${rating.round-summary-poll-ms:200}",
-            initialDelayString = "${rating.round-summary-poll-ms:200}")
     @Transactional
-    public void refreshPending() {
+    public boolean refreshPending() {
         var rounds = jdbc.sql("""
                 with oldest as (
                     select id, round_id from round_summary_work order by id limit 512
@@ -51,7 +48,7 @@ public class RoundSummaries {
                 limit :batchSize
                 for no key update of r skip locked for share of a skip locked
                 """).param("batchSize", batchSize).query(UUID.class).list();
-        if (rounds.isEmpty()) return;
+        if (rounds.isEmpty()) return false;
         var ids = rounds.toArray(UUID[]::new);
         // Drain before recomputing. A later enqueue still has a durable work item.
         jdbc.sql("delete from round_summary_work where round_id = any(:rounds::uuid[])")
@@ -81,5 +78,6 @@ public class RoundSummaries {
                 });
         activity.addBatch("FIRST_BALLOT", first);
         activity.addBatch("ALL_VOTES_IN", complete);
+        return true;
     }
 }

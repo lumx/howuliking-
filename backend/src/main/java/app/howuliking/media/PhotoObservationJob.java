@@ -106,7 +106,7 @@ class PhotoObservationJob {
     Claim claim() {
         return jdbc.sql("""
                 with due as (
-                    select id from media_assets where ready and moderation_due_at <= clock_timestamp()
+                    select id from media_assets where ready and moderation_due_at <= statement_timestamp()
                     order by moderation_due_at, id limit 1 for update skip locked
                 )
                 update media_assets m set moderation_due_at = clock_timestamp() + interval '2 minutes'

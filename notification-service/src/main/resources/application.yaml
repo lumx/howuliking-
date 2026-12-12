@@ -51,7 +51,7 @@ management:
   otlp.metrics.export.enabled: false
   logging.export.otlp.enabled: false
   tracing:
-    sampling.probability: 1.0
+    sampling.probability: ${RATING_TRACING_SAMPLE_RATE:1.0}
     export.otlp.enabled: ${RATING_TRACING_EXPORT:false}
     baggage.enabled: false
     propagation.consume: []
@@ -78,6 +78,15 @@ spring:
 
 ---
 spring:
-  config.activate.on-profile: dev | prod
+  config.activate.on-profile: (dev | prod) & !subscriptions-only
   data.redis.url: ${RATING_REDIS_URL}
+
+---
+spring.config.activate.on-profile: subscriptions-only
+spring.autoconfigure.exclude:
+  - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+  - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+
+---
+spring.config.activate.on-profile: dev | prod
 management.opentelemetry.tracing.export.otlp.endpoint: ${RATING_OTLP_TRACES_URL:}
