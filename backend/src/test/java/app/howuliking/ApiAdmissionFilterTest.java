@@ -157,23 +157,49 @@ class ApiAdmissionFilterTest {
             }));
             try {
                 assertThat(ballotStarted.await(5, TimeUnit.SECONDS)).isTrue();
-                var waiting = executor.submit(() -> request(waitingFilter, "PUT", BALLOT, (input, response) -> {}));
+                var waiting = java.util.stream.IntStream.range(0, 4)
+                        .mapToObj(i -> executor.submit(() -> request(waitingFilter, "PUT", BALLOT, (input, response) -> {})))
+                        .toList();
                 var queued = registry.get("rating.api.admission.queued").tag("traffic", "ballot").gauge();
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
-                while (queued.value() == 0 && !waiting.isDone() && System.nanoTime() < deadline) Thread.sleep(1);
-                assertThat(queued.value()).isEqualTo(1);
+                while (queued.value() < 4 && System.nanoTime() < deadline) Thread.sleep(1);
+                assertThat(queued.value()).isEqualTo(4);
                 assertThat(registry.get("rating.api.admission.inflight").tag("traffic", "total").gauge().value())
                         .isEqualTo(1);
                 assertThat(request(waitingFilter, "POST", "/v1/media/uploads", (input, response) -> {}).getStatus())
                         .isEqualTo(200);
                 assertThat(request(waitingFilter, "PUT", BALLOT, (input, response) -> {}).getStatus()).isEqualTo(503);
                 releaseBallot.countDown();
-                assertThat(waiting.get(5, TimeUnit.SECONDS).getStatus()).isEqualTo(200);
+                for (var pending : waiting) assertThat(pending.get(5, TimeUnit.SECONDS).getStatus()).isEqualTo(200);
             } finally {
                 releaseBallot.countDown();
             }
             assertThat(active.get(5, TimeUnit.SECONDS).getStatus()).isEqualTo(200);
-            assertThat(registry.get("rating.api.admission.wait").tag("traffic", "ballot").timer().count()).isEqualTo(1);
+            assertThat(registry.get("rating.api.admission.wait").tag("traffic", "ballot").timer().count()).isEqualTo(4);
+        }
+    }
+
+    @Test
+    void steadyWaitTimesOutAndReleasesQueueSpaceWithoutEnteringTheHandler() throws Exception {
+        var registry = new SimpleMeterRegistry();
+        var admission = new ApiAdmissionFilter(json, registry, 3, 1, 1, 1, 15, 15, 0);
+        for (String method : List.of("GET", "PUT")) {
+            String path = method.equals("GET") ? "/v1/activity/feed" : BALLOT;
+            String lane = method.equals("GET") ? "read" : "ballot";
+            request(admission, method, path, (input, response) -> {
+                try {
+                    var timedOut = request(admission, method, path, (i, o) -> {
+                        throw new AssertionError("Timed-out request entered the handler");
+                    });
+                    assertThat(timedOut.getStatus()).isEqualTo(503);
+                    assertThat(timedOut.getHeader("Retry-After")).isEqualTo("1");
+                } catch (Exception e) {
+                    throw new ServletException(e);
+                }
+            });
+            assertThat(registry.get("rating.api.admission.queued").tag("traffic", lane).gauge().value()).isZero();
+            assertThat(registry.get("rating.api.admission.wait").tag("traffic", lane).timer().count()).isOne();
+            assertThat(request(admission, method, path, (i, o) -> {}).getStatus()).isEqualTo(200);
         }
     }
 

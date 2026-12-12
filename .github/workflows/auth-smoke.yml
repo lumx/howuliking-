@@ -113,7 +113,7 @@ jobs:
             if [[ -f "$phase/gateway-counts.txt" ]]; then cat "$phase/gateway-counts.txt"; fi
             if [[ -f "$phase/api-errors.txt" ]]; then cat "$phase/api-errors.txt"; fi
             if [[ -s "$phase/result.json" ]]; then
-              jq '{seconds,viewers,verifiedBallots,admission,streams:[.streams[]|{operation,offered,completed,statuses,failures,dropped,p95,passed}]}' "$phase/result.json"
+              jq '{seconds,viewers,verifiedBallots,admission,streams:[.streams[]|{operation,offered,completed,statuses,failures,dropped,p95,p99,passed,affectedWindows:([.timeWindows[] | select(.succeeded != .offered)] | length),peakMisses:([.timeWindows[] | .offered - .succeeded] | max)}]}' "$phase/result.json"
             fi
             if [[ -f "$phase/notifications.txt" ]]; then cat "$phase/notifications.txt"; fi
             if [[ -f "$phase/summaries.txt" ]]; then head -1 "$phase/summaries.txt"; fi

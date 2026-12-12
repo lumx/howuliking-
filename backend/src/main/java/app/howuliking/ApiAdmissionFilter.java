@@ -61,19 +61,18 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
     }
 
     private static Semaphore permits(MeterRegistry metrics, String traffic, int limit) {
-        var permits = new Semaphore(limit);
+        var permits = new Semaphore(limit, true);
         Gauge.builder("rating.api.admission.inflight", permits, semaphore -> limit - semaphore.availablePermits())
                 .tag("traffic", traffic).register(metrics);
         return permits;
     }
 
     private static Lane lane(MeterRegistry metrics, String traffic, int limit, int waitMillis) {
-        int queueCapacity = waitMillis == 0 ? 0 : Math.max(1, limit / 2);
         var queued = new AtomicInteger();
         Gauge.builder("rating.api.admission.queued", queued, AtomicInteger::get)
                 .tag("traffic", traffic).register(metrics);
-        int startupCapacity = Math.max(queueCapacity, 4 * Math.min(limit, 24));
-        return new Lane(permits(metrics, traffic, limit), queued, queueCapacity, startupCapacity, waitMillis,
+        int queueCapacity = 4 * Math.min(limit, 24);
+        return new Lane(permits(metrics, traffic, limit), queued, queueCapacity, waitMillis,
                 metrics.timer("rating.api.admission.wait", "traffic", traffic),
                 metrics.counter("rating.api.admission.rejected", "traffic", traffic, "reason", "lane_limit"),
                 metrics.counter("rating.api.admission.rejected", "traffic", traffic, "reason", "total_limit"));
@@ -136,16 +135,19 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
         }
     }
 
-    private record Lane(Semaphore permits, AtomicInteger queued, int queueCapacity, int startupCapacity,
+    private record Lane(Semaphore permits, AtomicInteger queued, int queueCapacity,
             int waitMillis, Timer waitTime, Counter laneRejections, Counter totalRejections) {
         boolean enter(int startupWait) {
-            if (permits.tryAcquire()) return true;
-            int capacity = startupWait > 0 ? startupCapacity : queueCapacity;
-            if (capacity == 0 || queued.getAndUpdate(n -> n < capacity ? n + 1 : n) >= capacity) return false;
+            // Untimed tryAcquire can bypass a fair semaphore. Leave released slots for queued callers.
+            if (queued.get() == 0 && permits.tryAcquire()) return true;
+            int timeout = Math.max(waitMillis, startupWait);
+            if (timeout == 0 || queued.getAndUpdate(n -> n < queueCapacity ? n + 1 : n) >= queueCapacity) {
+                return false;
+            }
             long started = System.nanoTime();
             try {
                 // Wait before holding the total permit or entering database-backed authorization.
-                return permits.tryAcquire(Math.max(waitMillis, startupWait), TimeUnit.MILLISECONDS);
+                return permits.tryAcquire(timeout, TimeUnit.MILLISECONDS);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 return false;
