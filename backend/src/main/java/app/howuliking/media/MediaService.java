@@ -125,29 +125,32 @@ public class MediaService {
         }
     }
 
+    // Keep both probes indexable and repeat the same exclusions after taking the asset locks.
+    private static final String UNATTACHED = """
+            and not exists (select from moderation_reviews v where v.target_id=m.id
+                and v.state='REMOVED' and (v.appeal_until > now() or (v.appealed_at is not null and v.resolution is null)))
+            and not exists (select from moderation_reviews v where v.review_asset=m.id
+                and v.state='REMOVED' and (v.appeal_until > now() or (v.appealed_at is not null and v.resolution is null)))
+            and not exists (select from accounts a where a.avatar_id=m.id)
+            and not exists (select from rounds r where r.asset_id=m.id and r.status<>'DELETED')
+            """;
+    static final String UNUSED_PHOTOS = """
+            select m.id from media_assets m
+            where m.created_at < now() - interval '1 day'
+            and (m.purge_after is null or m.purge_after <= now())
+            """ + UNATTACHED + " order by m.created_at, m.id limit 20 for update of m skip locked";
+
     @Scheduled(fixedDelay = 900_000, initialDelay = 900_000)
     public void removeUnusedPhotos() {
         // Commit before touching storage so an interrupted purge cannot restore a ready asset.
         var pending = transactions.execute(status -> {
-            var ids = jdbc.sql("""
-                    select m.id from media_assets m
-                    where m.created_at < now() - interval '1 day'
-                    and (m.purge_after is null or m.purge_after <= now())
-                    and not exists (select 1 from moderation_reviews v where (v.target_id=m.id or v.review_asset=m.id)
-                        and v.state='REMOVED' and (v.appeal_until > now() or (v.appealed_at is not null and v.resolution is null)))
-                    and not exists (select 1 from accounts a where a.avatar_id = m.id)
-                    and not exists (select 1 from rounds r where r.asset_id = m.id and r.status <> 'DELETED')
-                    order by m.created_at, m.id limit 20 for update of m skip locked
-                    """).query(UUID.class).list();
+            var ids = jdbc.sql(UNUSED_PHOTOS).query(UUID.class).list();
             if (ids.isEmpty()) return List.<StoredPhoto>of();
             // Recheck attachments after locking each asset, using a fresh statement snapshot.
             return jdbc.sql("""
                     update media_assets m set ready = false, upload_key = null, purge_after = now() + interval '1 hour'
                     where m.id in (:ids)
-                    and not exists (select 1 from moderation_reviews v where (v.target_id=m.id or v.review_asset=m.id)
-                        and v.state='REMOVED' and (v.appeal_until > now() or (v.appealed_at is not null and v.resolution is null)))
-                    and not exists (select 1 from accounts a where a.avatar_id = m.id)
-                    and not exists (select 1 from rounds r where r.asset_id = m.id and r.status <> 'DELETED')
+                    """ + UNATTACHED + """
                     returning m.id, m.kind = 'ROUND' as has_thumbnail, m.approved_upload
                     """).param("ids", ids).query(MediaService::storedPhoto).list();
         });

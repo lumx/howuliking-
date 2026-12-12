@@ -453,15 +453,18 @@ public class RoundService {
                     s.invited_count, s.voted_count, round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 average,
                     %s as sort_rank
                 from rounds r join round_summaries s on s.round_id = r.id
-                where r.owner_id = :owner and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id)
+                where r.owner_id = :owner and r.status <> 'DELETED'
+                    and not exists (select from moderation_holds h where h.surface='ROUND' and h.target_id=r.id)
+                    and not exists (select from moderation_holds h where h.surface='PHOTO' and h.target_id=r.asset_id)
                     and strpos(lower(r.title),lower(:q)) > 0 and (:includeHidden or not r.hidden)
                     and (cast(:start as timestamptz) is null or r.created_at >= :start and r.created_at < :end)
                 )
                 select * from filtered
                 where (:allStates or open = :open)
                     %s
-                order by sort_rank desc, created_at desc, id desc limit :limit offset :offset
-                """.formatted(order, boundary)).param("q", DirectoryPage.search(q)).param("owner", owner).param("includeHidden", includeHidden)
+                order by %s created_at desc, id desc limit :limit offset :offset
+                """.formatted(order, boundary, sortOrder == RoundSort.DATE ? "" : "sort_rank desc,"))
+                .param("q", DirectoryPage.search(q)).param("owner", owner).param("includeHidden", includeHidden)
                 .param("allStates", status == RoundStatusFilter.ALL).param("open", status == RoundStatusFilter.OPEN)
                 .param("start", start).param("end", end)
                 .param("limit", PageSizes.ROUNDS + 1).param("offset", legacyOffset);

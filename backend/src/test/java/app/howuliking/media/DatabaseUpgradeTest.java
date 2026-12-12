@@ -1,8 +1,9 @@
-package app.howuliking;
+package app.howuliking.media;
 
 import java.util.Arrays;
 import java.util.UUID;
 
+import app.howuliking.BetaTestImages;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -48,7 +49,7 @@ class DatabaseUpgradeTest {
         jdbc.sql("analyze").update();
         measure("account-v77", accountLookup, 1);
         measure("retention-v77", retention, 25);
-        var previous = datePage("0::numeric,");
+        var previous = datePage(false);
         var ids = jdbc.sql(previous).query(UUID.class).list();
         measure("date-v77", previous, 101);
         String cleanup = """
@@ -68,11 +69,11 @@ class DatabaseUpgradeTest {
         current.migrate();
         current.validate();
         jdbc.sql("analyze").update();
-        String page = datePage("");
+        String page = datePage(true);
         assertThat(jdbc.sql(page).query(UUID.class).list()).containsExactlyElementsOf(ids);
         measure("date-current", page, 101);
-        assertThat(jdbc.sql(cleanup).query(UUID.class).list()).containsExactlyElementsOf(unused);
-        measure("purge-current", cleanup, 20);
+        assertThat(jdbc.sql(MediaService.UNUSED_PHOTOS).query(UUID.class).list()).containsExactlyElementsOf(unused);
+        measure("purge-current", MediaService.UNUSED_PHOTOS, 20);
         assertThat(jdbc.sql("select asset_id is null from rounds where status='DELETED'").query(Boolean.class).single()).isTrue();
         assertThat(jdbc.sql("select count(*) from rounds where asset_id is not null").query(Integer.class).single()).isOne();
         assertThat(jdbc.sql("select count(*) from accounts where avatar_id is not null").query(Integer.class).single()).isOne();
@@ -150,30 +151,36 @@ class DatabaseUpgradeTest {
                 """).update();
     }
 
-    private String datePage(String rank) {
+    private String datePage(boolean current) {
+        String visibility = current ? """
+                not exists (select from moderation_holds h where h.surface='ROUND' and h.target_id=r.id)
+                and not exists (select from moderation_holds h where h.surface='PHOTO' and h.target_id=r.asset_id)
+                """ : "moderation_round_visible(r.id,r.asset_id)";
         return """
                 select r.id from rounds r join round_summaries s on s.round_id=r.id
                 where r.owner_id='00000000-0000-0000-0000-000000000001' and r.status<>'DELETED'
-                and moderation_round_visible(r.id,r.asset_id) and not r.hidden
+                and %3$s and not r.hidden
                 and (%1$s r.created_at,r.id) < (%1$s timestamptz '2026-01-01 00:00+00' - interval '10000 seconds',
                     '00000000-0000-0000-0000-000000000000'::uuid)
                 order by %2$s r.created_at desc,r.id desc limit 101
-                """.formatted(rank, rank.isEmpty() ? "" : "0::numeric desc,");
+                """.formatted(current ? "" : "0::numeric,", current ? "" : "0::numeric desc,", visibility);
     }
 
     // Timings are diagnostic only. Hardware and planner costs vary across runners.
     private void measure(String label, String query, int expectedRows) {
         var times = new double[3];
         int blocks = 0;
+        var indexes = new java.util.TreeSet<String>();
         for (int i = 0; i < times.length; i++) {
             var result = json.readTree(jdbc.sql("explain (analyze,buffers,timing off,format json) " + query)
                     .query(String.class).single()).get(0);
             var plan = result.get("Plan");
             assertThat(plan.get("Actual Rows").asInt()).as(label).isEqualTo(expectedRows);
+            plan.findValues("Index Name").forEach(name -> indexes.add(name.asString()));
             blocks = plan.get("Shared Hit Blocks").asInt() + plan.get("Shared Read Blocks").asInt();
             times[i] = result.get("Execution Time").asDouble();
         }
         Arrays.sort(times);
-        System.out.printf("DBCHECK %s rows=%d blocks=%d median_ms=%.3f%n", label, expectedRows, blocks, times[1]);
+        System.out.printf("DBCHECK %s rows=%d blocks=%d median_ms=%.3f indexes=%s%n", label, expectedRows, blocks, times[1], indexes);
     }
 }

@@ -36,6 +36,25 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class RoundBallotApiTest extends AppFlowFixture {
     @Test
+    void hostedPagesApplyBothRoundAndPhotoHoldsBeforeRanking() throws Exception {
+        UUID host = profile("hostholds");
+        seedHostedRounds(host, 4);
+        jdbc.sql("""
+                insert into moderation_reviews(owner_id,surface,target_id,revision,rule_revision,state,hold_for_review,resolution)
+                select owner_id,case when title='Fixture 1' then 'ROUND' else 'PHOTO' end,
+                    case when title='Fixture 1' then id else asset_id end,1,1,
+                    case when title='Fixture 2' then 'EXHAUSTED' else 'REMOVED' end,
+                    title='Fixture 2',case when title='Fixture 3' then 'OVERTURNED' end
+                from rounds where owner_id=:host and title<>'Fixture 4'
+                """).param("host", host).update();
+        for (String sort : List.of("DATE", "COMPLETION", "AVERAGE")) {
+            http.perform(get("/v1/me/rounds").with(as(host)).param("sort", sort))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[*].title").value(contains("Fixture 3", "Fixture 4")));
+        }
+    }
+
+    @Test
     void dateCursorBreaksTimestampTiesByIdAndRejectsNonzeroRanks() throws Exception {
         UUID host = profile("tiedcursor");
         seedHostedRounds(host, 101);
