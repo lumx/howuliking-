@@ -47,6 +47,7 @@ import static org.mockito.Mockito.*;
 @SpringBootTest(properties = {"rating.moderation.observe-only=true", "logging.file.name="})
 class PhotoObservationJobTest {
     @Autowired JdbcClient jdbc;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @MockitoSpyBean PhotoObservationJob observations;
     @Autowired MediaUploadJob uploads;
     @Autowired MediaUploads reservations;
@@ -102,7 +103,10 @@ class PhotoObservationJobTest {
         assertThat(new Color(thumbnail.getRGB(120, 80)).getBlue()).isGreaterThan(240);
         verify(observations, timeout(2000)).published(any());
         verifyNoInteractions(images, visual);
+        var queue = meters.get("rating.visual.inference.queued").tag("path", "observation").gauge();
+        assertThat(queue.value()).isEqualTo(1);
         var claim = observations.claim();
+        assertThat(queue.value()).isZero();
         assertThat(claim.thumbnail()).isEqualTo(PhotoObservationJob.ThumbnailEvidence.DERIVED);
         assertThat(observations.claim()).isNull();
         when(storage.observationBytes(eq(claim.id()), eq(false), any())).thenReturn(main);

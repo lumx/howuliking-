@@ -81,6 +81,36 @@ class AsyncModerationTest {
                 .query(Boolean.class).single()).isFalse();
     }
 
+    @Test void retryOfAnIndependentThumbnailDoesNotFetchTheCompletedMainAgain() {
+        var asset = jdbc.sql("insert into media_assets(id,owner_id,kind) values(gen_random_uuid(),:owner,'ROUND') returning id")
+                .param("owner", owner).query(UUID.class).single();
+        byte[] main = {1}, thumbnail = {2};
+        when(storage.observationBytes(asset, false, PreparedJpeg.ROUND_DETAIL, false)).thenReturn(main);
+        when(storage.observationBytes(asset, true, PreparedJpeg.ROUND_THUMBNAIL, false)).thenReturn(thumbnail);
+        when(images.configured()).thenReturn(true);
+        when(images.observeBytes(any())).thenReturn(new ImageObservation(true, true, List.of()));
+        when(visual.checkSingGuard(anyString(), any())).thenReturn(new VisualShadow.SingGuardResult("allow", null));
+        when(visual.checkOcr("main", main)).thenReturn("empty");
+        when(visual.checkOcr("thumbnail", thumbnail)).thenReturn("ocr_timeout", "read");
+        tx.executeWithoutResult(status -> events.enqueue("PHOTO", asset, 1, owner));
+        var queue = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        new ReviewManagement().moderationPrimary(jdbc, queue);
+        var due = queue.get("rating.visual.inference.queued").tag("path", "review").gauge();
+        assertThat(due.value()).isEqualTo(1);
+        assertThat(worker.processNext()).isTrue();
+        assertThat(due.value()).isZero();
+        jdbc.sql("update moderation_reviews set due_at=now()").update();
+        assertThat(due.value()).isEqualTo(1);
+        assertThat(worker.processNext()).isTrue();
+        assertThat(jdbc.sql("select state from moderation_reviews").query(String.class).single()).isEqualTo("ALLOWED");
+        assertThat(due.value()).isZero();
+        verify(storage).observationBytes(asset, false, PreparedJpeg.ROUND_DETAIL, false);
+        verify(storage, times(2)).observationBytes(asset, true, PreparedJpeg.ROUND_THUMBNAIL, false);
+        verify(visual, times(2)).checkOcr("thumbnail", thumbnail);
+        verify(visual).checkSingGuard("thumbnail", thumbnail);
+        verify(images).observeBytes(thumbnail);
+    }
+
     @Test void ocrRetryReusesOnlyThisReviewsCompletedChecks() {
         var asset=jdbc.sql("insert into media_assets(id,owner_id,kind) values(gen_random_uuid(),:owner,'AVATAR') returning id")
                 .param("owner",owner).query(UUID.class).single();

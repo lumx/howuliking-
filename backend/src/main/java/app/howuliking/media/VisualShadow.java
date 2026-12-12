@@ -12,8 +12,10 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -39,6 +41,8 @@ class VisualShadow {
     private final String key;
     private final ObjectMapper json;
     private final MeterRegistry meters;
+    private final AtomicInteger activeGuard = new AtomicInteger();
+    private final AtomicInteger activeOcr = new AtomicInteger();
 
     VisualShadow(ObjectMapper json, MeterRegistry meters, @Value("${rating.visual-shadow.ip:}") String ip,
                  @Value("${rating.visual-shadow.key:}") String key, @Value("${rating.visual-shadow.ocr:false}") boolean observeOcr) {
@@ -51,6 +55,17 @@ class VisualShadow {
         this.observeOcr = observeOcr;
         this.json = json;
         this.meters = meters;
+        if (endpoint != null) {
+            Gauge.builder("rating.visual.inference.active", activeGuard, AtomicInteger::get)
+                    .tag("provider", "singguard").register(meters);
+            for (String outcome : List.of("hit", "miss", "unknown")) {
+                meters.counter("rating.visual.shadow.cache", "outcome", outcome);
+            }
+        }
+        if (observeOcr) {
+            Gauge.builder("rating.visual.inference.active", activeOcr, AtomicInteger::get)
+                    .tag("provider", "ocr").register(meters);
+        }
     }
 
     void observe(Path detail, Path thumbnail, ImageObservation mainGate, ImageObservation thumbGate) {
@@ -92,10 +107,15 @@ class VisualShadow {
     String checkOcr(String variant, byte[] bytes) {
         if (!observeOcr) return "disabled";
         var timer = io.micrometer.core.instrument.Timer.start(meters);
-        var observation = ShadowModeration.PpOcr.read(HttpRequest.BodyPublishers.ofByteArray(bytes));
-        timer.stop(meters.timer("rating.visual.ocr.duration", "variant", variant));
-        meters.counter("rating.visual.ocr.checks", "variant", variant, "outcome", observation.outcome()).increment();
-        return observation.outcome();
+        activeOcr.incrementAndGet();
+        try {
+            var observation = ShadowModeration.PpOcr.read(HttpRequest.BodyPublishers.ofByteArray(bytes));
+            meters.counter("rating.visual.ocr.checks", "variant", variant, "outcome", observation.outcome()).increment();
+            return observation.outcome();
+        } finally {
+            activeOcr.decrementAndGet();
+            timer.stop(meters.timer("rating.visual.ocr.duration", "variant", variant));
+        }
     }
 
     static Map<String, Object> requestBody(byte[] bytes, int maxTokens) {
@@ -111,6 +131,7 @@ class VisualShadow {
         if (endpoint == null) return new SingGuardResult("disabled", null);
         var result = new SingGuardResult("incomplete", null);
         var start = io.micrometer.core.instrument.Timer.start(meters);
+        activeGuard.incrementAndGet();
         try {
             var payload = requestBody(bytes, 48);
             var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(5))
@@ -127,17 +148,25 @@ class VisualShadow {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } finally {
+            activeGuard.decrementAndGet();
             start.stop(meters.timer("rating.visual.shadow.duration", "variant", variant));
         }
         return result;
     }
 
     // llama.cpp timing fields are optional. Never retain the prompt, image or response text.
+    static long tokenCount(JsonNode value) {
+        return value.isIntegralNumber() && value.canConvertToLong() && value.asLong() >= 0 ? value.asLong() : -1;
+    }
+
     void recordTimings(JsonNode timings) {
+        long cached = tokenCount(timings.path("cache_n"));
+        meters.counter("rating.visual.shadow.cache", "outcome",
+                cached < 0 ? "unknown" : cached == 0 ? "miss" : "hit").increment();
         for (String field : List.of("cache_n", "prompt_n", "predicted_n")) {
-            var value = timings.path(field);
-            if (value.isIntegralNumber() && value.asLong() >= 0) {
-                meters.summary("rating.visual.shadow.tokens", "kind", field).record(value.asLong());
+            long count = tokenCount(timings.path(field));
+            if (count >= 0) {
+                meters.summary("rating.visual.shadow.tokens", "kind", field).record(count);
             }
         }
         for (String field : List.of("prompt_ms", "predicted_ms")) {

@@ -11,6 +11,7 @@ import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -79,7 +80,34 @@ class VisualShadowTest {
         var result = PhotoChecks.run("main", bytes, () -> { throw new AssertionError("Repeated OpenModerate"); },
                 "unavailable", shadow, old);
         assertThat(result).isEqualTo(old);
+        assertThat(PhotoChecks.complete(old)).isTrue();
+        assertThat(PhotoChecks.complete(old.ocr("ocr_failed"))).isFalse();
+        assertThat(PhotoChecks.complete(old.ocr("read").singGuard("incomplete"))).isFalse();
+        assertThat(PhotoChecks.complete(old.singGuard("allow").openModerate(null))).isFalse();
         verifyNoMoreInteractions(shadow);
+    }
+
+    @Test void activeProviderGaugesReturnToZeroAfterFailure() {
+        var meters = new SimpleMeterRegistry();
+        var json = mock(ObjectMapper.class);
+        var shadow = new VisualShadow(json, meters, "10.1.2.3", "fixture", true);
+        var guard = meters.get("rating.visual.inference.active").tag("provider", "singguard").gauge();
+        var ocr = meters.get("rating.visual.inference.active").tag("provider", "ocr").gauge();
+        when(json.writeValueAsBytes(org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
+            assertThat(guard.value()).isEqualTo(1);
+            throw new IllegalStateException();
+        });
+        assertThat(shadow.checkSingGuard("main", new byte[]{1}).verdict()).isEqualTo("incomplete");
+        assertThat(guard.value()).isZero();
+        try (var client = mockStatic(ShadowModeration.PpOcr.class)) {
+            client.when(() -> ShadowModeration.PpOcr.read(org.mockito.ArgumentMatchers.any(
+                    java.net.http.HttpRequest.BodyPublisher.class))).thenAnswer(call -> {
+                assertThat(ocr.value()).isEqualTo(1);
+                return new ShadowModeration.Ocr("", "ocr_timeout");
+            });
+            assertThat(shadow.checkOcr("main", new byte[]{1})).isEqualTo("ocr_timeout");
+        }
+        assertThat(ocr.value()).isZero();
     }
 
     @Test void recordsOnlyValidOptionalInferenceMeasurements() {
@@ -91,7 +119,19 @@ class VisualShadowTest {
                 """));
         assertThat(meters.get("rating.visual.shadow.tokens").tag("kind","cache_n").summary().totalAmount()).isEqualTo(27);
         assertThat(meters.get("rating.visual.shadow.inference").timer().totalTime(TimeUnit.MICROSECONDS)).isEqualTo(12500);
-        assertThat(meters.getMeters()).hasSize(3);
+        assertThat(meters.find("rating.visual.shadow.tokens").tag("kind", "predicted_n").summary()).isNull();
+        assertThat(meters.find("rating.visual.shadow.inference").tag("stage", "predicted_ms").timer()).isNull();
+        shadow.recordTimings(json.readTree("{\"cache_n\":0,\"predicted_n\":12,\"predicted_ms\":42}"));
+        for (String invalid : List.of("{}", "{\"cache_n\":-1}", "{\"cache_n\":0.5}", "{\"cache_n\":18446744073709551616}")) {
+            shadow.recordTimings(json.readTree(invalid));
+        }
+        assertThat(meters.get("rating.visual.shadow.cache").tag("outcome", "hit").counter().count()).isEqualTo(1);
+        assertThat(meters.get("rating.visual.shadow.cache").tag("outcome", "miss").counter().count()).isEqualTo(1);
+        assertThat(meters.get("rating.visual.shadow.cache").tag("outcome", "unknown").counter().count()).isEqualTo(4);
+        assertThat(meters.get("rating.visual.shadow.tokens").tag("kind", "cache_n").summary().count()).isEqualTo(2);
+        assertThat(meters.get("rating.visual.shadow.tokens").tag("kind", "predicted_n").summary().totalAmount()).isEqualTo(12);
+        assertThat(meters.get("rating.visual.shadow.inference").tag("stage", "predicted_ms").timer()
+                .totalTime(TimeUnit.MILLISECONDS)).isEqualTo(42);
     }
 
     @Test

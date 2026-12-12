@@ -127,6 +127,8 @@ class ReviewEvaluator {
 
     private Variant variant(UUID target, boolean thumbnail, PreparedJpeg variant, boolean approved,
                             ModerationPhotoVariantEvidence previous) {
+        // A retry of the other variant does not need this immutable object again.
+        if (PhotoChecks.complete(previous)) return classify(previous);
         byte[] bytes;
         try {
             bytes = storage.observationBytes(target, thumbnail, variant, approved);
@@ -135,6 +137,10 @@ class ReviewEvaluator {
         }
         var main = PhotoChecks.run(thumbnail ? "thumbnail" : "main", bytes, () -> PhotoChecks.observe(images, bytes, telemetry),
                 images.configured() ? "unavailable" : "disabled", visual, previous);
+        return classify(main);
+    }
+
+    private static Variant classify(ModerationPhotoVariantEvidence main) {
         var gate = main.getOpenModerate();
         var reason = switch (main.getSingGuard()) {
             case "sexual_activity" -> "The photo was flagged for sexual activity.";

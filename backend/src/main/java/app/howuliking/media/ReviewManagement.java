@@ -35,6 +35,10 @@ class ReviewManagement {
         for (String outcome : java.util.List.of("allow", "flag", "unavailable")) {
             meters.counter("rating.photo.image.checks", "outcome", outcome);
         }
+        Gauge.builder("rating.visual.inference.queued", jdbc, db -> db.sql("""
+                select count(*) from moderation_reviews where surface in ('PHOTO','AVATAR')
+                    and state in ('QUEUED','PROCESSING') and attempts<8 and due_at<=statement_timestamp()
+                """).query(Long.class).single()).tag("path", "review").register(meters);
         Gauge.builder("rating.moderation.oldest.pending.seconds", jdbc, db -> db.sql("""
                 select coalesce(extract(epoch from now()-min(created_at)),0) from moderation_reviews
                 where state in ('QUEUED','PROCESSING')

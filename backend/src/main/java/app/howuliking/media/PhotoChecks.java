@@ -42,14 +42,30 @@ final class PhotoChecks {
         return photo.getVariants();
     }
 
+    private static boolean imageDone(ModerationImageEvidence gate) {
+        return gate != null && ("allow".equals(gate.getOutcome()) || "flag".equals(gate.getOutcome()));
+    }
+
+    private static boolean guardDone(ModerationPhotoVariantEvidence old) {
+        return "allow".equals(old.getSingGuard()) || "gore".equals(old.getSingGuard())
+                || "sexual_activity".equals(old.getSingGuard());
+    }
+
+    private static boolean ocrDone(ModerationPhotoVariantEvidence old) {
+        return "read".equals(old.getOcr()) || "empty".equals(old.getOcr());
+    }
+
+    static boolean complete(ModerationPhotoVariantEvidence old) {
+        return old != null && imageDone(old.getOpenModerate()) && guardDone(old) && ocrDone(old);
+    }
+
     static ModerationPhotoVariantEvidence run(String variant, byte[] bytes, Supplier<ImageObservation> image,
             String unchecked, VisualShadow visual, ModerationPhotoVariantEvidence previous) {
         var old = previous == null ? new ModerationPhotoVariantEvidence() : previous;
         var gate = old.getOpenModerate();
-        boolean reuseImage = gate != null && ("allow".equals(gate.getOutcome()) || "flag".equals(gate.getOutcome()));
-        boolean reuseGuard = "allow".equals(old.getSingGuard()) || "gore".equals(old.getSingGuard())
-                || "sexual_activity".equals(old.getSingGuard());
-        boolean reuseOcr = "read".equals(old.getOcr()) || "empty".equals(old.getOcr());
+        boolean reuseImage = imageDone(gate);
+        boolean reuseGuard = guardDone(old);
+        boolean reuseOcr = ocrDone(old);
 
         var moderate = new FutureTask<>(image::get);
         var ocr = new FutureTask<>(() -> visual.checkOcr(variant, bytes));

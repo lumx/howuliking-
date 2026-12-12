@@ -14,6 +14,7 @@ import app.howuliking.generated.model.ModerationImageEvidence;
 import app.howuliking.generated.model.ModerationPhotoEvidence;
 import app.howuliking.generated.model.ModerationPhotoVariantEvidence;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -52,6 +53,9 @@ class PhotoObservationJob {
         this.json = json;
         this.telemetry = telemetry;
         this.meters = meters;
+        Gauge.builder("rating.visual.inference.queued", jdbc, db -> db.sql("""
+                select count(*) from media_assets where ready and moderation_due_at <= statement_timestamp()
+                """).query(Long.class).single()).tag("path", "observation").register(meters);
     }
 
     enum ThumbnailEvidence { DERIVED, IDENTICAL, UNCHECKED }
