@@ -10,6 +10,10 @@ import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.spy;
 import static org.assertj.core.data.Offset.offset;
 
@@ -41,6 +45,41 @@ class VisualShadowTest {
         assertThat(result.getOpenModerate().getOutcome()).isEqualTo("allow");
         assertThat(result.getSingGuardVerdictScore()).isEqualTo(0.9);
         assertThat(result.getOcr()).isEqualTo("read");
+    }
+
+    @Test void aGuardOutageDoesNotDiscardSuccessfulOcrOrTheImageFlag() {
+        var shadow = mock(VisualShadow.class);
+        var bytes = new byte[]{1};
+        var json = new ObjectMapper();
+        when(shadow.checkOcr("main", bytes)).thenReturn("empty");
+        when(shadow.checkSingGuard("main", bytes)).thenThrow(new IllegalStateException())
+                .thenReturn(new VisualShadow.SingGuardResult("allow", 0.9));
+        var first = PhotoChecks.run("main", bytes, () -> new ImageObservation(false, true, List.of("gore")),
+                "unavailable", shadow, null);
+        assertThat(first.getSingGuard()).isEqualTo("incomplete");
+        var snapshot = PhotoObservationJob.pending(true);
+        snapshot.getVariants().put("main", first);
+        var prior = PhotoChecks.previous(json, json.writeValueAsString(snapshot));
+        var result = PhotoChecks.run("main", bytes, () -> { throw new AssertionError("Repeated OpenModerate"); },
+                "unavailable", shadow, prior.get("main"));
+        assertThat(result.getOpenModerate().getOutcome()).isEqualTo("flag");
+        assertThat(result.getOpenModerate().getCategories()).containsExactly("gore");
+        assertThat(result.getOcr()).isEqualTo("empty");
+        assertThat(result.getSingGuard()).isEqualTo("allow");
+        verify(shadow).checkOcr("main", bytes);
+        assertThat(PhotoChecks.previous(json, json.writeValueAsString(snapshot.version(2)))).isEmpty();
+    }
+
+    @Test void aCompletedVariantDoesNotRepeatInference() {
+        var shadow = mock(VisualShadow.class);
+        var bytes = new byte[]{1};
+        var old = PhotoObservationJob.pending(false).getVariants().get("main");
+        old.getOpenModerate().outcome("allow");
+        old.singGuard("allow").singGuardVerdictScore(0.94).ocr("read");
+        var result = PhotoChecks.run("main", bytes, () -> { throw new AssertionError("Repeated OpenModerate"); },
+                "unavailable", shadow, old);
+        assertThat(result).isEqualTo(old);
+        verifyNoMoreInteractions(shadow);
     }
 
     @Test void recordsOnlyValidOptionalInferenceMeasurements() {

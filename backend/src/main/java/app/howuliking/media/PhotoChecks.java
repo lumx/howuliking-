@@ -17,7 +17,12 @@ final class PhotoChecks {
 
     static Map<String, ModerationPhotoVariantEvidence> previous(ObjectMapper json, String evidence) {
         if (evidence == null) return Map.of();
-        var photo = json.readValue(evidence, ModerationPhotoEvidence.class);
+        ModerationPhotoEvidence photo;
+        try {
+            photo = json.readValue(evidence, ModerationPhotoEvidence.class);
+        } catch (tools.jackson.core.JacksonException incompatible) {
+            return Map.of();
+        }
         if (photo == null || !Integer.valueOf(1).equals(photo.getVersion()) || !"observe".equals(photo.getMode())
                 || photo.getVariants() == null) return Map.of();
         return photo.getVariants();
@@ -65,6 +70,7 @@ final class PhotoChecks {
         try {
             return task.get();
         } catch (ExecutionException unavailable) {
+            if (unavailable.getCause() instanceof Error error) throw error;
             return failure;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();

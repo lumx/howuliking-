@@ -33,7 +33,7 @@ Use a separate private, unversioned `RATING_DATA_EXPORT_BUCKET`. Exclude ZIPs fr
 
 ### Worker concurrency and outbound deadlines
 
-`RATING_PHOTO_WORKERS` is per API instance. Tune it against CPU, storage latency, moderation capacity and queue age. `RATING_PHOTO_POLL_MS` trades pickup latency for idle queries. Keep provider calls outside transactions. Use expiring primary leases and recheck ownership before publishing or deleting objects. [Photo jobs](../backend/src/main/java/app/howuliking/media/MediaUploadJob.java)
+`RATING_PHOTO_WORKERS` is per API instance. Each slot handles up to eight due uploads in succession, claiming one at a time. Tune it against CPU, storage latency, moderation capacity and queue age. For isolated OCR trials the image accepts `OCR_INTRA_OP_THREADS` from 1 to 3, default 2. `RATING_PHOTO_POLL_MS` trades pickup latency for idle queries. Keep provider calls outside transactions. Use expiring primary leases and recheck ownership before publishing or deleting objects. [Photo jobs](../backend/src/main/java/app/howuliking/media/MediaUploadJob.java)
 
 [Outbound timeouts](../privacy-jobs/src/main/java/app/howuliking/OutboundTimeouts.java) use positive milliseconds. SDK deadlines, signed URL expiry and database leases are independent. Verify [SDK binding](../backend/src/test/java/app/howuliking/media/MediaStorageConfigurationTest.java) and recovery with a stalled provider.
 

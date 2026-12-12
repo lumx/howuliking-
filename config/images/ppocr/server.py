@@ -13,6 +13,9 @@ from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 def load_engine(device):
     if device not in ('cpu', 'cuda'):
         raise ValueError('Unknown OCR device')
+    threads = int(os.getenv('OCR_INTRA_OP_THREADS', '2'))
+    if threads not in (1, 2, 3):
+        raise ValueError('OCR_INTRA_OP_THREADS must be between 1 and 3')
     cv2.setNumThreads(1)
     cuda = device == 'cuda'
     if cuda:
@@ -21,7 +24,7 @@ def load_engine(device):
         'Det.ocr_version': OCRVersion.PPOCRV5, 'Det.model_type': ModelType.MOBILE,
         'Rec.ocr_version': OCRVersion.PPOCRV5, 'Rec.model_type': ModelType.MOBILE,
         'Rec.lang_type': LangRec.EN, 'Global.use_cls': False, 'Global.log_level': 'error',
-        'EngineConfig.onnxruntime.intra_op_num_threads': 2,
+        'EngineConfig.onnxruntime.intra_op_num_threads': threads,
         'EngineConfig.onnxruntime.inter_op_num_threads': 1,
         'EngineConfig.onnxruntime.use_cuda': cuda,
     })

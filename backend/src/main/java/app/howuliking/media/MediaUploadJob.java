@@ -43,6 +43,7 @@ class MediaUploadJob {
     private static final String WORKSPACE_PREFIX = "howuliking-photo-";
     private static final Pattern WORKSPACE_NAME = Pattern.compile(WORKSPACE_PREFIX + "[0-9a-f-]{36}-[0-9]+");
     private static final int CLEANUP_BATCH = 16;
+    private static final int UPLOAD_BATCH = 8;
 
     private final MediaUploads uploads;
     private final ObjectStore storage;
@@ -114,10 +115,7 @@ class MediaUploadJob {
                 if (claim != null) {
                     executor.execute(() -> {
                         try {
-                            telemetry.measure("photo.attempt", claim.traceId(), claim.spanId(), () -> {
-                                process(claim);
-                                return null;
-                            });
+                            drain(claim);
                         } finally {
                             slots.release();
                         }
@@ -130,6 +128,19 @@ class MediaUploadJob {
             }
             slots.release();
             return;
+        }
+    }
+
+    // Keep a busy slot productive without pre-claiming leases or increasing concurrency.
+    void drain(Claim next) {
+        for (int handled = 1; next != null; handled++) {
+            var claim = next;
+            telemetry.measure("photo.attempt", claim.traceId(), claim.spanId(), () -> {
+                process(claim);
+                return null;
+            });
+            if (handled == UPLOAD_BATCH || Thread.currentThread().isInterrupted()) return;
+            next = uploads.claim();
         }
     }
 
