@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise the local-link snapshot helper with checkout and source-export fixtures."""
+"""Exercise the offline guide helper with checkout and source-export fixtures."""
 import importlib.util
 import hashlib
-import os
 from pathlib import Path
-import posixpath
+import json
 import subprocess
 import tempfile
-from urllib.parse import unquote, urlsplit
 
 helper_path = Path(__file__).with_name("workstation-release-docs.py")
 spec = importlib.util.spec_from_file_location("workstation_release_docs", helper_path)
@@ -21,44 +19,43 @@ def command(*args):
     subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def fixture(root, with_git):
+def evidence(stage):
+    (stage / "release-evidence.json").write_text(json.dumps({"source": {"gitRevision": "a" * 40}}))
+
+
+def test_source_links(base, with_git):
+    root, stage = base / "checkout", base / "bundle"
     root.mkdir(parents=True)
+    stage.mkdir()
+    evidence(stage)
     (root / ".gitignore").write_text(".data/\n")
-    (root / "docs/gallery/nested").mkdir(parents=True)
-    (root / "assets").mkdir()
     (root / ".data").mkdir()
-    (root / "docs/guide.md").write_text(
-        "![logo](../assets/logo.svg)\n\n[gallery](gallery/index.html)\n"
-    )
-    (root / "docs/gallery/index.html").write_text(
-        '<a href="nested/step.html"><img src="../../assets/gallery.svg"></a>\n'
-    )
-    (root / "docs/gallery/nested/step.html").write_text(
-        '<link href="../theme.css"><img src="../../../assets/nested.svg">\n'
-    )
-    (root / "docs/gallery/theme.css").write_text(
-        '.sample { background: url("../../assets/backdrop.svg"); }\n'
-    )
-    for name in ("logo", "gallery", "nested", "backdrop"):
-        (root / "assets" / f"{name}.svg").write_text("<svg/>\n")
-    (root / ".data/private.json").write_text("fixture-only\n")
+    (root / ".data/private.json").write_text("private")
+    (root / "design").mkdir()
+    (root / "design/screen one.md").write_text("# First view\n")
+    guide = root / "guide.md"
+    example = "`[example](missing.md)`\n```sh\n[example](missing.md)\n```\n"
+    links = "[Source](<design/screen one.md#first-view>) [Folder](design)\n[ref]: design/screen%20one.md\n"
+    guide.write_text(links + example)
+    (stage / "guide.md").write_text(guide.read_text())
     if with_git:
         command("git", "init", "-q", str(root))
-        command("git", "-C", str(root), "add", "docs/guide.md", "assets/logo.svg")
-
-
-def assert_local_references(stage):
-    for doc in sorted(path for path in stage.rglob("*") if path.suffix in {".md", ".html", ".css"}):
-        doc_rel = doc.relative_to(stage)
-        for raw in helper.references(doc):
-            link = urlsplit(raw)
-            if link.scheme or link.netloc or not link.path or link.path.startswith("/"):
-                continue
-            target = Path(posixpath.normpath((doc_rel.parent / unquote(link.path)).as_posix()))
-            if target == Path("."):
-                continue
-            if target.parts[0] == ".." or not (stage / target).exists():
-                raise AssertionError(f"Broken fixture reference: {doc_rel} -> {raw}")
+        command("git", "-C", str(root), "add", "guide.md")
+    helper.package_references(root, stage)
+    output = (stage / "guide.md").read_text()
+    assert f"/blob/{'a' * 40}/design/screen%20one.md#first-view" in output
+    assert f"/tree/{'a' * 40}/design" in output
+    assert output.count("/blob/") == 2 and output.endswith(example)
+    assert guide.read_text() == links + example
+    assert not (stage / "design").exists()
+    assert_checksums(stage)
+    guide.write_text("[private](.data/private.json)\n")
+    try:
+        helper.package_references(root, stage)
+    except ValueError as error:
+        assert "missing link target" in str(error)
+    else:
+        raise AssertionError("Accepted a reference into ignored data")
 
 
 def assert_checksums(stage):
@@ -74,45 +71,6 @@ def assert_checksums(stage):
     for rel, expected in records.items():
         if hashlib.sha256((stage / rel).read_bytes()).hexdigest() != expected:
             raise AssertionError("SHA256SUMS digest mismatch: " + rel)
-
-
-def assert_gallery_snapshot(root, base, label):
-    stage = base / f"{label}-stage"
-    stage.mkdir()
-    (stage / "docs").mkdir()
-    (stage / "docs/guide.md").write_text((root / "docs/guide.md").read_text())
-    helper.package_references(root.resolve(), stage.resolve())
-    helper.package_references(root.resolve(), stage.resolve())
-    assert_local_references(stage)
-    assert_checksums(stage)
-    expected = (
-        "assets/logo.svg",
-        "assets/gallery.svg",
-        "assets/nested.svg",
-        "assets/backdrop.svg",
-        "docs/gallery/index.html",
-        "docs/gallery/nested/step.html",
-        "docs/gallery/theme.css",
-    )
-    missing = [path for path in expected if not (stage / path).is_file()]
-    if missing:
-        raise AssertionError("Nested gallery references were not copied: " + ", ".join(missing))
-    if (stage / ".data/private.json").exists():
-        raise AssertionError("Ignored fixture content entered the release stage")
-
-
-def assert_private_reference_rejected(root, base, label):
-    stage = base / f"{label}-rejected-stage"
-    stage.mkdir()
-    (stage / "docs").mkdir()
-    bad = root / "docs/guide.md"
-    bad.write_text(bad.read_text() + "\n[private](../.data/private.json)\n")
-    (stage / "docs/guide.md").write_text(bad.read_text())
-    try:
-        helper.package_references(root.resolve(), stage.resolve())
-    except ValueError:
-        return
-    raise AssertionError("Ignored/private local reference was not rejected")
 
 
 def assert_flow_checks(base):
@@ -160,8 +118,14 @@ def assert_flow_checks(base):
     stage = base / "flow-bundle"
     (stage / "docs/runbooks").mkdir(parents=True)
     (stage / "docs/runbooks/README.md").write_text(index.read_text())
+    evidence(stage)
+    (stage / "docs/runbooks/existing site.md").write_text(guide.read_text())
     helper.package_references(root, stage)
-    assert os.access(stage / "scripts/workstation-check", os.X_OK)
+    assert (stage / "docs/runbooks/README.md").read_text() == index.read_text()
+    packaged = (stage / "docs/runbooks/existing site.md").read_text()
+    assert "[Same page](#check--restore)" in packaged
+    assert f"/blob/{'a' * 40}/scripts/workstation-check#L2" in packaged
+    assert not (stage / "scripts/workstation-check").exists()
     bundle_files = {p.relative_to(stage) for p in stage.rglob("*") if p.is_file()}
     rejects("missing command or script path workstation-check", lambda: helper.check_runbooks(stage, bundle_files, bundle=True))
     (stage / "workstation-check").write_bytes(check.read_bytes())
@@ -171,6 +135,7 @@ def assert_flow_checks(base):
     orphan = books / "undiscoverable.md"
     orphan.write_text("# Newly added procedure\n")
     rejects("no documentation path", lambda: helper.check_runbooks(root, helper.eligible_paths(root)))
+    index.write_text(index.read_text() + "[New](undiscoverable.md)\n")
     rejects("missing from the package", lambda: helper.package_references(root, stage))
 
 
@@ -178,17 +143,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="workstation-docs-test-") as temp:
         base = Path(temp)
         assert_flow_checks(base)
-        checkout = base / "checkout"
-        fixture(checkout, with_git=True)
-        assert_gallery_snapshot(checkout, base, "checkout")
-        assert_private_reference_rejected(checkout, base, "checkout")
-
-        export = base / "source-export"
-        fixture(export, with_git=False)
-        assert_gallery_snapshot(export, base, "export")
-        assert_private_reference_rejected(export, base, "export")
-
-    print("PASS checkout and bundle links, headings, operator commands, guide discovery, assets and checksums")
+        test_source_links(base / "git", True)
+        test_source_links(base / "export", False)
+    print("PASS offline guides, source links, operator commands, guide discovery and checksums")
 
 
 if __name__ == "__main__":

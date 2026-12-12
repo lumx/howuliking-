@@ -6,7 +6,7 @@ The owner manages releases on the workstation. [Check the installed site](README
 
 Build the signed Android workstation APK for the invited cohort and verify an in-place upgrade before sharing the versioned download and checksum through Cloudflare. The APK uses the existing invite-only API and sign-in origins. Firebase push configuration is required in the artifact. Delivery also requires device permission and the tester's explicit opt-in. Qualify handset delivery and store builds separately. [Build and handset checks](android-push-release-check.md#private-beta-release) · [Cloudflare distribution](android-push-release-check.md#share-the-verified-android-apk)
 
-See [Android release records](../releases) for each build’s version, signing evidence and device coverage. [Build 31](../releases/android-0.1.29.md) · [Build 30](../releases/android-0.1.28.md)
+[Signed Android builds and APK checksums](../releases/README.md)
 
 ## Configure store builds
 
@@ -77,9 +77,9 @@ When using the generic bootstrap loop in the production secrets guide, add `app-
 3. Ship the client with **Settings → Moderation decisions**. Enable `asyncModeration.autoRemove` when the observed decisions and latency meet the site's release criteria. An independent positive result applies a hold. After eight incomplete attempts the item stays live and appears under **Appeals → Checks requiring attention**. Once a provider recovers, the reviewer can retry it there.
 4. To suspend new automatic removals, set `asyncModeration.autoRemove: false` on the worker. Keep the V74-aware API serving. Already removed items keep their disposition and creators retain appeal access. Resolve individual false positives in the private moderation console.
 
-Observation findings leave voting open and create no creator Activity item. With removal enabled, the worker commits a `MODERATION_DECISION` Activity item with the hold. Resolving an appeal adds `MODERATION_APPEAL_RESULT`. A compatible app requests these items with `includeModeration=true`, refreshes on foreground and polls the unread count about every 30 seconds. Opening the notification fetches the reason and appeal status from the authenticated decisions endpoint. The in-app inbox works independently of device push. Earlier approval receipts remain readable. [Build 29 release history](../releases/android-0.1.27.md) Successful checks and decisions to keep a reported round finish silently. Eligible devices receive removal and appeal alerts under Round and moderation updates. Tapping removal opens its image-free decision and appeal form. Reapply the worker grants from this release before starting the updated worker.
+Observation findings leave voting open and create no creator Activity item. With removal enabled, the worker commits a `MODERATION_DECISION` Activity item with the hold. Resolving an appeal adds `MODERATION_APPEAL_RESULT`. A compatible app requests these items with `includeModeration=true`, refreshes on foreground and polls the unread count about every 30 seconds. Opening the notification fetches the reason and appeal status from the authenticated decisions endpoint. The in-app inbox works independently of device push. Earlier approval receipts remain readable. Successful checks and decisions to keep a reported round finish silently. Eligible devices receive removal and appeal alerts under Round and moderation updates. Tapping removal opens its image-free decision and appeal form. Reapply the worker grants from this release before starting the updated worker.
 
-On 10 December 2026 the invited beta upgraded to revision 52, chart 0.16.0 and schema V74 in observation mode. With the recovery poll temporarily set to ten minutes, a closed synthetic round's review remained queued for six seconds. Publishing its review ID directly on Redis reached one subscriber and the worker recorded `ALLOWED` within 0.2 seconds. The check found zero creator Activity items and removed its fixture. The API publisher is covered separately by the signed-upload Redis integration test.
+Check that a synthetic observation completes without creating a creator Activity item. Test Redis wake-up and recovery polling separately.
 
 The worker exports `rating_moderation_oldest_pending_seconds`, outcome counters and the publication-to-takedown timer. The API exports hint delivery outcomes. Use the primary to check outcomes over a comparable window, with a separate count of pending appeals.
 
@@ -93,12 +93,4 @@ where state = 'REMOVED' and decided_at >= now() - interval '7 days'
 group by surface;
 ```
 
-On 10 December 2026 a loopback comparison used the same candidate JAR, separate fresh databases, a 50 ms upload poll and a private image-check fixture taking 250 ms per request. Each mode ran ten warm-up rounds followed by 100 measured signed image publications and ballots. Publication includes both signed transfers and client observation of the completed round. The generator waited for each ballot before starting its next round.
-
-| Elapsed time in ms | Previous path p95 / p99 | Asynchronous p95 / p99 |
-| --- | ---: | ---: |
-| API upload reservation | 12 / 32 | 12 / 16 |
-| Upload through publication | 700 / 2,655 | 115 / 131 |
-| Ballot submission | 18 / 38 | 13 / 17 |
-
-This synthetic run measures one sequential publisher on a shared workstation. Record the site's production concurrency, queue age and publication-to-takedown distribution during observation.
+Track production concurrency, queue age and publication-to-takedown time during observation. [December fixture timings and rollout checks](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/runbooks/releases.md#asynchronous-moderation-rollout)

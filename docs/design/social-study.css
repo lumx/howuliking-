@@ -163,7 +163,7 @@ label.field{display:block;margin:12px 0;font-size:13px;font-weight:700}
 .question-menu summary{cursor:pointer;list-style:none;display:grid;place-items:center;min-width:48px;min-height:48px}
 .question-menu summary .ico{width:18px;height:18px}
 .question-menu summary::-webkit-details-marker{display:none}
-.question-menu div{position:absolute;inset-inline-start:0;top:100%;z-index:2;width:min(220px,70vw);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px}
+.question-menu div{position:absolute;inset-inline-end:0;top:100%;z-index:2;width:min(220px,70vw);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px}
 .question-menu div button{display:flex;align-items:center;gap:8px;width:100%;margin:0}
 .question-menu div button+button{margin-top:4px}
 .question-field textarea{display:block;flex:1;min-width:0;min-height:48px;resize:vertical;field-sizing:content;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:12px 10px}

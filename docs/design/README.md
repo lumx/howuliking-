@@ -1,6 +1,17 @@
 # Mobile UI design reference
 
-Use the gallery to compare populated screens and interactions. Open it directly in a browser and select the same scene twice in **Mixed** appearance to compare light and dark. [Interactive gallery](screen-gallery.html) · [Photo framing study](photo-framing.html) · [Icon inventory](icon-taxonomy.md) · [Device evidence and route audit](../adr/done/mobile-rehearsal-evidence.md#mobile-route-and-recovery-audit)
+Open the [interactive gallery](screen-gallery.html) locally. In **Mixed**, choose the same scene on the left and middle phones to compare appearances. Each phone has independent sample data. Use code `246810` for verification.
+
+[![Gallery preview with Home, Notifications and a saved ballot](screen-gallery.png)](screen-gallery.html)
+
+| Review | Start here |
+| --- | --- |
+| Vote and host | [Home](screen-gallery.html#home) · [Ballot](screen-gallery.html#ballot) · [Results](screen-gallery.html#result) |
+| Create | [New round](screen-gallery.html#draft) · [Framing](photo-framing.html) · [Crop preview](photo-framing.png) · [Interrupted send](screen-gallery.html#pendingSend) |
+| People and templates | [Profile](screen-gallery.html#profile) · [Groups](screen-gallery.html#groups) · [Discover](screen-gallery.html#discover) |
+| Account | [Phone alerts](screen-gallery.html#preferences) · [Haptics](screen-gallery.html#haptics) · [Analytics](screen-gallery.html#analytics) · [Download](screen-gallery.html#download) · [Appeals](screen-gallery.html#moderation) |
+
+These are browser mockups. Verify permissions, vibrations, email delivery and real uploads on the native target. [Icon inventory](icon-taxonomy.md) · [Device evidence](../adr/done/mobile-rehearsal-evidence.md#mobile-route-and-recovery-audit)
 
 ## Banners and alignment
 
@@ -32,12 +43,13 @@ Use the theme’s line colour at 1 dp so the rule remains visible on high-densit
 | Rounds and photos | Check photo and title, voting deadline, questions, preview, audience selection, and Send. In the deadline dialog, compare timer fields and shortcuts with the date shortcuts and manual picker. In photo and avatar editors, check the text prompt, layer choices, and apply actions. In voting and ballot review, check the break after the round context and before submission. |
 | People | Check friend lookup results and the share-link footer, the group name and member selector, and saved groups and friends in both recipient pickers. Check populated, empty, and filtered lists. |
 | Sign-in and profile | Check the email and code forms, sign-up, profile setup and editing, and terms consent. Keep related fields together and separate the main actions. |
-| Account preferences | Check phone and account notification settings, haptic controls, blocked-account search, diagnostic sharing, and analytics. Follow current-email verification, both change-email code steps, and the deletion confirmation. |
+| Account preferences | Toggle phone alerts separately from account choices. Check haptics, blocks, diagnostics and analytics withdrawal. Test email verification, downloads, appeals and deletion. |
 | Reports and confirmations | Check reason choices, optional details, and submit for account, round, photo, and template reports. Check decision dialogs and simple option menus for a single clear action group. |
 
 ## Shared button, icon, and step layouts
 
 - Use `Button` for actions and `ButtonRow` for related buttons. Let the row stack at narrow widths. Use `IconLabel` when an icon belongs to wrapped copy, and `OptionsButton` for an item menu. Use `ActionRow` for navigation and `ChoiceRow` for selection. [Shared components](../../apps/mobile/src/components/ui.tsx) · [Icon and text](../../apps/mobile/src/components/icon-label.tsx)
+- Give action buttons 12 dp corners and 12 dp horizontal padding at standard text size. Use [FilterChip](../../apps/mobile/src/components/filter-chip.tsx) for compact choices. Center the 38 dp control with 10 dp corners in its 48 dp target, with 10 dp on either side of the label and 8 dp between targets. Place “All months” and “Any rating” beside their headings so the values below wrap together.
 - Use `StepList` for a sequence with completed and upcoming steps, as in email changes and round delivery. For a short save, show progress on the action. [Step list](../../apps/mobile/src/components/step-list.tsx)
 
 ### Independent toggle rows
@@ -63,7 +75,7 @@ Keep drafts, ratings and confirmed settings available during recoverable failure
 ### Filters and actions on new screens
 
 - Put a visible action label on the preview that opens the control. Include it in the accessible name of the preview and place the control before long supporting content, as in **Rate template** and **Your rating**. [Discover](screen-gallery.html#discover)
-- Keep the filter title and completion action visible when choices need to scroll. Use the same numeric precision in the results, the filter, and any in-place result updates. Apply the filter before pagination and keep the selected values in the search summary.
+- Keep the filter title and outlined Done action visible when choices need to scroll. Line up minimum ratings in three equal columns where they fit. Use the same numeric precision in the results, the filter, and any in-place result updates. Apply the filter before pagination and keep the selected values in the search summary.
 - When a device save enables a server action, show which step succeeded. Keep the saved work and put a retry beside the pending action. Read back an uncertain write before retrying it. Use the same filtered result set for every continuation page.
 - If an action makes an item eligible for a sorted list, make it available on the next read. Check a rating just below a displayed cutoff, a failed save acknowledgement, and a first rating before any background refresh.
 
@@ -73,19 +85,19 @@ Try a rejected code, a failed earlier page and an uncertain send in sequence. Ch
 
 ## Vertical layout in the round flow
 
-- **Home.** Keep To vote and My rounds separate. Keep the brand, bell, and segment controls above the scrolling feed, and restore each segment's position when returning to it. Keep search and filters together on both feeds. Offer Open, Closed, and All with Open as the default for invitations and All as the default for hosted rounds. Show the applied selections below search. Keep submitted ballots in Profile → Your activity. In My rounds, place voting time left immediately after the participation count and center each thumbnail within its row. [Home](screen-gallery.html#home)
-- **Create and send.** Keep Change photo directly below the framing previews as a secondary action. Keep the focused title visible when the keyboard reduces the editor viewport. Show the unique audience in Send to. Let the footer scroll when keyboard or viewport size would hide the picker. Prepare detail and thumbnail JPEGs from the accepted framing, captions and drawings on the phone. [Composer](screen-gallery.html#draft) · [Photo editor](../../apps/mobile/src/components/round-photo-editor.tsx)
-- **Voting deadline.** Timer shortcuts add 5 or 15 minutes or 1 or 3 hours to the duration. Under Date and time, show shortcuts for 15 minutes, 1 hour, 1 day and 7 days from now above the editable picker. [Composer](screen-gallery.html#draft)
-- **Vote and results.** Keep each rating under its question and distinguish zero from unanswered. Lead results with participation and the overall average when allowed. Use score colour on the overall numeral. [Ballot and result](screen-gallery.html#result)
-- **Templates and people.** Use the same section heading style across My templates, Discover and Favourites. Give regular template rows 32 dp trailing thumbnails and use the shared heading and section type sizes for the first two highlight cards. Keep 48 dp action targets and let the cards grow for longer text. Use space for group cards and hairlines between plain friend or member rows. [Templates](screen-gallery.html#templates) · [People](screen-gallery.html#groups)
+- **Home.** Keep To vote and My rounds separate. Keep the brand, bell, and segment controls above the scrolling feed, and restore each segment's position when returning to it. Keep search and filters together on both feeds. Offer Open, Closed, and All with Open as the default for invitations and All as the default for hosted rounds. Show the applied selections below search. Keep submitted ballots in Profile → Your activity. In My rounds, keep time left beside participation and show the one-decimal average or “No ratings yet” below it. [Home](screen-gallery.html#home)
+- **Create and send.** Show the two live crops without button borders. Pair the secondary Change photo action with Done framing below them. When drawing or adding text, replace the framing actions with one Done control in the toolbar. Keep Undo off the image. Keep the focused caption or round title visible above the keyboard. Align question inputs with their labels and put reorder handles on the trailing edge. Use the quieter New round banner for the preview title. After framing, offer a compact preview with Edit photo. Label the transition Review recipients when friends are selected. Repeat the round title in Send to and put the unique friend count on the final send button. Let the footer scroll when keyboard or viewport size would hide the picker. Render the detail JPEG on the phone and send the crop with the reservation. The [worker generates the thumbnail](../media.md#photo-uploads-and-storage). [Composer](screen-gallery.html#draft) · [Photo editor](../../apps/mobile/src/components/round-photo-editor.tsx)
+- **Voting deadline.** Wrap the four shortcuts to pairs when needed. Timer adds time to the duration. Date and time sets a deadline from now. Keep confirmation visible above the iOS wheels. [Deadline controls](../../apps/mobile/src/components/round-deadline-field.tsx)
+- **Vote and results.** Keep each rating under its question and distinguish zero from unanswered. Show progress above Review ratings and apply the primary fill when complete. Keep the host disclosure beside submission. Give the privacy explanation a full row below the saved status and participation. Lead results with participation and the overall average when allowed. Use score colour on the overall numeral. [Ballot and result](screen-gallery.html#result)
+- **Templates and people.** Use the same section heading style across My templates, Discover and Favourites. Give regular template rows 32 dp trailing thumbnails and use the shared heading and section type sizes for the first two highlight cards. Keep 48 dp action targets and let the cards grow for longer text. Show questions and Use template before the personal rating. Describe the selected save location and identify public saves. Use space for group cards and hairlines between plain friend or member rows. Keep the member count with Save group. [Templates](screen-gallery.html#templates) · [People](screen-gallery.html#groups)
 
 ### Haptic feedback
 
-Keep each pattern switch and its Try button independently tappable. Give intensity choices room to stack, and preserve the saved choices visibly when the main switch is off. [Native settings](../../apps/mobile/app/settings/haptics.tsx) · [Device rehearsal](../runbooks/android-push-release-check.md#haptic-feedback-on-a-phone)
+Align switches on the trailing edge. Place Try just before each pattern switch and keep them independently tappable. Give intensity choices room to stack, and preserve the saved choices visibly when the main switch is off. [Native settings](../../apps/mobile/app/settings/haptics.tsx) · [Device rehearsal](../runbooks/android-push-release-check.md#haptic-feedback-on-a-phone)
 
 ## Checking the layout
 
-Review populated screens and their immediate transitions in both appearances. Check the narrow layout at 320 dp with a wrapped title and an open keyboard. Check alignment, line ownership and access to primary actions after scrolling. Exercise native Back and permission sheets on the workstation Android emulator unless the user specifies another target. Run dedicated accessibility checks such as 160% text, touch-target measurement, TalkBack or VoiceOver only when requested. Update the gallery with intentional design changes. [Native review procedure](../runbooks/android-push-release-check.md#device-rehearsal)
+Review populated screens and their immediate transitions in both appearances. Check the narrow layout at 320 dp with a wrapped title and an open keyboard. Check alignment, line ownership and access to primary actions after scrolling. Exercise native Back and permission sheets on Android on any supported host or in the iOS Simulator on Mac. Keep the workstation backend unchanged. Run dedicated accessibility checks such as 160% text, touch-target measurement, TalkBack or VoiceOver only when requested. Refresh the linked previews from the local HTML after visual changes. [Native review procedure](../runbooks/android-push-release-check.md#device-rehearsal)
 
 ### Checking edge states across the app
 

@@ -4,8 +4,7 @@ set -eu
 case "${1:-}" in
   synthetic) port=3300 ;;
   beta) port=3301 ;;
-  mac-device) port=3302 ;;
-  *) echo 'Usage: scripts/umami-init synthetic|beta|mac-device' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/umami-init synthetic|beta' >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 umask 077

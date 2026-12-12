@@ -1,12 +1,17 @@
 ---
 name: mobile-debug
-description: Diagnose Local Expo sign-in, session recovery, invitation and download links, and notification fixtures during how u liking? development.
+description: Diagnose device connectivity, sign-in, session restore, deep links, downloads and push fixtures in the Local Expo app.
 ---
 
-Follow the [development environment rules](../../../AGENTS.md#environments). Test Android on any emulator host and iOS on the Mac. Keep the workstation backend unless the user explicitly changes it. Run dedicated accessibility checks only when explicitly requested. Check the package profile and selected device with `./scripts/dev mobile:doctor android`. Use `ios` for a requested iOS diagnosis. On Android, verify the ADB server and serial before changing forwards. For a Local build, verify that the service ports reach the workstation. [Device commands](../../../README.md#run-locally)
+On the device host run `./scripts/dev mobile:doctor android` or `./scripts/dev mobile:doctor ios` on Mac. This checks devices, API (8080), Kratos (4433) and Mailpit (18025). Separately verify the installed `com.howuliking.app.local` app and [workstation upload path](../../../README.md#connect-a-local-client) on 9090.
 
-For login or invitation failures, exercise the link from the installed app through sign-in and relaunch with a synthetic account. For a GDPR download, distinguish the fresh verification code, request receipt and ready email. Preserve the existing account and link through a retry. Record the observed screen and transfer outcome without copying the link fragment, email code or ZIP. [Signed smoke](../../../docs/development.md#signed-local-smoke) · [Download flow](../../../docs/runbooks/gdpr-requests.md#download-first)
+| Device | Inspect | Relaunch with saved data |
+| --- | --- | --- |
+| Android emulator | `adb devices`, then `adb -s "$ANDROID_SERIAL" reverse --list` | `./scripts/dev mobile:relaunch android "$ANDROID_SERIAL"` |
+| iOS Simulator | `xcrun simctl list devices booted` | `./scripts/dev mobile:relaunch ios "$SIMULATOR_UDID"` |
 
-Collect native logs on the device host. Correlate API failures on the workstation using [backend-debug](../backend-debug/SKILL.md) and the [workstation diagnostics](../../../AGENTS.md#workstation-diagnostics). Run the signed smoke locally when working on the workstation.
+Check installation with `adb -s "$ANDROID_SERIAL" shell pm path com.howuliking.app.local` or `xcrun simctl get_app_container "$SIMULATOR_UDID" com.howuliking.app.local`. Refresh Android mappings with `./scripts/dev android:ports "$ANDROID_SERIAL"` after confirming the target. ADB forwards only to the device host. Use existing workstation connections.
 
-Use the [Local push fixture](../../../docs/development.md#debug-the-api-on-the-workstation) to check OS permission, the account’s installation opt-in and Activity with external delivery disabled.
+- Reopen a synthetic invitation through [signed login and relaunch](../../../docs/development.md#signed-local-smoke). For downloads distinguish fresh verification, receipt, ready email and transfer. Preserve the account and link on retry.
+- Check installation opt-in, OS permission and Activity using the [local push fixture](../../../docs/development.md#debug-the-api-on-the-workstation) with external delivery off.
+- Collect native logs locally and correlate [backend failures](../backend-debug/SKILL.md) by request ID. Keep codes, link fragments and archives private.

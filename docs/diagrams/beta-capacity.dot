@@ -1,31 +1,22 @@
-// Effective scheduling requests include init containers. Update both clusters together.
+// Scheduling snapshot from docs/runbooks/workstation-resource-budget.md.
 digraph beta_capacity {
-  graph [rankdir=TB, bgcolor="white", pad=0.25, nodesep=0.35, ranksep=0.38,
+  graph [bgcolor="white", pad=0.28, nodesep=0.32, ranksep=0.35,
          fontname="Helvetica", fontsize=23, fontcolor="#19344a", labelloc=t,
-         label="One workstation, two Kubernetes schedulers\n"];
-  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=12,
-        fillcolor="#edf5ff", color="#719cc5", fontcolor="#19344a", margin="0.16,0.12"];
-  edge [color="#577487", arrowsize=0.7];
-  host [label="Fedora · Ryzen 9 5950X\n16 physical cores / 32 logical CPUs · 62.7 GiB usable RAM · RTX 3090 24 GiB VRAM"];
-  os [label="OS reservation\n2 physical cores · CPUs 0,1,16,17"];
-  shared [label="Shared workload CPU set\n14 physical cores · 28 logical CPUs\n21.045 requested across clusters · 6.955 beyond requests"];
-  gpu [fillcolor="#f2effb",color="#9d90c1",label="Host GPU service · shares workload CPUs\nSingGuard 8B · 1 slot · 4 inference threads\n12 GiB host RAM limit · ~6.8 GiB VRAM sampled"];
-  beta [fillcolor="#e9f5f0",color="#77a890",label="Persistent beta · app revision 13\n9.570 CPU and 6.45 GiB RAM requested"];
-  bench [label="Synthetic rehearsal · bench revision 20\n11.475 CPU and 10.14 GiB RAM requested\nIndependent scheduler on the same hardware"];
-  workloads [shape=plain,style="",label=<
-    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#f2f8f5">
-      <TR><TD ALIGN="LEFT"><B>Beta workload</B></TD><TD><B>CPU request</B></TD><TD><B>RAM req / limit</B></TD></TR>
-      <TR><TD ALIGN="LEFT">Spring API</TD><TD>1</TD><TD>512 / 768 MiB</TD></TR>
-      <TR><TD ALIGN="LEFT">Notification service</TD><TD>0.5</TD><TD>256 / 512 MiB</TD></TR>
-      <TR><TD ALIGN="LEFT">OpenModerate</TD><TD>4</TD><TD>2 / 6 GiB</TD></TR>
-      <TR><TD ALIGN="LEFT">PP-OCRv5</TD><TD>2 (limit 2)</TD><TD>1.5 / 2 GiB</TD></TR>
-      <TR><TD ALIGN="LEFT">PostgreSQL</TD><TD>0.25</TD><TD>256 MiB / 1 GiB</TD></TR>
-      <TR><TD ALIGN="LEFT">Redis</TD><TD>0.05</TD><TD>48 / 96 MiB</TD></TR>
-      <TR><TD ALIGN="LEFT">SeaweedFS</TD><TD>0.15</TD><TD>192 / 768 MiB</TD></TR>
-      <TR><TD ALIGN="LEFT">Observability (9 pods)</TD><TD>0.645</TD><TD>944 / 2,992 MiB</TD></TR>
+         label="Workstation capacity  ·  10 December 2026\n"];
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=13,
+        fillcolor="#edf5ff", color="#719cc5", fontcolor="#19344a", margin="0.22,0.15"];
+  edge [color="#7590a1", arrowsize=0.65];
+  host [label="Fedora  /  Ryzen 9 5950X\n16 physical cores · 32 logical CPUs · 62.7 GiB usable RAM · RTX 3090 with 24 GiB VRAM\nFedora reserves CPUs 0, 1, 16 and 17 (two physical cores)"];
+  cpu [shape=plain,style="",label=<
+    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9">
+      <TR><TD COLSPAN="3"><B>28 logical CPUs shared by both clusters and host services</B></TD></TR>
+      <TR><TD WIDTH="310" BGCOLOR="#bde6d6">10.870 requested</TD><TD WIDTH="328" BGCOLOR="#cadefa">11.475 requested</TD><TD WIDTH="162" BGCOLOR="#ffe5b9">5.655 unreserved</TD></TR>
+      <TR><TD>Persistent beta · revision 57<BR/>8,460 MiB requested</TD><TD>Synthetic rehearsal<BR/>10,380 MiB requested</TD><TD>Before host work<BR/>and rollout surge</TD></TR>
     </TABLE>>];
-  disks [fillcolor="#fff5e4",color="#be985e",label="Beta storage placement\nPhotos: 40 GiB claim in a 100 GB SSD-backed file\nHDD: six observability claims, OpenBao audit, node logs\nLoki 90 days · Prometheus up to 14 days / 1 GB · Tempo 72 h"];
-  host -> os; host -> shared; host -> gpu;
-  shared -> beta; shared -> bench;
-  beta -> workloads; beta -> disks;
+  surge [fillcolor="#e9f5f0",color="#77a890",label="Persistent beta · two API replicas\nEach requests 1 CPU and 512 MiB\nOne extra API leaves 4.655 CPUs above requests\nSender replacement needs another 0.5 CPU"];
+  gpu [fillcolor="#f2effb",color="#9d90c1",label="Host service · SingGuard 8B\nOne GPU slot · 12 GiB host RAM limit\nShares workload CPUs"];
+  total [fillcolor="#f4f6f9",color="#94a7bd",label="Combined Kubernetes requests · 22.345 CPUs and 18,840 MiB RAM\nBoth schedulers see the same machine. Check actual usage before scaling or running load tests."];
+  host -> cpu;
+  cpu -> {surge gpu};
+  {surge gpu} -> total [style=invis];
 }

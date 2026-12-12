@@ -1,33 +1,22 @@
-"""Install checkout references used by the extracted workstation guides."""
+"""Validate guides and pin checkout-only links to the release revision."""
 import argparse
 import hashlib
-from collections import deque
+import json
 from html import unescape
-from html.parser import HTMLParser
 import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import subprocess
 import tempfile
 import unicodedata
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 
-class HTMLReferences(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.references = []
-
-    def handle_starttag(self, tag, attrs):
-        self.references.extend(value for key, value in attrs if key in {"href", "src"} and value)
-
-
-def markdown_lines(path):
+def markdown_lines(path, *, include_fences=False):
     """Keep shell examples separate from prose, including examples inside lists."""
     fence = ""
-    for line in path.read_text().splitlines():
+    for line in path.read_text().splitlines(keepends=include_fences):
         match = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
         if match and not fence:
             fence = match[1]
@@ -35,6 +24,9 @@ def markdown_lines(path):
             fence = ""
         else:
             yield line, bool(fence)
+            continue
+        if include_fences:
+            yield line, True
 
 
 DESTINATION = r'(?:<([^>\n]+)>|((?:[^\s()]+|\([^\s()]*\))+))'
@@ -42,23 +34,19 @@ INLINE_LINK = re.compile(r'\]\(\s*' + DESTINATION + r'''(?:\s+(?:"[^"]*"|'[^']*'
 LINK_DEFINITION = re.compile(r'^\s{0,3}\[[^]]+\]:\s*' + DESTINATION)
 
 
+def link_spans(line):
+    """Report only link destinations, preserving inline code and surrounding Markdown."""
+    masked = re.sub(r"(`+)(.+?)\1", lambda m: " " * len(m[0]), line)
+    for pattern in (LINK_DEFINITION, INLINE_LINK):
+        for match in pattern.finditer(masked):
+            yield match.span(1 if match[1] else 2)
+
+
 def references(path):
-    if path.suffix == ".html":
-        page = HTMLReferences()
-        page.feed(path.read_text())
-        yield from page.references
-    elif path.suffix == ".css":
-        yield from re.findall(r"""url\(\s*['"]?([^'")]+)""", path.read_text())
-    elif path.suffix == ".md":
-        for line, in_example in markdown_lines(path):
-            if not in_example:
-                # Inline code can show Markdown syntax literally.
-                line = re.sub(r"(`+)(.+?)\1", "", line)
-                for match in INLINE_LINK.finditer(line):
-                    yield match[1] or match[2]
-                definition = LINK_DEFINITION.match(line)
-                if definition:
-                    yield definition[1] or definition[2]
+    for line, in_example in markdown_lines(path):
+        if not in_example:
+            for start, end in link_spans(line):
+                yield line[start:end]
 
 
 def markdown_anchors(path):
@@ -197,6 +185,7 @@ def check_runbooks(root, files, *, bundle=False):
 
 
 def eligible_paths(root):
+    root = root.resolve()
     git = ["git", "-C", root]
     with tempfile.TemporaryDirectory() as temp:
         probe = subprocess.run([*git, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
@@ -208,53 +197,41 @@ def eligible_paths(root):
 
 
 def package_references(root, stage):
+    """Keep operator files offline. Link other references to the recorded source revision."""
+    root = root.resolve()
     allowed = eligible_paths(root)
-    directories = {parent for f in allowed for parent in f.parents}
-    pending = deque(p.relative_to(stage) for p in stage.rglob("*") if p.suffix in {".md", ".html", ".css"})
-    visited = set()
-    while pending:
-        rel = pending.popleft()
-        if rel in visited:
-            continue
-        visited.add(rel)
-        source = stage / rel
-        targets = list(references(source))
-        if rel == Path("docs/design/screen-gallery.html"):
-            # Gallery JavaScript loads these local images at runtime.
-            targets.extend(f.relative_to(rel.parent).as_posix() for f in sorted(allowed)
-                           if f.is_relative_to(rel.parent / "assets"))
-        for raw in targets:
-            target = local_target(rel, raw)
-            if target is None:
-                continue
-            path, _ = target
-            if path in directories and path / "README.md" in allowed:
-                path /= "README.md"
-            if path == Path("."):
-                continue
-            dest = stage / path
-            if not dest.exists():
-                src = root / path
-                if path in directories and src.is_dir():
-                    dest.mkdir(parents=True, exist_ok=True)
-                    continue
-                if path not in allowed or not src.is_file() or not src.resolve().is_relative_to(root):
-                    raise ValueError(f"{rel} references an unavailable checkout path: {path}")
-                if any(c in {".git", ".dev", ".data", ".aws"} for c in path.parts) or (
-                    path.name.startswith(".env") and path.name != ".env.example"
-                ) or path.suffix.lower() in {".keystore", ".p12", ".pem", ".key", ".jks", ".p8", ".parquet"} or (
-                    path.name.lower() in {"google-services.json", "googleservice-info.plist", "credentials"}
-                    or "service-account" in path.name.lower()
-                ):
-                    raise ValueError(f"{rel} references a restricted path: {path}")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(src, dest)
-            if dest.is_file() and dest.suffix in {".md", ".html", ".css"}:
-                pending.append(path)
-    for path in sorted(allowed):
-        if (path.is_relative_to("docs/runbooks") and path.suffix == ".md"
-                and (root / path).is_file() and not (stage / path).is_file()):
-            raise ValueError(f"{path} is missing from the package; link it from the operator guides")
+    check_runbooks(root, allowed)
+    revision = json.loads((stage / "release-evidence.json").read_text())["source"]["gitRevision"]
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("Invalid source revision")
+    for rel in allowed:
+        if rel.is_relative_to("docs/runbooks") and rel.suffix == ".md" and not (stage / rel).is_file():
+            raise ValueError(f"{rel} is missing from the package")
+
+    for guide in stage.rglob("*.md"):
+        rel = guide.relative_to(stage)
+        if rel not in allowed or (root / rel).is_symlink():
+            raise ValueError(f"Unexpected guide in package: {rel}")
+        output = []
+        for line, example in markdown_lines(guide, include_fences=True):
+            if not example:
+                for start, end in sorted(link_spans(line), reverse=True):
+                    raw = line[start:end]
+                    target = local_target(rel, raw)
+                    if target is None:
+                        continue
+                    path, _ = target
+                    if (stage / path).exists():
+                        continue
+                    source = root / path
+                    if not source.resolve().is_relative_to(root) or not source.exists():
+                        raise ValueError(f"{rel} references an unavailable checkout path: {path}")
+                    kind = "tree" if source.is_dir() else "blob"
+                    suffix = raw[len(urlsplit(raw).path):]
+                    url = f"https://github.com/lumx/howuliking-/{kind}/{revision}/{quote(path.as_posix())}"
+                    line = line[:start] + url + suffix + line[end:]
+            output.append(line)
+        guide.write_text("".join(output))
 
 
 def write_checksums(stage):

@@ -156,7 +156,7 @@ helm pull external-secrets --repo https://charts.external-secrets.io --version 2
 checksum=(shasum -a 256)
 if command -v sha256sum >/dev/null; then checksum=(sha256sum); fi
 (cd "$stage" && printf '%s  %s\n' ed94d41cc67e392ea45e370345eb491b0fdc21387f1aaaefcf8e2e6c85089e1d external-secrets-2.15.0.tgz | "${checksum[@]}" -c -)
-mkdir -p "$stage/docs/adr" "$stage/docs/runbooks" "$stage/config/pgdog"
+mkdir -p "$stage/docs" "$stage/config/pgdog"
 # The optional standalone Umami instance uses the same relative build and SQL paths as the checkout.
 mkdir -p "$stage/config/images/postgres" "$stage/config/images/umami" "$stage/config/umami" "$stage/config/observability" "$stage/scripts/analytics"
 cp compose.umami.yaml compose.umami-access.yaml compose.umami-export.yaml "$stage/"
@@ -165,14 +165,13 @@ cp config/images/umami/Dockerfile "$stage/config/images/umami/"
 cp config/umami/*.sql "$stage/config/umami/"
 cp config/umami/{access.conf.template,postgres-tls-entrypoint.sh} "$stage/config/umami/"
 cp config/observability/bootstrap.sql "$stage/config/observability/"
-mkdir -p "$stage/apps/moderation"
+mkdir -p "$stage/apps/moderation" "$stage/scripts/fixtures" "$stage/backend/src/main/resources/moderation"
+cp scripts/fixtures/moderation-text-challenge.json "$stage/scripts/fixtures/"
+cp backend/src/main/resources/moderation/filter-evaluation.json "$stage/backend/src/main/resources/moderation/"
 cp apps/moderation/{README.md,review.py} "$stage/apps/moderation/"
-mkdir -p "$stage/scripts/moderation-paired-prototype" "$stage/scripts/fixtures"
-cp scripts/moderation-paired-prototype/{stock_image_corpus,stock_image_replay,stock_image_server,stock_native_replay,image_specialist,holdout_image_corpus,unsafe_bench_corpus,holdout_results}.py "$stage/scripts/moderation-paired-prototype/"
-cp scripts/fixtures/{moderation-stock-image-sources.json,moderation-holdout-sources.csv} "$stage/scripts/fixtures/"
-cp scripts/umami-init "$stage/scripts/"
+cp scripts/umami-init scripts/prune-backups.mjs "$stage/scripts/"
 cp scripts/analytics/{backup,restore-choices} "$stage/scripts/analytics/"
-mkdir -p "$stage/config/workstation"
+cp config/workstation/compose.hdd-logs.yaml "$stage/config/workstation/"
 cp config/workstation/{postgres-1g,notification-subscriptions,product-sender-grants,moderation-worker}.sql "$stage/config/workstation/"
 cp config/pgdog/hosted.example.toml "$stage/config/pgdog/"
 cp scripts/{admit-beta-account.mjs,workstation-db,workstation-deploy,workstation-check,workstation-workloads,workstation-admission,workstation-android,workstation-fcm,workstation-grafana,workstation-storage,workstation-k3d-mounts,workstation-media,workstation-media-lifecycle} "$stage/"
@@ -185,16 +184,14 @@ if [[ -n ${2:-} ]]; then
     scripts/workstation-apk-check "${verify_apk[@]}" > "$stage/apk-evidence.json"
     cp "$2" "$stage/android-workstation.apk"
 fi
-for adr_doc in docs/adr/*.md docs/adr/*/*.md; do
-    mkdir -p "$stage/${adr_doc%/*}"
-    cp "$adr_doc" "$stage/$adr_doc"
+# Only operator guides and explicit dependencies belong in the offline package.
+for guide in docs/{runbooks,releases,adr}/*.md docs/adr/*/*.md docs/{configuration,media}.md; do
+    mkdir -p "$stage/${guide%/*}"
+    cp "$guide" "$stage/$guide"
 done
 mkdir -p "$stage/docs/diagrams"
 cp docs/diagrams/{beta-capacity,beta-deployment}.{dot,svg} "$stage/docs/diagrams/"
-cp docs/runbooks/README.md "$stage/docs/runbooks/"
-cp docs/moderation-deep-research-brief.docx "$stage/docs/"
 python3 scripts/workstation-release-settings.py write-evidence "$PWD" "$stage"
-# Include linked files in the exact working-tree version used by this package.
 python3 scripts/workstation-release-docs.py "$PWD" "$stage"
 mv "$stage" "$destination"
 echo "Verified release package in $destination"

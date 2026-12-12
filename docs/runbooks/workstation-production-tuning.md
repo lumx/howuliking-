@@ -17,11 +17,11 @@ The invited beta runs on a Ryzen 9 5950X. Check the current API replica count wi
 | OpenModerate, PP-OCRv5, SingGuard 8B | Four CPU inference threads and a 6 GiB ceiling for OpenModerate. The invited-site OCR pod requests two CPUs and can burst to three, with a 2 GiB memory ceiling. The 8B shadow uses one GPU slot, four host inference threads and a 12 GiB host RAM ceiling. | Keep the tested model configuration and measure the inference queues separately from publication. |
 | OpenBao, External Secrets | Single TLS-protected Raft member with 1 GiB memory limit and HDD audit storage. ESO reconciles every five minutes, with separate 192/256/192 MiB limits for controller, certificate controller and webhook. | Check Raft availability, SecretStore readiness and ExternalSecret freshness. OpenBao log and storage placement are covered in the [secrets runbook](production-secrets.md). |
 | K3s, CoreDNS, metrics-server, local-path provisioner and cloudflared | Single-node K3s with embedded SQLite. The kube-system services use the distribution's release settings. Metrics-server samples every 15 seconds. The tunnel and both cluster nodes use CPUs 2–15 and 18–31. | Check node pressure, DNS availability, metrics freshness and reconnects. A single physical host remains a shared failure domain. |
-| Sender, Umami and Mailpit | At the revision 13 measurement, one subscriptions-only replica had a three-connection pool and a 512 MiB RAM limit. Use the [operator flows](README.md) to check the running sender and delivery mode. The beta now uses [standalone Umami](umami.md#live-beta-export) with a separate PostgreSQL database. Mailpit is the local mail sink. | Provider delivery and analytics throughput require separate workloads. Real SMTP delivery is a separate check. |
+| Sender, Umami and Mailpit | Check the [installed delivery mode](README.md#existing-persistent-k3d-beta) and [standalone Umami database](umami.md#live-beta-export). Mailpit serves disposable tests. | Measure provider latency, analytics throughput and SMTP separately. |
 
 ## API burst admission
 
-The candidate admits authenticated API requests before the first database-backed authorization check. Each replica defaults to 32 simultaneous requests, including at most 20 reads and eight ballot submissions. Other writes can use the remaining or unused slots. Ordinary writes have a 12-request cap per replica. Set `RATING_API_MAX_IN_FLIGHT`, `RATING_API_MAX_READS`, `RATING_API_MAX_BALLOTS` and `RATING_API_MAX_WRITES` to tune these limits. The effective ordinary-write cap also leaves at least one overall slot available for other traffic. The read and ballot limits together must leave at least one slot for other writes. Waiting defaults to zero. For a qualified candidate, use `RATING_API_READ_WAIT_MS` or `RATING_API_BALLOT_WAIT_MS` to allow a short wait before database-backed authorization. A lane can queue at most half its active limit, with a minimum of one when enabled. Queued requests hold neither a global permit nor a database connection. Ordinary writes keep immediate admission. Rejected requests return a JSON `API_BUSY` problem with HTTP 503 and `Retry-After: 1`.
+The API admits authenticated requests before the first database-backed authorization check. Each replica defaults to 32 simultaneous requests, including at most 20 reads and eight ballot submissions. Other writes can use the remaining or unused slots. Ordinary writes have a 12-request cap per replica. Set `RATING_API_MAX_IN_FLIGHT`, `RATING_API_MAX_READS`, `RATING_API_MAX_BALLOTS` and `RATING_API_MAX_WRITES` to tune these limits. The effective ordinary-write cap also leaves at least one overall slot available for other traffic. The read and ballot limits together must leave at least one slot for other writes. Waiting defaults to zero. For a qualified candidate, use `RATING_API_READ_WAIT_MS` or `RATING_API_BALLOT_WAIT_MS` to allow a short wait before database-backed authorization. A lane can queue at most half its active limit, with a minimum of one when enabled. Queued requests hold neither a global permit nor a database connection. Ordinary writes keep immediate admission. Rejected requests return a JSON `API_BUSY` problem with HTTP 503 and `Retry-After: 1`.
 
 Monitor `rating_api_admission_inflight`, `rating_api_admission_queued`, `rating_api_admission_wait_seconds`, `rating_api_admission_rejected_total`, Hikari pending callers, JVM memory, and PgDog waits when changing admission or replica counts. Use the configured limits with the per-process Hikari and shared PgDog budgets. The mobile ballot form keeps the exact pending ratings and enables manual resubmission after the retry delay. Notification-read retries also respect that delay.
 
@@ -39,29 +39,7 @@ For planned load, bring replicas online ahead of the event and increase traffic 
 
 ## Measurements on 28 November 2026
 
-The isolated 1 GiB PostgreSQL comparison alternated three trials per configuration. Across 96,000 committed transactions, none failed. Median WAL fell from 85.4 MB to 22.6 MB per 16,000 transactions. Median throughput rose from 2,633 to 2,664 transactions/s, within the observed trial-to-trial variation. These results describe the post-checkpoint update workload. [Method and raw medians](workstation-postgres.md#workstation-evidence-28-november-2026)
-
-The synthetic cluster ran the same two-minute workload before and after chart rollout. Each run completed 32 signed photo publications, 480 votes, 960 Activity reads and 800 closed-round reads. The synthetic primary kept its own database profile.
-
-| p95 | Before | After |
-| --- | ---: | ---: |
-| Photo publication | 1,510 ms | 1,007 ms |
-| Vote | 12.4 ms | 9.1 ms |
-| Activity read | 7.0 ms | 5.0 ms |
-| Closed-round read | 7.1 ms | 5.4 ms |
-
-These are single paired runs on a shared host. They establish successful processing at the offered rate. Repeat at steady state and higher arrival rates to establish a capacity or latency change.
-
-- Redis absorbed 20,000 synthetic 8 KiB writes, evicted 13,597 keys and used 78 MiB at the cgroup afterward. A 129th connection was rejected, and Pub/Sub delivery resumed after disconnecting a stalled subscriber. All 13 notification queue integration tests passed.
-- SeaweedFS round-tripped 16 signed 512 KiB objects at eight concurrent clients. Each overload test returned `503 SlowDown` after five seconds. A fresh write and read then passed on the same instance.
-- Kratos completed a synthetic email-code login, 128 signed session lookups at concurrency 16, the ordinary-user denial on the moderator API, and logout. On the NGINX origin, the TLS 1.2 probe opened one new session and made five reconnections with tickets disabled.
-- All 41 distinct Grafana PromQL expressions passed at one-hour and 14-day ranges. Their peak of 28,344 samples is below the two-million-sample ceiling. Isolated fixtures verified Prometheus rejection above the cap, Loki WAL recovery after abrupt termination, and Tempo ingestion and lookup. The two retained PostgreSQL exporter collectors produced the same 15 allowlisted series as the original 15 collectors.
-
-## Deployed verification
-
-Workstation beta release `app` revision 11 runs chart 0.14.1. After the rollout all 26 running pods were ready, with zero container restarts reported by those pods. The direct primary reported all four new settings, the three durability settings enabled and zero pending restarts. The Kratos process reported the 200 MiB soft limit. The live origin resumed all five ticketless TLS 1.2 reconnections, compared with zero of five before rollout.
-
-The Grafana checker passed 49 panel queries across six dashboards and 23 additional metric and endpoint checks. A controlled unauthorized API request appeared in Loki and Tempo through Grafana. All ten ExternalSecrets were ready. The mount check confirmed the photo claim on the SSD and observability claims on the HDD. Alertmanager had zero external delivery integrations. The live database has one primary with WAL archiving disabled; the streaming standby exercised by the synthetic cluster belongs to that cluster.
+The isolated 1 GiB PostgreSQL trial reduced WAL by 73.6% with overlapping throughput ranges. The paired synthetic workload completed 32 photo publications and 480 votes in each run. Recheck capacity against the [current resource budget](workstation-resource-budget.md) and [load profile](workstation-benchmarks.md). [Original trials and revision 11 checks](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/runbooks/workstation-production-tuning.md#measurements-on-28-november-2026)
 
 ## Rollback
 

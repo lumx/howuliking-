@@ -99,19 +99,6 @@ ALTER ROLE identities IN DATABASE kratos RESET idle_in_transaction_session_timeo
 
 For other installations restore each recorded override instead of resetting it. Repeat the fresh-session checks afterward.
 
-## Workstation evidence, 28 November 2026
-
-The isolated comparison used the deployed PostgreSQL 17.12 image, a 1 GiB memory limit and a two-CPU quota, no exposed network, durable writes, and disposable data. Each trial cloned the same fresh scale-six pgbench database (600,000 accounts), warmed it with 4,000 indexed read transactions, issued a checkpoint, then ran 16,000 default write transactions with eight clients, four client threads and random seed 31. The six trials alternated in baseline, tuned, tuned, baseline, baseline, tuned order. WAL bytes are the difference in insert LSN immediately before and after each write phase.
-
-| Median of three trials per configuration | Before | After |
-| --- | ---: | ---: |
-| WAL bytes per 16,000 write transactions | 85,407,704 | 22,560,544 |
-| Transactions/second | 2,633 | 2,664 |
-| Mean transaction latency per trial | 3.038 ms | 3.003 ms |
-| Failed transactions across three trials | 0 / 48,000 | 0 / 48,000 |
-
-The profile reduced WAL volume by 73.6% in this post-checkpoint update workload. Throughput ranges overlapped (2,611–2,682 vs. 2,627–2,688 transactions/s). Product traffic, pool waiting, and model latency need their own measurements. A synthetic identity connection left idle inside a transaction was disconnected at the configured timeout. Fresh API and identity logins showed one minute and an administrative login showed zero. After the live reload the primary uptime was unchanged, all four values were active, configuration errors were zero, and the API, Kratos and PgDog deployments each had one ready replica.
-
 ## PostgreSQL index rollout
 
 V51 replaces `reports_target_reporter` with a partial index for the repeated-report probe. The lookup still counts resolved reports from other reporters within the retention window. V51 also adds partial unique indexes for non-null report keys. Older API versions still use the full unique indexes to resolve `ON CONFLICT` during rollout and rollback.
@@ -132,19 +119,15 @@ ALTER TABLE reports ADD CONSTRAINT reports_observation_key_key UNIQUE (observati
 
 ### V49 to V52 rehearsal on 1 December 2026
 
-A network-isolated PostgreSQL 17 primary with 50,000 synthetic accounts and 50,000 reports ran V50, V51 and V52 as the owning migration login. The old application login continuously updated an account while the indexes built. Wall-clock times including the local client call were 287 ms, 134 ms and 61 ms respectively. Across 100 writes, median latency was 1.1 ms, P95 was 1.3 ms and the slowest write took 199.4 ms. Allow for a write pause during V50 on larger tables. Check actual row counts and the migration role’s extension access before choosing a deployment window.
-
-The old writer still deduplicated both submission and observation keys after V51. The application dump restored into a separate database through V52, preserved all 50,001 reports, and ran the push audience reconciliation with writers fenced.
+The V49–V52 upgrade preserved old-writer deduplication and restored 50,001 reports. Allow for a write pause during V50. Check actual row counts and the migration role’s extension access before picking a window. [Original timings](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/runbooks/workstation-postgres.md#v49-to-v52-rehearsal-on-1-december-2026)
 
 ### Activity unread index and bulk marking
 
 V53 adds the partial index `activity_items_unread` on the recipient of each unread row. The Home bell marks the visible unread rows in one PostgreSQL statement. The normal inbox fetch continues to use `activity_items_feed`. A disposable V52-to-V53 upgrade preserved the table's physical identity, initialized existing rows as read, and left new rows unread.
 
-On disposable PostgreSQL 17 with 100,000 previously read rows for one account, the read-all statement took about 1 ms with 25 unread rows and 0.15 ms on repeat with zero unread rows. With 10,000 unread rows, it took 133 ms. The execution plans used the partial index for the write and the visibility check. Another account's unread count stayed at 25. These are PostgreSQL execution times from synthetic data.
-
 ### Indexes evaluated for retention
 
-The existing `push_deliveries_due` index handles due work and expired claims. In a disposable PostgreSQL 17 fixture with 200,000 rows, the three-column candidate reduced a 25-row claim from 1.77 ms to 0.45 ms when 5,000 deliveries shared a timestamp. With more widely spaced timestamps, the claim took 0.29 ms with the existing index and 0.33 ms with the candidate. The candidate grew from 1.3 MB to 11.8 MB and generated about 5% more WAL per measured claim. Keep the existing index and revisit the replacement if sustained queue measurements show that tied timestamps are a bottleneck.
+Keep `push_deliveries_due` for due work and expired claims. Revisit the larger index only if tied timestamps become a measured bottleneck. [Synthetic query plans and costs](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/runbooks/workstation-postgres.md#indexes-evaluated-for-retention)
 
 The repository's only current use of `media_upload_buckets` is account erasure through its primary key. Before dropping `media_upload_buckets_expiry`, confirm external query ownership and check usage across a representative window on the deployed primary. Record the counters at both ends of the window and compare them only within the same statistics reset period.
 

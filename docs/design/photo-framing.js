@@ -136,7 +136,7 @@ byId('reset').onclick = () => {
 };
 byId('apply').onclick = () => {
   saved[mode] = {...frame};
-  byId('feedback').textContent = mode === 'avatar' ? 'Profile photo selected.' : 'Round photo and feed thumbnail saved to this sample draft.';
+  byId('feedback').textContent = mode === 'avatar' ? 'Profile photo selected.' : 'Photo framing and thumbnail crop saved in this preview.';
 };
 byId('cancel').onclick = () => { frame = {...saved[mode]}; byId('feedback').textContent = 'Restored the last saved framing.'; render(); };
 function useAppearance(dark) {

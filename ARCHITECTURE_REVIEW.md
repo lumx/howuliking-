@@ -1,78 +1,65 @@
 # Architecture
 
-The Linux workstation hosts two separate environments. Development uses disposable Docker Compose services and synthetic data. The invited site runs persistent workloads in k3d. [Setup](README.md#run-locally) · [Operator guide](docs/runbooks/README.md) · [Diagram sources](docs/diagrams/README.md) · [Earlier reviews](docs/archive/architecture-reviews.md)
+The Linux workstation hosts disposable development services and the persistent invited site. They have separate data and credentials. [Client setup](README.md#run-locally) · [Operator guide](docs/runbooks/README.md) · [Diagram sources](docs/diagrams/README.md) · [Earlier reviews](https://github.com/lumx/howuliking-/blob/3d6a930a3177f7632196e9161021f1110ad711e8/docs/archive/architecture-reviews.md)
 
-## Current architecture
-
-### Development
+## Development
 
 ![Mobile clients and the Linux Compose backend](docs/diagrams/local.png)
 
-Android can run on any test host. The iOS Simulator runs on Mac. Connect to the workstation through existing private access. ADB reverse maps ports on the Android host. [Client routing](README.md#connect-a-local-client)
+Android runs on any supported test host and the iOS Simulator runs on Mac. Both reach the same [Compose stack](compose.yaml). Kratos issues signed sessions and Nginx adds `Cache-Control: no-store` to identity responses. Mailpit catches email. S3Mock stores synthetic media. The fixture sender keeps external delivery disabled.
 
-Nginx adds `Cache-Control: no-store` to Kratos responses. Spring verifies the signed token and checks resource access. Flyway connects directly to the primary. PostgreSQL owns ballots, Activity, device bindings and delivery state. Redis wakes workers. Development uses S3Mock, Mailpit and a fixture sender. [Media processing](docs/media.md) · [Notification service](docs/adr/done/0005-push-notification-service.md)
+[OpenAPI](backend/openapi/openapi.yaml) generates the Spring interfaces and Expo client. Use Spring Security for JWT validation, JDBC transactions and PostgreSQL constraints for state changes, and existing MapStruct mappings where they fit. [Contract workflow](docs/development.md#api-contract-and-code-generation)
 
-### Persistent workstation for invited and public releases
+## Persistent workstation for invited and public releases
 
-The production chart supports one to three Spring API replicas and one notification-service replica on the single-node Fedora K3s cluster. It defaults to one replica of each. The persistent beta has enabled Firebase delivery for opted-in devices. Its disposable rehearsal occupies a second cluster on the same host. Read the installed revision and sender mode before operating either environment. [Operator flows](docs/runbooks/README.md) · [Application chart](docs/runbooks/application-chart.md)
+![Request paths from the phone and moderator console through Cloudflare to private services](docs/diagrams/cloud.png)
 
-![Request paths from mobile and the moderator desktop through Cloudflare, the tunnel and NGINX to identity, API, storage and model services](docs/diagrams/cloud.png)
+The invited beta runs in k3d on Fedora. The public API and identity hostnames reach Nginx through Cloudflare Tunnel. The moderator console and dashboards require private access. Check the [installed release](docs/runbooks/README.md#existing-persistent-k3d-beta) for replica counts, admission and sender mode.
 
-With `production.crashReporting.enabled`, iOS and Android can send opted-in crash reports through the Cloudflare API hostname. Nginx passes envelope POSTs to the private GlitchTip service. GlitchTip uses a dedicated PostgreSQL database and retained debug-symbol volume. The owner opens the issue dashboard through Cloudflare Access and OIDC. Symbol uploads also have a private workstation path. [GlitchTip Helm and edge configuration](docs/runbooks/application-chart.md#glitchtip-crash-reporting)
+### Follow a photo
 
-**Follow a photo from the phone to publication.**
-
-1. The app signs in through `howuliking-auth.zhaveli.com`. Cloudflare forwards the request through the workstation’s outbound tunnel. The connector verifies the certificate on the NGINX origin. Kratos uses its own database on the PostgreSQL primary. Spring validates the resulting signed token on API requests.
-2. Spring authorizes the upload. The app supplies crop metadata and uploads the detail JPEG through a signed Nginx route to private SeaweedFS. The backend generates the thumbnail. Older clients can send both variants. Spring checks the viewer’s current access on every read.
-3. A worker claims the job on the primary. Storage operations happen outside the transaction. Publication commits the round, invitations, Activity and a pending observation. A separate worker records OpenModerate, OCR and SingGuard results for owner review. The invited site keeps validated content available while review is pending. [Moderation decision](docs/adr/done/0015-private-beta-moderation.md)
-
-**Helm deployment and ownership**
-
-![Helm values, service secret synchronization, direct Flyway migration and application rollout](docs/diagrams/beta-deployment.svg)
-
-The values chain supplies the deployment profile, invited-site policy and private site overrides. On a fresh site, `production.secretsOnly=true` installs the credential infrastructure first. The deployment script waits for eight baseline credential bundles, applies the image digest overlays, and runs Flyway against the direct primary before workload rollout. It then waits for the ExternalSecrets selected by the release, including the provider credential in Firebase mode. Kratos runs its identity migration separately. PostgreSQL in `howuliking-beta-data`, the host connector, mounts and GPU service have their own lifecycles. The API commits Activity in PostgreSQL and serves the mobile inbox. In Firebase mode the separate notification service uses the primary to resolve subscriptions and claim queued work, and uses Redis for wake-ups. The subscriptions-only mode serves private health and metrics with external delivery disabled. [Editable deployment graph](docs/diagrams/beta-deployment.dot) · [Deployment command](scripts/workstation-deploy) · [Chart and site settings](docs/runbooks/application-chart.md)
-
-**Host capacity and storage**
-
-![Fedora host resources divided between OS, shared Kubernetes schedulers, CPU models, host GPU and durable disks](docs/diagrams/beta-capacity.svg)
-
-Both nodes advertise 32 logical CPUs and 62.7 GiB RAM each. Their shared CPU mask allows 28 logical CPUs. Effective scheduled requests, including init containers, total **21.045 CPUs and 16.59 GiB RAM**. The remaining 6.955 CPUs are scheduling headroom at those requests. Pods can burst above CPU requests and the host GPU service shares the same CPU set. The diagram lists the largest beta reservations and key data services. The inventory lists every workload. [Editable capacity graph](docs/diagrams/beta-capacity.dot) · [Full CPU, memory and storage inventory](docs/runbooks/workstation-resource-budget.md)
-
-Private Grafana queries Prometheus for metrics, Loki for logs and Tempo for traces. Alloy forwards filtered logs and sampled traces. The HDD backs those services’ retained volumes, node logs and the OpenBao audit path. Photo objects live in the SSD-backed filesystem. Cloudflare Access admits the owner to Grafana, the Alertmanager inbox and a read-only Umami dashboard. The tunnel reaches Umami’s dashboard proxy over an internal Docker network. The API reconciles consented product events over a separate private TLS link to Umami’s PostgreSQL database and dedicated volume. The live application PostgreSQL primary has no standby or WAL archiving. [Observability runbook](docs/runbooks/workstation-observability.md#cloudflare-access) · [Live analytics export](docs/runbooks/umami.md#live-beta-export) · [Database profile and recovery scope](docs/runbooks/workstation-postgres.md)
-
-### Privacy job ownership
-
-The API authorizes requests and commits their state to PostgreSQL. A private archive worker builds ZIPs under a shared lease. A separate maintenance worker completes erasures, delivers email and cleans expired archives. Each worker has a single scheduler and two database connections. The API can roll independently. The workers expose authenticated queue metrics, redacted job logs and operation traces. [Worker setup and monitoring](docs/runbooks/gdpr-requests.md#gdpr-workers)
+1. Kratos authenticates the user. Spring validates the session and authorizes the reservation on the primary.
+2. The phone sends crop metadata and uploads the detail JPEG through a signed Nginx route. The [photo worker](docs/adr/done/0002-private-beta-photo-storage.md#write-moderate-and-publish) claims the job, validates the bytes and generates a thumbnail. Older clients may upload both variants.
+3. Publication commits the round, invitations, Activity and pending observations together. The invited site’s [moderation worker](docs/adr/done/0015-private-beta-moderation.md) records OpenModerate, OCR and SingGuard results for owner review.
+4. Spring checks current access for every private read. A push can bring the user back to an item. The app fetches its current state.
 
 ### Where the object-storage traffic goes
 
-| Caller | Synthetic workstation | First live beta |
-| --- | --- | --- |
-| Phone or runner | Signed PUT goes through Nginx on 18443 to SeaweedFS. Approved reads go through Nginx to Spring. | Use the public API hostname for signed staging uploads on the workstation or the provider hostname after a Hetzner move. Read through the authenticated API. |
-| Spring photo worker | Private HTTPS on 8445 reaches SeaweedFS directly. Fault mode routes only this worker connection through the delay fixture. The presigner uses the client-facing origin. | On the invited workstation Spring uses the private Nginx TLS listener and SSD-backed SeaweedFS. On Hetzner it uses the qualified managed endpoint. |
-
-Both placements preserve the signed hostname, path and headers. Verify publication and authorized access to both image sizes. [Storage client and presigner](backend/src/main/java/app/howuliking/media/MediaStorageConfiguration.java) · [Chart endpoints](config/benchmarks/workstation/chart/templates/api.yaml) · [Storage decision](docs/adr/done/0002-private-beta-photo-storage.md)
+Keep the signed host, path and headers intact. The invited site accepts staging uploads on the API hostname. Workers use a private TLS path to SSD-backed SeaweedFS. The isolated load cluster uses Nginx on 18443 and a separate worker path on 8445 so tests can stall storage independently. A Hetzner move requires separate provider qualification. [Media contract](docs/media.md) · [Storage configuration](backend/src/main/java/app/howuliking/media/MediaStorageConfiguration.java)
 
 ### Database ownership and recovery
 
-| Database | Owner and connection for the rehearsal |
+| Store | Responsibility |
 | --- | --- |
-| `kratos` | Kratos owns identities, credentials, sessions and its SQL migrations. Give it a dedicated database and login on the private primary. It can initially share the PostgreSQL server with the application. Use PostgreSQL in the production-like rehearsal and in production. Keep SQLite for local development. [Ory database support](https://www.ory.com/docs/oss/deployment) |
-| `howuliking` | The API and notification sender each use their own connection pool through PgDog to the same primary. A business change, its Activity item and its notification intent commit together. Sender replicas claim committed work and check current subscription and access before dispatch. Nginx balances API replicas. Sender replicas compete for leased jobs and need no client-facing route. Budget the combined database connections. [Event lifecycle](docs/adr/done/0005-push-notification-service.md#event-lifecycle) |
-| Umami | The optional analytics service owns a separate PostgreSQL instance, volume, credentials and backups. Keep synthetic and live analytics isolated. [Measurement decision](docs/adr/todo/0006-beta-product-analytics.md) |
+| Application PostgreSQL | Flyway migrates the direct primary. The API and workers use separate pools through PgDog. Business writes, Activity and notification intent commit together. [Senders](docs/adr/done/0005-push-notification-service.md#event-lifecycle) claim work and recheck authorization. Redis wakes them and polling covers missed signals. |
+| Identity | Kratos owns sessions, credentials and migrations. It uses a separate database on the shared primary. Local Compose uses SQLite for identity. |
+| Crash reports | [GlitchTip](docs/runbooks/application-chart.md#glitchtip-crash-reporting) has a separate database on the shared primary and a retained symbol volume. Public ingress accepts opted-in envelopes. Dashboard and symbol upload stay private. |
+| Product measurement | [Umami](docs/runbooks/umami.md#live-beta-export) has an independent PostgreSQL instance, volume and backups. The API reconciles consented events over private TLS. Keep synthetic and live collectors separate. |
 
-That is **two logical databases on the core PostgreSQL primary, plus a third database on the Umami instance when analytics runs**. The standby is an additional server process holding replicated core data. For production, use an independent failure domain if standby failover must survive host loss. Replication propagates an accidental deletion, too. Keep encrypted off-host backups and rehearse restoring matching identities, app data, signing/encryption keys and media. Reconcile subsequent revocations, deletions and consent changes before restarting delivery. Respect the existing archive exclusions for raw analytics events and notification measurement receipts. [Backup and restore](docs/runbooks/releases.md#backup-retention) · [Analytics backup exclusions](docs/runbooks/umami.md#backup-and-restore-rehearsal) · [PostgreSQL recovery](https://www.postgresql.org/docs/17/continuous-archiving.html)
+The persistent [application primary](docs/runbooks/workstation-postgres.md) has no standby or WAL archiving. Restore matching identity, app, keys and media together. Reconcile later revocations, deletions and consent changes before delivery resumes. [Recovery procedures](docs/runbooks/production-secrets.md)
 
-**Later notification database.** Provider attempts, retries and delivery history are candidates for sender ownership. The in-app Activity feed has its own access rules and must work when push is disabled. The current sender joins Activity, device bindings and consent on the application primary, and removes completed delivery jobs. To extract delivery state, keep a durable event in the business transaction, consume it idempotently into a notification-owned database and preserve event-time eligibility plus a current send-time authorization check. Give the new database its own PgDog pool and connection budget. If the bell history also moves, expose it as an authorized read model and verify it through the existing Activity API with push disabled. Prove replay, opt-out, session revocation, deletion and restore across both stores. Use queue age, database write I/O, PgDog wait time and vote/Activity p95 under push load to decide when a separate primary will pay off. [Sender claims and eligibility](notification-service/src/main/java/app/howuliking/notifications/PushQueue.java) · [Sender recovery](docs/adr/done/0005-push-notification-service.md#deployment-recovery-and-scaling)
+### Privacy job ownership
+
+The API authorizes and records requests. The archive worker builds ZIPs under a lease. The maintenance worker erases accounts, delivers mail and removes expired archives. [Worker rollout and monitoring](docs/runbooks/gdpr-requests.md#gdpr-workers)
+
+## Deployment and capacity
+
+![Helm values, secret synchronization, direct migration and rollout](docs/diagrams/beta-deployment.svg)
+
+The application chart manages workloads. The data namespace, connector, mounts and host GPU service have independent lifecycles. [Chart inputs](docs/runbooks/application-chart.md) · [Secrets and rollback](docs/runbooks/production-secrets.md)
+
+![Host resources shared by the two clusters and host services](docs/diagrams/beta-capacity.svg)
+
+The 10 December snapshot shows two API replicas and 22.345 CPUs requested across both clusters on one machine. Account for their combined requests and host workloads. Use the [dated resource inventory](docs/runbooks/workstation-resource-budget.md) and [monitoring guide](docs/runbooks/workstation-observability.md) to compare reservations with usage.
 
 ## Capacity tests
 
 ![One or two application pods in the isolated Linux cluster](docs/diagrams/kubernetes.png)
 
-Compare one and two Linux API pods with the same data, load, sender count and pool budget. Check replica lag, primary recovery and worker takeover in the disposable cluster. [Workstation benchmarks](docs/runbooks/workstation-benchmarks.md)
+Compare one and two Linux API pods under identical load. Test replica lag, primary recovery and worker takeover only in the [disposable environment](docs/runbooks/workstation-benchmarks.md).
 
 ### Optional comparison with native Java on the MacBook
 
-Only on request, set `nativeHost` to the Mac’s private address for a separate experiment. Leave it empty for Linux pods. [Split-host procedure](docs/archive/split-host-rehearsal.md)
+Leave `nativeHost` empty unless the user specifically requests the [split-host experiment](docs/archive/split-host-rehearsal.md).
 
-![Optional native Mac comparison](docs/diagrams/workstation.png)
+[Archived Mac comparison](docs/diagrams/workstation.png)
