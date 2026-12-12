@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Check dashboard layout and metric selection across workstation profiles."""
+import json
+import runpy
+
+import yaml
+
+from workstation_test_fixture import ROOT, render_workstation, resource, resources
+
+
+expressions = runpy.run_path(str(ROOT / "scripts/workstation-grafana"))["expressions"]
+
+
+def check_layout(board):
+    occupied = set()
+    ids = set()
+    for panel in board["panels"]:
+        label = f"{board['uid']} / {panel['title']}"
+        assert panel["id"] not in ids, label
+        ids.add(panel["id"])
+        grid = panel["gridPos"]
+        x, y, w, h = (grid[k] for k in ("x", "y", "w", "h"))
+        assert 0 <= x < x + w <= 24 and 0 <= y < y + h, label
+        cells = {(i, j) for i in range(x, x + w) for j in range(y, y + h)}
+        assert occupied.isdisjoint(cells), f"Overlapping panel: {label}"
+        occupied.update(cells)
+
+
+def render(*overrides):
+    docs = resources(render_workstation(
+        "--set-string", "production.origin.connectorIP=10.42.0.2,production.origin.backendCIDR=10.42.0.0/24",
+        *overrides))
+    metrics = resource(docs, "ConfigMap", "live-metrics")["data"]
+    jobs = yaml.safe_load(metrics["prometheus.yaml"])["scrape_configs"]
+    sources = {s["uid"] for s in yaml.safe_load(metrics["sources.yaml"])["datasources"]}
+    files = resource(docs, "ConfigMap", "live-dashboards")["data"]
+    boards = {name.removesuffix(".json"): json.loads(data) for name, data in files.items()}
+    for uid, board in boards.items():
+        assert board["uid"] == uid
+        check_layout(board)
+        for panel in board["panels"]:
+            for target in panel["targets"]:
+                assert target["datasource"]["uid"] in sources
+                assert all(expressions(board, target["expr"])), panel["title"]
+    assert options(boards["site-telemetry"], "component") == {job["job_name"] for job in jobs}
+    probes = next(job["static_configs"] for job in jobs if job["job_name"] == "probes")
+    assert options(boards["site-overview"], "endpoint") == {p["labels"]["service"] for p in probes}
+    return boards
+
+
+def options(board, name):
+    variable = next(v for v in board["templating"]["list"] if v["name"] == name)
+    return set(variable["query"].split(","))
+
+
+def queries(board):
+    return " ".join(t["expr"] for p in board["panels"] for t in p["targets"])
+
+
+def main():
+    for path in (ROOT / "config/observability/dashboards").glob("*.json"):
+        check_layout(json.loads(path.read_text()))
+
+    invited = render()
+    assert "site-privacy" not in invited
+    assert "rating_photo_image_checks_total" in queries(invited["site-api"])
+    assert "rating_visual_" not in queries(invited["site-api"])
+    assert "rating_analytics_export_failures_total" not in queries(invited["site-api"])
+    assert "push_provider_wait" not in queries(invited["push-delivery"])
+    assert 'up{job="notifications"}' in queries(invited["push-delivery"])
+
+    enabled = render(
+        "--set", "asyncModeration.enabled=true,production.senderMode=firebase,ppocr.enabled=true,ppocr.observeOnly=true",
+        "--set", "production.productAnalytics.enabled=true,production.productAnalytics.export=true",
+        "--set-string", "monitoring.hostTargets[0]=10.42.0.3:9100,visualShadow.privateIP=10.42.0.4",
+        "--set-string", f"ppocr.image=registry.example.test/ocr@sha256:{'2' * 64}",
+        "--set-string", f"production.privacyWorkerImage=registry.example.test/privacy@sha256:{'3' * 64}")
+    api = queries(enabled["site-api"])
+    assert "photo.moderate" not in api and "rating_photo_image_checks_total" not in api
+    assert "rating_moderation_reviews_total" in api and "rating_moderation_oldest_pending_seconds" in api
+    assert "rating_visual_shadow_decisions_total" in api and "rating_visual_ocr_checks_total" in api
+    assert "rating_visual_shadow_skipped_total" not in api and "rating_analytics_export_failures_total" in api
+    assert "push_provider_wait" in queries(enabled["push-delivery"])
+    assert "node_filesystem_avail_bytes" in queries(enabled["site-telemetry"])
+    assert 'lane="maintenance"' in queries(enabled["site-privacy"])
+    assert 'lane="archive"' in queries(enabled["site-privacy"])
+
+    minimal = render("--set", "production.deferModeration=true,production.workstationMedia=false,"
+                     "privateBetaModeration.singleOwner=false,privateBetaModeration.observeOnly=false")
+    assert not options(minimal["site-logs"], "service").intersection({"storage", "openmoderate"})
+    assert "photo.moderate" not in queries(minimal["site-api"])
+    print("Grafana layouts, sources, filters and optional panels: OK")
+
+
+if __name__ == "__main__":
+    main()
