@@ -7,12 +7,12 @@ groups:
         labels: {severity: critical}
         annotations: {summary: "Spring metrics unavailable"}
       - alert: BetaServerErrors
-        expr: sum(rate(http_server_requests_seconds_count{status=~"5..",uri!~"/actuator/.*"}[5m])) > 0.05
+        expr: sum(rate(http_server_requests_seconds_count{job="spring",status=~"5..",uri!~"/actuator/.*"}[5m])) > 0.05
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "Sustained API 5xx responses"}
       - alert: BetaApiSlow
-        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator/.*"}[5m]))) > 1
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="spring",uri!~"/actuator/.*"}[5m]))) > 1
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "API p95 above one second"}
@@ -54,12 +54,18 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "Host memory available below 15%"}
       - alert: BetaTraceLoss
-        expr: sum(increase(otelcol_exporter_send_failed_spans_total[5m])) > 0 or sum(increase(otelcol_receiver_refused_spans_total[5m])) > 0 or sum(increase(otelcol_processor_tail_sampling_sampling_trace_dropped_too_early_total[5m])) > 0
+        expr: |
+          sum(increase(otelcol_exporter_send_failed_spans_total[5m])) > 0
+          or sum(increase(otelcol_receiver_refused_spans_total[5m])) > 0
+          or sum(increase(otelcol_processor_tail_sampling_sampling_trace_dropped_too_early_total[5m])) > 0
+          or sum(increase(tempo_discarded_spans_total{job="tempo"}[5m])) > 0
         for: 1m
         labels: {severity: warning}
-        annotations: {summary: "Trace collector is dropping or failing to export spans"}
+        annotations: {summary: "Trace data lost at the collector or Tempo"}
       - alert: BetaKpisUnavailable
-        expr: max(rating_beta_kpi_available) == 0
+        expr: |
+          max(rating_beta_kpi_available{job="spring"}) == 0
+          or (max(up{job="spring"}) == 1 unless on() rating_beta_kpi_available{job="spring"})
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "Product snapshot query is unavailable"}

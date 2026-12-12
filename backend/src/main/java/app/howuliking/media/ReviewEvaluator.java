@@ -3,6 +3,7 @@ package app.howuliking.media;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import app.howuliking.BetaTelemetry;
 import app.howuliking.generated.model.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.ObjectMapper;
@@ -21,15 +22,18 @@ class ReviewEvaluator {
     private final ModerationTextRules rules;
     private final ObjectMapper json;
     private final ShadowTextClient textModel;
+    private final BetaTelemetry telemetry;
 
     ReviewEvaluator(JdbcClient jdbc, MediaStorageConfiguration.ObjectStore storage, OpenModerateClient images,
-                    VisualShadow visual, ModerationTextRules rules, ShadowTextClient textModel, ObjectMapper json) {
+                    VisualShadow visual, ModerationTextRules rules, ShadowTextClient textModel, ObjectMapper json,
+                    BetaTelemetry telemetry) {
         this.jdbc = jdbc;
         this.storage = storage;
         this.images = images;
         this.visual = visual;
         this.rules = rules;
         this.textModel = textModel;
+        this.telemetry = telemetry;
         this.json = json;
     }
 
@@ -129,7 +133,7 @@ class ReviewEvaluator {
         } catch (RuntimeException unavailable) {
             return new Variant(previous != null ? previous : new ModerationPhotoVariantEvidence().outcome("not_checked"), null, true);
         }
-        var main = PhotoChecks.run(thumbnail ? "thumbnail" : "main", bytes, () -> images.observeBytes(bytes),
+        var main = PhotoChecks.run(thumbnail ? "thumbnail" : "main", bytes, () -> PhotoChecks.observe(images, bytes, telemetry),
                 images.configured() ? "unavailable" : "disabled", visual, previous);
         var gate = main.getOpenModerate();
         var reason = switch (main.getSingGuard()) {

@@ -74,7 +74,8 @@ def main():
 
     invited = render()
     assert "site-privacy" not in invited
-    assert "rating_photo_image_checks_total" in queries(invited["site-api"])
+    assert 'rating_photo_image_checks_total{job="spring"}' in queries(invited["site-api"])
+    assert 'job="spring",operation="photo.moderate"' in queries(invited["site-api"])
     assert "rating_visual_" not in queries(invited["site-api"])
     assert "rating_analytics_export_failures_total" not in queries(invited["site-api"])
     assert "push_provider_wait" not in queries(invited["push-delivery"])
@@ -87,11 +88,15 @@ def main():
         "--set-string", f"ppocr.image=registry.example.test/ocr@sha256:{'2' * 64}",
         "--set-string", f"production.privacyWorkerImage=registry.example.test/privacy@sha256:{'3' * 64}")
     api = queries(enabled["site-api"])
-    assert "photo.moderate" not in api and "rating_photo_image_checks_total" not in api
+    assert 'job="moderation-worker",operation="photo.moderate"' in api
+    assert 'rating_photo_image_checks_total{job="moderation-worker"}' in api
+    assert "rating_api_admission_queued" in api and "rating_api_admission_wait_seconds_count" in api
     assert "rating_moderation_reviews_total" in api and "rating_moderation_oldest_pending_seconds" in api
-    assert "No recorded reviews" in api
+    assert "No recorded reviews" not in api
     assert "No recorded outcomes" in queries(enabled["site-privacy"])
-    assert "otelcol_exporter_sent_spans_total" in queries(enabled["site-telemetry"])
+    for metric in ("otelcol_exporter_sent_spans_total", "tempo_distributor_spans_received_total",
+                   "tempo_discarded_spans_total", "loki_write_dropped_entries_total"):
+        assert metric in queries(enabled["site-telemetry"])
     assert "rating_visual_shadow_decisions_total" in api and "rating_visual_ocr_checks_total" in api
     assert "rating_visual_shadow_skipped_total" not in api and "rating_analytics_export_failures_total" in api
     for metric in ("push_provider_wait", "push_acceptance_latency_seconds_bucket", "push_batches_active",

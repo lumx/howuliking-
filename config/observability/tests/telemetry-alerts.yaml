@@ -1,0 +1,62 @@
+rule_files: [../alerts.yaml]
+evaluation_interval: 30s
+tests:
+  - name: Slow failed notification requests do not page the API
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="notifications",uri="/worker",status="503"}'
+        values: '0+30x14'
+      - series: 'http_server_requests_seconds_bucket{job="notifications",uri="/worker",le="2"}'
+        values: '0+30x14'
+      - series: 'http_server_requests_seconds_bucket{job="notifications",uri="/worker",le="+Inf"}'
+        values: '0+30x14'
+    alert_rule_test:
+      - {eval_time: 7m, alertname: BetaServerErrors, exp_alerts: []}
+      - {eval_time: 7m, alertname: BetaApiSlow, exp_alerts: []}
+  - name: Slow failed Spring requests still trigger both API alerts
+    interval: 30s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="spring",uri="/api",status="503"}'
+        values: '0+30x14'
+      - series: 'http_server_requests_seconds_bucket{job="spring",uri="/api",le="2"}'
+        values: '0+30x14'
+      - series: 'http_server_requests_seconds_bucket{job="spring",uri="/api",le="+Inf"}'
+        values: '0+30x14'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: BetaServerErrors
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Sustained API 5xx responses"}
+      - eval_time: 7m
+        alertname: BetaApiSlow
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "API p95 above one second"}
+  - name: Missing KPI gauge on a healthy API fires and recovers
+    interval: 30s
+    input_series:
+      - series: 'up{job="spring"}'
+        values: '1x16'
+      - series: 'rating_beta_kpi_available{job="spring"}'
+        values: '_x12 0 1 1'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: BetaKpisUnavailable, exp_alerts: []}
+      - eval_time: 5m30s
+        alertname: BetaKpisUnavailable
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Product snapshot query is unavailable"}
+      - {eval_time: 7m, alertname: BetaKpisUnavailable, exp_alerts: []}
+  - name: Tempo ingestion loss pages even when the collector exported successfully
+    interval: 30s
+    input_series:
+      - series: 'tempo_discarded_spans_total{job="tempo",reason="rate_limited"}'
+        values: '0 1x14'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: BetaTraceLoss
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Trace data lost at the collector or Tempo"}
+      - {eval_time: 7m, alertname: BetaTraceLoss, exp_alerts: []}

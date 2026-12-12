@@ -5,7 +5,7 @@
 {{- $features := dict
     "sender" $sender
     "delivery" (and $sender (eq $prod.senderMode "firebase"))
-    "syncModeration" (and (not $async) (not $prod.deferModeration))
+    "imageChecks" (not $prod.deferModeration)
     "asyncModeration" $async
     "singGuard" .Values.visualShadow.privateIP
     "ocr" .Values.ppocr.observeOnly
