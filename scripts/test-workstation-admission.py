@@ -1,10 +1,13 @@
 """Offline checks for selecting the release that controls public sign-up."""
 from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
+from io import StringIO
 import json
 from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -23,12 +26,26 @@ class AdmissionTest(unittest.TestCase):
         self.values = {"environment": "production", "production": {
             "origin": {"authHost": "howuliking-auth.zhaveli.com"},
             "runtimeAdmission": True, "rehearsalSigningSha256": CERT}}
-        self.values["production"].update(publicAdmission=True, observability=True, alertmanagerRoute="staffed",
+        self.values["production"].update(publicAdmission=True, redisTls=True, observability=True, alertmanagerRoute="staffed",
                                          deferModeration=False, moderationWeb={"enabled": False})
         self.values["production"]["origin"]["apiHost"] = "howuliking-api.zhaveli.com"
         self.values["privateBetaModeration"] = {"observeOnly": False, "singleOwner": False}
         self.values["asyncModeration"] = {"enabled": True, "autoRemove": True}
+        self.values["images"] = {"api": "fixture.invalid/api@sha256:" + "1" * 64}
+        self.path = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "records.json"
+        self.records = {"context": CONTEXT, "apiImage": self.values["images"]["api"],
+                        "offHostRestoreRecord": "restore-1", "alertAckRecord": "ack-1",
+                        "imageReviewRecord": "review-1"}
         self.helm = stack.enter_context(patch("subprocess.check_output"))
+        self.installed = {"manifest": b"api and sidecars", "hooks": b"migration image"}
+        self.helm.side_effect = lambda command: (json.dumps(self.values) if command[2] == "values"
+                                                 else self.installed[command[2]])
+        self.records["expiresAt"] = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        with patch("sys.stdout", new_callable=StringIO) as output:
+            self.invoke("fingerprint")
+            self.records["releaseSha256"] = output.getvalue().strip()
+        self.assertRegex(self.records["releaseSha256"], r"^[0-9a-f]{64}$")
+        self.helm.reset_mock()
         self.kube = stack.enter_context(patch("subprocess.run"))
         self.http = stack.enter_context(patch("urllib.request.urlopen"))
         self.privacy = unittest.mock.MagicMock()
@@ -49,6 +66,7 @@ class AdmissionTest(unittest.TestCase):
                                     ("privateBetaModeration", "observeOnly", True),
                                     ("asyncModeration", "autoRemove", False),
                                     ("production", "alertmanagerRoute", "dashboard"),
+                                    ("production", "redisTls", False),
                                     ("production", "publicAdmission", False)):
             with patch.dict(self.values[section], {key: value}), self.assertRaisesRegex(SystemExit, "MFA"):
                 self.invoke("open")
@@ -65,11 +83,32 @@ class AdmissionTest(unittest.TestCase):
         self.invoke("closed")
         self.assertIn("delete", self.kube.call_args_list[0].args[0])
 
-    def invoke(self, policy, namespace=None):
+    def test_open_needs_release_specific_evidence(self):
+        with self.assertRaisesRegex(SystemExit, "--evidence"):
+            self.invoke("open", evidence=False)
+        for key, value in (("namespace", "different"), ("context", "different"), ("apiImage", "old"),
+                           ("offHostRestoreRecord", True), ("alertAckRecord", None), ("imageReviewRecord", " ")):
+            with self.subTest(key=key), patch.dict(self.records, {key: value}), self.assertRaisesRegex(SystemExit, "evidence"):
+                self.invoke("open")
+        self.kube.assert_not_called()
+
+    def test_expired_or_incomplete_approval_never_opens(self):
+        for value in (None, "invalid", "2020-01-01T00:00:00Z", "2099-01-01T00:00:00"):
+            with patch.dict(self.records, expiresAt=value), self.assertRaisesRegex(SystemExit, "evidence"):
+                self.invoke("open")
+        for section in self.installed:
+            for value in (b"", b"different image or configuration"):
+                with patch.dict(self.installed, {section: value}), self.assertRaisesRegex(SystemExit, "evidence"):
+                    self.invoke("open")
+        self.kube.assert_not_called()
+
+    def invoke(self, policy, namespace=None, evidence=True):
         args = [str(HELPER), policy, "--context", CONTEXT]
+        if evidence and policy == "open":
+            self.path.write_text(json.dumps({"namespace": namespace or admission["NAMESPACE"], **self.records}))
+            args.extend(["--evidence", str(self.path)])
         if namespace is not None:
             args.extend(["--namespace", namespace])
-        self.helm.return_value = json.dumps(self.values)
         with patch.object(sys, "argv", args):
             admission["main"]()
 
@@ -80,8 +119,10 @@ class AdmissionTest(unittest.TestCase):
         response.read.return_value = json.dumps({"registrationOpen": opened})
 
     def verify_target(self, namespace, policy):
-        self.helm.assert_called_once_with(["helm", "get", "values", "app", "--kube-context", CONTEXT,
-                                           "-n", namespace, "--all", "-o", "json"])
+        expected = ["values", "manifest", "hooks"] if policy == "open" else ["values"]
+        self.assertEqual([call.args[0] for call in self.helm.call_args_list], [
+            ["helm", "get", part, "app", "--kube-context", CONTEXT, "-n", namespace]
+            + (["--all", "-o", "json"] if part == "values" else []) for part in expected])
         mutation, verify = self.kube.call_args_list
         command, = mutation.args
         self.assertEqual(command[:6], ["kubectl", "--context", CONTEXT, "-n", namespace, "--request-timeout=20s"])

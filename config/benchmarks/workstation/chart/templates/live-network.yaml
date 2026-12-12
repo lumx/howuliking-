@@ -43,9 +43,16 @@ spec:
       annotations: {checksum/probes: {{ .Files.Get "live-observability/blackbox.yaml" | sha256sum }}}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: blackbox
           image: {{ .Values.images.blackbox }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           args: ["--config.file=/config/blackbox.yaml"]
           readinessProbe: {httpGet: {path: /-/healthy, port: 9115}}
           resources: {{- toYaml .Values.resources.blackbox | nindent 12 }}

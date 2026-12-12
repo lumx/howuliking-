@@ -4,6 +4,7 @@ import { PropsWithChildren, createContext, useCallback, useContext, useEffect, u
 import { AppState, Platform } from 'react-native';
 import { ResponseError, type DataExportStatus } from '@howuliking/api-client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { encryptedStorage } from '@/secure-local-storage';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { randomUUID } from 'expo-crypto';
@@ -20,6 +21,7 @@ import { pendingGroupAttempts } from '@/group-attempt';
 import { reportStoragePrefix } from '@/report-submission';
 import { cleanInterruptedPhotoUploads, clearPendingRoundUpload, clearRoundDraft, roundReceiptStorageKey } from '@/round-draft';
 import { requestDeadlines } from '@/client-policy';
+import { clearPendingSignOuts, finishSignOut, hasTransientSignOut, lastSessionMarker, markSignOut, pendingSignOuts, rememberSession, signOutMarker } from './pending-sign-out';
 import { createSessionStorage } from '@/session-storage';
 
 import { clearCrashCorrelation } from '@/crash-correlation';
@@ -37,10 +39,16 @@ const sessionStorage = createSessionStorage({
   write: (token) => SecureStore.setItemAsync(sessionStorageKey, token, {
     keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
   }),
-  clear: () => SecureStore.deleteItemAsync(sessionStorageKey),
+  clear: async () => {
+    await SecureStore.deleteItemAsync(sessionStorageKey);
+    await rememberSession().catch(() => {});
+  },
 }, Platform.OS === 'ios' ? {
   read: () => AsyncStorage.getItem(installationMarkerKey),
-  write: (version) => AsyncStorage.setItem(installationMarkerKey, version),
+  write: async (version) => {
+    await clearPendingSignOuts();
+    await AsyncStorage.setItem(installationMarkerKey, version);
+  },
 } : undefined);
 const changeAuthSession = sessionStorage.change;
 
@@ -161,6 +169,7 @@ type KratosSession = {
   needsEmailVerification: boolean;
   providerId: string;
   expiresAt: number;
+  marker: NonNullable<ReturnType<typeof signOutMarker>>;
 };
 
 function identityEmail(body: AuthJson, claims: AuthJson) {
@@ -183,7 +192,8 @@ async function exchangeSessionToken(opaqueToken: string): Promise<KratosSession>
   const accountId = identity?.id;
   const providerId = body.id;
   const expiresAt = claims.exp;
-  if (typeof accountId !== 'string' || claims.sub !== accountId || typeof providerId !== 'string'
+  const marker = signOutMarker(accountId, providerId, claims.session_end);
+  if (!marker || typeof accountId !== 'string' || claims.sub !== accountId || typeof providerId !== 'string' || claims.sid !== providerId
       || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= Date.now() / 1000) {
     throw new AuthError(response.status, 'The sign-in service returned an invalid session.');
   }
@@ -197,6 +207,7 @@ async function exchangeSessionToken(opaqueToken: string): Promise<KratosSession>
     needsEmailVerification: Array.isArray(addresses) && addresses.some((a: AuthJson) =>
       typeof a.value === 'string' && a.value.toLowerCase() === email && a.verified === false),
     providerId,
+    marker,
     expiresAt,
   };
 }
@@ -209,7 +220,7 @@ async function revokeSignedOutSession(opaqueToken: string | undefined, session: 
       accessToken = (await exchangeSessionToken(opaqueToken)).accessToken;
     }
     if (accessToken) {
-      if (session) await unregisterPushDevice(session.accountId, session.providerId, accessToken).catch(() => {});
+      if (session) void unregisterPushDevice(session.accountId, session.providerId, accessToken).catch(() => {});
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), requestDeadlines.signOutStepMs);
       try {
@@ -249,6 +260,7 @@ type SessionContextValue = {
   loading: boolean;
   sessionError?: string;
   signOutUnconfirmed: boolean;
+  signOutRetryInMemory: boolean;
   dismissSignOutWarning: () => void;
   demoMode: boolean;
   codeRequestCoolingDown: boolean;
@@ -440,11 +452,40 @@ export function SessionProvider({ children }: PropsWithChildren) {
       },
     });
 
+    const recovering = new Set<string>();
+    async function finishPreviousSignOuts(current: SessionScope) {
+      if (recovering.has(current.id)) return;
+      recovering.add(current.id);
+      let failed = false;
+      try {
+        const pending = await pendingSignOuts();
+        failed = pending.unreadable;
+        for (const marker of pending.entries) {
+          if (!active || scope.current !== current || signingOut.current) return;
+          if (marker.accountId !== current.accountId || marker.providerId === current.providerId) continue;
+          try {
+            await api.revokePreviousSession(current.id, marker.providerId);
+            await finishSignOut(marker);
+          } catch {
+            failed = true;
+          }
+        }
+      } catch {
+        failed = true;
+      } finally {
+        recovering.delete(current.id);
+        if (active && scope.current === current && !signingOut.current) setSignOutUnconfirmed(failed);
+      }
+    }
+
     async function applySession(next: KratosSession, isCurrent = () => true) {
       if (!active || signingOut.current || !isCurrent()) return null;
       const previousSession = latestSession.current;
       try {
+        // Never associate a replacement credential with the prior session's marker.
+        if (previousSession?.opaqueToken !== next.opaqueToken) await rememberSession();
         await sessionStorage.write(next.opaqueToken);
+        await rememberSession(next.marker).catch(() => {});
       } catch {
         throw new Error('Could not save your session. Request a new code and try again.');
       }
@@ -452,6 +493,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (!isCurrent()) {
         if (previousSession) await sessionStorage.write(previousSession.opaqueToken);
         else await sessionStorage.clear();
+        await rememberSession(previousSession?.marker).catch(() => {});
         return null;
       }
       const previous = scope.current;
@@ -483,6 +525,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (!previous || previous.accountId !== next.accountId) setLoading(true);
       setSessionError(undefined);
       setSignOutUnconfirmed(false);
+      void finishPreviousSignOuts(current);
       setTimeout(() => {
         if (!active || scope.current !== current) return;
         void profileForSession(current.id, next.accountId).then((profile) => {
@@ -545,6 +588,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
         const stored = await changeAuthSession(async () => canRestore() ? sessionStorage.read() : null);
         if (!canRestore()) return;
         if (!stored) {
+          const pending = await pendingSignOuts();
+          if (!canRestore()) return;
+          setSignOutUnconfirmed(pending.entries.length > 0 || pending.unreadable);
           setSessionError(undefined);
           setLoading(false);
           return;
@@ -576,7 +622,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
     restoreSession.current = restoreStoredSession;
     void restoreStoredSession();
     const state = AppState.addEventListener('change', (next) => {
-      if (next === 'active') void restoreStoredSession();
+      if (next !== 'active') return;
+      if (scope.current) void finishPreviousSignOuts(scope.current);
+      else void restoreStoredSession();
     });
     return () => {
       active = false;
@@ -596,7 +644,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       return expected;
     }
 
-    async function signOut(expected: SessionScope | null) {
+    async function signOut(expected: SessionScope | null, deleted = false) {
       if (demoMode) {
         await AsyncStorage.removeItem(demoSessionKey);
         setUser(null);
@@ -608,12 +656,21 @@ export function SessionProvider({ children }: PropsWithChildren) {
       const previous = expected;
       const session = latestSession.current;
       let opaqueToken = session?.opaqueToken;
+      let marker = deleted ? undefined : session?.marker;
       signingOut.current = true;
       authAttempt.current += 1;
       try {
         await changeAuthSession(async () => {
           if (!previous) opaqueToken = await sessionStorage.read().catch(() => undefined) ?? undefined;
-          await clearLocalSession.current?.(previous);
+          if (!previous && opaqueToken && !deleted) marker = await lastSessionMarker().catch(() => undefined);
+          if (marker) await markSignOut(marker);
+          try {
+            await clearLocalSession.current?.(previous);
+          } catch (error) {
+            if (marker) await finishSignOut(marker).catch(() => {});
+            throw error;
+          }
+          if (deleted && previous) await clearPendingSignOuts(previous.accountId).catch(() => {});
         });
       } catch {
         setSessionError('Could not clear your saved session. Try signing out again.');
@@ -623,7 +680,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
       }
       if (session || opaqueToken) {
         const signedOutAttempt = authAttempt.current;
-        void revokeSignedOutSession(opaqueToken, session).then((revoked) => {
+        void revokeSignedOutSession(opaqueToken, session).then(async (revoked) => {
+          if (revoked && marker) await finishSignOut(marker).catch(() => {});
           if (!revoked && !scope.current && authAttempt.current === signedOutAttempt) setSignOutUnconfirmed(true);
         });
       }
@@ -655,6 +713,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       loading,
       sessionError,
       signOutUnconfirmed,
+      signOutRetryInMemory: signOutUnconfirmed && hasTransientSignOut(sessionAccountId),
       dismissSignOutWarning: () => setSignOutUnconfirmed(false),
       demoMode,
       codeRequestCoolingDown: codeRequestRetryAt !== undefined,
@@ -968,7 +1027,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             clearDeletedPushDevices(user.id),
             clearPendingRoundUpload(user.id),
             clearRoundDraft(user.id),
-            AsyncStorage.removeItem(roundReceiptStorageKey(user.id)),
+            encryptedStorage.removeItem(roundReceiptStorageKey(user.id)),
             pendingGroupAttempts.clear(user.id),
             clearPhoneTemplates(user.id),
             AsyncStorage.getAllKeys().then((keys) =>
@@ -977,7 +1036,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
                 || key.startsWith(reportStoragePrefix(user.id))))),
           ]);
         } finally {
-          await signOut(deletedScope);
+          await signOut(deletedScope, true);
         }
       },
       async reloadProfile() {

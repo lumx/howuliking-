@@ -20,7 +20,11 @@ pinned_image() {
 python3 scripts/workstation-release-docs.py --check .
 for suite in scripts/test-workstation-*.py; do
     echo "Running $suite"
-    python3 "$suite"
+    if [[ "$suite" == scripts/test-workstation-redis.py ]]; then
+        python3 "$suite" --runtime
+    else
+        python3 "$suite"
+    fi
 done
 scripts/workstation-bench lint
 
@@ -46,7 +50,7 @@ helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live
     "${courier_values[@]}" > "$work/courier.yaml"
 # Render the optional worker with its own secret, private CA and separate enforcement switch.
 helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
-    "${courier_values[@]}" --set asyncModeration.enabled=true,asyncModeration.autoRemove=true \
+    "${courier_values[@]}" --set asyncModeration.enabled=true,asyncModeration.autoRemove=false \
     --set-string asyncModeration.originCaConfigMap=fixture-origin-ca > "$work/moderation.yaml"
 if helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
     "${courier_values[@]}" --set production.publicAdmission=true > "$work/unsafe.yaml" 2>&1; then
@@ -55,11 +59,12 @@ if helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-l
 fi
 grep -Fq 'Public admission requires' "$work/unsafe.yaml"
 helm template app "$work/bundle"/howuliking-workstation-*.tgz -n howuliking-live \
-    "${courier_values[@]}" --set production.publicAdmission=true,production.alertmanagerRoute=staffed \
+    "${courier_values[@]}" --set production.publicAdmission=true,production.redisTls=true,production.alertmanagerRoute=staffed \
     --set privateBetaModeration.observeOnly=false,privateBetaModeration.singleOwner=false \
     --set asyncModeration.enabled=true,asyncModeration.autoRemove=true > "$work/public.yaml"
 grep -Fq 'name: app-public-registration, optional: true, items: [{key: qualified, path: open}]' "$work/public.yaml"
 grep -Fq 'RATING_MODERATION_HOLD_EXHAUSTED, value: "true"' "$work/public.yaml"
+grep -Fq 'RATING_MODERATION_AUTO_REMOVE, value: "true"' "$work/public.yaml"
 test -s "$work/bundle/config/workstation/moderation-worker.sql"
 python3 - "$work/moderation.yaml" "$work/courier.yaml" <<'PYTHON'
 import sys
@@ -80,7 +85,9 @@ assert enabled["ExternalSecret", "app-moderation"]
 assert worker["readinessProbe"]["httpGet"]["port"] == 8083
 assert any(v.get("configMap", {}).get("name") == "fixture-origin-ca" for v in pod["volumes"])
 worker_env = {v["name"]: v.get("value") for v in worker["env"]}
-assert worker_env["RATING_MODERATION_AUTO_REMOVE"] == "true"
+assert worker_env["RATING_MODERATION_OBSERVE_ONLY"] == "true"
+assert worker_env["RATING_MODERATION_AUTO_REMOVE"] == "false"
+assert worker_env["RATING_MODERATION_HOLD_EXHAUSTED"] == "false"
 api_env = {v["name"]: v.get("value") for v in enabled["Deployment","api"]["spec"]["template"]["spec"]["containers"][0]["env"]}
 assert api_env["RATING_MODERATION_ASYNC"] == "true"
 assert "RATING_MODERATION_AUTO_REMOVE" not in api_env

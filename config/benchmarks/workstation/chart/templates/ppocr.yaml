@@ -37,7 +37,7 @@ spec:
     metadata: {labels: {app: ppocr}}
     spec:
       automountServiceAccountToken: false
-      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
       {{- if $gpu }}
       runtimeClassName: {{ .Values.modelRuntime.runtimeClass | quote }}
       nodeSelector: {kubernetes.io/arch: amd64}

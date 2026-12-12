@@ -1,4 +1,5 @@
 {{- if not .Values.production.secretsOnly }}
+{{- $tls := and (eq .Values.environment "production") .Values.production.redisTls }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: redis}
@@ -11,15 +12,35 @@ spec:
       labels: {app: redis}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: redis
           image: {{ .Values.images.redis }}
           resources: {{- toYaml (index .Values.resources "redis") | nindent 12 }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "bench.rootEntrypoint" "redis" | nindent 12 }}
           args:
             - redis-server
             {{- if eq .Values.environment "production" }}
             - /run/redis/redis.conf
+            {{- if $tls }}
+            - --port
+            - "0"
+            - --tls-port
+            - "6379"
+            - --tls-cert-file
+            - /run/redis/tls.crt
+            - --tls-key-file
+            - /run/redis/tls.key
+            - --tls-ca-cert-file
+            - /run/redis-ca/redis-ca.crt
+            - --tls-auth-clients
+            - "no"
+            - --aclfile
+            - /run/redis/users.acl
+            {{- end }}
             {{- end }}
             - --save
             - ""
@@ -36,14 +57,37 @@ spec:
             - --client-output-buffer-limit
             - pubsub 4mb 1mb 15
           {{- if eq .Values.environment "production" }}
-          volumeMounts: [{name: redis-config, mountPath: /run/redis, readOnly: true}]
+          volumeMounts:
+            - {name: redis-config, mountPath: /run/redis, readOnly: true}
+            {{- if $tls }}
+            - {name: redis-ca, mountPath: /run/redis-ca, readOnly: true}
+            {{- end }}
           env:
-            - {name: REDISCLI_AUTH, valueFrom: {secretKeyRef: {name: app-redis, key: password}}}
+            - {name: REDISCLI_AUTH, valueFrom: {secretKeyRef: {name: app-redis, key: {{ ternary "probe-password" "password" $tls }}}}}
           {{- end }}
           startupProbe: {tcpSocket: {port: 6379}, periodSeconds: 2, failureThreshold: 30}
           livenessProbe: {tcpSocket: {port: 6379}, timeoutSeconds: 3, periodSeconds: 15, failureThreshold: 4}
+          {{- if $tls }}
+          readinessProbe:
+            exec:
+              command: [sh, -ec, 'test "$(redis-cli --tls --sni redis --cacert /run/redis-ca/redis-ca.crt --user probe --raw ping)" = PONG']
+          {{- else }}
           readinessProbe: {exec: {command: [sh, -ec, 'test "$(redis-cli --raw ping)" = PONG']}}
+          {{- end }}
       {{- if eq .Values.environment "production" }}
-      volumes: [{name: redis-config, secret: {secretName: app-redis, items: [{key: redis.conf, path: redis.conf}]}}]
+      volumes:
+        - name: redis-config
+          secret:
+            secretName: app-redis
+            items:
+              - {key: redis.conf, path: redis.conf}
+              {{- if $tls }}
+              - {key: users.acl, path: users.acl}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+              {{- end }}
+        {{- if $tls }}
+        - {name: redis-ca, configMap: {name: app-db-ca, items: [{key: redis-ca.crt, path: redis-ca.crt}]}}
+        {{- end }}
       {{- end }}
 {{- end }}

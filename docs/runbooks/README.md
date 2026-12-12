@@ -4,7 +4,7 @@ The owner operates the Linux workstation. Start with the target. For disposable 
 
 | Task | Procedure |
 | --- | --- |
-| Open public registration | [Public admission](releases.md#public-admission) · [Media ownership preflight](releases.md#media-ownership-preflight) |
+| Open public registration | [Public admission, release fingerprint and evidence](releases.md#public-admission) · [Image review](releases.md#release-image-review) · [Independent restore](production-secrets.md#verify-an-off-host-recovery-set) · [Media ownership preflight](releases.md#media-ownership-preflight) |
 | Upgrade or recover | [Application chart](application-chart.md) · [Secrets and rollback](production-secrets.md) · [Backups and auth incidents](releases.md) |
 | Investigate a failure | [Empty graphs](workstation-observability.md#diagnose-an-empty-graph) · [Grafana timeouts](workstation-observability.md#investigate-a-grafana-timeout) · [Logs and traces](workstation-observability.md#find-an-event-in-loki) · [Private alerts](workstation-observability.md#private-alert-inbox) · [Monitoring upgrades and pressure signals](workstation-observability.md#monitoring-upgrades-and-pressure-signals) · [Origin checks](#cloudflare-tunnel-and-origin-troubleshooting) |
 | Change capacity | [Sustained uploads](workstation-benchmarks.md#measure-sustained-uploads) · [OCR and SingGuard trials](workstation-benchmarks.md#compare-ocr-and-singguard) · [Shared resources](workstation-resource-budget.md) · [Tuning](workstation-production-tuning.md) · [API startup and burst limits](workstation-production-tuning.md#api-burst-admission) · [PostgreSQL and indexes](workstation-postgres.md) |
@@ -14,7 +14,7 @@ The owner operates the Linux workstation. Start with the target. For disposable 
 
 ## Existing persistent k3d beta
 
-From the workstation checkout, check the installed chart, revision, credentials, ready replicas, sender and alert route. Add `--expect-revision` with the recorded revision when verifying a specific rollout.
+From the workstation checkout, check the installed chart, revision, credentials, ready replicas, sender and alert route. The cluster check compares the API and worker [moderation settings](application-chart.md#invited-workstation-moderation) with the release. When [Redis TLS](../configuration.md#workstation-redis) is enabled, it also checks the listener settings and each workload’s Redis credential reference. Add `--expect-revision` with the recorded revision when verifying a specific rollout.
 
 ```sh
 export KUBECONFIG="$HOME/.local/share/howuliking-beta/kubernetes/kubeconfig"

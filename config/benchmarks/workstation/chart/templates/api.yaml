@@ -6,6 +6,9 @@
 {{- if and $live (or $beta.observeOnly $beta.singleOwner) (not (and .Values.production.workstationMedia .Values.production.runtimeAdmission)) }}
 {{- fail "Private-beta moderation requires the invited workstation profile" }}
 {{- end }}
+{{- if and $beta.observeOnly .Values.asyncModeration.autoRemove }}
+{{- fail "Observation-only moderation cannot enable automatic removal. Keep asyncModeration.autoRemove=false." }}
+{{- end }}
 {{- if and $beta.observeOnly (or .Values.moderationEnforcement.enabled .Values.moderationShadow.enabled) }}
 {{- fail "Disable the contextual moderation rehearsal before selecting observation-only publication" }}
 {{- end }}
@@ -30,9 +33,11 @@ spec:
     spec:
       # Normal rollouts allow endpoint withdrawal before the API's 30-second shutdown budget.
       terminationGracePeriodSeconds: {{ ternary 1 38 (eq $.Values.moderation "fault") }}
-      {{- if $.Values.monitoring.enabled }}
-      securityContext: {fsGroup: 10001}
-      {{- end }}
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+        {{- if or $.Values.monitoring.enabled (not $live) }}
+        fsGroup: 10001
+        {{- end }}
       automountServiceAccountToken: false
       {{- if not $live }}
       initContainers:
@@ -43,12 +48,24 @@ spec:
           command: [sh, -ec]
           args:
             - 'cat /etc/hosts > /names/hosts; echo "${INGRESS_SERVICE_HOST:?} api.{{ $domain }} auth.{{ $domain }}" >> /names/hosts; echo "${PRIVATE_STORAGE_SERVICE_HOST:?} objects.{{ $domain }} photos.objects.{{ $domain }}" >> /names/hosts'
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           volumeMounts: [{name: names, mountPath: /names}]
       {{- end }}
       containers:
         - name: api
           image: {{ $.Values.images.api }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           {{- if ne $.Values.moderation "fault" }}
           lifecycle:
             preStop: {sleep: {seconds: 8}}
@@ -61,6 +78,9 @@ spec:
           envFrom: [{secretRef: {name: app-api}}]
           {{- end }}
           env:
+            {{- if and $live $.Values.production.redisTls }}
+            {{- include "app.redisTls" "api" | nindent 12 }}
+            {{- end }}
             - {name: RATING_DB_POOL_SIZE, value: {{ $.Values.api.pool | quote }}}
             - {name: RATING_TRACING_SAMPLE_RATE, value: {{ $.Values.tracing.sampleRate | quote }}}
             - {name: RATING_PHOTO_WORKERS, value: {{ $.Values.api.photoWorkers | quote }}}

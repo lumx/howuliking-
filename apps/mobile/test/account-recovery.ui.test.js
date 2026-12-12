@@ -16,12 +16,24 @@ jest.doMock("@howuliking/api-client", () => {
 });
 jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: true, default: { getAllKeys: async () => [], multiRemove: async () => {}, removeItem: async () => {} } }));
 jest.doMock("expo-constants", () => ({ __esModule: true, default: { expoConfig: { extra: { authBaseUrl: "https://auth.example.test" } } } }));
-jest.doMock("expo-secure-store", () => ({ getItemAsync: async () => fixture.opaqueToken, setItemAsync: async (_key, token) => { fixture.opaqueToken = token; }, deleteItemAsync: async () => { fixture.opaqueToken = null; } }));
+jest.doMock("expo-secure-store", () => ({
+  getItemAsync: async key => key === 'howuliking.kratos.session' ? fixture.opaqueToken : fixture.secure.get(key) ?? null,
+  setItemAsync: async (key, value) => {
+    if (fixture.rejectMarker?.(key)) throw new Error('Storage full');
+    if (key === 'howuliking.kratos.session') fixture.opaqueToken = value;
+    else fixture.secure.set(key, value);
+  },
+  deleteItemAsync: async key => {
+    if (key === 'howuliking.kratos.session' && fixture.clearFails) throw new Error('Storage unavailable');
+    if (key === 'howuliking.kratos.session') fixture.opaqueToken = null;
+    else fixture.secure.delete(key);
+  },
+}));
 jest.doMock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 jest.doMock("expo/fetch", () => ({ fetch: (...args) => fixture.fetch(...args) }));
-jest.doMock("@/api", () => ({ termsVersion: 1, newIdempotencyKey: () => "", setApiAuthAdapter: () => () => {}, api: { me: () => fixture.profile, deleteAccount: (...args) => fixture.deleteAccount(...args), requestDataExport: (...args) => fixture.requestDataExport(...args), revokeSession: async () => {} } }));
+jest.doMock("@/api", () => ({ termsVersion: 1, newIdempotencyKey: () => "", setApiAuthAdapter: () => () => {}, api: { me: () => fixture.profile, deleteAccount: (...args) => fixture.deleteAccount(...args), requestDataExport: (...args) => fixture.requestDataExport(...args), revokeSession: async () => { fixture.revoked = true; }, revokePreviousSession: (...args) => fixture.recover(...args) } }));
 jest.doMock("@/media", () => ({ clearAuthenticatedImageCache: () => {} }));
-jest.doMock("@/push", () => ({ clearDeletedPushDevices: async () => {}, unregisterPushDevice: async () => {} }));
+jest.doMock("@/push", () => ({ clearDeletedPushDevices: async () => {}, unregisterPushDevice: async () => fixture.pushCleanup }));
 jest.doMock("@/pending-invites", () => ({ inviteStoragePrefix: () => "" }));
 jest.doMock("@/pending-ballot", () => ({ clearPendingBallots: async () => {} }));
 jest.doMock("@/group-attempt", () => ({ pendingGroupAttempts: { clear: async () => {} } }));
@@ -35,13 +47,18 @@ const oldEmail = 'old@example.test';
 const newEmail = 'new@example.test';
 const code = '123456';
 const freshToken = 'fresh-session';
+const account = crypto.randomUUID();
+const originalId = crypto.randomUUID();
+const nextId = crypto.randomUUID();
 
 async function openAccount() {
   globalThis.fixture = {
     opaqueToken: 'stored-session',
+    secure: new Map(),
+    recover: jest.fn(),
     email: oldEmail,
     verified: true,
-    profile: { id: 'account', username: 'sample', displayName: 'Sample' },
+    profile: { id: account, username: 'sample', displayName: 'Sample' },
     currentChecks: 0,
     settingsWrites: 0,
     verificationWrites: 0,
@@ -54,13 +71,15 @@ async function openAccount() {
       const body = init.body ? JSON.parse(init.body) : {};
       switch (route.pathname) {
         case '/sessions/whoami': {
+          if (this.offline) throw new TypeError('Offline');
           if (this.failTokenExchange && token === freshToken) {
             this.failTokenExchange = false;
             throw new TypeError('Offline');
           }
-          const claims = { sub: this.profile.id, sid: token, exp: Math.floor(Date.now() / 1000) + 60 };
+          const id = token === freshToken ? nextId : originalId;
+          const claims = { sub: this.profile.id, sid: id, session_end: new Date(Date.now() + 3600000).toISOString(), exp: Math.floor(Date.now() / 1000) + 60 };
           return Response.json({
-            id: token,
+            id,
             tokenized: `test.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`,
             identity: { id: this.profile.id, traits: { email: this.email }, verifiable_addresses: [{ value: this.email, verified: this.verified }] },
           });
@@ -99,7 +118,7 @@ async function openAccount() {
   };
   const app = await mountProvider(SessionProvider, useSession);
   await act(() => new Promise(resolve => setTimeout(resolve, 0)));
-  assert.equal(app.state.user?.id, 'account');
+  assert.equal(app.state.user?.id, account);
   return app;
 }
 
@@ -178,7 +197,7 @@ test('a lost data export response reuses the verified code and preserves sign-in
     assert.equal(fixture.currentChecks, 1);
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0], attempts[1]);
-    assert.equal(app.state.user?.id, 'account');
+    assert.equal(app.state.user?.id, account);
   } finally {
     await app.close();
   }
@@ -193,7 +212,7 @@ test('a data export limit is shown as a server rejection and clears the request 
     await act(() => assert.rejects(() => app.state.verifyAndRequestExport(code), error => error === limited));
     await act(() => assert.rejects(() => app.state.verifyAndRequestExport(code), /Request a new email code/));
     assert.equal(fixture.currentChecks, 1);
-    assert.equal(app.state.user?.id, 'account');
+    assert.equal(app.state.user?.id, account);
   } finally {
     await app.close();
   }
@@ -215,4 +234,153 @@ test('signing out while opening a data export challenge prevents sending a code'
   } finally {
     await app.close();
   }
+});
+
+async function signOutOffline() {
+  const app = await openAccount();
+  fixture.logoutFails = true;
+  await act(() => app.state.signOut());
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await app.close();
+  assert.equal(fixture.opaqueToken, null);
+  const stored = [...fixture.secure.values()].join('');
+  assert.ok(stored.includes(originalId));
+  assert.ok(!stored.includes('stored-session') && !stored.includes('signature') && !stored.includes(oldEmail));
+}
+
+test('relaunch remembers an incomplete sign-out and a new code completes only the old session', async () => {
+  await signOutOffline();
+  const app = await mountProvider(SessionProvider, useSession);
+  assert.equal(app.state.signOutUnconfirmed, true);
+  await act(() => app.state.requestCode(oldEmail));
+  await act(() => app.state.verifyCode(oldEmail, code));
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  expect(fixture.recover).toHaveBeenCalledTimes(1);
+  expect(fixture.recover).toHaveBeenCalledWith(app.state.sessionId, originalId);
+  assert.equal(fixture.opaqueToken, freshToken);
+  assert.equal(app.state.signOutUnconfirmed, false);
+  assert.ok(!fixture.secure.has('howuliking.auth.pending-sign-out'));
+});
+
+test('another account cannot retry or clear the previous account sign-out', async () => {
+  await signOutOffline();
+  fixture.profile.id = crypto.randomUUID();
+  const app = await mountProvider(SessionProvider, useSession);
+  await act(() => app.state.requestCode(oldEmail));
+  await act(() => app.state.verifyCode(oldEmail, code));
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.equal(fixture.recover.mock.calls.length, 0);
+  assert.equal(app.state.signOutUnconfirmed, false);
+  assert.ok(fixture.secure.has('howuliking.auth.pending-sign-out'));
+});
+
+test('lost recovery response preserves the marker and the next session', async () => {
+  await signOutOffline();
+  fixture.recover.mockRejectedValueOnce(new Error('offline'));
+  const app = await mountProvider(SessionProvider, useSession);
+  await act(() => app.state.requestCode(oldEmail));
+  await act(() => app.state.verifyCode(oldEmail, code));
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.equal(app.state.signOutUnconfirmed, true);
+  assert.equal(fixture.opaqueToken, freshToken);
+  assert.ok(fixture.secure.has('howuliking.auth.pending-sign-out'));
+});
+
+test('a stalled push cleanup does not delay revocation or leave a pending marker', async () => {
+  const app = await openAccount();
+  fixture.pushCleanup = new Promise(() => {});
+  await act(() => app.state.signOut());
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.equal(fixture.revoked, true);
+  assert.equal(fixture.opaqueToken, null);
+  assert.equal(fixture.secure.size, 0);
+});
+
+test('cold offline sign-out remembers the previous session without its credential', async () => {
+  const prior = await openAccount();
+  await prior.close();
+  fixture.offline = fixture.logoutFails = true;
+  const app = await mountProvider(SessionProvider, useSession);
+  assert.ok(app.state.sessionError);
+  await act(() => app.state.signOut());
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.equal(fixture.opaqueToken, null);
+  assert.equal(app.state.signOutUnconfirmed, true);
+  const entries = JSON.parse(fixture.secure.get('howuliking.auth.pending-sign-out'));
+  assert.equal(entries[0].providerId, originalId);
+  assert.ok(!fixture.secure.has('howuliking.auth.last-session'));
+});
+
+test('expired records disappear on relaunch without contacting the provider', async () => {
+  await signOutOffline();
+  const key = 'howuliking.auth.pending-sign-out';
+  const entries = JSON.parse(fixture.secure.get(key));
+  entries[0].until = Date.now() - 1;
+  fixture.secure.set(key, JSON.stringify(entries));
+  const app = await mountProvider(SessionProvider, useSession);
+  assert.equal(app.state.signOutUnconfirmed, false);
+  assert.ok(!fixture.secure.has(key));
+  expect(fixture.recover).not.toHaveBeenCalled();
+});
+
+test('a failed local clear keeps the session and cancels its pending sign-out', async () => {
+  const app = await openAccount();
+  fixture.clearFails = true;
+  await act(() => assert.rejects(app.state.signOut(), /Could not clear/));
+  assert.equal(fixture.opaqueToken, 'stored-session');
+  assert.equal(app.state.user.id, account);
+  assert.ok(!fixture.secure.has('howuliking.auth.pending-sign-out'));
+  assert.ok(!fixture.revoked);
+});
+
+test('a failed pending-list write leaves a credential-free retry after restarting', async () => {
+  const app = await openAccount();
+  fixture.rejectMarker = key => key === 'howuliking.auth.pending-sign-out';
+  fixture.logoutFails = true;
+  await act(() => app.state.signOut());
+  await app.close();
+  assert.equal(fixture.opaqueToken, null);
+  const backup = fixture.secure.get('howuliking.auth.pending-sign-out.reserve');
+  assert.ok(backup.includes(originalId) && !backup.includes('stored-session'));
+  const reopened = await mountProvider(SessionProvider, useSession);
+  assert.equal(reopened.state.signOutUnconfirmed, true);
+  assert.equal(reopened.state.signOutRetryInMemory, false);
+  await act(() => reopened.state.requestCode(oldEmail));
+  await act(() => reopened.state.verifyCode(oldEmail, code));
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  expect(fixture.recover).toHaveBeenCalledWith(reopened.state.sessionId, originalId);
+  assert.ok(!fixture.secure.has('howuliking.auth.pending-sign-out.reserve'));
+  await reopened.close();
+});
+
+test('when both marker writes fail, sign-out clears credentials and warns about the in-memory retry', async () => {
+  const app = await openAccount();
+  fixture.rejectMarker = key => key.startsWith('howuliking.auth.pending-sign-out');
+  fixture.logoutFails = true;
+  await act(() => app.state.signOut());
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.equal(fixture.opaqueToken, null);
+  assert.equal(fixture.secure.size, 0);
+  assert.equal(app.state.signOutUnconfirmed, true);
+  assert.equal(app.state.signOutRetryInMemory, true);
+  await act(() => app.state.requestCode(oldEmail));
+  await act(() => app.state.verifyCode(oldEmail, code));
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  expect(fixture.recover).toHaveBeenCalledWith(app.state.sessionId, originalId);
+  assert.equal(app.state.signOutUnconfirmed, false);
+  await app.close();
+});
+
+test('a later session restore persists an in-memory marker when secure storage recovers', async () => {
+  const app = await openAccount();
+  fixture.rejectMarker = key => key.startsWith('howuliking.auth.pending-sign-out');
+  fixture.logoutFails = true;
+  await act(() => app.state.signOut());
+  await app.close();
+  fixture.rejectMarker = undefined;
+  const restored = await mountProvider(SessionProvider, useSession);
+  assert.equal(restored.state.signOutUnconfirmed, true);
+  assert.equal(restored.state.signOutRetryInMemory, false);
+  assert.equal(JSON.parse(fixture.secure.get('howuliking.auth.pending-sign-out'))[0].providerId, originalId);
+  await restored.close();
 });

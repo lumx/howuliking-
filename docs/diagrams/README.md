@@ -9,6 +9,30 @@ Start with the view that answers your question. The [architecture review](../../
 | How do both clusters share CPU, RAM and the host GPU? | [Workstation capacity](beta-capacity.svg) | [Graphviz DOT](beta-capacity.dot) |
 | How do local development and synthetic qualification differ? | [Linux development](local.png) · [Archived Mac comparison](workstation.png) · [Workstation pods](kubernetes.png) | [draw.io workbook](architecture.drawio), pages 1–3 |
 
+## Previous session revocation
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant API
+    participant Edge as Private ingress
+    participant Kratos
+    participant DB as Primary
+    App->>API: POST /v1/me/session-revocations with fresh email-code session
+    API->>API: Require a different session ID
+    API->>Edge: GET one session with identity
+    Edge->>Kratos: Authenticated private lookup
+    Kratos-->>API: Session owner, expiry and active state via ingress
+    API->>API: Check the owner matches the signed-in account
+    API->>DB: Commit session denial and retire push bindings
+    opt Provider session still active
+        API->>Edge: DELETE verified session
+        Edge->>Kratos: Disable session
+        Kratos-->>API: Confirm via ingress
+    end
+    API-->>App: 204, clear pending sign-out
+```
+
 ## Editing and exporting
 
 Edit the named nodes and edges in the DOT files for changes to releases or allocations. Graphviz computes their layout. Open the uncompressed draw.io workbook in diagrams.net Desktop for routing changes. Its nodes and connections have stable IDs for XML-aware editing. Keep the workbook page order aligned with the export script.

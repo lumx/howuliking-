@@ -8,6 +8,11 @@ import { act } from 'react';
 
 jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: true, default: fixture.storage }));
 jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto").randomUUID }));
+jest.doMock("@/secure-local-storage", () => ({ encryptedStorage: {
+  getItem: key => fixture.storage.getItem(key),
+  setItem: (key, value) => fixture.storage.setItem(key, value),
+  removeItem: key => fixture.storage.removeItem(key),
+} }));
 jest.doMock("react-native", () => ({ AppState: {get currentState() {return fixture.appState ?? "background"}, addEventListener:(_, listener) => { fixture.reconcile = listener; return {remove(){}} }} }));
 jest.doMock("@/api", () => {
   const {api} = fixture;

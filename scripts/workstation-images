@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a transferable image set for the single-node K3s workstation."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -144,8 +145,32 @@ def identity_values(images):
         "pullPolicy": "IfNotPresent"}}}}
 
 
-def install(directory):
-    subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=directory, check=True)
+def verify_checksums(directory, references):
+    archives = {f"{name}.oci" for name in references}
+    expected = {"images.json", "workstation-images"} | archives
+    manifest = directory / "SHA256SUMS"
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("Missing or invalid image checksum manifest")
+    checksums = {}
+    for line in manifest.read_text().splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  ([a-z0-9.-]+)", line)
+        if not match or match[2] not in expected or match[2] in checksums:
+            raise ValueError("Unexpected or duplicate image checksum")
+        checksums[match[2]] = match[1]
+    if checksums.keys() != expected or {p.name for p in directory.glob("*.oci")} != archives:
+        raise ValueError("Incomplete or unexpected image archive inventory")
+    for name, digest in checksums.items():
+        path = directory / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Missing or invalid bundle file: {name}")
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValueError(f"Checksum mismatch for {name}")
+
+
+def verified_images(directory):
+    if (directory / "images.json").is_symlink() or not (directory / "images.json").is_file():
+        raise ValueError("Missing or invalid image values")
     overrides = json.loads((directory / "images.json").read_text())
     values = overrides["images"]
     if set(values) not in (set(NAMES), set(NAMES) - {"ppocr"}, set(MONITORING), {"kratos", "openbao"}, {"kratos", "openbao", "nginx"}):
@@ -160,6 +185,7 @@ def install(directory):
     references = dict(values)
     if worker:
         references["privacy-worker"] = worker
+    verify_checksums(directory, references)
     for name in references:
         archive = directory / f"{name}.oci"
         tag, digest, _ = metadata(archive)
@@ -167,21 +193,74 @@ def install(directory):
         if references[name] != reference:
             raise ValueError(f"Image digest mismatch for {name}")
         imports.append((archive, tag, reference))
-    for archive, tag, reference in imports:
+    return imports
+
+
+def install(directory):
+    for archive, tag, reference in verified_images(directory):
         subprocess.run(["k3s", "ctr", "-n", "k8s.io", "images", "import", str(archive)], check=True)
         subprocess.run(["k3s", "ctr", "-n", "k8s.io", "images", "tag", "--force", tag, reference], check=True)
         subprocess.run(["k3s", "crictl", "inspecti", reference], stdout=subprocess.DEVNULL, check=True)
 
 
+def review_inventory(name, reference, report):
+    results = report.get("Results", [])
+    types = {row["Type"] for row in results if row.get("Packages")}
+    required = {"api": "jar", "migrate": "jar", "sender": "jar", "privacy-worker": "jar",
+                "kratos": "gobinary", "openbao": "gobinary", "ppocr": "python-pkg",
+                "model": "python-pkg", "glitchtip": "python-pkg"}.get(name)
+    if name in MONITORING or name == "storage":
+        required = "gobinary"
+    if not types or (required and required not in types):
+        raise ValueError(f"Missing package coverage for {name} ({required or 'empty inventory'})")
+    if name in {"nginx", "redis", "api", "sender", "migrate", "privacy-worker", "kratos", "openbao",
+                "ppocr", "model", "storage", "glitchtip"} and not any(
+            row.get("Class") == "os-pkgs" and row.get("Packages") for row in results):
+        raise ValueError(f"Missing operating system packages for {name}")
+    packages = [{"type": row["Type"], "name": pkg["Name"], "version": pkg.get("Version")}
+                for row in results for pkg in row.get("Packages", [])]
+    issues = [{key: issue.get(key) for key in ("VulnerabilityID", "Severity", "PkgName", "InstalledVersion", "FixedVersion")}
+              for row in results for issue in row.get("Vulnerabilities", [])]
+    return {"image": reference, "packageTypes": sorted(types),
+            "packages": len(packages), "inventory": packages, "findings": issues}
+
+
+def scan(directory):
+    # Scan only verified local blobs. A registry tag may point to a different candidate.
+    inventory = []
+    for archive, _, reference in verified_images(directory):
+        with tempfile.TemporaryDirectory() as work:
+            layout = Path(work) / "image"
+            run("skopeo", "copy", "--quiet", "--preserve-digests", f"oci-archive:{archive}", f"oci:{layout}")
+            manifest, = json.loads((layout / "index.json").read_text())["manifests"]
+            if manifest["digest"] != reference.split("@")[1]:
+                raise ValueError(f"Scanner input digest mismatch for {archive.stem}")
+            report = Path(work) / "scan.json"
+            run("trivy", "image", "--input", str(layout), "--scanners", "vuln", "--list-all-pkgs",
+                "--offline-scan", "--no-progress", "--ignorefile", "/dev/null",
+                "--format", "json", "--output", str(report))
+            inventory.append(review_inventory(archive.stem, reference, json.loads(report.read_text())))
+    version = json.loads(subprocess.check_output(["trivy", "version", "--format", "json"]))
+    database = version.get("VulnerabilityDB", {}).get("UpdatedAt")
+    if not database:
+        raise ValueError("Missing Trivy database timestamp")
+    print(json.dumps({"scannedAt": datetime.now(timezone.utc).isoformat(), "database": database,
+                      "scanner": version["Version"], "images": inventory}, indent=2))
+    if any(issue["Severity"] in ("HIGH", "CRITICAL") for item in inventory for issue in item["findings"]):
+        raise SystemExit("Review high or critical findings before qualifying these image digests.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "monitoring", "install"])
+    parser.add_argument("action", choices=["build", "monitoring", "install", "scan"])
     parser.add_argument("directory", type=Path)
     parser.add_argument("--with-privacy-worker", action="store_true", help="include the independent privacy worker in a backend build")
     args = parser.parse_args()
     if args.with_privacy_worker and args.action != "build":
         parser.error("--with-privacy-worker applies to build")
-    if args.action == "install":
+    if args.action == "scan":
+        scan(args.directory.resolve())
+    elif args.action == "install":
         install(args.directory.resolve())
     else:
         build(args.directory.resolve(), monitoring=args.action == "monitoring", with_privacy_worker=args.with_privacy_worker)

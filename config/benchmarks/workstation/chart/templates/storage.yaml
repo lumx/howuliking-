@@ -12,11 +12,15 @@ spec:
       labels: {app: storage}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: storage
           image: {{ .Values.images.storage }}
           resources: {{- toYaml (index .Values.resources "storage") | nindent 12 }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "bench.storageEntrypoint" . | nindent 12 }}
           args:
             - mini
             - -ip=storage

@@ -4,6 +4,8 @@ import java.util.UUID;
 
 import app.howuliking.AccountDeletionService;
 import app.howuliking.SessionRevocations;
+import app.howuliking.PreviousSessionRevocation;
+import app.howuliking.generated.model.PreviousSession;
 import app.howuliking.generated.api.AccountsApi;
 import app.howuliking.generated.model.Profile;
 import app.howuliking.generated.model.ProfileInput;
@@ -20,13 +22,15 @@ public class AccountController implements AccountsApi {
     private final AccountDeletionService deletion;
     private final AccountProfileMapper profiles;
     private final SessionRevocations sessions;
+    private final PreviousSessionRevocation previous;
 
     public AccountController(AccountService accounts, AccountDeletionService deletion, AccountProfileMapper profiles,
-            SessionRevocations sessions) {
+            SessionRevocations sessions, PreviousSessionRevocation previous) {
         this.accounts = accounts;
         this.deletion = deletion;
         this.profiles = profiles;
         this.sessions = sessions;
+        this.previous = previous;
     }
 
     private UUID user() {
@@ -56,6 +60,12 @@ public class AccountController implements AccountsApi {
     @Override
     public ResponseEntity<Void> deleteAccount() {
         deletion.delete(user());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> revokePreviousSession(PreviousSession input) {
+        previous.revoke(input.getSessionId());
         return ResponseEntity.noContent().build();
     }
 

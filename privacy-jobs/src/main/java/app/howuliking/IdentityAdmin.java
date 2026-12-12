@@ -1,6 +1,7 @@
 package app.howuliking;
 
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,6 +13,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 @Component
 class IdentityAdmin {
@@ -42,6 +44,30 @@ class IdentityAdmin {
         client.delete().uri(IDENTITY, account).retrieve()
                 .onStatus(status -> status.value() == 404, (request, response) -> {})
                 .toBodilessEntity();
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ProviderSession(UUID id, Owner identity, @JsonProperty("expires_at") OffsetDateTime expiresAt,
+                           Boolean active) {}
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Owner(UUID id) {}
+
+    Optional<ProviderSession> session(UUID id) {
+        try {
+            var response = client.get().uri("/admin/sessions/{id}?expand=identity", id)
+                    .retrieve().toEntity(ProviderSession.class);
+            if (response.getStatusCode().value() != 200 || response.getBody() == null) {
+                throw new RestClientException("Unconfirmed session lookup");
+            }
+            return Optional.of(response.getBody());
+        } catch (HttpClientErrorException.NotFound missing) {
+            return Optional.empty();
+        }
+    }
+
+    void disableSession(UUID id) {
+        var response = client.delete().uri("/admin/sessions/{id}", id).retrieve().toBodilessEntity();
+        if (response.getStatusCode().value() != 204) throw new RestClientException("Unconfirmed session revocation");
     }
 
     Optional<String> verifiedEmail(UUID account) {

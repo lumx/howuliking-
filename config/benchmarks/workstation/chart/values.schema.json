@@ -17,6 +17,10 @@
       "required": ["concurrentBatches"],
       "properties": {"concurrentBatches": {"type": "integer", "minimum": 1, "maximum": 4}}
     },
+    "asyncModeration": {
+      "type": "object", "required": ["enabled", "autoRemove"],
+      "properties": {"enabled": {"type": "boolean"}, "autoRemove": {"type": "boolean"}}
+    },
     "privateBetaModeration": {
       "type": "object", "additionalProperties": false, "required": ["observeOnly", "singleOwner"],
       "properties": {"observeOnly": {"type": "boolean"}, "singleOwner": {"type": "boolean"}}
@@ -164,6 +168,7 @@
           }
         },
         "runtimeAdmission": {"type": "boolean"},
+        "redisTls": {"type": "boolean"},
         "publicAdmission": {"type": "boolean"},
         "rehearsalSigningSha256": {"type": "string", "pattern": "^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},
         "playSigningSha256": {"type": "string", "pattern": "^$|^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},

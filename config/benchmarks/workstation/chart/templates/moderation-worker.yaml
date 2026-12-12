@@ -12,8 +12,12 @@ spec:
     metadata: {labels: {app: moderation-worker, component: moderation-worker}}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      {{- if or $ca (not $live) }}
+        fsGroup: 10001
+      {{- end }}
       {{- if $ca }}
-      securityContext: {fsGroup: 10001}
       initContainers:
         - name: origin-ca
           image: {{ .Values.images.api | quote }}
@@ -25,6 +29,8 @@ spec:
               keytool -importcert -noprompt -trustcacerts -alias moderation-origin -keystore /run/moderation-tls/cacerts -storepass changeit -file /run/moderation-ca/root.crt
           securityContext:
             runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
             seccompProfile: {type: RuntimeDefault}
@@ -42,6 +48,12 @@ spec:
           command: [sh, -ec]
           args:
             - 'cat /etc/hosts > /names/hosts; echo "${PRIVATE_STORAGE_SERVICE_HOST:?} objects.{{ $domain }} photos.objects.{{ $domain }}" >> /names/hosts'
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           volumeMounts: [{name: names, mountPath: /names}]
       {{- end }}
       containers:
@@ -51,6 +63,8 @@ spec:
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
             seccompProfile: {type: RuntimeDefault}
@@ -61,6 +75,9 @@ spec:
           envFrom: [{secretRef: {name: {{ .Values.asyncModeration.secret | quote }}}}]
           {{- end }}
           env:
+            {{- if and $live .Values.production.redisTls }}
+            {{- include "app.redisTls" "moderation" | nindent 12 }}
+            {{- end }}
             - {name: RATING_PUSH_ENABLED, value: {{ ternary (and (gt (int .Values.production.senderReplicas) 0) (eq .Values.production.senderMode "firebase")) .Values.sender.enqueue $live | quote }}}
             - {name: SPRING_PROFILES_ACTIVE, value: {{ ternary "prod" "dev,workstation-synthetic" $live | quote }}}
             {{- if not $live }}
@@ -83,6 +100,7 @@ spec:
             {{- end }}
             {{- end }}
             - {name: RATING_MODERATION_ASYNC, value: "true"}
+            - {name: RATING_MODERATION_OBSERVE_ONLY, value: {{ .Values.privateBetaModeration.observeOnly | quote }}}
             - {name: RATING_TRACING_EXPORT, value: {{ ternary .Values.production.observability .Values.tracing.enabled $live | quote }}}
             - {name: RATING_TRACING_SAMPLE_RATE, value: {{ dig "moderationSampleRate" .Values.tracing.sampleRate .Values.tracing | quote }}}
             - {name: RATING_OTLP_TRACES_URL, value: {{ ternary "http://alloy:4318/v1/traces" .Values.tracing.endpoint $live | quote }}}

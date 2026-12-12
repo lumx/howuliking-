@@ -2,13 +2,9 @@ FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9
 ARG OCR_DEVICE=cpu
 ENV PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
 WORKDIR /app
-RUN case "$OCR_DEVICE" in \
-      cuda) set -- onnxruntime-gpu==1.24.4 nvidia-cudnn-cu12==9.28.1.4 nvidia-cublas-cu12==12.9.3.13 nvidia-cuda-runtime-cu12==12.9.79 nvidia-cufft-cu12==11.4.1.4 ;; \
-      cpu) set -- onnxruntime==1.24.4 ;; \
-      *) exit 1 ;; \
-    esac && pip install --no-cache-dir rapidocr==3.10.0 "$@"
+COPY requirements-${OCR_DEVICE}.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/requirements.txt
 RUN if [ "$OCR_DEVICE" = cuda ]; then \
-      pip install --no-cache-dir nvidia-curand-cu12==10.3.10.19 && \
       find /usr/local/lib/python3.13/site-packages/nvidia -type d -name lib > /etc/ld.so.conf.d/ppocr-cuda.conf && ldconfig; \
     fi
 COPY --chmod=0644 server.py .

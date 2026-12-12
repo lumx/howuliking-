@@ -1,7 +1,7 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
 import type { QuestionDraft } from '@/question-draft';
 import { discardUploadFiles, stopPhotoTransfer } from '@/photo-uploads';
+import { encryptedStorage } from '@/secure-local-storage';
 import { isPhotoFrame, type PhotoFrame } from '@/photo-framing';
 import { isPhotoInk } from '@/photo-ink';
 import { isPhotoOverlay, maxPhotoOverlays, type PhotoOverlay } from '@/photo-overlays';
@@ -22,10 +22,10 @@ export async function cleanInterruptedPhotoUploads() {
   // Snapshot the files before reading the job index so a newly prepared round cannot be swept.
   const files = Paths.document.list().filter((entry): entry is File => entry instanceof File && (uploadName.test(entry.name) || draftName.test(entry.name)));
   if (!files.length) return;
-  const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(roundUploadStorageKey('')) || key.startsWith('hul-round-draft-'));
+  const keys = (await encryptedStorage.getAllKeys()).filter((key) => key.startsWith(roundUploadStorageKey('')) || key.startsWith('hul-round-draft-'));
   const pending = new Set<string>();
   const referenced = new Set<string>();
-  for (const [storageKey, value] of keys.length ? await AsyncStorage.multiGet(keys) : []) {
+  for (const [storageKey, value] of keys.length ? await encryptedStorage.multiGet(keys) : []) {
     if (value === null) continue;
     const record = JSON.parse(value);
     if (storageKey.startsWith(roundUploadStorageKey(''))
@@ -43,8 +43,8 @@ export async function cleanInterruptedPhotoUploads() {
 
 export async function clearPendingRoundUpload(accountId: string) {
   const key = roundUploadStorageKey(accountId);
-  const saved = await AsyncStorage.getItem(key);
-  await AsyncStorage.removeItem(key);
+  const saved = await encryptedStorage.getItem(key);
+  await encryptedStorage.removeItem(key);
   if (!saved) return;
   const pending = JSON.parse(saved);
   if (typeof pending?.id === 'string') await stopPhotoTransfer(pending.id).catch(() => {});
@@ -121,7 +121,7 @@ export function deleteDraftPhoto(photo?: File) {
 
 export function readRoundDraft(accountId: string): Promise<RoundDraft | undefined> {
   return withDraft(accountId, async (key) => {
-    const value = await AsyncStorage.getItem(key);
+    const value = await encryptedStorage.getItem(key);
     if (!value) return undefined;
     let draft: RoundDraft;
     try {
@@ -170,12 +170,12 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
 }
 
 export function saveRoundDraft(accountId: string, draft: RoundDraft) {
-  return withDraft(accountId, (key) => AsyncStorage.setItem(key, JSON.stringify(draft)));
+  return withDraft(accountId, (key) => encryptedStorage.setItem(key, JSON.stringify(draft)));
 }
 
 export function clearRoundDraft(accountId: string) {
   return withDraft(accountId, async (key) => {
-    await AsyncStorage.removeItem(key);
+    await encryptedStorage.removeItem(key);
     const prefix = draftPhotoPrefix(accountId);
     for (const directory of [Paths.cache, Paths.document]) {
       for (const entry of directory.list()) {

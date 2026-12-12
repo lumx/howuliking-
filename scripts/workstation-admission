@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Switch the running site's public registration and wait for the origin to agree."""
 import argparse
+from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -20,26 +23,70 @@ def require_public_policy(values):
     invited = values.get("privateBetaModeration", {})
     worker = values.get("asyncModeration", {})
     if not (site.get("publicAdmission") is True and site.get("observability") is True
-            and site.get("alertmanagerRoute") == "staffed" and site.get("deferModeration") is False
+            and site.get("redisTls") is True and site.get("alertmanagerRoute") == "staffed" and site.get("deferModeration") is False
             and site.get("moderationWeb", {}).get("enabled") is False
             and invited.get("observeOnly") is False and invited.get("singleOwner") is False
             and worker.get("enabled") is True and worker.get("autoRemove") is True
             and site.get("origin", {}).get("apiHost") == "howuliking-api.zhaveli.com"):
-        sys.exit("Public admission requires the qualified MFA moderation policy, enforcement and staffed alerts.")
+        sys.exit("Public admission requires the qualified MFA moderation policy, enforcement, Redis TLS and staffed alerts.")
     with urllib.request.urlopen(PRIVACY, timeout=5) as response:
         if (response.status != 200 or response.geturl() != PRIVACY
                 or b'data-privacy-ready="true"' not in response.read(65536)):
             sys.exit("Public admission requires a configured support mailbox, controller and privacy notice.")
 
 
+def release_fingerprint(args):
+    # Bind approval to the complete installed Helm release, including migration
+    # hooks, init containers, subcharts and image overrides. Never print YAML.
+    digest = hashlib.sha256()
+    for section in ("manifest", "hooks"):
+        data = subprocess.check_output(["helm", "get", section, "app", "--kube-context", args.context,
+                                        "-n", args.namespace])
+        if not data.strip():
+            sys.exit("Missing release data for admission evidence.")
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return digest.hexdigest()
+
+
+def require_evidence(args, values):
+    if not args.evidence:
+        sys.exit("Opening registration requires --evidence with private release records.")
+    try:
+        records = json.loads(args.evidence.read_text())
+    except (OSError, ValueError):
+        sys.exit("Could not read the public admission evidence JSON.")
+    image = values.get("images", {}).get("api")
+    if (not isinstance(records, dict) or records.get("context") != args.context
+            or records.get("namespace") != args.namespace or records.get("apiImage") != image
+            or not isinstance(image, str) or not re.fullmatch(r"\S+@sha256:[a-f0-9]{64}", image)):
+        sys.exit("Admission evidence must match the installed context, namespace and API digest.")
+    for key in ("offHostRestoreRecord", "alertAckRecord", "imageReviewRecord"):
+        if not isinstance(records.get(key), str) or not records[key].strip():
+            sys.exit(f"Missing admission evidence reference for {key}.")
+    try:
+        expiry = datetime.fromisoformat(records["expiresAt"].replace("Z", "+00:00"))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        sys.exit("Admission evidence requires an ISO 8601 expiresAt with time zone.")
+    if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
+        sys.exit("Admission evidence must have a future expiry with time zone.")
+    if records.get("releaseSha256") != release_fingerprint(args):
+        sys.exit("Admission evidence does not match the installed release manifest and hooks.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("policy", choices=("open", "closed"))
+    parser.add_argument("policy", choices=("open", "closed", "fingerprint"),
+                        help="fingerprint prints the installed release SHA-256 without changing admission")
     parser.add_argument("--context", required=True)
+    parser.add_argument("--evidence", type=Path, help="private release evidence JSON required to open")
     parser.add_argument("--namespace", default=NAMESPACE, help="namespace of the workstation app release")
     args = parser.parse_args()
     if not args.namespace:
         parser.error("--namespace must name the workstation app release namespace")
+    if args.policy == "fingerprint":
+        print(release_fingerprint(args))
+        return
     helm = ["helm", "get", "values", "app", "--kube-context", args.context, "-n", args.namespace, "--all", "-o", "json"]
     values = json.loads(subprocess.check_output(helm))
     if (values.get("environment") != "production" or values.get("production", {}).get("runtimeAdmission") is not True
@@ -49,6 +96,7 @@ def main():
     opened = args.policy == "open"
     if opened:
         require_public_policy(values)
+        require_evidence(args, values)
         marker = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": CONFIG, "namespace": args.namespace},
                   "data": {"qualified": "true"}}
         subprocess.run(kube + ["apply", "--server-side", "--field-manager=workstation-admission", "-f", "-"],

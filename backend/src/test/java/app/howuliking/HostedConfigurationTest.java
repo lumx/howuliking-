@@ -11,6 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
 class HostedConfigurationTest {
+    private static final String VERIFIED = "jdbc:postgresql://pgdog.fixture:6432/howuliking?"
+            + "sslmode=verify-full&sslrootcert=/run/db-tls/root.crt&options=-c%20pgdog.role%3Dprimary";
     private final ApplicationContextRunner context = new ApplicationContextRunner()
             .withUserConfiguration(HostedConfiguration.class)
             .withPropertyValues(
@@ -76,10 +78,54 @@ class HostedConfigurationTest {
     }
 
     @Test
+    void observationOnlyWorkerCannotApplyHoldsForFlagsOrExhaustedChecks() {
+        var guard = new ContainerProfileGuard();
+        var app = new SpringApplication(HowULikingApplication.class);
+        var env = new MockEnvironment().withProperty("spring.datasource.url", VERIFIED)
+                .withProperty("rating.moderation.async", "true")
+                .withProperty("rating.moderation.observe-only", "true");
+        env.setActiveProfiles("prod", "deployed", "moderation-worker");
+        assertThatCode(() -> guard.postProcessEnvironment(env, app)).doesNotThrowAnyException();
+        for (String action : new String[]{"auto-remove", "hold-exhausted"}) {
+            env.setProperty("rating.moderation." + action, "true");
+            assertThatCode(() -> guard.postProcessEnvironment(env, app)).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Observation-only");
+            env.setProperty("rating.moderation." + action, "false");
+        }
+        env.setProperty("rating.moderation.observe-only", "false");
+        env.setProperty("rating.moderation.auto-remove", "true");
+        env.setProperty("rating.moderation.hold-exhausted", "true");
+        assertThatCode(() -> guard.postProcessEnvironment(env, app)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void deployedDatabaseRequiresVerifiedTlsBeforePoolStartup() {
+        var guard = new ContainerProfileGuard();
+        var app = new SpringApplication(HowULikingApplication.class);
+        var env = new MockEnvironment();
+        env.setActiveProfiles("prod", "deployed", "workstation-synthetic");
+        assertThatCode(() -> guard.postProcessEnvironment(env, app)).isInstanceOf(IllegalStateException.class);
+        for (String query : new String[]{"", "sslmode=require", "sslmode=disable", "sslmode=verify-ca",
+                "sslmode=verify-full&sslmode=disable", "sslmode=disable&sslmode=verify-full",
+                "sslmode=verify-full&sslfactory=custom", "sslmode=verify-full&sslhostnameverifier=custom",
+                "sslmode=verify-full&service=other", "other=sslmode=verify-full"}) {
+            env.setProperty("spring.datasource.url", "jdbc:postgresql://db.fixture/app?password=synthetic&" + query);
+            assertThatCode(() -> guard.postProcessEnvironment(env, app)).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("verify-full").hasMessageNotContaining("synthetic");
+        }
+        env.setProperty("spring.datasource.url", VERIFIED);
+        assertThatCode(() -> guard.postProcessEnvironment(env, app)).doesNotThrowAnyException();
+        env.setProperty("spring.datasource.hikari.jdbc-url", "jdbc:postgresql://pgdog:6432/app");
+        assertThatCode(() -> guard.postProcessEnvironment(env, app)).isInstanceOf(IllegalStateException.class);
+        env.setActiveProfiles("dev", "deployed", "workstation-synthetic");
+        assertThatCode(() -> guard.postProcessEnvironment(env, app)).doesNotThrowAnyException();
+    }
+
+    @Test
     void containerRequiresExactlyOneHostedProfileAndLocalStillAllowsHttp() {
         var guard = new ContainerProfileGuard();
         var application = new SpringApplication(HowULikingApplication.class);
-        var environment = new MockEnvironment();
+        var environment = new MockEnvironment().withProperty("spring.datasource.url", VERIFIED);
         for (String[] profiles : new String[][]{{"container"}, {"container", "local"},
                 {"container", "dev", "prod", "deployed"}, {"container", "dev", "deployed", "local"}}) {
             environment.setActiveProfiles(profiles);

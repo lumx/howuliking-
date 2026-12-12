@@ -27,9 +27,24 @@ jest.doMock("expo-linking", () => ({ unwrapDevLaunchURL: url => {
     const link = new URL(url);
     return link.searchParams.get('__expo_url') ?? (link.hostname === 'expo-development-client' ? link.searchParams.get('url') ?? '' : url);
   } }));
-jest.doMock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
+jest.doMock("expo-crypto", () => {
+  class Key {
+    static async generate() { return new Key(); }
+    static async import() { return new Key(); }
+    async encoded() { return 'test-key'; }
+  }
+  return {
+    AESKeySize: { AES256: 256 },
+    AESEncryptionKey: Key,
+    AESSealedData: { fromCombined: combined => ({ combined }) },
+    aesEncryptAsync: async bytes => ({ combined: async () => Buffer.from(bytes).toString('base64') }),
+    aesDecryptAsync: async sealed => Uint8Array.from(Buffer.from(sealed.combined, 'base64')),
+    randomUUID: () => crypto.randomUUID(),
+  };
+});
 jest.doMock("react-native", () => ({ Platform: { OS: 'android' } }));
 const { interruptedPicker, recoveredPhoto, clearPicker, hasExplicitLaunchPath, pickForEditor } = require('../src/picker-recovery.ts');
+const { encryptedStorage } = require('../src/secure-local-storage.ts');
 test('recovery consumes one native result and attaches it only to the recorded owner, screen and draft', async () => {
   storage.set(key, '{broken');
   assert.equal(await interruptedPicker(), undefined);
@@ -47,8 +62,9 @@ test('recovery consumes one native result and attaches it only to the recorded o
   assert.equal(storage.size, 0);
   await pickForEditor('B', { screen: '/new-round', draft: 'other', templateId: 'requested-template' }, async () => {
     assert.equal(await interruptedPicker(), undefined);
-    assert.equal(JSON.parse(storage.get(key)).owner, 'B');
-    assert.equal(JSON.parse(storage.get(key)).templateId, 'requested-template');
+    const stored = JSON.parse(await encryptedStorage.getItem(key));
+    assert.equal(stored.owner, 'B');
+    assert.equal(stored.templateId, 'requested-template');
     return asset;
   });
   assert.equal(storage.size, 0);
@@ -63,7 +79,7 @@ test('setup fields and a friend link survive a canceled chooser on the same acco
     assert.doesNotMatch(snapshot[0], /Synthetic account|@sample|synthetic-token/);
     return asset;
   });
-  assert.equal(secureStorage.size, 0);
+  assert.equal(secureStorage.has(profileKey), false);
   storage.set(key, snapshot[0]);
   secureStorage.set(profileKey, snapshot[1]);
   pending = { canceled: true, assets: null };
@@ -75,7 +91,7 @@ test('setup fields and a friend link survive a canceled chooser on the same acco
   assert.deepEqual(restored.profile, draft);
   assert.doesNotMatch(storage.get(key), /synthetic-token/);
   await clearPicker(id);
-  assert.equal(secureStorage.size, 0);
+  assert.equal(secureStorage.has(profileKey), false);
   pending = asset;
 });
 

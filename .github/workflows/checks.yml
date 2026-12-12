@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 3 * * 1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,7 +50,7 @@ jobs:
             if git diff --quiet "$BASE" HEAD -- apps/mobile/modules apps/mobile/plugins \
                 'apps/mobile/app.*' 'apps/mobile/*.config.*' apps/mobile/assets apps/mobile/firebase.json apps/mobile/eas.json \
                 apps/mobile/package.json packages package.json pnpm-lock.yaml pnpm-workspace.yaml \
-                .npmrc patches .github/workflows/checks.yml; then
+                .npmrc patches scripts/ci .github/workflows/checks.yml; then
               native=false
             else
               status=$?
@@ -120,8 +122,35 @@ jobs:
         if: matrix.platform == 'ios'
         working-directory: apps/mobile
         run: pnpm exec expo run:ios --device generic --configuration Debug --no-bundler --output "$RUNNER_TEMP/simulator"
+      - run: scripts/ci/install-trivy
+      - name: Scan native runtime dependencies
+        env:
+          NATIVE_LOCK_DIR: ${{ runner.temp }}/native-lock
+          PLATFORM: ${{ matrix.platform }}
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2
+        run: |
+          set -euo pipefail
+          mkdir -p "$NATIVE_LOCK_DIR"
+          if [[ "$PLATFORM" == android ]]; then
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            (cd apps/mobile/android && ./gradlew --init-script "$GITHUB_WORKSPACE/scripts/ci/native-lock.gradle" \
+              :app:dependencies --configuration debugRuntimeClasspath --write-locks -PreactNativeArchitectures=x86_64) \
+              | tee "$RUNNER_TEMP/gradle-resolution.log"
+            if grep -q ' FAILED$' "$RUNNER_TEMP/gradle-resolution.log"; then
+              echo "Incomplete Android dependency resolution" >&2
+              exit 1
+            fi
+            test -s "$NATIVE_LOCK_DIR/gradle.lockfile"
+            analyzer=gradle
+          else
+            cp apps/mobile/ios/Podfile.lock "$NATIVE_LOCK_DIR/"
+            analyzer=cocoapods
+          fi
+          "$RUNNER_TEMP/trivy/trivy" fs --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null \
+            --list-all-pkgs --format json --output "$RUNNER_TEMP/native.json" "$NATIVE_LOCK_DIR"
+          python3 scripts/ci/verify-native-trivy.py "$analyzer" "$RUNNER_TEMP/native.json"
   verify:
-    needs: [backend, mobile, native, release]
+    needs: [backend, mobile, native, release, security]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -133,10 +162,11 @@ jobs:
           MOBILE: ${{ needs.mobile.result }}
           RELEASE: ${{ needs.release.result }}
           NATIVE: ${{ needs.native.result }}
+          SECURITY: ${{ needs.security.result }}
           BUILD_NATIVE: ${{ needs.mobile.outputs.native }}
         run: |
-          echo "Backend $BACKEND, mobile $MOBILE, release $RELEASE, native $NATIVE"
-          [[ "$BACKEND" == success && "$MOBILE" == success && "$RELEASE" == success ]]
+          echo "Backend $BACKEND, mobile $MOBILE, release $RELEASE, native $NATIVE, security $SECURITY"
+          [[ "$BACKEND" == success && "$MOBILE" == success && "$RELEASE" == success && "$SECURITY" == success ]]
           case "$BUILD_NATIVE/$NATIVE" in
             true/success|false/skipped) ;;
             *) exit 1 ;;
@@ -163,3 +193,68 @@ jobs:
         env:
           WORKSTATION_REQUIRE_ANDROID_TOOLS: "1"
         run: ./scripts/dev release:check
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_VERSION: '8.30.1'
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: |
+            pom.xml
+            backend/pom.xml
+            backend/.mvn/wrapper/maven-wrapper.properties
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install JavaScript dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Audit pnpm dependencies
+        run: pnpm audit --audit-level=low
+      - name: Install verified gitleaks
+        env:
+          ARCHIVE: gitleaks_${{ env.GITLEAKS_VERSION }}_linux_x64.tar.gz
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/$ARCHIVE"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$ARCHIVE" \
+            --output "$archive"
+          printf '%s  %s\n' "$GITLEAKS_SHA256" "$archive" | sha256sum --check --status
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" version
+      - name: Scan repository history for secrets
+        run: |
+          "$RUNNER_TEMP/gitleaks/gitleaks" git \
+            --redact \
+            --no-banner \
+            --config .github/gitleaks.toml \
+            --log-opts='--all'
+      - name: Package every Maven module
+        run: backend/mvnw --batch-mode --no-transfer-progress -f pom.xml -DskipTests package
+      - run: scripts/ci/install-trivy
+      - name: Scan packaged Maven artifacts and assert coverage
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2
+          TRIVY_JAVA_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-java-db:1
+        run: python3 scripts/ci/scan-maven.py "$RUNNER_TEMP/trivy/trivy"
+      - name: Audit locked CPU and GPU Python wheels
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2
+        run: python3 scripts/ci/scan-python-locks.py "$RUNNER_TEMP/trivy/trivy"

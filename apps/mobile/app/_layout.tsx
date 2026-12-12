@@ -104,7 +104,7 @@ function ForegroundPush() {
 }
 
 function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundColor: string }) {
-  const { accountBoundary, sessionAccountId, sessionId, user, demoMode, signOutUnconfirmed, dismissSignOutWarning } = useSession();
+  const { accountBoundary, sessionAccountId, sessionId, user, demoMode, signOutUnconfirmed, signOutRetryInMemory, dismissSignOutWarning } = useSession();
   const [taps, setTaps] = useState<NotificationTap[]>([]);
   const previousAccount = useRef(sessionAccountId);
   const explicitLaunch = useRef<Promise<boolean>>(undefined);
@@ -186,8 +186,11 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
           </RoundUploadProvider>
         </ProductAnalyticsProvider>
       </DataProvider>
-      {signOutUnconfirmed && <AppDialog title="Signed out on this device"
-        message="We couldn’t confirm that the server ended your session." closeLabel="Done" onClose={dismissSignOutWarning} />}
+      {signOutUnconfirmed && <AppDialog title={sessionId ? "Previous sign-out incomplete" : "Signed out on this device"}
+        message={signOutRetryInMemory
+          ? "Your previous session may still be active. This device couldn’t save the retry. Sign in again with the same account before closing the app, or contact support."
+          : "We couldn’t confirm that your previous session ended on the server. Sign in again with the same account to retry. If this keeps happening, contact support."}
+        closeLabel="Done" onClose={dismissSignOutWarning} />}
     </>
   );
 }

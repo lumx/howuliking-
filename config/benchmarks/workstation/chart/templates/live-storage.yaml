@@ -10,10 +10,14 @@ spec:
     metadata: {labels: {app: storage}}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: storage
           image: {{ .Values.images.storage }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "bench.storageEntrypoint" . | nindent 12 }}
           resources: {{- toYaml .Values.resources.storage | nindent 12 }}
           args:
             - mini

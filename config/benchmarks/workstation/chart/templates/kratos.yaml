@@ -15,12 +15,20 @@ spec:
         checksum/config: {{ list (.Files.Get "files/kratos.yaml") (.Files.Get "files/identity.schema.json") (.Files.Get "files/claims.jsonnet") (include "app.courierTemplateData" .) | join "" | sha256sum }}
     spec:
       automountServiceAccountToken: false
-      securityContext: {fsGroup: 101}
+      securityContext:
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
       initContainers:
       - name: migrate-identities
         image: {{ .Values.images.kratos }}
         resources: {{- toYaml (index .Values.resources "init") | nindent 10 }}
         args: [migrate, sql, -e, --yes, --config, /etc/kratos/kratos.yaml]
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 10000
+          runAsGroup: 101
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
         {{- if $live }}
         env:
           {{- range $key := list "DSN" "COURIER_SMTP_CONNECTION_URI" }}
@@ -44,6 +52,12 @@ spec:
           image: {{ .Values.images.kratos }}
           resources: {{- toYaml (index .Values.resources "kratos") | nindent 12 }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10000
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           args: [serve, --watch-courier, --sqa-opt-out, --config, /etc/kratos/kratos.yaml]
           readinessProbe: {httpGet: {port: 4434, path: /health/ready}}
           env:

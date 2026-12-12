@@ -1,0 +1,12 @@
+// Generate a scanner input for the exact Android runtime resolved by this build.
+// Keep the lock in the runner's temp directory, outside the Expo project.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.dependencyLocking.lockFile.set(new File(System.getenv('NATIVE_LOCK_DIR'), 'gradle.lockfile'))
+        project.configurations.configureEach { configuration ->
+            if (configuration.name == 'debugRuntimeClasspath') {
+                configuration.resolutionStrategy.activateDependencyLocking()
+            }
+        }
+    }
+}

@@ -13,11 +13,15 @@ spec:
         checksum/config: {{ list (tpl (.Files.Get "files/nginx.conf") .) (.Files.Get "files/ingress.sh") | join "" | sha256sum }}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: ingress
           image: {{ .Values.images.nginx }}
           resources: {{- toYaml (index .Values.resources "ingress") | nindent 12 }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "bench.rootEntrypoint" "nginx" | nindent 12 }}
           command: [sh, /bench/ingress.sh]
           startupProbe: {tcpSocket: {port: 18443}, periodSeconds: 2, failureThreshold: 30}
           livenessProbe: {tcpSocket: {port: 18443}, periodSeconds: 15, timeoutSeconds: 3, failureThreshold: 4}

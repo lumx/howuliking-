@@ -49,7 +49,11 @@ public class SessionRevocations {
             throw new ApiFailure(HttpStatus.CONFLICT, "SESSION_REVOCATION_UNAVAILABLE",
                     "This access token is missing session revocation information.");
         }
-        UUID account = CurrentAccount.id();
+        revoke(CurrentAccount.id(), session, retainUntil);
+    }
+
+    @Transactional
+    void revoke(UUID account, UUID session, OffsetDateTime retainUntil) {
         // Registration holds a shared account lock through its revocation check and write.
         jdbc.sql("select id from accounts where id = :account for update")
                 .param("account", account).query(UUID.class).optional();
@@ -61,7 +65,7 @@ public class SessionRevocations {
                 values (:account, :session, :expiry)
                 on conflict (account_id, session_id) do update
                     set expires_at = greatest(api_session_revocations.expires_at, excluded.expires_at)
-                """).param("account", CurrentAccount.id()).param("session", session).param("expiry", retainUntil).update();
+                """).param("account", account).param("session", session).param("expiry", retainUntil).update();
     }
 
     @Scheduled(fixedDelay = 3_600_000, initialDelay = 3_600_000)

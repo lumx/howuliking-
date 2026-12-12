@@ -21,9 +21,11 @@ spec:
         sender-mode: {{ ternary "firebase" "subscriptions-only" $firebase | quote }}
         {{- end }}
     spec:
-      {{- if .Values.monitoring.enabled }}
-      securityContext: {fsGroup: 10001}
-      {{- end }}
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+        {{- if .Values.monitoring.enabled }}
+        fsGroup: 10001
+        {{- end }}
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
       {{- if not $live }}
@@ -36,6 +38,8 @@ spec:
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
             seccompProfile: {type: RuntimeDefault}
@@ -47,6 +51,9 @@ spec:
           envFrom: [{secretRef: {name: app-sender}}]
           {{- end }}
           env:
+            {{- if and $live $firebase .Values.production.redisTls }}
+            {{- include "app.redisTls" "sender" | nindent 12 }}
+            {{- end }}
             - {name: NOTIFICATION_CONCURRENT_BATCHES, value: {{ .Values.sender.concurrentBatches | quote }}}
             - {name: NOTIFICATION_DB_POOL_SIZE, value: {{ .Values.sender.pool | quote }}}
             {{- if $live }}

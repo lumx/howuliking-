@@ -17,8 +17,10 @@ spec:
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 250
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
       {{- if $ca }}
-      securityContext: {fsGroup: 10001}
+        fsGroup: 10001
       initContainers:
         - name: origin-ca
           image: {{ $image | quote }}
@@ -30,6 +32,8 @@ spec:
               keytool -importcert -noprompt -trustcacerts -alias privacy-origin -keystore /run/privacy-tls/cacerts -storepass changeit -file /run/privacy-ca/root.crt
           securityContext:
             runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
             seccompProfile: {type: RuntimeDefault}
@@ -46,6 +50,8 @@ spec:
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
             seccompProfile: {type: RuntimeDefault}

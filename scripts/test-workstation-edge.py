@@ -216,7 +216,8 @@ server {
 
         command = [
             engine, "run", "--detach", "--name", name, "--pull=missing",
-            "--network", "none", "--read-only",
+            "--network", "none", "--read-only", "--security-opt", "no-new-privileges",
+            "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL",
             "--tmpfs", "/run:rw,noexec,nosuid,size=1m",
             "--tmpfs", "/var/cache/nginx:rw,noexec,nosuid,size=8m",
             "--mount", f"type=bind,src={temp / 'nginx.conf'},dst=/etc/nginx/nginx.conf,readonly",
@@ -314,6 +315,17 @@ server {
             fetch(engine, name, admin, identity, 403, port=9443, method="PATCH", request_headers=admin_headers)
             fetch(engine, name, admin, "/admin/identities", 404, port=9443, request_headers=admin_headers)
             fetch(engine, name, admin, identity + "?include_credential=password", 404, port=9443, request_headers=admin_headers)
+            session = identity.replace("identities", "sessions")
+            lookup = session + "?expand=identity"
+            for host in (api, auth):
+                fetch(engine, name, host, lookup, 404, request_headers=admin_headers)
+            fetch(engine, name, admin, lookup, 403, port=9443)
+            _, headers, _ = fetch(engine, name, admin, lookup, 200, port=9443, request_headers=admin_headers)
+            expect_cache(headers, private)
+            fetch(engine, name, admin, session, 200, port=9443, method="DELETE", request_headers=admin_headers)
+            for path in ("/admin/sessions", session, session + "?expand=devices", lookup + "&extra=1"):
+                fetch(engine, name, admin, path, 404, port=9443, request_headers=admin_headers)
+            fetch(engine, name, admin, lookup, 404, port=9443, method="DELETE", request_headers=admin_headers)
             archive = "/privacy-exports/12345678-1234-abcd-0000-123456789abc.zip"
             fetch(engine, name, api, archive, 404)
             fetch(engine, name, auth, archive, 404)

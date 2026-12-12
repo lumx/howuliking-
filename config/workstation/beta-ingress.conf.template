@@ -121,5 +121,18 @@ server {
         proxy_set_header Content-Length "";
         proxy_pass http://identity_admin;
     }
+    location ~ "^/admin/sessions/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$" {
+        include /run/beta-secrets/admin-authorization.conf;
+        set $session_request "$request_method:$args";
+        if ($session_request !~ "^(GET:expand=identity|DELETE:)$") { return 404; }
+        limit_except GET DELETE { deny all; }
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "private, no-store" always;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Host $host;
+        proxy_set_header Content-Length "";
+        proxy_pass http://identity_admin;
+    }
     location / { return 404; }
 }

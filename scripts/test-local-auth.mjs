@@ -497,7 +497,19 @@ try {
     assert.equal(signedOutFlow.refresh, false);
     const signedOutCode = await completeCodeFlow(`/self-service/login?flow=${signedOutFlow.id}`,
       { identifier: email }, emailSubjects.login);
-    assert.equal((await revoke(signedOutCode.session_token)).status, 204);
+    // Complete a lost sign-out using a new email-code session for the same identity.
+    const previousAccess = await bearer(signedOutCode.session_token);
+    const recoveryAccess = await bearer(signedIn.session_token);
+    const recovery = '/v1/me/session-revocations';
+    await jsonRequest(recovery, recoveryAccess, 404, 'POST', { sessionId: signedIn.session.id });
+    await jsonRequest(recovery, recoveryAccess, 404, 'POST', { sessionId: voter.session.id });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await jsonRequest(recovery, recoveryAccess, 204, 'POST', { sessionId: signedOutCode.session.id });
+    }
+    assert.equal((await profile(previousAccess)).status, 403);
+    assert.equal((await provider('/sessions/whoami', { token: signedOutCode.session_token })).status, 401);
+    assert.equal((await profile(recoveryAccess)).status, 200);
+    assert.equal((await provider('/sessions/whoami', { token: voter.session_token })).status, 200);
     const gdprFlow = await provider(gdprLoginPath, { token: signedIn.session_token }).then((response) => response.json());
     assert.equal(gdprFlow.refresh, true);
     const gdprSession = await completeCodeFlow(`/self-service/login?flow=${gdprFlow.id}`,

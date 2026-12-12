@@ -34,6 +34,8 @@ Integration tests share the PostgreSQL and S3Mock image recipes with Compose. Ke
 
 ### Local photo moderation
 
+Refresh OpenModerate and PP-OCR wheel pins with `python3 scripts/lock-moderation.py` using Python 3.11+ and uv. Review all four lock diffs and run `python3 scripts/ci/scan-python-locks.py trivy` with an up-to-date database. CPU locks include Linux amd64 and arm64 wheels. GPU locks target Linux amd64 with `TORCH_WHEEL=cu132` or `OCR_DEVICE=cuda`. Rebuild on the Linux workstation and verify model health and synthetic inference for each selected device.
+
 Run `./scripts/dev moderation:up` to start OpenModerate. A running Compose API switches to its private endpoint, and subsequent `./scripts/dev up` calls keep it enabled. Check `curl --fail http://127.0.0.1:8000/health` and wait for `model_loaded` before uploading. The first image build downloads the model. Run `./scripts/dev moderation:down` to restore the local JPEG-only path. Stopping the full stack also resets moderation for the next startup. For host debugging, set `RATING_MODERATION_URL=http://127.0.0.1:8000` and the matching API key before starting the debugger. [OpenModerate server documentation](https://github.com/karammm/openmoderate-image-moderation/blob/v1.1.6/docs/guide/server.md)
 
 ## Review the local app

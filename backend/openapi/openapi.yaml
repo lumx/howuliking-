@@ -361,6 +361,22 @@ paths:
           description: "Revoked the API session represented by the bearer token"
         default:
           "$ref": "#/components/responses/Problem"
+  "/v1/me/session-revocations":
+    post:
+      tags: ["Accounts"]
+      operationId: "revokePreviousSession"
+      description: "Finish a pending sign-out after a new email-code login. Only a different session belonging to this account can be revoked."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreviousSession"
+      responses:
+        "204":
+          description: "The previous session has been revoked at the API and identity provider"
+        default:
+          $ref: "#/components/responses/Problem"
   "/v1/me/terms":
     put:
       tags:
@@ -2367,6 +2383,13 @@ components:
         - "id"
         - "displayName"
         - "username"
+    PreviousSession:
+      type: object
+      required: [sessionId]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
     TermsAcceptance:
       type: "object"
       properties:

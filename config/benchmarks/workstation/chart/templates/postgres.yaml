@@ -12,11 +12,14 @@ spec:
     metadata: {labels: {app: {{ $name }}}}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: postgres
           image: {{ $.Values.images.postgres }}
           resources: {{- toYaml (index $.Values.resources "postgres") | nindent 12 }}
           imagePullPolicy: IfNotPresent
+          securityContext: {allowPrivilegeEscalation: false}
           {{- if eq $name "standby" }}
           command: [sh, /bench/standby.sh]
           {{- end }}

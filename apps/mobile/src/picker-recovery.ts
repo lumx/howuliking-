@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import * as SecureStore from 'expo-secure-store';
 import { unwrapDevLaunchURL } from 'expo-linking';
@@ -6,6 +5,7 @@ import { randomUUID } from 'expo-crypto';
 import { Platform } from 'react-native';
 import { profileReturnPath } from './auth-return.ts';
 import { isPhotoFrame, type PhotoFrame } from './photo-framing.ts';
+import { encryptedStorage } from './secure-local-storage.ts';
 
 export type ProfilePickerScreen = '/edit-profile' | '/(auth)/profile-setup';
 export type ProfilePickerDraft = {
@@ -55,7 +55,7 @@ function parse(value: string | null) {
 }
 
 async function read(): Promise<Intent | undefined> {
-  const stored = parse(await AsyncStorage.getItem(key));
+  const stored = parse(await encryptedStorage.getItem(key));
   if (stored && typeof stored.id === 'string' && typeof stored.owner === 'string' &&
       ['/new-round', '/edit-profile', '/(auth)/profile-setup'].includes(stored.screen)) return {
     id: stored.id, owner: stored.owner, screen: stored.screen,
@@ -89,7 +89,7 @@ export async function pickForEditor(owner: string, target: PickerTarget, pick: (
       await ImagePicker.getPendingResultAsync();
       const { screen } = target;
       const previous = await read();
-      if (previous) await AsyncStorage.removeItem(key);
+      if (previous) await encryptedStorage.removeItem(key);
       if (previous && previous.screen !== '/new-round') await SecureStore.deleteItemAsync(profileKey);
       if (screen !== '/new-round') {
         const { name, username, redirect, previousPhoto, previousFrame } = target.profile;
@@ -101,7 +101,7 @@ export async function pickForEditor(owner: string, target: PickerTarget, pick: (
       const draft = screen === '/new-round' ? target.draft : undefined;
       const templateId = screen === '/new-round' ? target.templateId : undefined;
       try {
-        await AsyncStorage.setItem(key, JSON.stringify({ owner, screen, draft, templateId, id }));
+        await encryptedStorage.setItem(key, JSON.stringify({ owner, screen, draft, templateId, id }));
       } catch (cause) {
         if (screen !== '/new-round') await SecureStore.deleteItemAsync(profileKey);
         throw cause;
@@ -125,7 +125,7 @@ export function interruptedPicker() {
     const uri = result && 'assets' in result ? result.assets?.[0]?.uri : undefined;
     const canceled = result && 'canceled' in result ? result.canceled : undefined;
     const recovered = { ...intent, recovered: true, uri, canceled };
-    await AsyncStorage.setItem(key, JSON.stringify(recovered));
+    await encryptedStorage.setItem(key, JSON.stringify(recovered));
     return recovered;
   }).finally(() => { restoring = undefined; });
   return restoring;
@@ -135,7 +135,7 @@ export async function clearPicker(id: string) {
   await exclusive(async () => {
     const intent = await read();
     if (intent?.id !== id) return;
-    await AsyncStorage.removeItem(key);
+    await encryptedStorage.removeItem(key);
     if (intent.screen !== '/new-round') await SecureStore.deleteItemAsync(profileKey);
   });
 }

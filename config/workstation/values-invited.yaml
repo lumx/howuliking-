@@ -8,7 +8,10 @@ resources:
 privateBetaModeration:
   observeOnly: true
   singleOwner: true
+asyncModeration:
+  autoRemove: false
 production:
+  publicAdmission: false
   senderReplicas: 1
   senderMode: subscriptions-only
   runtimeAdmission: true

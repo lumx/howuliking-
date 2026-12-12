@@ -147,6 +147,8 @@ export const api = {
     const client = new DataExportsApi(createApiConfiguration({ sessionId }));
     return (await client.downloadDataExportRaw({ id, xDataExportToken: token }, { signal })).raw;
   },
+  revokePreviousSession: (sessionId: string, previousId: string) =>
+    clients(sessionId).accounts.revokePreviousSession({ previousSession: { sessionId: previousId } }),
   revokeSession: (logoutToken: string, signal: AbortSignal) =>
     new AccountsApi(signOutConfiguration(logoutToken)).revokeCurrentSession({ signal }),
 

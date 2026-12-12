@@ -145,6 +145,55 @@ def public(admission="closed", play_cert=None, rehearsal_cert=CERT):
         probe("Admin route denied on " + base, base + "/admin/identities", 404)
 
 
+def verify_moderation(values, name, container):
+    beta = values["privateBetaModeration"]
+    worker = values["asyncModeration"]
+    public = values["production"].get("publicAdmission", False)
+    observe = beta["observeOnly"]
+    require(not (observe and (public or worker["autoRemove"])),
+            "Observation-only moderation conflicts with automatic removal or public admission")
+    expected = {"ASYNC": worker["enabled"], "OBSERVE_ONLY": observe}
+    if name == "api":
+        expected["SINGLE_OWNER"] = beta["singleOwner"]
+        if observe:
+            expected["ENFORCEMENT_ENABLED"] = False
+    else:
+        expected["AUTO_REMOVE"] = worker["autoRemove"]
+        expected["HOLD_EXHAUSTED"] = public
+    env = {entry["name"]: entry.get("value") for entry in container["env"]}
+    for key, value in expected.items():
+        require(env.get("RATING_MODERATION_" + key) == str(value).lower(),
+                f"{name} moderation setting {key} differs from the release")
+
+
+def verify_redis_tls(name, container):
+    # Compare references and public settings only. Never fetch credential values.
+    env = {entry["name"]: entry for entry in container["env"]}
+    if name == "redis":
+        role, password = "probe", "REDISCLI_AUTH"
+        args = container["args"]
+        for flag, value in (("--port", "0"), ("--tls-port", "6379"), ("--aclfile", "/run/redis/users.acl")):
+            require(args.count(flag) == 1 and args[args.index(flag) + 1:args.index(flag) + 2] == [value],
+                    "Redis listener or ACL configuration differs from the secure release")
+    elif name == "redis-exporter":
+        role, password = "metrics", "REDIS_PASSWORD"
+        require(env.get("REDIS_ADDR", {}).get("value") == "rediss://redis:6379"
+                and env.get("REDIS_USER", {}).get("value") == role
+                and env.get("REDIS_EXPORTER_TLS_CA_CERT_FILE", {}).get("value") == "/run/redis-ca/redis-ca.crt",
+                "Redis exporter requires verified TLS and its monitoring account")
+    else:
+        role = {"api": "api", "moderation-worker": "moderation", "notification-service": "sender"}[name]
+        password = "REDIS_CLIENT_PASSWORD"
+        require(env.get("RATING_REDIS_URL", {}).get("value") == f"rediss://{role}:$(REDIS_CLIENT_PASSWORD)@redis:6379"
+                and env.get("SPRING_DATA_REDIS_SSL_ENABLED", {}).get("value") == "true"
+                and env.get("SPRING_DATA_REDIS_SSL_BUNDLE", {}).get("value") == "redis"
+                and env.get("SPRING_SSL_BUNDLE_PEM_REDIS_TRUSTSTORE_CERTIFICATE", {}).get("value")
+                == "file:/run/db-tls/redis-ca.crt", name + " requires its own Redis TLS connection")
+    ref = env.get(password, {}).get("valueFrom", {}).get("secretKeyRef", {})
+    require(ref.get("name") == "app-redis" and ref.get("key") == role + "-password",
+            name + " requires a dedicated Redis credential reference")
+
+
 def verify_store_site(values, play_cert):
     site = values["production"]
     origin = site.get("origin", {})
@@ -239,13 +288,32 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
                               capture_output=True, text=True, timeout=30)
     require(resolver.returncode == 0, "Could not derive the enabled workload set from Helm values")
     deployments = resolver.stdout.splitlines()
+    require(("moderation-worker" in deployments) == bool(moderation.get("enabled")),
+            "Moderation worker presence differs from the release")
+    tls_clients = set()
+    if site.get("redisTls"):
+        tls_clients = {"redis", "api"}
+        if monitoring:
+            tls_clients.add("redis-exporter")
+        if firebase:
+            tls_clients.add("notification-service")
+        if moderation.get("enabled"):
+            tls_clients.add("moderation-worker")
+        require(tls_clients.issubset(deployments), "Missing Redis TLS workload")
     for name in deployments:
         d = json.loads(command("Cannot read deployment " + name, k + ["get", "deployment", name, "-o", "json"]))
         desired, status = d["spec"]["replicas"], d.get("status", {})
+        if name in {"api", "moderation-worker"} or name in tls_clients:
+            containers = d["spec"]["template"]["spec"]["containers"]
+            main = next((c for c in containers if c["name"] == name), None)
+            require(main is not None, "Missing application container in " + name)
+            if name in {"api", "moderation-worker"}:
+                verify_moderation(values, name, main)
+            if name in tls_clients:
+                verify_redis_tls(name, main)
         if name == "api":
             require(desired == site["apiReplicas"], "API replica count differs from the Helm release")
-            api = next(c for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "api")
-            env = {entry["name"]: entry.get("value") for entry in api["env"]}
+            env = {entry["name"]: entry.get("value") for entry in main["env"]}
             require(env.get("SPRING_PROFILES_ACTIVE") == "prod", "Live API requires the production profile")
             require(env.get("RATING_PUSH_ENABLED") == str(firebase).lower(),
                     "API push activation differs from the Helm release")

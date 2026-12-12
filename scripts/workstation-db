@@ -51,19 +51,165 @@ psql_db postgres -c '\password howuliking_migrate' -c '\password howuliking_api'
 grants)
 psql_db howuliking_live <<'SQL'
 BEGIN;
+SELECT pg_advisory_xact_lock(6432, 12013);
+DO $body$
+BEGIN
+    IF pg_is_in_recovery() OR current_database() <> 'howuliking_live' OR
+       (SELECT datdba FROM pg_database WHERE datname=current_database()) <> 'howuliking_migrate'::regrole OR
+       shobj_description('howuliking_api'::regrole, 'pg_authid') IS DISTINCT FROM 'howuliking invited workstation'
+    THEN RAISE EXCEPTION 'Select the prepared workstation primary'; END IF;
+END $body$;
 SELECT 'howuliking.flyway_schema_history'::regclass;
-SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO howuliking_api',schemaname,tablename)
-FROM pg_tables WHERE schemaname='howuliking' AND tablename NOT IN ('flyway_schema_history','push_firebase_cooldowns') \gexec
-SELECT format('GRANT SELECT ON %I.%I TO howuliking_api',schemaname,viewname)
-FROM pg_views WHERE schemaname='howuliking' AND viewname NOT IN ('mobile_diagnostics_operator','product_export') \gexec
+-- Keep this list explicit. A newly migrated table is denied until its API use has
+-- been reviewed and added here. The old pg_tables loop silently granted every
+-- new table to the serving role.
+-- Preserve only a previous explicit opt-in via the analytics command.
+SELECT EXISTS (
+    SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+    WHERE c.oid='howuliking.product_export'::regclass
+      AND a.grantee='howuliking_api'::regrole AND a.privilege_type='SELECT'
+) AS keep_product_export \gset
+REVOKE ALL ON ALL TABLES IN SCHEMA howuliking FROM howuliking_api;
+\if :keep_product_export
+GRANT SELECT ON howuliking.product_export TO howuliking_api;
+\endif
+GRANT SELECT, INSERT, UPDATE ON TABLE
+    howuliking.account_action_budgets,
+    howuliking.account_deletions,
+    howuliking.accounts,
+    howuliking.activity_items,
+    howuliking.api_session_revocations,
+    howuliking.ballot_scores,
+    howuliking.ballots,
+    howuliking.blocks,
+    howuliking.creator_warnings,
+    howuliking.data_export_download_tokens,
+    howuliking.data_export_objects,
+    howuliking.data_exports,
+    howuliking.friend_group_members,
+    howuliking.friend_groups,
+    howuliking.friend_links,
+    howuliking.friend_requests,
+    howuliking.friendships,
+    howuliking.gdpr_support_cases,
+    howuliking.media_assets,
+    howuliking.media_upload_attempts,
+    howuliking.media_upload_buckets,
+    howuliking.media_uploads,
+    howuliking.mobile_diagnostics_batches,
+    howuliking.mobile_diagnostics_consent,
+    howuliking.moderation_appeal_access,
+    howuliking.moderation_enforcement_decisions,
+    howuliking.moderation_reviews,
+    howuliking.moderation_text_rule_revisions,
+    howuliking.notification_preferences,
+    howuliking.photo_shadow_decisions,
+    howuliking.product_consent,
+    howuliking.product_events,
+    howuliking.product_export_pending,
+    howuliking.product_push_receipts,
+    howuliking.push_devices,
+    howuliking.push_subscription_versions,
+    howuliking.report_review_access,
+    howuliking.reports,
+    howuliking.review_batches,
+    howuliking.review_events,
+    howuliking.round_invite_sends,
+    howuliking.round_questions,
+    howuliking.round_recipients,
+    howuliking.round_summaries,
+    howuliking.round_summary_work,
+    howuliking.rounds,
+    howuliking.template_favourites,
+    howuliking.template_questions,
+    howuliking.template_ratings,
+    howuliking.template_saves,
+    howuliking.template_shadow_decisions,
+    howuliking.template_stat_buckets,
+    howuliking.template_tag_memberships,
+    howuliking.template_use_contributions,
+    howuliking.templates
+    TO howuliking_api;
+GRANT SELECT, INSERT ON TABLE
+    howuliking.gdpr_case_amendments,
+    howuliking.notification_intents,
+    howuliking.template_copy_replays
+    TO howuliking_api;
+GRANT SELECT, UPDATE ON TABLE
+    howuliking.approved_photo_sweep,
+    howuliking.data_export_build_slot,
+    howuliking.template_ranking_refresh
+    TO howuliking_api;
+-- Include the cleanup performed by invoker-rights triggers and functions.
+GRANT DELETE ON TABLE
+    howuliking.account_action_budgets,
+    howuliking.activity_items,
+    howuliking.api_session_revocations,
+    howuliking.ballots,
+    howuliking.blocks,
+    howuliking.creator_warnings,
+    howuliking.data_export_download_tokens,
+    howuliking.data_export_objects,
+    howuliking.data_exports,
+    howuliking.friend_group_members,
+    howuliking.friend_groups,
+    howuliking.friend_links,
+    howuliking.friend_requests,
+    howuliking.friendships,
+    howuliking.gdpr_support_cases,
+    howuliking.media_assets,
+    howuliking.media_upload_attempts,
+    howuliking.media_upload_buckets,
+    howuliking.media_uploads,
+    howuliking.mobile_diagnostics_batches,
+    howuliking.mobile_diagnostics_consent,
+    howuliking.moderation_appeal_access,
+    howuliking.moderation_reviews,
+    howuliking.notification_preferences,
+    howuliking.product_consent,
+    howuliking.product_events,
+    howuliking.product_export_pending,
+    howuliking.product_push_receipts,
+    howuliking.push_deliveries,
+    howuliking.push_devices,
+    howuliking.reports,
+    howuliking.review_batches,
+    howuliking.round_recipients,
+    howuliking.round_summary_work,
+    howuliking.rounds,
+    howuliking.template_favourites,
+    howuliking.template_questions,
+    howuliking.template_ratings,
+    howuliking.template_saves,
+    howuliking.template_stat_buckets,
+    howuliking.template_tag_memberships,
+    howuliking.template_use_contributions,
+    howuliking.templates
+    TO howuliking_api;
+
+GRANT SELECT ON TABLE
+    howuliking.moderation_text_rule_starters,
+    howuliking.push_deliveries,
+    howuliking.template_tags,
+    howuliking.active_profiles,
+    howuliking.complete_profiles,
+    howuliking.measured_accounts,
+    howuliking.measured_ballots,
+    howuliking.measured_friend_links,
+    howuliking.measured_rounds,
+    howuliking.moderation_flagged_targets,
+    howuliking.moderation_holds,
+    howuliking.moderation_reviewable_flags,
+    howuliking.moderation_visible_templates,
+    howuliking.template_stat_deltas,
+    howuliking.visible_activity
+    TO howuliking_api;
 -- Public template reads acquire row locks through the filtered view.
-DO $grant$ BEGIN
-    IF to_regclass('howuliking.moderation_visible_templates') IS NOT NULL THEN
-        GRANT UPDATE (id) ON howuliking.moderation_visible_templates TO howuliking_api;
-    END IF;
-END $grant$;
+GRANT UPDATE (id) ON howuliking.moderation_visible_templates TO howuliking_api;
 GRANT SELECT, MAINTAIN ON howuliking.template_rankings TO howuliking_api;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA howuliking TO howuliking_api;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA howuliking FROM howuliking_api;
+GRANT USAGE ON SEQUENCE howuliking.round_summary_work_id_seq,
+    howuliking.gdpr_case_amendments_id_seq TO howuliking_api;
 COMMIT;
 SQL
 ;;

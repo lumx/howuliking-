@@ -11,10 +11,15 @@ spec:
       labels: {app: mailpit}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: mailpit
           image: {{ .Values.images.mailpit }}
           resources: {{- toYaml (index .Values.resources "mailpit") | nindent 12 }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           readinessProbe: {tcpSocket: {port: 1025}}
 {{- end }}

@@ -1,5 +1,4 @@
 import { useProductAnalytics } from '@/product-analytics';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -11,6 +10,7 @@ import { PhotoPreparationError } from '@/prepare-photo';
 import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepareUpload, prepareUploadFromFiles, RoundPhotoTransfers,
   stopPhotoTransfer, uploadPending } from '@/photo-uploads';
 import { clearPendingRoundUpload, clearRoundDraft, draftPhoto, readRoundDraft, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
+import { encryptedStorage } from '@/secure-local-storage';
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/round-delivery';
 import type { PhotoFrame } from '@/photo-framing';
 import type { PhotoOverlay } from '@/photo-overlays';
@@ -126,8 +126,8 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     let active = true;
     let checkingDelivery = false;
     void Promise.all([
-      demoMode ? clearPendingRoundUpload(accountId).then(() => null) : AsyncStorage.getItem(storageKey),
-      AsyncStorage.getItem(receiptKey).then(value => value ? JSON.parse(value) as SendReceipt : undefined).catch(() => undefined),
+      demoMode ? clearPendingRoundUpload(accountId).then(() => null) : encryptedStorage.getItem(storageKey),
+      encryptedStorage.getItem(receiptKey).then(value => value ? JSON.parse(value) as SendReceipt : undefined).catch(() => undefined),
     ]).then(async ([saved, savedReceipt]) => {
       if (!active) return;
       const pending = saved === null ? undefined : readPending(saved);
@@ -145,14 +145,14 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           if (!active || !isApiSessionCurrent(sessionId)) return;
           if (sent) {
             savedReceipt = { id: sent.id, title: sent.title };
-            await AsyncStorage.setItem(receiptKey, JSON.stringify(savedReceipt));
+            await encryptedStorage.setItem(receiptKey, JSON.stringify(savedReceipt));
             if (!active || !isApiSessionCurrent(sessionId)) return;
             await clearRoundDraft(accountId);
             if (!active || !isApiSessionCurrent(sessionId)) return;
             recovered = true;
           }
         }
-        await AsyncStorage.removeItem(storageKey);
+        await encryptedStorage.removeItem(storageKey);
         if (!active) return;
       }
       current.current = pending;
@@ -191,7 +191,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       }
     };
     const save = async (next: Pending) => {
-      pendingWrite.current = AsyncStorage.setItem(storageKey, JSON.stringify(next));
+      pendingWrite.current = encryptedStorage.setItem(storageKey, JSON.stringify(next));
       await pendingWrite.current;
       if (active()) current.current = next;
     };
@@ -303,10 +303,10 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
           if (!active()) return;
           const sent = status.roundId ? { id: status.roundId, title: pending.round.title } : undefined;
           if (sent) {
-            if (receiptKey) await AsyncStorage.setItem(receiptKey, JSON.stringify(sent)).catch(() => {});
+            if (receiptKey) await encryptedStorage.setItem(receiptKey, JSON.stringify(sent)).catch(() => {});
             await clearRoundDraft(accountId!);
           }
-          await AsyncStorage.removeItem(storageKey!);
+          await encryptedStorage.removeItem(storageKey!);
           discardUploadFiles(job!.key);
           if (active()) {
             diagnostic?.finish({ outcome: 'SUCCESS', traceId: reservationTraceId });
@@ -428,7 +428,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         },
       };
       await saveRoundDraft(accountId, draft);
-      await AsyncStorage.setItem(storageKey, JSON.stringify(next));
+      await encryptedStorage.setItem(storageKey, JSON.stringify(next));
       current.current = next;
       setShowReceipt(false);
       setProgress(preparing);
@@ -450,11 +450,11 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
         // A lost reservation or cancellation response must never resume the send on relaunch.
         if (next.id) void stopPhotoTransfer(next.id).catch(() => {});
         setProgress(cancellingSend);
-        await AsyncStorage.setItem(storageKey, JSON.stringify(next));
+        await encryptedStorage.setItem(storageKey, JSON.stringify(next));
         setJob(next);
         return;
       }
-      await AsyncStorage.removeItem(storageKey);
+      await encryptedStorage.removeItem(storageKey);
       current.current = undefined;
       discardUploadFiles(pending.key);
       setJob(undefined);
@@ -474,7 +474,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     rememberResult: async (sent) => {
       if (!receiptKey || !sessionId || !isApiSessionCurrent(sessionId)) return;
       setReceipt(sent);
-      await AsyncStorage.setItem(receiptKey, JSON.stringify(sent)).catch(() => {});
+      await encryptedStorage.setItem(receiptKey, JSON.stringify(sent)).catch(() => {});
     },
     retry: () => {
       if (Date.now() < retryAfter.current) return;
@@ -489,7 +489,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
     clearResult: () => {
       setReceipt(undefined);
       setShowReceipt(false);
-      if (receiptKey) void AsyncStorage.removeItem(receiptKey).catch(() => {});
+      if (receiptKey) void encryptedStorage.removeItem(receiptKey).catch(() => {});
     },
   }}>{children}</Context.Provider>;
 }

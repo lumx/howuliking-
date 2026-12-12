@@ -59,6 +59,6 @@ Run source checks in the checkout containing the change. Use the Linux workstati
 
 ## GitHub Actions
 
-[Checks](.github/workflows/checks.yml) runs on pull requests, pushes to `main` and manual dispatch. The `verify` gate requires backend, mobile and release checks. Changes to native build inputs or the workflow also require Android and iOS builds. Manual runs include both.
+[Checks](.github/workflows/checks.yml) runs on pull requests, pushes to `main`, manual dispatch and a weekly schedule. The `verify` gate requires backend, mobile, release and security checks. Security scans Git history with redaction, audits pnpm and checks packaged Java dependencies and all four moderation and OCR wheel locks for high and critical advisories. [Review the actual image bundles](docs/runbooks/releases.md#release-image-review) separately. Changes to native build inputs or the workflow also require Android and iOS builds. Native jobs also inventory the generated Gradle debug runtime and CocoaPods locks. Manual and weekly runs include both platforms.
 
 [Local auth smoke](.github/workflows/auth-smoke.yml) runs on demand and on pull requests changing that workflow. It uses disposable services. The owner handles [release and recovery](docs/runbooks/README.md).

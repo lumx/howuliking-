@@ -1,0 +1,11 @@
+title = "RateHim secret scan"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The iOS crash-consent preference is a local identifier, not a credential"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^apps/mobile/modules/crash-privacy/ios/CrashPrivacyModule\.swift$''']
+regexes = ['''howuliking\.crash-consent\.v1''']

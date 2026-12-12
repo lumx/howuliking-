@@ -28,6 +28,7 @@ spec:
       securityContext:
         fsGroup: 5000
         fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: glitchtip
           image: {{ .Values.images.glitchtip }}

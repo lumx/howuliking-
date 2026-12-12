@@ -1,3 +1,11 @@
+{{- define "app.redisTls" -}}
+- {name: REDIS_CLIENT_PASSWORD, valueFrom: {secretKeyRef: {name: app-redis, key: {{ . }}-password}}}
+- {name: RATING_REDIS_URL, value: "rediss://{{ . }}:$(REDIS_CLIENT_PASSWORD)@redis:6379"}
+- {name: SPRING_DATA_REDIS_SSL_ENABLED, value: "true"}
+- {name: SPRING_DATA_REDIS_SSL_BUNDLE, value: redis}
+- {name: SPRING_SSL_BUNDLE_PEM_REDIS_TRUSTSTORE_CERTIFICATE, value: "file:/run/db-tls/redis-ca.crt"}
+{{- end }}
+
 {{- define "bench.secret" -}}
 - name: {{ index . 0 }}
   valueFrom:
@@ -9,10 +17,34 @@
   image: {{ .Values.images.migrate }}
   resources: {{- toYaml .Values.resources.migrate | nindent 4 }}
   imagePullPolicy: IfNotPresent
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    allowPrivilegeEscalation: false
+    capabilities: {drop: [ALL]}
   env:
     - {name: RATING_MIGRATION_JDBC_URL, value: "jdbc:postgresql://postgres:5432/howuliking"}
     - {name: RATING_MIGRATION_USER, value: bench}
     {{- include "bench.secret" (list "RATING_MIGRATION_PASSWORD" "BENCH_DB_PASSWORD") | nindent 4 }}
+{{- end -}}
+
+{{- define "bench.rootEntrypoint" -}}
+runAsUser: 0
+runAsGroup: 0
+allowPrivilegeEscalation: false
+capabilities:
+  drop: [ALL]
+  add: [CHOWN, SETUID, SETGID{{ if eq . "nginx" }}, KILL{{ end }}]
+{{- end -}}
+
+{{- define "bench.storageEntrypoint" -}}
+runAsUser: 0
+runAsGroup: 0
+allowPrivilegeEscalation: false
+capabilities:
+  drop: [ALL]
+  add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID]
 {{- end -}}
 
 {{- define "bench.storageTLS" -}}

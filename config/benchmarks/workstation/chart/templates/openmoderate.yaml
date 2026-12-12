@@ -21,6 +21,7 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        runAsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
       {{- if $gpu }}
       runtimeClassName: {{ .Values.modelRuntime.runtimeClass | quote }}
