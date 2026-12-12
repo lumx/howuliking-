@@ -23,7 +23,7 @@ GRANT SELECT ON moderation_reviews, moderation_text_rule_revisions, moderation_t
 GRANT SELECT, UPDATE (text_moderation_result, text_moderation_at) ON rounds, templates TO howuliking_moderation;
 GRANT SELECT, UPDATE (moderation_result, moderation_due_at) ON media_assets TO howuliking_moderation;
 GRANT INSERT (owner_id,surface,target_id,revision,rule_revision),
-    UPDATE (state,lease,attempts,due_at,reason,evidence,reviewed_text,decided_at,appeal_until)
+    UPDATE (state,lease,hold_for_review,attempts,due_at,reason,evidence,reviewed_text,decided_at,appeal_until)
     ON moderation_reviews TO howuliking_moderation;
 GRANT INSERT (user_id,kind,entity_id) ON activity_items TO howuliking_moderation;
 GRANT SELECT (id, deleted_at) ON accounts TO howuliking_moderation;

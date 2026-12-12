@@ -22,6 +22,32 @@ class HostedConfigurationTest {
                     "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=https://auth.example.test/auth/v1/.well-known/jwks.json");
 
     @Test
+    void reservedContactDomainsCannotBecomePublicMailLinks() {
+        for (String placeholder : new String[]{"", "test@beta.TEST", "a@invalid", "a@anything.example.org",
+                "a@company.localhost", "a@example.net", "user@anything.example"}) {
+            assertThat(LinkPages.publicMailbox(placeholder)).isFalse();
+        }
+        assertThat(LinkPages.publicMailbox("privacy+requests@howuliking.org")).isTrue();
+    }
+
+    @Test
+    void publicPagesRequireConfiguredContactAndNotice() {
+        var pending = new LinkPages("", "help@example.test", "", "howuliking", "", "", "how u liking?", "");
+        for (var page : new org.springframework.web.servlet.ModelAndView[]{
+                pending.support(), pending.privacy(), pending.deleteAccount()}) {
+            assertThat(page.getModel().get("action")).isNull();
+            assertThat(page.getModel().get("description").toString()).contains("TODO");
+        }
+        assertThat(pending.privacy().getModel()).containsEntry("privacyReady", false);
+        var ready = new LinkPages("", "help@howuliking.org", "", "howuliking", "", "", "Operator", "Reviewed details");
+        assertThat(ready.privacy().getModel()).containsEntry("privacyReady", true);
+        assertThat(ready.support().getModel()).containsEntry("action", "mailto:help@howuliking.org");
+        assertThat(ready.deleteAccount().getModel().get("action").toString()).startsWith("mailto:help@howuliking.org?");
+        var incomplete = new LinkPages("", "help@howuliking.org", "", "howuliking", "", "", "Operator", "TODO");
+        assertThat(incomplete.privacy().getModel()).containsEntry("privacyReady", false);
+    }
+
+    @Test
     void deployedProfileLoadsConsoleAndOptionalFileLoggingTogether() throws Exception {
         var profile = new YamlPropertySourceLoader().load("deployed",
                 new ClassPathResource("application-deployed.yaml"));

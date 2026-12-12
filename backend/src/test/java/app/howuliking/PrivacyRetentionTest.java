@@ -10,6 +10,8 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import app.howuliking.people.PeopleService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +42,58 @@ class PrivacyRetentionTest {
     @BeforeEach
     void clean() {
         jdbc.sql("truncate table accounts cascade").update();
+    }
+
+    @Test
+    void mediaLinksRequireTheSameOwnerAndSurviveObjectPurgeAsNull() {
+        UUID owner = account("assetowner");
+        UUID other = account("otherowner");
+        UUID first = round(owner, other, "OPEN");
+        UUID second = round(owner, other, "CLOSED");
+        UUID photo = UUID.randomUUID();
+        jdbc.sql("insert into media_assets(id,owner_id) values(:photo,:owner)")
+                .param("photo", photo).param("owner", owner).update();
+        assertThatThrownBy(() -> jdbc.sql("update accounts set avatar_id=:photo where id=:other")
+                .param("photo", photo).param("other", other).update()).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.sql("""
+                insert into rounds(owner_id,title,asset_id,closes_at) values(:other,'Invalid',:photo,now())
+                """).param("other", other).param("photo", photo).update()).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.sql("update rounds set asset_id=gen_random_uuid() where id=:first")
+                .param("first", first).update()).isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.sql("update accounts set avatar_id=:photo where id=:owner").param("photo", photo).param("owner", owner).update();
+        assertThat(jdbc.sql("update rounds set asset_id=:photo where owner_id=:owner")
+                .param("photo", photo).param("owner", owner).update()).isEqualTo(2);
+        jdbc.sql("delete from media_assets where id=:photo").param("photo", photo).update();
+        assertThat(jdbc.sql("select avatar_id is null from accounts where id=:owner")
+                .param("owner", owner).query(Boolean.class).single()).isTrue();
+        assertThat(jdbc.sql("select id from rounds where owner_id=:owner and asset_id is null")
+                .param("owner", owner).query(UUID.class).list()).containsExactlyInAnyOrder(first, second);
+    }
+
+    @Test
+    void urgentReportsRemainVisibleWithoutProductAnalyticsOrSingleOwnerMode() {
+        var meters = new SimpleMeterRegistry();
+        try {
+            var kpis = new BetaKpis(jdbc, meters, false);
+            var gauge = meters.get("rating.beta.kpi").tag("name", "urgent_report_targets").gauge();
+            var target = UUID.randomUUID();
+            jdbc.sql("""
+                    insert into reports(target_type,target_id,reason,category,resolved_at,observation_key) values
+                    ('ROUND',:target,'test','SAFETY_THREAT',null,null),
+                    ('ROUND',:target,'test','PHOTO_WITHOUT_PERMISSION',null,null),
+                    ('AVATAR',gen_random_uuid(),'test','PHOTO_WITHOUT_PERMISSION',null,null),
+                    ('ACCOUNT',gen_random_uuid(),'test','SAFETY_THREAT',now(),null),
+                    ('ACCOUNT',gen_random_uuid(),'test','SAFETY_THREAT',null,gen_random_uuid()),
+                    ('ACCOUNT',gen_random_uuid(),'test','OTHER',null,null)
+                    """).param("target", target).update();
+            kpis.refresh();
+            assertThat(gauge.value()).isEqualTo(2);
+            jdbc.sql("update reports set resolved_at=now() where target_type in ('ROUND','AVATAR')").update();
+            kpis.refresh();
+            assertThat(gauge.value()).isZero();
+        } finally {
+            meters.close();
+        }
     }
 
     @Test
@@ -88,12 +142,15 @@ class PrivacyRetentionTest {
         UUID guest = account("privacyguest");
         UUID openRound = round(host, guest, "OPEN");
         UUID closedRound = round(guest, host, "CLOSED");
+        UUID other = account("anotherguest");
+        UUID unaffected = round(host, other, "OPEN");
 
         people.block(host, guest);
 
         assertThat(jdbc.sql("select count(*) from ballots where round_id in (:open, :closed)")
                 .param("open", openRound).param("closed", closedRound).query(Long.class).single()).isZero();
-        assertThat(jdbc.sql("select count(*) from ballot_scores").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("select distinct round_id from ballot_scores").query(UUID.class).list()).containsExactly(unaffected);
+        assertThat(summary(unaffected, "voted_count")).isEqualTo(1);
         assertThat(jdbc.sql("select count(*) from round_recipients where status = 'BLOCKED'")
                 .query(Long.class).single()).isEqualTo(2L);
         assertThat(summary(openRound, "voted_count")).isZero();
@@ -102,7 +159,7 @@ class PrivacyRetentionTest {
         assertThat(summary(closedRound, "score_count")).isZero();
 
         people.unblock(host, guest);
-        assertThat(jdbc.sql("select count(*) from ballots").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("select round_id from ballots").query(UUID.class).list()).containsExactly(unaffected);
         assertThat(jdbc.sql("select count(*) from round_recipients where status = 'BLOCKED'")
                 .query(Long.class).single()).isEqualTo(2L);
     }

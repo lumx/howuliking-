@@ -1,6 +1,19 @@
 name: Local auth smoke
 on:
   workflow_dispatch:
+    inputs:
+      capacity:
+        description: Run a one-minute synthetic load test on the disposable stack
+        type: boolean
+        default: false
+      warmup:
+        description: Add a 30-second light warm-up before the optional load test
+        type: boolean
+        default: false
+      sustained:
+        description: Run the 30-minute two-API workload instead of the auth and short capacity tests
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/auth-smoke.yml
@@ -8,11 +21,15 @@ permissions:
   contents: read
 jobs:
   auth:
+    if: ${{ !inputs.sustained }}
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
       COMPOSE_PROJECT_NAME: auth-ci-${{ github.run_id }}-${{ github.run_attempt }}
       LOCAL_SELF_REGISTRATION: 'true'
+      # Exercise synthetic registration and consent without external delivery or export.
+      RATING_PUSH_ENABLED: 'true'
+      RATING_PRODUCT_ANALYTICS_ENABLED: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,9 +39,82 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Start disposable auth stack
+        id: stack
         run: ./scripts/dev up
+      - name: Exercise concurrent votes, Activity, round opens and photo uploads
+        if: inputs.capacity
+        timeout-minutes: 5
+        shell: bash
+        env:
+          WARMUP: ${{ inputs.warmup }}
+          BENCH_API: http://127.0.0.1:8080
+          BENCH_ISSUER: http://127.0.0.1:4433/
+          BENCH_SIGNING_JWKS: .data/auth/signing.jwks.json
+        run: |
+          run_capacity() {
+            local run_id="$1"
+            shift
+            node scripts/beta-capacity.mjs seed "$run_id" "$@" |
+              docker compose exec -T postgres env PGOPTIONS='-c search_path=howuliking,public' \
+                psql -X -q -U howuliking -d howuliking -v ON_ERROR_STOP=1 || return 1
+            node scripts/beta-capacity.mjs run "$run_id" "$@"
+          }
+          common=(--activity-history=10 --activity-revalidate --round-open=bundled --derived-thumbnail)
+          warmup_status=0
+          if [[ "$WARMUP" == true ]]; then
+            run_capacity "warm-$GITHUB_RUN_ID" --smoke --uploads-per-minute=2 "${common[@]}" || warmup_status=$?
+          fi
+          run_capacity "ci-$GITHUB_RUN_ID" --load-percent=25 --seconds=60 --uploads-per-minute=6 "${common[@]}"
+          exit "$warmup_status"
       - name: Exercise signed local flows
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
         run: node scripts/test-local-auth.mjs
       - name: Remove disposable services and volumes
         if: always()
         run: docker compose down --volumes --remove-orphans
+
+  sustained:
+    if: inputs.sustained
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build disposable services and extract their packaged JARs
+        run: |
+          docker compose build migrate api notification-service postgres redis s3mock auth-ingress
+          docker compose pull pgdog
+          for service in migrate api notification-service; do
+            container=$(docker create "localhost/howuliking-$service:local")
+            docker cp "$container:/app/app.jar" "$RUNNER_TEMP/$service.jar"
+            docker rm "$container"
+          done
+      - name: Run two API replicas and a fixture sender at the reference load
+        env:
+          CAPACITY_API_JAR: ${{ runner.temp }}/api.jar
+          CAPACITY_MIGRATION_JAR: ${{ runner.temp }}/migrate.jar
+          CAPACITY_SENDER_JAR: ${{ runner.temp }}/notification-service.jar
+          CAPACITY_REPORT_DIR: ${{ runner.temp }}/capacity
+        run: scripts/workstation-capacity config/benchmarks/compose-capacity/profiles/beta-sustained.conf
+      - name: Report aggregate counts without credentials or raw logs
+        if: always()
+        run: |
+          shopt -s nullglob
+          for phase in "$RUNNER_TEMP"/capacity/capacity-run.*/{warm,sustained}; do
+            echo "Phase ${phase##*/}"
+            if [[ -s "$phase/runner.log" ]]; then
+              grep -Eo '^(Error: Fixture [a-zA-Z0-9 .()]+|[a-zA-Z]*Error: [a-zA-Z_]+)|beta-capacity.mjs:[0-9]+|code: .[A-Z_]+.' "$phase/runner.log" | head -10 || true
+            fi
+            if [[ -f "$phase/gateway-counts.txt" ]]; then cat "$phase/gateway-counts.txt"; fi
+            if [[ -f "$phase/api-errors.txt" ]]; then cat "$phase/api-errors.txt"; fi
+            if [[ -s "$phase/result.json" ]]; then
+              jq '{seconds,viewers,verifiedBallots,admission,streams:[.streams[]|{operation,offered,completed,statuses,failures,dropped,p95,passed}]}' "$phase/result.json"
+            fi
+            if [[ -f "$phase/notifications.txt" ]]; then cat "$phase/notifications.txt"; fi
+            if [[ -f "$phase/summaries.txt" ]]; then head -1 "$phase/summaries.txt"; fi
+          done

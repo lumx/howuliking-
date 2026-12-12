@@ -25,9 +25,16 @@ paths:
     get:
       operationId: listMyModerationDecisions
       tags: [CreatorModeration]
+      parameters:
+        - $ref: '#/components/parameters/ListCursor'
       responses:
+        default: {$ref: '#/components/responses/Problem'}
         '200':
-          description: Recent decisions for the signed-in creator, newest first
+          description: Up to 100 decisions for the signed-in creator, newest first
+          headers:
+            X-Next-Cursor:
+              description: Return as cursor for the next page. Omitted on the last page.
+              schema: {type: string}
           content:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/CreatorDecision'}}
@@ -38,6 +45,7 @@ paths:
       operationId: getMyModerationDecision
       tags: [CreatorModeration]
       responses:
+        default: {$ref: '#/components/responses/Problem'}
         '200':
           description: Decision and current appeal status
           content:
@@ -55,6 +63,7 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/CreatorAppealInput'}
       responses:
+        default: {$ref: '#/components/responses/Problem'}
         '200':
           description: Current decision after the appeal request
           content:
@@ -173,6 +182,63 @@ paths:
               schema: {type: string, format: binary}
         "429": {$ref: "#/components/responses/DataExportTransferLimit"}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/moderation/appeals:
+    get:
+      tags: [AppealReview]
+      operationId: pendingReviews
+      responses:
+        '200':
+          description: Oldest 100 pending appeals and oldest 100 exhausted checks. Requires an allowlisted MFA session.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewBacklog'}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/moderation/appeals/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      tags: [AppealReview]
+      operationId: inspectAppeal
+      responses:
+        '200':
+          description: Audited review material for an appeal
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppealMaterial'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [AppealReview]
+      operationId: decideAppeal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AppealVerdict'}
+      responses:
+        '204': {description: Appeal resolved after inspection}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/moderation/appeals/{id}/photo:
+    get:
+      tags: [AppealReview]
+      operationId: inspectAppealPhoto
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Audited photo for a pending appeal
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+        default: {$ref: '#/components/responses/Problem'}
+  /v1/moderation/appeals/{id}/retry:
+    post:
+      tags: [AppealReview]
+      operationId: retryExhaustedReview
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204': {description: Exhausted check queued for another attempt}
+        default: {$ref: '#/components/responses/Problem'}
   "/v1/moderation/data-exports":
     get:
       tags: [Moderation]
@@ -2064,6 +2130,38 @@ components:
       type: object
       properties:
         explanation: {type: string, maxLength: 1000}
+    ReviewBacklog:
+      type: object
+      required: [appeals, exhausted]
+      properties:
+        appeals: {type: array, items: {$ref: '#/components/schemas/ReviewEntry'}}
+        exhausted: {type: array, items: {$ref: '#/components/schemas/ReviewEntry'}}
+    ReviewEntry:
+      type: object
+      required: [id, surface, since]
+      properties:
+        id: {type: string, format: uuid}
+        surface: {type: string}
+        since: {type: string, format: date-time}
+    AppealMaterial:
+      type: object
+      required: [id, surface, hasPhoto]
+      properties:
+        id: {type: string, format: uuid}
+        surface: {type: string}
+        reason: {type: string}
+        explanation: {type: string}
+        wording: {type: string}
+        evidence: {type: string}
+        hasPhoto: {type: boolean}
+        resolution: {type: string}
+        resolutionNote: {type: string}
+    AppealVerdict:
+      type: object
+      required: [outcome, reason]
+      properties:
+        outcome: {type: string, enum: [UPHELD, OVERTURNED]}
+        reason: {type: string, minLength: 1, maxLength: 1000}
     CreatorWarning:
       type: object
       required: [id, issuedAt, message]
@@ -2787,6 +2885,7 @@ components:
       required: [action]
       properties:
         action: {type: string, enum: [DISMISS, REMOVE]}
+        removeSharedPhoto: {type: boolean, description: Explicitly apply REMOVE to the reported photo across all its rounds. Requires a roundPhoto case and asynchronous moderation.}
         reviewBatchId: {type: string, format: uuid, description: Echo the batch returned by the review to limit the decision to those submissions and that revision.}
         policyReason: {type: string, maxLength: 500, description: Explanation shown to the creator of removed content.}
     ModerationCaseSource:
@@ -2796,6 +2895,8 @@ components:
       type: object
       required: [available, title, description, questions, hasPhoto, hasThumbnail]
       properties:
+        roundPhoto: {type: boolean, description: Complaint specifically concerns the photo of the identified round.}
+        canRemoveSharedPhoto: {type: boolean, description: Review supports holding the reported photo across all rounds.}
         available: {type: boolean}
         title: {type: string}
         description: {type: string}
@@ -2826,6 +2927,7 @@ components:
       type: object
       required: [id, targetType, targetId, reason, createdAt]
       properties:
+        roundPhoto: {type: boolean, description: Complaint specifically concerns the photo of the identified round.}
         id: {type: string, format: uuid}
         targetType: {type: string}
         targetId: {type: string, format: uuid}
@@ -3488,6 +3590,7 @@ components:
     ReportInput:
       type: "object"
       properties:
+        roundPhoto: {type: boolean, description: Complaint specifically concerns the photo of the identified round.}
         targetType:
           type: "string"
           enum:

@@ -3,7 +3,10 @@ package app.howuliking;
 import java.io.IOException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
+import io.micrometer.core.instrument.Clock;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -29,19 +32,27 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
             .matcher(HttpMethod.PUT, "/v1/rounds/{id}/ballot");
 
     private final ObjectMapper json;
+    private final Clock clock;
+    private final AtomicLong firstRequest = new AtomicLong(Long.MIN_VALUE);
+    private final int startupWaitMillis;
     private final Semaphore total;
     private final Lane reads;
     private final Lane ballots;
     private final Lane writes;
 
     ApiAdmissionFilter(ObjectMapper json, MeterRegistry metrics, int maxInFlight, int maxReads, int maxBallots,
-            int maxWrites, int readWaitMillis, int ballotWaitMillis) {
+            int maxWrites, int readWaitMillis, int ballotWaitMillis, int startupWaitMillis) {
         if (maxReads < 1 || maxBallots < 1 || maxWrites < 1 || (long) maxReads + maxBallots >= maxInFlight) {
             throw new IllegalArgumentException("API admission limits must leave room for other writes.");
         }
         if (readWaitMillis < 0 || readWaitMillis > 1000 || ballotWaitMillis < 0 || ballotWaitMillis > 1000) {
             throw new IllegalArgumentException("API admission wait must be between 0 and 1000 milliseconds.");
         }
+        if (startupWaitMillis < 0 || startupWaitMillis > 2000) {
+            throw new IllegalArgumentException("Startup admission wait must be between 0 and 2000 milliseconds.");
+        }
+        this.clock = metrics.config().clock();
+        this.startupWaitMillis = startupWaitMillis;
         this.json = json;
         this.total = permits(metrics, "total", maxInFlight);
         this.reads = lane(metrics, "read", maxReads, readWaitMillis);
@@ -58,13 +69,26 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
 
     private static Lane lane(MeterRegistry metrics, String traffic, int limit, int waitMillis) {
         int queueCapacity = waitMillis == 0 ? 0 : Math.max(1, limit / 2);
-        var queue = new Semaphore(queueCapacity);
-        Gauge.builder("rating.api.admission.queued", queue, semaphore -> queueCapacity - semaphore.availablePermits())
+        var queued = new AtomicInteger();
+        Gauge.builder("rating.api.admission.queued", queued, AtomicInteger::get)
                 .tag("traffic", traffic).register(metrics);
-        return new Lane(permits(metrics, traffic, limit), queue, waitMillis,
+        int startupCapacity = Math.max(queueCapacity, 4 * Math.min(limit, 24));
+        return new Lane(permits(metrics, traffic, limit), queued, queueCapacity, startupCapacity, waitMillis,
                 metrics.timer("rating.api.admission.wait", "traffic", traffic),
                 metrics.counter("rating.api.admission.rejected", "traffic", traffic, "reason", "lane_limit"),
                 metrics.counter("rating.api.admission.rejected", "traffic", traffic, "reason", "total_limit"));
+    }
+
+    // Anchor the one-time window to authenticated traffic. Health checks can precede it by minutes.
+    private int startupWait() {
+        if (startupWaitMillis == 0) return 0;
+        long now = clock.monotonicTime();
+        long first = firstRequest.get();
+        if (first == Long.MIN_VALUE) {
+            firstRequest.compareAndSet(Long.MIN_VALUE, now);
+            first = firstRequest.get();
+        }
+        return now - first < TimeUnit.SECONDS.toNanos(10) ? startupWaitMillis : 0;
     }
 
     @Override
@@ -79,7 +103,7 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
         boolean head = HttpMethod.HEAD.matches(request.getMethod());
         Lane lane = BALLOT.matches(request) ? ballots
                 : head || HttpMethod.GET.matches(request.getMethod()) ? reads : writes;
-        if (!lane.enter()) {
+        if (!lane.enter(lane == writes ? 0 : startupWait())) {
             reject(request, response, lane.laneRejections(), head);
             return;
         }
@@ -112,20 +136,21 @@ final class ApiAdmissionFilter extends OncePerRequestFilter {
         }
     }
 
-    private record Lane(Semaphore permits, Semaphore queue, int waitMillis, Timer waitTime,
-            Counter laneRejections, Counter totalRejections) {
-        boolean enter() {
+    private record Lane(Semaphore permits, AtomicInteger queued, int queueCapacity, int startupCapacity,
+            int waitMillis, Timer waitTime, Counter laneRejections, Counter totalRejections) {
+        boolean enter(int startupWait) {
             if (permits.tryAcquire()) return true;
-            if (!queue.tryAcquire()) return false;
+            int capacity = startupWait > 0 ? startupCapacity : queueCapacity;
+            if (capacity == 0 || queued.getAndUpdate(n -> n < capacity ? n + 1 : n) >= capacity) return false;
             long started = System.nanoTime();
             try {
                 // Wait before holding the total permit or entering database-backed authorization.
-                return permits.tryAcquire(waitMillis, TimeUnit.MILLISECONDS);
+                return permits.tryAcquire(Math.max(waitMillis, startupWait), TimeUnit.MILLISECONDS);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 return false;
             } finally {
-                queue.release();
+                queued.decrementAndGet();
                 waitTime.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
             }
         }

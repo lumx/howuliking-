@@ -89,6 +89,7 @@ spec:
             - {name: RATING_VISUAL_SHADOW_KEY, valueFrom: {secretKeyRef: {name: singguard-shadow, key: api-key}}}
             {{- end }}
             {{- end }}
+            - {name: RATING_MODERATION_HOLD_EXHAUSTED, value: {{ and $live .Values.production.publicAdmission | quote }}}
             - {name: RATING_MODERATION_AUTO_REMOVE, value: {{ .Values.asyncModeration.autoRemove | quote }}}
             - {name: RATING_DB_POOL_SIZE, value: "2"}
             - {name: RATING_VISUAL_SHADOW_OCR, value: {{ .Values.ppocr.observeOnly | quote }}}

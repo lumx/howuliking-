@@ -6,7 +6,7 @@ import { api } from './api';
 export const reportStoragePrefix = (account: string) => `hul-pending-report-${account}:`;
 const sending = new Map<string, Promise<void>>();
 
-export async function submitSafetyReport(account: string, session: string, type: 'ACCOUNT' | 'ROUND' | 'TEMPLATE',
+export async function submitSafetyReport(account: string, session: string, type: 'ACCOUNT' | 'ROUND' | 'TEMPLATE' | 'PHOTO',
     target: string, reason: string, category?: ReportCategory) {
   // Only the retry key and a digest go to disk. The reporter's explanation stays in the form.
   const content = category ? [type, target, reason, category] : [type, target, reason];

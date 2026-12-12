@@ -122,7 +122,7 @@ async function verifyRounds() {
     await Promise.all(recorded.slice(start, start + 8).map(async (expected, offset) => {
       const round = start + offset;
       const response = await request(hostToken, '/v1/rounds/' + id('open', round) + '/results?includeBallots=false');
-      if (response.status !== 200) throw new Error('Fixture verification requires authorized host results.');
+      if (response.status !== 200) throw new Error(`Fixture verification requires authorized host results (HTTP ${response.status}).`);
       const { role, status, summary } = await response.json();
       if (role !== 'HOST' || status !== 'OPEN' || summary?.invitedCount !== Math.min(recipientsPerRound, votes - round * recipientsPerRound)
           || !Number.isInteger(summary?.votedCount) || summary.votedCount > expected) {

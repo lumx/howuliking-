@@ -395,7 +395,7 @@ public class PeopleService {
               and ((r.owner_id = ? and rr.user_id = ?)
                 or (r.owner_id = ? and rr.user_id = ?))
             """, user, blocked, blocked, user);
-        affectedRounds.forEach(summaries::refresh);
+        summaries.refreshAll(affectedRounds.toArray(UUID[]::new));
     }
 
     @Transactional

@@ -98,6 +98,8 @@ services:
     ports: !override ['127.0.0.1:${CAPACITY_UPLOAD_PORT:?}:9090']
     cpuset: ${CAPACITY_CPUSET:-}
   gateway:
+    depends_on:
+      api: {condition: service_healthy}
     image: localhost/howuliking-auth-ingress:1.30.7-r2
     pull_policy: never
     cpuset: ${CAPACITY_CPUSET:-}

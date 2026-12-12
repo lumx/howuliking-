@@ -139,7 +139,7 @@ class ReviewDesk {
                          bool_or(follow_up) as follow_up, min(created_at) as opened
                   from reports r where resolved_at is null and (observation_key is null or exists
                     (select from moderation_reviewable_flags f where f.id=r.observation_key))
-                  group by target_type,target_id,observation_key
+                  group by target_type,target_id,observation_key,round_photo
                 )
                 select count(*) as cases, count(*) filter(where urgent) as urgent,
                     count(*) filter(where follow_up) as followups, min(opened) as oldest,

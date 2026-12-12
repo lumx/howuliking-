@@ -34,14 +34,21 @@ if [[ -z "$android_java_home" || ! -x "$android_java_home/bin/java" ]]; then
 fi
 export JAVA_HOME="$android_java_home"
 
-cpu_prefix=()
+# Bash 3 treats an empty array as unset under nounset.
+run_android_build() {
+    if [[ -n "${MOBILE_ANDROID_CPUSET:-}" ]]; then
+        taskset --cpu-list "$MOBILE_ANDROID_CPUSET" "$@"
+    else
+        "$@"
+    fi
+}
+
 if [[ -n "${MOBILE_ANDROID_CPUSET:-}" ]]; then
     if [[ ! "$MOBILE_ANDROID_CPUSET" =~ ^[0-9][0-9,:-]*$ ]] || ! command -v taskset >/dev/null \
         || ! taskset --cpu-list "$MOBILE_ANDROID_CPUSET" true 2>/dev/null; then
         echo "MOBILE_ANDROID_CPUSET needs Linux taskset and an available CPU list." >&2
         exit 1
     fi
-    cpu_prefix=(taskset --cpu-list "$MOBILE_ANDROID_CPUSET")
     # An existing Gradle daemon could be running outside the assigned CPUs.
     gradle_options+=(--no-daemon)
 fi
@@ -53,7 +60,7 @@ case "${MOBILE_ANDROID_ABI:-$(uname -m)}" in
 esac
 
 if $prebuild || [[ ! -x android/gradlew ]]; then
-    "${cpu_prefix[@]}" pnpm exec expo prebuild --platform android --no-install
+    run_android_build pnpm exec expo prebuild --platform android --no-install
 fi
 
 expected_id="$(node -p 'require("./app.json").expo.android.package + ".local"')"
@@ -66,7 +73,7 @@ fi
 # Reuse the Gradle caches. Bundle only the emulator's ABI.
 (
     cd android
-    "${cpu_prefix[@]}" ./gradlew "${gradle_options[@]}" "-PreactNativeArchitectures=$abi"
+    run_android_build ./gradlew "${gradle_options[@]}" "-PreactNativeArchitectures=$abi"
 )
 artifact_dir=../../.dev/mobile
 mkdir -p "$artifact_dir"

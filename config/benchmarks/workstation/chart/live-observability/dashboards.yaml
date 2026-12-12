@@ -32,6 +32,11 @@ site-api:
     - {title: Moderation review outcomes in 15 minutes, requires: asyncModeration, expr: 'sum by (outcome) (increase(rating_moderation_reviews_total{job="moderation-worker"}[15m]))', legend: '{{outcome}}'}
     - {title: Photo job backlog, expr: 'max by (name) (rating_beta_kpi{job="spring",name=~"photo_(uploading|processing|retrying)"})', legend: '{{name}}', stepped: true, description: Retrying jobs are a subset of processing jobs.}
     - {title: Oldest overdue photo dispatch, threshold: 120, expr: 'max(rating_beta_kpi{job="spring",name="photo_dispatch_overdue_seconds"})', unit: s, stepped: true, description: The dispatch alert fires after two minutes above 120 seconds.}
+    - {title: Checks requiring intervention, requires: asyncModeration, expr: 'max(rating_moderation_exhausted{job="moderation-worker"})'}
+    - {title: Oldest exhausted check, requires: asyncModeration, expr: 'max(rating_moderation_oldest_exhausted_seconds{job="moderation-worker"})', unit: s}
+    - {title: Appeals awaiting review, requires: asyncModeration, expr: 'max(rating_moderation_appeals_pending{job="moderation-worker"})'}
+    - {title: Oldest pending appeal, requires: asyncModeration, expr: 'max(rating_moderation_oldest_appeal_seconds{job="moderation-worker"})', unit: s}
+    - {title: Moderation worker available, requires: asyncModeration, expr: 'max(up{job="moderation-worker"})'}
 site-postgres:
   folder: Application
   title: Databases and connection pools

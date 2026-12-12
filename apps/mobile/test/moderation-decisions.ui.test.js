@@ -20,7 +20,7 @@ jest.doMock('@/components/done-button', () => ({ exitScreen: () => {} }));
 jest.doMock('@/settings-action', () => ({
   useSettingsAction: () => ({ perform: action => action() }), useSettingsStyles: () => ({}),
 }));
-jest.doMock('@/components/action-row', () => ({ ActionRow: () => null }));
+jest.doMock('@/components/action-row', () => ({ ActionRow: props => { fixture.row = props; return null; } }));
 jest.doMock('@/components/ui', () => ({
   Notice: ({ message }) => { fixture.text.push(message); return null; },
   RowGroup: ({ children }) => children,
@@ -30,8 +30,12 @@ jest.doMock('@/components/ui', () => ({
 }));
 jest.doMock('@howuliking/api-client', () => ({
   CreatorModerationApi: class {
+    async listMyModerationDecisionsRaw({ cursor }) {
+      fixture.cursor = cursor;
+      return { raw: { headers: { get: () => cursor ? null : 'next' } },
+        value: async () => [{ ...fixture.item, id: cursor || 'first', roundTitle: cursor ? 'Older' : 'Recent' }] };
+    }
     async listMyModerationWarnings() { return fixture.warnings ?? []; }
-    async listMyModerationDecisions() { return []; }
     async getMyModerationDecision() { return fixture.item; }
     async appealMyModerationDecision(request) {
       fixture.request = request;
@@ -50,6 +54,9 @@ test('shows the reason, submits the creator’s explanation and displays the pen
     assert.ok(fixture.text.some(line => line.includes(fixture.item.reason)));
     assert.equal(fixture.button.label, 'Request review');
     await act(async () => fixture.field.onChangeText('  Please recheck  '));
+    await act(async () => fixture.appState('background'));
+    await act(async () => fixture.appState('active'));
+    assert.equal(fixture.field.value, '  Please recheck  ');
     await act(async () => fixture.button.onPress());
     assert.deepEqual(fixture.request, { id: 'decision', creatorAppealInput: { explanation: 'Please recheck' } });
     assert.ok(fixture.text.some(line => line.includes('Appeal awaiting review')));
@@ -85,6 +92,20 @@ test('sign-in preserves the moderation decision and unread activity only on a va
       assert.equal(profileReturnPath(invalid), undefined);
     }
   } finally { fixture.signedOut = false; fixture.params = undefined; await page.close(); }
+});
+
+test('load older decisions follows the server cursor and shows the right title', async () => {
+  fixture.text = [];
+  fixture.params = {};
+  fixture.item = { surface: 'ROUND', state: 'REMOVED', decidedAt: new Date(), appealUntil: new Date(Date.now() + 86400000) };
+  const page = await mountProvider(Screen, () => undefined);
+  try {
+    assert.equal(fixture.button.label, 'Load older decisions');
+    await act(async () => fixture.button.onPress());
+    assert.equal(fixture.cursor, 'next');
+    assert.equal(fixture.row.label, 'Older');
+    assert.match(fixture.row.detail, /Round · Removed .*Appeal by/);
+  } finally { fixture.params = undefined; await page.close(); }
 });
 
 test('policy warnings appear on the list and clear when the app leaves the foreground', async () => {

@@ -23,11 +23,47 @@ class AdmissionTest(unittest.TestCase):
         self.values = {"environment": "production", "production": {
             "origin": {"authHost": "howuliking-auth.zhaveli.com"},
             "runtimeAdmission": True, "rehearsalSigningSha256": CERT}}
+        self.values["production"].update(publicAdmission=True, observability=True, alertmanagerRoute="staffed",
+                                         deferModeration=False, moderationWeb={"enabled": False})
+        self.values["production"]["origin"]["apiHost"] = "howuliking-api.zhaveli.com"
+        self.values["privateBetaModeration"] = {"observeOnly": False, "singleOwner": False}
+        self.values["asyncModeration"] = {"enabled": True, "autoRemove": True}
         self.helm = stack.enter_context(patch("subprocess.check_output"))
         self.kube = stack.enter_context(patch("subprocess.run"))
         self.http = stack.enter_context(patch("urllib.request.urlopen"))
+        self.privacy = unittest.mock.MagicMock()
+        self.privacy.status = 200
+        self.privacy.geturl.return_value = admission["PRIVACY"]
+        self.privacy.read.return_value = b'<main data-privacy-ready="true">'
+        self.http.side_effect = lambda url, **kwargs: (self.privacy_context() if url == admission["PRIVACY"]
+                                                    else self.http.return_value)
         self.clock = stack.enter_context(patch("time.monotonic", return_value=0))
         stack.enter_context(patch("time.sleep"))
+
+    def privacy_context(self):
+        from contextlib import nullcontext
+        return nullcontext(self.privacy)
+
+    def test_invited_or_incomplete_policies_never_write_an_open_marker(self):
+        for section, key, value in (("privateBetaModeration", "singleOwner", True),
+                                    ("privateBetaModeration", "observeOnly", True),
+                                    ("asyncModeration", "autoRemove", False),
+                                    ("production", "alertmanagerRoute", "dashboard"),
+                                    ("production", "publicAdmission", False)):
+            with patch.dict(self.values[section], {key: value}), self.assertRaisesRegex(SystemExit, "MFA"):
+                self.invoke("open")
+        self.http.assert_not_called()
+        self.kube.assert_not_called()
+
+    def test_missing_contact_blocks_open_but_never_close(self):
+        self.privacy.read.return_value = b"TODO"
+        with self.assertRaisesRegex(SystemExit, "mailbox"):
+            self.invoke("open")
+        self.kube.assert_not_called()
+        self.values["production"]["publicAdmission"] = False
+        self.origin_policy(False)
+        self.invoke("closed")
+        self.assertIn("delete", self.kube.call_args_list[0].args[0])
 
     def invoke(self, policy, namespace=None):
         args = [str(HELPER), policy, "--context", CONTEXT]
@@ -45,7 +81,7 @@ class AdmissionTest(unittest.TestCase):
 
     def verify_target(self, namespace, policy):
         self.helm.assert_called_once_with(["helm", "get", "values", "app", "--kube-context", CONTEXT,
-                                           "-n", namespace, "-o", "json"])
+                                           "-n", namespace, "--all", "-o", "json"])
         mutation, verify = self.kube.call_args_list
         command, = mutation.args
         self.assertEqual(command[:6], ["kubectl", "--context", CONTEXT, "-n", namespace, "--request-timeout=20s"])
@@ -61,7 +97,7 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(command, ["apply", "--server-side", "--field-manager=workstation-admission", "-f", "-"])
         marker = json.loads(kwargs["input"])
         self.assertEqual(marker["metadata"], {"name": admission["CONFIG"], "namespace": NAMESPACE})
-        self.assertEqual(marker["data"], {"open": "true"})
+        self.assertEqual(marker["data"], {"qualified": "true"})
         self.assertEqual(self.kube.call_args.args[0][4:], ["--rehearsal-cert", CERT])
 
     def test_close_selected_namespace(self):
@@ -91,7 +127,7 @@ class AdmissionTest(unittest.TestCase):
         self.kube.side_effect = subprocess.CalledProcessError(1, "kubectl")
         with self.assertRaises(subprocess.CalledProcessError):
             self.invoke("open", NAMESPACE)
-        self.http.assert_not_called()
+        self.http.assert_called_once_with(admission["PRIVACY"], timeout=5)
 
     def test_unconfirmed_projection_fails_after_write(self):
         self.origin_policy(False)
@@ -99,7 +135,7 @@ class AdmissionTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Public policy unconfirmed"):
             self.invoke("open", NAMESPACE)
         self.assertEqual(self.kube.call_count, 1)
-        self.http.assert_called_once()
+        self.assertEqual(self.http.call_count, 2)
 
 
 if __name__ == "__main__":

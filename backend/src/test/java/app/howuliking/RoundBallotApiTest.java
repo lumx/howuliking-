@@ -36,6 +36,41 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class RoundBallotApiTest extends AppFlowFixture {
     @Test
+    void hostedPagesApplyBothRoundAndPhotoHoldsBeforeRanking() throws Exception {
+        UUID host = profile("hostholds");
+        seedHostedRounds(host, 4);
+        jdbc.sql("""
+                insert into moderation_reviews(owner_id,surface,target_id,revision,rule_revision,state,hold_for_review,resolution)
+                select owner_id,case when title='Fixture 1' then 'ROUND' else 'PHOTO' end,
+                    case when title='Fixture 1' then id else asset_id end,1,1,
+                    case when title='Fixture 2' then 'EXHAUSTED' else 'REMOVED' end,
+                    title='Fixture 2',case when title='Fixture 3' then 'OVERTURNED' end
+                from rounds where owner_id=:host and title<>'Fixture 4'
+                """).param("host", host).update();
+        for (String sort : List.of("DATE", "COMPLETION", "AVERAGE")) {
+            http.perform(get("/v1/me/rounds").with(as(host)).param("sort", sort))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[*].title").value(contains("Fixture 3", "Fixture 4")));
+        }
+    }
+
+    @Test
+    void dateCursorBreaksTimestampTiesByIdAndRejectsNonzeroRanks() throws Exception {
+        UUID host = profile("tiedcursor");
+        seedHostedRounds(host, 101);
+        jdbc.sql("update rounds set created_at=now() where owner_id=:host").param("host", host).update();
+        var last = jdbc.sql("select id from rounds where owner_id=:host order by id limit 1")
+                .param("host", host).query(UUID.class).single();
+        var first = http.perform(get("/v1/me/rounds").with(as(host))).andExpect(status().isOk()).andReturn();
+        String cursor = field(first, "nextCursor");
+        http.perform(get("/v1/me/rounds").with(as(host)).param("cursor", cursor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(last.toString()));
+        http.perform(get("/v1/me/rounds").with(as(host)).param("cursor", cursor.replace("DATE~0~", "DATE~1~")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void hostedRoundCursorKeepsItsBoundaryWhenAnotherRoundAppearsAtTheTop() throws Exception {
         UUID host = profile("cursorhost");
         seedHostedRounds(host, 101);

@@ -97,7 +97,7 @@ import runpy
 dev = runpy.run_path("scripts/workstation-check")
 if associations != {dev["PACKAGE"]: [sys.argv[2]], "com.howuliking.app": [":".join(["AA"] * 32)]}:
     sys.exit("Invalid Android store associations")
-for expected in ('if (!-f /run/admission/open)', 'name: app-public-registration, optional: true',
+for expected in ('if (!-f /run/admission/open)', 'name: admission, emptyDir: {}',
                  'SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: "true"'):
     if expected not in manifest:
         sys.exit("Missing admission control " + expected)

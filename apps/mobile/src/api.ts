@@ -197,9 +197,12 @@ export const api = {
   registerDevice: (id: string, fcmToken: string, sessionId: string) =>
     new ActivityApi(createApiConfiguration({ sessionId, deadlineMs: requestDeadlines.pushRegistrationMs }))
       .registerDevice({ id, deviceInput: { fcmToken, supportsModeration: true, supportsRoundDelivery: true } }),
-  report: (targetType: 'ROUND' | 'TEMPLATE' | 'ACCOUNT', targetId: string, reason: string, sessionId: string,
+  report: (targetType: 'ROUND' | 'TEMPLATE' | 'ACCOUNT' | 'PHOTO', targetId: string, reason: string, sessionId: string,
     idempotencyKey: string, category?: ReportCategory) =>
-    clients(sessionId).moderation.submitReport({ reportInput: { targetType, targetId, reason, category }, idempotencyKey }),
+    clients(sessionId).moderation.submitReport({ reportInput: {
+      targetType: targetType === 'PHOTO' ? 'ROUND' : targetType, targetId, reason, category,
+      roundPhoto: targetType === 'PHOTO' ? true : undefined,
+    }, idempotencyKey }),
 };
 
 export const apiBaseUrl = baseUrl;

@@ -51,6 +51,8 @@
             <summary>Warn or restrict</summary>
             <label>Message for the creator <input name="policyReason" maxlength="500" th:value="${policyReason}"></label>
             <small class="muted">Warnings appear in Moderation decisions. Never include a reporter’s details.</small>
+            <label th:if="${review.canRemoveSharedPhoto == true}"><input type="checkbox" name="removeSharedPhoto" value="true">
+                When removing this round, hide all rounds sharing this photo. Leave unchecked to remove only this round.</label>
             <p id="removal-error" role="alert" th:if="${confirmationRequired == true}">Confirm the removal before submitting your decision.</p>
             <label><input type="checkbox" name="confirmRemoval" value="true" th:attr="aria-describedby=${confirmationRequired == true ? 'removal-error' : null}"> I confirm the action below</label>
             <div class="actions">
