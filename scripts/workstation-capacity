@@ -193,6 +193,9 @@ if ! compose up --wait --wait-timeout 120 --scale "api=$apis" --scale "notificat
   die "Compose startup failed. See $state/startup.log"
 fi
 export BENCH_API="http://$(address gateway 8080)"
+# Container health alone does not establish that the Nginx upstream has resolved.
+curl --noproxy '*' -fsS --max-time 4 --retry 8 --retry-connrefused --retry-delay 1 \
+  "$BENCH_API/actuator/health/readiness" >/dev/null
 postgres -qc 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
 summary_queue=$(postgres -Atqc "select to_regclass('howuliking.round_summary_work') is not null")
 current_pool=$pool

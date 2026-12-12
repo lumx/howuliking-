@@ -107,6 +107,11 @@ jobs:
           shopt -s nullglob
           for phase in "$RUNNER_TEMP"/capacity/capacity-run.*/{warm,sustained}; do
             echo "Phase ${phase##*/}"
+            if [[ -s "$phase/runner.log" ]]; then
+              grep -Eo '^(Error: Fixture [a-zA-Z0-9 .()]+|[a-zA-Z]*Error: [a-zA-Z_]+)|beta-capacity.mjs:[0-9]+|code: .[A-Z_]+.' "$phase/runner.log" | head -10 || true
+            fi
+            if [[ -f "$phase/gateway-counts.txt" ]]; then cat "$phase/gateway-counts.txt"; fi
+            if [[ -f "$phase/api-errors.txt" ]]; then cat "$phase/api-errors.txt"; fi
             if [[ -s "$phase/result.json" ]]; then
               jq '{seconds,viewers,verifiedBallots,admission,streams:[.streams[]|{operation,offered,completed,statuses,failures,dropped,p95,passed}]}' "$phase/result.json"
             fi
