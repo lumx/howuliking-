@@ -22,12 +22,7 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Start disposable auth stack
-        run: |
-          node scripts/local-auth-keys.mjs .data/auth
-          bash scripts/observability init
-          export RATING_SCRAPE_TOKEN="$(cat .data/observability/scrape-token)"
-          docker compose build api migrate privacy-worker notification-service redis postgres s3mock kratos-migrate auth-ingress
-          docker compose up --no-build --wait --wait-timeout 300
+        run: ./scripts/dev up
       - name: Exercise signed local flows
         run: node scripts/test-local-auth.mjs
       - name: Remove disposable services and volumes

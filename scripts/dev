@@ -16,6 +16,7 @@ load_local_env() {
         source .env
         set +a
     fi
+    source scripts/local-compose.sh
 }
 
 load_scrape_token() {
@@ -30,10 +31,6 @@ validate_profile() {
         local|dev|prod) ;;
         *) echo "Unknown profile '$1'. Use local, dev, or prod." >&2; exit 2 ;;
     esac
-}
-
-compose() {
-    podman compose -f compose.yaml "$@"
 }
 
 maven() {
@@ -89,29 +86,13 @@ prepare_local() {
     load_scrape_token
 }
 
-build_apps() {
-    for spec in migrate:migrate api:api-local notification-service:notification-service privacy-worker:privacy-worker; do
-        podman build -q --target "${spec#*:}" -t "localhost/howuliking-${spec%:*}:local" . >/dev/null
-    done
-}
-
-ensure_image() {
-    podman image exists "$1" || podman build -q -t "$1" "$2" >/dev/null
-}
-
 case "${1:-}" in
-    ci) exec .agents/skills/github-checks/scripts/checks "${@:2}" ;;
     api:call) exec .agents/skills/api-curl/scripts/api-curl "${@:2}" ;;
     backend:debug) exec .agents/skills/backend-debug/scripts/evidence "${@:2}" ;;
-    android:evidence) exec .agents/skills/mobile-build/scripts/upgrade-evidence "${@:2}" ;;
+    android:evidence) exec scripts/android-upgrade-evidence "${@:2}" ;;
     up|deps:up)
         prepare_local
-        ensure_image localhost/howuliking-redis:8.10.1-r1 config/images/redis
-        ensure_image localhost/howuliking-postgres:17-r2 config/images/postgres
-        ensure_image localhost/howuliking-s3mock:5.2.3-r3 config/images/s3mock
-        ensure_image localhost/howuliking-auth-ingress:1.30.7-r2 config/images/auth-ingress
-        ensure_image localhost/howuliking-kratos:v26.2.0-r5 config/images/kratos
-        build_apps
+        compose build api migrate privacy-worker notification-service redis postgres s3mock kratos-migrate auth-ingress
         if [[ "$1" == deps:up ]]; then
             bash scripts/observability app-targets host
             compose stop api
@@ -122,34 +103,20 @@ case "${1:-}" in
             if [[ -n "$moderator" ]]; then
                 COMPOSE_MODERATION_URL=http://openmoderate:8000 compose --profile moderation up -d --wait
             else
-                compose up -d --wait
+                compose up -d --no-build --wait --wait-timeout 300
             fi
         fi
         ;;
     migrate)
         load_local_env
-        ensure_image localhost/howuliking-postgres:17-r2 config/images/postgres
-        podman build -q --target migrate -t localhost/howuliking-migrate:local . >/dev/null
+        compose build migrate postgres
         compose run --rm migrate
-        ;;
-    notifications:up)
-        prepare_local
-        ensure_image localhost/howuliking-redis:8.10.1-r1 config/images/redis
-        ensure_image localhost/howuliking-postgres:17-r2 config/images/postgres
-        build_apps
-        bash scripts/observability sender-target up
-        compose up -d --wait notification-service
-        ;;
-    notifications:down)
-        load_local_env
-        compose stop notification-service
-        bash scripts/observability sender-target down
         ;;
     moderation:up|moderation:down)
         prepare_local
         moderation_url=
         if [[ "$1" == moderation:up ]]; then
-            ensure_image localhost/howuliking-openmoderate:1.1.6-r2 config/openmoderate
+            compose --profile moderation build openmoderate
             compose --profile moderation up -d --wait openmoderate
             moderation_url=http://openmoderate:8000
         else
@@ -166,10 +133,8 @@ case "${1:-}" in
         compose --profile moderation stop
         compose --profile moderation rm --force openmoderate
         ;;
-    auth:up) prepare_local; ensure_image localhost/howuliking-auth-ingress:1.30.7-r2 config/images/auth-ingress; ensure_image localhost/howuliking-kratos:v26.2.0-r5 config/images/kratos; compose up -d auth-ingress ;;
-    auth:down) compose stop auth-ingress kratos mailpit ;;
     status) load_local_env; compose ps ;;
-    observability:up|observability:down|observability:status|observability:sample|observability:size)
+    observability:up|observability:down|observability:status|observability:sample)
         load_local_env
         exec bash scripts/observability "${1#observability:}" "${@:2}"
         ;;
@@ -234,17 +199,15 @@ case "${1:-}" in
         ;;
     *)
         cat >&2 <<EOF
-Usage: $0 {up|deps:up|migrate|down|auth:up|auth:down|status|logs|backend:verify|moderation:verify|mobile:verify|check|release:check}
-       $0 ci {list|pr|pr-watch|dispatch|watch|failed|retry|local} [args...]
+Usage: $0 {up|deps:up|migrate|down|status|logs|backend:verify|moderation:verify|mobile:verify|check|release:check}
        $0 api:call [options] /v1/route
        $0 backend:debug {probe|logs|db} [args...]
        $0 android:evidence {before|after} [args...]
        $0 api:generate [java|client]
-       $0 {notifications|moderation}:{up|down}
+       $0 moderation:{up|down}
        $0 {backend|mobile|ios|android} [local|dev|prod]
        $0 observability:{up|down|status} [metrics|infra|traces|crash|full]
        $0 observability:sample
-       $0 observability:size [4|6|8] [--apply]
        $0 android:apk [--offline] [--prebuild]
        $0 {android:ports|android:install} [serial]
        $0 ios:release [simulator-udid]

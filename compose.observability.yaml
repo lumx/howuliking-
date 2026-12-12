@@ -1,5 +1,6 @@
 services:
   prometheus:
+    extra_hosts: ["host.containers.internal:host-gateway"]
     image: docker.io/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     profiles: [metrics]
     mem_limit: 256m

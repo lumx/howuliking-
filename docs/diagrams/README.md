@@ -7,7 +7,7 @@ Start with the view that answers your question. The [architecture review](../../
 | How do the app, API, notification service and Redis interact? | [Request paths](cloud.png) | [draw.io workbook](architecture.drawio), page **Invited beta · request paths** |
 | Who deploys each service, and what must be ready before the API starts? | [Helm deployment](beta-deployment.svg) | [Graphviz DOT](beta-deployment.dot) |
 | How much CPU, memory, GPU and storage can the two clusters use? | [Workstation capacity](beta-capacity.svg) | [Graphviz DOT](beta-capacity.dot) |
-| How do local development and synthetic qualification differ? | [Local Compose](local.png) · [Native Java split](workstation.png) · [Workstation pods](kubernetes.png) | [draw.io workbook](architecture.drawio), pages 1–3 |
+| How do local development and synthetic qualification differ? | [Linux development](local.png) · [Optional Mac comparison](workstation.png) · [Workstation pods](kubernetes.png) | [draw.io workbook](architecture.drawio), pages 1–3 |
 
 ## Editing and exporting
 

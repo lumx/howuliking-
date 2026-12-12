@@ -192,7 +192,6 @@ done
 mkdir -p "$stage/docs/diagrams"
 cp docs/diagrams/{beta-capacity,beta-deployment}.{dot,svg} "$stage/docs/diagrams/"
 cp docs/runbooks/README.md "$stage/docs/runbooks/"
-cp docs/runbooks/moderation-{model-results.csv,ocr-results.jsonl,stock-image-results.jsonl,stock-3090-results.jsonl,workstation-image-policy.csv,holdout-results.csv} "$stage/docs/runbooks/"
 cp docs/moderation-deep-research-brief.docx "$stage/docs/"
 python3 scripts/workstation-release-settings.py write-evidence "$PWD" "$stage"
 # Include linked files in the exact working-tree version used by this package.

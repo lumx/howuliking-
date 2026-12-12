@@ -1,14 +1,6 @@
-# Second device rehearsal on the MacBook
+# Device sessions, November 2026
 
-For the Fedora 45 workstation, start with the [owner practice instructions](#using-the-prepared-fedora-practice-session) and the [30 November Android results](#fedora-continuation--30-november-2026).
-
-**The extended Mac session ended on 24 November 2026 at 23:44 UTC. All executed handset cases passed on their controlled runs. The operator deferred the ten-minute keyguard check.** This file owns the sequence, assignments, results and open gates for the extended session. The [first-run checklist](android-push-release-check.md#macbook-with-one-android-phone) owns installation and startup. The conductor records results here as the run proceeds. Earlier simulator, fixture and preflight results are useful baselines.
-
-## Entry gate
-
-Start after one real friend request, one photo round and one ballot have passed the first-run checklist. Record the Android permission denial and later grant, Activity, real FCM acceptance, observed Android tray arrival, authorized tap, committed vote, host result, matching Loki/Tempo evidence and synthetic Umami attribution and withdrawal. Resolve any failed first-run check before opening the extended run.
-
-Reuse the signed Android dev APK, the iPhone Simulator, the two signed-in synthetic accounts and the MacBook services. Record their actual starting state, particularly friendship, roles, app foreground state, OS permission, installation opt-in and analytics consent. The first run ends with analytics withdrawn. Obtain a fresh grant on the intended recipient before measuring another conversion. Use additional disposable **accounts** for a clean friend relationship, account switching and a second ballot. They can take turns on the same simulator. Preserve the original two accounts for retesting.
+Historical observations from separate Mac and Fedora installations. Check the current target before reusing a fixture.
 
 | Run record | Fill at entry |
 | --- | --- |
@@ -16,73 +8,6 @@ Reuse the signed Android dev APK, the iPhone Simulator, the two signed-in synthe
 | Source revision and relevant uncommitted changes, APK SHA-256, build and package | `2d53239` plus local rehearsal, observability and sender changes. Android dev 0.1.0 (1), `com.howuliking.app.dev`. APK SHA-256 `c52cfac176a2e34b46075bb80f4bec60d08ba0cd911cc465f2c635c5a123cd40`. |
 | Android model / OS, simulator model / OS, service profiles, Firebase project | CPH2791 / Android 17 over paired Wi-Fi ADB, iPhone 17 Pro Simulator / iOS 26.5. Mac rehearsal API and dev Firebase sender, synthetic Umami, project `how-u-liking`. |
 | Starting session state and operator | Simulator host and Android voter are friends. The voter has one enabled push installation. The first grant was withdrawn and erased. Root operates both devices. |
-
-## Agent orchestration
-
-Use the root and at most two leaves. The root owns both screens. This lets the same person or agent verify what arrived on Android before the simulator advances the round. Android OS prompts and tray observations can be performed by the user at the root's cue.
-
-| Owner | Exclusive work | Handoff |
-| --- | --- | --- |
-| Root conductor | Drive devices, app/API writes, account changes and recovery. Own the case ledger and final decision. | Announce case, expected recipient, foreground state and UTC start before acting. Mark the action and observed tray/tap times. |
-| One `operations_watcher` | Run the bounded service-health observation below while the root drives the session. Use a fresh context, the absolute repository path, exact command, success condition, timeout and retry policy. | Return terminal JSON with UTC window, sample count, and first failed job/time. Root consumes the result once. Reuse this watcher for another active block if needed. |
-| One read-only `explorer` | Review the first completed cases while the root drives the next one. Reconcile sender outcomes, Loki/Tempo links, consent and Umami evidence against the expected results in this file. Use narrow, read-only queries scoped to the case and the rehearsal databases. | Send the root the case ID, observed counts, verdict and missing proof. Raise privacy or recipient discrepancies immediately. Finish after the assigned packet. |
-
-The root sends leaves bounded assignments through the agent messaging channel and relays findings between them. Use case IDs and UTC windows in messages. Keep credentials, OTPs, identities, registration tokens, analytics IDs, payloads and raw logs on the Mac. The root alone edits this file. A leaf never launches another agent, operates a device, restarts a service or replays a user action.
-
-**Concurrent schedule.** If the first session has been stopped, restore it with `scripts/mac-device observe`. Confirm the ADB reverse forwards are present after reconnecting. Run `scripts/mac-device check` in a zsh login shell. Start the watcher with the first device action. Once case A has evidence, dispatch the reviewer to review A. Send the B window if the reviewer is still active; the root reconciles any remaining cases after the reviewer finishes. The root can work on independent case C while review finishes. For a destructive change of test state such as withdrawing a grant, signing out or blocking an account, first obtain the positive evidence that action would erase. At each handoff send `case | UTC start/end | role | expected | observed | evidence reference | pass/fail/pending`. A failed probe or ambiguous observation stays attached to its original attempt.
-
-**Watcher command.** Run from the repository on the Mac. This observes the seven named Prometheus targets every 30 seconds for ten minutes. Allow 12 minutes per block. Return a failure immediately if an expected scrape is missing or unhealthy. A later clean sample can establish recovery. Re-run a block only while a device case is underway.
-
-```bash
-bash -eu -o pipefail <<'SH'
-for ((sample=1; sample<=20; sample++)); do
-  at=$(date -u '+%FT%TZ')
-  missing=$(curl -fsS --max-time 5 http://127.0.0.1:9091/api/v1/targets |
-    jq -er 'if .status == "success" then
-      (["spring","notifications","pgdog","postgres","redis","host","alloy"] -
-       [.data.activeTargets[] | select(.health == "up") | .labels.job]) | join(",")
-      else error("target discovery failed") end') || { echo "$at target query failed"; exit 1; }
-  if [[ -n "$missing" ]]; then echo "$at unhealthy: $missing"; exit 1; fi
-  echo "$at $sample/20 healthy"
-  if ((sample < 20)); then sleep 30; fi
-done
-SH
-```
-
-## Device cases
-
-Run at human pace. Use a fresh round or relationship for each independent assertion. A, B and C supply three distinct round trips. One of them should include **at least ten minutes** with the phone backgrounded and the screen locked. Record the observed delay separately from local processing time. The pause also gives the reviewer time to reconcile the previous case.
-
-| ID | Action | Pass evidence |
-| --- | --- | --- |
-| A · Background invite | Host on simulator, voter on Android. Background and lock Android. Send a new photo round. Inspect lock-screen copy, tap, submit a ballot containing zero, then relaunch both apps. | Generic copy, correct private round, exactly one committed ballot, zero preserved and matching host result after relaunch. One eligible acceptance, observed arrival, open, ready ballot and attributed vote under the active grant. |
-| B · Cold start and ordinary navigation | Remove Android from Recents, send a second invite, then tap from the tray. Observe duplicate callback handling wherever instrumented. On a separate invite open the bell manually and vote. | Cold tap reaches the authorized round once. An ordinary bell visit and vote remain valid product actions with zero push-vote credit. If duplicate callbacks cannot be induced, retain that assertion for the fixture. |
-| C · Android as host | Have a fresh simulator identity send a friend request to Android. For the opposite direction use another fresh relationship so Android also receives a friend acceptance. Publish a round on Android and have two distinct invitees submit. Close it as host. Background Android for recipient checks and use a second authenticated host session to close if needed to observe tray arrival. | Check the Activity recipient for each event. Observe Android friend, acceptance, first-ballot, all-votes-in and closure alerts. The second ballot completes participation and produces its own round update. Check a friend alert opens Notifications. |
-| D · Consent and queued work | Disable one notification category, generate an eligible action, then restore it and repeat with a new event. Withdraw installation push offline, relaunch, reconnect and wait for reconciliation. Re-enable explicitly. | Category suppression and subsequent delivery match preferences. In-app Activity continues. Reconnect removes the old registration; explicit opt-in creates one current binding. Check send-time suppression on already queued work in the isolated fixture lane below. |
-| E · Stale notification and account switch | Leave a fresh alert in the tray. Sign out and tap it; verify sign-in and authorized return for the original account. On a separate alert switch to another account. Repeat after invitation decline or blocking with disposable actors. | The new account never sees the original recipient's private details, media or results. The revoked session cannot register again. OS permission already granted still requires the new account's explicit installation choice. Record cold and background behavior separately. |
-| F · Interruption and privacy | Interrupt one signed photo upload or ballot response on the device, restore connectivity, and reopen the draft or attempt. After positive attribution evidence is captured, withdraw product measurement. Exercise diagnostics opt-in and withdrawal independently. | Retry reconciles the original attempt, produces one publication or ballot, and preserves recoverable input. API rejects stale measurement; the retired visitor, events and receipts clear from their respective stores. A fresh grant uses a different pseudonym. Diagnostics consent controls its own samples; Activity still works. |
-
-For each case, check the action through the normal app or authenticated API. If the outcome of Send or Vote is uncertain, look up the original attempt before retrying. For a suppression test, first verify a healthy positive control, then the committed event, Activity and the lack of an eligible dispatch. Record how long the tray was observed. Silence alone cannot prove suppression.
-
-### Haptic feedback on a phone
-
-Use a native build on a phone with system haptics enabled. In **Profile → Settings and privacy → Haptic feedback**, compare Light, Medium and Strong using the same **Try** button. Leave one pattern off, relaunch, and trigger its event to check that the choice persists. Turn off **In-app haptics** and confirm previews and automatic patterns are silent.
-
-With haptics enabled again, start a photo upload and feel for one rising pulse as the transfer starts. Confirm a ballot on the voter’s phone. On the host’s phone, receive an ordinary foreground notification, then keep results open as the last invited voter submits. Check for one distinct celebration and reopen results to verify the **All votes in** sticker remains quiet. Check background tray vibration separately using the phone’s system notification settings. Record the phone model, OS, selected intensity and which patterns you could distinguish.
-
-## Correlating evidence
-
-- **Push and traces.** Use the handset UTC window in Grafana. Check API event creation, queue age, worker outcome from `worker.log`, API-to-worker span link, Android arrival and actual tap separately. Use the foreground Activity observation when the app is open. Inspect allowed fields and labels for leaks without copying sensitive values. [Push dashboard](http://127.0.0.1:3000/d/push-delivery) · [Sender telemetry](../adr/done/0005-push-notification-service.md)
-- **Product and diagnostics.** Compare the consenting visitor's application projection and Umami after a successful export. Verify accepted, opened, ballot-ready, push-attributed vote and ordinary vote counts by case. Check deduplication and withdrawal in both stores. Use the Grafana diagnostics view for consented mobile samples. Allow for the export interval and record its success time before calling an event missing. [Synthetic Umami](http://127.0.0.1:3302) · [Measurement definitions](../adr/todo/0006-beta-product-analytics.md)
-- **Failures.** Pause dependent actions on wrong-recipient delivery, unauthorized data, duplicate commits, stale-grant collection or a suspected secret leak. Preserve a redacted time window. Keep the original failure and record one controlled retest after repair. A telemetry outage leaves affected assertions pending until the evidence can be recovered.
-
-## Coverage outside the live phone run
-
-| Evidence lane | Checks and disposition |
-| --- | --- |
-| Isolated local fixture | Use disposable state for sender pause/resume, category withdrawal after enqueue, late subscription, mixed provider outcomes, token rotation, session expiry, deletion, Redis outage and exporter recovery. Check accepted items stay acknowledged and only the current unregistered token is retired. Record fixture results under their own build and UTC window. Keep the Mac device stack available throughout the handset session. [Push release matrix](android-push-release-check.md#run-and-record) · [Umami recovery](umami.md) |
-| Additional hardware and builds | Independent arrival on two physical phones, real same-install FCM token rotation when unobserved, signed iPhone APNs, and native crash capture/symbolication each retain their own gate. GlitchTip synthetic intake and simulator Activity have separate evidence. [Crash checks](../adr/todo/0003-privacy-and-gdpr.md) |
-| Workstation | Schedule load, profiling, competing workers, replica lag, storage/moderation faults and at least 1,000 warm full sender batches per condition on the workstation with its fixture sender. Keep this hardware and its timings separate from the USB run. [Workstation protocol](workstation-benchmarks.md) |
 
 ## Results and exit
 
@@ -194,9 +119,3 @@ The Android 17 phone ran the same signed Local 0.1.0 build 1. Separate synthetic
 The phone returned to **Home → To vote** with its original invitation unvoted, the named host result available and the original USB forwards restored. External delivery stayed off.
 
 The owner tested the camera on the physical Android phone, closed and reopened the app, and confirmed that the camera flow recovered. The owner also reported submitting a vote.
-
-### Using the prepared Fedora practice session
-
-On the workstation used on 30 November, keep the host awake, connect the approved phone by USB and open **how u liking? (Local)**. Open **Profile → Your activity** to find a submitted vote. For another ballot, have the companion host send a fresh invitation and open it under **Home → To vote**. Under **My rounds**, open **Practice host result → View ballots** and select its voter. To try hosting, choose the generated photo from the **HowULikingPractice** gallery album and invite **Practice Host**.
-
-The private helper and `START-HERE.md` are stored in `.data/android-usb-rehearsal/2026-11-30/` on that workstation. In that directory, run `./practice status` to check readiness, `./practice start` after a restart or USB reconnect, and `./practice host` from the desktop to open the companion emulator. Use `./practice accounts` locally if either account needs a fresh email code. When finished, `./practice remove-photo` removes the generated picture and `./practice stop` stops the session while retaining its progress.

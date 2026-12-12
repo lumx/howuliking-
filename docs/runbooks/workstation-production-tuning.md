@@ -25,7 +25,7 @@ The candidate admits authenticated API requests before the first database-backed
 
 Monitor `rating_api_admission_inflight`, `rating_api_admission_queued`, `rating_api_admission_wait_seconds`, `rating_api_admission_rejected_total`, Hikari pending callers, JVM memory, and PgDog waits when changing admission or replica counts. Use the configured limits with the per-process Hikari and shared PgDog budgets. The mobile ballot form keeps the exact pending ratings and enables manual resubmission after the retry delay. Notification-read retries also respect that delay.
 
-For the persistent beta, use the checksummed API and migration artifacts from the [release qualification](workstation-benchmarks.md#7-december-2026-release-qualification). Verify the current release and protected database backup. Apply V58 and V59 on the direct primary first, then refresh table and sequence grants for the API role. Retain the previous API image and confirm its compatibility with the upgraded schema before rollout. The disposable rehearsal verified a rollback to the V57 API while the schema stayed at V59. [Existing beta rollout](README.md#existing-persistent-k3d-beta) · [Tally migration](workstation-postgres.md)
+For the persistent beta, follow the [existing site procedure](README.md#existing-persistent-k3d-beta). Compare the installed schema with the verified candidate, check the backup and confirm rollback compatibility. Apply pending migrations directly on the primary and refresh runtime grants before rolling out the API.
 
 After rollout and the next Prometheus scrape, check the four admission gauges on every ready API pod. The checker reads Kubernetes pod readiness and queries the private Prometheus instance for healthy scrape targets. It skips terminating pods and reports the pod name if any expected gauge is missing.
 
@@ -35,7 +35,7 @@ scripts/workstation-check api-admission --context k3d-howuliking-beta --namespac
 
 In the signed device smoke test, confirm that an existing session opens a round, submits a ballot, and uploads a photo. Verify the `API_BUSY` response and ballot retry on an isolated workload before opening the beta to more traffic. Keep deliberate saturation tests on disposable data.
 
-For planned load, bring replicas online ahead of the event and increase traffic in steps while tracking in-flight work, Hikari waiters and admission refusals. The workstation's warmed control passed its 8× phase with the same connection budgets as the direct jump. Use the repeat on the target topology to choose the ramp. [Pre-warmed surge comparison](workstation-benchmarks.md#pre-warmed-surge-comparison)
+For planned load, bring replicas online ahead of the event and increase traffic in steps while tracking in-flight work, Hikari waiters and admission refusals. The workstation's warmed control passed its 8× phase with the same connection budgets as the direct jump. Use the repeat on the target topology to choose the ramp. [Pre-warmed surge comparison](../archive/workstation-performance.md#pre-warmed-surge-comparison)
 
 ## Measurements on 28 November 2026
 

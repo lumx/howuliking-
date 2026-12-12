@@ -79,7 +79,7 @@ PostgreSQL is the authority for live photo ownership and job state. Workers use 
 | A committed photo is missing from storage, or restoring the DB leaves mismatched state | Serve the existing storage-unavailable response to authorized viewers and investigate. A missing object does not make the live DB reference safe to delete. For a restore, use matching media and primary data, keep reconcilers stopped until references are verified, and avoid replaying expired staged jobs. Use a new empty test bucket for a reset synthetic database. |
 | A block, decline, unpublish, moderation action, suspension, or deletion changes access while a read is in flight | Spring checks current access before and after reading storage, then returns private, no-store headers with the image. Reads are revoked by database state ahead of physical cleanup. Account deletion also cancels pending jobs and retries deletion of known committed media independently of the staging and orphan sweeps. [Account deletion](../../../backend/src/main/java/app/howuliking/AccountDeletionService.java) |
 
-Keep PostgreSQL, identity data, and referenced live media in the existing encrypted backup and 30-day retention plan. Preserve object keys and metadata on restore. Reconcile deletions that occurred after the backup before reopening access to restored data. [Backup retention](../../../README.md#backup-retention)
+Keep PostgreSQL, identity data, and referenced live media in the existing encrypted backup and 30-day retention plan. Preserve object keys and metadata on restore. Reconcile deletions that occurred after the backup before reopening access to restored data. [Backup retention](../../runbooks/releases.md#backup-retention)
 
 ## CDN path
 

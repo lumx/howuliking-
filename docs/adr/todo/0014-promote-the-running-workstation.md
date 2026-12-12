@@ -4,7 +4,7 @@
 
 **Queued for store qualification · 29 November 2026.** Read-only public checks confirmed closed registration and a Digital Asset Links statement for the signed commissioning package. The public file had no statement for the unsuffixed Play package. Local artifact directories contained the commissioning APK and no AAB or IPA. The next store step is to obtain the Play app-signing fingerprint, publish its association and qualify the signed `live-store` build from the closed track. Apple qualification requires the distribution identity and a physical device. [Store configuration](../../../apps/mobile/eas.json) · [Admission rehearsal](../done/workstation-release-evidence.md#store-profile-and-admission-rehearsal)
 
-On 30 November the Android emulator resolved an ordinary HTTPS round URL to the commissioning app and displayed neutral sign-in. The physical phone had the Local and Dev packages. Verified links and cellular sign-in on the exact Play closed-track build remain open. [Build-specific results](../../runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
+On 30 November the Android emulator resolved an ordinary HTTPS round URL to the commissioning app and displayed neutral sign-in. The physical phone had the Local and Dev packages. Verified links and cellular sign-in on the exact Play closed-track build remain open. [Build-specific results](../../archive/device-sessions.md#fedora-continuation--30-november-2026)
 
 ## Commission once, before the store beta
 

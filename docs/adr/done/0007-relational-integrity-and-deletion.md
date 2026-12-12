@@ -2,7 +2,7 @@
 
 **Accepted 24 November 2026** for the application schema at Flyway V37.
 
-**Done · reviewed 28 November 2026.** The V37 migration enforces the ballot-to-recipient foreign key and adds the two report-erasure indexes. PostgreSQL checks cover a fresh install, a populated upgrade retaining a zero score, rejection and rollback of an inconsistent V36 fixture, and indexed lookups. The integration test still exercises both directions of the ballot constraint. [V37 migration](../../../db-migrations/src/main/resources/db/migration/V37__ballot_recipient_and_report_erasure.sql) · [Constraint tests](../../../backend/src/test/java/app/howuliking/PrivacyRetentionTest.java) · [Database verification](../../workstation-beta-review.md#database-review-on-24-november)
+**Done · reviewed 28 November 2026.** The V37 migration enforces the ballot-to-recipient foreign key and adds the two report-erasure indexes. PostgreSQL checks cover a fresh install, a populated upgrade retaining a zero score, rejection and rollback of an inconsistent V36 fixture, and indexed lookups. The integration test still exercises both directions of the ballot constraint. [V37 migration](../../../db-migrations/src/main/resources/db/migration/V37__ballot_recipient_and_report_erasure.sql) · [Constraint tests](../../../backend/src/test/java/app/howuliking/PrivacyRetentionTest.java) · [Database verification](../../archive/workstation-beta-review.md#database-review-on-24-november)
 
 ## Decision
 
@@ -38,4 +38,4 @@ where not exists (
 );
 ```
 
-The review covered the migrated PostgreSQL catalog, a fresh installation, a populated upgrade, a deliberately inconsistent upgrade and representative query plans. [Recorded database checks](../../workstation-beta-review.md#database-review-on-24-november)
+The review covered the migrated PostgreSQL catalog, a fresh installation, a populated upgrade, a deliberately inconsistent upgrade and representative query plans. [Recorded database checks](../../archive/workstation-beta-review.md#database-review-on-24-november)

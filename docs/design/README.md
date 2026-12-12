@@ -81,11 +81,11 @@ Try a rejected code, a failed earlier page and an uncertain send in sequence. Ch
 
 ### Haptic feedback
 
-Keep each pattern switch and its Try button independently tappable. Give intensity choices room to stack, and preserve the saved choices visibly when the main switch is off. [Native settings](../../apps/mobile/app/settings/haptics.tsx) · [Device rehearsal](../runbooks/extended-device-rehearsal.md#haptic-feedback-on-a-phone)
+Keep each pattern switch and its Try button independently tappable. Give intensity choices room to stack, and preserve the saved choices visibly when the main switch is off. [Native settings](../../apps/mobile/app/settings/haptics.tsx) · [Device rehearsal](../runbooks/android-push-release-check.md#haptic-feedback-on-a-phone)
 
 ## Checking the layout
 
-Review populated screens and their immediate transitions in both appearances. Check the narrow layout at 320 dp with a wrapped title and an open keyboard. Check alignment, line ownership and access to primary actions after scrolling. Exercise native Back and permission sheets on the workstation Android emulator unless the user specifies another target. Run dedicated accessibility checks such as 160% text, touch-target measurement, TalkBack or VoiceOver only when requested. Update the gallery with intentional design changes. [Native review procedure](../runbooks/extended-device-rehearsal.md)
+Review populated screens and their immediate transitions in both appearances. Check the narrow layout at 320 dp with a wrapped title and an open keyboard. Check alignment, line ownership and access to primary actions after scrolling. Exercise native Back and permission sheets on the workstation Android emulator unless the user specifies another target. Run dedicated accessibility checks such as 160% text, touch-target measurement, TalkBack or VoiceOver only when requested. Update the gallery with intentional design changes. [Native review procedure](../runbooks/android-push-release-check.md#device-rehearsal)
 
 ### Checking edge states across the app
 

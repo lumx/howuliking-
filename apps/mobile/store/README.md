@@ -1,6 +1,6 @@
 # how u liking? store materials
 
-The Local Android 17 build passed the 160% dark and standard-size light heading checks. TalkBack initial focus was observed on the emulator. Spoken traversal, participant use and the exact Play build still require qualification. [Handset ledger](../../../docs/runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
+The Local Android 17 build passed the 160% dark and standard-size light heading checks. TalkBack initial focus was observed on the emulator. Spoken traversal, participant use and the exact Play build still require qualification. [Handset ledger](../../../docs/archive/device-sessions.md#fedora-continuation--30-november-2026)
 
 ## English listing
 

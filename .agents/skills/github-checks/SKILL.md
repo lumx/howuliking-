@@ -1,11 +1,12 @@
 ---
 name: github-checks
-description: Run, monitor or diagnose the how u liking? GitHub Actions Checks workflow, or reproduce a backend, mobile or release job on the workstation.
+description: Run, monitor or diagnose development CI for how u liking? changes and reproduce checks in the current checkout.
 ---
 
-Use `./scripts/dev ci` with the repository's [Checks workflow](../../../.github/workflows/checks.yml).
+Use [Checks](../../../.github/workflows/checks.yml) for PRs and pushes to main. Run GitHub CLI from this checkout. Match the ref, head SHA and run attempt before reporting a result.
 
-- Inspect a PR with `./scripts/dev ci pr 123`, or list runs with `./scripts/dev ci list main`. When asked to wait for a PR, use `./scripts/dev ci pr-watch 123` to follow its reported checks through completion. For a specific workflow run, match the ref, head SHA and event to the requested change.
-- For a requested manual run, use `./scripts/dev ci dispatch REF`. Watch its returned run ID with `./scripts/dev ci watch RUN_ID`. If dispatch returns no ID, identify the matching workflow_dispatch run in the list before watching. A push to main or a PR update already triggers Checks.
-- Read failed steps with `./scripts/dev ci failed RUN_ID`. Use `./scripts/dev ci retry RUN_ID` for a requested retry of failed jobs. Report the run URL, failing job and first actionable error.
-- Reproduce a job with `./scripts/dev ci local backend`, `local mobile` or `local release`. The workflow owns tool versions and setup. The backend job includes the desktop moderation suite, and the release job requires Android signing tools.
+- Inspect with `gh pr checks PR` or `gh run list --workflow checks.yml --branch REF --limit 10`.
+- Only on request, dispatch with `gh workflow run checks.yml --ref REF` or retry with `gh run rerun RUN_ID --failed`. Confirm the run URL and status.
+- Watch with `gh run watch RUN_ID --exit-status` when asked to wait or a later step depends on completion. Otherwise take one snapshot.
+- Diagnose with `gh run view RUN_ID --log-failed`. Report the failing job, first actionable error and run link. Redact logs.
+- For local reproduction follow the workflow’s tool versions and [verification guide](../../../README.md#verify). Run backend containers on the Linux workstation. Release validation does not deploy.

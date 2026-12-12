@@ -1,4 +1,4 @@
-"""Offline English policy comparison. See docs/runbooks/moderation-model-selection.md."""
+"""Offline English policy comparison. See docs/research/moderation-model-selection.md."""
 import argparse
 import contextlib
 import hashlib

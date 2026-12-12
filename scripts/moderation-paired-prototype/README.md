@@ -40,7 +40,7 @@ The default `--single-prompt initial` uses the original structured request. To r
 
 ## Compare the text runtimes
 
-Start a warm Ollama server on loopback port 19439 and a llama.cpp server on port 19441 with the same Gemma GGUF. Use the tested Gemma chat template and one generation slot on each. For a CUDA run verify GPU placement first. The replay submits only the checked-in synthetic titles, questions and reference card transcriptions. Each of the 16 cases goes through both Java adapters twice. The second pass reverses case and per-case server order. The output records fixture IDs, expected and returned reasons, decisions and request times. [Server commands and measured results](../../docs/runbooks/moderation-prototype.md#run-with-the-real-models)
+Start a warm Ollama server on loopback port 19439 and a llama.cpp server on port 19441 with the same Gemma GGUF. Use the tested Gemma chat template and one generation slot on each. For a CUDA run verify GPU placement first. The replay submits only the checked-in synthetic titles, questions and reference card transcriptions. Each of the 16 cases goes through both Java adapters twice. The second pass reverses case and per-case server order. The output records fixture IDs, expected and returned reasons, decisions and request times. [Server commands and measured results](../../docs/research/moderation-prototype.md#run-with-the-real-models)
 
 From the repository root with JDK 25 and `xmllint`, run the backend test above to obtain the test classpath. Choose a new output path for each run.
 
@@ -58,7 +58,7 @@ Compare per-pass median, nearest-rank p95, incomplete decisions and exact reason
 
 ## One multimodal safety verdict versus the Java pipeline
 
-Use the text server, model cache and publication policy in the [model selection runbook](../../docs/runbooks/moderation-model-selection.md). Start OpenModerate locally with `./scripts/dev moderation:up`. The comparison accepts synthetic fixture JPEGs. Its offline Python vision client encodes one fixture per request. The Java photo worker uses bounded file transfer to the image service.
+Use the text server, model cache and publication policy in the [model selection runbook](../../docs/research/moderation-model-selection.md). Start OpenModerate locally with `./scripts/dev moderation:up`. The comparison accepts synthetic fixture JPEGs. Its offline Python vision client encodes one fixture per request. The Java photo worker uses bounded file transfer to the image service.
 
 Fetch the F16 projector for the pinned conversion with the Python environment from the runbook. The tested SHA-256 was `ae8dd1fb405d8acf4ea41bc0172ed72c5de283e0c35b594eb3718d498b2e86d0`. Start the second llama.cpp instance on loopback for this comparison. The text-only endpoint is on port 19441.
 

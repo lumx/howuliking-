@@ -6,27 +6,11 @@ export OBS_TEXTFILE_DIR="${OBS_TEXTFILE_DIR:-$OBS_SECRETS_DIR/textfile}"
 export OBS_APP_LOG_DIR="${OBS_APP_LOG_DIR:-$PWD/.data/logs}"
 export OBS_APP_DB_NAME="${RATING_DB_NAME:-howuliking}"
 
-if [[ "${1:-}" == size ]]; then
-    gib="${2:-6}"
-    case "$gib" in
-        4|6|8) ;;
-        *) echo 'Select 4, 6, or 8 GiB.' >&2; exit 2 ;;
-    esac
-    memory=$((gib * 1024))
-    if [[ "${3:-}" == --apply ]]; then
-        if [[ "$(podman machine inspect --format '{{.State}}')" != stopped ]]; then
-            echo 'Stop the Podman machine when its workloads can be interrupted, then apply the new size.' >&2
-            exit 1
-        fi
-        exec podman machine set --memory "$memory" --cpus 4
-    fi
-    printf 'podman machine set --memory %s --cpus 4\n' "$memory"
-    exit
-fi
+source scripts/local-compose.sh
 
 if [[ "${1:-}" == sample ]]; then
     mkdir -p "$OBS_TEXTFILE_DIR"
-    exec python3 scripts/observability-container-metrics.py "$OBS_TEXTFILE_DIR"
+    exec python3 scripts/observability-container-metrics.py "$OBS_TEXTFILE_DIR" "${engine[@]}"
 fi
 
 # The same credential is available before either application or Prometheus starts.
@@ -53,11 +37,11 @@ if [[ "$1" == init || "$1" == up ]]; then
 fi
 
 compose_obs() {
-    local files=(-f compose.yaml -f compose.observability.yaml)
+    local files=(-f compose.observability.yaml)
     if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then
         files+=(-f config/observability/glitchtip-mac.compose.yaml)
     fi
-    podman compose "${files[@]}" \
+    compose "${files[@]}" \
         --profile metrics --profile redis-metrics --profile infra --profile traces --profile crash "$@"
 }
 
@@ -111,13 +95,6 @@ case "$1" in
         write_target privacy-worker privacy-worker:8082
         write_target privacy-archive-worker privacy-archive-worker:8082
         exit ;;
-    sender-target)
-        case "$2" in
-            up) write_target notifications "${NOTIFICATION_METRICS_TARGETS-notification-service:8081}" ;;
-            down) write_target notifications "" ;;
-            *) exit 2 ;;
-        esac
-        exit ;;
 esac
 
 metrics=(prometheus grafana)
@@ -157,7 +134,7 @@ export OBS_CRASH_DB_PASSWORD="$(<"$OBS_SECRETS_DIR/crash-db-password")"
 export OBS_CRASH_SECRET_KEY="$(<"$OBS_SECRETS_DIR/crash-secret-key")"
 
 if [[ "${2:-metrics}" != traces ]]; then
-    podman compose -f compose.yaml run --rm --no-deps migrate
+    compose run --rm --no-deps migrate
     # Stream values to psql to keep the role passwords out of its process arguments.
     # Generated passwords are hex. Quote the configurable identifiers as psql variables.
     schema="${RATING_DB_SCHEMA:-howuliking}"
@@ -166,7 +143,7 @@ if [[ "${2:-metrics}" != traces ]]; then
         printf '\\set view_password %s\n\\set metrics_password %s\n\\set crash_password %s\n' \
             "$OBS_GRAFANA_DB_PASSWORD" "$OBS_POSTGRES_EXPORTER_PASSWORD" "$OBS_CRASH_DB_PASSWORD"
         cat config/observability/bootstrap.sql
-    } | podman compose -f compose.yaml exec -T postgres \
+    } | compose exec -T postgres \
         psql -Xq -v ON_ERROR_STOP=1 -v app_db="$OBS_APP_DB_NAME" -v schema="$schema" \
         -U "${RATING_DB_USER:-howuliking}" -d "$OBS_APP_DB_NAME"
 fi

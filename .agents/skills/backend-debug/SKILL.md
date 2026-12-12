@@ -3,7 +3,9 @@ name: backend-debug
 description: Diagnose a how u liking? Spring API symptom by correlating one local HTTP response with its request log and checking the relevant PostgreSQL state.
 ---
 
-Use the Linux workstation and a disposable Local stack unless the user specifies another target. Use the Compose project identified for the rehearsal. Start with the failing operation, account role and expected status. [API contract](../../../backend/openapi/openapi.yaml) · [Local observability](../../../README.md#local-observability)
+Use the [workstation’s disposable Local stack](../../../AGENTS.md#environments) unless the user explicitly requests another backend. Use [workstation diagnostics](../../../AGENTS.md#workstation-diagnostics) for requests from any device. Run the project commands below directly in the workstation checkout. From another host, use existing access to development diagnostics and follow the [SSH rule](../../../AGENTS.md#environments). The helper uses `docker --context default compose` for `--project`. Verify the project and engine before probing. For Podman or a host process, use the matching service logs or an existing Loki connection. Start with the failing operation, account role and expected status. [API contract](../../../backend/openapi/openapi.yaml) · [Local observability](../../../docs/development.md#local-observability)
+
+For graphs, compare request rate, errors and latency in Grafana over the same time window. Check Prometheus target freshness and follow a sampled trace in Tempo when available. Restrict probes and queries to the disposable development stack.
 
 For a local GET, the helper resolves the selected project's published ports, calls [api-curl](../api-curl/SKILL.md) once, and looks up the returned Spring request ID even when the status differs from the expectation.
 

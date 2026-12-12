@@ -5,19 +5,19 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="Daily development on the MacBook" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=26;fontStyle=1;" vertex="1" parent="1">
+        <mxCell id="title" value="Development on the Linux workstation" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=26;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="20" y="14" width="1070" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="USB Android or iPhone Simulator • loopback ports • synthetic accounts" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="Android on any test host • iOS Simulator on Mac • synthetic accounts" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
           <mxGeometry x="20" y="58" width="1060" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="local" value="MacBook  /  Podman Compose" style="rounded=1;arcSize=3;html=0;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontColor=#4c6179;fontStyle=1;fontSize=14;strokeColor=#cdd6e0;fillColor=#f9fbfd;" vertex="1" parent="1">
+        <mxCell id="local" value="Linux workstation  /  Docker Compose" style="rounded=1;arcSize=3;html=0;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontColor=#4c6179;fontStyle=1;fontSize=14;strokeColor=#cdd6e0;fillColor=#f9fbfd;" vertex="1" parent="1">
           <mxGeometry x="245" y="100" width="840" height="493" as="geometry" />
         </mxCell>
-        <mxCell id="phone" value="App&#10;USB or Simulator" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#4879c6;fillColor=#eaf2ff;" vertex="1" parent="1">
+        <mxCell id="phone" value="Mobile client&#10;Android or iOS" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#4879c6;fillColor=#eaf2ff;" vertex="1" parent="1">
           <mxGeometry x="20" y="218" width="175" height="82" as="geometry" />
         </mxCell>
-        <mxCell id="auth" value="Nginx → Kratos&#10;Device rehearsal TLS ingress" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
+        <mxCell id="auth" value="Nginx → Kratos&#10;Email sign-in" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="305" y="155" width="225" height="72" as="geometry" />
         </mxCell>
         <mxCell id="id" value="SQLite identities&#10;Mailpit email codes" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
@@ -32,7 +32,7 @@
         <mxCell id="store" value="S3Mock&#10;signed uploads" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#8371ad;fillColor=#f0edfa;" vertex="1" parent="1">
           <mxGeometry x="305" y="385" width="225" height="68" as="geometry" />
         </mxCell>
-        <mxCell id="sender" value="Sender + Redis&#10;Device rehearsal → FCM" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
+        <mxCell id="sender" value="Fixture sender&#10;Redis wake-ups" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
           <mxGeometry x="765" y="385" width="235" height="68" as="geometry" />
         </mxCell>
         <mxCell id="moderation-worker" value="Moderation worker&#10;leases review events" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
@@ -80,7 +80,7 @@
         <mxCell id="privacy-worker" value="GDPR maintenance and archive workers&#10;PostgreSQL jobs · S3Mock · Mailpit" style="rounded=1;arcSize=13;html=0;whiteSpace=wrap;fontFamily=Helvetica;fontSize=16;fontColor=#18293c;spacing=5;strokeWidth=1.5;strokeColor=#408575;fillColor=#dbf2ec;" vertex="1" parent="1">
           <mxGeometry x="516" y="506" width="301" height="55" as="geometry" />
         </mxCell>
-        <mxCell id="legend" value="Daily Compose uses the direct ports above and a fixture sender. The signed device build uses a separate Compose project.&#10;USB HTTPS → Nginx: 18443 API, 18444 auth, 18445 signed S3Mock uploads. Dev sender → FCM.&#10;Alloy → Loki and Tempo → Grafana. API → isolated synthetic Umami (3302)." style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=16;fontStyle=0;" vertex="1" parent="1">
+        <mxCell id="legend" value="Use existing connections to the workstation. Android forwards the client host’s loopback ports with ADB.&#10;Grafana shows Prometheus metrics, Loki logs and Tempo traces. Mailpit captures test email on port 18025.&#10;Development uses disposable data and keeps external delivery off." style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=16;fontStyle=0;" vertex="1" parent="1">
           <mxGeometry x="25" y="614" width="1040" height="78" as="geometry" />
         </mxCell>
       </root>
@@ -91,10 +91,10 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="Workstation rehearsal with native Java" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=26;fontStyle=1;" vertex="1" parent="1">
+        <mxCell id="title" value="Optional MacBook comparison with native Java" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=26;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="20" y="14" width="1070" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="First measure one API and one sender. Repeat with two APIs at the same load, then vary senders independently." style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="Only on request • Linux hosts the benchmark services and load generator" style="text;html=0;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=3;fontFamily=Helvetica;fontColor=#223348;fontSize=15;fontStyle=0;" vertex="1" parent="1">
           <mxGeometry x="20" y="58" width="1060" height="32" as="geometry" />
         </mxCell>
         <mxCell id="clients" value="Clients and runner" style="rounded=1;arcSize=3;html=0;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fontColor=#4c6179;fontStyle=1;fontSize=14;strokeColor=#cdd6e0;fillColor=#f9fbfd;" vertex="1" parent="1">

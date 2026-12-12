@@ -20,13 +20,13 @@ Kratos issues native sessions and short-lived JWTs. Expo stores the opaque sessi
 - [x] Exercise a private round through local Activity with Firebase disabled. XCUITest opened the invited round with a Kratos session, fetched the protected photo, and submitted a zero-star ballot. The live API verified publication, invitation privacy and the saved zero-star ballot.
 - [x] Use generated keys and a separate local issuer to verify wrong-issuer denial, overlap, and retirement after reloading the verifier. Verify the backend denies invalid credentials with `401` and preserves privacy responses for valid credentials without access.
 
-The Android 17 Local handset stayed signed out across an offline relaunch and denied the previous account’s round and photos after account switch. In a separate emulator run, both endpoints were unreachable during sign-out. The app warned that revocation was unconfirmed, and the same Kratos session was still active 32 seconds after reconnect. [Identity and device observations](docs/runbooks/extended-device-rehearsal.md#fedora-continuation--30-november-2026)
+The Android 17 Local handset stayed signed out across an offline relaunch and denied the previous account’s round and photos after account switch. In a separate emulator run, both endpoints were unreachable during sign-out. The app warned that revocation was unconfirmed, and the same Kratos session was still active 32 seconds after reconnect. [Identity and device observations](docs/archive/device-sessions.md#fedora-continuation--30-november-2026)
 
 ## Release verification
 
 - [ ] Rehearse urgent revocation with the Hetzner cache and rollout settings.
 - [ ] Record the HTTPS issuer, public JWKS URL, algorithm, token lifetime, and session lifetime for each Hetzner environment. Verify that the deployed app, Spring, and Kratos use the corresponding origins. The local reference uses RS256, 15-minute JWTs, and 30-day provider sessions.
 - [ ] Run the critical auth and privacy checks on the distribution build. Check release signing, Keychain behavior, real email delivery, account deletion, verified email changes, and a moderator TOTP session.
-- [ ] Verify signing-key rollover and incident procedures using the [runbook](README.md#auth-policy-and-incident-runbook). Verify redaction at ingress, in application and device logs, and in crash reporting. Record only environment, public key IDs, timestamps, request IDs, and pass/fail results. Keep credentials, JWT claims, account identifiers, and raw provider responses out of the evidence.
+- [ ] Verify signing-key rollover and incident procedures using the [runbook](docs/runbooks/releases.md#auth-policy-and-incident-runbook). Verify redaction at ingress, in application and device logs, and in crash reporting. Record only environment, public key IDs, timestamps, request IDs, and pass/fail results. Keep credentials, JWT claims, account identifiers, and raw provider responses out of the evidence.
 
 Track release status in [TODO.md](TODO.md).

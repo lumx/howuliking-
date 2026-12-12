@@ -161,10 +161,16 @@ Loki writes acknowledged entries to its HDD WAL and replays them before readines
 
 For the persistent beta, roll the collector while Loki is ready and verify a fresh log. Then roll Loki while the collector stays up. Query for the same log after restart, generate a fresh request, and verify a sampled error trace in Tempo. Check `/var/log/pods` and the Alloy, Loki and Tempo claim paths from the k3d node with `df -T`. On this workstation all four resolved to `/dev/sda1` during the rollout. Verify the device again after host or mount changes. [Production rollout evidence](../adr/done/workstation-release-evidence.md#hdd-logging-and-tracing-rollout-on-7-december-2026)
 
-For this rollout, return to Helm revision 28 if you need the previous monitoring configuration. Revision 29 already carries the updated shared ConfigMap. Rolling back to 28 restarts the affected monitoring pods. Let Alloy and Loki finish their termination windows, then repeat the checks above and the workstation cluster check.
+For recovery, the operator checks the [installed release](README.md#existing-persistent-k3d-beta) and its history. Identify the last compatible revision before the affected change. Compare its shared configuration, images and schema requirements with the running site. An intermediate revision can already include the changed ConfigMap. The [7 December rollout record](../adr/done/workstation-release-evidence.md#hdd-logging-and-tracing-rollout-on-7-december-2026) documents that case.
 
 ```sh
-helm --kube-context k3d-howuliking-beta -n howuliking-beta rollback app 28 --no-hooks --wait --timeout 5m
+helm --kube-context k3d-howuliking-beta -n howuliking-beta history app
+```
+
+For an operator-approved monitoring-only rollback, confirm the revision needs no migration hooks. Set `ROLLBACK_REVISION` to the verified revision. Let Alloy and Loki finish their termination windows, then repeat the delivery checks above and the workstation cluster check.
+
+```sh
+helm --kube-context k3d-howuliking-beta -n howuliking-beta rollback app "${ROLLBACK_REVISION:?select a verified revision}" --no-hooks --wait --timeout 5m
 ```
 
 ### Place local Compose logs on the HDD
@@ -259,12 +265,10 @@ bao kv put -mount=secret "$APP_NAMESPACE/app-observability" "@$PRIVATE_INPUT_DIR
 
 ## Operator access
 
-From a machine with access to the workstation Kubernetes context, start a loopback port-forward, then open Grafana at `http://127.0.0.1:3000`. If kubectl runs on Fedora, forward the same port from the laptop using SSH.
+Use [Cloudflare Access](#cloudflare-access) for the existing invited site. For a native K3s installation, the operator can open Grafana on the workstation at `http://127.0.0.1:3000` using the intended Kubernetes context and an unused loopback port.
 
 ```sh
 kubectl --context "$APP_CONTEXT" -n howuliking-live port-forward --address 127.0.0.1 svc/grafana 3000:3000
-# On the laptop when kubectl runs on Fedora:
-ssh -N -L 3000:127.0.0.1:3000 "$WORKSTATION_SSH"
 ```
 
 The checker uses the initial admin credential from Kubernetes. For repeated checks set `GRAFANA_TOKEN_FILE` to an operator-owned 0600 file containing a Grafana service account token with dashboard and data source read/query access. It evaluates every panel through Grafana and writes only pass counts or the failing check. A quiet panel can have no samples until a relevant request, failure or delivery occurs. The Cloudflare panels measure end-to-end availability from the cluster. A physical phone on mobile data provides the independent off-network check. An outage of the entire workstation also takes its alert sender offline.

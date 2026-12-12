@@ -6,7 +6,7 @@
 
 | Order | Decision | Evidence and remaining work |
 | --- | --- | --- |
-| 1 | [0001 · Workstation capacity](in-progress/0001-workstation-beta-and-performance-testing.md#linux-workstation-measurements-29-november-2026) | Both Linux placements passed the full target. Two APIs sustained 80 votes/s and 160 Activity reads/s for 30 minutes with eight uploads stalled, then published all eight once. All 24 sender trials and the combined photo workload passed. The sustained native Mac comparison remains. |
+| 1 | [0001 · Workstation capacity](in-progress/0001-workstation-beta-and-performance-testing.md#linux-workstation-measurements-29-november-2026) | Both Linux placements passed the full target. Two APIs sustained 80 votes/s and 160 Activity reads/s for 30 minutes with eight uploads stalled, then published all eight once. All 24 sender trials and the combined photo workload passed. Saturation testing is separate from the release gate. |
 
 ## Queued
 
@@ -29,7 +29,7 @@ See [private beta follow-ups](../../TODO.md#private-beta-follow-ups) for current
 | [0009 · Mobile redesign](done/0009-mobile-redesign-and-photo-framing.md) | Full mobile flow tested on the Mac and against the workstation, as confirmed by the operator. | [Follow-up](../../TODO.md#private-beta-follow-ups) |
 | [0004 · Closed-round privacy and audience limits](done/0004-closed-round-privacy-and-beta-capacity.md) | Private-view expiry, primary authorization, 100-recipient cap and paged lists. | [0001 · Load qualification](in-progress/0001-workstation-beta-and-performance-testing.md) |
 | [0005 · Push notification service](done/0005-push-notification-service.md) | Durable fan-out, per-device claims, subscription checks and restore procedure. | Activity remains available independently of push opt-in. See the [backend operations index](../runbooks/README.md#firebase-alerts-and-moderation) for site mode and sender checks, and [0008 · Device qualification](todo/0008-beta-user-testing-and-release-evidence.md#device-checks-that-need-a-facilitator). |
-| [0007 · PostgreSQL relationships and deletion](done/0007-relational-integrity-and-deletion.md) | V37 constraints, erasure indexes and verified fresh and populated upgrades. | [Database verification](../workstation-beta-review.md#database-review-on-24-november) |
+| [0007 · PostgreSQL relationships and deletion](done/0007-relational-integrity-and-deletion.md) | V37 constraints, erasure indexes and verified fresh and populated upgrades. | [Database verification](../archive/workstation-beta-review.md#database-review-on-24-november) |
 | [0012 · Mac preparation for the invited release](done/0012-workstation-invited-release.md) | DNS, mobile profile, signed Android rehearsal build and versioned release bundle. | [0013 · Site and store acceptance](done/0013-workstation-acceptance-and-store-review.md) |
 
 Completed portions of mixed records are filed by subject in [workstation and privacy evidence](done/workstation-and-privacy-evidence.md), [mobile rehearsal evidence](done/mobile-rehearsal-evidence.md) and [workstation release evidence](done/workstation-release-evidence.md). The [former R2 filename](done/0002-private-r2-beta-photo-storage.md) records a superseded choice under the same ADR number.

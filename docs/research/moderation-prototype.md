@@ -72,7 +72,7 @@ moderationShadow:
   textURL: http://192.168.50.30:19441
 ```
 
-Replace the example RFC1918 address with the workstation IP. Install into the disposable benchmark namespace using the existing image-build and import procedure. The chart creates a disk-backed, size-limited API temporary volume and permits egress to the configured model IP and port. Production values reject this experiment. For Ollama, select `runtime: ollama` and its configured port in both fields. The chart uses an operator-run text service and does not publish it through ingress. [Workstation setup and CUDA image](application-chart.md) · [Load procedure](workstation-benchmarks.md)
+Replace the example RFC1918 address with the workstation IP. Install into the disposable benchmark namespace using the existing image-build and import procedure. The chart creates a disk-backed, size-limited API temporary volume and permits egress to the configured model IP and port. Production values reject this experiment. For Ollama, select `runtime: ollama` and its configured port in both fields. The chart uses an operator-run text service and does not publish it through ingress. [Workstation setup and CUDA image](../runbooks/application-chart.md) · [Load procedure](../runbooks/workstation-benchmarks.md)
 
 ```sh
 chart=config/benchmarks/workstation/chart
