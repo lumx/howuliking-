@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Check dashboard layout and metric selection across workstation profiles."""
+import contextlib
+import io
 import json
 import runpy
 
@@ -8,7 +10,8 @@ import yaml
 from workstation_test_fixture import ROOT, render_workstation, resource, resources
 
 
-expressions = runpy.run_path(str(ROOT / "scripts/workstation-grafana"))["expressions"]
+verifier = runpy.run_path(str(ROOT / "scripts/workstation-grafana"))
+expressions = verifier["expressions"]
 
 
 def check_layout(board):
@@ -68,7 +71,47 @@ def queries(board):
     return " ".join(t["expr"] for p in board["panels"] for t in p["targets"])
 
 
+def check_verifier():
+    has_samples = verifier["has_samples"]
+    def reply(kind, result):
+        return {"status": "success", "data": {"resultType": kind, "result": result}}
+
+    assert has_samples(reply("vector", [{"value": [0, "0"]}]))
+    assert not has_samples(reply("vector", [{"value": [0, "NaN"]}]))
+    assert has_samples(reply("matrix", [{"values": [[0, "NaN"], [1, "0"]]}]))
+    assert has_samples(reply("streams", [{"values": [["0", "test"]]}]))
+    assert not has_samples(reply("streams", []))
+    board = {"templating": {"list": []}, "panels": [
+        {"id": 7, "datasource": {"uid": "prometheus"}, "targets": [{"expr": "up"}]}]}
+
+    def get(path, **params):
+        if path == "/api/search":
+            return [{"uid": "board", "folderTitle": "test"}]
+        if path == "/api/datasources":
+            return [{"uid": name, "type": name} for name in ("prometheus", "loki", "tempo")]
+        if path == "/api/dashboards/uid/board":
+            return {"dashboard": board}
+        return reply("vector", [])
+
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        verifier["check_dashboards"](get, {"board": "test"}, {"board": board})
+    assert "board/7" in output.getvalue()
+    try:
+        verifier["check_dashboards"](get, {"board": "test"}, {"board": {"panels": []}})
+    except ValueError as error:
+        assert "differ" in str(error)
+    else:
+        raise AssertionError("A stale dashboard passed verification")
+    checks = verifier["signal_checks"](["spring", "moderation-worker", "notifications", "privacy-worker"], True)
+    assert 'lane="maintenance"' in checks["privacy-worker rating_privacy_snapshot_timestamp_seconds"]
+    assert "moderation-worker rating_photo_image_checks_total" in checks
+    assert "notifications push_batches_active" in checks
+    assert "notifications push_batches_active" not in verifier["signal_checks"](["notifications"], False)
+
+
 def main():
+    check_verifier()
     for path in (ROOT / "config/observability/dashboards").glob("*.json"):
         check_layout(json.loads(path.read_text()))
 

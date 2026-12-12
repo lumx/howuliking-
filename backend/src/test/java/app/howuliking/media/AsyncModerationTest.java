@@ -26,6 +26,7 @@ class AsyncModerationTest {
     @Autowired TransactionTemplate tx;
     @Autowired ReviewEvents events;
     @Autowired ReviewWorker worker;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @MockitoBean MediaStorageConfiguration.ObjectStore storage;
     @MockitoBean OpenModerateClient images;
     @MockitoBean VisualShadow visual;
@@ -48,7 +49,16 @@ class AsyncModerationTest {
         assertThat(worker.processNext()).isFalse();
         tx.executeWithoutResult(status -> { events.enqueue("ROUND",round,1,owner); events.enqueue("ROUND",round,1,owner); });
         assertThat(visible(round)).isTrue();
+        var removed = meters.counter("rating.moderation.reviews", "outcome", "REMOVED");
+        double initial = removed.count();
+        tx.executeWithoutResult(status -> {
+            assertThat(worker.processNext()).isTrue();
+            assertThat(removed.count()).isEqualTo(initial);
+            status.setRollbackOnly();
+        });
+        assertThat(removed.count()).isEqualTo(initial);
         assertThat(worker.processNext()).isTrue();
+        assertThat(removed.count()).isEqualTo(initial + 1);
         assertThat(visible(round)).isFalse();
         assertThat(jdbc.sql("select status from rounds where id=:id").param("id",round).query(String.class).single()).isEqualTo("OPEN");
         assertThat(worker.processNext()).isFalse();

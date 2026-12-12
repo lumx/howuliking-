@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -32,7 +33,25 @@ def expressions(board, template):
     return dict.fromkeys([first, all_resources])
 
 
-def check_dashboards(get, expected):
+def has_samples(reply):
+    """Treat zero as data and an empty or all-NaN result as idle or missing."""
+    data = reply["data"]
+    for series in data["result"]:
+        if data["resultType"] == "streams":
+            if series["values"]:
+                return True
+        else:
+            samples = [series["value"]] if "value" in series else series["values"]
+            if any(math.isfinite(float(sample[1])) for sample in samples):
+                return True
+    return False
+
+
+def panel_queries(board):
+    return {panel["id"]: [t["expr"] for t in panel.get("targets", [])] for panel in board["panels"]}
+
+
+def check_dashboards(get, expected, provisioned):
     search = get("/api/search", type="dash-db", limit=5000)
     actual = {row["uid"]: row.get("folderTitle") for row in search}
     for uid, folder in expected.items():
@@ -46,8 +65,11 @@ def check_dashboards(get, expected):
     prom = "/api/datasources/proxy/uid/prometheus/api/v1/query"
     logs = "/api/datasources/proxy/uid/loki/loki/api/v1/query_range"
     count = 0
+    empty = set()
     for uid in sorted(expected):
         board = get("/api/dashboards/uid/" + uid)["dashboard"]
+        if panel_queries(board) != panel_queries(provisioned[uid]):
+            raise ValueError("Grafana panel queries differ from the installed dashboard in " + uid)
         for panel in board["panels"]:
             for target in panel.get("targets", []):
                 source = target.get("datasource", panel["datasource"])["uid"]
@@ -61,8 +83,37 @@ def check_dashboards(get, expected):
                         raise ValueError("Unexpected panel source in " + uid)
                     if reply.get("status") != "success":
                         raise ValueError("Panel query failed in " + uid)
+                    if not has_samples(reply):
+                        empty.add(f"{uid}/{panel['id']}")
                     count += 1
-    print(f"PASS {len(expected)} dashboards and {count} Grafana panel queries", flush=True)
+    print(f"PASS {len(expected)} provisioned dashboards and {count} query executions", flush=True)
+    if empty:
+        print("No samples for at least one filter (idle or missing): " + ", ".join(sorted(empty)), flush=True)
+
+
+def signal_checks(jobs, firebase):
+    # Check continuously exported series only. Idle services may have no request or latency data.
+    checks = {f"{job} healthy and fresh": (
+        f'min(up{{job="{job}"}}) * (max(time() - timestamp(up{{job="{job}"}})) < bool 90)')
+        for job in jobs}
+    required = {
+        "spring": ["rating_beta_kpi_available", "rating_api_admission_queued", "rating_api_admission_inflight"],
+        "moderation-worker": ["rating_moderation_oldest_pending_seconds", "rating_moderation_exhausted",
+                              "rating_moderation_appeals_pending", "rating_moderation_reviews_total",
+                              "rating_photo_image_checks_total"],
+        "privacy-worker": ['rating_privacy_snapshot_timestamp_seconds{lane="maintenance"}'],
+        "privacy-archive-worker": ['rating_privacy_snapshot_timestamp_seconds{lane="archive"}'],
+    }
+    if firebase:
+        required["notifications"] = ["push_batches_active", "push_expired_total", "push_retry_attempts_total"]
+    for job in jobs:
+        for metric in required.get(job, []):
+            name, _, labels = metric.partition("{")
+            selector = name + '{job="' + job + '"' + ("," + labels if labels else "}")
+            checks[f"{job} {name}"] = (
+                f'count(up{{job="{job}"}} and on(job, instance) (time() - timestamp({selector}) < 90)) '
+                f'== bool count(up{{job="{job}"}})')
+    return checks
 
 
 def filesystem_checks(mounts):
@@ -117,7 +168,8 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             with urlopen(Request(url, headers={"Authorization": auth}), timeout=20) as response:
                 return json.load(response)
 
-        check_dashboards(get, expected)
+        boards = [json.loads(data) for data in config["data"].values()]
+        check_dashboards(get, expected, {board["uid"]: board for board in boards})
         prom = "/api/datasources/proxy/uid/prometheus/api/v1/query"
         if not provisioning_only:
             jobs = ["spring", "redis", "postgres", "pgdog", "external-secrets", "prometheus", "grafana",
@@ -128,7 +180,7 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             for worker in ("moderation-worker", "privacy-worker", "privacy-archive-worker"):
                 if read("deployment/" + worker, "--ignore-not-found", "-o", "name"):
                     jobs.append(worker)
-            checks = {job: f'min(up{{job="{job}"}})' for job in jobs}
+            checks = {}
             mounts = json.loads(read("configmap/live-metrics", "-o",
                                      r"jsonpath={.data.workstation-filesystems\.json}"))
             checks.update(filesystem_checks(mounts))
@@ -171,6 +223,7 @@ def verify(context, provisioning_only, namespace=NAMESPACE):
             sender = json.loads(read("deploy/notification-service", "-o", "json"))["spec"]["template"]["spec"]["containers"][0]
             firebase = bool(replicas) and any(e["name"] == "RATING_PUSH_WORKER_ENABLED" and e.get("value") == "true"
                                               for e in sender["env"])
+            checks.update(signal_checks(jobs, firebase))
             if any("workstation_external_push_enabled" in dashboard for dashboard in config["data"].values()):
                 checks["external push mode matches the notification service"] = (
                     f"workstation_external_push_enabled == bool {int(firebase)}")

@@ -33,6 +33,16 @@ The invited Grafana home page opens **Operations → Service overview** by defau
 
 The invited profile provisions nine monitoring deployments and six retained HDD claims. Loki stores logs, Prometheus stores metrics, Tempo stores traces, Grafana stores its database, Alertmanager stores silences and notification state, and Alloy stores collection positions. Grafana queries Prometheus, Loki and Tempo. Alertmanager receives firing alerts privately. The invited beta uses a receiver with zero notification integrations. On an upgrade, the file provider retires obsolete dashboards it owned. Grafana may retain an empty legacy folder named **Workstation services**. The fresh installation creates the three folders above.
 
+### Diagnose an empty graph
+
+Start with **Telemetry pipeline** and check the affected job, scrape duration and related counters. A zero is a measurement. An empty query can mean no matching traffic, an absent metric or an unavailable data source. For a query error, compare the response status in the panel inspector with a retry before changing instrumentation.
+
+The provisioning check compares Grafana panel IDs and expressions with the installed ConfigMap. It reports dashboard and panel IDs for queries that returned no finite sample or no matching logs under at least one filter. Check the All selection and a longer range before investigating a missing event. The full check requires fresh application scrapes and continuously exported worker and API metrics on each discovered replica. It can pass during an idle period without generating requests or sending a notification.
+
+For **Photo moderation time · P95**, check **OpenModerate results in 15 minutes** and worker health together. Asynchronous mode measures calls in the moderation worker. Other enabled profiles use the API. Retries can call the provider again and reused evidence does not make a new call. A quiet window has no latency percentile. Check the product snapshot gauge before interpreting photo backlog, urgent reports or overdue push work.
+
+For trace gaps compare Alloy exports with Tempo intake and look for early sampling drops, refused spans and Tempo discards. Short differences can reflect batching. The moderation worker exports Prometheus measurements independently of OTLP trace export.
+
 ### Monitoring upgrades and pressure signals
 
 The first upgrade to chart 0.17.2 changes pod annotations across the monitoring stack. Plan a collection gap for the single-replica services. Subsequent changes to replica-count rules or the database allowlist restart only Prometheus. Grafana reads live dashboard files through its file provider. Restart Alertmanager after changing the contents of its external route secret.
