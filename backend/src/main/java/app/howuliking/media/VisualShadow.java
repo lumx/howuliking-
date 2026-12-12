@@ -11,8 +11,6 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 
@@ -80,32 +78,19 @@ class VisualShadow {
     }
 
     record SingGuardResult(String verdict, Double score) {}
-    record Result(SingGuardResult singGuard, String ocr) {}
 
-    Result check(String variant, byte[] bytes, ImageObservation gate) {
-        if (!observeOcr || endpoint == null) {
-            return new Result(checkSingGuard(variant, bytes, gate), observeOcr ? checkOcr(variant, bytes) : "disabled");
-        }
+    private void check(String variant, byte[] bytes, ImageObservation gate) {
+        PhotoChecks.run(variant, bytes, () -> gate, "unchecked", this, null);
+    }
 
-        // SingGuard uses the JPEG and does not depend on the OCR result.
-        var ocr = new FutureTask<>(() -> checkOcr(variant, bytes));
-        Thread.startVirtualThread(ocr);
-        try {
-            var result = checkSingGuard(variant, bytes, gate);
-            try {
-                return new Result(result, ocr.get());
-            } catch (ExecutionException unavailable) {
-                return new Result(result, "ocr_failed");
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return new Result(new SingGuardResult("incomplete", null), "interrupted");
-        } finally {
-            ocr.cancel(true);
-        }
+    void recordDecision(String variant, String gate, String verdict) {
+        if (endpoint == null) return;
+        String baseline = "allow".equals(gate) || "flag".equals(gate) ? gate : "unchecked";
+        meters.counter("rating.visual.shadow.decisions", "variant", variant, "gate", baseline, "result", verdict).increment();
     }
 
     String checkOcr(String variant, byte[] bytes) {
+        if (!observeOcr) return "disabled";
         var timer = io.micrometer.core.instrument.Timer.start(meters);
         var observation = ShadowModeration.PpOcr.read(HttpRequest.BodyPublishers.ofByteArray(bytes));
         timer.stop(meters.timer("rating.visual.ocr.duration", "variant", variant));
@@ -113,7 +98,7 @@ class VisualShadow {
         return observation.outcome();
     }
 
-    SingGuardResult checkSingGuard(String variant, byte[] bytes, ImageObservation gate) {
+    SingGuardResult checkSingGuard(String variant, byte[] bytes) {
         if (endpoint == null) return new SingGuardResult("disabled", null);
         var result = new SingGuardResult("incomplete", null);
         var start = io.micrometer.core.instrument.Timer.start(meters);
@@ -129,7 +114,9 @@ class VisualShadow {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
             var response = http.send(request, HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofByteArray(), 16384));
             if (response.statusCode() == 200) {
-                result = singGuardResult(json.readTree(response.body()).path("choices").path(0));
+                var reply = json.readTree(response.body());
+                result = singGuardResult(reply.path("choices").path(0));
+                recordTimings(reply.path("timings"));
             }
         } catch (IOException | RuntimeException unavailable) {
             // A shadow failure has its own counter and cannot change the publication decision.
@@ -137,10 +124,25 @@ class VisualShadow {
             Thread.currentThread().interrupt();
         } finally {
             start.stop(meters.timer("rating.visual.shadow.duration", "variant", variant));
-            String baseline = gate.checked() ? (gate.safe() ? "allow" : "flag") : "unchecked";
-            meters.counter("rating.visual.shadow.decisions", "variant", variant, "gate", baseline, "result", result.verdict()).increment();
         }
         return result;
+    }
+
+    // llama.cpp timing fields are optional. Never retain the prompt, image or response text.
+    void recordTimings(JsonNode timings) {
+        for (String field : List.of("cache_n", "prompt_n", "predicted_n")) {
+            var value = timings.path(field);
+            if (value.isIntegralNumber() && value.asLong() >= 0) {
+                meters.summary("rating.visual.shadow.tokens", "kind", field).record(value.asLong());
+            }
+        }
+        for (String field : List.of("prompt_ms", "predicted_ms")) {
+            var value = timings.path(field);
+            if (value.isNumber() && Double.isFinite(value.asDouble()) && value.asDouble() >= 0) {
+                meters.timer("rating.visual.shadow.inference", "stage", field)
+                        .record((long) (value.asDouble() * 1_000_000), java.util.concurrent.TimeUnit.NANOSECONDS);
+            }
+        }
     }
 
     static SingGuardResult singGuardResult(JsonNode choice) {

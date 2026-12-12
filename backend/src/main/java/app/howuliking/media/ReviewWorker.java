@@ -68,18 +68,24 @@ class ReviewWorker {
     private Job claim() {
         return jdbc.sql("""
                 with abandoned as (
-                    select id from moderation_reviews where state='PROCESSING' and attempts>=8 and due_at<=clock_timestamp()
+                    select id from moderation_reviews where state='PROCESSING' and attempts>=8 and due_at<=statement_timestamp()
                     order by due_at,id limit 32 for update skip locked
                 ), exhausted as (
                     update moderation_reviews v set state='EXHAUSTED',lease=null,decided_at=clock_timestamp(),
                         hold_for_review=v.hold_for_review or :hold from abandoned a where v.id=a.id
-                ), due as (select id from moderation_reviews where state in ('QUEUED','PROCESSING')
-                    and attempts<8 and due_at<=clock_timestamp() order by due_at,id limit 1 for update skip locked)
+                ), due as (select id,due_at from moderation_reviews where state in ('QUEUED','PROCESSING')
+                    and attempts<8 and due_at<=statement_timestamp() order by due_at,id limit 1 for update skip locked)
                 update moderation_reviews v set state='PROCESSING',lease=gen_random_uuid(),
                     attempts=attempts+1,due_at=clock_timestamp()+interval '2 minutes'
-                from due where v.id=due.id returning v.id,surface,target_id,revision,rule_revision,lease
-                """).param("hold",holdExhausted).query((r,i) -> new Job(r.getObject(1,UUID.class),r.getString(2),r.getObject(3,UUID.class),
-                        r.getLong(4),r.getLong(5),r.getObject(6,UUID.class))).optional().orElse(null);
+                from due where v.id=due.id returning v.id,surface,target_id,revision,rule_revision,lease,
+                    case when attempts>1 and surface in ('PHOTO','AVATAR') then evidence::text end,
+                    extract(epoch from statement_timestamp()-due.due_at)
+                """).param("hold",holdExhausted).query((r,i) -> {
+                    meters.timer("rating.moderation.dispatch.delay", "surface", r.getString(2))
+                            .record((long) (r.getDouble(8) * 1000), java.util.concurrent.TimeUnit.MILLISECONDS);
+                    return new Job(r.getObject(1,UUID.class),r.getString(2),r.getObject(3,UUID.class),
+                            r.getLong(4),r.getLong(5),r.getObject(6,UUID.class),r.getString(7));
+                }).optional().orElse(null);
     }
 
     private boolean lockTarget(Job job) {
@@ -133,14 +139,15 @@ class ReviewWorker {
     }
 
     private void retry(Job job, String evidence) {
-        jdbc.sql("""
+        int changed = jdbc.sql("""
                 update moderation_reviews set state=case when attempts>=8 then 'EXHAUSTED' else 'QUEUED' end,
-                    evidence=cast(:e as jsonb), lease=null,
+                    evidence=coalesce(cast(:e as jsonb),evidence), lease=null,
                     hold_for_review=hold_for_review or (:hold and attempts>=8),
                     decided_at=case when attempts>=8 then clock_timestamp() end,
-                    due_at=clock_timestamp()+least(300, power(2,least(attempts,8))) * interval '1 second'
+                    due_at=clock_timestamp()+least(300, power(2,least(attempts,8)) * (1 + random() * 0.25)) * interval '1 second'
                 where id=:id and lease=:lease and due_at>clock_timestamp()
                 """).param("hold",holdExhausted).param("id",job.id()).param("lease",job.lease()).param("e",evidence).update();
+        if (changed > 0) meters.counter("rating.moderation.incomplete", "surface", job.surface()).increment();
     }
 
     @Scheduled(fixedDelay=60000)

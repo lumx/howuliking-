@@ -12,6 +12,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class ReviewEvents {
     static final String CHANNEL = "howuliking.moderation.ready.v1";
     record Ready(UUID id) {}
+    record PhotoPublished() {}
+
+    void photoPublished() {
+        events.publishEvent(new PhotoPublished());
+    }
 
     private final JdbcClient jdbc;
     private final ApplicationEventPublisher events;

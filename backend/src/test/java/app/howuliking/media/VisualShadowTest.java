@@ -15,25 +15,44 @@ import static org.assertj.core.data.Offset.offset;
 
 class VisualShadowTest {
     @Test
-    void startsOcrAndSingGuardBeforeWaitingForBothResults() {
-        var ocrStarted = new CountDownLatch(1);
-        var singGuardStarted = new CountDownLatch(1);
+    void allThreeProvidersStartBeforeAnyOneFinishes() {
+        var started = new CountDownLatch(3);
         var image = new byte[] {1};
-        var gate = new ImageObservation(true, true, List.of());
         var shadow = spy(new VisualShadow(new ObjectMapper(), new SimpleMeterRegistry(), "10.1.2.3", "fixture", true));
         doAnswer(call -> {
-            ocrStarted.countDown();
-            assertThat(singGuardStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            started.countDown();
+            if (!started.await(2, TimeUnit.SECONDS)) return "ocr_failed";
             return "read";
         }).when(shadow).checkOcr("main", image);
         doAnswer(call -> {
-            singGuardStarted.countDown();
-            assertThat(ocrStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            started.countDown();
+            assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
             return new VisualShadow.SingGuardResult("allow", 0.9);
-        }).when(shadow).checkSingGuard("main", image, gate);
+        }).when(shadow).checkSingGuard("main", image);
 
-        assertThat(shadow.check("main", image, gate))
-                .isEqualTo(new VisualShadow.Result(new VisualShadow.SingGuardResult("allow", 0.9), "read"));
+        var result = PhotoChecks.run("main", image, () -> {
+            started.countDown();
+            try {
+                return new ImageObservation(true, started.await(2, TimeUnit.SECONDS), List.of());
+            } catch (InterruptedException stopped) {
+                throw new IllegalStateException(stopped);
+            }
+        }, "unavailable", shadow, null);
+        assertThat(result.getOpenModerate().getOutcome()).isEqualTo("allow");
+        assertThat(result.getSingGuardVerdictScore()).isEqualTo(0.9);
+        assertThat(result.getOcr()).isEqualTo("read");
+    }
+
+    @Test void recordsOnlyValidOptionalInferenceMeasurements() {
+        var meters = new SimpleMeterRegistry();
+        var json = new ObjectMapper();
+        var shadow = new VisualShadow(json, meters, "", "", false);
+        shadow.recordTimings(json.readTree("""
+                {"prompt_n":101,"cache_n":27,"predicted_n":-1,"prompt_ms":12.5,"predicted_ms":"oops"}
+                """));
+        assertThat(meters.get("rating.visual.shadow.tokens").tag("kind","cache_n").summary().totalAmount()).isEqualTo(27);
+        assertThat(meters.get("rating.visual.shadow.inference").timer().totalTime(TimeUnit.MICROSECONDS)).isEqualTo(12500);
+        assertThat(meters.getMeters()).hasSize(3);
     }
 
     @Test

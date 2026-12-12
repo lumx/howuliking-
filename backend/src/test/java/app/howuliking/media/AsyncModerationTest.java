@@ -63,12 +63,32 @@ class AsyncModerationTest {
         byte[] bytes={1};
         when(storage.observationBytes(asset,false,PreparedJpeg.ROUND_DETAIL,false)).thenReturn(bytes);
         when(images.observeBytes(bytes)).thenReturn(new ImageObservation(false,true,List.of("gore")));
-        when(visual.check(eq("main"),eq(bytes),any())).thenThrow(new IllegalStateException());
+        when(visual.checkSingGuard("main", bytes)).thenThrow(new IllegalStateException());
         when(storage.observationBytes(asset,true,PreparedJpeg.ROUND_THUMBNAIL,false)).thenThrow(new IllegalStateException());
         tx.executeWithoutResult(status -> events.enqueue("PHOTO",asset,1,owner));
         assertThat(worker.processNext()).isTrue();
         assertThat(jdbc.sql("select moderation_round_visible(gen_random_uuid(),:asset)").param("asset",asset)
                 .query(Boolean.class).single()).isFalse();
+    }
+
+    @Test void ocrRetryReusesOnlyThisReviewsCompletedChecks() {
+        var asset=jdbc.sql("insert into media_assets(id,owner_id,kind) values(gen_random_uuid(),:owner,'AVATAR') returning id")
+                .param("owner",owner).query(UUID.class).single();
+        byte[] image={1};
+        when(storage.observationBytes(asset,false,PreparedJpeg.AVATAR,false)).thenReturn(image);
+        when(images.configured()).thenReturn(true);
+        when(images.observeBytes(image)).thenReturn(new ImageObservation(true,true,List.of()));
+        when(visual.checkSingGuard("main",image)).thenReturn(new VisualShadow.SingGuardResult("allow",0.9));
+        when(visual.checkOcr("main",image)).thenReturn("ocr_timeout","read");
+        tx.executeWithoutResult(status -> events.enqueue("AVATAR",asset,1,owner));
+        assertThat(worker.processNext()).isTrue();
+        assertThat(jdbc.sql("select state from moderation_reviews").query(String.class).single()).isEqualTo("QUEUED");
+        jdbc.sql("update moderation_reviews set due_at=now()").update();
+        assertThat(worker.processNext()).isTrue();
+        assertThat(jdbc.sql("select state from moderation_reviews").query(String.class).single()).isEqualTo("ALLOWED");
+        verify(images).observeBytes(image);
+        verify(visual).checkSingGuard("main",image);
+        verify(visual,times(2)).checkOcr("main",image);
     }
 
     @Test void outageRetriesAndAnExpiredLeaseCanBeRecovered() {
@@ -112,8 +132,8 @@ class AsyncModerationTest {
         when(storage.observationBytes(old,false,PreparedJpeg.AVATAR,false)).thenReturn(image);
         when(images.configured()).thenReturn(true);
         when(images.observeBytes(image)).thenReturn(new ImageObservation(true,true,List.of()));
-        when(visual.check(eq("main"),eq(image),any())).thenReturn(
-                new VisualShadow.Result(new VisualShadow.SingGuardResult("gore",0.9),"ocr_failed"));
+        when(visual.checkSingGuard("main", image)).thenReturn(new VisualShadow.SingGuardResult("gore",0.9));
+        when(visual.checkOcr("main", image)).thenReturn("ocr_failed");
         tx.executeWithoutResult(status -> events.enqueue("AVATAR",old,1,owner));
         assertThat(worker.processNext()).isTrue();
         assertThat(jdbc.sql("select moderation_asset_visible(:old)").param("old",old).query(Boolean.class).single()).isFalse();
