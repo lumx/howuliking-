@@ -194,8 +194,13 @@ if ! compose up --wait --wait-timeout 120 --scale "api=$apis" --scale "notificat
 fi
 export BENCH_API="http://$(address gateway 8080)"
 # Container health alone does not establish that the Nginx upstream has resolved.
-curl --noproxy '*' -fsS --max-time 4 --retry 8 --retry-connrefused --retry-delay 1 \
-  "$BENCH_API/actuator/health/readiness" >/dev/null
+if ! curl --noproxy '*' -fsS --max-time 4 --retry 12 --retry-connrefused --retry-delay 1 \
+    "$BENCH_API/actuator/health/readiness" >/dev/null; then
+  compose logs --no-color --tail 60 gateway |
+    grep -Eo 'no live upstreams|could not be resolved|Host not found|Connection refused|upstream timed out|Network is unreachable|Operation timed out|Permission denied' |
+    sort | uniq -c || true
+  die "Gateway readiness failed before the load test"
+fi
 postgres -qc 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
 summary_queue=$(postgres -Atqc "select to_regclass('howuliking.round_summary_work') is not null")
 current_pool=$pool
