@@ -231,7 +231,7 @@ class MediaUploads {
     void retry(Claim claim, int delaySeconds) {
         owned("""
                 update media_uploads set claim_id = null, retries = retries + 1,
-                    next_attempt_at = now() + make_interval(secs => :delay)
+                    next_attempt_at = now() + make_interval(secs => least(30, :delay * (1 + random() * 0.25)))
                 where
                 """, claim).param("delay", delaySeconds).update();
     }

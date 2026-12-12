@@ -14,10 +14,6 @@ public class ReviewEvents {
     record Ready(UUID id) {}
     record PhotoPublished() {}
 
-    void photoPublished() {
-        events.publishEvent(new PhotoPublished());
-    }
-
     private final JdbcClient jdbc;
     private final ApplicationEventPublisher events;
     private final boolean enabled;
@@ -30,6 +26,11 @@ public class ReviewEvents {
     }
 
     boolean enabled() { return enabled; }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    void photoPublished() {
+        events.publishEvent(new PhotoPublished());
+    }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(String surface, UUID target, long revision, UUID owner) {

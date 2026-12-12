@@ -98,17 +98,21 @@ class VisualShadow {
         return observation.outcome();
     }
 
+    static Map<String, Object> requestBody(byte[] bytes, int maxTokens) {
+        String url = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes);
+        var image = Map.of("type", "image_url", "image_url", Map.of("url", url));
+        return Map.of("model", "singguard-8b", "temperature", 0, "seed", 3090, "max_tokens", maxTokens,
+                "logprobs", true, "top_logprobs", 1,
+                "chat_template_kwargs", Map.of("thinking_type", "fast", "policy", POLICY),
+                "messages", List.of(Map.of("role", "user", "content", List.of(image))));
+    }
+
     SingGuardResult checkSingGuard(String variant, byte[] bytes) {
         if (endpoint == null) return new SingGuardResult("disabled", null);
         var result = new SingGuardResult("incomplete", null);
         var start = io.micrometer.core.instrument.Timer.start(meters);
         try {
-            String url = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes);
-            var image = Map.of("type", "image_url", "image_url", Map.of("url", url));
-            var payload = Map.of("model", "singguard-8b", "temperature", 0, "seed", 3090, "max_tokens", 48,
-                    "logprobs", true, "top_logprobs", 1,
-                    "chat_template_kwargs", Map.of("thinking_type", "fast", "policy", POLICY),
-                    "messages", List.of(Map.of("role", "user", "content", List.of(image))));
+            var payload = requestBody(bytes, 48);
             var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(5))
                     .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
