@@ -36,6 +36,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class RoundBallotApiTest extends AppFlowFixture {
     @Test
+    void dateCursorBreaksTimestampTiesByIdAndRejectsNonzeroRanks() throws Exception {
+        UUID host = profile("tiedcursor");
+        seedHostedRounds(host, 101);
+        jdbc.sql("update rounds set created_at=now() where owner_id=:host").param("host", host).update();
+        var last = jdbc.sql("select id from rounds where owner_id=:host order by id limit 1")
+                .param("host", host).query(UUID.class).single();
+        var first = http.perform(get("/v1/me/rounds").with(as(host))).andExpect(status().isOk()).andReturn();
+        String cursor = field(first, "nextCursor");
+        http.perform(get("/v1/me/rounds").with(as(host)).param("cursor", cursor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(last.toString()));
+        http.perform(get("/v1/me/rounds").with(as(host)).param("cursor", cursor.replace("DATE~0~", "DATE~1~")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void hostedRoundCursorKeepsItsBoundaryWhenAnotherRoundAppearsAtTheTop() throws Exception {
         UUID host = profile("cursorhost");
         seedHostedRounds(host, 101);
