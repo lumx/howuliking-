@@ -20,6 +20,8 @@ class LinkPages {
     private final String installUrl;
     private final String email;
     private final String operatorName;
+    private final String privacyDetails;
+    private static final String CONTACT_TODO = "TODO — Add a monitored public support email. Email support is unavailable during this beta.";
     private final String appId;
     private final String appScheme;
     private final String androidPackage;
@@ -30,9 +32,11 @@ class LinkPages {
             @Value("${rating.app-scheme}") String appScheme,
             @Value("${rating.android-package-id}") String androidPackage,
             @Value("${rating.android-cert-sha256}") String androidCertificate,
-            @Value("${rating.operator-name}") String operatorName) {
+            @Value("${rating.operator-name}") String operatorName,
+            @Value("${rating.privacy-details:}") String privacyDetails) {
         this.installUrl = installUrl;
-        this.email = email;
+        this.email = publicMailbox(email) ? email : "";
+        this.privacyDetails = privacyDetails.strip();
         this.operatorName = operatorName;
         this.appId = appId;
         this.appScheme = appScheme;
@@ -118,13 +122,20 @@ class LinkPages {
                         """)));
     }
 
+    static boolean publicMailbox(String email) {
+        String domain = email.substring(email.lastIndexOf('@') + 1).toLowerCase(Locale.ROOT);
+        return email.indexOf('@') > 0 && domain.contains(".") && !domain.endsWith(".")
+                && !domain.matches("(?:.*[.])?(?:test|invalid|example|localhost|local|example[.](?:com|org|net))")
+                && !email.matches(".*[?#%&].*");
+    }
+
     @GetMapping("/support")
     ModelAndView support() {
         return page("Support", """
                 To report a round, account, or public template, use Report in the app. Blocking limits contact
-                and sharing with an account. If you cannot report from the app or need help signing in,
-                email support. Include the content link or username and a short description.
-                """,
+                and sharing with an account.
+                """ + (email.isBlank() ? CONTACT_TODO :
+                "For help signing in or reporting outside the app, email support with a brief description."),
                 email.isBlank() ? null : "mailto:" + email, "Email support");
     }
 
@@ -137,7 +148,7 @@ class LinkPages {
                 Share only photos you have permission to use and share. Get permission from the people
                 shown before uploading. Private rounds are available to the host and invited accounts.
                 Signed-in people can open a shared template link. Listed templates can also be found by title, tags or author.
-                Use Report to flag a round, account, or public template, or email support. You can block
+                Use Report to flag a round, account, or public template. See Support for contact options. You can block
                 another account. We may remove content and suspend accounts that violate these terms.
                 You can stop using the service and request deletion of your account at any time.
                 """.formatted(AccountService.TERMS_VERSION), "/support", "Contact support");
@@ -147,20 +158,41 @@ class LinkPages {
     ModelAndView deleteAccount() {
         return page("Delete your how u liking? account", """
                 In the app, open Profile, Settings and privacy, then Delete account. A fresh email code
-                confirms your request. You can also request deletion by email without installing the app.
-                Send the request from the email address on your account, or include that address if you
-                need help recovering access. Support will verify account ownership before processing your
-                request. Never send a verification code.
+                confirms your request. Never send a verification code.
                 Saved copies can keep the questions after you unpublish or delete a template. Deletion removes your account, profile, hosted rounds, votes, templates and uploaded photos.
                 Moderation reports expire 90 days after submission, and operational backups expire after 30 days.
-                """, email.isBlank() ? null : "mailto:" + email + "?subject=Delete%20my%20how%20u%20liking%20account",
+                """ + (email.isBlank() ? CONTACT_TODO :
+                "You can also request deletion by email. Support will verify account ownership."),
+                email.isBlank() ? null : "mailto:" + email + "?subject=Delete%20my%20how%20u%20liking%20account",
                 "Request account deletion by email");
     }
 
     @GetMapping("/privacy")
     ModelAndView privacy() {
-        return page("Privacy", null, email.isBlank() ? null : "mailto:" + email, "Contact support")
+        boolean named = !operatorName.isBlank() && !"how u liking?".equalsIgnoreCase(operatorName.strip());
+        boolean ready = named && !email.isBlank() && !privacyDetails.isBlank()
+                && !(operatorName + email + privacyDetails).toUpperCase(Locale.ROOT).contains("TODO");
+        return page("Privacy", email.isBlank() ? CONTACT_TODO : null,
+                email.isBlank() ? null : "mailto:" + email, "Contact support")
+                .addObject("privacyReady", ready)
                 .addObject("sections", List.of(
+                        new Section("Who controls your data", named ? operatorName :
+                                "TODO — Identify the data controller before public registration."),
+                        new Section("Purposes, legal bases and international transfers", privacyDetails.isBlank()
+                                ? "TODO — Confirm the legal basis for each purpose and any international transfers and safeguards."
+                                : privacyDetails),
+                        new Section("Your rights", """
+                                Depending on where you live, you may ask to access, correct, erase, restrict or transfer
+                                your data, object to processing and complain to a data protection authority. You may withdraw
+                                optional consent at any time. This does not affect earlier processing under that consent.
+                                """),
+                        new Section("Moderation and appeals", """
+                                Automated checks can flag text and images or restrict content. A reviewer can remove content.
+                                Open Moderation decisions in Settings and privacy to see the reason and request human review
+                                within 90 days of removal. We keep review evidence while an appeal is pending and schedule
+                                its deletion 90 days after the decision or appeal outcome. A removal record can remain to
+                                keep the restriction in effect.
+                                """),
                         new Section("Information we collect", """
                                 How u liking? uses your email for sign-in and stores the profile, friends, rounds, photos and ratings
                                 you submit. We also process reports, terms acceptance, notification preferences and a device
@@ -190,7 +222,7 @@ class LinkPages {
                                 the download email from the same screen. We record when our mail server accepts
                                 each email, when you first open the download link in the signed-in app, and the ZIP
                                 transfers our server completes so support can help with your request.
-                                """, """
+                                """, email.isBlank() ? CONTACT_TODO : """
                                 Use Contact support on this page to exercise a privacy right, request additional
                                 records, or ask for help if you cannot sign in or need a different way to receive
                                 your data. Include the request reference if you have one. Share verification

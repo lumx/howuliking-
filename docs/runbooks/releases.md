@@ -8,13 +8,38 @@ Build the signed Android workstation APK for the invited cohort and verify an in
 
 [Signed Android builds and APK checksums](../releases/README.md)
 
+## Public admission
+
+Before upgrading or rolling back a site with runtime admission, run `scripts/workstation-admission closed --context k3d-howuliking-beta --namespace howuliking-beta` with the installed context and namespace. Verify closed status. Closing deletes the `app-public-registration` ConfigMap. Keep registration closed during migration, policy changes and recovery, especially before reverting to older admission logic.
+
+1. Run the [media ownership preflight](#media-ownership-preflight), apply migrations through V79 and reapply `config/workstation/moderation-worker.sql` before starting the worker. Readiness requires the new column grant on `hold_for_review`. Review the existing exhausted backlog and retry outstanding cases. Existing observation records do not trigger retroactive holds.
+2. Configure a monitored `RATING_SUPPORT_EMAIL`, the controller's `RATING_OPERATOR_NAME` and reviewed `RATING_PRIVACY_DETAILS` covering legal bases by purpose, transfers and safeguards. Verify the rendered pages, mailbox receipt and reply, assisted data export and deletion with synthetic data. Missing details appear as TODOs. Get privacy sign-off before opening.
+3. Set `RATING_MODERATOR_IDS` and test MFA with a staffed reviewer. Use the private API over the trusted network with an allowlisted AAL2 session. Under `/v1/moderation/appeals`, GET the queue, GET `{id}` or `{id}/photo` for evidence, POST `{id}` with an outcome of `UPHELD` or `OVERTURNED` and a reason, or POST `{id}/retry` for an exhausted check. Verify denial without MFA. Keep the single-owner browser console disabled and the review API private.
+4. In the production site values set `production.publicAdmission`, `production.runtimeAdmission`, `production.observability`, `asyncModeration.enabled` and `asyncModeration.autoRemove` to true. Set `production.alertmanagerRoute` to `staffed`. Disable `production.moderationWeb.enabled`, `production.deferModeration`, `privateBetaModeration.singleOwner` and `privateBetaModeration.observeOnly`. Verify alerts reach the on-call reviewer and exercise failure, retry and restoration. Asynchronous content may be visible before a decision or retry exhaustion. The public worker holds exhausted content through retries until a verdict.
+5. Only after service checks and release approval, run the same admission command with `open`. It checks the installed policy and rendered privacy notice before creating the qualified marker. Verify the public status. Invited releases ignore this marker. Close registration before relaxing any settings.
+
+## Media ownership preflight
+
+Before V79, check the direct application primary with a read-only role. Both counts must be zero.
+
+```sql
+select count(*) as invalid_active_photos from howuliking.rounds r
+where r.status <> 'DELETED' and r.asset_id is not null
+  and not exists (select from howuliking.media_assets m where m.owner_id=r.owner_id and m.id=r.asset_id);
+select count(*) as invalid_avatars from howuliking.accounts a
+where a.avatar_id is not null
+  and not exists (select from howuliking.media_assets m where m.owner_id=a.id and m.id=a.avatar_id);
+```
+
+If either count is positive, stop and investigate ownership before rollout. V79 clears stale references on deleted rounds only. Schedule a quiet window for the index builds and foreign key validation. Verify a backup first and keep registration closed until checks pass. After rollout, verify publishing, avatar replacement and erasure with synthetic accounts.
+
 ## Configure store builds
 
 Use `live-store` for the closed Play track and TestFlight, and promote the tested store artifacts on the same workstation. The registration operator can open or close public sign-up independently. [Store promotion checklist](../adr/todo/0014-promote-the-running-workstation.md)
 
 - Set `RATING_INSTALL_URL` to an HTTPS page with links to both stores and set a monitored `RATING_SUPPORT_EMAIL` for each hosted profile. Use the same HTTPS origin for `RATING_PUBLIC_URL` and `EXPO_PUBLIC_API_URL`. The public support, privacy, terms, and account deletion pages live at `/support`, `/privacy`, `/terms`, and `/delete-account`.
 - Set `RATING_IOS_APP_ID` to the Apple Team ID followed by the matching iOS bundle ID. Set `RATING_ANDROID_PACKAGE_ID` to the matching Android application ID and `RATING_ANDROID_CERT_SHA256` to the colon-delimited SHA-256 fingerprint of the app signing certificate. If Play App Signing is in use, take the fingerprint from the app signing certificate in Play Console. Serve `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` directly over HTTPS. Both app profiles derive their associated host from `EXPO_PUBLIC_API_URL`. [Android App Links setup](https://developer.android.com/training/app-links/configure-assetlinks)
-- Verify the configured moderation policy with a flagged image and a service outage. The invited workstation publishes both cases and records evidence. Enforced profiles withhold publication.
+- Verify the configured moderation policy with a flagged image and a service outage. The invited workstation publishes both cases and records evidence. Synchronous enforcement withholds publication. See [public admission](#public-admission) for asynchronous holds.
 - Register both release application IDs in Firebase. Upload the matching APNs key and supply `GoogleService-Info.plist` and `google-services.json` as the EAS file variables `GOOGLE_SERVICES_IOS` and `GOOGLE_SERVICES_ANDROID`. Set `RATING_PUSH_ENABLED=true` on API instances. On the dedicated sender, select `SPRING_PROFILES_ACTIVE=dev` or `prod`, set `RATING_PUSH_WORKER_ENABLED=true` and `RATING_FIREBASE_PROJECT_ID`, and provide Google Application Default Credentials with FCM permission. Verify push on signed Android and iPhone builds before distribution. [Mobile push release procedure](android-push-release-check.md#private-beta-release) [Firebase iOS setup](https://firebase.google.com/docs/cloud-messaging/ios/get-started) · [Firebase Android setup](https://firebase.google.com/docs/cloud-messaging/android/get-started) · [Firebase Admin credentials](https://firebase.google.com/docs/admin/setup)
 - Verify live email, account deletion, camera access, and signed Universal Links and App Links before sending builds to reviewers. See [store copy, disclosure and review notes](../../apps/mobile/store/README.md).
 
@@ -66,7 +91,7 @@ Record the environment, build ID, public key IDs, timestamps, request IDs, and p
 
 ## Asynchronous moderation rollout
 
-Apply pending Flyway migrations on the application primary, including V74 and V75 for asynchronous moderation. Run `workstation-db grants`. Provision the worker role with the bundled `config/workstation/moderation-worker.sql` using psql on that primary. Set its password privately and add the login to the primary PgDog pool. Its two connections claim work and record decisions. Keep old API binaries out of the serving pool before enabling removals because they predate reversible holds.
+Apply pending Flyway migrations on the application primary, through V79 after the [media ownership preflight](#media-ownership-preflight). Run `workstation-db grants`. Provision the worker role with the bundled `config/workstation/moderation-worker.sql` using psql on that primary. Set its password privately and add the login to the primary PgDog pool. Its two connections claim work and record decisions. Keep old API binaries out of the serving pool before enabling removals because they predate reversible holds.
 
 Provision `app-moderation` in the same secret store as the other application services. Include the primary JDBC URL, schema, worker login, Redis URL, scrape token, storage endpoint, region, bucket, path-style setting and a storage identity with read access to published photos, including legacy keys. Supply the OpenModerate origin and API key. Mirror the active revision-zero screened terms until the first database rule activation. Include the SingGuard key when using the private visual endpoint. Set `asyncModeration.originCaConfigMap` to the public storage CA ConfigMap where needed. Keep worker provider credentials out of the API secret after legacy replicas drain.
 
@@ -74,7 +99,7 @@ When using the generic bootstrap loop in the production secrets guide, add `app-
 
 1. Enable `asyncModeration.enabled` with `autoRemove: false`. Use the same candidate image digest for the API and worker. The API validates the signed upload, derives the thumbnail, then commits the publication and review records together. The API publishes the review UUID on Redis Pub/Sub channel `howuliking.moderation.ready.v1` after commit. The worker subscribes on that channel. A five-second primary-database poll recovers missed messages.
 2. Check the worker's private readiness endpoint on port 8083. Compare API publication and ballot p95/p99 under the same traffic and media mix. Check the age of the oldest queued review, retry exhaustion and the reviewer's findings. Charts and the image support separate scaling of API and worker pods.
-3. Ship the client with **Settings → Moderation decisions**. Enable `asyncModeration.autoRemove` when the observed decisions and latency meet the site's release criteria. An independent positive result applies a hold. After eight incomplete attempts the item stays live and appears under **Appeals → Checks requiring attention**. Once a provider recovers, the reviewer can retry it there.
+3. Ship the client with **Settings → Moderation decisions**. Enable `asyncModeration.autoRemove` when the observed decisions and latency meet the site's release criteria. An independent positive result applies a hold. On the invited site, after eight incomplete attempts the item stays live and appears under **Appeals → Checks requiring attention**. Once a provider recovers, the reviewer can retry it there.
 4. To suspend new automatic removals, set `asyncModeration.autoRemove: false` on the worker. Keep the V74-aware API serving. Already removed items keep their disposition and creators retain appeal access. Resolve individual false positives in the private moderation console.
 
 Observation findings leave voting open and create no creator Activity item. With removal enabled, the worker commits a `MODERATION_DECISION` Activity item with the hold. Resolving an appeal adds `MODERATION_APPEAL_RESULT`. A compatible app requests these items with `includeModeration=true`, refreshes on foreground and polls the unread count about every 30 seconds. Opening the notification fetches the reason and appeal status from the authenticated decisions endpoint. The in-app inbox works independently of device push. Earlier approval receipts remain readable. Successful checks and decisions to keep a reported round finish silently. Eligible devices receive removal and appeal alerts under Round and moderation updates. Tapping removal opens its image-free decision and appeal form. Reapply the worker grants from this release before starting the updated worker.

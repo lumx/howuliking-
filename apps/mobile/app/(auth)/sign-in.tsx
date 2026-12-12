@@ -1,7 +1,7 @@
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import Constants from 'expo-constants';
 import { Redirect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { AppState, Text, TextInput } from 'react-native';
+import { AppState, Linking, Text, TextInput } from 'react-native';
 import { ActionFooter, Button, ErrorState, Header, Notice, ScrollScreen, TextField } from '@/components/ui';
 import { AccountLoadingScreen } from '@/components/account-loading-screen';
 import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
@@ -9,6 +9,7 @@ import { exitScreen } from '@/components/done-button';
 import { crashReportingAvailable } from '@/crash-reporting';
 import { isAuthRateLimit, registrationAvailable, type AuthMode, useSession } from '@/state';
 import { themedStyles, spacing, typography } from '@/theme';
+import { apiBaseUrl } from '@/api';
 import { testIds } from '@/test-ids';
 
 export default function SignIn() {
@@ -93,7 +94,10 @@ export default function SignIn() {
       {redirect && <GalleryBack onPress={() => exitScreen(router)} />}
       <IdentityPoster />
       <Header title={mode === 'sign-in' ? 'Sign in' : 'Create an account'}
-        subtitle={mode === 'sign-up' ? 'We’ll email you a code to verify your address.' : undefined} />
+        subtitle="We’ll email you a code to verify your address." />
+      <Button label="Privacy notice" variant="ghost" onPress={() => {
+        void Linking.openURL(apiBaseUrl + '/privacy').catch(() => setError('Couldn’t open the privacy notice. Visit ' + apiBaseUrl + '/privacy.'));
+      }} />
       <TextField ref={emailRef} error={emailError} testID={testIds.auth.email} label="Email address" value={email} onChangeText={(value) => { setEmail(value); setError(''); setEmailError(''); }} autoCapitalize="none"
         autoCorrect={false} autoComplete="email" keyboardType="email-address" placeholder="you@example.com"
         returnKeyType="done" onSubmitEditing={continueWithEmail} editable={!sending} />

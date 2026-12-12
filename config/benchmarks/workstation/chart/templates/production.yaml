@@ -4,6 +4,11 @@
 {{- fail "Use a dedicated production namespace, PostgreSQL, model moderation and the production settings in the site file" }}
 {{- end }}
 {{- if and (eq .Values.production.alertmanagerRoute "staffed") (not .Values.production.observability) }}{{ fail "A staffed Alertmanager route requires production.observability=true" }}{{ end }}
+{{- if .Values.production.publicAdmission }}
+{{- if or (not .Values.production.runtimeAdmission) .Values.privateBetaModeration.singleOwner .Values.privateBetaModeration.observeOnly .Values.production.moderationWeb.enabled .Values.production.deferModeration (not .Values.asyncModeration.enabled) (not .Values.asyncModeration.autoRemove) (ne .Values.production.alertmanagerRoute "staffed") }}
+{{- fail "Public admission requires runtime admission, MFA moderation, active automated removal and staffed alerts" }}
+{{- end }}
+{{- end }}
 {{- if not .Values.production.secretsOnly }}
 {{- $images := list "api" "migrate" "sender" "nginx" "kratos" "redis" "pgdog" }}
 {{- if and (not .Values.production.deferModeration) (eq .Values.modelRuntime.device "cpu") }}{{- $images = append $images "model" }}{{- end }}
@@ -118,7 +123,11 @@ spec:
             - {name: admin, mountPath: /run/beta-secrets, readOnly: true}
       volumes:
         {{- if .Values.production.runtimeAdmission }}
-        - {name: admission, configMap: {name: app-public-registration, optional: true}}
+        {{- if .Values.production.publicAdmission }}
+        - {name: admission, configMap: {name: app-public-registration, optional: true, items: [{key: qualified, path: open}]}}
+        {{- else }}
+        - {name: admission, emptyDir: {}}  # Ignore stale public markers on invited releases.
+        {{- end }}
         {{- end }}
         - {name: config, configMap: {name: origin-template}}
         - {name: tls, secret: {secretName: app-origin-tls, items: [{key: tls.crt, path: fullchain.pem}, {key: tls.key, path: private.key}]}}

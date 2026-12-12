@@ -28,6 +28,12 @@ site-api:
     - {title: Skipped shadow observations, expr: 'sum by (reason) (increase(rating_visual_shadow_skipped_total[15m]))', legend: '{{reason}}', description: 'Uploads skipped by the observation worker over 15 minutes.'}
     - {title: CPU OCR observations, expr: 'sum by (variant,outcome) (increase(rating_visual_ocr_checks_total[15m]))', legend: '{{variant}} · {{outcome}}', description: 'Distinct JPEG checks over 15 minutes. Read and empty are both successful OCR outcomes.'}
     - {title: Analytics export failures in 15 minutes, expr: 'sum(increase(rating_analytics_export_failures_total[15m]))', description: Populates when the product analytics exporter reports failures.}
+    - {title: Checks requiring intervention, asyncModeration: true, expr: 'max(rating_moderation_exhausted{job="moderation-worker"})'}
+    - {title: Oldest exhausted check, asyncModeration: true, expr: 'max(rating_moderation_oldest_exhausted_seconds{job="moderation-worker"})', unit: s}
+    - {title: Appeals awaiting review, asyncModeration: true, expr: 'max(rating_moderation_appeals_pending{job="moderation-worker"})'}
+    - {title: Oldest pending appeal, asyncModeration: true, expr: 'max(rating_moderation_oldest_appeal_seconds{job="moderation-worker"})', unit: s}
+    - {title: Async review outcomes, asyncModeration: true, expr: 'sum by (outcome) (increase(rating_moderation_reviews_total{job="moderation-worker"}[15m]))', legend: '{{outcome}}'}
+    - {title: Moderation worker available, asyncModeration: true, expr: 'max(up{job="moderation-worker"})'}
     - {title: Oldest pending moderation review, asyncModeration: true, expr: 'max(rating_moderation_oldest_pending_seconds{job="moderation-worker"})', unit: s, description: Age since creation of the oldest queued or processing review. Zero means the queue is empty.}
 site-postgres:
   folder: Application

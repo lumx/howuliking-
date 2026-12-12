@@ -32,9 +32,24 @@ class ReviewManagement {
                 select coalesce(extract(epoch from now()-min(created_at)),0) from moderation_reviews
                 where state in ('QUEUED','PROCESSING')
                 """).query(Double.class).single()).register(meters);
+        Gauge.builder("rating.moderation.exhausted", jdbc, db -> db.sql(
+                "select count(*) from moderation_reviews where state='EXHAUSTED'")
+                .query(Double.class).single()).register(meters);
+        Gauge.builder("rating.moderation.oldest.exhausted.seconds", jdbc, db -> db.sql("""
+                select coalesce(extract(epoch from now()-min(decided_at)),0)
+                from moderation_reviews where state='EXHAUSTED'
+                """).query(Double.class).single()).register(meters);
+        Gauge.builder("rating.moderation.appeals.pending", jdbc, db -> db.sql(
+                "select count(*) from moderation_reviews where appealed_at is not null and resolution is null")
+                .query(Double.class).single()).register(meters);
+        Gauge.builder("rating.moderation.oldest.appeal.seconds", jdbc, db -> db.sql("""
+                select coalesce(extract(epoch from now()-min(appealed_at)),0)
+                from moderation_reviews where appealed_at is not null and resolution is null
+                """).query(Double.class).single()).register(meters);
         return () -> jdbc.sql("""
                 select not pg_is_in_recovery() and current_setting('transaction_read_only')='off'
                     and has_column_privilege(current_user,'moderation_reviews','state','UPDATE')
+                    and has_column_privilege(current_user,'moderation_reviews','hold_for_review','UPDATE')
                 """).query(Boolean.class).single() ? Health.up().build() : Health.down().build();
     }
 }

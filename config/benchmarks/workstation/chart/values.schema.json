@@ -154,6 +154,7 @@
           }
         },
         "runtimeAdmission": {"type": "boolean"},
+        "publicAdmission": {"type": "boolean"},
         "rehearsalSigningSha256": {"type": "string", "pattern": "^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},
         "playSigningSha256": {"type": "string", "pattern": "^$|^([0-9A-F]{2}:){31}[0-9A-F]{2}$"},
         "apiReplicas": {

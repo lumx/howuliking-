@@ -6,15 +6,12 @@ import app.howuliking.generated.model.ModerationPhotoEvidence;
 import app.howuliking.generated.model.ModerationTextEvidence;
 import tools.jackson.databind.ObjectMapper;
 import java.util.UUID;
-import app.howuliking.activity.ActivityWriter;
-import app.howuliking.media.MediaService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.stereotype.Controller;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,19 +20,15 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping(ModerationWebAccess.PATH + "/appeals")
 class AppealConsole {
     private final JdbcClient jdbc;
-    private final ActivityWriter activity;
     private final ModerationController moderation;
-    private final MediaService media;
-    private final TransactionTemplate transactions;
+    private final AppealReviews reviews;
     private final ObjectMapper json;
 
-    AppealConsole(ObjectMapper json, JdbcClient jdbc, ActivityWriter activity, ModerationController moderation, MediaService media, TransactionTemplate transactions) {
+    AppealConsole(ObjectMapper json, JdbcClient jdbc, ModerationController moderation, AppealReviews reviews) {
         this.json=json;
         this.jdbc=jdbc;
-        this.activity = activity;
         this.moderation=moderation;
-        this.media=media;
-        this.transactions=transactions;
+        this.reviews=reviews;
     }
 
     @ModelAttribute
@@ -52,7 +45,7 @@ class AppealConsole {
                 """).param("offset",25L*Math.max(page,0)).query().listOfRows();
         var exhausted = jdbc.sql("""
                 select id,surface,attempts,due_at from moderation_reviews where state='EXHAUSTED'
-                order by due_at,id limit 26 offset :offset
+                order by decided_at,id limit 26 offset :offset
                 """).param("offset",25L*Math.max(checks,0)).query().listOfRows();
         model.addAttribute("appeals",appeals.stream().limit(25).toList()).addAttribute("page",page)
                 .addAttribute("moreAppeals",appeals.size()>25).addAttribute("checks",checks)
@@ -93,60 +86,27 @@ class AppealConsole {
 
     @GetMapping("/{id}/photo")
     ResponseEntity<byte[]> photo(@PathVariable UUID id) {
-        var asset = transactions.execute(tx -> {
-            var reviewer=moderation.lockReviewer();
-            var target=photoTarget(id);
-            audit(id,reviewer,"photo");
-            return target;
-        });
-        var bytes=media.readAuthorizedObject(asset.id(),false,asset.approved());
-        transactions.executeWithoutResult(tx -> {
-            moderation.lockReviewer();
-            if (!asset.equals(photoTarget(id))) throw CreatorDecisions.unavailable();
-        });
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_JPEG).body(bytes);
-    }
-
-    private record Photo(UUID id, boolean approved) {}
-
-    private Photo photoTarget(UUID id) {
-        return jdbc.sql("""
-                select m.id,m.approved_upload from moderation_reviews v join media_assets m
-                  on m.id=coalesce(v.review_asset,v.target_id) and m.owner_id=v.owner_id and m.ready
-                join active_profiles a on a.id=v.owner_id
-                where v.id=:id and v.appealed_at is not null and v.resolution is null and (v.review_asset is not null or v.surface in ('PHOTO','AVATAR'))
-                """).param("id",id).query((r,i) -> new Photo(r.getObject(1,UUID.class),r.getBoolean(2))).optional()
-                .orElseThrow(CreatorDecisions::unavailable);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_JPEG)
+                .body(reviews.photo(id));
     }
 
     @PostMapping("/{id}/resolve")
     @Transactional
     String resolve(@PathVariable UUID id, @RequestParam String outcome, @RequestParam String reason, Model model, jakarta.servlet.http.HttpServletResponse response) {
-        UUID reviewer=moderation.lockReviewer();
-        if (!List.of("UPHELD","OVERTURNED").contains(outcome) || reason.isBlank() || reason.length()>1000) {
+        if (!AppealReviews.validDecision(outcome, reason)) {
             response.setStatus(400);
             model.addAttribute("error","Choose a decision and give a short reason.").addAttribute("previousReason",reason);
             return detail(id,model);
         }
-        var owner=jdbc.sql("""
-                update moderation_reviews set resolution=:outcome,resolution_note=:reason,
-                    reviewer_id=:reviewer,resolved_at=clock_timestamp()
-                where id=:id and appealed_at is not null and resolution is null
-                and exists(select from moderation_appeal_access where review_id=:id and reviewer_id=:reviewer and surface='review')
-                returning owner_id
-                """).param("outcome",outcome).param("reason",reason.strip()).param("reviewer",reviewer)
-                .param("id",id).query(UUID.class).optional().orElseThrow(CreatorDecisions::unavailable);
-        activity.add(owner, "MODERATION_APPEAL_RESULT", id);
+        reviews.resolve(id, outcome, reason);
         return "redirect:" + ModerationWebAccess.PATH + "/appeals/" + id;
     }
 
     @PostMapping("/{id}/retry")
     @Transactional
     String retry(@PathVariable UUID id) {
-        moderation.lockReviewer();
-        int changed = jdbc.sql("update moderation_reviews set state='QUEUED',attempts=0,due_at=now() where id=:id and state='EXHAUSTED'")
-                .param("id",id).update();
-        return "redirect:" + ModerationWebAccess.PATH + "/appeals?retry=" + (changed==1 ? "queued" : "changed") + "#checks";
+        boolean changed = reviews.retry(id);
+        return "redirect:" + ModerationWebAccess.PATH + "/appeals?retry=" + (changed ? "queued" : "changed") + "#checks";
     }
 
     private void audit(UUID id, UUID reviewer, String surface) {

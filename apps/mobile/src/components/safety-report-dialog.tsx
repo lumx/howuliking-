@@ -44,7 +44,7 @@ export function SafetyReportDialog({ type, target, onClose, onSent, onUnavailabl
     setBusy(true);
     setError('');
     try {
-      await submitSafetyReport(user.id, sessionId, type === 'PHOTO' ? 'ROUND' : type, target, explanation, category);
+      await submitSafetyReport(user.id, sessionId, type, target, explanation, category);
       if (live.current) onSent();
     } catch (cause) {
       const problem = await describeApiError(cause, 'Couldn’t send this report.');

@@ -138,10 +138,13 @@ abstract class AppFlowFixture extends ApiMvcFixture {
 
     void seedHostedRounds(UUID host, int count) {
         jdbc.sql("""
-                with created as (
+                with photos as (
+                    insert into media_assets(id, owner_id, kind)
+                    select gen_random_uuid(), :host, 'ROUND' from generate_series(1, :count) returning id
+                ), created as (
                     insert into rounds (owner_id, asset_id, title, created_at, closes_at)
-                    select :host, gen_random_uuid(), 'Fixture ' || n, now() - n * interval '1 second', now() + interval '1 day'
-                    from generate_series(1, :count) n returning id
+                    select :host, id, 'Fixture ' || n, now() - n * interval '1 second', now() + interval '1 day'
+                    from (select id, row_number() over () n from photos) seed returning id
                 )
                 insert into round_summaries (round_id, invited_count, voted_count, score_count, score_total, question_totals)
                 select id, 0, 0, 0, 0, '{}' from created

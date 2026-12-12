@@ -22,13 +22,10 @@ class BetaKpis {
     private final AtomicReference<long[]> snapshot = new AtomicReference<>();
     private final JdbcClient jdbc;
     private final boolean productAnalytics;
-    private final boolean invitedModeration;
 
     BetaKpis(JdbcClient jdbc, MeterRegistry meters,
-            @Value("${rating.product-analytics.enabled:false}") boolean productAnalytics,
-            @Value("${rating.moderation.single-owner:false}") boolean invitedModeration) {
+            @Value("${rating.product-analytics.enabled:false}") boolean productAnalytics) {
         this.productAnalytics = productAnalytics;
-        this.invitedModeration = invitedModeration;
         this.jdbc = jdbc;
         for (int index = 0; index < KPIS.length; index++) {
             int position = index;
@@ -66,10 +63,10 @@ class BetaKpis {
                            greatest(0, extract(epoch from now() - (select min(created_at) from notification_intents)))::bigint,
                            greatest(0, extract(epoch from now() - (select min(next_attempt_at) from push_deliveries)))::bigint,
                            (select count(distinct (target_type, target_id)) from reports
-                            where :invitedModeration and resolved_at is null and observation_key is null
+                            where resolved_at is null and observation_key is null
                               and category in ('SAFETY_THREAT', 'PHOTO_WITHOUT_PERMISSION'))
                     from recent cross join photo
-                    """).param("enabled", productAnalytics).param("invitedModeration", invitedModeration)
+                    """).param("enabled", productAnalytics)
                     .query((rs, row) -> {
                         var values = new long[KPIS.length];
                         for (int i = 0; i < values.length; i++) {

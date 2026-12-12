@@ -41,6 +41,8 @@ def outcome(value):
 
 def report_sections(report, submissions=()):
     sections = [('Priority', 'Urgent')] if report.get('urgent') else []
+    if report.get('roundPhoto'):
+        sections.append(('Reported item', 'Round photo'))
     if (count := report.get('reporterCount') or 0) > 1:
         sections.append(('Reporter count', str(count)))
     if submissions:
@@ -633,8 +635,10 @@ class Desk:
         choices.pack(side='bottom', fill='x')
         ttk.Separator(self.body, orient='horizontal').pack(side='bottom', fill='x', pady=(8, 0))
         content_panel.pack(fill='both', expand=True)
-        def decide(action, prompt):
+        def decide(action, prompt, shared_photo=False):
             payload = {'action': action}
+            if shared_photo:
+                payload['removeSharedPhoto'] = True
             if detail.get('reviewBatchId'):
                 payload['reviewBatchId'] = detail['reviewBatchId']
             if action == 'REMOVE' and kind != 'ACCOUNT':
@@ -659,6 +663,9 @@ class Desk:
             if r['targetType'] == 'ACCOUNT':
                 prompt = 'Suspend this account, remove its rounds, unpublish its public templates and disable its push devices?'
             self.button(choices, label, lambda: decide('REMOVE', prompt))
+            if detail.get('canRemoveSharedPhoto'):
+                self.button(choices, 'Hide shared photo', lambda: decide(
+                    'REMOVE', 'Hide every round using this photo and close this report?', True))
 
     def review_photos(self, parent, report_id, detail, evidence):
         ttk.Label(parent, text='Photo preview', font=('TkDefaultFont', 12, 'bold')).pack(anchor='w', pady=(0, 6))

@@ -100,8 +100,11 @@ class ApiDiagnosticsTest extends AppFlowFixture {
                 .andExpect(content().string(containsString("href=\"/support\"")));
         http.perform(get("/terms")).andExpect(status().isOk())
                 .andExpect(content().string(containsString("Version 1")));
-        http.perform(get("/delete-account")).andExpect(status().isOk())
-                .andExpect(content().string(containsString("mailto:support@howuliking.test?subject=")));
+        for (String page : new String[]{"/support", "/delete-account", "/privacy"}) {
+            http.perform(get(page)).andExpect(status().isOk())
+                    .andExpect(content().string(containsString("TODO")))
+                    .andExpect(content().string(org.hamcrest.Matchers.not(containsString("mailto:"))));
+        }
         http.perform(get("/.well-known/assetlinks.json")).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].target.package_name").value("com.howuliking.app.dev"))
                 .andExpect(jsonPath("$[0].target.sha256_cert_fingerprints[0]").value("AB:".repeat(31) + "AB"));

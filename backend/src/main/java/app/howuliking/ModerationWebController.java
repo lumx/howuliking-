@@ -284,7 +284,8 @@ class ModerationWebController {
         form.forEach((key,value) -> { if (key.startsWith("finding.")) feedback.put(key.substring(8),value); });
         var action = decision==ReviewDesk.Action.REMOVE ? ReportResolution.ActionEnum.REMOVE : ReportResolution.ActionEnum.DISMISS;
         String navigation = navigation(source,cursor,flagCursor);
-        moderation.decide(id,new ReportResolution(action).policyReason(policyReason).reviewBatchId(reviewBatchId),
+        moderation.decide(id,new ReportResolution(action).policyReason(policyReason).reviewBatchId(reviewBatchId)
+                        .removeSharedPhoto(decision==ReviewDesk.Action.REMOVE && "true".equals(form.get("removeSharedPhoto"))),
                 new ReviewDesk.Decision(decision,rationale,note,feedback,suspension));
         if (next) {
             var remaining = moderation.casePage(cursor,source).getItems();

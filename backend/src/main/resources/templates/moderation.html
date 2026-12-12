@@ -278,7 +278,7 @@
                     <span th:if="${item.urgent}" class="badge tone-bad">Urgent</span>
                 </div>
                 <p class="item-meta">
-                    <span th:text="${#strings.capitalize(item.targetType.toLowerCase())}"></span>
+                    <span th:text="${item.roundPhoto == true ? 'Round photo' : #strings.capitalize(item.targetType.toLowerCase())}"></span>
                     <span th:if="${item.reporterCount != null}" th:text="|· ${item.reporterCount} ${item.reporterCount == 1 ? 'reporter' : 'reporters'}|"></span>
                     <time th:attr="datetime=${item.createdAt}" th:text="|· ${#temporals.format(item.createdAt, 'MMM d, HH:mm O')}|"></time>
                 </p>
@@ -317,6 +317,7 @@
         <div class="review-layout">
             <div>
                 <p class="notice" th:unless="${review.available}">The reported content is unavailable.</p>
+                <h2 th:if="${review.roundPhoto == true}">Reported photo</h2>
                 <section class="panel priority" th:unless="${urgentReasons.empty}">
                     <h2 th:text="|Urgent reports · ${urgentReasons.size()}|"></h2>
                     <div class="submissions"><th:block th:each="item : ${urgentReasons}"><article th:replace="~{moderation-desk :: submission(${item})}"></article></th:block></div>

@@ -421,7 +421,8 @@ public class RoundService {
                         throw new IllegalArgumentException("Invalid round cursor");
                     }
                     rank = new BigDecimal(fields[1]);
-                    if (rank.scale() < 0 || rank.scale() > 40 || rank.abs().compareTo(BigDecimal.valueOf(5)) > 0) {
+                    if (rank.scale() < 0 || rank.scale() > 40 || (sortOrder == RoundSort.DATE && rank.signum() != 0)
+                            || rank.abs().compareTo(BigDecimal.valueOf(5)) > 0) {
                         throw new IllegalArgumentException("Invalid round rank");
                     }
                     anchor = PageAnchor.parse(fields[2]);
@@ -441,27 +442,37 @@ public class RoundService {
             case AVERAGE -> "coalesce(round(s.score_total::numeric / nullif(s.score_count, 0), 1), -1)";
             case DATE -> "0::numeric";
         };
-        List<RankedRound> rows = jdbc.sql("""
+        // Keep the date cursor directly comparable to the owner/created_at/id index.
+        String boundary = anchor == null ? "" : sortOrder == RoundSort.DATE
+                ? "and (created_at, id) < (:time, :id)"
+                : "and (sort_rank, created_at, id) < (:rank, :time, :id)";
+        var query = jdbc.sql("""
                 with filtered as (
                 select r.id, r.title, r.asset_id, r.hidden, r.created_at, r.closes_at,
                     r.status = 'OPEN' and r.closes_at > now() as open, r.reminded_count,
                     s.invited_count, s.voted_count, round(s.score_total::numeric / nullif(s.score_count, 0), 1)::float8 average,
                     %s as sort_rank
                 from rounds r join round_summaries s on s.round_id = r.id
-                where r.owner_id = :owner and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id)
+                where r.owner_id = :owner and r.status <> 'DELETED'
+                    and not exists (select from moderation_holds h where h.surface='ROUND' and h.target_id=r.id)
+                    and not exists (select from moderation_holds h where h.surface='PHOTO' and h.target_id=r.asset_id)
                     and strpos(lower(r.title),lower(:q)) > 0 and (:includeHidden or not r.hidden)
                     and (cast(:start as timestamptz) is null or r.created_at >= :start and r.created_at < :end)
                 )
                 select * from filtered
                 where (:allStates or open = :open)
-                    and (cast(:time as timestamptz) is null or (sort_rank, created_at, id) < (:rank, :time, :id))
-                order by sort_rank desc, created_at desc, id desc limit :limit offset :offset
-                """.formatted(order)).param("q", DirectoryPage.search(q)).param("owner", owner).param("includeHidden", includeHidden)
+                    %s
+                order by %s created_at desc, id desc limit :limit offset :offset
+                """.formatted(order, boundary, sortOrder == RoundSort.DATE ? "" : "sort_rank desc,"))
+                .param("q", DirectoryPage.search(q)).param("owner", owner).param("includeHidden", includeHidden)
                 .param("allStates", status == RoundStatusFilter.ALL).param("open", status == RoundStatusFilter.OPEN)
                 .param("start", start).param("end", end)
-                .param("time", anchor == null ? null : anchor.time()).param("id", anchor == null ? null : anchor.id())
-                .param("rank", rank).param("limit", PageSizes.ROUNDS + 1).param("offset", legacyOffset)
-                .query((row, index) -> new RankedRound(new RoundCard(row.getObject("id", UUID.class), row.getString("title"),
+                .param("limit", PageSizes.ROUNDS + 1).param("offset", legacyOffset);
+        if (anchor != null) {
+            query.param("time", anchor.time()).param("id", anchor.id());
+            if (sortOrder != RoundSort.DATE) query.param("rank", rank);
+        }
+        List<RankedRound> rows = query.query((row, index) -> new RankedRound(new RoundCard(row.getObject("id", UUID.class), row.getString("title"),
                         row.getObject("asset_id", UUID.class),
                         row.getBoolean("open") ? RoundCard.StatusEnum.OPEN : RoundCard.StatusEnum.CLOSED,
                         row.getBoolean("hidden"), row.getObject("created_at", OffsetDateTime.class),

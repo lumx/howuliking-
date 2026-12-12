@@ -9,8 +9,6 @@ import { listRowInsets, radius, spacing, themedStyles, typography } from '@/them
 import { testIds } from '@/test-ids';
 import { defaultHomeFilters, roundSortOptions, statusOptions, votingSortOptions, type HomeFilters } from '@/home-filters';
 
-const currentYear = new Date().getFullYear();
-const years = Array.from({ length: Math.max(1, currentYear - 2026 + 1) }, (_, index) => currentYear - index);
 const shortMonth = new Intl.DateTimeFormat(undefined, { month: 'short' });
 
 export function FeedFilters({ filters, onApply, onClose }: {
@@ -19,6 +17,8 @@ export function FeedFilters({ filters, onApply, onClose }: {
   onClose: () => void;
 }) {
   const styles = useStyles();
+  const currentYear = new Date().getFullYear();
+  const years = Array.from({ length: Math.max(1, currentYear - 2026 + 1) }, (_, index) => currentYear - index);
   const [draft, setDraft] = useState(filters);
   const { scrollFooter, measureViewport, measureFooter } = useFooterLayout({ minimumContentHeight: 200 });
   const actions = (

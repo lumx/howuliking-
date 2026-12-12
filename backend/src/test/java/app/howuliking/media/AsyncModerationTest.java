@@ -79,6 +79,7 @@ class AsyncModerationTest {
         jdbc.sql("update moderation_reviews set state='PROCESSING',lease=gen_random_uuid(),due_at=now()-interval '1 minute',attempts=7").update();
         assertThat(worker.processNext()).isTrue();
         assertThat(jdbc.sql("select state from moderation_reviews").query(String.class).single()).isEqualTo("EXHAUSTED");
+        assertThat(jdbc.sql("select decided_at is not null from moderation_reviews").query(Boolean.class).single()).isTrue();
         assertThat(jdbc.sql("select moderation_asset_visible(:id)").param("id",asset).query(Boolean.class).single()).isTrue();
     }
 
@@ -127,7 +128,22 @@ class AsyncModerationTest {
         jdbc.sql("update moderation_reviews set state='PROCESSING',lease=gen_random_uuid(),attempts=8,due_at=now()-interval '1 second'").update();
         assertThat(worker.processNext()).isFalse();
         assertThat(jdbc.sql("select state from moderation_reviews").query(String.class).single()).isEqualTo("EXHAUSTED");
+        assertThat(jdbc.sql("select decided_at is not null from moderation_reviews").query(Boolean.class).single()).isTrue();
         verifyNoInteractions(images);
+    }
+
+    @Test void finalLeaseExpiryHoldsTheAssetOnlyUnderThePublicPolicy() {
+        var asset=jdbc.sql("insert into media_assets(id,owner_id,kind) values(gen_random_uuid(),:owner,'AVATAR') returning id")
+                .param("owner",owner).query(UUID.class).single();
+        tx.executeWithoutResult(status -> events.enqueue("AVATAR",asset,1,owner));
+        jdbc.sql("update moderation_reviews set state='PROCESSING',lease=gen_random_uuid(),attempts=8,due_at=now()-interval '1 second'").update();
+        org.springframework.test.util.ReflectionTestUtils.setField(worker,"holdExhausted",true);
+        try {
+            assertThat(worker.processNext()).isFalse();
+            assertThat(jdbc.sql("select moderation_asset_visible(:id)").param("id",asset).query(Boolean.class).single()).isFalse();
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(worker,"holdExhausted",false);
+        }
     }
 
     private boolean visible(UUID round) {

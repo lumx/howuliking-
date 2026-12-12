@@ -1,11 +1,14 @@
 package app.howuliking;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import io.micrometer.core.instrument.MockClock;
+import io.micrometer.core.instrument.simple.SimpleConfig;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -27,7 +30,7 @@ class ApiAdmissionFilterTest {
     private final JsonMapper json = JsonMapper.builder()
             .addMixIn(ProblemDetail.class, ProblemDetailJacksonMixin.class).build();
     private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
-    private final ApiAdmissionFilter filter = new ApiAdmissionFilter(json, metrics, 3, 1, 1, 1, 0, 0);
+    private final ApiAdmissionFilter filter = new ApiAdmissionFilter(json, metrics, 3, 1, 1, 1, 0, 0, 0);
 
     @Test
     void fullBallotAndReadLanesStillLeaveCapacityForAnotherWrite() throws Exception {
@@ -104,7 +107,7 @@ class ApiAdmissionFilterTest {
     @Test
     void anAvailableLaneReportsTheTotalLimitWhenOtherRequestsFillIt() throws Exception {
         var registry = new SimpleMeterRegistry();
-        var shared = new ApiAdmissionFilter(json, registry, 3, 1, 1, 2, 0, 0);
+        var shared = new ApiAdmissionFilter(json, registry, 3, 1, 1, 2, 0, 0, 0);
         var started = new CountDownLatch(3);
         var release = new CountDownLatch(1);
         FilterChain hold = (input, response) -> {
@@ -139,7 +142,7 @@ class ApiAdmissionFilterTest {
     @Test
     void boundedBallotWaitKeepsTheWriteLaneUsableAndShedsAnExtraWaiter() throws Exception {
         var registry = new SimpleMeterRegistry();
-        var waitingFilter = new ApiAdmissionFilter(json, registry, 3, 1, 1, 1, 0, 1000);
+        var waitingFilter = new ApiAdmissionFilter(json, registry, 3, 1, 1, 1, 0, 1000, 0);
         var ballotStarted = new CountDownLatch(1);
         var releaseBallot = new CountDownLatch(1);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -171,6 +174,59 @@ class ApiAdmissionFilterTest {
             }
             assertThat(active.get(5, TimeUnit.SECONDS).getStatus()).isEqualTo(200);
             assertThat(registry.get("rating.api.admission.wait").tag("traffic", "ballot").timer().count()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void startupQueueIsBoundedAndExpiresOnceForReadsAndBallots() throws Exception {
+        for (boolean read : List.of(true, false)) {
+            var clock = new MockClock();
+            var registry = new SimpleMeterRegistry(SimpleConfig.DEFAULT, clock);
+            var admission = new ApiAdmissionFilter(json, registry, 3, 1, 1, 1, 0, 0, 1500);
+            String method = read ? "GET" : "PUT";
+            String path = read ? "/v1/activity/feed" : BALLOT;
+            var queued = registry.get("rating.api.admission.queued").tag("traffic", read ? "read" : "ballot").gauge();
+            var started = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            FilterChain pass = (input, response) -> {};
+            clock.add(Duration.ofMinutes(2));
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var active = executor.submit(() -> request(admission, method, path, (input, response) -> {
+                    started.countDown();
+                    try {
+                        if (!release.await(5, TimeUnit.SECONDS)) throw new ServletException("Request was not released");
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new ServletException(interrupted);
+                    }
+                }));
+                try {
+                    assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                    var waiting = java.util.stream.IntStream.range(0, 4)
+                            .mapToObj(i -> executor.submit(() -> request(admission, method, path, pass))).toList();
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                    while (queued.value() < 4 && System.nanoTime() < deadline) Thread.sleep(1);
+                    assertThat(queued.value()).isEqualTo(4);
+                    assertThat(request(admission, method, path, pass).getStatus()).isEqualTo(503);
+                    assertThat(request(admission, "POST", "/v1/media/uploads", pass).getStatus()).isEqualTo(200);
+                    release.countDown();
+                    for (var pending : waiting) assertThat(pending.get(5, TimeUnit.SECONDS).getStatus()).isEqualTo(200);
+                } finally {
+                    release.countDown();
+                }
+                assertThat(active.get(5, TimeUnit.SECONDS).getStatus()).isEqualTo(200);
+                assertThat(queued.value()).isZero();
+                clock.add(Duration.ofSeconds(10));
+                request(admission, method, path, (input, response) -> {
+                    try {
+                        assertThat(request(admission, method, path, pass).getStatus()).isEqualTo(503);
+                    } catch (Exception failure) {
+                        throw new ServletException(failure);
+                    }
+                });
+                assertThat(registry.get("rating.api.admission.wait").tag("traffic", read ? "read" : "ballot")
+                        .timer().count()).isEqualTo(4);
+            }
         }
     }
 
