@@ -6,6 +6,10 @@ on:
         description: Run a one-minute synthetic load test on the disposable stack
         type: boolean
         default: false
+      warmup:
+        description: Add a 30-second light warm-up before the optional load test
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/auth-smoke.yml
@@ -37,16 +41,26 @@ jobs:
         timeout-minutes: 5
         shell: bash
         env:
+          WARMUP: ${{ inputs.warmup }}
           BENCH_API: http://127.0.0.1:8080
           BENCH_ISSUER: http://127.0.0.1:4433/
           BENCH_SIGNING_JWKS: .data/auth/signing.jwks.json
         run: |
-          workload=(--load-percent=25 --seconds=60 --activity-history=10 --activity-revalidate
-                    --round-open=bundled --uploads-per-minute=6 --derived-thumbnail)
-          node scripts/beta-capacity.mjs seed "ci-$GITHUB_RUN_ID" "${workload[@]}" |
-            docker compose exec -T postgres env PGOPTIONS='-c search_path=howuliking,public' \
-              psql -X -q -U howuliking -d howuliking -v ON_ERROR_STOP=1
-          node scripts/beta-capacity.mjs run "ci-$GITHUB_RUN_ID" "${workload[@]}"
+          run_capacity() {
+            local run_id="$1"
+            shift
+            node scripts/beta-capacity.mjs seed "$run_id" "$@" |
+              docker compose exec -T postgres env PGOPTIONS='-c search_path=howuliking,public' \
+                psql -X -q -U howuliking -d howuliking -v ON_ERROR_STOP=1 || return 1
+            node scripts/beta-capacity.mjs run "$run_id" "$@"
+          }
+          common=(--activity-history=10 --activity-revalidate --round-open=bundled --derived-thumbnail)
+          warmup_status=0
+          if [[ "$WARMUP" == true ]]; then
+            run_capacity "warm-$GITHUB_RUN_ID" --smoke --uploads-per-minute=2 "${common[@]}" || warmup_status=$?
+          fi
+          run_capacity "ci-$GITHUB_RUN_ID" --load-percent=25 --seconds=60 --uploads-per-minute=6 "${common[@]}"
+          exit "$warmup_status"
       - name: Exercise signed local flows
         if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
         run: node scripts/test-local-auth.mjs

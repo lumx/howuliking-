@@ -104,6 +104,8 @@ Run `./scripts/dev check` after contract changes. For an enum or parameter migra
 
 On the workstation with disposable Kratos, Mailpit, Spring and self-registration enabled, run `node scripts/test-local-auth.mjs`. It uses synthetic accounts to exercise real email codes, signed tokens, protected images, upload retries, email changes, revocation, and deletion. [Local stack setup](../README.md#run-locally)
 
+In GitHub Actions, dispatch [Local auth smoke](../.github/workflows/auth-smoke.yml) with `capacity=true` to run a one-minute mixed workload at 25% of the [reference load](../config/benchmarks/adr-0004.json) as soon as the disposable stack starts. For comparison, dispatch again with both `capacity=true` and `warmup=true`. This adds 30 seconds of lighter traffic with separate accounts on the same stack. Both phases report their own results and must pass. The signed flows run even if a capacity check fails.
+
 When the smoke uploads photos, give the runner at least 25 minutes. The signed PUT window and staging grace alone take about 20 minutes, followed by the worker sweep and final assertions. The API denies the deleted account immediately.
 
 Use a distinct Compose project, identity volume and key directory for an isolated rehearsal. If its loopback ports differ from the defaults, point the script at them with `LOCAL_AUTH_CHECK_API_PORT`, `LOCAL_AUTH_CHECK_AUTH_PORT`, `LOCAL_AUTH_CHECK_ADMIN_PORT` and `LOCAL_AUTH_CHECK_MAIL_PORT`. Point the Local app at the same stack.
