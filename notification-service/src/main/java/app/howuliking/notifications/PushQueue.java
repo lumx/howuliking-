@@ -2,6 +2,7 @@ package app.howuliking.notifications;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -35,6 +36,16 @@ class PushQueue {
         this.measure = measure;
         this.jdbc = jdbc;
         this.firebaseProject = firebaseProject;
+    }
+
+    Instant nextWake() {
+        // A cooldown takes precedence over jobs that are already due. Include abandoned leases.
+        return jdbc.sql("""
+                select greatest(d.next_attempt_at, (select blocked_until from push_firebase_cooldowns
+                    where project_id=:project and blocked_until > now()))
+                from push_deliveries d order by d.next_attempt_at limit 1
+                """).param("project", firebaseProject).query(OffsetDateTime.class).optional()
+                .map(OffsetDateTime::toInstant).orElse(null);
     }
 
     int claimDue(UUID claim) {
@@ -75,7 +86,7 @@ class PushQueue {
                         when 'ROUND_REMINDER' then p.supports_round_delivery and v.pending and coalesce(n.round_invites, true)
                         else false
                     end, false) and p.user_id = a.user_id and d.attempts < :maxAttempts
-                    and expiry.deadline > now() as eligible, expiry.deadline, d.origin_trace_id, d.origin_span_id
+                    and expiry.deadline > now() as eligible, expiry.deadline, d.origin_trace_id, d.origin_span_id, a.created_at
                 from push_deliveries d join activity_items a on a.id = d.activity_id
                 join push_devices p on p.id = d.device_id
                 left join rounds r on r.id=a.entity_id and a.kind in ('ROUND_INVITE', 'ROUND_REMINDER')
@@ -91,7 +102,7 @@ class PushQueue {
                 .param("maxAttempts", MAX_ATTEMPTS).query((rs, row) -> new Delivery(rs.getObject(1, UUID.class),
                         rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4), rs.getObject(5, UUID.class),
                         rs.getObject(6, UUID.class), rs.getInt(7), rs.getBoolean(8), rs.getTimestamp(9).toInstant(),
-                        rs.getString(10), rs.getString(11))).list();
+                        rs.getString(10), rs.getString(11), rs.getTimestamp(12).toInstant())).list();
     }
 
     void prepareMeasurements(UUID claim, List<Delivery> jobs) {
@@ -174,22 +185,22 @@ class PushQueue {
     }
 
     @Transactional
-    void removeInvalidDevice(UUID claim, Delivery job) {
+    boolean removeInvalidDevice(UUID claim, Delivery job) {
         // Cascade in device -> delivery order and validate the claim after taking the device lock.
         var token = jdbc.sql("""
                 select token from push_devices where id = :device and user_id = :user for update
                 """).param("device", job.deviceId()).param("user", job.userId()).query(String.class).optional();
-        if (token.isEmpty()) return;
+        if (token.isEmpty()) return false;
         if (!token.get().equals(job.token())) {
-            jdbc.sql("""
+            return jdbc.sql("""
                     update push_deliveries set delivery_claim = null, next_attempt_at = now()
                     where activity_id = :activity and device_id = :device and delivery_claim = :claim
-                    """).param("activity", job.activityId()).param("device", job.deviceId()).param("claim", claim).update();
-            return;
+                    """).param("activity", job.activityId()).param("device", job.deviceId()).param("claim", claim).update() == 1;
         }
         if (removeDelivery(claim, job) == 1) {
             jdbc.sql("delete from push_devices where id = :device").param("device", job.deviceId()).update();
         }
+        return false;
     }
 
     private int removeDelivery(UUID claim, Delivery job) {
@@ -199,7 +210,8 @@ class PushQueue {
     }
 
     record Delivery(UUID activityId, UUID deviceId, String token, String kind, UUID entityId, UUID userId,
-                    int attempts, boolean eligible, Instant expiresAt, String originTraceId, String originSpanId) {
+                    int attempts, boolean eligible, Instant expiresAt, String originTraceId, String originSpanId,
+                    Instant createdAt) {
         UUID dispatchId() {
             return UUID.nameUUIDFromBytes((activityId + ":" + deviceId).getBytes(StandardCharsets.US_ASCII));
         }

@@ -4,6 +4,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
@@ -12,6 +15,9 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.StatusCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Profile;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
@@ -19,8 +25,8 @@ import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.util.Assert;
 
 @Component
 @Profile("!subscriptions-only")
@@ -31,13 +37,26 @@ class DispatchWorker {
     private final PushGateway gateway;
     private final PushTelemetry telemetry;
     private final TaskScheduler scheduler;
-    private final ReentrantLock activeBatch = new ReentrantLock();
+    private final int concurrency;
+    private final long pollMs;
+    private final ReentrantLock activeDrain = new ReentrantLock();
     private final AtomicBoolean rescanRequested = new AtomicBoolean();
     private final AtomicBoolean continuationPending = new AtomicBoolean();
     private volatile boolean stopping;
 
     DispatchWorker(IntentFanout fanout, PushQueue queue, PushTelemetry telemetry, PushGateway gateway,
             TaskScheduler scheduler) {
+        this(fanout, queue, telemetry, gateway, scheduler, 1, 15000);
+    }
+
+    @Autowired
+    DispatchWorker(IntentFanout fanout, PushQueue queue, PushTelemetry telemetry, PushGateway gateway,
+            TaskScheduler scheduler, @Value("${NOTIFICATION_CONCURRENT_BATCHES:1}") int concurrency,
+            @Value("${NOTIFICATION_POLL_MS:15000}") long pollMs) {
+        Assert.isTrue(concurrency >= 1 && concurrency <= 4, "Use one to four concurrent notification batches.");
+        Assert.isTrue(pollMs > 0, "Notification poll interval must be positive.");
+        this.concurrency = concurrency;
+        this.pollMs = pollMs;
         this.fanout = fanout;
         this.queue = queue;
         this.gateway = gateway;
@@ -45,7 +64,31 @@ class DispatchWorker {
         this.scheduler = scheduler;
     }
 
-    @Scheduled(fixedDelayString = "${NOTIFICATION_POLL_MS:15000}")
+    @EventListener(ApplicationReadyEvent.class)
+    void startPolling() {
+        // One recurring timer per worker, even when many deliveries share a retry deadline.
+        scheduler.schedule(this::recover, context -> {
+            if (stopping) return null;
+            if (context.lastCompletion() == null) return context.getClock().instant();
+            return nextPoll(context.getClock().instant());
+        });
+    }
+
+    Instant nextPoll(Instant now) {
+        Instant fallback = now.plusMillis(pollMs);
+        try {
+            Instant due = queue.nextWake();
+            if (due != null && due.isBefore(fallback)) {
+                // A retry can become due during settlement. Bound the rescan rate on a busy primary.
+                var earliest = now.plusMillis(Math.min(250, pollMs));
+                return due.isBefore(earliest) ? earliest : due;
+            }
+        } catch (RuntimeException failure) {
+            telemetry.failure("queue", failure);
+        }
+        return fallback;
+    }
+
     void recover() { wake(null); }
 
     void wake(UUID batch) {
@@ -62,7 +105,7 @@ class DispatchWorker {
     }
 
     private void scheduleRescanIfIdle() {
-        if (!activeBatch.isLocked() && rescanRequested.getAndSet(false)) scheduleContinuation();
+        if (!activeDrain.isLocked() && rescanRequested.getAndSet(false)) scheduleContinuation();
     }
 
     private void scheduleContinuation() {
@@ -84,7 +127,7 @@ class DispatchWorker {
         stopping = true;
         // Finish the current acknowledgement before Spring closes Redis callbacks and the datasource.
         try {
-            if (activeBatch.tryLock(45, TimeUnit.SECONDS)) activeBatch.unlock();
+            if (activeDrain.tryLock(45, TimeUnit.SECONDS)) activeDrain.unlock();
             else log.atWarn().addKeyValue("code", "TIMEOUT").log("Push shutdown incomplete");
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -95,15 +138,20 @@ class DispatchWorker {
     boolean drain(UUID hintedBatch) {
         if (stopping) return false;
         String source = hintedBatch == null ? "poll" : "hint";
-        if (!activeBatch.tryLock()) {
+        if (!activeDrain.tryLock()) {
             telemetry.wakeup(source, "coalesced");
             requestRescan();
             return false;
         }
         String result = "idle";
-        boolean inDispatch = false;
-        try {
-            for (int page = 0; page < 8 && !stopping; page++) {
+        // Acquire capacity before claiming. A slow provider must never leave jobs waiting out a lease
+        // in a local executor queue. The coordinator holds the drain lock through final settlement.
+        try (var pool = concurrency == 1 ? null : Executors.newVirtualThreadPerTaskExecutor()) {
+            var pending = pool == null ? null : new ExecutorCompletionService<Boolean>(pool);
+            int running = 0;
+            boolean more = true;
+            boolean paused = false;
+            for (int page = 0; page < 8 && more && !paused && !stopping; page++) {
                 var spanStart = Instant.now();
                 long started = System.nanoTime();
                 int expanded = page == 0 && hintedBatch != null
@@ -114,36 +162,73 @@ class DispatchWorker {
                 }
                 UUID claim = UUID.randomUUID();
                 int count = queue.claimDue(claim);
-                boolean providerFailure = false;
-                if (count > 0) {
-                    telemetry.claimed(source, count);
-                    result = "worked";
-                    var jobs = queue.forDispatch(claim);
-                    inDispatch = true;
-                    providerFailure = telemetry.consume(jobs, spanStart, () -> dispatch(jobs, claim, count, started));
-                    inDispatch = false;
+                more = count == PushQueue.BATCH_SIZE || expanded == IntentFanout.PAGE_SIZE;
+                if (count == 0) continue;
+                telemetry.claimed(source, count);
+                result = "worked";
+                if (pending == null) {
+                    paused = dispatchClaim(claim, count, spanStart, started);
+                } else {
+                    pending.submit(() -> dispatchClaim(claim, count, spanStart, started));
+                    if (++running == concurrency) {
+                        paused = awaitBatch(pending);
+                        running--;
+                    }
                 }
-                if (providerFailure || (count < PushQueue.BATCH_SIZE && expanded < IntentFanout.PAGE_SIZE)) return false;
             }
-            return !stopping;
+            while (running-- > 0) paused |= awaitBatch(pending);
+            return more && !paused && !stopping;
         } catch (RuntimeException failure) {
             result = "error";
-            if (!inDispatch) telemetry.failure("queue", failure);
+            if (failure instanceof DispatchFailure) throw (RuntimeException) failure.getCause();
+            telemetry.failure("queue", failure);
             throw failure;
         } finally {
-            activeBatch.unlock();
+            activeDrain.unlock();
             scheduleRescanIfIdle();
             telemetry.wakeup(source, result);
+        }
+    }
+
+    private static boolean awaitBatch(ExecutorCompletionService<Boolean> pending) {
+        try {
+            return pending.take().get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted waiting for push settlement", interrupted);
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof RuntimeException cause) throw cause;
+            throw new IllegalStateException("Push settlement failed", failed.getCause());
+        }
+    }
+
+    // The consumer span already recorded this failure. Do not count it a second time as a queue error.
+    private static class DispatchFailure extends RuntimeException {
+        DispatchFailure(RuntimeException cause) { super(cause); }
+    }
+
+    private boolean dispatchClaim(UUID claim, int count, Instant spanStart, long started) {
+        var jobs = queue.forDispatch(claim);
+        try {
+            return telemetry.consume(jobs, spanStart, () -> dispatch(jobs, claim, count, started));
+        } catch (RuntimeException failure) {
+            throw new DispatchFailure(failure);
         }
     }
 
     private boolean dispatch(List<PushQueue.Delivery> jobs, UUID claim, int count, long started) {
         var completed = new ArrayList<PushQueue.Delivery>();
         var eligible = new ArrayList<PushQueue.Delivery>();
+        int expired = 0;
+        var now = Instant.now();
         for (var job : jobs) {
-            if (job.eligible()) eligible.add(job);
+            if (!job.expiresAt().isAfter(now)) {
+                expired++;
+                completed.add(job);
+            } else if (job.eligible()) eligible.add(job);
             else completed.add(job);
         }
+        int skipped = completed.size() - expired;
         long providerNanos = 0;
         var accepted = new ArrayList<PushQueue.Delivery>();
         int rejected = 0;
@@ -155,13 +240,19 @@ class DispatchWorker {
             queue.prepareMeasurements(claim, eligible);
             var batch = gateway.prepare(eligible);
             var timed = telemetry.send(batch);
+            var observedAt = Instant.now();
             var result = timed.result();
             var outcomes = result.outcomes();
             cooldownUntil = result.cooldownUntil();
             providerNanos = timed.waitNanos();
             for (int i = 0; i < eligible.size(); i++) {
                 var job = eligible.get(i);
+                telemetry.delivery(job, outcomes.get(i), observedAt);
                 switch (outcomes.get(i)) {
+                    case EXPIRED -> {
+                        expired++;
+                        completed.add(job);
+                    }
                     case ACCEPTED -> accepted.add(job);
                     case REJECTED -> {
                         completed.add(job);
@@ -182,7 +273,7 @@ class DispatchWorker {
         telemetry.outcome("accepted", accepted.size());
         telemetry.outcome("rejected", rejected);
         telemetry.outcome("retry", retries.size());
-        telemetry.outcome("skipped", jobs.size() - eligible.size());
+        telemetry.skipped(skipped, expired);
         telemetry.outcome("exhausted", exhausted);
         telemetry.outcome("unregistered", invalid.size());
         if (rejected + retries.size() + exhausted > 0)
@@ -193,7 +284,9 @@ class DispatchWorker {
         }
         queue.completeBatch(claim, completed);
         queue.retryBatch(claim, retries);
-        invalid.forEach(job -> queue.removeInvalidDevice(claim, job));
+        for (var job : invalid) {
+            if (queue.removeInvalidDevice(claim, job)) requestRescan();
+        }
         if (rejected + exhausted + invalid.size() + retries.size() > 0) {
             log.atWarn().addKeyValue("rejected", rejected).addKeyValue("unregistered", invalid.size())
                     .addKeyValue("retry", retries.size()).addKeyValue("exhausted", exhausted).log("Push provider outcomes");

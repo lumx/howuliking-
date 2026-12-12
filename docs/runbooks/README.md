@@ -64,6 +64,6 @@ Before migration, demonstrate a [matched restore](production-secrets.md#verify-a
 
 ## Firebase, alerts and moderation
 
-- Check `production.senderMode`. Only `firebase` enables external delivery. [Queue recovery](../adr/done/0005-push-notification-service.md#operating-the-sender) · [Network policy](android-push-release-check.md#firebase-sender-network-path)
+- Check `production.senderMode`. Only `firebase` enables external delivery. [Concurrency, queue recovery and delivery metrics](../adr/done/0005-push-notification-service.md#operating-the-sender) · [Network policy](android-push-release-check.md#firebase-sender-network-path)
 - Verify the [alert inbox](workstation-observability.md#private-alert-inbox), [log delivery](workstation-observability.md#log-delivery-and-recovery-on-the-hdd) and [Umami heartbeat and withdrawal](umami.md#live-beta-export).
 - Check [owner access](../../apps/moderation/README.md#cloudflare-setup), public route isolation and urgent report handling. Start in [observation mode](application-chart.md#invited-workstation-moderation) and evaluate [draft rules](../../apps/moderation/README.md#text-rules) before activation.

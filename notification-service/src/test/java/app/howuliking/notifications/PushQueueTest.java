@@ -98,7 +98,7 @@ class PushQueueTest extends PushQueueFixture {
     @Test
     void lateUnregistrationRetriesTheRotatedTokenWithTheSameDispatchId() {
         UUID device = queueRequest(1);
-        var attempts = new ArrayList<PushQueue.Delivery>();
+        var attempts = new java.util.concurrent.CopyOnWriteArrayList<PushQueue.Delivery>();
         var worker = new DispatchWorker(new IntentFanout(jdbc), new PushQueue(jdbc), telemetry,
                 jobs -> () -> {
                     var job = jobs.getFirst();
@@ -110,7 +110,9 @@ class PushQueueTest extends PushQueueFixture {
                     return new PushGateway.SendResult(List.of(PushGateway.Outcome.ACCEPTED));
                 }, scheduler);
         worker.recover();
-        worker.recover();
+        org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> jdbc.sql(
+                "select count(*) from push_deliveries where device_id=:id")
+                .param("id", device).query(Integer.class).single() == 0);
         assertThat(attempts).hasSize(2);
         assertThat(attempts.getLast().token()).isEqualTo("rotated-fixture");
         assertThat(attempts.getLast().dispatchId()).isEqualTo(attempts.getFirst().dispatchId());
@@ -243,6 +245,43 @@ class PushQueueTest extends PushQueueFixture {
     }
 
     @Test
+    void parallelClaimsAreDisjointAndRecheckEligibilityAfterWaitingForCapacity() throws Exception {
+        UUID device = queueRequest(51);
+        var started = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        var sent = new java.util.concurrent.ConcurrentLinkedQueue<UUID>();
+        var worker = new DispatchWorker(new IntentFanout(jdbc), new PushQueue(jdbc), telemetry, jobs -> () -> {
+            jobs.forEach(job -> sent.add(job.deviceId()));
+            started.countDown();
+            try {
+                if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("fixture timeout");
+            } catch (InterruptedException interrupted) {
+                throw new IllegalStateException(interrupted);
+            }
+            return new PushGateway.SendResult(java.util.Collections.nCopies(jobs.size(), PushGateway.Outcome.ACCEPTED));
+        }, scheduler, 2, 15000);
+        try (var callers = Executors.newSingleThreadExecutor()) {
+            var drain = callers.submit(worker::recover);
+            try {
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(sent).hasSize(50).doesNotHaveDuplicates();
+                assertThat(jdbc.sql("select count(*) from push_deliveries where delivery_claim is null")
+                        .query(Integer.class).single()).isOne();
+                jdbc.sql("""
+                        insert into notification_preferences(user_id,friend_activity)
+                        select user_id,false from push_devices where id=:device
+                        on conflict(user_id) do update set friend_activity=false
+                        """).param("device", device).update();
+            } finally {
+                release.countDown();
+            }
+            drain.get(5, TimeUnit.SECONDS);
+            assertThat(sent).hasSize(50);
+            assertThat(jdbc.sql("select count(*) from push_deliveries").query(Integer.class).single()).isZero();
+        }
+    }
+
+    @Test
     void isolatedRetriesAndExhaustedDevicesDoNotStopBoundedDrain() {
         UUID firstDevice = queueRequest(30);
         UUID activity = jdbc.sql("select activity_id from push_deliveries where device_id=:device")
@@ -304,6 +343,7 @@ class PushQueueTest extends PushQueueFixture {
 
         try {
             first.drain(null);
+            assertThat(firstQueue.nextWake()).isEqualTo(cooldown);
             first.drain(UUID.randomUUID());
             second.drain(UUID.randomUUID());
             second.recover();
@@ -405,6 +445,7 @@ class PushQueueTest extends PushQueueFixture {
         var listener = new NotificationListener(connections, worker, localTelemetry);
         try {
             listener.reconcile();
+            listener.checkSubscription();
             UUID device = queueRequest(1);
             UUID activity = jdbc.sql("delete from push_deliveries where device_id=:id returning activity_id")
                     .param("id", device).query(UUID.class).single();

@@ -51,6 +51,6 @@ class PushTelemetryTest {
     }
 
     private PushQueue.Delivery job(String trace, String span) {
-        return new PushQueue.Delivery(null, null, null, null, null, null, 0, true, null, trace, span);
+        return new PushQueue.Delivery(null, null, null, null, null, null, 0, true, null, trace, span, Instant.now());
     }
 }
