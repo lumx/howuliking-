@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 interface PushGateway {
-    enum Outcome { ACCEPTED, INVALID_DEVICE, REJECTED, RETRY }
+    enum Outcome { ACCEPTED, INVALID_DEVICE, REJECTED, RETRY, EXPIRED }
     record SendResult(List<Outcome> outcomes, Map<Integer, Instant> retryDeadlines, Instant cooldownUntil) {
         SendResult(List<Outcome> outcomes) {
             this(outcomes, Map.of(), null);

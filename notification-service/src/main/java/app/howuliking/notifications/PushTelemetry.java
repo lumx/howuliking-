@@ -1,9 +1,11 @@
 package app.howuliking.notifications;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -28,6 +30,7 @@ class PushTelemetry {
     private static final Logger log = LoggerFactory.getLogger(PushTelemetry.class);
     private final MeterRegistry meters;
     private final Tracer tracer;
+    private final AtomicInteger active = new AtomicInteger();
 
     PushTelemetry(MeterRegistry meters, OpenTelemetry telemetry) {
         this.meters = meters;
@@ -36,6 +39,11 @@ class PushTelemetry {
             meters.counter("push.devices", "outcome", outcome);
         for (String size : List.of("full", "partial")) meters.timer("push.batch.local", "size", size);
         meters.timer("push.provider.wait");
+        meters.gauge("push.batches.active", active);
+        meters.timer("push.acceptance.latency");
+        meters.counter("push.expired");
+        for (String outcome : List.of("accepted", "failed"))
+            meters.counter("push.retry.attempts", "outcome", outcome);
         for (String source : List.of("hint", "poll")) {
             for (String result : List.of("worked", "idle", "coalesced", "error"))
                 meters.counter("push.worker.wakeups", "source", source, "result", result);
@@ -59,6 +67,7 @@ class PushTelemetry {
         links.forEach(builder::addLink);
         var span = builder.startSpan();
         var previous = MDC.getCopyOfContextMap();
+        active.incrementAndGet();
         try (var scope = span.makeCurrent()) {
             var context = span.getSpanContext();
             if (context.isValid()) {
@@ -74,6 +83,7 @@ class PushTelemetry {
                 throw failure;
             }
         } finally {
+            active.decrementAndGet();
             span.end();
             if (previous == null) MDC.clear();
             else MDC.setContextMap(previous);
@@ -120,6 +130,21 @@ class PushTelemetry {
 
     void claimed(String source, int count) {
         meters.counter("push.deliveries.claimed", "source", source).increment(count);
+    }
+
+    void delivery(PushQueue.Delivery job, PushGateway.Outcome outcome, Instant observedAt) {
+        if (outcome == PushGateway.Outcome.EXPIRED) return;
+        boolean accepted = outcome == PushGateway.Outcome.ACCEPTED;
+        if (accepted) meters.timer("push.acceptance.latency").record(Duration.between(job.createdAt(), observedAt));
+        if (job.attempts() > 0) {
+            meters.counter("push.retry.attempts", "outcome", accepted ? "accepted" : "failed").increment();
+        }
+    }
+
+    void skipped(int skipped, int expired) {
+        // Expirations are a subset of skipped jobs, excluded from provider retry-rate denominators.
+        outcome("skipped", skipped + expired);
+        if (expired > 0) meters.counter("push.expired").increment(expired);
     }
 
     void outcome(String name, int count) {

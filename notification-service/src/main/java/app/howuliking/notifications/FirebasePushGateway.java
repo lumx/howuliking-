@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import app.howuliking.events.NotificationEvent;
 import app.howuliking.notifications.PushQueue.Delivery;
@@ -45,8 +46,31 @@ class FirebasePushGateway implements PushGateway {
     FirebasePushGateway(FirebaseApp firebase) { this.messaging = FirebaseMessaging.getInstance(firebase); }
 
     public PreparedBatch prepare(List<Delivery> jobs) {
-        var messages = jobs.stream().map(FirebasePushGateway::message).toList();
-        return () -> send(messages);
+        return () -> sendUnexpired(jobs, Instant.now(), this::send);
+    }
+
+    static SendResult sendUnexpired(List<Delivery> jobs, Instant now, Function<List<Message>, SendResult> send) {
+        // TTL zero still permits immediate delivery. Filter at handoff and preserve per-job result positions.
+        var messages = new ArrayList<Message>();
+        var positions = new ArrayList<Integer>();
+        for (int i = 0; i < jobs.size(); i++) {
+            var job = jobs.get(i);
+            long remaining = Duration.between(now, job.expiresAt()).toMillis();
+            if (remaining <= 0) continue;
+            messages.add(message(job, remaining));
+            positions.add(i);
+        }
+        if (messages.isEmpty()) return new SendResult(Collections.nCopies(jobs.size(), Outcome.EXPIRED));
+        var result = send.apply(messages);
+        if (messages.size() == jobs.size()) return result;
+        var outcomes = new ArrayList<>(Collections.nCopies(jobs.size(), Outcome.EXPIRED));
+        var deadlines = new HashMap<Integer, Instant>();
+        for (int i = 0; i < positions.size(); i++) {
+            outcomes.set(positions.get(i), result.outcomes().get(i));
+            var deadline = result.retryDeadlines().get(i);
+            if (deadline != null) deadlines.put(positions.get(i), deadline);
+        }
+        return new SendResult(outcomes, deadlines, result.cooldownUntil());
     }
 
     private SendResult send(List<Message> messages) {
@@ -115,7 +139,7 @@ class FirebasePushGateway implements PushGateway {
         };
     }
 
-    static Message message(Delivery job) {
+    private static Message message(Delivery job, long remaining) {
         String text = switch (NotificationEvent.Kind.valueOf(job.kind())) {
             case FRIEND_REQUEST -> "You have a friend request.";
             case FRIEND_ACCEPTED -> "Your friend request was accepted.";
@@ -130,7 +154,6 @@ class FirebasePushGateway implements PushGateway {
             case ROUND_REMINDER -> "You still have time to vote on a round.";
         };
         String dispatch = job.dispatchId().toString();
-        long remaining = Math.max(0, Duration.between(Instant.now(), job.expiresAt()).toMillis());
         boolean completion = job.kind().equals("ROUND_SENT");
         var android = AndroidNotification.builder().setTag(dispatch);
         var ios = Aps.builder().setAlert(ApsAlert.builder().setTitle(TITLE).setBody(text).build());

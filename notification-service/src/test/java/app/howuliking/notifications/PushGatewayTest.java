@@ -165,7 +165,7 @@ class PushGatewayTest {
 
     private static PushQueue.Delivery job(String token, int attempts) {
         return new PushQueue.Delivery(UUID.randomUUID(), UUID.randomUUID(), token, "FRIEND_REQUEST", UUID.randomUUID(),
-                UUID.randomUUID(), attempts, true, Instant.now().plusSeconds(60), null, null);
+                UUID.randomUUID(), attempts, true, Instant.now().plusSeconds(60), null, null, Instant.now());
     }
 
     @ParameterizedTest
@@ -181,9 +181,14 @@ class PushGatewayTest {
             """)
     void hostedMessageUsesTheSameCopyOnBothPlatforms(String kind, String body) throws Exception {
         var job = new PushQueue.Delivery(UUID.randomUUID(), UUID.randomUUID(), "synthetic-token", kind,
-                UUID.randomUUID(), UUID.randomUUID(), 0, true, Instant.now().plusSeconds(60), null, null);
+                UUID.randomUUID(), UUID.randomUUID(), 0, true, Instant.now().plusSeconds(60), null, null, Instant.now());
         var json = GsonFactory.getDefaultInstance();
-        var payload = json.fromString(json.toString(FirebasePushGateway.message(job)), GenericJson.class);
+        var messages = new java.util.ArrayList<com.google.firebase.messaging.Message>();
+        FirebasePushGateway.sendUnexpired(List.of(job), Instant.now(), batch -> {
+            messages.addAll(batch);
+            return new PushGateway.SendResult(List.of(PushGateway.Outcome.ACCEPTED));
+        });
+        var payload = json.fromString(json.toString(messages.getFirst()), GenericJson.class);
         var copy = Map.of("title", "how u liking?", "body", body);
         var dispatchId = job.dispatchId().toString();
 
@@ -198,6 +203,26 @@ class PushGatewayTest {
                         "apns-expiration", Long.toString(job.expiresAt().getEpochSecond()))));
         assertThat(payload.get("data")).isEqualTo(Map.of(
                 "dispatchId", dispatchId, "activityId", job.activityId().toString(), "kind", kind, "entityId", job.entityId().toString()));
+    }
+
+    @Test
+    void expiryAtHandoffNeverSendsZeroTtlOrShiftsRetryDeadlines() {
+        var old = job("past", 0);
+        var now = old.expiresAt();
+        var live = new PushQueue.Delivery(UUID.randomUUID(), UUID.randomUUID(), "live", "FRIEND_REQUEST",
+                UUID.randomUUID(), UUID.randomUUID(), 1, true, now.plusSeconds(5), null, null, now.minusSeconds(30));
+        var deadline = now.plusSeconds(120);
+        var result = FirebasePushGateway.sendUnexpired(List.of(old, live, old), now, messages -> {
+            assertThat(messages).hasSize(1);
+            return new PushGateway.SendResult(List.of(PushGateway.Outcome.RETRY), Map.of(0, deadline), now.plusSeconds(60));
+        });
+        assertThat(result.outcomes()).containsExactly(PushGateway.Outcome.EXPIRED, PushGateway.Outcome.RETRY,
+                PushGateway.Outcome.EXPIRED);
+        assertThat(result.retryDeadlines()).containsExactlyEntriesOf(Map.of(1, deadline));
+        assertThat(result.cooldownUntil()).isEqualTo(now.plusSeconds(60));
+        assertThat(FirebasePushGateway.sendUnexpired(List.of(old), now.plusSeconds(1), messages -> {
+            throw new AssertionError("expired batch reached Firebase");
+        }).outcomes()).containsExactly(PushGateway.Outcome.EXPIRED);
     }
 
     @Test

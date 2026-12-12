@@ -22,8 +22,12 @@ class NotificationListener {
     private static final Logger log = LoggerFactory.getLogger(NotificationListener.class);
     private final RedisMessageListenerContainer listener = new RedisMessageListenerContainer();
     private final ThreadPoolExecutor callbacks;
+    private final RedisConnectionFactory connections;
+    private final DispatchWorker worker;
 
     NotificationListener(RedisConnectionFactory connections, DispatchWorker worker, PushTelemetry telemetry) {
+        this.connections = connections;
+        this.worker = worker;
         callbacks = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
                 Thread.ofPlatform().name("notification-hint").factory(), (task, executor) -> {
                     if (!executor.isShutdown()) {
@@ -51,6 +55,19 @@ class NotificationListener {
             try { listener.start(); }
             catch (RuntimeException unavailable) { log.debug("Redis subscriber will retry"); }
         }
+    }
+
+    @Scheduled(fixedDelayString = "${NOTIFICATION_OUTAGE_POLL_MS:2000}")
+    void checkSubscription() {
+        // A paused Redis can leave the subscription locally marked as listening.
+        if (listener.isListening()) {
+            try (var connection = connections.getConnection()) {
+                if ("PONG".equals(connection.ping())) return;
+            } catch (RuntimeException unavailable) {
+                log.debug("Redis unavailable, requesting push recovery");
+            }
+        }
+        worker.requestRescan();
     }
 
     @PreDestroy
