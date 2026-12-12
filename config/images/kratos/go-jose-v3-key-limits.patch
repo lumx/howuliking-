@@ -1,0 +1,216 @@
+Backport JWK RSA limits and header safeguards from go-jose v4.1.6 to v3.0.5.
+Upstream: a0111f82742fa92bceec9ede40845e73319e6230
+Advisory: GHSA-mgcc-cww5-fp2q
+
+--- a/jwe.go
++++ b/jwe.go
+@@ -151,15 +151,6 @@
+ 		}
+ 	}
+
+-	// Note: this must be called _after_ we parse the protected header,
+-	// otherwise fields from the protected header will not get picked up.
+-	var err error
+-	mergedHeaders := obj.mergedHeaders(nil)
+-	obj.Header, err = mergedHeaders.sanitized()
+-	if err != nil {
+-		return nil, fmt.Errorf("go-jose/go-jose: cannot sanitize merged headers: %v (%v)", err, mergedHeaders)
+-	}
+-
+ 	if len(parsed.Recipients) == 0 {
+ 		obj.recipients = []recipientInfo{
+ 			{
+@@ -190,6 +181,15 @@
+ 		if headers.getAlgorithm() == "" || headers.getEncryption() == "" {
+ 			return nil, fmt.Errorf("go-jose/go-jose: message is missing alg/enc headers")
+ 		}
++	}
++
++	// Note: this must be called _after_ we parse the protected header,
++	// otherwise fields from the protected header will not get picked up.
++	mergedHeaders := obj.mergedHeaders(nil)
++	var err error
++	obj.Header, err = mergedHeaders.sanitized()
++	if err != nil {
++		return nil, fmt.Errorf("go-jose/go-jose: cannot sanitize merged headers: %w", err)
+ 	}
+
+ 	obj.iv = parsed.Iv.bytes()
+--- a/jwk.go
++++ b/jwk.go
+@@ -175,11 +175,22 @@
+ }
+
+ // UnmarshalJSON reads a key from its JSON representation.
+-func (k *JSONWebKey) UnmarshalJSON(data []byte) (err error) {
++func (k *JSONWebKey) UnmarshalJSON(data []byte) error {
++	return k.unmarshalJSON(data, true)
++}
++
++// unmarshalJSON rejects private key material in protocol headers.
++func (k *JSONWebKey) unmarshalJSON(data []byte, allowPrivate bool) (err error) {
+ 	var raw rawJSONWebKey
+ 	err = json.Unmarshal(data, &raw)
+ 	if err != nil {
+ 		return err
++	}
++
++	if !allowPrivate &&
++		(raw.K != nil || raw.D != nil || raw.P != nil || raw.Q != nil ||
++			raw.Dp != nil || raw.Dq != nil || raw.Qi != nil) {
++		return errors.New("go-jose/go-jose: JWK contains private parameters")
+ 	}
+
+ 	certs, err := parseCertificateChain(raw.X5c)
+@@ -481,13 +492,25 @@
+ 	return true
+ }
+
++// MaxRSAModulusBits is the largest RSA modulus size, in bits, that will be
++// accepted when parsing a JWK. Applications that need larger keys can raise
++// this limit.
++//
++// If modifying MaxRSAModulusBits, do it before any parsing occurs.
++var MaxRSAModulusBits = 4096
++
+ func (key rawJSONWebKey) rsaPublicKey() (*rsa.PublicKey, error) {
+ 	if key.N == nil || key.E == nil {
+ 		return nil, fmt.Errorf("go-jose/go-jose: invalid RSA key, missing n/e values")
+ 	}
+
++	n := key.N.bigInt()
++	if n.BitLen() > MaxRSAModulusBits {
++		return nil, fmt.Errorf("go-jose/go-jose: invalid RSA key, modulus too large")
++	}
++
+ 	return &rsa.PublicKey{
+-		N: key.N.bigInt(),
++		N: n,
+ 		E: key.E.toInt(),
+ 	}, nil
+ }
+@@ -628,16 +651,23 @@
+ 		return nil, fmt.Errorf("go-jose/go-jose: invalid RSA private key, missing %s value(s)", strings.Join(missing, ", "))
+ 	}
+
++	n := key.N.bigInt()
++	if n.BitLen() > MaxRSAModulusBits {
++		return nil, fmt.Errorf("go-jose/go-jose: invalid RSA key, modulus too large")
++	}
++
++	p, q := key.P.bigInt(), key.Q.bigInt()
++	if p.BitLen()+q.BitLen() > n.BitLen()+1 || new(big.Int).Mul(p, q).Cmp(n) != 0 {
++		return nil, errors.New("go-jose/go-jose: invalid RSA private key, p * q != n")
++	}
++
+ 	rv := &rsa.PrivateKey{
+ 		PublicKey: rsa.PublicKey{
+-			N: key.N.bigInt(),
++			N: n,
+ 			E: key.E.toInt(),
+ 		},
+-		D: key.D.bigInt(),
+-		Primes: []*big.Int{
+-			key.P.bigInt(),
+-			key.Q.bigInt(),
+-		},
++		D:      key.D.bigInt(),
++		Primes: []*big.Int{p, q},
+ 	}
+
+ 	if key.Dp != nil {
+--- a/jws.go
++++ b/jws.go
+@@ -235,6 +235,8 @@
+ 			return nil, ErrUnprotectedNonce
+ 		}
+
++		obj.Signatures[i].header = sig.Header
++
+ 		var err error
+ 		obj.Signatures[i].Header, err = obj.Signatures[i].mergedHeaders().sanitized()
+ 		if err != nil {
+@@ -266,7 +268,6 @@
+ 		// Copy value of sig
+ 		original := sig
+
+-		obj.Signatures[i].header = sig.Header
+ 		obj.Signatures[i].original = &original
+ 	}
+
+--- a/shared.go
++++ b/shared.go
+@@ -282,9 +282,10 @@
+ 	if v == nil {
+ 		return nil, nil
+ 	}
+-	var epk *JSONWebKey
+-	err := json.Unmarshal(*v, &epk)
+-	if err != nil {
++	// RFC 7518 Section 4.6.1.1: the "epk" header is the ephemeral public key
++	// of the originator. Reject private key material before parsing it.
++	epk := new(JSONWebKey)
++	if err := epk.unmarshalJSON(*v, false); err != nil {
+ 		return nil, err
+ 	}
+ 	return epk, nil
+@@ -308,20 +309,6 @@
+ // getTag extracts parsed "tag" from the raw JSON.
+ func (parsed rawHeader) getTag() (*byteBuffer, error) {
+ 	return parsed.getByteBuffer(headerTag)
+-}
+-
+-// getJWK extracts parsed "jwk" from the raw JSON.
+-func (parsed rawHeader) getJWK() (*JSONWebKey, error) {
+-	v := parsed[headerJWK]
+-	if v == nil {
+-		return nil, nil
+-	}
+-	var jwk *JSONWebKey
+-	err := json.Unmarshal(*v, &jwk)
+-	if err != nil {
+-		return nil, err
+-	}
+-	return jwk, nil
+ }
+
+ // getCritical extracts parsed "crit" from the raw JSON. If omitted, it
+@@ -383,10 +370,14 @@
+ 		}
+ 		switch k {
+ 		case headerJWK:
+-			var jwk *JSONWebKey
+-			err = json.Unmarshal(*v, &jwk)
+-			if err != nil {
+-				err = fmt.Errorf("failed to unmarshal JWK: %v: %#v", err, string(*v))
++			// RFC 7515 Section 4.1.3 and RFC 7516 Section 4.1.5: the "jwk"
++			// header is the public key that corresponds to the key used to
++			// sign the JWS or encrypt the JWE. Reject private key material
++			// before parsing it.
++			jwk := new(JSONWebKey)
++			err = jwk.unmarshalJSON(*v, false)
++			if err != nil {
++				err = fmt.Errorf("failed to unmarshal JWK: %w", err)
+ 				return
+ 			}
+ 			h.JSONWebKey = jwk
+--- a/signing_test.go
++++ b/signing_test.go
+@@ -613,3 +613,17 @@
+ 		}
+ 	}
+ }
++
++// getJWK extracts parsed "jwk" from the raw JSON.
++func (parsed rawHeader) getJWK() (*JSONWebKey, error) {
++	v := parsed[headerJWK]
++	if v == nil {
++		return nil, nil
++	}
++	var jwk *JSONWebKey
++	err := json.Unmarshal(*v, &jwk)
++	if err != nil {
++		return nil, err
++	}
++	return jwk, nil
++}

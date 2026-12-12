@@ -15,8 +15,14 @@ RUN go mod download github.com/ory/pop/v6 \
     && chmod -R u+w ./pop \
     && patch -p1 < /tmp/pgx-v5.patch \
     && go mod edit -replace github.com/ory/pop/v6=./pop
+COPY go-jose-v3-key-limits.patch /tmp/go-jose-v3-key-limits.patch
+RUN go mod download github.com/go-jose/go-jose/v3@v3.0.5 \
+    && cp -R "$(go env GOMODCACHE)/github.com/go-jose/go-jose/v3@v3.0.5" ./go-jose-v3 \
+    && chmod -R u+w ./go-jose-v3 \
+    && patch -d ./go-jose-v3 -p1 < /tmp/go-jose-v3-key-limits.patch \
+    && go mod edit -replace github.com/go-jose/go-jose/v3=./go-jose-v3
 RUN go get github.com/jackc/pgx/v5@v5.13.0 \
-        github.com/go-jose/go-jose/v3@v3.0.5 github.com/go-jose/go-jose/v4@v4.1.6 \
+        github.com/go-jose/go-jose/v3@v3.0.5 github.com/go-jose/go-jose/v4@v4.1.9 \
         github.com/nyaruka/phonenumbers@v1.8.1 \
         google.golang.org/grpc@v1.83.2 \
         golang.org/x/net@v0.62.0 \
@@ -24,6 +30,7 @@ RUN go get github.com/jackc/pgx/v5@v5.13.0 \
        -ldflags="-X github.com/ory/kratos/driver/config.Version=v26.2.0 -X github.com/ory/kratos/driver/config.Commit=${REVISION}" \
        -o /out/kratos . \
     && go version -m /out/kratos > /tmp/modules \
+    && grep -Eq '=>[[:space:]]+\./go-jose-v3[[:space:]]+\(devel\)' /tmp/modules \
     && ! grep -F github.com/jackc/pgproto3/v2 /tmp/modules
 
 FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf

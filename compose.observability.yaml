@@ -94,7 +94,9 @@ services:
       - /:/host:ro
       - ${OBS_TEXTFILE_DIR:-./.data/observability/textfile}:/metrics:ro
   alloy:
-    image: docker.io/grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
+    image: localhost/howuliking-alloy:1.22.1-r1
+    build: ./config/images/alloy
+    pull_policy: build
     profiles: [traces]
     mem_limit: 320m
     stop_grace_period: 90s
@@ -119,7 +121,7 @@ services:
       - ./config/observability/loki.yaml:/etc/loki/config.yaml:ro
       - loki:/loki
   tempo:
-    image: localhost/howuliking-tempo:2.10.10-r1
+    image: localhost/howuliking-tempo:2.10.10-r2
     build: ./config/images/tempo
     pull_policy: build
     profiles: [traces]
