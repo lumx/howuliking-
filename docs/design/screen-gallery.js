@@ -14,7 +14,7 @@ const journeys = [
     ['draft','New round','Frame a photo in the draft and check the thumbnail before choosing friends.'],
     ['preview','Template preview','Read the prompts in order and return to an editable draft.'],
     ['audience','Private audience','Select a saved group and one of its members. Count the unique friends before sending.'],
-    ['sending','Sending round','Compare the photo progress ring with the two send steps.'],
+    ['sending','Sending round','Compare the photo progress ring with the three send steps.'],
     ['pendingSend','Uncertain send','Check the existing attempt to recover its confirmed result.'],
     ['sent','Round sent','The confirmation shows how many friends were invited. Reopen the round from My rounds.']]},
   {name:'Friends & groups',start:['friends','groups','addFriend'],screens:[
@@ -526,7 +526,7 @@ function galleryScreen(v,s){
  case 'pendingSend':return title('Delivery unconfirmed')+'<img class="photo" src="'+photo+'" alt="Photo from the pending round"><h3>Friday night set</h3>'+notice('We couldn’t confirm whether your round was sent.')+button('Check delivery','checkSend');
  case 'sending':return title('Sending round')+'<div class="sending-photo"><img class="photo" src="'+photo+'" alt="Round photo">'+
   '<div class="sending-ring" role="progressbar" aria-label="Round progress" aria-valuenow="65"></div></div>'+
-  stepList([{label:'Prepare photo'},{label:'Upload and send round',detail:'Uploading photo'}],1);
+  stepList([{label:'Prepare photo'},{label:'Upload photo',detail:'Uploading photo'},{label:'Check photo and send round'}],1);
  case 'landing':return identityCard()+title('Round invitation')+'<p class="sub">Sign in to open this invitation.</p>'+button('Continue with email','signIn');
  case 'signIn':return identityCard()+title('Sign in')+field('Email address',v.email,'sampleEmail')+'<div class="form-actions">'+button('Email me a code','requestSampleCode')+'</div>';
  case 'verifyCode':return title('Check your email')+'<p class="sub">Enter the six-digit code for '+esc(v.email)+'.</p>'+formField(v,'Verification code',v.code,'sampleCode')+'<div class="form-actions">'+button('Verify email','verifySample')+button('Use a different email','signIn','secondary')+'</div>';

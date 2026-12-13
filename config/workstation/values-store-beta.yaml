@@ -1,0 +1,15 @@
+# Apply after values-invited.yaml. Supply visualShadow.privateIP and pinned images in private site values.
+privateBetaModeration:
+  prePublish: true
+  observeOnly: false
+  singleOwner: true
+asyncModeration:
+  enabled: false
+  autoRemove: false
+ppocr:
+  enabled: true
+  observeOnly: true  # Enables the private OCR provider. The upload worker enforces its result.
+  device: cpu
+production:
+  deferModeration: false
+  publicAdmission: false

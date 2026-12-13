@@ -434,7 +434,7 @@ public class PeopleService {
             return jdbc.queryForObject("""
                 select a.id,a.username,a.display_name,l.expires_at,l.accepted_by
                 from friend_links l join active_profiles a on a.id=l.creator_id
-                where l.token_hash=? and l.expires_at > clock_timestamp()
+                where l.token_hash=? and l.expires_at > clock_timestamp() and same_account_group(?, a.id)
                   and (l.accepted_by is null or l.creator_id = ? or (l.accepted_by = ? and exists (
                     select 1 from friendships f where f.user_id = l.creator_id and f.friend_id = l.accepted_by)))
                   and not exists (select 1 from blocks b
@@ -444,7 +444,7 @@ public class PeopleService {
                     rs.getObject("id", UUID.class), rs.getString("username"),
                     rs.getString("display_name"), null),
                     rs.getObject("expires_at", OffsetDateTime.class), rs.getObject("accepted_by") != null),
-                    hash(token), viewer, viewer, viewer, viewer);
+                    hash(token), viewer, viewer, viewer, viewer, viewer);
         } catch (EmptyResultDataAccessException e) {
             throw unavailableLink();
         }
@@ -514,6 +514,9 @@ public class PeopleService {
 
     private void lockAvailablePair(UUID first, UUID second) {
         if (locks.lockActiveAccounts(List.of(first, second)).size() != 2) throw unavailablePerson();
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("select same_account_group(?, ?)", Boolean.class, first, second))) {
+            throw unavailablePerson();
+        }
         locks.lock(first, second);
     }
 

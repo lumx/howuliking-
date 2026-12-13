@@ -10,7 +10,7 @@
     "asyncModeration" $async
     "singGuard" .Values.visualShadow.privateIP
     "ocr" .Values.ppocr.observeOnly
-    "shadowSkips" (and (not $async) (not .Values.privateBetaModeration.observeOnly) (or .Values.visualShadow.privateIP .Values.ppocr.observeOnly))
+    "shadowSkips" (and (not .Values.privateBetaModeration.prePublish) (not $async) (not .Values.privateBetaModeration.observeOnly) (or .Values.visualShadow.privateIP .Values.ppocr.observeOnly))
     "analyticsExport" $prod.productAnalytics.export
     "hostDisk" .Values.monitoring.hostTargets }}
 apiVersion: v1

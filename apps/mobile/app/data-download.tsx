@@ -1,3 +1,4 @@
+import { isReviewAddress } from '@/store-review';
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Text, type TextInput } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -174,6 +175,14 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
       }
     });
   }
+
+  if (isReviewAddress(session.email)) return (
+    <ScrollScreen accent="download">
+      <ScreenHeader banner="download" title="Download my data" back={{ onPress: onBack }} />
+      <Text style={styles.detail}>Store review accounts use synthetic addresses and cannot receive email downloads.</Text>
+      <Button label="Contact support" onPress={contactSupport} />
+    </ScrollScreen>
+  );
 
   const statusButton = <Button label={checking ? 'Checking status…' : 'Check status'} variant="secondary"
     onPress={checkStatus} disabled={checking || busy} />;

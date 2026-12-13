@@ -206,7 +206,7 @@ test('a lost status reply checks the original send and shows the receipt without
   const app = await mount();
   await act(async () => app.state.start(draft, ['alice']));
   await act(async () => fixture.reconcile('active'));
-  assert.match(app.state.progress.message, /Processing photo/);
+  assert.match(app.state.progress.message, /Checking photo before sharing/);
   outcome = 'lost';
   await act(async () => fixture.reconcile('active'));
   assert.equal(app.state.progress.recovery, 'check-delivery');
@@ -506,4 +506,20 @@ test('a transient storage failure keeps the upload intact and retries the origin
     assert.equal(app.state.progress.code, 'AUDIENCE_CHANGED');
     assert.equal(saved.get('job'), raw);
   } finally { read.mockRestore(); await app.close(); }
+});
+
+test('a flagged photo never produces a receipt and returns to the saved draft', async () => {
+  saved.clear();
+  fixture.api.reserveMediaUpload = async () => ({ id: 'job-id', status: 'PROCESSING' });
+  fixture.api.mediaUpload = async () => ({ id: 'job-id', status: 'FAILED', errorCode: 'PHOTO_FLAGGED' });
+  const app = await mount();
+  await act(async () => app.state.start(draft, ['alice']));
+  assert.equal(roundPhotoProgress(app.state.progress).stage, 'checking');
+  await act(async () => fixture.reconcile('active'));
+  assert.equal(app.state.progress.code, 'PHOTO_FLAGGED');
+  assert.equal(app.state.progress.terminal, true);
+  assert.equal(app.state.showReceipt, false);
+  await act(async () => app.state.cancel());
+  assert.deepEqual(JSON.parse(saved.get('draft')), draft);
+  assert.equal(saved.has('receipt'), false);
 });

@@ -19,8 +19,8 @@ The invited beta runs in k3d on Fedora. The public API and identity hostnames re
 ### Follow a photo
 
 1. Kratos authenticates the user. Spring validates the session and authorizes the reservation on the primary.
-2. The phone sends crop metadata and uploads the detail JPEG through a signed Nginx route. The [photo worker](docs/adr/done/0002-private-beta-photo-storage.md#write-moderate-and-publish) claims the job, validates the bytes and generates a thumbnail. Older clients may upload both variants.
-3. Publication commits the round, invitations, Activity and pending observations together. The invited site’s [moderation worker](docs/adr/done/0015-private-beta-moderation.md) records OpenModerate, OCR and SingGuard results for owner review.
+2. The phone sends crop metadata and uploads the detail JPEG through a signed Nginx route. The [photo worker](docs/adr/done/0002-private-beta-photo-storage.md#write-moderate-and-publish) claims the job. The store beta scans each verified upload with private ClamAV before decoding, including legacy thumbnails. It also scans the generated thumbnail. Only the separate FreshClam updater can write to the shared definitions volume.
+3. In the [store beta](docs/diagrams/README.md#store-beta-photo-publication), the API upload worker runs OpenModerate, OCR and SingGuard concurrently for each private variant. Only approved images can reach the transaction that commits the round, invitations and Activity. The separate [observation profile](docs/adr/done/0015-private-beta-moderation.md) can publish before review.
 4. Spring checks current access for every private read. A push can bring the user back to an item. The app fetches its current state.
 
 ### Where the object-storage traffic goes
@@ -32,7 +32,7 @@ Keep the signed host, path and headers intact. The invited site accepts staging 
 | Store | Responsibility |
 | --- | --- |
 | Application PostgreSQL | Flyway migrates the direct primary. The API and workers use separate pools through PgDog. Business writes, Activity and notification intent commit together. [Senders](docs/adr/done/0005-push-notification-service.md#event-lifecycle) claim work and recheck authorization. Redis wakes Firebase delivery and review workers. Polling covers missed signals. The subscriptions-only sender has no Redis route. |
-| Identity | Kratos owns sessions, credentials and migrations. On [sign-out recovery](docs/diagrams/README.md#previous-session-revocation), Spring checks ownership via private ingress and commits API denial on the primary before disabling the provider session. It uses a separate database on the shared primary. Local Compose uses SQLite for identity. |
+| Identity | Kratos owns sessions, credentials and migrations. [Store review](docs/diagrams/README.md#store-reviewer-sign-in) uses a separate admin-only identity schema in the same deployment. The API binds review groups to primary account records. On [sign-out recovery](docs/diagrams/README.md#previous-session-revocation), Spring checks ownership via private ingress and commits API denial on the primary before disabling the provider session. It uses a separate database on the shared primary. Local Compose uses SQLite for identity. |
 | Crash reports | [GlitchTip](docs/runbooks/application-chart.md#glitchtip-crash-reporting) has a separate database on the shared primary and a retained symbol volume. Public ingress accepts opted-in envelopes. Dashboard and symbol upload stay private. |
 | Product measurement | [Umami](docs/runbooks/umami.md#live-beta-export) has an independent PostgreSQL instance, volume and backups. The API reconciles consented events over private TLS. Keep synthetic and live collectors separate. |
 

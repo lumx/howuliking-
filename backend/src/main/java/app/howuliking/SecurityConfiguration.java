@@ -35,6 +35,7 @@ import static app.howuliking.ApiErrors.writeProblem;
 class SecurityConfiguration {
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http, JdbcClient jdbc, ObjectMapper json, MeterRegistry metrics,
+            @Value("${rating.store-review.enabled:false}") boolean reviewEnabled,
             @Value("${rating.api-admission.max-in-flight}") int inFlight,
             @Value("${rating.api-admission.max-reads}") int reads,
             @Value("${rating.api-admission.max-ballots}") int ballots,
@@ -75,6 +76,9 @@ class SecurityConfiguration {
                             if (!(authentication.get() instanceof JwtAuthenticationToken token)) {
                                 return new AuthorizationDecision(false);
                             }
+                            var jwt = token.getToken();
+                            if (!StoreReview.allowed(jwt, reviewEnabled)) return new AuthorizationDecision(false);
+                            String group = StoreReview.group(jwt);
                             UUID account;
                             UUID session;
                             try {
@@ -87,12 +91,18 @@ class SecurityConfiguration {
                                 boolean deletion = "DELETE".equals(context.getRequest().getMethod())
                                         && (context.getRequest().getContextPath() + "/v1/me")
                                                 .equals(context.getRequest().getRequestURI());
+                                boolean initialize = "GET".equals(context.getRequest().getMethod())
+                                        && (context.getRequest().getContextPath() + "/v1/me")
+                                                .equals(context.getRequest().getRequestURI());
                                 boolean denied = jdbc.sql("""
-                                        select (not :deletion and exists (select 1 from accounts
+                                        select coalesce((select store_review_group is distinct from cast(:reviewGroup as text)
+                                            from accounts where id = :account), :requiresAccount)
+                                        or (not :deletion and exists (select 1 from accounts
                                             where id = :account and (deleted_at is not null or suspended_at is not null))
                                         ) or exists (select 1 from api_session_revocations
                                             where account_id = :account and session_id = :session and expires_at > now())
-                                        """).param("account", account).param("session", session).param("deletion", deletion)
+                                        """).param("reviewGroup", group).param("requiresAccount", group != null && !initialize)
+                                        .param("account", account).param("session", session).param("deletion", deletion)
                                         .query(Boolean.class).single();
                                 return new AuthorizationDecision(!denied);
                             } catch (DataAccessException unavailable) {

@@ -7,7 +7,8 @@ import { spacing, themedStyles, typography, useColors } from '@/theme';
 
 const sendStages = [
   { id: 'preparing', label: 'Prepare photo' },
-  { id: 'sending', label: 'Upload and send round' },
+  { id: 'sending', label: 'Upload photo' },
+  { id: 'checking', label: 'Check photo and send round' },
 ] as const;
 type SendStage = typeof sendStages[number]['id'];
 export type PhotoProgress = { label: string; percent?: number; stage?: SendStage };

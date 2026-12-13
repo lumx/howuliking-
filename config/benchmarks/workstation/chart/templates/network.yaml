@@ -5,7 +5,7 @@ kind: NetworkPolicy
 metadata: {name: private-rehearsal}
 spec:
   podSelector:
-    matchExpressions: [{key: app, operator: NotIn, values: [ppocr]}]
+    matchExpressions: [{key: app, operator: NotIn, values: [ppocr, clamav, freshclam]}]
   policyTypes: [Ingress]
   ingress:
     - from:

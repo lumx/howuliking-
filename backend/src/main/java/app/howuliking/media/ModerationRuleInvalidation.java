@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -17,7 +17,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 @Component
-@ConditionalOnProperty(prefix = "rating.moderation", name = { "single-owner", "observe-only" }, havingValue = "true")
+@ConditionalOnExpression("${rating.moderation.single-owner:false} && "
+        + "(${rating.moderation.observe-only:false} || ${rating.moderation.pre-publish:false})")
 class ModerationRuleInvalidation implements SmartLifecycle {
     private static final Logger log = LoggerFactory.getLogger(ModerationRuleInvalidation.class);
     static final String CHANNEL = "howuliking:moderation:text-rules";

@@ -11,6 +11,50 @@ Start with the view that answers your question. The [architecture review](../../
 
 In the Helm deployment view, the Secret synchronization step can stage the Redis TLS credential independently while the legacy Redis Secret remains available. [Workstation Redis](../configuration.md#workstation-redis)
 
+## Store beta photo publication
+
+```mermaid
+flowchart TD
+    Phone -->|Signed PUT| Staging[Private storage]
+    Staging --> Upload[API upload worker]
+    Upload -->|Each verified upload| Scan[ClamAV]
+    FreshClam -->|Write definitions| DB[(Signatures)]
+    DB -->|Read only| Scan
+    Scan -->|Clean| Decode[Decode and derive round thumbnail]
+    Decode -->|Round| Thumb[Scan generated thumbnail with ClamAV]
+    Decode -->|Avatar| Checks[Private content checks]
+    Thumb -->|Clean| Checks
+    Scan -->|Detected or unavailable| Decision
+    Thumb -->|Detected or unavailable| Decision
+    Checks --> OpenModerate
+    Checks --> SingGuard
+    Checks --> OCR[PP-OCRv5 and round rules]
+    OpenModerate --> Decision
+    SingGuard --> Decision
+    OCR --> Decision
+    Decision -->|Flag| Reject[Fail upload and keep draft]
+    Decision -->|Incomplete| Retry[Retry missing checks under lease]
+    Retry --> Upload
+    Decision -->|All pass| Approved[Private approved objects]
+    Approved --> Commit[Recheck lease, access, wording and audience]
+    Commit -->|Round| Publish[Round, invitations and Activity]
+    Commit -->|Avatar| Save[Available for profile save]
+```
+
+## Store reviewer sign-in
+
+```mermaid
+flowchart LR
+    Owner[Private provisioning] -->|Create synthetic group| Kratos
+    App -->|Ordinary email code or reviewer password| Kratos
+    Kratos -->|Session and signed claims| App
+    App -->|Bearer token| API
+    API -->|Validate group, suspension and revocation| Primary[(App primary)]
+    Primary -->|Same group plus normal access checks| API
+```
+
+[Provision and retire a reviewer group](../runbooks/application-chart.md#store-reviewer-access). The app chooses an input field by address. Only the identity provider can issue the reviewer claim.
+
 ## Previous session revocation
 
 ```mermaid

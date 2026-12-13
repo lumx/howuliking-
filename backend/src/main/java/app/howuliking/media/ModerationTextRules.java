@@ -44,6 +44,9 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class ModerationTextRules {
+    private static final String LEGACY_TERMS = "hot or not,ugliest,rate my body,rate my looks,rate my face,"
+            + "rate their appearance,rate their looks,rate their face,rate their body,how attractive,"
+            + "rank their looks,prettiest friend,who is hotter";
     private static final UUID IMPORTED = UUID.fromString("00000000-0000-0000-0000-000000000001");
     private static final int MAX_RULES = 32;
     private static final int MAX_RULE_NAME_LENGTH = 60;
@@ -61,6 +64,7 @@ public class ModerationTextRules {
     private final ObjectMapper json;
     private final ApplicationEventPublisher events;
     private final boolean enabled;
+    private final boolean prePublish;
     private final long refreshNanos;
     private final List<String> configuredTerms;
     private final List<EvaluationExample> examples;
@@ -70,17 +74,21 @@ public class ModerationTextRules {
     private volatile Bootstrap bootstrap;
 
     public ModerationTextRules(JdbcClient jdbc, ObjectMapper json, ApplicationEventPublisher events,
-            @Value("${rating.screened-terms}") String configuredTerms,
+            @Value("${rating.screened-terms:#{null}}") String configuredTerms,
             @Value("${rating.moderation.single-owner:false}") boolean singleOwner,
             @Value("${rating.moderation.observe-only:false}") boolean observeOnly,
+            @Value("${rating.moderation.pre-publish:false}") boolean prePublish,
             @Value("${rating.moderation.text-rules-refresh-ms}") long refreshMs) {
         this.jdbc = jdbc;
         this.json = json;
         this.events = events;
-        this.enabled = singleOwner && observeOnly;
+        this.prePublish = prePublish;
+        this.enabled = singleOwner && (observeOnly || prePublish);
         this.examples = enabled ? loadExamples(json) : List.of();
         if (refreshMs < 0) throw new IllegalArgumentException("Text rule refresh interval must be nonnegative.");
         this.refreshNanos = TimeUnit.MILLISECONDS.toNanos(refreshMs);
+        // Preserve explicit site phrases and saved revisions. New store sites use the narrower policy.
+        if (configuredTerms == null) configuredTerms = prePublish ? "" : LEGACY_TERMS;
         var terms = Arrays.stream(configuredTerms.split(",")).map(String::strip)
                 .filter(term -> !normalize(term).isEmpty()).toList();
         this.configuredTerms = terms.stream().map(ModerationTextRules::normalize).toList();
@@ -100,25 +108,43 @@ public class ModerationTextRules {
 
     public ModerationRulesState activate(UUID owner, ModerationRulesUpdate input) {
         var rules = validate(input.getRules());
+        var previous = lockRevision(input.getExpectedRevision());
+        return state(save(owner, previous, rules, previous.settings()), true);
+    }
+
+    public record SettingsRevision(long revision, BetaModerationSettings settings) {}
+
+    public SettingsRevision settings(Long revision) {
+        var selected = revision == null ? active() : historical(revision);
+        return new SettingsRevision(selected.revision(), selected.settings());
+    }
+
+    public void activateSettings(UUID owner, long expected, BetaModerationSettings settings) {
+        var previous = lockRevision(expected);
+        if (!previous.settings().equals(settings)) save(owner, previous, previous.rules(), settings);
+    }
+
+    private Snapshot lockRevision(long expected) {
         // All replicas serialize activations before reading the starting or active revision.
         jdbc.sql("select pg_advisory_xact_lock(hashtextextended('moderation-text-rules', 0))")
                 .query((row, i) -> true).single();
         var previous = active();
-        requireRevision(input.getExpectedRevision(), previous);
-        if (previous.revision() == 0 && previous == bootstrap().snapshot()) {
-            insert(previous.revision(), previous.rules(), owner);
-        }
-        long revision = previous.revision() + 1;
-        insert(revision, rules, owner);
-        var result = state(snapshot(revision, rules), true);
-        events.publishEvent(new Activated(revision));
-        return result;
+        requireRevision(expected, previous);
+        return previous;
+    }
+
+    private Snapshot save(UUID owner, Snapshot previous, List<ModerationTextRule> rules, BetaModerationSettings settings) {
+        if (previous.revision() == 0 && previous == bootstrap().snapshot()) insert(previous, owner);
+        var next = snapshot(previous.revision() + 1, rules, settings);
+        insert(next, owner);
+        events.publishEvent(new Activated(next.revision()));
+        return next;
     }
 
     public ModerationRulesPreview preview(ModerationRulesPreviewInput input) {
         var current = active();
         requireRevision(input.getExpectedRevision(), current);
-        var draft = snapshot(current.revision(), validate(input.getRules()));
+        var draft = snapshot(current.revision(), validate(input.getRules()), current.settings());
         String text = normalize(input.getText());
         var fields = List.of(text);
         var wholeFields = List.of(pad(text));
@@ -130,7 +156,7 @@ public class ModerationTextRules {
     public ModerationRulesEvaluation evaluate(ModerationRulesUpdate input) {
         var current = active();
         requireRevision(input.getExpectedRevision(), current);
-        var draft = snapshot(current.revision(), validate(input.getRules()));
+        var draft = snapshot(current.revision(), validate(input.getRules()), current.settings());
         var samples = examples.stream().map(example -> {
             String text = normalize(example.text());
             var fields = List.of(text);
@@ -171,9 +197,21 @@ public class ModerationTextRules {
     }
 
     TextObservation observe(ModerationRuleSurface surface, List<String> questions, String... otherFields) {
+        return observe(publicationSnapshot(), surface, questions, otherFields);
+    }
+
+    private Snapshot publicationSnapshot() {
         var cached = publicationRules.get();
-        var active = fresh(cached) ? cached.rules().snapshot() : refreshPublicationRules();
-        return observe(active, surface, questions, otherFields);
+        return fresh(cached) ? cached.rules().snapshot() : refreshPublicationRules();
+    }
+
+    record PhotoPolicy(long revision, BetaModerationSettings settings, java.util.function.Predicate<String> prohibited) {}
+
+    PhotoPolicy photoPolicy(boolean privateRound) {
+        var snapshot = publicationSnapshot();
+        return new PhotoPolicy(snapshot.revision(), snapshot.settings(), text ->
+                (prePublish && !privateRound && StoreBetaTextPolicy.selfRating(normalize(text)))
+                || observe(snapshot, ModerationRuleSurface.ROUND, List.of(), text).result().getAction() == ModerationRuleAction.FLAG);
     }
 
     TextObservation observeRevision(long revision, ModerationRuleSurface surface, List<String> questions, String... otherFields) {
@@ -205,10 +243,11 @@ public class ModerationTextRules {
         return -1;
     }
 
-    private static ModerationRulesMatch match(Snapshot snapshot, ModerationRuleSurface surface,
+    private ModerationRulesMatch match(Snapshot snapshot, ModerationRuleSurface surface,
             List<String> wholeFields, List<String> importedFields) {
         var matches = new ArrayList<ModerationRuleMatch>();
-        var action = ModerationRuleAction.NONE;
+        if (prePublish) StoreBetaTextPolicy.addSafetyMatches(surface == ModerationRuleSurface.ROUND, snapshot.settings(), wholeFields, matches);
+        var action = matches.isEmpty() ? ModerationRuleAction.NONE : ModerationRuleAction.FLAG;
         for (var candidate : snapshot.compiled()) {
             var rule = candidate.rule();
             if (!rule.getSurfaces().contains(surface)) continue;
@@ -219,6 +258,10 @@ public class ModerationTextRules {
             else if (action == ModerationRuleAction.NONE) action = ModerationRuleAction.COUNT;
         }
         return new ModerationRulesMatch().action(action).matches(matches);
+    }
+
+    public static boolean restrictedInDiscover(String text) {
+        return text != null && StoreBetaTextPolicy.excludedFromDiscover(normalize(text));
     }
 
     private static boolean containsMatch(List<String> fields, List<String> needles) {
@@ -244,7 +287,7 @@ public class ModerationTextRules {
             var rules = new ArrayList<ModerationTextRule>(starters.size() + 1);
             rules.add(importedRule);
             rules.addAll(starters);
-            bootstrap = new Bootstrap(snapshot(0, List.copyOf(rules)), List.copyOf(starters));
+            bootstrap = new Bootstrap(snapshot(0, List.copyOf(rules), BetaModerationSettings.DEFAULTS), List.copyOf(starters));
         }
         return bootstrap;
     }
@@ -278,7 +321,7 @@ public class ModerationTextRules {
 
     private StoredSnapshot readActive(StoredSnapshot known) {
         return jdbc.sql("""
-                select revision, created_at,
+                select revision, created_at, beta_settings::text,
                     case when revision=:cachedRevision and created_at=:cachedAt then null else rules::text end as rules
                 from moderation_text_rule_revisions order by revision desc limit 1
                 """).param("cachedRevision", known == null ? null : known.snapshot().revision())
@@ -286,15 +329,17 @@ public class ModerationTextRules {
                 .query((row, index) -> {
                     var rules = row.getString("rules");
                     if (rules == null) return known;
-                    var current = snapshot(row.getLong("revision"), json.readValue(rules, SAVED_RULES));
+                    var current = snapshot(row.getLong("revision"), json.readValue(rules, SAVED_RULES),
+                            json.readValue(row.getString("beta_settings"), BetaModerationSettings.class));
                     return new StoredSnapshot(row.getObject("created_at", OffsetDateTime.class), current);
                 }).optional().orElseGet(() -> new StoredSnapshot(null, bootstrap().snapshot()));
     }
 
     private Snapshot historical(long revision) {
-        return jdbc.sql("select rules::text from moderation_text_rule_revisions where revision=:revision")
-                .param("revision", revision).query(String.class).optional()
-                .map(saved -> snapshot(revision, json.readValue(saved, SAVED_RULES)))
+        return jdbc.sql("select rules::text, beta_settings::text from moderation_text_rule_revisions where revision=:revision")
+                .param("revision", revision).query((row, i) -> snapshot(revision,
+                        json.readValue(row.getString("rules"), SAVED_RULES),
+                        json.readValue(row.getString("beta_settings"), BetaModerationSettings.class))).optional()
                 .orElseGet(() -> {
                     if (revision == 0) return bootstrap().snapshot();
                     throw new ApiFailure(HttpStatus.NOT_FOUND, "MODERATION_RULES_REVISION_NOT_FOUND",
@@ -302,11 +347,12 @@ public class ModerationTextRules {
                 });
     }
 
-    private void insert(long revision, List<ModerationTextRule> rules, UUID owner) {
+    private void insert(Snapshot value, UUID owner) {
         jdbc.sql("""
-                insert into moderation_text_rule_revisions(revision, rules, created_by)
-                values (:revision, cast(:rules as jsonb), :owner)
-                """).param("revision", revision).param("rules", json.writeValueAsString(rules)).param("owner", owner).update();
+                insert into moderation_text_rule_revisions(revision, rules, beta_settings, created_by)
+                values (:revision, cast(:rules as jsonb), cast(:settings as jsonb), :owner)
+                """).param("revision", value.revision()).param("rules", json.writeValueAsString(value.rules()))
+                .param("settings", json.writeValueAsString(value.settings())).param("owner", owner).update();
     }
 
     private ModerationRulesState state(Snapshot snapshot, boolean counts) {
@@ -401,8 +447,8 @@ public class ModerationTextRules {
                 "The active rules changed. Reload them before continuing.");
     }
 
-    private static Snapshot snapshot(long revision, List<ModerationTextRule> rules) {
-        return new Snapshot(revision, rules, rules.stream().filter(rule -> rule.getMode() != ModerationRuleMode.OFF)
+    private static Snapshot snapshot(long revision, List<ModerationTextRule> rules, BetaModerationSettings settings) {
+        return new Snapshot(revision, rules, settings, rules.stream().filter(rule -> rule.getMode() != ModerationRuleMode.OFF)
                 .map(rule -> {
                     boolean substring = matchStrategy(rule.getId()) == ModerationRuleMatchStrategy.LEGACY_SUBSTRING;
                     return new CompiledRule(rule, substring, rule.getPhrases().stream().map(ModerationTextRules::normalize)
@@ -422,7 +468,7 @@ public class ModerationTextRules {
 
     record TextObservation(long revision, ModerationRulesMatch result) {}
     private record CompiledRule(ModerationTextRule rule, boolean substring, List<String> needles) {}
-    private record Snapshot(long revision, List<ModerationTextRule> rules, List<CompiledRule> compiled) {}
+    private record Snapshot(long revision, List<ModerationTextRule> rules, BetaModerationSettings settings, List<CompiledRule> compiled) {}
     record Activated(long revision) {}
     private record StoredSnapshot(OffsetDateTime createdAt, Snapshot snapshot) {}
     private record PublicationRules(StoredSnapshot rules, long checkedAt, boolean invalidated) {}

@@ -27,11 +27,11 @@ class TemplateDirectory {
             join accounts a on a.id=t.owner_id and a.deleted_at is null and a.suspended_at is null
             """;
     private static final String VISIBLE = """
-            not exists(select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=t.owner_id)
+            same_account_group(:viewer, t.owner_id) and not exists(select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=t.owner_id)
                 or (b.blocked_id=:viewer and b.blocker_id=t.owner_id))
             """;
     private static final String AUTHOR_CTE = """
-            author as materialized (select a.id from accounts a where lower(a.username)=:handle
+            author as materialized (select a.id from accounts a where lower(a.username)=:handle and same_account_group(:viewer, a.id)
                 and a.deleted_at is null and a.suspended_at is null and not exists(
                     select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=a.id)
                         or (b.blocked_id=:viewer and b.blocker_id=a.id)))
@@ -275,7 +275,7 @@ class TemplateDirectory {
                 left join lateral (
                     select p.name, p.public_token from moderation_visible_templates p
                     join accounts pa on pa.id=p.owner_id and pa.suspended_at is null and pa.deleted_at is null
-                    where p.id=t.source_id and p.listed and not exists(
+                    where p.id=t.source_id and p.listed and same_account_group(:viewer, p.owner_id) and not exists(
                         select 1 from blocks b where (b.blocker_id=:viewer and b.blocked_id=p.owner_id)
                         or (b.blocked_id=:viewer and b.blocker_id=p.owner_id))
                 ) source on true

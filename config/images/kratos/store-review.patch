@@ -1,0 +1,70 @@
+--- a/driver/config/config.go
++++ b/driver/config/config.go
+@@ -827,6 +827,10 @@
+ 	enabled := pp.BoolF(basePath+".enabled", defaultEnabled)
++	// The shared configuration keeps passwords off on older, unpatched images.
++	if strategy == "password" {
++		enabled = os.Getenv("HOWULIKING_STORE_REVIEW_ENABLED") == "true"
++	}
+ 	if strategy == "code" {
+ 		enabled = enabled || pp.Bool(basePath+".passwordless_enabled")
+ 	}
+ 	return &SelfServiceStrategy{
+ 		Enabled: enabled,
+--- a/selfservice/flow/request.go
++++ b/selfservice/flow/request.go
+@@ -102,13 +102,14 @@
+ 	return MethodEnabledAndAllowed(r.Context(), flow, expected, method.Method, d)
+ }
+ 
+-func MethodEnabledAndAllowed(ctx context.Context, _ FlowName, expected, actual string, d config.Provider) error {
++func MethodEnabledAndAllowed(ctx context.Context, name FlowName, expected, actual string, d config.Provider) error {
+ 	if actual != expected {
+ 		trace.SpanFromContext(ctx).SetAttributes(attribute.String("not_responsible_reason", "method mismatch"))
+ 		return errors.WithStack(ErrStrategyNotResponsible)
+ 	}
+ 
+-	if !d.Config().SelfServiceStrategy(ctx, expected).Enabled {
++	// Only the private admin interface can set or rotate a review password.
++	if (expected == "password" && name != LoginFlow) || !d.Config().SelfServiceStrategy(ctx, expected).Enabled {
+ 		return errors.WithStack(herodot.ErrNotFound.WithReason(strategy.EndpointDisabledMessage))
+ 	}
+ 
+--- a/selfservice/strategy/password/login.go
++++ b/selfservice/strategy/password/login.go
+@@ -76,7 +76,7 @@
+ 
+ 	identifier := cmp.Or(p.Identifier, p.LegacyIdentifier)
+ 	i, c, err := s.d.PrivilegedIdentityPool().FindByCredentialsIdentifier(ctx, s.ID(), identifier)
+-	if err != nil {
++	if err != nil || i == nil || i.SchemaID != "store-review" {
+ 		time.Sleep(x.RandomDelay(s.d.Config().HasherArgon2(ctx).ExpectedDuration, s.d.Config().HasherArgon2(ctx).ExpectedDeviation))
+ 		return nil, s.handleLoginError(r, f, p, errors.WithStack(schema.NewInvalidCredentialsError()))
+ 	}
+--- a/selfservice/flow/registration/handler.go
++++ b/selfservice/flow/registration/handler.go
+@@ -698,6 +698,10 @@
+ 	}
+ 
+ 	i := identity.NewIdentity(f.IdentitySchema.ID(ctx, h.d.Config()))
++	if i.SchemaID == "store-review" {
++		h.d.RegistrationFlowErrorHandler().WriteFlowError(w, r, f, "", node.DefaultGroup, errors.WithStack(herodot.ErrForbidden))
++		return
++	}
+ 	var s Strategy
+ 	for _, ss := range h.d.AllRegistrationStrategies() {
+ 		if err := ss.Register(w, r, f, i); errors.Is(err, flow.ErrStrategyNotResponsible) {
+--- a/selfservice/flow/settings/handler.go
++++ b/selfservice/flow/settings/handler.go
+@@ -612,6 +612,11 @@
+ 		return
+ 	}
+ 
++	if ss.Identity.SchemaID == "store-review" {
++		h.d.SettingsFlowErrorHandler().WriteFlowError(ctx, w, r, node.DefaultGroup, f, ss.Identity, ss, errors.WithStack(herodot.ErrForbidden))
++		return
++	}
++
+ 	if err := f.Valid(ss); err != nil {
+ 		h.d.SettingsFlowErrorHandler().WriteFlowError(ctx, w, r, node.DefaultGroup, f, ss.Identity, ss, err)
+ 		return

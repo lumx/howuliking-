@@ -33,6 +33,7 @@ KNOWN_IMAGE_USERS = {
     ("privacy-worker", "origin-ca"): 10001, ("privacy-worker", "privacy-worker"): 10001,
     ("privacy-archive-worker", "origin-ca"): 10001,
     ("privacy-archive-worker", "privacy-archive-worker"): 10001,
+    ("clamav", "clamav"): 10001, ("freshclam", "freshclam"): 10001,
     ("openmoderate", "openmoderate"): 1000, ("ppocr", "ppocr"): 10001,
     ("glitchtip", "glitchtip"): 5000, ("moderation-fixture", "moderation-fixture"): 65534,
     ("blackbox", "blackbox"): 65534, ("prometheus", "prometheus"): 65534,
@@ -132,6 +133,14 @@ def main():
     )
     invited_documents = resources(invited)
     invited_count, invited_entries, invited_exceptions = assert_restricted(invited_documents, "invited")
+
+    store = render_workstation(
+        "-f", str(CHART.parents[2] / "workstation/values-store-beta.yaml"),
+        "--set-string", "production.origin.connectorIP=10.42.0.2,production.origin.backendCIDR=10.42.0.0/24",
+        "--set-string", "visualShadow.privateIP=10.42.0.1",
+        images=IMAGES + ("ppocr",),
+    )
+    assert_restricted(resources(store), "invited")
 
     workstation = render_workstation_profile()
     assert workstation.returncode == 0, workstation.stderr

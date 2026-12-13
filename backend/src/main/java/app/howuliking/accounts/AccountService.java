@@ -3,7 +3,9 @@ package app.howuliking.accounts;
 import java.util.UUID;
 
 import app.howuliking.ApiFailure;
+import app.howuliking.StoreReview;
 import app.howuliking.media.ReviewEvents;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -14,10 +16,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AccountService {
-    public static final int TERMS_VERSION = 1;
+    public static final int TERMS_VERSION = 2;
     private final JdbcTemplate jdbc;
 
     private final ReviewEvents reviews;
+    @Value("${rating.moderation.pre-publish:false}")
+    private boolean prePublish;
 
     public AccountService(JdbcTemplate jdbc, ReviewEvents reviews) {
         this.reviews = reviews;
@@ -31,9 +35,9 @@ public class AccountService {
         if (!Boolean.TRUE.equals(jdbc.queryForObject(
                 "select exists (select 1 from accounts where auth_subject = ?)", Boolean.class, subject))) {
             jdbc.update("""
-                    insert into accounts(id, auth_subject, display_name) values (?, ?, coalesce(?, ''))
+                    insert into accounts(id, auth_subject, display_name, store_review_group) values (?, ?, coalesce(?, ''), ?)
                     on conflict do nothing
-                    """, accountId, subject, initialName(token));
+                    """, accountId, subject, initialName(token), StoreReview.group(token));
         }
         return accountId;
     }
@@ -128,8 +132,9 @@ public class AccountService {
             """, UUID.class, account).isEmpty() && !jdbc.queryForList("""
             select m.id from media_assets m join accounts a on a.id = m.owner_id
             where m.id = ? and m.owner_id = ? and m.ready
+                and (not ? or (not m.moderation_flagged and m.moderation_result @> '{"version":2,"mode":"pre_publish"}'::jsonb))
                 and moderation_asset_visible(m.id) and (m.kind = 'AVATAR' or (m.kind = 'LEGACY' and a.avatar_id = m.id))
             for update of m
-            """, UUID.class, avatar, account).isEmpty();
+            """, UUID.class, avatar, account, prePublish).isEmpty();
     }
 }

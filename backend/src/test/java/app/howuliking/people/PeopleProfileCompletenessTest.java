@@ -162,7 +162,7 @@ class PeopleProfileCompletenessTest {
         UUID id = UUID.randomUUID();
         jdbc.sql("""
                 insert into accounts(id,auth_subject,username,display_name,accepted_terms_version,accepted_terms_at)
-                values (:id,:subject,:username,:name,1,now())
+                values (:id,:subject,:username,:name,2,now())
                 """)
                 .param("id", id).param("subject", id.toString()).param("username", username)
                 .param("name", username).update();
@@ -178,7 +178,7 @@ class PeopleProfileCompletenessTest {
 
     private void setup(UUID id, String username) throws Exception {
         http.perform(put("/v1/me/terms").with(as(id)).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"version\":1}"))
+                .content("{\"version\":2}"))
                 .andExpect(status().isNoContent());
         http.perform(patch("/v1/me").with(as(id)).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(java.util.Map.of("username", username, "displayName", username))))

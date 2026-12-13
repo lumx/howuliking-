@@ -36,7 +36,9 @@ import tools.jackson.databind.node.ObjectNode;
 
 @Service
 class MediaUploads {
-    record Payload(MediaUploadInput input, Set<UUID> audience) {}
+    record Payload(MediaUploadInput input, Set<UUID> audience, PrePublishChecks.Progress progress) {
+        Payload(MediaUploadInput input, Set<UUID> audience) { this(input, audience, null); }
+    }
     record Claim(UUID id, UUID owner, UUID token, String payload, OffsetDateTime uploadUntil,
                  OffsetDateTime processingUntil, int retries, String traceId, String spanId) {}
     private record Reservation(MediaUploadStatus status, String fingerprint) {}
@@ -236,6 +238,15 @@ class MediaUploads {
                 """, claim).param("delay", delaySeconds).update();
     }
 
+    void retryChecks(Claim claim, int delaySeconds, PrePublishChecks.Progress progress) {
+        owned("""
+                update media_uploads set claim_id = null, retries = retries + 1,
+                    payload = jsonb_set(payload, '{progress}', cast(:progress as jsonb)),
+                    next_attempt_at = now() + make_interval(secs => least(30, :delay * (1 + random() * 0.25)))
+                where
+                """, claim).param("delay", delaySeconds).param("progress", json.writeValueAsString(progress)).update();
+    }
+
     void terminal(Claim claim, StatusEnum status, String errorCode) {
         owned("""
                 update media_uploads set status = :status, error_code = :error, claim_id = null, payload = null
@@ -259,15 +270,16 @@ class MediaUploads {
         if (jdbc.sql("delete from media_upload_attempts where id = :id and not purging")
                 .param("id", claim.token()).update() == 0) return;
 
+        boolean observe = observation != null && "observe".equals(observation.getMode()) && !reviews.enabled();
         jdbc.sql("""
                 insert into media_assets(id, owner_id, kind, approved_upload, moderation_result, moderation_due_at)
                 values (:id, :owner, :kind, true, cast(:observation as jsonb),
                         case when :observe then clock_timestamp() end)
                 """).param("id", claim.token()).param("owner", claim.owner())
-                .param("kind", payload.input().getKind().name()).param("observe", observation != null && !reviews.enabled())
+                .param("kind", payload.input().getKind().name()).param("observe", observe)
                 .param("observation", observation == null ? null : json.writeValueAsString(observation)).update();
 
-        if (observation != null && !reviews.enabled()) reviews.photoPublished();
+        if (observe) reviews.photoPublished();
         reviews.enqueue(payload.input().getKind() == MediaUploadKind.ROUND ? "PHOTO" : "AVATAR",
                 claim.token(), 1, claim.owner());
         var intention = payload.input().getRound();

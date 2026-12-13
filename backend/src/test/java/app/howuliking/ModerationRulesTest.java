@@ -89,7 +89,7 @@ class ModerationRulesTest {
         for (var account : Map.of(OWNER, "rules_owner", AUTHOR, "rules_author", RECIPIENT, "rules_recipient").entrySet()) {
             jdbc.sql("""
                     insert into accounts(id,auth_subject,username,display_name,accepted_terms_version)
-                    values(:id,:subject,:name,:name,1)
+                    values(:id,:subject,:name,:name,2)
                     """).param("id", account.getKey()).param("subject", account.getKey().toString())
                     .param("name", account.getValue()).update();
         }

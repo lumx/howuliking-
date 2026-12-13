@@ -104,13 +104,22 @@ class VisualShadow {
         meters.counter("rating.visual.shadow.decisions", "variant", variant, "gate", baseline, "result", verdict).increment();
     }
 
+    boolean configuredForPublication() {
+        return observeOcr && endpoint != null;
+    }
+
     String checkOcr(String variant, byte[] bytes) {
+        return checkOcr(variant, bytes, ignored -> false);
+    }
+
+    String checkOcr(String variant, byte[] bytes, java.util.function.Predicate<String> prohibited) {
         if (!observeOcr) return "disabled";
         var timer = io.micrometer.core.instrument.Timer.start(meters);
         activeOcr.incrementAndGet();
         try {
             var observation = ShadowModeration.PpOcr.read(HttpRequest.BodyPublishers.ofByteArray(bytes));
             meters.counter("rating.visual.ocr.checks", "variant", variant, "outcome", observation.outcome()).increment();
+            if ("read".equals(observation.outcome()) && prohibited.test(observation.content())) return "flag";
             return observation.outcome();
         } finally {
             activeOcr.decrementAndGet();

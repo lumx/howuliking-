@@ -1,5 +1,10 @@
 <section th:fragment="editor" th:with="stale=${revision != rules.revision}">
     <h1>Text rules</h1>
+    <p class="notice" th:if="${prePublish}">Blocking rules stop matching submissions before sharing.
+        Round rules also check text in round and profile photos. Rejected uploads stay out of the review queue.
+        Check <a href="/moderation-console/settings">Beta settings</a> for the current rule on scoring
+        your own appearance in private rounds. Online templates and profile photos always block these requests. Built-in checks for comparisons, threats and abuse apply alongside every draft.
+        Discover always checks listed templates for targeted insults. Test template wording to see that result.</p>
     <p class="item-meta" th:text="|Active revision ${rules.revision}|"></p>
     <p class="notice" th:if="${stale}">The active rules changed. Reload the latest version before activating a draft.</p>
     <div class="actions rule-tools">
@@ -10,6 +15,7 @@
 
     <section class="panel" th:if="${preview != null}">
         <h2>Wording test</h2>
+        <p th:if="${discoverRestricted}" class="notice">Discover also blocks this wording as a targeted insult.</p>
         <div class="rule-preview">
             <section th:replace="~{moderation-rules :: previewResult('Active', ${preview.active})}"></section>
             <section th:replace="~{moderation-rules :: previewResult('Draft', ${preview.draft})}"></section>
@@ -23,9 +29,9 @@
             <thead><tr><th scope="col">Outcome</th><th scope="col">Active</th><th scope="col">Draft</th></tr></thead>
             <tbody>
                 <tr><th scope="row">Matched</th><td th:text="${active.matched}"></td><td th:text="${proposed.matched}"></td></tr>
-                <tr><th scope="row">Would enter review</th><td th:text="${active.wouldReview}"></td><td th:text="${proposed.wouldReview}"></td></tr>
-                <tr><th scope="row">Missed reviews</th><td th:text="${active.missedReviews}"></td><td th:text="${proposed.missedReviews}"></td></tr>
-                <tr><th scope="row">Benign sent to review</th><td th:text="${active.benignReviews}"></td><td th:text="${proposed.benignReviews}"></td></tr>
+                <tr><th scope="row" th:text="${prePublish ? 'Would block' : 'Would enter review'}"></th><td th:text="${active.wouldReview}"></td><td th:text="${proposed.wouldReview}"></td></tr>
+                <tr><th scope="row" th:text="${prePublish ? 'Missed blocks' : 'Missed reviews'}"></th><td th:text="${active.missedReviews}"></td><td th:text="${proposed.missedReviews}"></td></tr>
+                <tr><th scope="row" th:text="${prePublish ? 'Benign examples blocked' : 'Benign sent to review'}"></th><td th:text="${active.benignReviews}"></td><td th:text="${proposed.benignReviews}"></td></tr>
             </tbody>
         </table>
         <details>
@@ -33,7 +39,7 @@
             <article class="rule-example" th:each="sample : ${examples}">
                 <p class="item-meta">
                     <span th:text="${surfaceLabels.get(sample.surface)}"></span>
-                    <span th:text="${sample.expectedReview ? '· Review expected' : sample.expectedMatch ? '· Match expected' : '· No match expected'}"></span>
+                    <span th:text="${sample.expectedReview ? (prePublish ? '· Block expected' : '· Review expected') : sample.expectedMatch ? '· Match expected' : '· No match expected'}"></span>
                     <span class="badge" th:if="${sample.active != sample.draft}">Changed</span>
                 </p>
                 <p th:text="${sample.text}"></p>
@@ -54,7 +60,8 @@
                 <p class="muted" th:text="|${draftSize} of 32 rules|"></p>
                 <details class="rule-mode-help">
                     <summary>What the modes do</summary>
-                    <p class="muted">Count matches records rule hits. Send to review adds matching submissions to the review queue.</p>
+                    <p class="muted" th:if="${prePublish}">Count matches records published wording matches. Block before sharing rejects matching content.</p>
+                    <p class="muted" th:unless="${prePublish}">Count matches records rule hits. Send to review adds matching submissions to the review queue.</p>
                 </details>
                 <details class="panel rule-card" th:each="rule, row : ${draft}"
                          th:open="${rule.id != null and editedRules.contains(rule.id)}"

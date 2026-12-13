@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://howuliking.app/schemas/store-review/v1",
+  "type": "object",
+  "required": ["traits"],
+  "properties": {
+    "traits": {
+      "type": "object",
+      "required": ["email"],
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "type": "string",
+          "pattern": "^(host|voter|outsider|deletion)-[0-9a-f]{12}@review[.]howuliking[.]test$",
+          "ory.sh/kratos": { "credentials": { "password": { "identifier": true } } }
+        }
+      }
+    }
+  }
+}

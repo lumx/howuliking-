@@ -239,6 +239,9 @@ class OwnerModerationTest {
         }
         assertThat(jdbc.sql("select count(*) from rounds where not moderation_round_visible(id,asset_id)")
                 .query(Integer.class).single()).isEqualTo(2);
+        http.perform(get("/v1/media/{id}", asset).with(session(AUTHOR, "aal1"))).andExpect(status().isNotFound());
+        http.perform(get("/v1/media/{id}", asset).param("variant", "THUMBNAIL").with(session(AUTHOR, "aal1")))
+                .andExpect(status().isNotFound());
         assertThat(jdbc.sql("select count(*) from reports where resolved_at is null and not round_photo")
                 .query(Integer.class).single()).isOne();
         jdbc.sql("update moderation_reviews set resolution='OVERTURNED' where surface='PHOTO'").update();
@@ -405,6 +408,46 @@ class OwnerModerationTest {
                 .andExpect(status().isOk()).andExpect(content().string(containsString("Filter evaluation")));
         jdbc.sql("update accounts set suspended_at=now() where id=:owner").param("owner", OWNER).update();
         http.perform(get(path).with(owner)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void betaSettingsRequireStoreModeAndCurrentOwnerOnReadAndWrite() throws Exception {
+        String path = "/moderation-console/settings";
+        var owner = access("owner@example.test", "moderation-fixture");
+        http.perform(get(path).with(owner)).andExpect(status().isNotFound());
+        var view = context.getBean(ModerationWebController.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(view, "prePublish", true);
+        try {
+            http.perform(get(path).with(access("other@example.test", "moderation-fixture")))
+                    .andExpect(status().isUnauthorized());
+            var page = http.perform(get(path).with(owner)).andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", containsString("no-store")))
+                    .andReturn().getResponse();
+            var cookie = page.getCookie("__Host-moderation-csrf");
+            String csrf = java.util.regex.Pattern.compile("name=\"_csrf\" value=\"([^\"]+)\"")
+                    .matcher(page.getContentAsString()).results().findFirst().orElseThrow().group(1);
+            http.perform(post(path).with(owner)).andExpect(status().isForbidden());
+            var form = new org.springframework.util.LinkedMultiValueMap<String, String>();
+            form.set("_csrf", csrf);
+            form.set("revision", "0");
+            form.set("action", "save");
+            form.set("selfRating", "block");
+            form.set("insultScope", "ALL");
+            for (String category : app.howuliking.media.BetaModerationSettings.CATEGORIES) {
+                form.set("limit_" + category, category.equals("suggestive") ? "75" : "");
+            }
+            http.perform(post(path).with(owner).cookie(cookie).params(form)).andExpect(status().isSeeOther());
+            http.perform(get(path).with(owner)).andExpect(status().isOk())
+                    .andExpect(content().string(containsString("Live · 75%")));
+            http.perform(post(path).with(owner).cookie(cookie).params(form)).andExpect(status().isConflict());
+            jdbc.sql("update accounts set suspended_at=now() where id=:owner").param("owner", OWNER).update();
+            http.perform(get(path).with(owner)).andExpect(status().isForbidden());
+            form.set("revision", "1");
+            form.set("selfRating", "allow");
+            http.perform(post(path).with(owner).cookie(cookie).params(form)).andExpect(status().isForbidden());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(view, "prePublish", false);
+        }
     }
 
     private static RequestPostProcessor access(String email, String audience) throws JOSEException {

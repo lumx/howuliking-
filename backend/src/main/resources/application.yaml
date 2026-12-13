@@ -107,6 +107,8 @@ management:
         otlp:
           endpoint: ${RATING_OTLP_TRACES_URL:http://127.0.0.1:4318/v1/traces}
 rating:
+  store-review:
+    enabled: ${RATING_STORE_REVIEW_ENABLED:false}
   privacy-jobs:
     enabled: ${RATING_PRIVACY_JOBS_ENABLED:false}
     archive-enabled: ${RATING_PRIVACY_ARCHIVE_ENABLED:true}
@@ -148,6 +150,7 @@ rating:
   gdpr:
     support-case-retention-days: ${RATING_GDPR_SUPPORT_CASE_RETENTION_DAYS:90}
   moderation:
+    pre-publish: ${RATING_MODERATION_PRE_PUBLISH:false}
     async: ${RATING_MODERATION_ASYNC:false}
     hold-exhausted: ${RATING_MODERATION_HOLD_EXHAUSTED:false}
     auto-remove: ${RATING_MODERATION_AUTO_REMOVE:false}
@@ -184,7 +187,6 @@ rating:
   ios-app-id: ${RATING_IOS_APP_ID:}
   android-package-id: ${RATING_ANDROID_PACKAGE_ID:}
   android-cert-sha256: ${RATING_ANDROID_CERT_SHA256:}
-  screened-terms: ${RATING_SCREENED_TERMS:hot or not,ugliest,rate my body,rate my looks,rate my face,rate their appearance,rate their looks,rate their face,rate their body,how attractive,rank their looks,prettiest friend,who is hotter}
   auth-admin-url: ${RATING_AUTH_ADMIN_URL:}
   auth-admin-token: ${RATING_AUTH_ADMIN_TOKEN:}
   moderator-ids: ${RATING_MODERATOR_IDS:}

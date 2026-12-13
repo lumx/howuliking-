@@ -23,7 +23,9 @@ import app.howuliking.generated.model.ModerationRulesUpdate;
 import app.howuliking.generated.model.ModerationTextOutcome;
 import app.howuliking.generated.model.ModerationTextRule;
 import app.howuliking.generated.model.ReportResolution;
+import app.howuliking.media.BetaModerationSettings;
 import app.howuliking.media.ModerationTextRules;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
@@ -64,6 +66,8 @@ class ModerationWebController {
             ModerationRuleAction.FLAG, "Send to review");
     private static final Map<ModerationRuleSurface, String> SURFACE_LABELS = Map.of(
             ModerationRuleSurface.ROUND, "Round", ModerationRuleSurface.TEMPLATE, "Public template");
+    @Value("${rating.moderation.pre-publish:false}")
+    private boolean prePublish;
     private final ModerationController moderation;
     private final ObjectMapper json;
     private final GdprSupportCases support;
@@ -335,6 +339,74 @@ class ModerationWebController {
         return VIEW;
     }
 
+    @ModelAttribute("betaEnabled")
+    boolean betaEnabled() {
+        return prePublish;
+    }
+
+    private ModerationTextRules.SettingsRevision currentSettings() {
+        if (!prePublish) throw new ApiFailure(HttpStatus.NOT_FOUND, "BETA_DISABLED", "Store beta checks are off.");
+        return moderation.betaSettings(null);
+    }
+
+    @GetMapping("/settings")
+    String settings(@RequestParam(defaultValue = "current") String draft, Model model) {
+        var active = currentSettings();
+        var values = switch (draft) {
+            case "current" -> active.settings();
+            case "defaults" -> BetaModerationSettings.DEFAULTS;
+            case "previous" -> active.revision() > 0
+                    ? moderation.betaSettings(active.revision() - 1).settings() : active.settings();
+            default -> throw invalid("Choose a settings revision.");
+        };
+        return settingsView(model, active, values, draft);
+    }
+
+    @PostMapping("/settings")
+    ModelAndView updateSettings(@RequestParam long revision, @RequestParam String action,
+                                @RequestParam MultiValueMap<String, String> form, Model model) {
+        var active = currentSettings();
+        var cutoffs = new HashMap<String, Integer>();
+        for (String category : BetaModerationSettings.CATEGORIES) {
+            String value = field(form, "limit_" + category);
+            if (value.isEmpty()) continue;
+            if (!value.matches("[1-9][0-9]?|100")) throw invalid("Use whole percentages from 1 to 100 or leave the field blank.");
+            cutoffs.put(category, Integer.parseInt(value));
+        }
+        boolean allow = switch (field(form, "selfRating")) {
+            case "allow" -> true;
+            case "block" -> false;
+            default -> throw invalid("Choose a self-rating policy.");
+        };
+        var settings = new BetaModerationSettings(allow, BetaModerationSettings.InsultScope.valueOf(
+                field(form, "insultScope")), cutoffs);
+        if (revision != active.revision()) throw new ApiFailure(HttpStatus.CONFLICT, "MODERATION_RULES_CHANGED",
+                "Settings changed in another session. Reload the current settings before editing.");
+        if ("preview".equals(action)) {
+            return new ModelAndView(settingsView(model, active, settings, "preview"));
+        }
+        if (!"save".equals(action)) throw invalid("Choose a settings action.");
+        moderation.updateBetaSettings(revision, settings);
+        return afterPost(PATH + "/settings");
+    }
+
+    private static String field(MultiValueMap<String, String> form, String name) {
+        var values = form.get(name);
+        if (values == null || values.size() != 1) throw invalid("Reload the complete settings form.");
+        return values.getFirst().strip();
+    }
+
+    private static String settingsView(Model model, ModerationTextRules.SettingsRevision active,
+                                       BetaModerationSettings draft, String source) {
+        model.addAttribute("betaSettings", active).addAttribute("settingsDraft", draft)
+                .addAttribute("settingsSource", source).addAttribute("categories", BetaModerationSettings.CATEGORIES)
+                .addAttribute("scopes", BetaModerationSettings.InsultScope.values())
+                .addAttribute("scopeLabels", Map.of(BetaModerationSettings.InsultScope.DISCOVER, "Discover only",
+                        BetaModerationSettings.InsultScope.TEMPLATES, "All online templates",
+                        BetaModerationSettings.InsultScope.ALL, "Templates, rounds and photo text"));
+        return VIEW;
+    }
+
     @GetMapping("/rules")
     String rules(@RequestParam(defaultValue = "false") boolean previous, Model model) {
         var active = moderation.getModerationRules(null).getBody();
@@ -385,7 +457,7 @@ class ModerationWebController {
         return new ModelAndView(view);
     }
 
-    private static String rulesView(Model model, ModerationRulesState active, long revision,
+    private String rulesView(Model model, ModerationRulesState active, long revision,
                                     List<ModerationTextRule> draft, String wording, ModerationRuleSurface surface) {
         var counts = active.getCounts7d().stream().collect(Collectors.toMap(ModerationRuleCount::getId, ModerationRuleCount::getCount));
         var activeRules = active.getRules().stream().collect(Collectors.toMap(ModerationTextRule::getId, rule -> rule));
@@ -395,12 +467,21 @@ class ModerationWebController {
         if (editor.size() < MAX_RULES) editor.add(new ModerationTextRule(null, "", ModerationRuleMode.COUNT,
                 List.of(ModerationRuleSurface.ROUND, ModerationRuleSurface.TEMPLATE), List.of())
                 .matchStrategy(ModerationTextRules.matchStrategy(null)));
+        var modes = new HashMap<>(MODE_LABELS);
+        var actions = new HashMap<>(ACTION_LABELS);
+        if (prePublish) {
+            modes.put(ModerationRuleMode.FLAG, "Block before sharing");
+            actions.put(ModerationRuleAction.FLAG, "Block before sharing");
+        }
+        model.addAttribute("prePublish", prePublish);
+        model.addAttribute("discoverRestricted", prePublish && surface == ModerationRuleSurface.TEMPLATE
+                && ModerationTextRules.restrictedInDiscover(wording));
         model.addAttribute("rules", active).addAttribute("draft", editor).addAttribute("counts", counts)
                 .addAttribute("activeRules", activeRules)
                 .addAttribute("draftSize", draft.size()).addAttribute("editedRules", edited)
                 .addAttribute("starterCount", availableStarters(active, draft).size())
-                .addAttribute("ruleModes", RULE_MODES).addAttribute("modeLabels", MODE_LABELS)
-                .addAttribute("actionLabels", ACTION_LABELS).addAttribute("surfaceLabels", SURFACE_LABELS)
+                .addAttribute("ruleModes", RULE_MODES).addAttribute("modeLabels", modes)
+                .addAttribute("actionLabels", actions).addAttribute("surfaceLabels", SURFACE_LABELS)
                 .addAttribute("ruleSurfaces", ModerationRuleSurface.values())
                 .addAttribute("revision", revision).addAttribute("wording", wording).addAttribute("surface", surface)
                 .addAttribute("newline", "\n");

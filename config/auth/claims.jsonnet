@@ -16,5 +16,12 @@ local verified = std.filter(
       for authentication in std.get(session, 'authentication_methods', [])
       if authentication.method == 'code'
     ],
-  } + (if std.length(verified) > 0 then { email: address } else {}),
+  } + (if std.get(session.identity, 'schema_id', '') == 'store-review' then {
+    store_review: address,
+    review_password_at: [
+      authentication.completed_at
+      for authentication in std.get(session, 'authentication_methods', [])
+      if authentication.method == 'password'
+    ],
+  } else {}) + (if std.length(verified) > 0 then { email: address } else {}),
 }

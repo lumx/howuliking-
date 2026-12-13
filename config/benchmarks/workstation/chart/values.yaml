@@ -1,11 +1,12 @@
 # Import these candidate images into the workstation cluster before installation.
 images:
+  clamav: docker.io/clamav/clamav:1.5.5_base@sha256:548d1393f9623108e24867107d0efe13ff29b9bff6a2a52efe7d9541f8d10a2b
   api: localhost/howuliking-api:bench
   migrate: localhost/howuliking-migrate:bench
   sender: localhost/howuliking-notification-service:bench
   postgres: localhost/howuliking-postgres:17-r2
   redis: localhost/howuliking-redis:8.10.1-r1
-  kratos: localhost/howuliking-kratos:v26.2.0-r5
+  kratos: localhost/howuliking-kratos:v26.2.0-r6
   nginx: localhost/howuliking-auth-ingress:1.30.7-r2
   model: localhost/howuliking-openmoderate:1.1.6-r2
   pgdog: ghcr.io/pgdogdev/pgdog:v0.1.65
@@ -45,6 +46,7 @@ api:
     limits: {memory: 768Mi}
 moderation: fixture  # fixture, fault (stalled storage and moderation), or model
 privateBetaModeration:
+  prePublish: false
   observeOnly: false
   singleOwner: false
 visualShadow:
@@ -96,6 +98,7 @@ tracing:
 # The default preserves existing disposable installations. Use values-production.yaml for live data.
 environment: workstation
 production:
+  storeReview: false
   productAnalytics:
     enabled: false
     export: false  # Use app-api exporter settings and the app-umami-ca ConfigMap.

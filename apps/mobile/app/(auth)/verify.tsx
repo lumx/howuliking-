@@ -1,3 +1,4 @@
+import { isReviewAddress, validReviewPassword } from '@/store-review';
 import type { TextInput } from 'react-native';
 import { type ComponentRef, useCallback, useRef, useState } from 'react';
 import { Redirect, useRouter, useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
@@ -9,12 +10,17 @@ import { testIds } from '@/test-ids';
 type ResendFeedback = { message: string; tone: 'error' | 'success' };
 
 export default function Verify() {
+  const { email = '', redirect, mode: rawMode = 'sign-in' } = useLocalSearchParams<{ email?: string; redirect?: string; mode?: string }>();
+  const mode: AuthMode = rawMode === 'sign-up' ? 'sign-up' : 'sign-in';
+  return <VerificationForm key={mode + ':' + email} email={email} redirect={redirect} mode={mode} />;
+}
+
+function VerificationForm({ email, redirect, mode }: { email: string; redirect?: string; mode: AuthMode }) {
   const router = useRouter();
   const navigation = useNavigation();
   const focused = useIsFocused();
-  const { email = '', redirect, mode: rawMode = 'sign-in' } = useLocalSearchParams<{ email?: string; redirect?: string; mode?: string }>();
-  const mode: AuthMode = rawMode === 'sign-up' ? 'sign-up' : 'sign-in';
   const { cancelCode, codeRequestCoolingDown, loading, requestCode, sessionError, user, verifyCode } = useSession();
+  const review = isReviewAddress(email);
   const validEmail = typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   const flowActive = useRef(!loading && validEmail);
   useFocusEffect(useCallback(() => () => { if (flowActive.current) cancelCode(); }, [cancelCode]));
@@ -30,8 +36,8 @@ export default function Verify() {
 
   async function verify() {
     if (pendingNow.current || !navigation.isFocused()) return;
-    if (code.length !== 6) {
-      setFieldError('Enter the 6-digit code.');
+    if (review ? !validReviewPassword(code) : code.length !== 6) {
+      setFieldError(review ? 'Enter the 32-character reviewer password.' : 'Enter the 6-digit code.');
       codeRef.current?.focus();
       return;
     }
@@ -48,7 +54,7 @@ export default function Verify() {
       setCodeVerified(cause instanceof CodeVerificationError && cause.codeVerified);
       const message = cause instanceof CodeVerificationError ? cause.message
         : isAuthRateLimit(cause) ? 'Wait a moment before trying again.'
-        : 'Couldn’t verify your code. Check your connection and try again.';
+        : review ? 'Couldn’t sign in. Please try again.' : 'Couldn’t verify your code. Check your connection and try again.';
       if (cause instanceof CodeVerificationError && cause.invalidCode) {
         setFieldError(message);
         requestAnimationFrame(() => codeRef.current?.focus());
@@ -89,20 +95,23 @@ export default function Verify() {
 
   return (
     <ScrollScreen keyboard accent="email">
-      <Header banner="email" title="Check your email" subtitle={`Enter the six-digit code sent to ${email}.`} />
-      <VerificationCodeField ref={codeRef} error={fieldError} testID={testIds.auth.code} value={code} onChangeText={(value) => {
+      <Header banner="email" title={review ? 'Store review' : 'Check your email'}
+        subtitle={review ? `Enter the password supplied for ${email}.` : `Enter the six-digit code sent to ${email}.`} />
+      <VerificationCodeField reviewPassword={review} ref={codeRef} error={fieldError} testID={testIds.auth.code} value={code} onChangeText={(value) => {
         setCode(value);
         setFieldError('');
         setVerificationError('');
       }} autoFocus editable={!pending && !codeVerified} />
       <ActionFooter>
         <Notice message={verificationError} />
-        <Button testID={testIds.auth.verify} label={pending === 'verify' ? 'Verifying…' : codeVerified ? 'Continue sign-in' : 'Verify email'}
+        <Button testID={testIds.auth.verify} label={pending === 'verify' ? 'Verifying…' : codeVerified ? 'Continue sign-in' : review ? 'Sign in' : 'Verify email'}
           onPress={verify} disabled={Boolean(pending)} />
-        <Notice message={codeRequestCoolingDown ? `Wait before resending. ${previousCodeAction}` : resendFeedback?.message ?? ''}
-          tone={codeRequestCoolingDown ? 'error' : resendFeedback?.tone} />
-        <Button label={pending === 'resend' ? 'Sending…' : 'Resend code'} variant="secondary" onPress={resend}
-          disabled={Boolean(pending) || codeRequestCoolingDown || codeVerified} />
+        {!review && <>
+          <Notice message={codeRequestCoolingDown ? `Wait before resending. ${previousCodeAction}` : resendFeedback?.message ?? ''}
+            tone={codeRequestCoolingDown ? 'error' : resendFeedback?.tone} />
+          <Button label={pending === 'resend' ? 'Sending…' : 'Resend code'} variant="secondary" onPress={resend}
+            disabled={Boolean(pending) || codeRequestCoolingDown || codeVerified} />
+        </>}
         <Button label="Use a different email" icon="arrow-back" variant="ghost" onPress={() => router.dismissTo({ pathname: '/(auth)/sign-in', params: { redirect } })} />
       </ActionFooter>
     </ScrollScreen>

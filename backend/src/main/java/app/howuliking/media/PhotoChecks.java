@@ -62,6 +62,11 @@ final class PhotoChecks {
 
     static ModerationPhotoVariantEvidence run(String variant, byte[] bytes, Supplier<ImageObservation> image,
             String unchecked, VisualShadow visual, ModerationPhotoVariantEvidence previous) {
+        return run(variant, bytes, image, unchecked, visual, previous, () -> visual.checkOcr(variant, bytes));
+    }
+
+    static ModerationPhotoVariantEvidence run(String variant, byte[] bytes, Supplier<ImageObservation> image,
+            String unchecked, VisualShadow visual, ModerationPhotoVariantEvidence previous, Supplier<String> readText) {
         var old = previous == null ? new ModerationPhotoVariantEvidence() : previous;
         var gate = old.getOpenModerate();
         boolean reuseImage = imageDone(gate);
@@ -69,7 +74,7 @@ final class PhotoChecks {
         boolean reuseOcr = ocrDone(old);
 
         var moderate = new FutureTask<>(image::get);
-        var ocr = new FutureTask<>(() -> visual.checkOcr(variant, bytes));
+        var ocr = new FutureTask<>(readText::get);
         try {
             var parent = Context.current();
             if (!reuseImage) Thread.startVirtualThread(parent.wrap(moderate));

@@ -11,7 +11,7 @@ stage=$(mktemp -d "$(dirname "$destination")/.howuliking-package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 chart=config/benchmarks/workstation/chart
 helm package "$chart" --destination "$stage"
-cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-external-secrets.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,howuliking-visual-shadow.service,tunnel.json,render-moderation-tunnel.py,photos-lifecycle.json} "$stage/"
+cp "$chart/values-production.yaml" config/workstation/{values-invited.yaml,values-store-beta.yaml,values-external-secrets.yaml,values-benchmark-disks.yaml,compose.umami-journal.yaml,60-howuliking-journal.conf,site.example.yaml,howuliking-tunnel.service,howuliking-visual-shadow.service,tunnel.json,render-moderation-tunnel.py,photos-lifecycle.json} "$stage/"
 mkdir -p "$stage/config/workstation"
 python3 scripts/workstation-release-settings.py write-package "$PWD" "$stage" "$rehearsal_cert"
 packages=("$stage"/*.tgz)
@@ -34,7 +34,7 @@ if helm template app "${packages[0]}" "${args[@]}" "${ocr_args[@]}" --set ppocr.
 rm "$stage/ocr-check.tmp"
 helm template app "${packages[0]}" "${args[@]}" --set production.senderMode=firebase > "$stage/push.yaml"
 helm template app "${packages[0]}" "${args[@]}" --set-string monitoring.umamiJournalEnvironment=beta > "$stage/journal.yaml"
-helm template app "${packages[0]}" "${args[@]}" --set-string production.playSigningSha256="$(printf 'AA:%.0s' {1..31})AA" > "$stage/store.yaml"
+helm template app "${packages[0]}" "${args[@]}" -f "$stage/values-store-beta.yaml" --set production.storeReview=true "${ocr_args[@]}" --set-string production.playSigningSha256="$(printf 'AA:%.0s' {1..31})AA" > "$stage/store.yaml"
 python3 - "$stage" "$rehearsal_cert" <<'PY'
 import json
 import re
@@ -43,6 +43,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 stage = Path(sys.argv[1])
+pages = json.loads(Path("config/workstation/store-pages.json").read_text())
+if set(pages) != {"RATING_SUPPORT_EMAIL", "RATING_OPERATOR_NAME", "RATING_PRIVACY_DETAILS"} or not all(
+        isinstance(value, str) and value.strip() and "TODO" not in value.upper() for value in pages.values()):
+    sys.exit("Store pages must contain exactly the three public site settings")
 rules = json.loads((stage / "tunnel.json").read_text())["config"]["ingress"]
 mobile = json.loads(Path("apps/mobile/eas.json").read_text())["build"]["workstation"]["env"]
 hosts = [mobile[key].removeprefix("https://") for key in ("EXPO_PUBLIC_API_URL", "EXPO_PUBLIC_AUTH_URL")]
@@ -80,6 +84,18 @@ for host, rule in zip(hosts, rules):
         sys.exit("Invalid HTTPS origin for " + host)
 manifest = (stage / "rendered.yaml").read_text()
 store_render = (stage / "store.yaml").read_text()
+for rendered, enabled in ((manifest, "false"), (store_render, "true")):
+    if (f'RATING_STORE_REVIEW_ENABLED, value: "{enabled}"' not in rendered
+            or f'HOWULIKING_STORE_REVIEW_ENABLED, value: "{enabled}"' not in rendered
+            or not re.search(r"(?m)^ +password:\n +enabled: false$", rendered)
+            or "file:///etc/kratos/store-review.schema.json" not in rendered
+            or "key: store-review.schema.json, path: store-review.schema.json" not in rendered):
+        sys.exit("Review authentication must follow the explicit site switch in both Kratos and the API")
+if 'RATING_MODERATION_PRE_PUBLISH, value: "true"' not in store_render:
+    sys.exit("Store beta must check staged photos before publication")
+for service in ("clamav", "freshclam"):
+    if f"kind: Deployment\nmetadata: {{name: {service}}}" not in store_render or f"name: {service}}}" in manifest:
+        sys.exit("Private malware scanning must be enabled only on the store overlay")
 association_bodies = re.findall(
     r"(?m)^[ \t]*location\s+=\s+/\.well-known/assetlinks\.json\s*\{[^{}]*?"
     r"\breturn\s+200\s+'([^'\n]+)';",
@@ -171,12 +187,16 @@ cp backend/src/main/resources/moderation/filter-evaluation.json "$stage/backend/
 cp apps/moderation/{README.md,review.py} "$stage/apps/moderation/"
 cp scripts/umami-init scripts/prune-backups.mjs "$stage/scripts/"
 cp scripts/analytics/{backup,restore-choices} "$stage/scripts/analytics/"
-cp config/workstation/compose.hdd-logs.yaml "$stage/config/workstation/"
+cp config/workstation/{compose.hdd-logs.yaml,store-pages.json} "$stage/config/workstation/"
 cp config/workstation/{postgres-1g,notification-subscriptions,product-sender-grants,moderation-worker}.sql "$stage/config/workstation/"
 cp config/pgdog/hosted.example.toml "$stage/config/pgdog/"
 cp scripts/{admit-beta-account.mjs,workstation-db,workstation-deploy,workstation-check,workstation-workloads,workstation-admission,workstation-android,workstation-fcm,workstation-grafana,workstation-storage,workstation-k3d-mounts,workstation-media,workstation-media-lifecycle} "$stage/"
 cp scripts/workstation-images "$stage/"
-cp scripts/workstation-release-settings.py "$stage/scripts/"
+cp scripts/{workstation-release-settings.py,store-review.mjs} "$stage/scripts/"
+mkdir -p "$stage/scripts/fixtures"
+cp scripts/fixtures/review-karaoke-square.jpg "$stage/scripts/fixtures/"
+cp apps/mobile/store/artwork/review-karaoke.jpg "$stage/scripts/fixtures/"
+sed 's|../../apps/mobile/store/artwork/review-karaoke.jpg|./review-karaoke.jpg|' scripts/fixtures/review-detail-photo.mjs > "$stage/scripts/fixtures/review-detail-photo.mjs"
 cp scripts/restore-push-audience.sql "$stage/scripts/"
 if [[ -n ${2:-} ]]; then
     verify_apk=("$2" --certificate "$rehearsal_cert")

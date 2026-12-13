@@ -23,8 +23,8 @@ REPORT_CATEGORIES = {'SAFETY_THREAT': 'Threat or immediate safety concern',
 OUTCOMES = {'allow': 'Allowed', 'flag': 'Flagged', 'gore': 'Graphic injury',
             'sexual_activity': 'Sexual activity', 'pending': 'Pending', 'unavailable': 'Unavailable',
             'incomplete': 'Incomplete', 'disabled': 'Disabled', 'empty': 'No text found', 'read': 'Text found'}
-RULE_MODES = {'OFF': 'Off', 'COUNT': 'Count matches', 'FLAG': 'Send to review'}
-RULE_ACTIONS = {'NONE': 'No match', 'COUNT': 'Count matches', 'FLAG': 'Send to review'}
+RULE_MODES = {'OFF': 'Off', 'COUNT': 'Count matches', 'FLAG': 'Flag'}
+RULE_ACTIONS = {'NONE': 'No match', 'COUNT': 'Count matches', 'FLAG': 'Flag'}
 RULE_SURFACES = {'ROUND': 'Round wording', 'TEMPLATE': 'Public template wording'}
 
 
@@ -1184,9 +1184,9 @@ class RulesEditor:
                 }
             matched, queued = counts['matched'], counts['wouldReview']
             missed, benign_queued = counts['missedReviews'], counts['benignReviews']
-            summary.append((label, f'Matched {matched}/{len(samples)} · Would enter review {queued}\n'
-                                   f'Missed for review {missed}/{review_count} · '
-                                   f'Benign sent to review {benign_queued}/{benign}'))
+            summary.append((label, f'Matched {matched}/{len(samples)} · Would flag {queued}\n'
+                                   f'Missed flags {missed}/{review_count} · '
+                                   f'Benign flagged {benign_queued}/{benign}'))
         examples = []
         for sample, needs_review in zip(samples, expected_review):
             expected = 'review' if needs_review else 'match' if sample['expectedMatch'] else 'no match'
@@ -1203,7 +1203,7 @@ class RulesEditor:
         pane = ttk.Frame(dialog, padding=16)
         pane.pack(fill='both', expand=True)
         ttk.Label(pane, text=f'{len(samples)} synthetic examples', font=('TkDefaultFont', 14, 'bold')).pack(anchor='w')
-        ttk.Label(pane, text='Count matches records rule hits. Send to review adds matching submissions to the queue.',
+        ttk.Label(pane, text='Flag blocks matching content in the store beta and queues it for review on observation-only sites.',
                   wraplength=360).pack(anchor='w', pady=(3, 10))
         footer = ttk.Frame(pane)
         footer.pack(side='bottom', fill='x', pady=(8, 0))

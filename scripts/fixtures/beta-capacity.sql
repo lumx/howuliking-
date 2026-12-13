@@ -6,8 +6,8 @@ set local bench.run = :'run';
 create temp table viewers on commit drop as
 select n, pg_temp.fixture_id('viewer', n) id from generate_series(0, :viewers - 1) n;
 insert into accounts(id, auth_subject, display_name, username, accepted_terms_version, accepted_terms_at)
-select id, id::text, 'Fixture viewer', left(replace(id::text,'-',''),24), 1, now() from viewers
-union all select id, id::text, 'Fixture host', left(replace(id::text,'-',''),24), 1, now()
+select id, id::text, 'Fixture viewer', left(replace(id::text,'-',''),24), 2, now() from viewers
+union all select id, id::text, 'Fixture host', left(replace(id::text,'-',''),24), 2, now()
 from (select pg_temp.fixture_id('host',0) id) host;
 
 \if :fixture_push

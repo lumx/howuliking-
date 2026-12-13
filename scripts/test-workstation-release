@@ -20,7 +20,7 @@ pinned_image() {
 python3 scripts/workstation-release-docs.py --check .
 for suite in scripts/test-workstation-*.py; do
     echo "Running $suite"
-    if [[ "$suite" == scripts/test-workstation-redis.py ]]; then
+    if [[ "$suite" == scripts/test-workstation-redis.py || "$suite" == scripts/test-workstation-moderation.py ]]; then
         python3 "$suite" --runtime
     else
         python3 "$suite"

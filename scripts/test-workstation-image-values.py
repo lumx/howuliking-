@@ -73,6 +73,7 @@ class BootstrapImageTest(unittest.TestCase):
             worker = f"howuliking.invalid/privacy-worker@{digest}"
             values = json.loads((bundle / "images.json").read_text())
             self.assertEqual(values["production"], {"privacyWorkerImage": worker})
+            self.assertEqual(values["images"]["clamav"], f"howuliking.invalid/clamav@{digest}")
             with mock.patch.dict(functions, metadata=metadata), mock.patch.object(subprocess, "run") as run:
                 image_tools["install"](bundle)
                 run.assert_any_call(["k3s", "crictl", "inspecti", worker], stdout=subprocess.DEVNULL, check=True)

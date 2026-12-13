@@ -31,6 +31,7 @@ import app.howuliking.generated.model.ReportReview;
 import app.howuliking.generated.model.ReportSubmission;
 import app.howuliking.generated.model.MediaVariant;
 import app.howuliking.media.MediaService;
+import app.howuliking.media.BetaModerationSettings;
 import app.howuliking.media.ModerationTextRules;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
@@ -167,7 +168,7 @@ class ModerationController implements ModerationApi {
         }
         String targetQuery = switch (input.getTargetType()) {
             case ROUND -> """
-                    select id from rounds r where r.id = :target and r.status <> 'DELETED'
+                    select id from rounds r where r.id = :target and r.status <> 'DELETED' and same_account_group(:reporter, r.owner_id)
                         and (not :photo or r.asset_id is not null)
                         and (r.owner_id = :reporter or exists (select 1 from round_recipients rr
                             where rr.round_id = r.id and rr.user_id = :reporter and rr.status <> 'BLOCKED'
@@ -177,12 +178,12 @@ class ModerationController implements ModerationApi {
                     """;
             case TEMPLATE -> """
                     select t.id from templates t join accounts owner on owner.id = t.owner_id
-                    where t.public_token = cast(:target as text) and t.visibility = 'PUBLIC' and t.owner_id <> :reporter
+                    where t.public_token = cast(:target as text) and t.visibility = 'PUBLIC' and t.owner_id <> :reporter and same_account_group(:reporter, t.owner_id)
                         and owner.deleted_at is null and owner.suspended_at is null
                         and not exists(select 1 from blocks b where (b.blocker_id=:reporter and b.blocked_id=t.owner_id)
                             or (b.blocked_id=:reporter and b.blocker_id=t.owner_id))
                     """;
-            case ACCOUNT -> "select id from accounts where id = :target and deleted_at is null and id <> :reporter";
+            case ACCOUNT -> "select id from accounts where id = :target and deleted_at is null and id <> :reporter and same_account_group(:reporter, id)";
         };
         String category = input.getCategory() == null ? null : input.getCategory().name();
         String reason = input.getReason() == null ? "" : input.getReason().strip();
@@ -379,6 +380,17 @@ class ModerationController implements ModerationApi {
         if (!singleOwner) throw new ApiFailure(HttpStatus.FORBIDDEN, "OWNER_REQUIRED", "Private beta owner access required.");
         lockActiveModerator(owner);
         return owner;
+    }
+
+    @Transactional
+    ModerationTextRules.SettingsRevision betaSettings(Long revision) {
+        requireTextRulesOwner();
+        return textRules.settings(revision);
+    }
+
+    @Transactional
+    void updateBetaSettings(long expected, BetaModerationSettings settings) {
+        textRules.activateSettings(requireTextRulesOwner(), expected, settings);
     }
 
     private UUID requireTextRulesOwner() {

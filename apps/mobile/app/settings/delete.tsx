@@ -1,3 +1,4 @@
+import { isReviewAddress, validReviewPassword } from '@/store-review';
 import { type ComponentRef, useCallback, useRef, useState } from 'react';
 import { Redirect, useNavigation, useRouter } from 'expo-router';
 import { ActivityIndicator, Keyboard, Text, type TextInput } from 'react-native';
@@ -14,6 +15,7 @@ export default function DeleteAccount() {
   const router = useRouter();
   const navigation = useNavigation();
   const session = useSession();
+  const review = isReviewAddress(session.email);
   const styles = useSettingsStyles();
   const colors = useColors();
   const { busy, error, setError, perform } = useSettingsAction();
@@ -46,8 +48,8 @@ export default function DeleteAccount() {
 
   function confirmDeletion() {
     if (busy) return;
-    if (code.length !== 6) {
-      setCodeError('Enter the 6-digit code.');
+    if (review ? !validReviewPassword(code) : code.length !== 6) {
+      setCodeError(review ? 'Enter the 32-character reviewer password.' : 'Enter the 6-digit code.');
       codeRef.current?.focus();
       return;
     }
@@ -71,20 +73,20 @@ export default function DeleteAccount() {
           action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />
         : <>
           {!deletionStarted && <>
-            <Text style={styles.detail}>Deleting your account removes your profile, rounds, and ballots. We’ll verify your email before asking you to confirm.</Text>
+            <Text style={styles.detail}>Deleting your account removes your profile, rounds, and ballots. We’ll verify your {review ? 'reviewer password' : 'email'} before asking you to confirm.</Text>
             {dataExport?.state === 'READY' && <Text style={styles.detail}>
               Your download is ready. Use the link in your email to save it before deleting your account.
             </Text>}
             {dataExport?.state === 'PREPARING' && <Text style={styles.detail}>
               We’re preparing your download. Deleting your account will cancel it.
             </Text>}
-            {dataExport?.state !== 'UNAVAILABLE' &&
+            {!review && dataExport?.state !== 'UNAVAILABLE' &&
               <Button label="Download my data first" variant="ghost" disabled={busy} onPress={() => router.push('/data-download')} />}
           </>}
           {deletionStarted ? (
             <FormSection divided={false}>
-              <Text style={styles.detail}>Enter the verification code sent to {session.email}.</Text>
-              <VerificationCodeField ref={codeRef} autoFocus error={codeError} value={code}
+              <Text style={styles.detail}>{review ? 'Re-enter your reviewer password.' : `Enter the verification code sent to ${session.email}.`}</Text>
+              <VerificationCodeField reviewPassword={review} ref={codeRef} autoFocus error={codeError} value={code}
                 onChangeText={(value) => { setCode(value); setCodeError(''); setError(undefined); }} editable={!busy && !codeAccepted} />
             </FormSection>
           ) : null}
@@ -93,7 +95,7 @@ export default function DeleteAccount() {
             {deletionStarted && <Button label={busy ? 'Working…' : codeAccepted ? 'Retry deletion' : 'Delete account'} variant="danger"
               onPress={confirmDeletion} disabled={busy} />}
             <ButtonRow>
-              <Button label={deletionStarted ? 'Resend code' : 'Send deletion code'} variant={deletionStarted ? 'ghost' : 'primary'}
+              <Button label={review ? (deletionStarted ? 'Restart verification' : 'Verify password') : deletionStarted ? 'Resend code' : 'Send deletion code'} variant={deletionStarted ? 'ghost' : 'primary'}
                 disabled={busy || codeAccepted} onPress={() => { void perform(async () => {
                   await session.requestDeletionCode();
                   setCode('');

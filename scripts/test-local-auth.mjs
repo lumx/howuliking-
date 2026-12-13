@@ -23,7 +23,8 @@ if (mobileSmoke) {
 const seedSocial = process.argv.includes('--seed-social-review');
 const moderationTrial = process.argv.includes('--moderation-trial');
 const moderationEnforcement = process.argv.includes('--moderation-enforcement');
-const seedReview = mobileSmoke || seedSocial || moderationTrial || process.argv.includes('--seed-review');
+const storeReview = process.argv.includes('--seed-review');
+const seedReview = mobileSmoke || seedSocial || moderationTrial || storeReview;
 const suffix = randomUUID().slice(0, 8);
 const email = seedReview ? `review-host-${suffix}@howuliking.test` : `local-check-${randomUUID()}@howuliking.test`;
 const lastMessageByAddress = new Map();
@@ -38,7 +39,6 @@ const profileTokens = new Map();
 const missingNoStore = new Set();
 let identity;
 let voterIdentity;
-let outsiderIdentity;
 let seeded = false;
 
 function provider(path, { body, token, method, redirect = 'error' } = {}) {
@@ -157,6 +157,23 @@ function revoke(sessionToken) {
   return provider('/self-service/logout/api', { method: 'DELETE', body: { session_token: sessionToken } });
 }
 
+async function seedUninvitedReviewer(role, displayName, roundId, assetId, avatarId) {
+  const account = await register(`review-${role}-${suffix}@howuliking.test`);
+  const id = account.session.identity.id;
+  profileTokens.set(id, null);
+  const token = await bearer(account.session_token);
+  profileTokens.set(id, token);
+  await jsonRequest('/v1/me/terms', token, 204, 'PUT', { version: 2 });
+  await jsonRequest('/v1/me', token, 200, 'PATCH', {
+    username: `fixture_${id.slice(0, 8)}`, displayName,
+  });
+  assert.equal((await request(`/v1/rounds/${roundId}`, token)).status, 404);
+  assert.equal((await request(`/v1/media/${assetId}`, token)).status, 404);
+  assert.equal((await request(`/v1/media/${assetId}?variant=THUMBNAIL`, token)).status, 404);
+  assert.equal((await request(`/v1/media/${avatarId}`, token)).status, 404);
+  return { id, token, session_token: account.session_token };
+}
+
 // Populate the voter's directories through the same operations as the Android app.
 async function seedSocialReview(voterToken, voterId, hostId) {
   const friends = [hostId];
@@ -166,7 +183,7 @@ async function seedSocialReview(voterToken, voterId, hostId) {
     const id = account.session.identity.id;
     const token = await bearer(account.session_token);
     profileTokens.set(id, token);
-    await jsonRequest('/v1/me/terms', token, 204, 'PUT', { version: 1 });
+    await jsonRequest('/v1/me/terms', token, 204, 'PUT', { version: 2 });
     const username = `${slug}_${suffix}`;
     await jsonRequest('/v1/me', token, 200, 'PATCH', { username, displayName: name });
     if (name === 'Casey') {
@@ -268,7 +285,7 @@ try {
   assert.ok(denied.headers.get('x-request-id'));
   assert.equal(problem.requestId, denied.headers.get('x-request-id'));
   assert.ok(!JSON.stringify(problem).includes(registered.session_token));
-  await jsonRequest('/v1/me/terms', accessToken, 204, 'PUT', { version: 1 });
+  await jsonRequest('/v1/me/terms', accessToken, 204, 'PUT', { version: 2 });
   const saved = await profile(accessToken, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
@@ -283,7 +300,7 @@ try {
   voterIdentity = voter.session.identity.id;
   const voterToken = await bearer(voter.session_token);
   profileTokens.set(voterIdentity, voterToken);
-  await jsonRequest('/v1/me/terms', voterToken, 204, 'PUT', { version: 1 });
+  await jsonRequest('/v1/me/terms', voterToken, 204, 'PUT', { version: 2 });
   const voterProfile = await jsonRequest('/v1/me', voterToken, 200, 'PATCH', {
     username: `fixture_${voterIdentity.slice(0, 8)}`, displayName: seedReview ? 'Sam' : 'Local Voter',
   });
@@ -448,19 +465,12 @@ try {
   }
 
   if (seedReview) {
-    const outsiderEmail = `review-outsider-${suffix}@howuliking.test`;
-    const outsider = await register(outsiderEmail);
-    outsiderIdentity = outsider.session.identity.id;
-    const outsiderToken = await bearer(outsider.session_token);
-    profileTokens.set(outsiderIdentity, outsiderToken);
-    await jsonRequest('/v1/me/terms', outsiderToken, 204, 'PUT', { version: 1 });
-    await jsonRequest('/v1/me', outsiderToken, 200, 'PATCH', {
-      username: `fixture_${outsiderIdentity.slice(0, 8)}`, displayName: 'Morgan',
-    });
-    assert.equal((await request(`/v1/rounds/${round.id}`, outsiderToken)).status, 404);
-    assert.equal((await request(`/v1/media/${assetId}`, outsiderToken)).status, 404);
-    assert.equal((await request(`/v1/media/${assetId}?variant=THUMBNAIL`, outsiderToken)).status, 404);
-    assert.equal((await request(`/v1/media/${avatarId}`, outsiderToken)).status, 404);
+    const outsider = await seedUninvitedReviewer('outsider', 'Morgan', round.id, assetId, avatarId);
+    if (storeReview && !mobileSmoke) {
+      const deletion = await seedUninvitedReviewer('deletion', 'Taylor', round.id, assetId, avatarId);
+      assert.equal((await revoke(deletion.session_token)).status, 204);
+      assert.equal((await provider('/sessions/whoami', { token: deletion.session_token })).status, 401);
+    }
     const { roundId: pending } = await upload(accessToken, randomUUID(), 'ROUND', {
       ...send,
       title: 'Last song of the night',
@@ -477,7 +487,7 @@ try {
     }
     if (seedSocial) await seedSocialReview(voterToken, voterIdentity, identity);
     if (mobileSmoke) {
-      await runMobileSmoke(voterEmail, pending, { voterToken, hostToken: accessToken, outsiderId: outsiderIdentity, outsiderToken });
+      await runMobileSmoke(voterEmail, pending, { voterToken, hostToken: accessToken, outsiderId: outsider.id, outsiderToken: outsider.token });
     }
     for (const session of [registered, voter, outsider]) {
       assert.equal((await revoke(session.session_token)).status, 204);
@@ -485,7 +495,7 @@ try {
     verifyIssuanceCacheHeaders();
     if (!mobileSmoke) {
       seeded = true;
-      console.log(`Host ${email}\nVoter ${voterEmail}\nOutsider ${outsiderEmail}`);
+      console.log(`Find this review set in Mailpit by suffix ${suffix}.`);
       console.log(`Voted round ${api}/r/${round.id}\nOpen round ${api}/r/${pending}`);
     }
   } else {
@@ -672,7 +682,7 @@ try {
   }
   console.log(`Mailpit observed ${mailTimings.length} authentication messages in ${Math.min(...mailTimings)}–${Math.max(...mailTimings)} ms from request to inbox observation.`);
 } finally {
-  for (const id of (seeded ? [] : new Set([identity, voterIdentity, outsiderIdentity, ...profileTokens.keys()].filter(Boolean)))) {
+  for (const id of (seeded ? [] : new Set([identity, voterIdentity, ...profileTokens.keys()].filter(Boolean)))) {
     const token = profileTokens.get(id);
     if (token) await profile(token, { method: 'DELETE' }).catch(() => {});
     const cleanup = await fetch(`${admin}/admin/identities/${id}`, { method: 'DELETE' });

@@ -46,6 +46,6 @@ abstract class ApiMvcFixture {
     }
 
     void acceptTerms(RequestPostProcessor actor) throws Exception {
-        performJson(put("/v1/me/terms").with(actor), Map.of("version", 1)).andExpect(status().isNoContent());
+        performJson(put("/v1/me/terms").with(actor), Map.of("version", app.howuliking.accounts.AccountService.TERMS_VERSION)).andExpect(status().isNoContent());
     }
 }

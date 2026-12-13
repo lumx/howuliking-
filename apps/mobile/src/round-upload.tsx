@@ -73,6 +73,7 @@ export function roundPhotoProgress(progress?: Progress): RoundPhotoProgress | un
   if (!progress?.photoStage) return;
   const { message: label, photoStage, percentPrepared, percentUploaded } = progress;
   if (photoStage === 'preparing') return { label, stage: 'preparing', percent: percentPrepared, ringPercent: (percentPrepared ?? 0) / 2 };
+  if (photoStage === 'checking') return { label, stage: 'checking', ringPercent: 95 };
   return { label, stage: 'sending', percent: percentUploaded,
     ringPercent: photoStage === 'uploading' ? 50 + (percentUploaded ?? 0) * 0.45 : 95 };
 }
@@ -96,7 +97,7 @@ const Context = createContext<RoundUpload | undefined>(undefined);
 const preparing: Progress = { message: 'Preparing photo…', photoStage: 'preparing', percentPrepared: 0 };
 const transferring: Progress = { message: 'Uploading photo…', photoStage: 'uploading' };
 const confirming: Progress = { message: 'Waiting for upload confirmation…', photoStage: 'confirming' };
-const processing: Progress = { message: 'Processing photo and sending round…', photoStage: 'checking' };
+const processing: Progress = { message: 'Checking photo before sharing…', photoStage: 'checking' };
 const cancellingSend = { message: 'Cancelling send…', cancelling: true };
 
 export function RoundUploadProvider({ children }: PropsWithChildren) {

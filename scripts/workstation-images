@@ -19,7 +19,7 @@ TARGETS = {"api": "api", "sender": "notification-service", "migrate": "migrate"}
 CONTEXTS = {"nginx": "config/images/auth-ingress", "pgdog": "config/images/pgdog", "redis": "config/images/redis",
             "kratos": "config/images/kratos", "model": "config/openmoderate", "ppocr": "config/images/ppocr",
             "storage": "config/images/storage", "glitchtip": "config/images/glitchtip"}
-NAMES = [*TARGETS, "nginx", "redis", "kratos", "model", "ppocr", "pgdog", "storage", "glitchtip"]
+NAMES = [*TARGETS, "nginx", "redis", "kratos", "model", "ppocr", "clamav", "pgdog", "storage", "glitchtip"]
 
 
 def run(*args):
@@ -67,7 +67,7 @@ def build(directory, monitoring=False, with_privacy_worker=False):
         for name in components:
             tag = f"localhost/howuliking-live-{name}:candidate"
             archive = stage / f"{name}.oci"
-            upstream = monitoring and name not in MONITORING_CONTEXTS
+            upstream = name == "clamav" or (monitoring and name not in MONITORING_CONTEXTS)
             if upstream:
                 ref = re.search(rf"^  {name}: (\S+@sha256:[a-f0-9]{{64}})$", defaults, re.M)[1]
                 # Stream upstream blobs to the shared output volume, outside Podman image storage.
@@ -178,11 +178,14 @@ def verified_images(directory):
         raise ValueError("Missing or invalid image values")
     overrides = json.loads((directory / "images.json").read_text())
     values = overrides["images"]
-    if set(values) not in (set(NAMES), set(NAMES) - {"ppocr"}, set(MONITORING), {"kratos", "openbao"}, {"kratos", "openbao", "nginx"}):
+    # Retain import and verification support for earlier observation-only bundles.
+    previous = set(NAMES) - {"clamav"}
+    if set(values) not in (set(NAMES), previous, previous - {"ppocr"}, set(MONITORING),
+                           {"kratos", "openbao"}, {"kratos", "openbao", "nginx"}):
         raise ValueError("Incomplete or unexpected image set")
     expected = identity_values(values) if "openbao" in values else {"images": values}
     worker = overrides.get("production", {}).get("privacyWorkerImage")
-    if worker and set(values) == set(NAMES):
+    if worker and set(values) in (set(NAMES), previous):
         expected["production"] = {"privacyWorkerImage": worker}
     if overrides != expected:
         raise ValueError("Image bundle contains unexpected Helm settings")
@@ -219,7 +222,7 @@ def review_inventory(name, reference, report):
     if not types or (required and required not in types):
         raise ValueError(f"Missing package coverage for {name} ({required or 'empty inventory'})")
     if name in {"nginx", "redis", "api", "sender", "migrate", "privacy-worker", "kratos", "openbao",
-                "ppocr", "model", "storage", "glitchtip"} and not any(
+                "ppocr", "clamav", "model", "storage", "glitchtip"} and not any(
             row.get("Class") == "os-pkgs" and row.get("Packages") for row in results):
         raise ValueError(f"Missing operating system packages for {name}")
     packages = [{"type": row["Type"], "name": pkg["Name"], "version": pkg.get("Version")}

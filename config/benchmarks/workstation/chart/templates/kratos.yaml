@@ -12,7 +12,7 @@ spec:
     metadata:
       labels: {app: kratos}
       annotations:
-        checksum/config: {{ list (.Files.Get "files/kratos.yaml") (.Files.Get "files/identity.schema.json") (.Files.Get "files/claims.jsonnet") (include "app.courierTemplateData" .) | join "" | sha256sum }}
+        checksum/config: {{ list .Values.production.storeReview (.Files.Get "files/store-review.schema.json") (.Files.Get "files/kratos.yaml") (.Files.Get "files/identity.schema.json") (.Files.Get "files/claims.jsonnet") (include "app.courierTemplateData" .) | join "" | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -67,6 +67,7 @@ spec:
             - {name: {{ $key }}, valueFrom: {secretKeyRef: {name: app-identity, key: {{ $key }}}}}
             {{- end }}
             - {name: HOWULIKING_GDPR_MODERATOR_IDS, valueFrom: {secretKeyRef: {name: app-api, key: RATING_MODERATOR_IDS, optional: true}}}
+            - {name: HOWULIKING_STORE_REVIEW_ENABLED, value: {{ .Values.production.storeReview | quote }}}
             - {name: SERVE_PUBLIC_BASE_URL, value: "https://{{ .Values.production.origin.authHost }}/"}
             - {name: SELFSERVICE_DEFAULT_BROWSER_RETURN_URL, value: "https://{{ .Values.production.origin.apiHost }}/"}
             - {name: SELFSERVICE_FLOWS_REGISTRATION_ENABLED, value: {{ .Values.production.runtimeAdmission | quote }}}
@@ -100,6 +101,9 @@ spec:
         configMap:
           name: {{ ternary "identity-config" "bench-files" $live }}
           items:
+            {{- if $live }}
+            - {key: store-review.schema.json, path: store-review.schema.json}
+            {{- end }}
             {{- range $file := list "kratos.yaml" "identity.schema.json" "claims.jsonnet" }}
             - {key: {{ $file }}, path: {{ $file }}}
             {{- end }}

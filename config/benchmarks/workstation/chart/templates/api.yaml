@@ -6,6 +6,9 @@
 {{- if and $live (or $beta.observeOnly $beta.singleOwner) (not (and .Values.production.workstationMedia .Values.production.runtimeAdmission)) }}
 {{- fail "Private-beta moderation requires the invited workstation profile" }}
 {{- end }}
+{{- if and $beta.prePublish (or (not $beta.singleOwner) $beta.observeOnly .Values.asyncModeration.enabled .Values.asyncModeration.autoRemove .Values.moderationEnforcement.enabled .Values.moderationShadow.enabled .Values.production.deferModeration (not .Values.ppocr.enabled) (not .Values.ppocr.observeOnly) (not .Values.visualShadow.privateIP)) }}
+{{- fail "Pre-publication moderation requires exclusive owner rules, OpenModerate, SingGuard and OCR" }}
+{{- end }}
 {{- if and $beta.observeOnly .Values.asyncModeration.autoRemove }}
 {{- fail "Observation-only moderation cannot enable automatic removal. Keep asyncModeration.autoRemove=false." }}
 {{- end }}
@@ -89,6 +92,7 @@ spec:
             - {name: RATING_REPEATED_REPORTS_ONLY, value: "false"}
             {{- end }}
             - {name: RATING_MODERATION_ASYNC, value: {{ $.Values.asyncModeration.enabled | quote }}}
+            - {name: RATING_MODERATION_PRE_PUBLISH, value: {{ $beta.prePublish | quote }}}
             - {name: RATING_MODERATION_OBSERVE_ONLY, value: {{ $beta.observeOnly | quote }}}
             - {name: RATING_MODERATION_SINGLE_OWNER, value: {{ $beta.singleOwner | quote }}}
             - {name: RATING_VISUAL_SHADOW_OCR, value: {{ $.Values.ppocr.observeOnly | quote }}}
@@ -136,6 +140,7 @@ spec:
             - {name: RATING_OTLP_TRACES_URL, value: "http://alloy:4318/v1/traces"}
             {{- end }}
             - {name: RATING_PUBLIC_URL, value: "https://{{ $.Values.production.origin.apiHost }}"}
+            - {name: RATING_STORE_REVIEW_ENABLED, value: {{ $.Values.production.storeReview | quote }}}
             - {name: RATING_JWT_ISSUER, value: "https://{{ $.Values.production.origin.authHost }}/"}
             - {name: RATING_JWT_JWKS, value: "https://{{ $.Values.production.origin.adminHost }}:9443/.well-known/jwks.json"}
             - {name: RATING_AUTH_ADMIN_URL, value: "https://{{ $.Values.production.origin.adminHost }}:9443"}

@@ -66,7 +66,7 @@ class PhotoObservationJobTest {
         owner = UUID.randomUUID();
         jdbc.sql("""
                 insert into accounts(id,auth_subject,username,display_name,accepted_terms_version)
-                values(:id,:subject,'tester','Tester',1)
+                values(:id,:subject,'tester','Tester',2)
                 """).param("id", owner).param("subject", owner.toString()).update();
     }
 
