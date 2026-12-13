@@ -8,9 +8,8 @@ import * as ImagePicker from 'expo-image-picker';
 import { clearPicker, pickForEditor, recoveredPhoto } from '@/picker-recovery';
 import { phoneTemplate } from '@/phone-templates';
 import { useFocusEffect, Redirect, useRouter, useLocalSearchParams } from 'expo-router';
-import { ActionFooter, Button, ButtonRow, Divider, ErrorState, FieldError, FormSection, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading, TextField, useFooterLayout } from '@/components/ui';
+import { ActionFooter, Button, ButtonRow, Divider, ErrorState, FieldError, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading, TextField, useFooterLayout } from '@/components/ui';
 import { AccountLoadingScreen } from '@/components/account-loading-screen';
-import { ComposerTabBar } from '@/components/main-tab-bar';
 import { Bulletin, GalleryBack, Sticker } from '@/components/gallery-art';
 import { DoneButton, exitScreen } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
@@ -52,7 +51,8 @@ function samePrompts(left: Question[], right: Question[]) {
 
 function blankDraft(): RoundDraft {
   return {
-    title: '', questions: [], friendIds: [], groupIds: [], step: 'moment',
+    title: '', questions: [{ id: randomUUID(), prompt: 'Overall', position: 0 }], untouchedStarter: true,
+    friendIds: [], groupIds: [], step: 'moment',
     idempotencyKey: newIdempotencyKey(),
   };
 }
@@ -77,6 +77,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
   const { record, currentGrant } = useProductAnalytics();
   useFocusEffect(useCallback(() => { record('COMPOSER_OPEN'); }, [record]));
   const [draft, setDraft] = useState<RoundDraft>();
+  const fromComposer = useRef(false);
   const [choosingAudience, setChoosingAudience] = useState(false);
   const audienceFooterLayout = useFooterLayout({ minimumContentHeight: 300, scrollWithKeyboard: choosingAudience });
   const [showMomentErrors, setShowMomentErrors] = useState(false);
@@ -135,12 +136,6 @@ function RoundComposer({ accountId }: { accountId: string }) {
     return () => { editorVisit.current = undefined; };
   }, []));
 
-  useFocusEffect(useCallback(() => {
-    if (!choosingAudience) return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setChoosingAudience(false); return true; });
-    return () => sub.remove();
-  }, [choosingAudience]));
-
   useEffect(() => {
     let active = true;
     void readRoundDraft(accountId).then((saved) => {
@@ -170,6 +165,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
     const next = { ...current, ...change };
     const promptsChanged = !samePrompts(next.questions, current.questions);
     if (next.title !== current.title || promptsChanged) next.textRejected = false;
+    if (promptsChanged || change.selectedTemplateId) delete next.untouchedStarter;
     if (promptsChanged && !('sourceEditionId' in change)) {
       next.sourceEditionId = undefined;
       next.measurementRevision = undefined;
@@ -178,6 +174,17 @@ function RoundComposer({ accountId }: { accountId: string }) {
     void saveEdits(next);
   }, [restoringPhoto, saveEdits, showDraft]);
 
+  const closeAudience = useCallback(() => {
+    if (fromComposer.current) update({ step: 'moment' });
+    setChoosingAudience(false);
+  }, [update]);
+
+  useFocusEffect(useCallback(() => {
+    if (!choosingAudience) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { closeAudience(); return true; });
+    return () => sub.remove();
+  }, [choosingAudience, closeAudience]));
+
   const chooseTemplate = useCallback((template: Template) => {
     const current = currentDraft.current;
     if (!current || current.publishPending || publishingNow.current || pickingPhoto.current || finished.current) return;
@@ -185,7 +192,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
     if (!current.pendingPrompt?.trim() && samePrompts(current.questions, template.questions)) {
       update({ sourceEditionId, templateOriginId: sourceEditionId, selectedTemplateId: template.id });
       setDialog(undefined);
-    } else if (current.questions.length || current.pendingPrompt?.trim()) {
+    } else if ((!current.untouchedStarter && current.questions.length) || current.pendingPrompt?.trim()) {
       setDialog(template);
     } else {
       record('TEMPLATE_APPLIED');
@@ -301,6 +308,9 @@ function RoundComposer({ accountId }: { accountId: string }) {
       } catch (cause) {
         deleteDraftPhoto(photo);
         throw cause;
+      }
+      if (!current.title && !current.photoName && !restoreId && current.step === 'moment') {
+        requestAnimationFrame(() => { if (stillEditing()) titleField.current?.focus(); });
       }
       setUnsavedPhoto(undefined);
       setSendError(undefined);
@@ -421,7 +431,8 @@ function RoundComposer({ accountId }: { accountId: string }) {
     if (sessionId && isApiSessionCurrent(sessionId)) setDirectReceipt(round);
   }
 
-  function openAudience() {
+  function openAudience(direct = false) {
+    fromComposer.current = direct;
     setShowAudienceError(false);
     checkAudience();
     setChoosingAudience(true);
@@ -720,7 +731,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
     : { label: 'Choose a replacement photo', testID: testIds.draft.choosePhoto, onPress: () => pickPhoto(false) };
   const footer = step === 'send' ? <RoundSendFooter
     audience={draft.publishPending
-      ? <Button label="View audience" icon="lock-closed-outline" variant="ghost" disabled={busy} onPress={openAudience} />
+      ? <Button label="View audience" icon="lock-closed-outline" variant="ghost" disabled={busy} onPress={() => openAudience()} />
       : <Text style={styles.caption}>Private · {audienceDetail}</Text>}
     action={draft.textRejected ? { label: 'Edit title or questions', testID: testIds.draft.editMoment, onPress: () => update({ step: 'moment' }) }
       : replacePhoto || retryPhotoSave ? photoAction : { label: sendLabel, testID: testIds.draft.send, onPress: sendFromPreview }}
@@ -735,10 +746,10 @@ function RoundComposer({ accountId }: { accountId: string }) {
       : retryUpload ? 'Your photo and draft are saved. You can retry here.' : undefined}
   /> : undefined;
 
-  if (step === 'moment') return <>
-    <Screen tab accent="newRound" mainAccent>
+  if (step === 'moment') return (
+    <Screen accent="newRound" mainAccent>
       <QuestionEditor ref={editor} showErrors={showQuestionErrors} draft={draft} disabled={busy} scrollEnabled={!photoGesturing} onChange={update}
-        headerInputRefs={[titleField, captionField]} onQuestionFocus={collapsePhoto}
+        pinFooter selectStarter={draft.untouchedStarter} headerInputRefs={[titleField, captionField]} onQuestionFocus={collapsePhoto}
         header={<>
           {header}
           {saveWarning}
@@ -746,7 +757,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
           <View style={styles.momentSections}>
             <MomentFields title={title} image={displayedThumb}
               photoEditor={sourcePhoto && !publishPending ? <RoundPhotoEditor key={sourcePhoto.frame.sourceRevision}
-                ref={photoEditor} uri={sourcePhoto.uri} initialFrame={sourcePhoto.frame} initialOverlays={sourcePhoto.overlays}
+                ref={photoEditor} initiallyCollapsed uri={sourcePhoto.uri} initialFrame={sourcePhoto.frame} initialOverlays={sourcePhoto.overlays}
                 disabled={busy} onChange={updatePhotoEdits} onInteracting={setPhotoGesturing}
                 onChangePhoto={() => pickPhoto(false)} onTakePhoto={() => void pickPhoto(true)} captionRef={captionField} /> : undefined}
               uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback} preparing={preparingPhoto}
@@ -754,38 +765,33 @@ function RoundComposer({ accountId }: { accountId: string }) {
                 ? photoIssue : undefined}
               titleFeedback={draft.textRejected ? rejectedTextMessage : showMomentErrors ? titleIssue : undefined} busy={busy}
               setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} />
-            <View style={styles.questionsSection}>
-              <Divider />
-              <View style={styles.questionsHeading}>
-                <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
-                {!questions.length && !draft.pendingPrompt && <Text style={styles.caption}>Choose a set of prompts or write your own.</Text>}
-              </View>
-              <Button label="Use a template" icon="documents-outline" variant="secondary" disabled={busy || publishPending}
-                onPress={() => { collapsePhoto(); router.push({ pathname: '/templates', params: { picker: '1' } }); }} />
-            </View>
           </View>
+          <SectionHeading title="Questions" divided action={
+            <Button label="Templates" variant="ghost" disabled={busy || publishPending}
+              onPress={() => { collapsePhoto(); router.push({ pathname: '/templates', params: { picker: '1' } }); }} />
+          } />
         </>}
-        afterQuestions={<FormSection>
+        afterQuestions={<View>
+          <Divider />
           <RoundDeadlineField onOpen={collapsePhoto} value={draft.closesAt} durationMinutes={draft.votingDurationMinutes}
             error={deadlineError ?? (showMomentErrors ? closingIssue : undefined)}
             disabled={busy || publishPending} onChange={(closesAt, votingDurationMinutes) => {
               setDeadlineError(undefined);
               update({ closesAt, votingDurationMinutes });
             }} />
-        </FormSection>}
+        </View>}
         footer={<>
           <Button label="Choose friends" testID={testIds.draft.continue} disabled={busy || templateUnresolved}
             onPress={() => {
               if (!validateMoment()) return;
               finishEditingQuestions('send');
-              openAudience();
+              openAudience(true);
             }} />
         </>}
       />
       {templateDialog}
     </Screen>
-    <ComposerTabBar disabled={busy} />
-  </>;
+  );
 
   if (choosingAudience) {
     const { scrollFooter, measureViewport, measureFooter } = audienceFooterLayout;
@@ -813,8 +819,14 @@ function RoundComposer({ accountId }: { accountId: string }) {
       <KeyboardLayout>
         <View style={styles.audienceLayout} onLayout={measureViewport}>
           <RecipientPicker expanded friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
-            intro={<ScreenHeader banner="audience" title={draft.audienceReviewRequired ? 'Review audience' : 'Send to'} subtitle={title}
-              back={{ onPress: () => setChoosingAudience(false) }} />}
+            intro={<>
+              <ScreenHeader banner="audience" title={draft.audienceReviewRequired ? 'Review audience' : 'Send to'}
+                back={{ onPress: closeAudience }} />
+              <View style={[styles.photoChoice, styles.audiencePhoto]}>
+                {displayedThumb && <DraftPhotoPreview photo={displayedThumb} compact label="Selected round photo" />}
+                <Text style={styles.audienceTitle}>{title}</Text>
+              </View>
+            </>}
             header={<>
               {audienceIssue && <Notice message={audienceIssue}
                 action={audienceState === 'failed' ? { label: 'Check audience', onPress: checkAudience } : undefined} />}
@@ -916,17 +928,14 @@ function MomentFields({ title, image, photoEditor, uploaded, photoFeedback, phot
           <Text style={styles.photoLabel}>Round photo</Text>
         </View> : <Text style={styles.photoLabel}>Round photo (required)</Text>)}
         {photoFeedback}
-        {!photoEditor && <ButtonRow>
+        {!photoEditor && <View style={styles.photoActions}><ButtonRow>
           <Button testID={testIds.draft.choosePhoto} label={image || uploaded ? 'Change photo' : 'Choose photo'}
-            icon="images-outline" variant="secondary" disabled={busy} onPress={() => pickPhoto(false)} />
-          <Button label="Take photo" icon="camera-outline" variant="secondary" disabled={busy} onPress={() => pickPhoto(true)} />
-        </ButtonRow>}
-        <View style={styles.photoHelp}>
-          {photoRequiredError && <FieldError message={photoRequiredError} />}
-          <Text style={styles.caption}>Ask everyone in the photo before sharing.</Text>
-        </View>
+            icon="images-outline" variant="ghost" disabled={busy} onPress={() => pickPhoto(false)} />
+          <Button label="Take photo" icon="camera-outline" variant="ghost" disabled={busy} onPress={() => pickPhoto(true)} />
+        </ButtonRow></View>}
+        {photoRequiredError && <FieldError message={photoRequiredError} />}
       </View>
-      <TextField ref={titleRef} onFocus={onTitleFocus} testID={testIds.draft.title} label="Round title" required value={title} onChangeText={setTitle}
+      <TextField ref={titleRef} onFocus={onTitleFocus} testID={testIds.draft.title} label="What are we rating?" required value={title} onChangeText={setTitle}
         placeholder="Friday pizza night" maxLength={80} editable={!busy} error={titleFeedback} spaceAfter={false} />
     </>
   );
@@ -1000,15 +1009,16 @@ const useStyles = themedStyles((colors) => ({
   photoProgressOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' },
   loadingPhoto: { width: '100%', height: '100%', borderRadius: radius.surface },
   previewPhoto: { width: '100%', aspectRatio: roundPhotoAspectRatio, alignItems: 'center', justifyContent: 'center' },
-  momentSections: { gap: spacing.md },
+  momentSections: { gap: spacing.md, marginBottom: spacing.sm },
+  photoActions: { backgroundColor: colors.inset, borderRadius: radius.control, padding: spacing.xs },
   photoField: { gap: spacing.sm },
-  photoHelp: { gap: spacing.xs },
   photoChoice: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   photoLabel: { ...typography.caption, fontWeight: '700', color: colors.ink },
   selectedPhoto: { width: 76, height: 76, borderRadius: radius.control, overflow: 'hidden', backgroundColor: colors.inset, alignItems: 'center', justifyContent: 'center' },
   heading: { ...typography.heading, color: colors.ink },
   questionsSection: { gap: spacing.sm },
-  questionsHeading: { gap: spacing.xs, paddingTop: spacing.sm },
+  audienceTitle: { ...typography.heading, flex: 1, color: colors.ink },
+  audiencePhoto: { marginBottom: spacing.md },
   audienceLayout: { flex: 1 },
   measuredFooter: { flexShrink: 0 },
   audienceHeading: { ...typography.body, color: colors.ink, marginTop: spacing.sm },

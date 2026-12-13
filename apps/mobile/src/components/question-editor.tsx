@@ -3,7 +3,7 @@ import { AccessibilityInfo, type FlatList, Keyboard, type LayoutChangeEvent, Pla
 import { randomUUID } from 'expo-crypto';
 import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ActionFooter, Button, FieldError, FormField, IconButton, Input, KeyboardLayout } from '@/components/ui';
+import { ActionFooter, Button, FieldError, FormField, IconButton, Input, KeyboardLayout, useFooterLayout } from '@/components/ui';
 import { Dialog } from '@/components/dialog';
 import type { Question } from '@/api';
 import { appendPendingQuestion, maxQuestionLength, maxQuestions, pendingQuestionError, questionCountError, type QuestionDraft } from '@/question-draft';
@@ -23,10 +23,14 @@ type Props = {
   headerInputRefs?: RefObject<ComponentRef<typeof TextInput> | null>[];
   afterQuestions?: ReactNode;
   footer: ReactElement;
+  pinFooter?: boolean;
+  selectStarter?: boolean;
 };
 
-export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, headerInputRefs, onQuestionFocus, afterQuestions, footer, disabled = false, scrollEnabled }: Props) {
+export function QuestionEditor({ ref, showErrors = false, draft, onChange, header, headerInputRefs, onQuestionFocus, afterQuestions, footer, pinFooter, selectStarter, disabled = false, scrollEnabled }: Props) {
   const styles = useStyles();
+  const { scrollFooter, measureViewport, measureFooter } = useFooterLayout();
+  const pinned = pinFooter && !scrollFooter;
   const { top } = useSafeAreaInsets();
   const { questions, pendingPrompt = '' } = draft;
   const pendingError = pendingQuestionError(draft);
@@ -60,9 +64,14 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
   function revealFocusedHeaderInput({ nativeEvent: { layout: { height } } }: LayoutChangeEvent) {
     const shrinking = height > 0 && height < viewportHeight.current;
     viewportHeight.current = height;
+    if (shrinking) revealHeaderInput();
+  }
+
+  function revealHeaderInput() {
+    const height = viewportHeight.current;
     const input = headerInputRefs?.find(ref => ref.current?.isFocused())?.current;
     const headerView = listHeader.current;
-    if (!shrinking || !input || !headerView) return;
+    if (!height || !input || !headerView) return;
     // Measure against the list header once the keyboard has resized the viewport.
     input.measureLayout(headerView, (_x, y, _width, fieldHeight) => {
       if (viewportHeight.current !== height || !input.isFocused()) return;
@@ -100,87 +109,91 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
 
   return (
     <KeyboardLayout keyboardVerticalOffset={headerInputRefs ? top : undefined}>
-      <ReorderableList
-        ref={list}
-        data={questions}
-        keyExtractor={(question) => question.id}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        scrollEnabled={scrollEnabled}
-        onScrollToIndexFailed={({ index, averageItemLength }) => {
-          list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
-        }}
-        onLayout={headerInputRefs ? revealFocusedHeaderInput : undefined}
-        ListHeaderComponent={headerInputRefs ? <View ref={listHeader} collapsable={false}>{header}</View> : header}
-        ListHeaderComponentStyle={styles.header}
-        ListFooterComponent={<View style={[styles.footer, Boolean(afterQuestions) && styles.sectionedFooter]}>
-          <View style={styles.addControls}>
-            {editingPending || pendingPrompt ? <>
-              <FormField label="New question" error={addError} spaceAfter={false}>
-                <Input
-                  ref={pendingInput} onFocus={onQuestionFocus}
-                  accessibilityLabel="New question" invalid={Boolean(addError)} accessibilityHint={addError}
-                  editable={!disabled}
-                  value={pendingPrompt}
-                  onChangeText={(pendingPrompt) => onChange({ pendingPrompt })}
-                  onSubmitEditing={finishPending}
-                  placeholder="Add a question"
-                  maxLength={maxQuestionLength}
-                  returnKeyType="done"
-                />
-              </FormField>
-              <Button label="Add question" icon="add-outline" variant="secondary" onPress={finishPending} disabled={disabled} />
-            </> : <>
-              <Button label="Add a question" icon="add-outline" variant="secondary" onPress={addQuestion} disabled={disabled || questions.length >= maxQuestions} />
-              {addError && <FieldError message={addError} />}
-            </>}
-            {!addError && questions.length >= maxQuestions
-              ? <Text style={styles.limit}>You can add up to {maxQuestions} questions.</Text> : null}
-          </View>
-          {afterQuestions && <View style={styles.afterQuestions}>{afterQuestions}</View>}
-          <ActionFooter>{footer}</ActionFooter>
-        </View>}
-        onReorder={({ from, to }) => reorder(from, to)}
-        renderItem={({ item, index }) => (
-          <QuestionRow onFocus={onQuestionFocus}
-            inputRef={node => {
-              if (!node) { inputs.current.delete(item.id); return; }
-              inputs.current.set(item.id, node);
-              if (focusOnMount.current === item.id) {
-                focusOnMount.current = null;
-                requestAnimationFrame(() => node.focus());
-              }
-            }}
-            showErrors={showErrors}
-            disabled={disabled}
-            question={item}
-            index={index}
-            count={questions.length}
-            focus={() => inputs.current.get(item.id)?.focus()}
-            move={(step) => {
-              const next = index + step;
-              reorder(index, next);
-              requestAnimationFrame(() => list.current?.scrollToIndex({ index: next, viewPosition: 0.5, animated: false }));
-            }}
-            update={(prompt) => onChange({ questions: questions.map((question) => question.id === item.id ? { ...question, prompt } : question) })}
-            remove={() => {
-              const remaining = questions.filter((question) => question.id !== item.id);
-              onChange({ questions: remaining.map((question, position) => ({ ...question, position })) });
-              const next = remaining[Math.min(index, remaining.length - 1)];
-              requestAnimationFrame(() => {
-                const input = next && inputs.current.get(next.id);
-                if (input) AccessibilityInfo.sendAccessibilityEvent(input, 'focus');
-              });
-            }}
-          />
-        )}
-      />
+      <View style={styles.viewport} onLayout={pinFooter ? measureViewport : undefined}>
+        <ReorderableList
+          ref={list}
+          data={questions}
+          keyExtractor={(question) => question.id}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          scrollEnabled={scrollEnabled}
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+          }}
+          onLayout={headerInputRefs ? revealFocusedHeaderInput : undefined}
+          ListHeaderComponent={headerInputRefs ? <View ref={listHeader} collapsable={false} onLayout={pinFooter ? revealHeaderInput : undefined}>{header}</View> : header}
+          ListHeaderComponentStyle={styles.header}
+          ListFooterComponent={<View style={[styles.footer, !pinFooter && Boolean(afterQuestions) && styles.sectionedFooter]}>
+            <View style={styles.addControls}>
+              {editingPending || pendingPrompt ? <>
+                <FormField label="New question" error={addError} spaceAfter={false}>
+                  <Input
+                    ref={pendingInput} onFocus={onQuestionFocus}
+                    accessibilityLabel="New question" invalid={Boolean(addError)} accessibilityHint={addError}
+                    editable={!disabled}
+                    value={pendingPrompt}
+                    onChangeText={(pendingPrompt) => onChange({ pendingPrompt })}
+                    onSubmitEditing={finishPending}
+                    placeholder="Add a question"
+                    maxLength={maxQuestionLength}
+                    returnKeyType="done"
+                  />
+                </FormField>
+                <Button label="Add question" icon="add-outline" variant="secondary" onPress={finishPending} disabled={disabled} />
+              </> : <>
+                <Button label={pinFooter && questions.length ? 'Add another question' : 'Add a question'} icon="add-outline" variant={pinFooter ? 'ghost' : 'secondary'} onPress={addQuestion} disabled={disabled || questions.length >= maxQuestions} />
+                {addError && <FieldError message={addError} />}
+              </>}
+              {!addError && questions.length >= maxQuestions
+                ? <Text style={styles.limit}>You can add up to {maxQuestions} questions.</Text> : null}
+            </View>
+            {afterQuestions && <View style={styles.afterQuestions}>{afterQuestions}</View>}
+            {!pinned && <ActionFooter>{footer}</ActionFooter>}
+          </View>}
+          onReorder={({ from, to }) => reorder(from, to)}
+          renderItem={({ item, index }) => (
+            <QuestionRow selectStarter={selectStarter} onFocus={onQuestionFocus}
+              inputRef={node => {
+                if (!node) { inputs.current.delete(item.id); return; }
+                inputs.current.set(item.id, node);
+                if (focusOnMount.current === item.id) {
+                  focusOnMount.current = null;
+                  requestAnimationFrame(() => node.focus());
+                }
+              }}
+              showErrors={showErrors}
+              disabled={disabled}
+              question={item}
+              index={index}
+              count={questions.length}
+              focus={() => inputs.current.get(item.id)?.focus()}
+              move={(step) => {
+                const next = index + step;
+                reorder(index, next);
+                requestAnimationFrame(() => list.current?.scrollToIndex({ index: next, viewPosition: 0.5, animated: false }));
+              }}
+              update={(prompt) => onChange({ questions: questions.map((question) => question.id === item.id ? { ...question, prompt } : question) })}
+              remove={() => {
+                const remaining = questions.filter((question) => question.id !== item.id);
+                onChange({ questions: remaining.map((question, position) => ({ ...question, position })) });
+                const next = remaining[Math.min(index, remaining.length - 1)];
+                requestAnimationFrame(() => {
+                  const input = next && inputs.current.get(next.id);
+                  if (input) AccessibilityInfo.sendAccessibilityEvent(input, 'focus');
+                });
+              }}
+            />
+          )}
+        />
+        {pinned && <View onLayout={measureFooter}><ActionFooter pinned>{footer}</ActionFooter></View>}
+      </View>
     </KeyboardLayout>
   );
 }
 
-function QuestionRow({ inputRef, onFocus, showErrors, question, index, count, focus, move, update, remove, disabled }: {
+function QuestionRow({ selectStarter, inputRef, onFocus, showErrors, question, index, count, focus, move, update, remove, disabled }: {
   disabled: boolean;
+  selectStarter?: boolean;
   question: Question;
   inputRef: Ref<ComponentRef<typeof TextInput>>;
   onFocus?: () => void;
@@ -239,7 +252,7 @@ function QuestionRow({ inputRef, onFocus, showErrors, question, index, count, fo
 
   function changePrompt(prompt: string) {
     update(prompt);
-    if (length && !prompt.trim()) {
+    if (!selectStarter && length && !prompt.trim()) {
       Keyboard.dismiss();
       setDialog('remove');
     }
@@ -247,10 +260,10 @@ function QuestionRow({ inputRef, onFocus, showErrors, question, index, count, fo
 
   return (
     <>
-      <FormField label={label} error={error}>
+      <FormField label={label} error={error} spaceAfter={index < count - 1}>
         <View style={styles.inputRow}>
           <Input
-            ref={inputRef} onFocus={onFocus}
+            ref={inputRef} selectTextOnFocus={selectStarter} onFocus={onFocus}
             accessibilityLabel={label} accessibilityHint={error} invalid={Boolean(error)}
             value={question.prompt}
             editable={!disabled}
@@ -281,6 +294,7 @@ function QuestionRow({ inputRef, onFocus, showErrors, question, index, count, fo
 }
 
 const useStyles = themedStyles((colors) => ({
+  viewport: { flex: 1 },
   content: { paddingBottom: spacing.md },
   header: { paddingBottom: spacing.md },
   inputRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },

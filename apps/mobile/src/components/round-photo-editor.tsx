@@ -13,6 +13,7 @@ import { frameRectangles, homePosterCrop, photoPlacement, photoSizeAfterRotation
 import { adjustPhotoOverlay, maxOverlayText, maxPhotoOverlays, photoEmojis, photoStickers, photoTextColors,
   type PhotoOverlay, type PhotoTextAppearance } from '@/photo-overlays';
 import { photoOverlayAt } from '@/render-photo-overlays';
+import { useKeyboardVisible } from '@/use-keyboard-visible';
 import { testIds } from '@/test-ids';
 import { radius, spacing, themedStyles, typography } from '@/theme';
 
@@ -22,6 +23,7 @@ type Props = {
   ref?: Ref<RoundPhotoEditorHandle>;
   uri: string;
   initialFrame: PhotoFrame;
+  initiallyCollapsed?: boolean;
   initialOverlays?: PhotoOverlay[];
   disabled?: boolean;
   onChange: (frame: PhotoFrame, overlays: PhotoOverlay[]) => void;
@@ -55,7 +57,7 @@ const inkPalette = {
 };
 const textLooks = [...typeOptions, { key: 'italic', label: 'Italic' }] as const;
 
-export function RoundPhotoEditor({ ref, uri, initialFrame, initialOverlays = defaultLayers, disabled,
+export function RoundPhotoEditor({ ref, uri, initiallyCollapsed = false, initialFrame, initialOverlays = defaultLayers, disabled,
   onChange, onInteracting, onChangePhoto, onTakePhoto, captionRef }: Props) {
   const styles = useStyles();
   const { dimensions, imageError } = usePhotoSize(uri);
@@ -63,7 +65,8 @@ export function RoundPhotoEditor({ ref, uri, initialFrame, initialOverlays = def
   const [edits, setEdits] = useState<Edits>({ frame: initialFrame, layers: initialOverlays });
   const current = useRef(edits);
   const history = useRef<Edits[]>([]);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(initiallyCollapsed);
+  const typing = useKeyboardVisible(collapsed && initiallyCollapsed);
   const [canUndo, setCanUndo] = useState(false);
   const [mode, setMode] = useState<'draw' | 'text'>();
   const [menu, setMenu] = useState<'tools' | 'emoji'>();
@@ -313,12 +316,17 @@ export function RoundPhotoEditor({ ref, uri, initialFrame, initialOverlays = def
     },
   }));
 
-  if (collapsed && dimensions && crops) return <View style={styles.compact}>
-    <CropPreview uri={uri} dimensions={dimensions} crop={crops.thumb} detail={crops.detail} frame={frame}
-      overlays={layers} width={76} cornerRadius={radius.control} label="Selected round photo" />
-    <Button label="Edit photo" variant="secondary" icon="pencil-outline" disabled={disabled}
-      onPress={() => { Keyboard.dismiss(); setCollapsed(false); }} />
-  </View>;
+  if (collapsed && dimensions && crops) {
+    const compact = typing || !initiallyCollapsed || textWidth < 300 || !poster;
+    return <View onLayout={onLayout} style={compact ? styles.compact : styles.draftPreview}>
+      <CropPreview uri={uri} dimensions={dimensions} crop={compact ? crops.thumb : poster} detail={crops.detail} frame={frame}
+        overlays={layers} width={compact ? 76 : availableWidth - 2} cornerRadius={radius.control} label="Selected round photo" />
+      <View style={!compact && styles.editAction}>
+        <Button label="Edit photo" variant="secondary" icon="pencil-outline" disabled={disabled}
+          onPress={() => { Keyboard.dismiss(); setCollapsed(false); }} />
+      </View>
+    </View>;
+  }
 
   return <View style={styles.editor} onLayout={onLayout}>
     <View style={styles.heading}>
@@ -447,6 +455,8 @@ function Palette<Key extends string>({ colors, value, onChange, disabled }: {
 
 const useStyles = themedStyles(colors => ({
   editor: { gap: spacing.xs },
+  draftPreview: { alignItems: 'center' },
+  editAction: { position: 'absolute', end: spacing.sm, bottom: spacing.sm },
   compact: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.md },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: spacing.xs },
   actions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Platform, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import {
-  deadlineIssue, deadlineLabel, defaultVotingDurationMinutes, futureDeadlineMinute, isVotingDurationMinutes, localDateTimeValue, parseLocalDateTime,
+  deadlineIssue, deadlineLabel, durationLabel, defaultVotingDurationMinutes, futureDeadlineMinute, isVotingDurationMinutes, localDateTimeValue, parseLocalDateTime,
   splitVotingDuration, votingDurationFromParts,
 } from '@/round-deadline';
 import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
@@ -133,9 +133,8 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
   </View>;
 
   return <View style={styles.field}>
-    <Text style={styles.label}>Voting closes</Text>
-    <Button label={summary} accessibilityLabel={`Voting closes, ${summary}`} icon="time-outline"
-      variant="secondary" disabled={disabled} onPress={open} />
+    <Button label={value ? `Closes ${summary}` : `Closes in ${durationLabel(durationMinutes)}`} accessibilityLabel={`Voting closes, ${summary}`} icon="time-outline"
+      variant="ghost" disabled={disabled} onPress={open} />
     {error && <FieldError message={error} />}
     {mode && <Dialog title="Voting closes" onClose={() => setMode(undefined)}>
       <View style={styles.picker} onLayout={onLayout}>
@@ -191,7 +190,6 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
 
 const useStyles = themedStyles(colors => ({
   field: { gap: spacing.xs },
-  label: { ...typography.item, color: colors.ink },
   picker: { gap: spacing.md },
   hint: { ...typography.caption, color: colors.muted },
   units: { flexDirection: 'row', gap: spacing.sm },

@@ -74,7 +74,7 @@ function HomeScreen({ accountId }: { accountId?: string }) {
     void readRoundDraft(accountId).then(saved => {
       // The native picker saves an empty draft key before opening so it can recover a photo after relaunch.
       if (active && saved && (saved.publishPending || saved.title.trim() || saved.photoName || saved.assetId
-        || saved.questions.length || saved.pendingPrompt?.trim() || saved.friendIds.length || saved.groupIds.length
+        || (saved.questions.length && !saved.untouchedStarter) || saved.pendingPrompt?.trim() || saved.friendIds.length || saved.groupIds.length
         || saved.closesAt || saved.votingDurationMinutes !== undefined)) setDraft(saved);
     }).catch(() => {});
     return () => { active = false; };

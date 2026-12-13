@@ -124,20 +124,18 @@ function draft(v){
   '<div class="draft-canvas-previews">'+[['Thumbnail','square'],['Home poster','wide']].map(([label,shape])=>
    '<figure><img src="'+photo+'" class="'+shape+'" alt=""><figcaption>'+label+'</figcaption></figure>').join('')+'</div>'+
   '<span class="secondary draft-change-photo" aria-hidden="true">'+icon('photos')+'Change photo</span>'+
-  '<div class="draft-compact"><img src="'+photo+'" alt="Selected karaoke microphone photo">'+button(icon('edit')+'Edit photo','editPhoto','secondary')+'</div>'+
-  '<p class="hint">Ask everyone in the photo before sharing.</p></section>'
+  '<div class="draft-compact"><img src="'+photo+'" alt="Selected karaoke microphone photo">'+button(icon('edit')+'Edit photo','editPhoto','secondary')+'</div></section>'
   :'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><strong>Round photo</strong></div>';
- return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+photoSection+field('Round title',v.draftTitle,'draftTitle')+
- '<p class="section'+(v.gallery?' section-break':'')+'">Questions</p>'+(!v.draftPrompts.length?'<p class="sub">Choose a set of prompts or write your own.</p>':'')+
- button('Use a template','templates','secondary question-intro')+questionFields(v,'q',v.draftPrompts)+
- button('Add a question','add','secondary',v.draftPrompts.length>=10?'disabled':'')+
- (v.gallery?'<p class="section section-break">Voting closes</p>'+button(icon('time')+esc(closingLabel(v)),'openClosing','secondary closing-trigger'):'')+
- button('Choose friends','audience','primary',validDraft(v)?'':'disabled');
+ return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+photoSection+field('What are we rating?',v.draftTitle,'draftTitle')+
+ '<div class="hrow spaced section section-break">Questions'+button('Templates','templates','ghost draft-templates')+'</div>'+
+ questionFields(v,'q',v.draftPrompts)+button(v.draftPrompts.length?'Add another question':'Add a question','add','ghost',v.draftPrompts.length>=10?'disabled':'')+
+ (v.gallery?button(icon('time')+(v.roundDeadline?'Closes ':'Closes in ')+esc(closingLabel(v).replace(' after publication','')),'openClosing','ghost closing-trigger section-break'):'')+
+ '<div class="draft-next">'+button('Choose friends','audience','primary',validDraft(v)?'':'disabled')+'</div>';
 }
 const validDraft=v=>!!v.draftTitle.trim()&&v.draftPrompts.length>0&&v.draftPrompts.every(p=>p.trim());
 function audience(v){
  const section=v.gallery?'section section-break audience-heading':'section';
- return (v.gallery?banner('Send to','group-sticker'):title('Send to'))+'<p class="sub">'+esc(v.draftTitle)+'</p><p class="'+section+'">Saved groups</p>'+groupsFor(v).map((g,i)=>pickRow('g'+i,g.name,g.members.length+' members',v.chosen.has('g'+i))).join('')+'<p class="'+section+'">Friends</p>'+eligiblePeople(v).map((p,i)=>pickRow('p'+i,p,'',v.chosen.has('p'+i))).join('')+'<div class="form-actions"><p class="hint" aria-live="polite" data-total></p>'+button(sendLabel(v),'confirm','primary',unique(v).size?'':'disabled')+'</div>';
+ return (v.gallery?banner('Send to','group-sticker'):title('Send to'))+'<div class="hrow draft-recipient-title"><img src="'+photo+'" alt=""><strong>'+esc(v.draftTitle)+'</strong></div><p class="'+section+'">Saved groups</p>'+groupsFor(v).map((g,i)=>pickRow('g'+i,g.name,g.members.length+' members',v.chosen.has('g'+i))).join('')+'<p class="'+section+'">Friends</p>'+eligiblePeople(v).map((p,i)=>pickRow('p'+i,p,'',v.chosen.has('p'+i))).join('')+'<div class="form-actions"><p class="hint" aria-live="polite" data-total></p>'+button(sendLabel(v),'confirm','primary',unique(v).size?'':'disabled')+'</div>';
 }
 function sendLabel(v){const n=unique(v).size;return n?'Send to '+n+(n===1?' friend':' friends'):'Send round';}
 function total(v){return 'Private · '+unique(v).size+' selected';}
@@ -185,13 +183,14 @@ function render(v,focus=false){
 function go(v,s){if(v.stack.at(-1)!==s)v.stack.push(s);render(v,true);}
 function importPrompts(v,p){
  const idx=v.stack.lastIndexOf('draft');
- if(idx>=0&&v.draftPrompts.length&&!window.confirm('Replace the questions in this draft?'))return;
- v.draftPrompts=p.prompts.slice();
+ if(idx>=0&&!v.untouchedStarter&&v.draftPrompts.length&&!window.confirm('Replace the questions in this draft?'))return;
+ v.untouchedStarter=false;v.draftPrompts=p.prompts.slice();
  if(idx>=0)v.stack=v.stack.slice(0,idx+1);return go(v,'draft');
 }
 function handle(v,a){
  if(a.startsWith('question-')){
   const [,operation,prefix,number]=a.split('-');
+  if(prefix==='q')v.untouchedStarter=false;
   const questions=prefix==='q'?v.draftPrompts:v.templateQuestions;
   const index=Number(number), next=index+(operation==='up'?-1:1);
   if(operation==='remove')questions.splice(index,1);
@@ -239,7 +238,7 @@ function handle(v,a){
  else if(a.startsWith('group-')){v.pendingGroup=Number(a.slice(6));return go(v,'members');}
  else if(a==='import')return importPrompts(v,v.pack);
  else if(a==='save-name'){const n=v.el.querySelector('[data-field="editName"]').value.trim();const username=v.el.querySelector('[data-field="editUsername"]').value.trim().replace(/^@/,'').toLowerCase();if(!n||!/^\w{3,24}$/.test(username))return;v.name=n;v.username=username;return handle(v,'back');}
- else if(a==='add'){if(v.draftPrompts.length<10)v.draftPrompts.push('');render(v);const inputs=v.el.querySelectorAll('[data-field^="q-"]');return inputs[inputs.length-1].focus();}
+ else if(a==='add'){v.untouchedStarter=false;if(v.draftPrompts.length<10)v.draftPrompts.push('');render(v);const inputs=v.el.querySelectorAll('[data-field^="q-"]');return inputs[inputs.length-1].focus();}
  else if(a==='confirm'){if(!validDraft(v)||!unique(v).size)return;v.committed={title:v.draftTitle,to:[...unique(v)]};v.stack=['sent'];return render(v,true);}
  else if(a==='my-rounds'){v.homeTab=1;v.stack=['home'];return render(v,true);}
  else if(a==='requests'){v.friendsTab=1;return go(v,'friends');}
@@ -269,6 +268,7 @@ for(const v of views){
   if(pick){e.target.checked?v.chosen.add(pick):v.chosen.delete(pick);v.el.querySelector('[data-total]').textContent=total(v);const send=v.el.querySelector('[data-act="confirm"]');send.disabled=!unique(v).size;send.textContent=sendLabel(v);}
   if(pref!==undefined)v.pref[Number(pref)]=e.target.checked;
   if(field==='editName'||field==='editUsername'){v.el.querySelector('[data-act="save-name"]').disabled=!v.el.querySelector('[data-field="editName"]').value.trim()||!/^@?\w{3,24}$/.test(v.el.querySelector('[data-field="editUsername"]').value.trim());return;}
+  if(field?.startsWith('q-'))v.untouchedStarter=false;
   if(field==='draftTitle')v.draftTitle=e.target.value;
   if(field?.startsWith('q-')||field?.startsWith('templateQ-')){
    const [prefix,number]=field.split('-'), index=Number(number);

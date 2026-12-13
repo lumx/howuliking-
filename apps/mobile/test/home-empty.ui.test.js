@@ -193,6 +193,13 @@ test('My rounds skips a blank draft checkpoint reserved for picker recovery', as
   assert.equal(home.actions.has('Start a draft'), true);
 });
 
+test('a cancelled photo picker with only the default question does not create a Home draft', async () => {
+  await screen({ view: 'rounds', draft: { title: '', questions: [{ prompt: 'Overall' }],
+    untouchedStarter: true, friendIds: [], groupIds: [] } });
+  assert.equal(home.actions.has('Continue draft'), false);
+  assert.equal(home.actions.has('Start a draft'), true);
+});
+
 test('My rounds lets a host resume a saved draft and check an uncertain send', async () => {
   for (const publishPending of [false, true]) {
     for (const populated of [false, true]) {

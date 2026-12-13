@@ -79,7 +79,6 @@ jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => fixture.draft,
       await fixture.save?.(draft);
       fixture.saved = draft;
     }, clearRoundDraft: async id => { fixture.clearedDraft = id; }, deleteDraftPhoto: photo => { if (photo) fixture.deletedPhotos.push(photo.uri); }, copyDraftPhoto: async (_id, uri) => ({name: 'picked.jpg', uri}), draftPhoto: (_id, name) => name && name !== 'missing.jpg' ? {uri:'file:///' + name} : undefined }));
-jest.doMock("@/components/main-tab-bar", () => ({ ComposerTabBar: () => null }));
 jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
 
 jest.doMock("@/components/gallery-art", () => ({ Bulletin: () => null, GalleryBack: props => { fixture.back = props; return null; }, Sticker: () => null }));
@@ -113,7 +112,7 @@ jest.doMock("@/components/round-send-footer", () => ({ RoundSendFooter: props =>
 jest.doMock("@/components/ui", () => {
   const { createElement, Fragment, useEffect, useImperativeHandle, useState } = require("react");
   const container = ({children}) => children;
-  const Screen=container, ActionFooter=container, FormSection=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null, ScreenHeader=Header;
+  const Screen=container, ActionFooter=container, FormSection=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null, ScreenHeader=props=>{ if (props.title === 'Send to') fixture.back = props.back; return null; };
   function useFooterLayout({ minimumContentHeight = 144, scrollWithKeyboard = false } = {}) {
       const [viewport, setViewport] = useState(), [footer, setFooter] = useState(0);
       const [keyboard, setKeyboard] = useState(false);
@@ -135,7 +134,7 @@ jest.doMock("@/components/ui", () => {
       return null;
     }
   const FieldError = ({message}) => { fixture.errors.push(message); return null; };
-  return { Screen, ActionFooter, FormSection, ButtonRow, Divider: () => null, ErrorState, Header, ScreenHeader, KeyboardLayout: ({children, keyboardVerticalOffset}) => { fixture.keyboardOffset = keyboardVerticalOffset; return children; }, Notice: ({message, action}) => { if (action) fixture.noticeAction = action; if (message) fixture.errors.push(message); return null; }, useFooterLayout, ScrollScreen: ({children, footer}) => createElement(Fragment, null, children, footer), SectionHeading: ({action}) => action ?? null, Input, IconButton: props => { fixture.buttons.set(props.label, props); return null; }, FormField: ({children, error}) => createElement(Fragment, null, children, error && createElement(FieldError, {message:error})), TextField: props => {
+  return { Screen, ActionFooter, FormSection, ButtonRow, Divider: () => { fixture.text.push("divider"); return null; }, ErrorState, Header, ScreenHeader, KeyboardLayout: ({children, keyboardVerticalOffset}) => { fixture.keyboardOffset = keyboardVerticalOffset; return children; }, Notice: ({message, action}) => { if (action) fixture.noticeAction = action; if (message) fixture.errors.push(message); return null; }, useFooterLayout, ScrollScreen: ({children, footer}) => createElement(Fragment, null, children, footer), SectionHeading: ({title, divided, action}) => { if (title === "Questions") fixture.questionsDivided = divided; return action ?? null; }, Input, IconButton: props => { fixture.buttons.set(props.label, props); return null; }, FormField: ({children, error}) => createElement(Fragment, null, children, error && createElement(FieldError, {message:error})), TextField: props => {
       useImperativeHandle(props.ref, () => fixture.titleInput);
       fixture.fields.set(props.label,props);
       return props.error ? createElement(FieldError, {message:props.error}) : null;
@@ -217,7 +216,7 @@ test('Choose friends exposes missing round fields before changing steps', async 
   assert.equal(fixture.buttons.get('Choose friends').disabled, false);
   await act(async () => fixture.buttons.get('Choose friends').onPress());
   assert.deepEqual(fixture.errors, ['Choose or take a photo.', 'Enter a round title.', 'Add a question.']);
-  assert.equal(fixture.fields.get('Round title').error, 'Enter a round title.');
+  assert.equal(fixture.fields.get('What are we rating?').error, 'Enter a round title.');
   assert.equal(fixture.picker, undefined);
   assert.equal(fixture.uploads.length, 0);
 });
@@ -348,6 +347,40 @@ test('a missing saved photo continues to show one recovery message when validati
   assert.equal(fixture.picker, undefined);
 });
 
+test('a fresh round needs only a photo and title before choosing recipients', async () => {
+  await openDraft({}, {}, { draft: undefined });
+  assert.equal(fixture.saved, undefined);
+  assert.equal(fixture.questionsDivided, true);
+  assert.ok(fixture.text.includes('divider'));
+  await act(async () => fixture.buttons.get('Choose photo').onPress());
+  assert.equal(fixture.framing.initiallyCollapsed, true);
+  await act(async () => fixture.fields.get('What are we rating?').onChangeText('Pizza'));
+  assert.equal(fixture.saved.questions[0].prompt, 'Overall');
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  assert.deepEqual(fixture.picker.friendIds, []);
+  assert.deepEqual(fixture.picker.groupIds, []);
+  assert.equal(fixture.uploads.length, 0);
+});
+
+test('Back from recipients keeps the choices in the editable round', async () => {
+  await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', pendingPrompt: 'Taste' });
+  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  await act(async () => fixture.picker.setFriendIds(['friend']));
+  await act(async () => fixture.back.onPress());
+  assert.equal(fixture.saved.step, 'moment');
+  assert.deepEqual(fixture.saved.friendIds, ['friend']);
+  assert.equal(fixture.uploads.length, 0);
+});
+
+test('editing the starter removes its default status without a removal dialog', async () => {
+  await openDraft({}, {}, { draft: undefined });
+  await act(async () => fixture.questionInputs.get('Question 1')(''));
+  assert.equal(fixture.openDialog, undefined);
+  await act(async () => fixture.questionInputs.get('Question 1')('Taste'));
+  assert.equal(fixture.saved.untouchedStarter, undefined);
+  assert.equal(fixture.saved.questions[0].prompt, 'Taste');
+});
+
 test('Send round explains a missing audience and starts one valid round after selection', async () => {
   await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', pendingPrompt: 'How does it look?' });
   await act(async () => fixture.buttons.get('Choose friends').onPress());
@@ -424,8 +457,8 @@ test('a closing time in the past stays editable in the saved draft', async () =>
   const closesAt = '2000-01-01T12:00:00.000Z';
   await openDraft({ title: 'Pizza', photoName: 'pizza.jpg', closesAt,
     questions: [{ id: 'one', prompt: 'How does it look?' }] });
-  assert.deepEqual([...fixture.buttons.keys()].filter(label => ['Add a question', 'Voting closes', 'Choose friends'].includes(label)),
-    ['Add a question', 'Voting closes', 'Choose friends']);
+  assert.deepEqual([...fixture.buttons.keys()].filter(label => ['Add another question', 'Voting closes', 'Choose friends'].includes(label)),
+    ['Add another question', 'Voting closes', 'Choose friends']);
   await act(async () => fixture.buttons.get('Choose friends').onPress());
   await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
   assert.deepEqual(fixture.scrolls, [{ end: true, animated: false }]);
@@ -513,7 +546,7 @@ test('the send preview shows three stages and measured preparation and upload pr
 test('choosing a demo starter applies its questions without a live API session', async () => {
   const questions = [{ id: 'song', prompt: 'Song choice', position: 0 }];
   await openDraft({}, {}, {
-    params: { templateId: 't-1' },
+    draft: undefined, params: { templateId: 't-1' },
     session: { user: { id: 'account', username: 'test' }, sessionId: 'demo:me', demoMode: true },
     data: { templates: [{ id: 't-1', title: 'Karaoke', questions }] },
   });
@@ -535,7 +568,7 @@ test('a demo account can choose and save a framed photo locally', async () => {
   assert.deepEqual(fixture.uploads, []);
   assert.deepEqual(fixture.saved.photoFrame, frame);
   assert.equal(fixture.photoCollapses, 0);
-  fixture.fields.get('Round title').onFocus();
+  fixture.fields.get('What are we rating?').onFocus();
   assert.equal(fixture.photoCollapses, 1);
   assert.deepEqual(fixture.framing.initialFrame, frame);
 });

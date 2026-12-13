@@ -188,3 +188,8 @@ footer a{color:#27399c}
 .participation strong{font-size:24px;font-weight:800;letter-spacing:-1px;font-variant-numeric:tabular-nums}
 .participation span{font-size:13px;color:var(--sub)}
 .ticketfoot .participation{align-items:flex-end;text-align:right}
+
+.phone .draft-templates{width:auto;padding-inline:12px}
+.draft-next{position:sticky;bottom:0;background:var(--paper);padding-block:8px;border-top:1px solid var(--line)}
+.draft-recipient-title{gap:16px;margin-block:12px}
+.draft-recipient-title img{width:76px;aspect-ratio:1;object-fit:cover;border-radius:12px}

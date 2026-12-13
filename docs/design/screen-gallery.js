@@ -881,7 +881,7 @@ function setScreen(index,key){
    favouriteSort:1,searchSort:undefined,templateSortOpen:false,
    homeFilters:homeDefaults.map(filters=>({...filters})),homeSearches:['',''],homeFilterDraft:undefined,
    roundTimer:undefined,roundDeadline:undefined,closingChoice:undefined,hiddenHosted:new Set(),roundOptions:undefined,
-   groupName:key==='newGroup'?'':groups[0].name,groupEdits:new Set(key==='newGroup'?[]:groups[0].members),draftPrompts:[...prompts],
+   groupName:key==='newGroup'?'':groups[0].name,groupEdits:new Set(key==='newGroup'?[]:groups[0].members),draftPrompts:['Overall'],untouchedStarter:true,photoCollapsed:true,
    committed:key==='sent'?{title:'Friday night set',to:['Jules','Sam']}:null
  });
  if(key==='editTemplate'){v.personalTemplate=sampleEditTemplate;loadTemplateDraft(v,v.personalTemplate);}

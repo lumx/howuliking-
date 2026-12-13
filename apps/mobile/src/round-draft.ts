@@ -53,6 +53,7 @@ export async function clearPendingRoundUpload(accountId: string) {
 
 export type RoundDraft = QuestionDraft & {
   title: string;
+  untouchedStarter?: boolean;
   closesAt?: string;
   votingDurationMinutes?: number;
   photoName?: string;

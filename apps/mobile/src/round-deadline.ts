@@ -22,13 +22,16 @@ export function futureDeadlineMinute(minutesFromNow = 0, now = Date.now()) {
 export function deadlineLabel(value?: string, votingDurationMinutes = defaultVotingDurationMinutes) {
   if (value && Number.isFinite(Date.parse(value))) return formatVotingDeadline(new Date(value));
 
+  return `${durationLabel(votingDurationMinutes)} after publication`;
+}
+
+export function durationLabel(votingDurationMinutes = defaultVotingDurationMinutes) {
   const { days, hours, minutes } = splitVotingDuration(votingDurationMinutes);
-  const duration = [
+  return [
     days && `${days} ${days === 1 ? 'day' : 'days'}`,
     hours && `${hours} ${hours === 1 ? 'hour' : 'hours'}`,
     minutes && `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`,
   ].filter(Boolean).join(' ');
-  return `${duration} after publication`;
 }
 
 export function formatVotingDeadline(date: Date) {

@@ -203,8 +203,10 @@
 .joinposter{position:relative;background:var(--yellow);min-height:139px;border-radius:12px;border:1px solid #242029;overflow:hidden;padding:22px 15px;margin-bottom:18px;color:#211d13}
 .joinposter .sticker{width:80px;position:absolute;right:9px;bottom:-1px;transform:rotate(-11deg)}
 .draft-canvas-reference .draft-change-photo{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:0;color:var(--ink)}
-.draft-compact,.draft-canvas-reference.compact>:not(.draft-compact,:last-child){display:none}
-.compact .draft-compact{display:flex;align-items:center;gap:16px}
+.draft-compact,.draft-canvas-reference.compact>:not(.draft-compact){display:none}
+.compact .draft-compact{position:relative;display:flex;align-items:center;gap:16px}
+.compact .draft-compact img{width:100%;height:150px;aspect-ratio:auto}
+.compact .draft-compact .secondary{position:absolute;bottom:8px;right:8px}
 .draft-compact img{width:76px;aspect-ratio:1;object-fit:cover;border-radius:12px}
 .draft-compact .secondary{width:auto;margin:0}
 .draft-canvas-toolbar span{display:flex;align-items:center;gap:12px}

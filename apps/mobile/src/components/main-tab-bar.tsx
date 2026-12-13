@@ -5,7 +5,6 @@ import { I18nManager, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bannerFills, bannerInk, spacing, themedStyles, typography, useColors } from '@/theme';
 import { testIds } from '@/test-ids';
-import { useKeyboardVisible } from '@/use-keyboard-visible';
 
 const barGutter = 6;
 const labelScaleLimit = 1.8;
@@ -17,8 +16,8 @@ const destinations = [
 ] as const;
 type Destination = typeof destinations[number]['key'];
 
-function DestinationBar({ active, onPress, onLongPress, disabled = false }: {
-  active: Destination; onPress: (key: Destination) => void; onLongPress?: (key: Destination) => void; disabled?: boolean;
+function DestinationBar({ active, onPress, onLongPress }: {
+  active: Destination; onPress: (key: Destination) => void; onLongPress?: (key: Destination) => void;
 }) {
   const styles = useStyles();
   const colors = useColors();
@@ -29,7 +28,7 @@ function DestinationBar({ active, onPress, onLongPress, disabled = false }: {
     {destinations.map(({ key, label, icon, activeIcon, testID }) => {
       const selected = key === active;
       return <Pressable key={key} accessibilityRole="tab" testID={testID} accessibilityLabel={label}
-        accessibilityState={{ selected, disabled }} disabled={disabled} onPress={() => onPress(key)}
+        accessibilityState={{ selected }} onPress={() => onPress(key)}
         onLongPress={onLongPress && key !== 'newRound' ? () => onLongPress(key) : undefined}
         style={({ pressed }) => [styles.tab, pressed && styles.pressed]}>
         <View style={[styles.iconTile, selected && { backgroundColor: fills[key] }]}>
@@ -53,15 +52,6 @@ export function MainTabBar({ state, emitter, navigateToTab }: BottomTabBarProps)
   }} onLongPress={key => {
     const route = state.routes.find(item => item.name === key);
     if (route) emitter.emit({ type: 'tabLongPress', target: route.key });
-  }} />;
-}
-
-export function ComposerTabBar({ disabled }: { disabled: boolean }) {
-  const router = useRouter();
-  const keyboardVisible = useKeyboardVisible();
-  if (keyboardVisible) return null;
-  return <DestinationBar active="newRound" disabled={disabled} onPress={key => {
-    if (key !== 'newRound') router.dismissTo(key === 'profile' ? '/(tabs)/profile' : '/(tabs)');
   }} />;
 }
 
