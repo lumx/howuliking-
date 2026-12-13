@@ -60,7 +60,7 @@ public class RoundService {
                 b.id is not null as voted
             """;
     private static final String VISIBLE_ROUND = """
-                where r.id = :id and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id)
+                where r.id = :id and same_account_group(:viewer, r.owner_id) and r.status <> 'DELETED' and moderation_round_visible(r.id,r.asset_id)
                     and (r.owner_id = :viewer or (rr.status in ('INVITED', 'DECLINED')
                         and not exists (select 1 from blocks z
                             where (z.blocker_id = r.owner_id and z.blocked_id = :viewer)
@@ -117,7 +117,7 @@ public class RoundService {
     public List<UUID> queuedAudience(UUID owner, String title, List<String> questions, RecipientSelection selection,
             Boolean audienceConfirmed) {
         requireProfile(owner);
-        screening.checkText(ModerationRuleSurface.ROUND, title, String.join(" ", questions));
+        screening.checkText(ModerationRuleSurface.ROUND, questions, title);
         var confirmed = confirmedAudience(selection, audienceConfirmed);
         var recipients = eligible(owner, selection, null, null);
         requirePublicationAudience(recipients, confirmed);
@@ -142,7 +142,7 @@ public class RoundService {
             fingerprint = replay.fingerprint(fingerprint, requestedClose.toInstant().toString());
         if (votingDurationMinutes != null)
             fingerprint = replay.fingerprint(fingerprint, "votingDurationMinutes", votingDurationMinutes);
-        screening.checkText(ModerationRuleSurface.ROUND, title, String.join(" ", questions));
+        screening.checkText(ModerationRuleSurface.ROUND, questions, title);
         var existing = published(owner, key);
         if (existing.isPresent()) {
             return replayRound(owner, existing.get(), fingerprint);
@@ -163,7 +163,8 @@ public class RoundService {
         // commit; a block that won the lock is observed by the fresh recheck.
         UUID sourceAuthor = null;
         if (measure && request.getSourceEditionId() != null && request.getMeasurementRevision() != null)
-            sourceAuthor = jdbc.sql("select owner_id from moderation_visible_templates where id=:edition and listed")
+            sourceAuthor = jdbc.sql("select owner_id from moderation_visible_templates where id=:edition and listed and same_account_group(:host,owner_id)")
+                    .param("host", owner)
                     .param("edition", request.getSourceEditionId()).query(UUID.class).optional().orElse(null);
         locks.lockAll(owner, selectedAtSend == null ? candidates : selectedAtSend, sourceAuthor);
         // A replay can arrive while the original transaction still holds these locks.
@@ -584,7 +585,7 @@ public class RoundService {
     }
 
     private static final String ELIGIBLE = """
-                from active_profiles a join friendships f on f.friend_id = a.id and f.user_id = :owner
+                from active_profiles a join friendships f on f.friend_id = a.id and f.user_id = :owner and same_account_group(:owner, a.id)
                 where (
                     a.id = any(:friends) or exists (select 1 from friend_group_members m
                         join friend_groups g on g.id = m.group_id

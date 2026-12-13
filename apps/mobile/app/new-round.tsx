@@ -14,7 +14,7 @@ import { ComposerTabBar } from '@/components/main-tab-bar';
 import { Bulletin, GalleryBack, Sticker } from '@/components/gallery-art';
 import { DoneButton, exitScreen } from '@/components/done-button';
 import { Dialog } from '@/components/dialog';
-import { api, createApiConfiguration, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
+import { api, apiBaseUrl, createApiConfiguration, isApiSessionCurrent, newIdempotencyKey, type Question, type Template } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { QuestionEditor, type QuestionEditorFocus } from '@/components/question-editor';
 import { appendPendingQuestion, pendingQuestionError, questionDraftError } from '@/question-draft';
@@ -40,7 +40,7 @@ type SendError = { message: string; next: 'upload' | 'replace' | 'send'; outcome
 type PhotoError = { message: string; next?: 'retry' | 'settings' };
 type FramedPhoto = { uri: string; frame?: PhotoFrame; overlays?: PhotoOverlay[] };
 type TemplateRequest = { id: string; revision: number; status: 'resolved' | 'error' };
-const rejectedTextMessage = 'Edit the title or questions to focus on things and experiences.';
+const rejectedTextMessage = 'Edit the title or questions. Avoid threats, abuse and ranking people by their looks.';
 const sentStar = new Keyframe({
   0: { transform: [{ scale: 0.9 }, { rotate: '-6deg' }] },
   100: { transform: [{ scale: 1 }, { rotate: '0deg' }], easing: Easing.out(Easing.ease) },
@@ -420,7 +420,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
 
   async function publish(reviewedAudience = false) {
     const attempt = currentDraft.current && { ...currentDraft.current };
-    if (!sessionId || !attempt || background.pending || attempt.textRejected || photoBusy || pickingPhoto.current || publishingNow.current || finished.current) return;
+    if (!sessionId || !attempt || background.pending || attempt.photoRejected || attempt.textRejected || photoBusy || pickingPhoto.current || publishingNow.current || finished.current) return;
     if (attempt.audienceReviewRequired && !attempt.publishPending && !reviewedAudience) {
       openAudience();
       return;
@@ -528,13 +528,21 @@ function RoundComposer({ accountId }: { accountId: string }) {
       return;
     }
 
-    if (phase === 'sending' && problem.code === 'PHOTO_NOT_FOUND') {
+    if (phase === 'sending' && problem.code === 'PHOTO_FLAGGED') {
+      const next = { ...current, assetId: undefined, photoRejected: true, publishPending: false, publishRecipientIds: undefined };
+      showDraft(next);
+      await saveEdits(next);
+      return;
+    }
+    if (phase === 'sending' && (problem.code === 'PHOTO_NOT_FOUND' || problem.code === 'PHOTO_REUPLOAD_REQUIRED')) {
       const next = { ...current, assetId: undefined, publishPending: false, publishRecipientIds: undefined };
       showDraft(next);
       await saveEdits(next);
       const stillAvailable = Boolean(sourcePhoto || (detail && thumb));
       setSendError({
-        message: stillAvailable ? 'The upload expired. Retry using the saved photo.'
+        message: problem.code === 'PHOTO_REUPLOAD_REQUIRED'
+          ? stillAvailable ? 'Upload your saved photo again for safety checks.' : 'Choose a photo for safety checks.'
+          : stillAvailable ? 'The upload expired. Retry using the saved photo.'
           : 'The upload expired and the photo is no longer on this device. Choose a replacement below.',
         next: stillAvailable ? 'upload' : 'replace',
       });
@@ -601,7 +609,12 @@ function RoundComposer({ accountId }: { accountId: string }) {
           votingDurationMinutes={draft.votingDurationMinutes} sendProgress={photoProgress} />
         <View style={styles.sendActions}>
           <ActionFooter>
-            {progress?.error ? <Notice persistent tone={progress.outcome === 'unknown' ? 'info' : 'error'} message={progress.error} /> : null}
+            {progress?.error ? <Notice persistent tone={progress.outcome === 'unknown' ? 'info' : 'error'} message={progress.error}
+              action={progress.code === 'PHOTO_FLAGGED' || progress.code === 'TEXT_FLAGGED' ? {
+                label: 'Contact support', onPress: () => { void Linking.openURL(apiBaseUrl + '/support').catch(() => {
+                  setSendError({ message: 'Couldn’t open support. Visit ' + apiBaseUrl + '/support.', next: 'send' });
+                }); },
+              } : undefined} /> : null}
             {!photoProgress && progress?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{progress.message}</Text> : null}
             {sendError?.message ? <Notice tone="error" message={sendError.message} /> : null}
             {progress?.error && !progress.terminal && !progress.retryScheduled
@@ -612,7 +625,9 @@ function RoundComposer({ accountId }: { accountId: string }) {
               : progress?.code === 'ROUND_DEADLINE_PASSED' ? 'Edit closing time'
               : progress?.terminal ? 'Return to draft' : 'Cancel send'}
               variant="secondary" onPress={finishBackgroundDraft} />}
-            {!progress?.terminal && !progress?.cancelling ? <Text style={styles.note}>You can leave this screen while your round sends.</Text> : null}
+            {!progress?.terminal && !progress?.cancelling ? <Text style={styles.note}>{progress?.photoStage === 'checking'
+              ? 'Your round will send automatically if the checks pass. You can leave this screen.'
+              : 'You can leave this screen while your round sends.'}</Text> : null}
           </ActionFooter>
         </View>
       </ScrollScreen>
@@ -818,7 +833,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
         uploaded={Boolean(draft.assetId)} progress={preparingPhoto ? { label: 'Saving photo to draft…' } : undefined}
         sendProgress={stage && stage !== 'saving' ? { label: demoMode ? 'Saving demo round…'
           : stage === 'checking' ? 'Checking delivery…' : 'Sending round…',
-          stage: 'sending', ringPercent: 95 } : undefined}
+          stage: 'checking', ringPercent: 95 } : undefined}
         momentActions={<View style={styles.previewMediaActions}>
           {!draft.textRejected ? <Button testID={testIds.draft.editMoment} label="Edit round details" icon="pencil-outline" variant="ghost"
             onPress={() => update({ step: 'moment' })} disabled={busy || draft.publishPending} /> : null}

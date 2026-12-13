@@ -1,3 +1,4 @@
+import { isReviewAddress, validReviewPassword } from '@/store-review';
 import { clearPhoneTemplates } from './phone-templates';
 import 'react-native-url-polyfill/auto';
 import { PropsWithChildren, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -198,6 +199,12 @@ async function exchangeSessionToken(opaqueToken: string): Promise<KratosSession>
     throw new AuthError(response.status, 'The sign-in service returned an invalid session.');
   }
   const email = identityEmail(body, claims).toLowerCase();
+  if (isReviewAddress(email) || claims.store_review !== undefined) {
+    if (!isReviewAddress(email) || claims.store_review !== email || identity?.schema_id !== 'store-review'
+        || !Array.isArray(claims.review_password_at) || !claims.review_password_at.length) {
+      throw new AuthError(403, 'The review session is invalid.');
+    }
+  }
   const addresses = identity?.verifiable_addresses;
   return {
     opaqueToken,
@@ -301,11 +308,13 @@ type DeletionFlow = FlowRef & { freshSession?: KratosSession };
 
 async function verifyRefreshCode(flow: FlowRef, code: string, opaqueToken: string) {
   if (flow.verifiedToken) return flow.verifiedToken;
-  const { response, body } = await postFlow(`/self-service/login?flow=${encodeURIComponent(flow.id)}`, {
-    method: 'code', identifier: flow.email, code,
-  }, opaqueToken);
+  const review = isReviewAddress(flow.email);
+  const payload = review ? { method: 'password', identifier: flow.email, password: code }
+    : { method: 'code', identifier: flow.email, code };
+  const { response, body } = await postFlow(`/self-service/login?flow=${encodeURIComponent(flow.id)}`, payload, opaqueToken);
   if (!response.ok || typeof body.session_token !== 'string') {
     if ([400, 404, 410, 422].includes(response.status)) {
+      if (review) throw new CodeVerificationError('Check your reviewer password or restart verification.', false, true);
       throw new CodeVerificationError('That code is invalid or expired. Check it or request a new code.', false, true);
     }
     throw providerError(response, body);
@@ -695,6 +704,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
       const path = '/self-service/login/api?refresh=true';
       const flow = await getFlow(purpose ? `${path}&purpose=${purpose}` : path, current.opaqueToken);
       requireCurrent(expected);
+      if (isReviewAddress(email)) {
+        if (purpose) throw new Error('Review accounts have no delivery inbox.');
+        if (flow.refresh !== true) throw new Error('Your session expired. Sign in again.');
+        target.current = { id: flow.id, email };
+        return;
+      }
       if (purpose && flow.refresh !== true) throw new Error('Your session expired. Sign in again.');
       await submitCodeChallenge(`/self-service/login?flow=${encodeURIComponent(flow.id)}`,
         { method: 'code', identifier: email.toLowerCase() }, current.opaqueToken);
@@ -724,6 +739,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }
         const attempt = ++authAttempt.current;
         const address = nextEmail.trim().toLowerCase();
+        const review = isReviewAddress(address);
+        if (review && mode !== 'sign-in') throw new Error('Use Sign in for review accounts.');
         const path = `/self-service/${mode === 'sign-up' ? 'registration' : 'login'}`;
         const payload = mode === 'sign-up'
           ? { method: 'code', traits: { email: address } }
@@ -731,7 +748,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         try {
           const flow = await getFlow(`${path}/api`);
           if (attempt !== authAttempt.current) throw new Error('Your sign-in request changed. Try again.');
-          await submitCodeChallenge(`${path}?flow=${encodeURIComponent(flow.id)}`, payload, undefined, mode === 'sign-in');
+          if (!review) await submitCodeChallenge(`${path}?flow=${encodeURIComponent(flow.id)}`, payload, undefined, mode === 'sign-in');
           if (attempt !== authAttempt.current) throw new Error('Your sign-in request changed. Try again.');
           authFlow.current = { id: flow.id, email: address, mode };
         } catch (cause) {
@@ -750,22 +767,26 @@ export function SessionProvider({ children }: PropsWithChildren) {
           setSession('demo:me');
           return;
         }
-        if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
+        const review = isReviewAddress(address);
+        if (review && (mode !== 'sign-in' || !validReviewPassword(code))) throw new Error('Enter the reviewer password.');
+        if (!review && !/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
         const attempt = ++authAttempt.current;
         const expected = scope.current;
         const normalized = address.trim().toLowerCase();
         const flow = authFlow.current;
         if (!flow || flow.email !== normalized || flow.mode !== mode) {
-          throw new CodeVerificationError('Request a new code.');
+          throw new CodeVerificationError(review ? 'Restart reviewer sign-in.' : 'Request a new code.');
         }
         const isCurrent = () => attempt === authAttempt.current && scope.current === expected && !signingOut.current;
         if (!flow.verifiedToken) {
-          const payload = mode === 'sign-up'
+          const payload = review ? { method: 'password', identifier: normalized, password: code }
+            : mode === 'sign-up'
             ? { method: 'code', traits: { email: normalized }, code }
             : { method: 'code', identifier: normalized, code };
           const { response, body } = await postFlow(`/self-service/${mode === 'sign-up' ? 'registration' : 'login'}?flow=${encodeURIComponent(flow.id)}`, payload);
           if (!response.ok || typeof body.session_token !== 'string') {
             if ([400, 404, 410, 422].includes(response.status)) {
+              if (review) throw new CodeVerificationError('Check the reviewer email and password or restart sign-in.', false, true);
               throw new CodeVerificationError('That code is invalid or expired. Check it or request a new code.', false, true);
             }
             throw providerError(response, body);
@@ -775,6 +796,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         }
         try {
           const next = await exchangeSessionToken(flow.verifiedToken);
+          if (review && next.email !== normalized) throw new AuthError(403);
           await changeAuthSession(async () => {
             if (!await applySessionRef.current?.(next, isCurrent)) throw new Error('Sign-in changed.');
             authFlow.current = undefined;
@@ -783,9 +805,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
           if (!isCurrent()) throw new CodeVerificationError('Your sign-in request changed. Try again.');
           if (cause instanceof AuthError && [401, 403].includes(cause.status)) {
             authFlow.current = undefined;
-            throw new CodeVerificationError('Your sign-in session expired. Request a new code.');
+            throw new CodeVerificationError(review ? 'Restart reviewer sign-in.' : 'Your sign-in session expired. Request a new code.');
           }
-          throw new CodeVerificationError('Your code was accepted. Try continuing sign-in in a moment.', true);
+          throw new CodeVerificationError(review ? 'Try continuing sign-in in a moment.' : 'Your code was accepted. Try continuing sign-in in a moment.', true);
         }
       },
       async acceptTerms() {
@@ -818,6 +840,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setUser(saved);
       },
       async requestEmailChange(nextEmail) {
+        if (isReviewAddress(email) || isReviewAddress(nextEmail)) throw new Error('Review addresses cannot be changed.');
         const expected = requireCurrent(scope.current?.id === sessionId ? scope.current : null);
         const current = latestSession.current;
         if (!current || !email) throw new Error('Your session expired. Sign in again.');
@@ -989,8 +1012,10 @@ export function SessionProvider({ children }: PropsWithChildren) {
           if (!email || !sessionId || !currentSession || !currentScope || currentScope.id !== sessionId) {
             throw new Error('Your session expired. Sign in again.');
           }
-          if (!flow || flow.email !== email.toLowerCase()) throw new CodeVerificationError('Request a new deletion code.');
-          if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
+          if (!flow || flow.email !== email.toLowerCase()) throw new CodeVerificationError(isReviewAddress(email) ? 'Restart verification.' : 'Request a new deletion code.');
+          if (isReviewAddress(email)) {
+            if (!validReviewPassword(code)) throw new Error('Enter the reviewer password.');
+          } else if (!/^\d{6}$/.test(code)) throw new Error('Enter the six-digit code.');
           const token = await verifyRefreshCode(flow, code, currentSession.opaqueToken);
           try {
             requireCurrent(currentScope);
@@ -1011,7 +1036,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             if ((cause instanceof AuthError || cause instanceof ResponseError) &&
                 [401, 403].includes(cause instanceof AuthError ? cause.status : cause.response.status)) {
               deletionFlow.current = undefined;
-              throw new CodeVerificationError('This verification session expired. Request a new code.');
+              throw new CodeVerificationError(isReviewAddress(email) ? 'Restart verification.' : 'This verification session expired. Request a new code.');
             }
             throw new CodeVerificationError('Couldn’t confirm account deletion. Try again when you’re connected.', true);
           }

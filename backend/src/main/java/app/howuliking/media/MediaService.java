@@ -23,7 +23,7 @@ public class MediaService {
             select a.kind, a.approved_upload from media_assets a
             join accounts owner on owner.id = a.owner_id and owner.deleted_at is null and owner.suspended_at is null
             join accounts viewer on viewer.id = :viewer and viewer.deleted_at is null and viewer.suspended_at is null
-            where a.id = :asset and a.ready and moderation_asset_visible(a.id) and (
+            where a.id = :asset and same_account_group(:viewer, owner.id) and a.ready and moderation_asset_visible(a.id) and (
                 (a.kind = 'AVATAR' and not :thumbnail and owner.avatar_id = a.id and (
                     owner.id = :viewer or (
                         exists (select 1 from friendships f where f.user_id = :viewer and f.friend_id = owner.id)
@@ -56,6 +56,8 @@ public class MediaService {
     private final boolean observeOnly;
     @Value("${rating.moderation.async:false}")
     private boolean async;
+    @Value("${rating.moderation.pre-publish:false}")
+    private boolean prePublish;
 
     MediaService(JdbcClient jdbc, ObjectStore storage, TransactionTemplate transactions,
                  @Value("${rating.moderation.observe-only:false}") boolean observeOnly) {
@@ -66,9 +68,11 @@ public class MediaService {
     }
 
     public void requireOwnedPhoto(UUID owner, UUID assetId) {
-        // After a site restores enforcement, only the required OpenModerate verdicts authorize reuse.
+        // Observation or legacy uploads have no proof of passing the complete store beta policy.
         var verdict = jdbc.sql("""
                 select case
+                    when :prePublish then case when not moderation_flagged
+                        and moderation_result @> '{"version":2,"mode":"pre_publish"}'::jsonb then 'allow' else 'reupload' end
                     when :observe or moderation_result is null then 'allow'
                     when moderation_result #>> '{variants,main,openModerate,outcome}' = 'flag'
                       or moderation_result #>> '{variants,thumbnail,openModerate,outcome}' = 'flag' then 'flag'
@@ -79,7 +83,7 @@ public class MediaService {
                 from media_assets where owner_id = :owner and id = :id
                     and ready and moderation_asset_visible(id) and kind in ('LEGACY', 'ROUND') for update
                 """)
-                .param("observe", async || observeOnly).param("owner", owner).param("id", assetId)
+                .param("prePublish", prePublish).param("observe", async || observeOnly).param("owner", owner).param("id", assetId)
                 .query(String.class).optional().orElseThrow(MediaService::missing);
         if (verdict.equals("flag"))
             throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");

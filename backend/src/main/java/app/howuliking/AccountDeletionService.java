@@ -23,7 +23,7 @@ public class AccountDeletionService {
 
     @Transactional(timeout = 15)
     public void delete(UUID account) {
-        if (!CurrentAccount.hasFreshEmailCode(clock.instant())) {
+        if (!CurrentAccount.hasFreshAuthentication(clock.instant())) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "FRESH_CODE_REQUIRED", "Verify a new email code to delete your account.");
         }
         lockDeletion();

@@ -2,7 +2,7 @@
 
 Friends privately rate a shared experience. A host posts a photo, asks up to ten questions and invites friends to give each answer zero to five stars. For homemade pizza, try **Flavor**, **Crust** and **Would order again**.
 
-Rate things and experiences. Prohibit appearance rankings, humiliation and photos shared without permission. The invited beta is for adults. [Beta status](TODO.md#private-beta-follow-ups) · [iPhone qualification](TODO.md#deferred-iphone-checks)
+Rate things and experiences. In the 18+ invited beta, a host can also ask invited friends to score their own appearance in a solo photo. Keep those requests in private rounds. Prohibit rating anyone else’s appearance, comparisons between people, humiliation and photos shared without permission. [Beta status](TODO.md#private-beta-follow-ups) · [iPhone qualification](TODO.md#deferred-iphone-checks)
 
 ## Navigation
 

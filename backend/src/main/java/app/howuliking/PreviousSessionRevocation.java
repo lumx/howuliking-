@@ -21,7 +21,7 @@ public class PreviousSessionRevocation {
     }
 
     public void revoke(UUID target) {
-        if (!CurrentAccount.hasFreshEmailCode(clock.instant())) {
+        if (!CurrentAccount.hasFreshAuthentication(clock.instant())) {
             throw new ApiFailure(HttpStatus.FORBIDDEN, "FRESH_CODE_REQUIRED", "Sign in again to finish signing out.");
         }
         UUID account = CurrentAccount.id();

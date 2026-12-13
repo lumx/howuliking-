@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Linking, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams } from 'expo-router';
 import { clearPicker, pickForEditor, recoveredPhoto, type ProfilePickerDraft, type ProfilePickerScreen } from '@/picker-recovery';
-import { isApiSessionCurrent } from '@/api';
+import { apiBaseUrl, isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { CropPreview, PhotoFramingEditor, usePhotoSize } from '@/components/photo-framing-editor';
@@ -13,7 +13,7 @@ import { Button, ButtonRow, Notice, ScreenModal, useContentWidth } from '@/compo
 import { spacing, themedStyles, typography } from '@/theme';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { centeredPhotoFrame, frameRectangles, photoSizeAfterRotation, type PhotoFrame } from '@/photo-framing';
-import { discardUploadFiles, PhotoProcessingError, prepareUpload, processAvatar, type PreparedUpload } from '@/photo-uploads';
+import { discardUploadFiles, PhotoPendingError, PhotoProcessingError, prepareUpload, processAvatar, type PreparedUpload } from '@/photo-uploads';
 
 type AvatarSelection = { uri: string; key: string; frame?: PhotoFrame };
 type PendingAvatar = { uri: string; frame: PhotoFrame };
@@ -27,6 +27,8 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   const [selection, setSelection] = useState<AvatarSelection | null>();
   const [framing, setFraming] = useState<PendingAvatar>();
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [flagged, setFlagged] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const choosingNow = useRef(false);
   const uploaded = useRef<{ key: string; id: string }>(undefined);
@@ -72,6 +74,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     if (!sessionId || !owner || restoring || framing || choosingNow.current) return;
     choosingNow.current = true;
     setChoosing(true);
+    setFlagged(false);
     setError('');
     try {
       const result = await pickForEditor(owner, {
@@ -104,6 +107,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   function remove() {
     discardPrepared();
     setSelection(null);
+    setFlagged(false);
     setError('');
   }
 
@@ -120,7 +124,9 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
         }
         prepared.current = next;
       }
-      const id = await processAvatar(prepared.current, sessionId);
+      const id = await processAvatar(prepared.current, sessionId, () => {
+        if (activeKey.current === selection.key && isApiSessionCurrent(sessionId)) setChecking(true);
+      });
       if (activeKey.current !== selection.key || !isApiSessionCurrent(sessionId)) {
         throw new Error('The profile photo selection changed.');
       }
@@ -131,7 +137,11 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
       if (activeKey.current !== selection.key || !isApiSessionCurrent(sessionId)) throw cause;
       if (cause instanceof PhotoProcessingError) {
         discardPrepared();
-        setSelection({ ...selection, key: randomUUID() });
+        const rejected = cause.code === 'PHOTO_FLAGGED';
+        setFlagged(rejected);
+        setSelection(rejected ? undefined : { ...selection, key: randomUUID() });
+        setError(cause.message);
+      } else if (cause instanceof PhotoPendingError) {
         setError(cause.message);
       } else if (cause instanceof PhotoPreparationError) {
         discardPrepared();
@@ -147,7 +157,13 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
         }
       }
       throw cause;
+    } finally {
+      setChecking(false);
     }
+  }
+
+  function contactSupport() {
+    void Linking.openURL(apiBaseUrl + '/support').catch(() => setError('Couldn’t open support. Visit ' + apiBaseUrl + '/support.'));
   }
 
   async function describeSaveError(cause: unknown, fallback: string) {
@@ -161,7 +177,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   }
 
   return { avatarId: selection === null ? null : existingId, selection, sessionId, framing,
-    error, choosing: choosing || restoring || Boolean(framing), choose, remove, upload, describeSaveError,
+    error, checking, flagged, contactSupport, choosing: choosing || restoring || Boolean(framing), choose, remove, upload, describeSaveError,
     cancelFraming, applyFraming };
 }
 
@@ -197,7 +213,9 @@ export function ProfilePhotoField({ label, photo, disabled }: {
           </ButtonRow>
         </View>
       </View>
-      {photo.error ? <Notice message={photo.error} /> : null}
+      {photo.checking ? <Text accessibilityLiveRegion="polite" style={styles.hint}>Checking photo before saving…</Text> : null}
+      {photo.error ? <Notice message={photo.error} persistent={photo.flagged}
+        action={photo.flagged ? { label: 'Contact support', onPress: photo.contactSupport } : undefined} /> : null}
       {framing ? <ScreenModal onRequestClose={photo.cancelFraming}>
         <GestureHandlerRootView>
           <PhotoFramingEditor key={framing.frame.sourceRevision} mode="avatar" uri={framing.uri} initialFrame={framing.frame}

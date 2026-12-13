@@ -1,0 +1,128 @@
+{{- define "bench.clamavConfig" }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: clamav}
+data:
+  clamd.conf: |
+    Foreground yes
+    DatabaseDirectory /definitions
+    FailIfCvdOlderThan 7
+    SelfCheck 300
+    ConcurrentDatabaseReload no
+    TCPSocket 3310
+    EnableShutdownCommand no
+    EnableReloadCommand no
+    EnableStatsCommand no
+    TemporaryDirectory /tmp
+    MaxThreads 2
+    StreamMaxLength 1M
+    MaxScanTime 4000
+    AlertExceedsMax yes
+  freshclam.conf: |
+    Foreground yes
+    DatabaseDirectory /definitions
+    DatabaseMirror database.clamav.net
+    Checks 12
+{{- end }}
+{{- if and .Values.privateBetaModeration.prePublish (not .Values.production.secretsOnly) }}
+{{- if not (regexMatch "^[^/]+[.][^/]+/.+@sha256:[0-9a-f]{64}$" .Values.images.clamav) }}
+{{- fail "Pre-publication requires images.clamav pinned by registry digest" }}
+{{- end }}
+{{ include "bench.clamavConfig" . }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: clamav-definitions}
+spec:
+  {{- if eq .Values.environment "production" }}
+  storageClassName: howuliking-object-ssd
+  {{- end }}
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+{{- $ready := "(test -s /definitions/main.cvd || test -s /definitions/main.cld) && (test -s /definitions/daily.cvd || test -s /definitions/daily.cld)" }}
+{{- range $name := list "clamav" "freshclam" }}
+{{- $scan := eq $name "clamav" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $name }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: {{ $name }}}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+      annotations: {checksum/config: {{ include "bench.clamavConfig" $ | sha256sum | quote }}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: {{ $name }}
+          image: {{ $.Values.images.clamav | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          env: [{name: TZ, value: UTC}, {name: LC_ALL, value: C}]
+          {{- if $scan }}
+          command: ["sh", "-ec"]
+          args:
+            - |
+              until {{ $ready }}; do sleep 2; done
+              exec clamd --config-file=/config/clamd.conf
+          ports: [{name: scan, containerPort: 3310}]
+          startupProbe: {tcpSocket: {port: scan}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {tcpSocket: {port: scan}, periodSeconds: 5}
+          livenessProbe: {tcpSocket: {port: scan}, periodSeconds: 20, failureThreshold: 6}
+          resources: {requests: {cpu: 250m, memory: 1536Mi}, limits: {memory: 3Gi}}
+          {{- else }}
+          command: ["freshclam", "--daemon", "--config-file=/config/freshclam.conf"]
+          readinessProbe:
+            exec: {command: ["sh", "-ec", {{ $ready | quote }}]}
+            periodSeconds: 15
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 1536Mi}}
+          {{- end }}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: definitions, mountPath: /definitions, readOnly: {{ $scan }}}
+            - {name: temp, mountPath: /tmp}
+      volumes:
+        - {name: config, configMap: {name: clamav}}
+        - {name: definitions, persistentVolumeClaim: {claimName: clamav-definitions, readOnly: {{ $scan }}}}
+        - {name: temp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: clamav}
+spec:
+  type: ClusterIP
+  selector: {app: clamav}
+  ports: [{name: scan, port: 3310, targetPort: scan}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: clamav-private}
+spec:
+  podSelector: {matchLabels: {app: clamav}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {component: api}}}]
+      ports: [{protocol: TCP, port: 3310}]
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: freshclam-updates}
+spec:
+  podSelector: {matchLabels: {app: freshclam}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, 169.254.0.0/16]
+      ports: [{protocol: TCP, port: 443}]
+{{- end }}

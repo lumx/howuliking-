@@ -1,0 +1,64 @@
+<section th:fragment="settings" th:with="live=${betaSettings.settings}, draft=${settingsDraft}">
+    <div class="item-title">
+        <h1>Beta settings</h1>
+        <span class="badge tone-good" th:text="|Live revision ${betaSettings.revision}|"></span>
+    </div>
+    <p>Changes apply to future checks. Existing posts stay as they are.
+        <a href="/moderation-console/rules">Edit phrase rules</a> separately.</p>
+    <div class="actions rule-tools">
+        <a class="button" href="/moderation-console/settings">Reload live settings</a>
+        <a class="button" th:if="${betaSettings.revision > 0}" href="/moderation-console/settings?draft=previous">Load previous revision</a>
+        <a class="button" href="/moderation-console/settings?draft=defaults">Load defaults</a>
+    </div>
+    <p role="status" class="notice" th:if="${settingsSource != 'current'}"
+       th:text="${draft.equals(live) ? 'This draft matches the live settings.' : 'Unsaved changes are highlighted. Check them against the live values before saving.'}"></p>
+    <form method="post" th:action="@{/moderation-console/settings}">
+        <input type="hidden" name="revision" th:value="${betaSettings.revision}">
+        <section class="panel">
+            <h2>Wording rules</h2>
+            <p>Appearance scores are limited to adult hosts asking about themselves in a private round.
+                Comparisons between people and requests to score someone else remain prohibited.
+                Wording checks cannot verify age, identity or consent.</p>
+            <div class="settings-grid">
+                <label th:classappend="${draft.allowSelfRating != live.allowSelfRating} ? 'draft-change'">
+                    Private self-ratings
+                    <select name="selfRating">
+                        <option value="allow" th:selected="${draft.allowSelfRating}">Allow in private rounds</option>
+                        <option value="block" th:selected="${!draft.allowSelfRating}">Block everywhere</option>
+                    </select>
+                    <small class="muted" th:text="${live.allowSelfRating ? 'Live · Allow in private rounds' : 'Live · Block everywhere'}"></small>
+                </label>
+                <label th:classappend="${draft.insultScope != live.insultScope} ? 'draft-change'">
+                    Block targeted insults in
+                    <select name="insultScope">
+                        <option th:each="scope : ${scopes}" th:value="${scope.name()}" th:selected="${draft.insultScope == scope}"
+                                th:text="${scopeLabels.get(scope)}"></option>
+                    </select>
+                    <small class="muted" th:text="|Live · ${scopeLabels.get(live.insultScope)}|"></small>
+                </label>
+            </div>
+        </section>
+        <section class="panel">
+            <h2>Photo thresholds</h2>
+            <p>Enter a whole percentage from 1 to 100. A score at or above the cutoff blocks the upload.
+                Lower values block more. Leave a field blank to use only the provider’s decision.</p>
+            <p class="muted">For example, 75 blocks a score of 75% or higher. These extra checks use available OpenModerate scores
+                on round photos, thumbnails and profile photos. Provider flags, SingGuard and text checks still apply.</p>
+            <div class="settings-grid">
+                <label class="cutoff-field" th:each="category : ${categories}"
+                       th:with="current=${live.cutoffs.get(category)}, value=${draft.cutoffs.get(category)}"
+                       th:classappend="${current != value} ? 'draft-change'">
+                    <span><strong th:text="${#strings.replace(category, '_', ' ')}"></strong> (%)
+                        <small th:text="${current == null ? 'Live · Provider only' : 'Live · ' + current + '%'}"></small>
+                    </span>
+                    <input type="number" inputmode="numeric" min="1" max="100" step="1" placeholder="Auto"
+                           th:name="|limit_${category}|" th:value="${value}">
+                </label>
+            </div>
+        </section>
+        <div class="actions">
+            <button type="submit" name="action" value="preview">Review changes</button>
+            <button type="submit" class="primary" name="action" value="save">Save beta settings</button>
+        </div>
+    </form>
+</section>

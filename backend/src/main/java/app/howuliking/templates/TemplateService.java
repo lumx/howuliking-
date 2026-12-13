@@ -93,10 +93,10 @@ public class TemplateService {
             UUID source = jdbc.query("""
                     select t.id from templates t where t.id=? and (t.owner_id=? or exists
                       (select 1 from template_saves s where s.account_id=? and s.template_id=t.id)
-                      or (t.listed and not exists(select from moderation_holds h where h.surface='TEMPLATE' and h.target_id=t.id and h.revision=t.edit_revision) and exists(select 1 from active_profiles p where p.id=t.owner_id)
+                      or (t.listed and same_account_group(?, t.owner_id) and not exists(select from moderation_holds h where h.surface='TEMPLATE' and h.target_id=t.id and h.revision=t.edit_revision) and exists(select 1 from active_profiles p where p.id=t.owner_id)
                         and not exists(select 1 from blocks b where (b.blocker_id=? and b.blocked_id=t.owner_id)
                           or (b.blocked_id=? and b.blocker_id=t.owner_id)))) for key share
-                    """, (row, index) -> row.getObject(1, UUID.class), request.sourceId(), owner, owner, owner, owner)
+                    """, (row, index) -> row.getObject(1, UUID.class), request.sourceId(), owner, owner, owner, owner, owner)
                     .stream().findFirst().orElse(null);
             request = new TemplateRequest(request.name(), request.description(), request.questions(),
                     request.tagIds(), source, request.visibility());
@@ -171,6 +171,9 @@ public class TemplateService {
         if (contentChanged && shared) {
             var edited = get(owner, id);
             requirePrepared(edited);
+            if (staysListed && !visibilityChanged) {
+                screening.checkDiscover(edited.name(), edited.description(), edited.questions());
+            }
             if (textChanged && previous.shareId() != null && screening.observingText()) {
                 screening.recordText(ModerationRuleSurface.TEMPLATE, id, edited.questions(), edited.name(), edited.description());
             }
@@ -215,8 +218,7 @@ public class TemplateService {
         }
         var template = get(owner, id);
         if (template.borrowed()) throw new ApiFailure(HttpStatus.CONFLICT,"BORROWED_COPY","Customize this copy before sharing it.");
-        screening.checkText(ModerationRuleSurface.TEMPLATE, template.name(), template.description(),
-                String.join(" ", template.questions()));
+        screening.checkText(ModerationRuleSurface.TEMPLATE, template.questions(), template.name(), template.description());
         requirePrepared(template);
         if (template.shareId() != null) {
             return template;
@@ -275,6 +277,7 @@ public class TemplateService {
             throw new ApiFailure(HttpStatus.CONFLICT, "PROFILE_REQUIRED", "Finish setting up your profile to list a template.");
         }
         if (listed && (RoundText.isBlank(value.description()) || value.description().length()>160)) throw descriptionRequired();
+        if (listed) screening.checkDiscover(value.name(), value.description(), value.questions());
         if (value.listed() == listed) return value;
         jdbc.update("""
                 update templates set listed=?, first_listed_at=case when ? then coalesce(first_listed_at,now())
@@ -397,7 +400,7 @@ public class TemplateService {
                 || request.tagIds().stream().anyMatch(tag -> tag == null || tag.isBlank()))) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_TAG", "Choose up to three available tags.");
         }
-        screening.checkText(ModerationRuleSurface.TEMPLATE, request.name(),request.description(), String.join(" ", request.questions()));
+        screening.checkText(ModerationRuleSurface.TEMPLATE, request.questions(), request.name(), request.description());
     }
 
     private void prepare(String name, String description, List<String> questions) {

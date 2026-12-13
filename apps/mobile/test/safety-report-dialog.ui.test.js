@@ -65,3 +65,22 @@ test('one categorized report can be sent without entering any text', async () =>
     assert.deepEqual(calls, [['viewer', 'session', 'ACCOUNT', 'account', '', 'SAFETY_THREAT']]);
   } finally { await screen.close(); delete globalThis.fixture; }
 });
+
+test('child safety uses the urgent queue and keeps the photo context when the reason changes', async () => {
+  const calls = [];
+  const fixture = globalThis.fixture = { send: (...args) => calls.push(args), options: new Map() };
+  const screen = await mountProvider(SafetyReportDialog, () => null, {
+    type: 'PHOTO', target: 'photo', onClose() {}, onSent() {},
+  });
+  try {
+    await act(async () => fixture.options.get('Threat or immediate safety concern').onPress());
+    await act(async () => fixture.field.onChangeText('x'.repeat(fixture.field.maxLength)));
+    await act(async () => fixture.options.get('Child safety concern').onPress());
+    assert.equal(fixture.options.get('Threat or immediate safety concern').checked, false);
+    assert.equal(fixture.button.disabled, true);
+    assert.match(fixture.field.error, /Shorten/);
+    await act(async () => fixture.field.onChangeText(''));
+    await act(async () => fixture.button.onPress());
+    assert.deepEqual(calls, [['viewer', 'session', 'PHOTO', 'photo', 'Child safety concern · Round photo', 'SAFETY_THREAT']]);
+  } finally { await screen.close(); delete globalThis.fixture; }
+});

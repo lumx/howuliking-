@@ -149,7 +149,7 @@ def check_signin(image):
                    headers={"X-Session-Token": opaque}).json()["tokenized"]
         auth = {"Authorization": "Bearer " + jwt}
         http("opaque session denial", "GET", api, (401,), headers={"Authorization": "Bearer " + opaque})
-        http("fixture terms", "PUT", api + "/terms", (204,), headers=auth, json={"version": 1})
+        http("fixture terms", "PUT", api + "/terms", (204,), headers=auth, json={"version": 2})
         # Register cleanup before writing the profile so a later assertion cannot strand it.
         with ExitStack() as profile:
             profile.callback(http, "fixture account deletion", "DELETE", api, (204,), headers=auth)

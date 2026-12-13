@@ -24,7 +24,7 @@ jest.doMock("@howuliking/api-client", () => {
 jest.doMock("@/components/account-screen", () => ({ AccountScreen: ({ children }) => children }));
 jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
 jest.doMock("@/components/gallery-art", () => ({ GalleryBack: () => null, IdentityPoster: () => null }));
-jest.doMock("@/components/action-row", () => ({ ChoiceRow: () => null }));
+jest.doMock("@/components/action-row", () => ({ ChoiceRow: props => { fixture.choices?.set(props.label, props); return null; } }));
 jest.doMock("@/components/template-art", () => {
   const TemplateCover = () => null, TemplateThumbnail = TemplateCover, isFeaturedStarter = () => false;
   return { TemplateCover, TemplateThumbnail, isFeaturedStarter };
@@ -38,7 +38,7 @@ jest.doMock("@/components/template-tags", () => {
 });
 jest.doMock("@/components/ui", () => {
   const Screen = ({ children }) => children, ScrollScreen = Screen, KeyboardLayout = Screen, FormSection = Screen, ActionFooter = Screen, RowGroup = Screen;
-  const Notice = () => null, Divider = Notice, ErrorState = Notice, FieldError = Notice, OptionsButton = Notice;
+  const Notice = props => { if (props.message) fixture.notice = props.message; return null; }, Divider = () => null, ErrorState = Divider, FieldError = Divider, OptionsButton = Divider;
   return { Screen, ScrollScreen, ScreenModal: Screen, KeyboardLayout, FormSection, ActionFooter, RowGroup, Notice, Divider, ErrorState, FieldError, OptionsButton, Header: Notice, ScreenHeader: Notice, Segments: Notice, SearchEmpty: Notice, SearchField: Notice, iconButtonSize: 48, Button: props => { fixture.buttons.set(props.label, props); return null; }, TextField: props => { fixture.fields.set(props.label, props); return null; } };
 });
 jest.doMock("@/components/dialog", () => ({ Dialog: ({ children }) => children }));
@@ -52,10 +52,10 @@ jest.doMock("@/phone-templates", () => ({ readPhoneLibrary: () => ({ items: [...
 jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => fixture.draft }));
 jest.doMock("@/save-template", () => {
   class TemplateEditConflict extends Error {}
-  return { copyOrRetryTemplate: () => {}, createOrRetryTemplate: () => {}, TemplateEditConflict };
+  return { copyOrRetryTemplate: () => {}, createOrRetryTemplate: (client, input) => fixture.create?.(input), TemplateEditConflict };
 });
 jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({}), isApiSessionCurrent: () => true }));
-jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async error => ({ message: error.message }) }));
+jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async error => ({ message: error.message, code: error.code }) }));
 jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => ({ templates: [] }) }));
 jest.doMock("@/use-focused-action-scope", () => ({ useFocusedActionScope: () => ({ capture: () => () => true }) }));
 jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), useColors: () => ({}), listRowInsets: {}, spacing: {}, typography: {} }));
@@ -113,4 +113,31 @@ test('using a shared template dismisses to a composer with a fresh selection eac
     assert.deepEqual(routeCalls, ['template-1', 'template-2'].map(selection =>
       ['dismissTo', { pathname: '/new-round', params: { templateId: 'phone-copy', selection } }]));
   } finally { delete globalThis.fixture; }
+});
+
+test('Discover rejection keeps the template open for editing without changing visibility', async () => {
+  const submitted = [];
+  const fixture = globalThis.fixture = {
+    params: { fromDraft: '1' }, buttons: new Map(), choices: new Map(), fields: new Map(), nextId: 0,
+    session: { user: { id: 'owner' }, sessionId: 'session' }, router: {}, library: new Map(),
+    draft: { title: 'Karaoke', questions: [{ id: 'q', prompt: 'Sound?', position: 0 }] },
+    create(input) { submitted.push(input); throw Object.assign(new Error(), { code: 'TEXT_FLAGGED' }); },
+  };
+  const screen = await mountProvider(Templates, () => {});
+  try {
+    await act(async () => fixture.choices.get('Public directory').onPress());
+    await act(async () => fixture.fields.get('Short description').onChangeText('Fixture description'));
+    await act(async () => fixture.buttons.get('Save to public directory').onPress());
+    assert.match(fixture.notice, /can’t be listed in Discover/);
+    assert.equal(fixture.choices.get('Public directory').checked, true);
+    assert.equal(fixture.fields.get('Short description').value, 'Fixture description');
+    await act(async () => fixture.fields.get('Short description').onChangeText('Revised description'));
+    await act(async () => fixture.buttons.get('Save to public directory').onPress());
+    assert.deepEqual(submitted.map(input => [input.visibility, input.description]),
+      [['LISTED', 'Fixture description'], ['LISTED', 'Revised description']]);
+    await act(async () => fixture.choices.get('Anyone signed in with the link').onPress());
+    await act(async () => fixture.buttons.get('Save template').onPress());
+    assert.match(fixture.notice, /only in a private round/);
+    assert.equal(fixture.choices.get('Anyone signed in with the link').checked, true);
+  } finally { await screen.close(); delete globalThis.fixture; }
 });

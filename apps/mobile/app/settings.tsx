@@ -1,3 +1,4 @@
+import { isReviewAddress } from '@/store-review';
 import { useState } from 'react';
 import { useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
 import { CommonActions } from 'expo-router/react-navigation';
@@ -69,7 +70,7 @@ function SettingsContent() {
             onPress={() => verifyCurrentEmail(session.email!)} />
           {verification.error && <Notice message={verification.error} />}
         </> : null}
-        {session.email ? <ActionRow icon="mail-outline" label="Change email" onPress={() => open('/settings/email')} /> : null}
+        {session.email && !isReviewAddress(session.email) ? <ActionRow icon="mail-outline" label="Change email" onPress={() => open('/settings/email')} /> : null}
         <ActionRow icon="notifications-outline" label="Notification settings" onPress={() => open('/notifications')} />
         {hapticSettingsAvailable ? <ActionRow icon="vibrate" label="Haptic feedback" onPress={() => open('/settings/haptics')} /> : null}
       </RowGroup>

@@ -110,7 +110,7 @@
          th:if="${photo?.version != null or photo?.mode != null or text?.version != null}">
         <span th:if="${photoVersion != null}" th:text="|Photo evidence v${photoVersion}|"></span>
         <span th:if="${photoMode != null}"
-              th:text="|${photoVersion != null ? '· ' : ''}${photoMode == 'observe' ? 'Observation mode' : photoMode}|"></span>
+              th:text="|${photoVersion != null ? '· ' : ''}${photoMode == 'observe' ? 'Observation mode' : photoMode == 'pre_publish' ? 'Checked before sharing' : photoMode}|"></span>
         <span th:if="${textVersion != null}"
               th:text="|${photoVersion != null or photoMode != null ? '· ' : ''}Text evidence v${textVersion}|"></span>
     </div>

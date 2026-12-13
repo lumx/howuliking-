@@ -71,7 +71,7 @@ jest.doMock("@/round-upload", () => {
     }
   return { roundPhotoProgress: progress => progress?.photoStage && ({
       label: progress.message, percent: progress.percentPrepared ?? progress.percentUploaded,
-      stage: progress.photoStage === 'preparing' ? 'preparing' : 'sending',
+      stage: progress.photoStage === 'checking' ? 'checking' : progress.photoStage === 'preparing' ? 'preparing' : 'sending',
     }), useRoundUpload };
 });
 jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => fixture.draft, saveRoundDraft: async (_id, draft) => {
@@ -458,22 +458,42 @@ test('a failed cancellation is shown once by the upload provider', async () => {
   assert.ok(fixture.buttons.has('Check cancellation'));
 });
 
-test('the send preview shows two stages and measured preparation and upload progress', async () => {
+test('returning after a safety rejection keeps the questions and requires the right correction', async () => {
+  for (const [code, field] of [['PHOTO_FLAGGED', 'photoRejected'], ['TEXT_FLAGGED', 'textRejected']]) {
+    const questions = [{ id: 'song', prompt: 'Song choice', position: 0 }];
+    let dismissed = false;
+    const screen = await openDraft({ title: 'Karaoke', questions, step: 'send', photoName: 'draft.jpg' }, {
+      pending: true, progress: { code, error: 'Safety check failed', terminal: true },
+      cancel: async () => { dismissed = true; },
+    });
+    try {
+      assert.equal(fixture.noticeAction.label, 'Contact support');
+      await act(async () => fixture.buttons.get('Return to draft').onPress());
+      assert.equal(dismissed, true);
+      assert.equal(fixture.saved[field], true);
+      assert.equal(fixture.saved.title, 'Karaoke');
+      assert.deepEqual(fixture.saved.questions, questions);
+      assert.equal(fixture.uploads.length, 0);
+    } finally { await screen.close(); }
+  }
+});
+
+test('the send preview shows three stages and measured preparation and upload progress', async () => {
   for (const [progress, step, otherStep] of [
-    [{ photoStage: 'preparing', message: 'Preparing photo…', percentPrepared: 25 }, 1, 'Upload and send round. Waiting.'],
+    [{ photoStage: 'preparing', message: 'Preparing photo…', percentPrepared: 25 }, 1, 'Upload photo. Waiting.'],
     [{ photoStage: 'uploading', message: 'Uploading photo…', percentUploaded: 0 }, 2, 'Prepare photo. Complete.'],
     [{ photoStage: 'uploading', message: 'Uploading photo…', percentUploaded: 42 }, 2, 'Prepare photo. Complete.'],
     [{ photoStage: 'confirming', message: 'Waiting for upload confirmation…' }, 2, 'Prepare photo. Complete.'],
-    [{ photoStage: 'checking', message: 'Processing photo and sending round…' }, 2, 'Prepare photo. Complete.'],
+    [{ photoStage: 'checking', message: 'Checking photo before sharing…' }, 3, 'Prepare photo. Complete.'],
   ]) {
     const app = await openDraft({ title: 'Pizza', photoName: 'pizza.jpg' }, { pending: true, progress });
     try {
       const { message } = progress;
       const percent = progress.percentPrepared ?? progress.percentUploaded;
       const label = percent === undefined ? message : `${message} ${percent}%`;
-      const currentLabel = `Step ${step} of 2. ${message}`;
+      const currentLabel = `Step ${step} of 3. ${message}`;
       assert.ok(fixture.text.includes(label));
-      assert.equal(fixture.steps.size, 2);
+      assert.equal(fixture.steps.size, 3);
       assert.ok(fixture.steps.has(currentLabel));
       assert.ok(fixture.steps.has(otherStep));
       assert.deepEqual(fixture.steps.get(currentLabel), percent === undefined ? undefined : { min: 0, max: 100, now: percent });

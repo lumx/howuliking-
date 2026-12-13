@@ -77,6 +77,26 @@ class ModerationRuleCacheTest {
     }
 
     @Test
+    void settingsAndPhrasesPreserveOneAnotherAcrossRevisions() {
+        var rules = new ModerationTextRules(jdbc, new ObjectMapper(), ignored -> {}, null, true, false, true, 0);
+        var strict = new BetaModerationSettings(false, BetaModerationSettings.InsultScope.ALL, Map.of("suggestive", 70));
+        assertThat(rules.settings(null).settings()).isEqualTo(BetaModerationSettings.DEFAULTS);
+        transactions.executeWithoutResult(tx -> rules.activateSettings(OWNER, 0, strict));
+        assertThat(rules.photoPolicy(true).prohibited().test("Rate my face")).isTrue();
+        assertThat(rules.settings(0L).settings()).isEqualTo(BetaModerationSettings.DEFAULTS);
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx -> rules.activate(OWNER, draft())))
+                .isInstanceOf(ApiFailure.class);
+        transactions.executeWithoutResult(tx -> rules.activate(OWNER, draft().expectedRevision(1L)));
+        assertThat(rules.settings(null).settings()).isEqualTo(strict);
+        assertThatThrownBy(() -> transactions.executeWithoutResult(tx ->
+                rules.activateSettings(OWNER, 1, BetaModerationSettings.DEFAULTS))).isInstanceOf(ApiFailure.class);
+        transactions.executeWithoutResult(tx -> rules.activateSettings(OWNER, 2, BetaModerationSettings.DEFAULTS));
+        assertThat(rules.observe(ModerationRuleSurface.ROUND, List.of(), WORDING).result().getAction())
+                .isEqualTo(ModerationRuleAction.FLAG);
+        assertThat(rules.photoPolicy(true).prohibited().test("Rate my face")).isFalse();
+    }
+
+    @Test
     void preexistingJsonRulesLoadAndResponseEditsCannotChangeThePublicationCache() {
         UUID id = UUID.randomUUID();
         jdbc.sql("""
@@ -184,7 +204,7 @@ class ModerationRuleCacheTest {
         var queries = mock(JdbcClient.class, delegatesTo(jdbc));
         context.register(TransactionEvents.class, ModerationRuleInvalidation.class);
         context.registerBean(ModerationTextRules.class,
-                () -> new ModerationTextRules(queries, new ObjectMapper(), context, "", true, true, refreshMs));
+                () -> new ModerationTextRules(queries, new ObjectMapper(), context, "", true, true, false, refreshMs));
         context.registerBean(LettuceConnectionFactory.class,
                 () -> new LettuceConnectionFactory(redis.getHost(), redis.getMappedPort(6379)));
         context.registerBean(StringRedisTemplate.class,

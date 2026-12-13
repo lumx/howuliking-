@@ -83,26 +83,29 @@ class ApiDiagnosticsTest extends AppFlowFixture {
         performJson(post("/v1/templates").with(as(id)), """
                     {"name":"Karaoke","questions":["Stage presence"]}
                     """).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
+        jdbc.sql("update accounts set accepted_terms_version=1, accepted_terms_at=now() where id=:id")
+                .param("id", id).update();
+        http.perform(profile).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TERMS_REQUIRED"));
         performJson(put("/v1/me/terms").with(as(id)), """
-                    {"version":2}
-                    """).andExpect(status().isConflict());
+                    {"version":1}
+                    """).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TERMS_VERSION_CHANGED"));
         acceptTerms(id);
         acceptTerms(id);
-        http.perform(profile).andExpect(status().isOk()).andExpect(jsonPath("$.acceptedTermsVersion").value(1));
+        http.perform(profile).andExpect(status().isOk()).andExpect(jsonPath("$.acceptedTermsVersion").value(2));
         performJson(post("/v1/templates").with(as(id)), """
                     {"name":"Party","questions":["Rate my—face"]}
                     """).andExpect(status().is(422)).andExpect(jsonPath("$.code").value("TEXT_FLAGGED"));
         http.perform(get("/")).andExpect(status().isOk())
                 .andExpect(content().string(containsString("Rate things with friends")))
-                .andExpect(content().string(containsString("Operated by how u liking?")));
+                .andExpect(content().string(containsString("Get help or report a concern")));
         http.perform(get("/child-safety")).andExpect(status().isOk())
                 .andExpect(content().string(containsString("child sexual abuse and exploitation")))
                 .andExpect(content().string(containsString("href=\"/support\"")));
         http.perform(get("/terms")).andExpect(status().isOk())
-                .andExpect(content().string(containsString("Version 1")));
+                .andExpect(content().string(containsString("Version 2")));
         for (String page : new String[]{"/support", "/delete-account", "/privacy"}) {
             http.perform(get(page)).andExpect(status().isOk())
-                    .andExpect(content().string(containsString("TODO")))
+                    .andExpect(content().string(containsString("Email support is unavailable")))
                     .andExpect(content().string(org.hamcrest.Matchers.not(containsString("mailto:"))));
         }
         http.perform(get("/.well-known/assetlinks.json")).andExpect(status().isOk())

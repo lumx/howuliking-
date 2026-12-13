@@ -29,7 +29,15 @@ public final class CurrentAccount {
     }
 
     static boolean hasFreshEmailCode(Instant now) {
-        Object claim = jwt().getClaims().get("email_code_at");
+        return fresh(jwt().getClaims().get("email_code_at"), now);
+    }
+
+    static boolean hasFreshAuthentication(Instant now) {
+        return StoreReview.group(jwt()) == null ? hasFreshEmailCode(now)
+                : fresh(jwt().getClaims().get("review_password_at"), now);
+    }
+
+    private static boolean fresh(Object claim, Instant now) {
         if (!(claim instanceof List<?> timestamps)) return false;
         Instant earliest = now.minusSeconds(300);
         Instant latest = now.plusSeconds(30);

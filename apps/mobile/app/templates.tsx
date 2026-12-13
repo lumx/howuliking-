@@ -35,7 +35,7 @@ type PreviewState = { mode: 'library'; id: string } | {
 };
 const destinations = [
   { key: 'PHONE', label: 'On this phone', detail: 'Only on this device.' }, { key: 'PRIVATE', label: 'Private online', detail: 'Only you, on any signed-in device.' },
-  { key: 'LINK', label: 'Anyone signed in with the link', detail: 'Hidden from the public directory.' }, { key: 'LISTED', label: 'Public directory', detail: 'Others can find this template in Discover.' },
+  { key: 'LINK', label: 'Anyone signed in with the link', detail: 'Hidden from the public directory.' }, { key: 'LISTED', label: 'Public directory', detail: 'Anyone signed in can find this in Discover. Keep the wording respectful.' },
 ] as const;
 const tabs = [{ key: 'mine', label: 'My templates' }, { key: 'discover', label: 'Discover' }, { key: 'favourites', label: 'Favourites' }] as const;
 const emptyDraft: TemplateDraft = { title: '', description: '', tags: [], destination: 'PHONE', questions: [] };
@@ -297,6 +297,10 @@ function Library() {
         setError(missingRevision ? 'Review the latest version before saving. Your edits are still here.'
           : 'This template changed on another device. Your edits are still here.');
         void page.refresh();
+      } else if (failure.code === 'TEXT_FLAGGED' && draft.destination === 'LISTED') {
+        setError('This wording can’t be listed in Discover. Check the name, description and questions for insults, threats or ratings of people’s looks.');
+      } else if (failure.code === 'TEXT_FLAGGED' && draft.destination !== 'PHONE') {
+        setError('Edit the template before saving. Avoid threats and abuse. Ask for scores on your looks only in a private round.');
       } else setError(failure.message);
     } finally {
       busy.current = false;

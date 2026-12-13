@@ -29,7 +29,7 @@ class ProfileDirectory {
                 and sent.recipient_id = a.id and sent.status = 'PENDING'
             """;
     private static final String VISIBLE_TO_VIEWER = """
-            where a.id <> viewer.id
+            where a.id <> viewer.id and same_account_group(viewer.id, a.id)
               and not exists (select 1 from blocks b
                   where (b.blocker_id = viewer.id and b.blocked_id = a.id)
                      or (b.blocker_id = a.id and b.blocked_id = viewer.id))
@@ -85,7 +85,7 @@ class ProfileDirectory {
                    and (select count(*) from visible_sample) < 20 as needed
             ), fallback as (
                 select a.* from matching_profiles a cross join viewer
-                where (select needed from full_search) and a.id <> viewer.id
+                where (select needed from full_search) and a.id <> viewer.id and same_account_group(viewer.id, a.id)
                     and not exists (
                         select from (
                             select b.blocked_id as id from blocks b where b.blocker_id = viewer.id

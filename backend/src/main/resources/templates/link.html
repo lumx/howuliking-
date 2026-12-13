@@ -59,23 +59,101 @@
         .install { margin-top: .25rem; }
         footer { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: .5rem; }
         nav { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+        .site { max-width: 62rem; padding: 0 clamp(1.125rem, 5vw, 3rem) 2rem; }
+        .masthead, .contact { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1.25rem; }
+        .masthead { justify-content: space-between; border-bottom: 1px solid var(--line); padding-block: 1rem; }
+        .masthead .wordmark { font-size: 1.25rem; margin: 0; color: var(--ink); text-decoration: none; letter-spacing: -.04em; }
+        .masthead .wordmark span { display: inline-block; line-height: 1.45; text-align: center;
+            background: #ffe600; color: #18212d; min-width: 1.45em; border-radius: .4em; margin-left: .18em; }
+        .masthead nav, footer nav { font-size: .9375rem; }
+        .masthead nav a { color: var(--muted); text-decoration: none; }
+        .masthead nav a:hover, nav a[aria-current] { text-decoration: underline; color: var(--ink); }
+        .intro { max-width: 42rem; padding-top: clamp(2.25rem, 6vw, 4rem); }
+        .site h1 { font-size: clamp(2.2rem, 5vw, 3.5rem); letter-spacing: -.045em; line-height: 1.07; text-wrap: balance; }
+        .site .description { font-size: 1.125rem; line-height: 1.6; }
+        .operator { font-weight: 600; }
+        .contact { margin-top: 1.5rem; }
+        .contact p { margin: 0; color: var(--muted); user-select: all; }
+        .notice { border-left: .25rem solid var(--brand-gold); padding-left: 1rem; }
+        .reading { border-top: 1px solid var(--line); margin-top: 2rem; padding-top: 2rem;
+            display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 40rem); gap: clamp(2rem, 5vw, 5rem); }
+        .contents { display: block; position: sticky; top: 1rem; align-self: start;
+            max-height: calc(100vh - 2rem); overflow: auto; font-size: .9375rem; }
+        .contents a { display: block; min-height: 0; padding-block: .4rem; line-height: 1.4; text-decoration: none; }
+        .contents a:hover { text-decoration: underline; }
+        .contents strong { display: block; margin-bottom: .35rem; }
+        .reading section { margin: 0; scroll-margin-top: 1rem; }
+        .reading section + section { border-top: 1px solid var(--line); margin-top: 1.75rem; padding-top: 1.75rem; }
+        .reading h2 { font-size: 1.5rem; letter-spacing: -.025em; }
+        .reading section:target h2 { color: var(--action); }
+        .links { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; }
+        .mobile-index { display: none; }
+        @media (max-width: 46rem) {
+            .masthead { gap: .25rem 1rem; padding-block: .875rem; }
+            .masthead nav { gap: 1rem; }
+            .masthead nav a { min-height: 2.5rem; }
+            .reading { display: block; padding-top: 1.25rem; }
+            .contents { display: none; }
+            .mobile-index { display: block; margin-bottom: 1.5rem; }
+            summary { cursor: pointer; font-weight: 650; color: var(--action); }
+            .mobile-index nav { display: grid; padding-top: .5rem; }
+            .mobile-index nav a { min-height: 2.5rem; }
+        }
     </style>
 </head>
-<body>
+<body th:class="${sitePath != null ? 'site' : null}">
+    <header th:if="${sitePath != null}" class="masthead">
+        <a class="wordmark" href="/">how u liking<span>?</span></a>
+        <nav aria-label="Help and privacy">
+            <a href="/support" th:attr="aria-current=${sitePath == '/support' ? 'page' : null}">Support</a>
+            <a href="/privacy" th:attr="aria-current=${sitePath == '/privacy' ? 'page' : null}">Privacy</a>
+            <a href="/delete-account" th:attr="aria-current=${sitePath == '/delete-account' ? 'page' : null}">Delete account</a>
+        </nav>
+    </header>
     <main th:attr="data-privacy-ready=${privacyReady == true ? 'true' : null}">
-        <p class="wordmark">how u liking<span>?</span></p>
-        <h1 th:text="${heading}"></h1>
-        <p th:if="${description != null}" class="description" th:text="${description}"></p>
-        <p th:if="${operatorName != null}" th:text="|Operated by ${operatorName}|"></p>
-        <ol th:if="${questions != null}">
-            <li th:each="question : ${questions}" th:text="${question}"></li>
-        </ol>
-        <section th:each="section : ${sections}">
-            <h2 th:text="${section.heading}"></h2>
-            <p th:each="paragraph : ${section.paragraphs}" th:text="${paragraph}"></p>
-        </section>
-        <a th:if="${action != null}" class="action" th:href="${action}" th:text="${actionLabel}"
-            th:attr="data-export-open=${exportLink == true ? 'true' : null}"></a>
+        <div th:class="${sitePath != null ? 'intro' : null}">
+            <p th:if="${sitePath == null}" class="wordmark">how u liking<span>?</span></p>
+            <h1 th:text="${heading}"></h1>
+            <p th:if="${description != null}" class="description" th:text="${description}"></p>
+            <p th:if="${operatorName != null}" class="operator"
+               th:text="${sitePath == '/privacy' ? 'Data controller · ' + operatorName : 'Operated by ' + operatorName}"></p>
+            <p th:if="${privacyReady == false}" class="notice">This privacy notice is incomplete. Please wait for the full notice before joining the beta.</p>
+            <p th:if="${contactUnavailable == true}" class="notice">Email support is unavailable on this site. In-app options are listed below.</p>
+            <div th:if="${action != null}" class="contact">
+                <a class="action" th:href="${action}" th:text="${actionLabel}"
+                   th:attr="data-export-open=${exportLink == true ? 'true' : null}"></a>
+                <p th:if="${contactEmail != null}" th:text="${contactEmail}"></p>
+            </div>
+        </div>
+        <div class="reading" th:if="${sections != null}">
+            <nav class="contents" aria-label="On this page">
+                <strong>On this page</strong>
+                <a th:each="section : ${sections}" th:href="|#${section.id}|" th:text="${section.heading}"></a>
+            </nav>
+            <details class="mobile-index" th:if="${sections.size() > 4}">
+                <summary>On this page</summary>
+                <nav aria-label="On this page">
+                    <a th:each="section : ${sections}" th:href="|#${section.id}|" th:text="${section.heading}"></a>
+                </nav>
+            </details>
+            <div>
+                <section th:each="section : ${sections}" th:id="${section.id}">
+                    <h2 th:text="${section.heading}"></h2>
+                    <p th:each="paragraph : ${section.paragraphs}" th:text="${paragraph}"></p>
+                    <p class="links" th:if="${section.id == 'report' and sitePath == '/support'}">
+                        <a href="/child-safety">Child safety standards</a>
+                    </p>
+                    <p class="links" th:if="${section.id == 'data' or section.id == 'safety'}">
+                        <a href="/privacy">Privacy policy</a><a href="/delete-account">Request account deletion</a>
+                    </p>
+                    <p th:if="${section.id == 'retention'}"><a href="/delete-account">Request account deletion</a></p>
+                    <p th:if="${section.id == 'retained'}"><a href="/privacy#retention">More about data retention</a></p>
+                    <p th:if="${section.id == 'rights'}">
+                        <a href="https://aip.rks-gov.net/portali-i-ankesave/?aip_lang=en" rel="noreferrer">Contact Kosovo’s Information and Privacy Agency</a>
+                    </p>
+                </section>
+            </div>
+        </div>
         <p th:if="${installUrl != null}" class="install">
             <a th:href="${installUrl}">Install the app</a>, then go back to your message and tap the original link again.
         </p>

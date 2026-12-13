@@ -18,7 +18,7 @@ class MediaUploadJobTest {
         when(telemetry.measure(eq("photo.attempt"), isNull(), isNull(), any()))
                 .thenAnswer(call -> call.getArgument(3, Supplier.class).get());
         var job = new MediaUploadJob(uploads, null, null, null, null, null, null,
-                null, Clock.systemUTC(), telemetry, 1, true);
+                null, Clock.systemUTC(), telemetry, null, null, 1, true);
         var expired = OffsetDateTime.now().minusHours(1);
         var claim = new MediaUploads.Claim(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 null, expired, expired, 0, null, null);

@@ -1,3 +1,4 @@
+import { isReviewAddress } from '@/store-review';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import Constants from 'expo-constants';
 import { Redirect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -24,6 +25,7 @@ export default function SignIn() {
   const [admitted, setAdmitted] = useState(false);
   const registrationOpen = serverAdmission ? admitted : Constants.expoConfig?.extra?.registrationOpen === true;
   const [mode, setMode] = useState<AuthMode>('sign-in');
+  const review = isReviewAddress(email);
   const [error, setError] = useState('');
   const [emailError, setEmailError] = useState('');
   const emailRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -56,6 +58,10 @@ export default function SignIn() {
       requestAnimationFrame(() => emailRef.current?.focus());
       return;
     }
+    if (review && mode !== 'sign-in') {
+      setEmailError('Select Sign in instead for a review account.');
+      return;
+    }
     setError('');
     sendingNow.current = true;
     setSending(true);
@@ -65,7 +71,7 @@ export default function SignIn() {
     } catch (cause) {
       setError(isAuthRateLimit(cause)
         ? 'Too many code requests. Wait before requesting another.'
-        : 'Couldn’t send a code. Check your connection and try again.');
+        : review ? 'Couldn’t start reviewer sign-in. Try again.' : 'Couldn’t send a code. Check your connection and try again.');
     } finally {
       sendingNow.current = false;
       setSending(false);
@@ -94,7 +100,7 @@ export default function SignIn() {
       {redirect && <GalleryBack onPress={() => exitScreen(router)} />}
       <IdentityPoster />
       <Header title={mode === 'sign-in' ? 'Sign in' : 'Create an account'}
-        subtitle="We’ll email you a code to verify your address." />
+        subtitle={review ? "Continue with the password supplied for store review." : "We’ll email you a code to verify your address."} />
       <Button label="Privacy notice" variant="ghost" onPress={() => {
         void Linking.openURL(apiBaseUrl + '/privacy').catch(() => setError('Couldn’t open the privacy notice. Visit ' + apiBaseUrl + '/privacy.'));
       }} />
@@ -103,7 +109,7 @@ export default function SignIn() {
         returnKeyType="done" onSubmitEditing={continueWithEmail} editable={!sending} />
       <ActionFooter>
         <Notice message={codeRequestCoolingDown ? 'Wait before requesting another code.' : error} />
-        <Button testID={testIds.auth.requestCode} label={sending ? 'Sending…' : mode === 'sign-in' ? 'Email me a code' : 'Create account'}
+        <Button testID={testIds.auth.requestCode} label={review ? 'Continue' : sending ? 'Sending…' : mode === 'sign-in' ? 'Email me a code' : 'Create account'}
           onPress={continueWithEmail} disabled={sending || codeRequestCoolingDown} />
         {registrationOpen ? <Button label={mode === 'sign-in' ? 'Create an account' : 'Sign in instead'} variant="secondary"
           onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} /> : <Text style={styles.intro}>Sign in with your invited email address.</Text>}

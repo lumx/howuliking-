@@ -183,6 +183,13 @@
         .rule-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: .75rem; }
         .choice-list { display: flex; flex-wrap: wrap; gap: 0 1rem; }
         .rule-actions { margin-top: .75rem; }
+        .settings-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: .75rem; }
+        .cutoff-field { display: grid; grid-template-columns: 1fr 6rem; align-items: center; gap: .5rem;
+            border-top: 1px solid var(--line); padding-block: .7rem; margin: 0; }
+        .cutoff-field input { font-variant-numeric: tabular-nums; text-align: right; }
+        .cutoff-field small { display: block; color: var(--muted); }
+        .cutoff-field strong { text-transform: capitalize; }
+        .draft-change { border-inline-start: .2rem solid var(--accent); padding-inline-start: .65rem; }
         .rule-tools { margin-bottom: .85rem; }
         .rule-card { margin-top: 0; }
         .rule-card summary { width: auto; color: var(--ink); }
@@ -241,6 +248,7 @@
             <a href="/moderation-console/history" th:attr="aria-current=${history != null ? 'page' : null}">History</a>
             <a href="/moderation-console/quality" th:attr="aria-current=${quality != null ? 'page' : null}">Quality</a>
             <a href="/moderation-console/rules" th:if="${rulesEnabled != false}" th:attr="aria-current=${rules != null ? 'page' : null}">Rules</a>
+            <a href="/moderation-console/settings" th:if="${betaEnabled == true}" th:attr="aria-current=${betaSettings != null ? 'page' : null}">Beta settings</a>
             <a href="/moderation-console/gdpr"
                th:attr="aria-current=${exports != null or gdprSupport != null or gdprErasure != null ? 'page' : null}">GDPR</a>
             <a class="sign-out" href="/cdn-cgi/access/logout">Sign out</a>
@@ -371,6 +379,9 @@
                  th:alt="${photoThumbnail ? 'Thumbnail preview' : 'Main photo preview'}">
         </div>
     </section>
+    <th:block th:if="${betaSettings != null}">
+        <section th:replace="~{moderation-settings :: settings}"></section>
+    </th:block>
     <th:block th:if="${rules != null}">
         <section th:replace="~{moderation-rules :: editor}"></section>
     </th:block>

@@ -23,6 +23,7 @@ import app.howuliking.ApiFailure;
 import app.howuliking.BetaTelemetry;
 import app.howuliking.generated.model.MediaUploadFile;
 import app.howuliking.generated.model.MediaUploadKind;
+import app.howuliking.generated.model.ModerationPhotoEvidence;
 import app.howuliking.generated.model.MediaUploadStatus.StatusEnum;
 import app.howuliking.media.MediaStorageConfiguration.ObjectStore;
 import app.howuliking.media.MediaUploads.Claim;
@@ -30,6 +31,7 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -58,6 +60,8 @@ class MediaUploadJob {
     private final boolean observeOnly;
     @Value("${rating.moderation.async:false}")
     private boolean async;
+    private final PrePublishChecks checks;
+    private final PhotoMalwareScanner scanner;
     private final Semaphore slots;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final AtomicBoolean cleaning = new AtomicBoolean();
@@ -65,10 +69,12 @@ class MediaUploadJob {
 
     MediaUploadJob(MediaUploads uploads, ObjectStore storage, StagingCleanup stagingCleanup, ContentScreeningService screening,
                    ShadowModeration shadow, VisualShadow visualShadow, PublicationModerationService publicationModeration,
-                   JdbcClient jdbc, Clock clock, BetaTelemetry telemetry,
-                   @Value("${rating.photo-workers}") int workers,
+                   JdbcClient jdbc, Clock clock, BetaTelemetry telemetry, PrePublishChecks checks,
+                   PhotoMalwareScanner scanner, @Value("${rating.photo-workers}") int workers,
                    @Value("${rating.moderation.observe-only:false}") boolean observeOnly) {
         if (workers < 1 || workers > 64) throw new IllegalArgumentException("RATING_PHOTO_WORKERS must be 1 to 64");
+        this.checks = checks;
+        this.scanner = scanner;
         this.observeOnly = observeOnly;
         this.uploads = uploads;
         this.storage = storage;
@@ -172,7 +178,7 @@ class MediaUploadJob {
             } catch (IOException failure) {
                 throw new IllegalStateException("Unable to create private photo workspace", failure);
             }
-            boolean deriveThumbnail = round && (async || observeOnly || input.getThumbnailCrop() != null);
+            boolean deriveThumbnail = round && (checks.enabled() || async || observeOnly || input.getThumbnailCrop() != null);
             Path detail = work.resolve("detail.jpg");
             Path thumbnail = round ? work.resolve("thumbnail.jpg") : null;
             var detailLimit = PreparedJpeg.detail(round);
@@ -184,17 +190,30 @@ class MediaUploadJob {
             }
             if (deriveThumbnail) {
                 RoundThumbnail.write(detailLimit.readForThumbnail(detail), input.getThumbnailCrop(), thumbnail);
+                scan(thumbnail);
             } else {
                 detailLimit.validate(detail);
             }
             boolean sameImage = hasSubmittedThumbnail && !deriveThumbnail && sameDescriptor(input.getDetail(), input.getThumbnail());
-            if (!async && !observeOnly && !passesRequiredChecks(claim, payload, detail, thumbnail, sameImage)) return;
+            ModerationPhotoEvidence evidence;
+            if (checks.enabled()) {
+                var progress = checks.check(detail, thumbnail, payload.progress());
+                evidence = progress.approval(round);
+                if (evidence == null) {
+                    telemetry.count("rating.photo.jobs", "retry");
+                    uploads.retryChecks(claim, delay(claim), progress);
+                    return;
+                }
+            } else {
+                if (!async && !observeOnly && !passesRequiredChecks(claim, payload, detail, thumbnail, sameImage)) return;
+                evidence = async || observeOnly ? PhotoObservationJob.pending(round) : null;
+            }
             if (!uploads.reserveApprovedObject(claim, round)) return;
             storage.putApproved(claim.token(), false, detail);
             if (round) storage.putApproved(claim.token(), true, thumbnail);
 
             telemetry.measure("photo.publish", () -> {
-                uploads.publish(claim, payload, async || observeOnly ? PhotoObservationJob.pending(round) : null);
+                uploads.publish(claim, payload, evidence);
                 return null;
             });
         } catch (ApiFailure failure) {
@@ -257,6 +276,23 @@ class MediaUploadJob {
         }
         byte[] actual = storage.readStaging(id, thumbnail, length, destination);
         if (!MessageDigest.isEqual(actual, expected)) throw PreparedJpeg.invalid();
+        scan(destination);
+    }
+
+    private void scan(Path path) {
+        if (!checks.enabled()) return;
+        var verdict = telemetry.measure("photo.malware", () -> scanner.scan(path));
+        switch (verdict) {
+            case CLEAN -> telemetry.count("rating.photo.malware", "clean");
+            case FLAGGED -> {
+                telemetry.count("rating.photo.malware", "flagged");
+                throw new ApiFailure(HttpStatus.UNPROCESSABLE_CONTENT, "PHOTO_FLAGGED", "Choose a different photo.");
+            }
+            case UNAVAILABLE -> {
+                telemetry.count("rating.photo.malware", "unavailable");
+                throw new IllegalStateException("Private photo scanner unavailable");
+            }
+        }
     }
 
     private ImageObservation moderate(Path path) {

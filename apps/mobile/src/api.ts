@@ -49,7 +49,7 @@ export function isApiSessionCurrent(sessionId: string) {
 }
 
 export type Question = { id: string; prompt: string; position: number };
-export const termsVersion = 1;
+export const termsVersion = 2;
 export const usernamePattern = /^[a-zA-Z0-9_]{3,24}$/;
 export const usernameHint = '3–24 letters, numbers, or underscores.';
 export type Person = {

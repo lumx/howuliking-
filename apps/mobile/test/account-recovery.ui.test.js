@@ -1,3 +1,4 @@
+/* global jest, test, expect, fixture, Buffer */
 import assert from 'node:assert/strict';
 
 import { act } from 'react';
@@ -31,7 +32,7 @@ jest.doMock("expo-secure-store", () => ({
 }));
 jest.doMock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 jest.doMock("expo/fetch", () => ({ fetch: (...args) => fixture.fetch(...args) }));
-jest.doMock("@/api", () => ({ termsVersion: 1, newIdempotencyKey: () => "", setApiAuthAdapter: () => () => {}, api: { me: () => fixture.profile, deleteAccount: (...args) => fixture.deleteAccount(...args), requestDataExport: (...args) => fixture.requestDataExport(...args), revokeSession: async () => { fixture.revoked = true; }, revokePreviousSession: (...args) => fixture.recover(...args) } }));
+jest.doMock("@/api", () => ({ termsVersion: 2, newIdempotencyKey: () => "", setApiAuthAdapter: () => () => {}, api: { me: () => fixture.profile, acceptTerms: () => fixture.acceptTerms(), deleteAccount: (...args) => fixture.deleteAccount(...args), requestDataExport: (...args) => fixture.requestDataExport(...args), revokeSession: async () => { fixture.revoked = true; }, revokePreviousSession: (...args) => fixture.recover(...args) } }));
 jest.doMock("@/media", () => ({ clearAuthenticatedImageCache: () => {} }));
 jest.doMock("@/push", () => ({ clearDeletedPushDevices: async () => {}, unregisterPushDevice: async () => fixture.pushCleanup }));
 jest.doMock("@/pending-invites", () => ({ inviteStoragePrefix: () => "" }));
@@ -58,7 +59,7 @@ async function openAccount() {
     recover: jest.fn(),
     email: oldEmail,
     verified: true,
-    profile: { id: account, username: 'sample', displayName: 'Sample' },
+    profile: { id: account, username: 'sample', displayName: 'Sample', acceptedTermsVersion: 1 },
     currentChecks: 0,
     settingsWrites: 0,
     verificationWrites: 0,
@@ -78,10 +79,14 @@ async function openAccount() {
           }
           const id = token === freshToken ? nextId : originalId;
           const claims = { sub: this.profile.id, sid: id, session_end: new Date(Date.now() + 3600000).toISOString(), exp: Math.floor(Date.now() / 1000) + 60 };
+          if (this.review && !this.omitReviewClaim) {
+            claims.store_review = this.email;
+            claims.review_password_at = [new Date().toISOString()];
+          }
           return Response.json({
             id,
             tokenized: `test.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`,
-            identity: { id: this.profile.id, traits: { email: this.email }, verifiable_addresses: [{ value: this.email, verified: this.verified }] },
+            identity: { id: this.profile.id, schema_id: this.review ? 'store-review' : 'email', traits: { email: this.email }, verifiable_addresses: [{ value: this.email, verified: this.verified }] },
           });
         }
         case '/self-service/login/api':
@@ -89,6 +94,13 @@ async function openAccount() {
           await this.pauseLoginFlow;
           return Response.json({ id: 'login-flow', refresh: route.searchParams.get('refresh') === 'true' });
         case '/self-service/login':
+          if (body.method === 'password') {
+            assert.equal(body.identifier, this.email);
+            assert.ok(!body.code);
+            this.passwordAttempts = (this.passwordAttempts ?? 0) + 1;
+            return this.review && body.password === 'x'.repeat(32)
+              ? Response.json({ session_token: freshToken }) : Response.json({}, { status: 400 });
+          }
           if (!body.code) {
             this.codeSent = true;
             return Response.json({ state: 'sent_email' }, { status: 400 });
@@ -123,6 +135,15 @@ async function openAccount() {
 }
 
 const accepted = error => error instanceof CodeVerificationError && error.codeVerified;
+
+test('the session only records version 2 after the account accepts the updated terms on the server', async () => {
+  const app = await openAccount();
+  fixture.acceptTerms = jest.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce(undefined);
+  await act(() => assert.rejects(() => app.state.acceptTerms(), /Offline/));
+  assert.equal(app.state.user.acceptedTermsVersion, 1);
+  await act(() => app.state.acceptTerms());
+  assert.equal(app.state.user.acceptedTermsVersion, 2);
+});
 
 test('a failed server sign-out still clears the local session and exposes a dismissible warning', async () => {
   const app = await openAccount();
@@ -383,4 +404,54 @@ test('a later session restore persists an in-memory marker when secure storage r
   assert.equal(restored.state.signOutRetryInMemory, false);
   assert.equal(JSON.parse(fixture.secure.get('howuliking.auth.pending-sign-out'))[0].providerId, originalId);
   await restored.close();
+});
+
+test('review password works again after logout, restores normally and confirms deletion without email', async () => {
+  const app = await openAccount();
+  await act(() => app.state.signOut());
+  fixture.email = 'voter-012345abcdef@review.howuliking.test';
+  fixture.review = true;
+  const password = 'x'.repeat(32);
+  await act(() => assert.rejects(app.state.requestCode(fixture.email, 'sign-up'), /Sign in/));
+  await act(() => app.state.requestCode(fixture.email));
+  await act(() => assert.rejects(app.state.verifyCode(fixture.email, code), /password/));
+  await act(() => assert.rejects(app.state.verifyCode(fixture.email, 'z'.repeat(32)), error => error.invalidCode));
+  assert.equal(app.state.user, null);
+  await act(() => app.state.verifyCode(fixture.email, password));
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.equal(app.state.user.id, account);
+  assert.equal(fixture.opaqueToken, freshToken);
+  assert.ok(!JSON.stringify([...fixture.secure.values()]).includes(password));
+  await act(() => app.state.signOut());
+  await act(() => app.state.requestCode(fixture.email));
+  await act(() => app.state.verifyCode(fixture.email, password));
+  await app.close();
+  const restored = await mountProvider(SessionProvider, useSession);
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.equal(restored.state.email, fixture.email);
+  await act(() => assert.rejects(restored.state.requestEmailChange(oldEmail), /cannot be changed/));
+  await act(() => restored.state.requestDeletionCode());
+  fixture.deleteAccount = jest.fn();
+  await act(() => assert.rejects(restored.state.verifyAndDelete(code), /password/));
+  expect(fixture.deleteAccount).not.toHaveBeenCalled();
+  await act(() => restored.state.verifyAndDelete(password));
+  expect(fixture.deleteAccount).toHaveBeenCalledTimes(1);
+  assert.equal(fixture.passwordAttempts, 4);
+  assert.ok(!fixture.codeSent);
+  await restored.close();
+});
+
+test('review sign-in fails closed without the signed claim and ordinary email accepts only a code', async () => {
+  const app = await openAccount();
+  await act(() => app.state.signOut());
+  await act(() => app.state.requestCode(oldEmail));
+  await act(() => assert.rejects(app.state.verifyCode(oldEmail, 'x'.repeat(32)), /six-digit/));
+  assert.ok(!fixture.passwordAttempts);
+  fixture.email = 'host-012345abcdef@review.howuliking.test';
+  fixture.review = true;
+  fixture.omitReviewClaim = true;
+  await act(() => app.state.requestCode(fixture.email));
+  await act(() => assert.rejects(app.state.verifyCode(fixture.email, 'x'.repeat(32)), /Restart/));
+  assert.equal(fixture.opaqueToken, null);
+  await app.close();
 });

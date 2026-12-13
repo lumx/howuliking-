@@ -2,6 +2,7 @@
 """Check the invited workstation release. Each PASS line is safe to retain."""
 import argparse
 from datetime import datetime, timedelta, timezone
+from html import unescape
 import json
 import re
 from pathlib import Path
@@ -97,9 +98,70 @@ def require_no_store(name, headers):
             name + " was served from a shared edge cache")
 
 
-def public(admission="closed", play_cert=None, rehearsal_cert=CERT):
+def public_client():
     client = urllib.request.build_opener(NoRedirect)
     client.addheaders = [("User-Agent", "howuliking-workstation-check/1")]
+    return client
+
+
+def store_pages():
+    """Check the signed-out site before enrollment, independently of store signing."""
+    settings = json.loads((ROOT / "config/workstation/store-pages.json").read_text())
+    client = public_client()
+    headings = {
+        "/": "Rate things with friends", "/terms": "Terms of use", "/child-safety": "Child safety standards",
+        "/support": "Support", "/privacy": "Privacy", "/delete-account": "Delete your how u liking? account",
+    }
+    failures = []
+    operator = settings["RATING_OPERATOR_NAME"]
+    for path, heading in headings.items():
+        try:
+            with client.open(API + path, timeout=15) as reply:
+                require(reply.status == 200 and reply.headers.get_content_type() == "text/html",
+                        "expected HTTP 200 HTML")
+                body = reply.read(65537)
+                require(len(body) <= 65536, "oversized page")
+            page = body.decode("utf-8")
+            require(f"<h1>{heading}</h1>" in page, "unexpected page")
+            require("TODO" not in page.upper(), "unfinished public copy")
+            if path == "/":
+                name = re.search(r">Operated by ([^<]+)</p>", page)
+                require(name and name[1].strip() and name[1].strip().lower() != "how u liking?", "missing operator")
+                require(unescape(name[1]).strip() == operator, "operator differs from release")
+            if path == "/terms":
+                require("Version 2." in page, "expected terms version 2")
+            if path == "/privacy":
+                require('<main data-privacy-ready="true">' in page,
+                        "check controller, support mailbox and privacy details")
+                decoded = unescape(page)
+                require(f">Data controller · {operator}</p>" in decoded, "privacy controller differs from release")
+                section = re.search(r'<section id="operator">(.*?)</section>', page, re.S)
+                paragraphs = re.findall(r"<p>(.*?)</p>", section[1], re.S) if section else []
+                require(unescape(" ".join(paragraphs)).split() == settings["RATING_PRIVACY_DETAILS"].split(),
+                        "privacy details differ from release")
+                require("private storage before sharing" in decoded and "visible before checks finish" not in decoded,
+                        "privacy page must describe pre-publication photo checks")
+            if path in ("/support", "/privacy", "/delete-account"):
+                link = re.search(r'<a\b[^>]*\shref="mailto:([^@?\s"]+@[^@?\s"]+)(?:\?[^"]*)?"', page)
+                require(link, "missing public email action")
+                require(unescape(link[1]) == settings["RATING_SUPPORT_EMAIL"], "support mailbox differs from release")
+                if path == "/delete-account":
+                    require("?subject=Delete%20" in link[0], "missing account deletion email subject")
+            else:
+                require('href="/support"' in page, "missing support link")
+            print("PASS store page", path, flush=True)
+        except urllib.error.HTTPError as error:
+            error.close()
+            failures.append(f"{path} HTTP {error.code}")
+        except (OSError, UnicodeError):
+            failures.append(f"{path} could not read page")
+        except ValueError as error:
+            failures.append(f"{path} {error}")
+    require(not failures, "Store pages: " + ", ".join(failures))
+
+
+def public(admission="closed", play_cert=None, rehearsal_cert=CERT):
+    client = public_client()
 
     def probe(name, url, expected, validate=None, *, method="GET", no_store=False):
         try:
@@ -152,15 +214,26 @@ def verify_moderation(values, name, container):
     observe = beta["observeOnly"]
     require(not (observe and (public or worker["autoRemove"])),
             "Observation-only moderation conflicts with automatic removal or public admission")
+    env = {entry["name"]: entry.get("value") for entry in container["env"]}
     expected = {"ASYNC": worker["enabled"], "OBSERVE_ONLY": observe}
     if name == "api":
         expected["SINGLE_OWNER"] = beta["singleOwner"]
+        # Older observation-only installations predate both the value and the API switch.
+        if "prePublish" in beta or "RATING_MODERATION_PRE_PUBLISH" in env:
+            expected["PRE_PUBLISH"] = beta.get("prePublish", False)
+        if beta.get("prePublish"):
+            require(beta["singleOwner"] and not (observe or worker["enabled"] or worker["autoRemove"] or public),
+                    "Conflicting pre-publication moderation settings")
+            require(env.get("RATING_VISUAL_SHADOW_OCR") == "true"
+                    and env.get("RATING_VISUAL_SHADOW_IP")
+                    and env.get("RATING_VISUAL_SHADOW_IP") == values["visualShadow"]["privateIP"]
+                    and env.get("RATING_MODERATION_URL") == "http://openmoderate:8000",
+                    "API pre-publication providers differ from the release")
         if observe:
             expected["ENFORCEMENT_ENABLED"] = False
     else:
         expected["AUTO_REMOVE"] = worker["autoRemove"]
         expected["HOLD_EXHAUSTED"] = public
-    env = {entry["name"]: entry.get("value") for entry in container["env"]}
     for key, value in expected.items():
         require(env.get("RATING_MODERATION_" + key) == str(value).lower(),
                 f"{name} moderation setting {key} differs from the release")
@@ -194,7 +267,16 @@ def verify_redis_tls(name, container):
             name + " requires a dedicated Redis credential reference")
 
 
-def verify_store_site(values, play_cert):
+def verify_review_switch(site, name, container):
+    switch = {"api": "RATING_STORE_REVIEW_ENABLED", "kratos": "HOWULIKING_STORE_REVIEW_ENABLED"}[name]
+    flags = [entry.get("value") for entry in container["env"] if entry["name"] == switch]
+    if "storeReview" not in site and not flags:
+        return  # Older invited releases predate both switches.
+    require(flags == [str(site.get("storeReview", False)).lower()],
+            name + " reviewer sign-in differs from the release")
+
+
+def verify_store_site(values, play_cert=None):
     site = values["production"]
     origin = site.get("origin", {})
     require(values.get("environment") == "production" and site.get("runtimeAdmission") is True
@@ -203,6 +285,12 @@ def verify_store_site(values, play_cert):
             and origin.get("apiHost") == urllib.parse.urlsplit(API).hostname
             and origin.get("authHost") == urllib.parse.urlsplit(AUTH).hostname,
             "Store release does not match the persistent workstation configuration")
+    require(values.get("privateBetaModeration", {}).get("prePublish") is True,
+            "Store beta requires pre-publication moderation")
+    require(site.get("publicAdmission") is False, "Store beta requires invite-only admission")
+    require(site.get("storeReview") is True, "Store review sign-in is disabled")
+    if not play_cert:
+        return  # Pre-enrollment check. Signed distribution has additional delivery and association gates.
     require(site.get("senderMode") == "firebase", "Store qualification requires the Firebase delivery sender")
     require(site.get("playSigningSha256") == play_cert, "Helm and Play app-signing fingerprints differ")
 
@@ -227,7 +315,7 @@ def check_observability_access(k, site, expected_file):
 
 
 def cluster(context, play_cert=None, expected_revision=None, namespace=NS, connector_container=None,
-            observability_access_file=None):
+            observability_access_file=None, *, store_preflight=False):
     k = kubectl(context, namespace)
 
     if connector_container:
@@ -252,7 +340,7 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
     sender_mode = site["senderMode"]
     require(sender_mode in ("firebase", "subscriptions-only"), "Unknown notification sender mode")
     firebase = sender_mode == "firebase"
-    if play_cert:
+    if store_preflight or play_cert:
         verify_store_site(values, play_cert)
     secrets = ["migrations", "api", "sender", "redis", "pgdog", "identity", "origin-tls", "origin-admin", "signer"]
     monitoring = values["production"].get("observability", False)
@@ -288,8 +376,13 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
                               capture_output=True, text=True, timeout=30)
     require(resolver.returncode == 0, "Could not derive the enabled workload set from Helm values")
     deployments = resolver.stdout.splitlines()
+    if site.get("storeReview"):
+        require({"api", "kratos"}.issubset(deployments), "Review sign-in needs both API and Kratos")
     require(("moderation-worker" in deployments) == bool(moderation.get("enabled")),
             "Moderation worker presence differs from the release")
+    for scanner in ("clamav", "freshclam"):
+        require((scanner in deployments) == bool(values["privateBetaModeration"].get("prePublish")),
+                scanner + " deployment differs from the photo publication policy")
     tls_clients = set()
     if site.get("redisTls"):
         tls_clients = {"redis", "api"}
@@ -303,10 +396,16 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
     for name in deployments:
         d = json.loads(command("Cannot read deployment " + name, k + ["get", "deployment", name, "-o", "json"]))
         desired, status = d["spec"]["replicas"], d.get("status", {})
-        if name in {"api", "moderation-worker"} or name in tls_clients:
+        if name in {"clamav", "freshclam"}:
+            container = d["spec"]["template"]["spec"]["containers"][0]
+            require(desired == 1 and container["image"] == values["images"]["clamav"],
+                    name + " deployment differs from the pinned scanner release")
+        if name in {"api", "kratos", "moderation-worker"} or name in tls_clients:
             containers = d["spec"]["template"]["spec"]["containers"]
             main = next((c for c in containers if c["name"] == name), None)
             require(main is not None, "Missing application container in " + name)
+            if name in {"api", "kratos"}:
+                verify_review_switch(site, name, main)
             if name in {"api", "moderation-worker"}:
                 verify_moderation(values, name, main)
             if name in tls_clients:
@@ -346,9 +445,10 @@ def cluster(context, play_cert=None, expected_revision=None, namespace=NS, conne
         subprocess.run([Path(__file__).with_name("workstation-grafana"), "--context", context, "--namespace", namespace], check=True)
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("public", "cluster", "store", "all", "origin-tls", "api-admission"))
+    parser.add_argument("mode", choices=("public", "cluster", "store-pages", "store-preflight", "store",
+                                         "all", "origin-tls", "api-admission"))
     parser.add_argument("--namespace", default=NS, help="existing persistent application namespace")
     parser.add_argument("--connector-container", help="Docker container running the site tunnel for a k3d installation")
     parser.add_argument("--context", help="explicit workstation kube context")
@@ -363,33 +463,44 @@ if __name__ == "__main__":
                         help="private JSON values containing the expected dashboard Access configuration")
     parser.add_argument("--origin-min-days", type=int, default=30, help="minimum remaining origin certificate lifetime")
     parser.add_argument("--origin-ca-file", type=Path, help="public CA bundle used by the app tunnel")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    store_mode = args.mode in ("store-preflight", "store")
+    check_cluster = store_mode or args.mode in ("cluster", "all")
     if not re.fullmatch(r"([0-9A-F]{2}:){31}[0-9A-F]{2}", args.rehearsal_cert):
         parser.error("--rehearsal-cert requires the uppercase colon-separated SHA-256 fingerprint")
     if args.play_cert and not re.fullmatch(r"([0-9A-F]{2}:){31}[0-9A-F]{2}", args.play_cert):
         parser.error("--play-cert requires the uppercase colon-separated SHA-256 fingerprint")
-    if args.mode != "public" and not args.context:
+    if args.mode not in ("public", "store-pages") and not args.context:
         parser.error(f"{args.mode} requires --context")
     if args.mode == "store" and not args.play_cert:
         parser.error("store requires --play-cert from Play Console")
-    if args.mode not in ("cluster", "store", "all") and args.expect_revision is not None:
+    if args.mode == "store-preflight" and args.play_cert:
+        parser.error("use store for signed Play qualification")
+    if store_mode and args.admission != "closed":
+        parser.error("store checks require closed admission for the private beta")
+    if not check_cluster and args.expect_revision is not None:
         parser.error("--expect-revision requires a cluster check")
-    if args.mode not in ("cluster", "store", "all") and args.observability_access_file:
+    if not check_cluster and args.observability_access_file:
         parser.error("--observability-access-file requires a cluster check")
     if args.origin_min_days < 0:
         parser.error("--origin-min-days must be nonnegative")
     if args.mode == "all" and not (args.avd and args.mailbox):
         parser.error("all requires --avd and --mailbox for the signed-in rehearsal")
     try:
-        if args.mode in ("cluster", "store", "all"):
+        if store_mode or args.mode == "store-pages":
+            store_pages()
+        if check_cluster:
             cluster(args.context, args.play_cert if args.mode == "store" else None, args.expect_revision,
-                    args.namespace, args.connector_container, args.observability_access_file)
-        if args.mode in ("cluster", "store", "all", "origin-tls"):
+                    args.namespace, args.connector_container, args.observability_access_file,
+                    store_preflight=args.mode == "store-preflight")
+        if check_cluster or args.mode == "origin-tls":
             origin_tls(kubectl(args.context, args.namespace), args.origin_min_days, args.origin_ca_file)
         if args.mode == "api-admission":
             api_admission(kubectl(args.context, args.namespace), args.namespace)
-        if args.mode in ("public", "store", "all"):
+        if store_mode or args.mode in ("public", "all"):
             public(args.admission, args.play_cert, args.rehearsal_cert)
+        if args.mode == "store-preflight":
+            print("PASS private beta configuration. Signed builds, push delivery and reviewer login still need testing.")
         if args.mode == "all":
             cmd = [Path(__file__).with_name("workstation-android"), "--avd", args.avd, "--apk", args.apk]
             if args.mailbox:
@@ -397,3 +508,7 @@ if __name__ == "__main__":
             sys.exit(subprocess.call(cmd))
     except (ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError, AttributeError) as error:
         sys.exit("FAIL " + str(error))
+
+
+if __name__ == "__main__":
+    main()

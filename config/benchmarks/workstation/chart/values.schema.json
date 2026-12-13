@@ -23,7 +23,7 @@
     },
     "privateBetaModeration": {
       "type": "object", "additionalProperties": false, "required": ["observeOnly", "singleOwner"],
-      "properties": {"observeOnly": {"type": "boolean"}, "singleOwner": {"type": "boolean"}}
+      "properties": {"prePublish": {"type": "boolean"}, "observeOnly": {"type": "boolean"}, "singleOwner": {"type": "boolean"}}
     },
     "monitoring": {
       "type": "object",

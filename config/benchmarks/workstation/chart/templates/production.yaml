@@ -74,10 +74,15 @@ metadata: {name: identity-config}
 data:
   kratos.yaml: |
 {{- $identity := .Files.Get "files/kratos.yaml" | fromYaml }}
+{{- $_ := set $identity.identity "schemas" (append $identity.identity.schemas (dict "id" "store-review" "url" "file:///etc/kratos/store-review.schema.json")) }}
+{{- /* Only the patched binary recognizes the review-only switch. */}}
+{{- $_ := set $identity.selfservice.methods.password "enabled" false }}
 {{- $_ := set $identity "courier" (pick $identity.courier "template_override_path" "worker") }}
 {{ omit $identity "dsn" | toYaml | indent 4 }}
   identity.schema.json: |
 {{ .Files.Get "files/identity.schema.json" | indent 4 }}
+  store-review.schema.json: |
+{{ .Files.Get "files/store-review.schema.json" | indent 4 }}
   claims.jsonnet: |
 {{ .Files.Get "files/claims.jsonnet" | indent 4 }}
 {{- include "app.courierTemplateData" . | trim | nindent 2 }}

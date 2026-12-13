@@ -9,7 +9,8 @@ RUN wget -qO /tmp/kratos.tgz "https://codeload.github.com/ory/kratos/tar.gz/${RE
 ENV CGO_ENABLED=1 CGO_CPPFLAGS=-DSQLITE_DEFAULT_FILE_PERMISSIONS=0600
 COPY pgx-v5.patch /tmp/pgx-v5.patch
 COPY gdpr-download-code.patch /tmp/gdpr-download-code.patch
-RUN patch -p1 < /tmp/gdpr-download-code.patch
+COPY store-review.patch /tmp/store-review.patch
+RUN patch -p1 < /tmp/gdpr-download-code.patch && patch -p1 < /tmp/store-review.patch
 RUN go mod download github.com/ory/pop/v6 \
     && cp -R "$(go list -m -f '{{.Dir}}' github.com/ory/pop/v6)" ./pop \
     && chmod -R u+w ./pop \

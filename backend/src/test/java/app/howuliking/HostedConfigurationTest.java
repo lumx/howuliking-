@@ -26,7 +26,8 @@ class HostedConfigurationTest {
     @Test
     void reservedContactDomainsCannotBecomePublicMailLinks() {
         for (String placeholder : new String[]{"", "test@beta.TEST", "a@invalid", "a@anything.example.org",
-                "a@company.localhost", "a@example.net", "user@anything.example"}) {
+                "a@company.localhost", "a@example.net", "user@anything.example", "a@b@howuliking.org", "a@howuliking.org?cc=x",
+                "bad name@howuliking.org", "a@howuliking.org%0aBcc:other"}) {
             assertThat(LinkPages.publicMailbox(placeholder)).isFalse();
         }
         assertThat(LinkPages.publicMailbox("privacy+requests@howuliking.org")).isTrue();
@@ -38,7 +39,7 @@ class HostedConfigurationTest {
         for (var page : new org.springframework.web.servlet.ModelAndView[]{
                 pending.support(), pending.privacy(), pending.deleteAccount()}) {
             assertThat(page.getModel().get("action")).isNull();
-            assertThat(page.getModel().get("description").toString()).contains("TODO");
+            assertThat(page.getModel()).containsEntry("contactUnavailable", true);
         }
         assertThat(pending.privacy().getModel()).containsEntry("privacyReady", false);
         var ready = new LinkPages("", "help@howuliking.org", "", "howuliking", "", "", "Operator", "Reviewed details");
@@ -75,6 +76,20 @@ class HostedConfigurationTest {
             active("container", profile, "deployed").withPropertyValues("rating.support-email=")
                     .run(result -> assertThat(result).hasFailed());
         }
+    }
+
+    @Test
+    void prePublicationDoesNotAllowCompetingReviewPaths() {
+        var guard = new ContainerProfileGuard();
+        var app = new SpringApplication(HowULikingApplication.class);
+        var env = new MockEnvironment().withProperty("rating.moderation.pre-publish", "true");
+        for (String property : new String[]{"rating.moderation.async", "rating.moderation.observe-only",
+                "rating.moderation-enforcement.enabled", "rating.moderation-shadow.enabled"}) {
+            env.setProperty(property, "true");
+            assertThatCode(() -> guard.postProcessEnvironment(env, app)).isInstanceOf(IllegalStateException.class);
+            env.setProperty(property, "false");
+        }
+        assertThatCode(() -> guard.postProcessEnvironment(env, app)).doesNotThrowAnyException();
     }
 
     @Test

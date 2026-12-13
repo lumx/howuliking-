@@ -237,15 +237,20 @@ export function uploadPending(job: MediaUploadStatus) {
 }
 
 const photoFailureMessages: Record<string, string> = {
-  PHOTO_FLAGGED: 'Choose a different photo.',
+  PHOTO_FLAGGED: 'This photo didn’t pass the safety checks. It wasn’t shared. Choose a different photo.',
+  PHOTO_PROCESSING_TIMEOUT: 'The photo checks timed out. Your photo wasn’t shared. Try again.',
+  PHOTO_CHECK_UNAVAILABLE: 'Photo checks are temporarily unavailable. Try again shortly.',
+  PHOTO_REUPLOAD_REQUIRED: 'Upload the photo again to complete the safety checks.',
   INVALID_PHOTO: 'Choose a different photo.',
-  TEXT_FLAGGED: 'Edit the title or questions to focus on things and experiences.',
+  TEXT_FLAGGED: 'Edit the title or questions. Avoid threats, abuse and ranking people by their looks.',
   RECIPIENT_REQUIRED: 'Choose at least one accepted friend.',
   TERMS_REQUIRED: 'Accept the current Terms of Use to send this round.',
   ROUND_INVITE_RATE_LIMIT: 'You reached the invitation limit. Your draft is saved. Try sending again later.',
   UPLOAD_EXPIRED: 'The upload expired. Try again using your saved photo.',
   ROUND_DEADLINE_PASSED: 'The closing time passed while sending. Choose a new time in your draft.',
 };
+
+export class PhotoPendingError extends Error {}
 
 export class PhotoProcessingError extends Error {
   readonly code?: string;
@@ -255,18 +260,21 @@ export class PhotoProcessingError extends Error {
   }
 }
 
-export async function processAvatar(upload: PreparedUpload, sessionId: string) {
+export async function processAvatar(upload: PreparedUpload, sessionId: string, onChecking?: () => void) {
   let job = await api.reserveMediaUpload(upload.key, upload.input, sessionId);
   if (job.status === 'UPLOADING') {
     await Promise.all((job.transfers ?? []).map((target) => transfer(job, upload.key, target, 'AVATAR')));
   }
   const deadline = Date.now() + 60_000;
   while (uploadPending(job) && isApiSessionCurrent(sessionId) && Date.now() < deadline) {
+    if (job.status === 'PROCESSING') onChecking?.();
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     job = await api.mediaUpload(job.id, sessionId);
     if ((await failedPhotoTransfers(job, false)).length) break;
   }
   if (job.status === 'SUCCEEDED' && job.assetId) return job.assetId;
-  if (uploadPending(job)) throw new Error('The profile photo is still uploading. Save again to check its progress.');
+  if (uploadPending(job)) throw new PhotoPendingError(job.status === 'PROCESSING'
+    ? 'Your photo is still being checked. Save again to check its progress.'
+    : 'The profile photo is still uploading. Save again to check its progress.');
   throw new PhotoProcessingError(job.errorCode);
 }

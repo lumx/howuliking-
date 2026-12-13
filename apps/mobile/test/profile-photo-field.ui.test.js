@@ -43,7 +43,7 @@ jest.doMock("@/prepare-photo", () => {
 });
 jest.doMock("@/photo-uploads", () => {
   class PhotoProcessingError extends Error {}
-  return { PhotoProcessingError, discardUploadFiles: () => {}, prepareUpload: globalThis.avatarFixture.prepare, processAvatar: globalThis.avatarFixture.process };
+  return { PhotoPendingError: class extends Error {}, PhotoProcessingError, discardUploadFiles: () => {}, prepareUpload: globalThis.avatarFixture.prepare, processAvatar: globalThis.avatarFixture.process };
 });
 const { useProfilePhoto } = require('../src/components/profile-photo-field.tsx');
 const draft = { name: 'Sample', username: 'sample' };
@@ -97,4 +97,25 @@ test('recovery reopens a new photo for framing and restores the previous crop on
   await act(() => photo.state.cancelFraming());
   assert.equal(photo.state.selection.uri, previousPhoto);
   assert.deepEqual(photo.state.selection.frame, previousFrame);
+});
+
+test('a pending check preserves the same upload, and rejection restores the previous avatar', async () => {
+  resumePicker = undefined;
+  const { PhotoPendingError, PhotoProcessingError } = require('@/photo-uploads');
+  const photo = await mountProvider(Fragment, () => useProfilePhoto('stored-avatar', 'session', 'owner', '/edit-profile', draft, () => {}));
+  chosen = selected('file:///candidate.jpg');
+  await act(() => photo.state.choose());
+  await act(() => photo.state.applyFraming(photo.state.framing.frame));
+  const key = photo.state.selection.key;
+  processingFailure = new PhotoPendingError('Still checking');
+  await act(() => assert.rejects(photo.state.upload()));
+  assert.equal(photo.state.selection.key, key);
+  assert.equal(photo.state.error, 'Still checking');
+  processingFailure = Object.assign(new PhotoProcessingError('Choose another photo'), { code: 'PHOTO_FLAGGED' });
+  await act(() => assert.rejects(photo.state.upload()));
+  processingFailure = undefined;
+  assert.equal(photo.state.flagged, true);
+  assert.equal(photo.state.avatarId, 'stored-avatar');
+  assert.equal(photo.state.selection, undefined);
+  assert.equal(prepareCalls.filter(call => call.key === key).length, 1);
 });

@@ -9,10 +9,15 @@ import java.util.Map;
 import java.util.UUID;
 
 import app.howuliking.generated.model.ModerationCaseSource;
+import app.howuliking.generated.model.ModerationRulesState;
 import app.howuliking.generated.model.ReportCategory;
 import app.howuliking.generated.model.ReportReview;
 import app.howuliking.generated.model.ReportSubmission;
+import app.howuliking.media.BetaModerationSettings;
+import app.howuliking.media.ModerationTextRules.SettingsRevision;
 import org.junit.jupiter.api.Test;
+import org.springframework.ui.ExtendedModelMap;
+import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockServletContext;
@@ -23,8 +28,9 @@ import org.thymeleaf.web.servlet.JakartaServletWebApplication;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
+
 
 class ModerationDeskViewTest {
     private static String render(Map<String,Object> model) {
@@ -37,6 +43,63 @@ class ModerationDeskViewTest {
         var exchange = JakartaServletWebApplication.buildApplication(servlet)
                 .buildExchange(new MockHttpServletRequest(servlet), new MockHttpServletResponse());
         return engine.process("moderation", new WebContext(exchange, Locale.ENGLISH, model));
+    }
+
+    @Test
+    void settingsCompareBeforeSavingAndRejectStaleOrPartialChanges() {
+        var moderation = mock(ModerationController.class);
+        var view = new ModerationWebController(moderation, new ObjectMapper(), null, null);
+        var model = new ExtendedModelMap();
+        assertThatThrownBy(() -> view.settings("current", model)).isInstanceOf(ApiFailure.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(view, "prePublish", true);
+        model.addAttribute("betaEnabled", view.betaEnabled());
+        var settings = new BetaModerationSettings(false, BetaModerationSettings.InsultScope.ALL, Map.of("suggestive", 75));
+        when(moderation.betaSettings(null)).thenReturn(new SettingsRevision(3L, BetaModerationSettings.DEFAULTS));
+        when(moderation.betaSettings(2L)).thenReturn(new SettingsRevision(2L, settings));
+        view.settings("current", model);
+        assertThat(render(model)).contains("Live revision 3", "Photo thresholds", "Live · Provider only",
+                "Live · Discover only", "Save beta settings");
+        view.settings("previous", model);
+        assertThat(render(model)).contains("Unsaved changes", "Templates, rounds and photo text", "value=\"75\"");
+        var form = new LinkedMultiValueMap<String, String>();
+        form.set("selfRating", "block");
+        form.set("insultScope", "ALL");
+        for (var key : BetaModerationSettings.CATEGORIES) form.set("limit_" + key, "");
+        form.set("limit_suggestive", "75");
+        view.updateSettings(3L, "preview", form, model);
+        String html = render(model);
+        assertThat(html).contains("Live · Allow in private rounds", "draft-change", "value=\"75\"");
+        for (var key : BetaModerationSettings.CATEGORIES) assertThat(html).contains("name=\"limit_" + key + "\"");
+        verify(moderation, never()).updateBetaSettings(anyLong(), any());
+        view.updateSettings(3L, "save", form, model);
+        verify(moderation).updateBetaSettings(3L, settings);
+        assertThatThrownBy(() -> view.updateSettings(2L, "save", form, model)).isInstanceOfSatisfying(
+                ApiFailure.class, failure -> assertThat(failure.status().value()).isEqualTo(409));
+        for (String invalid : List.of("-1", "0", "101", "NaN", "4.5")) {
+            form.set("limit_suggestive", invalid);
+            assertThatThrownBy(() -> view.updateSettings(3L, "save", form, model)).isInstanceOf(ApiFailure.class);
+        }
+        form.remove("limit_suggestive");
+        assertThatThrownBy(() -> view.updateSettings(3L, "save", form, model)).isInstanceOf(ApiFailure.class);
+        verify(moderation, times(1)).updateBetaSettings(anyLong(), any());
+        when(moderation.betaSettings(null)).thenReturn(new SettingsRevision(4L, settings));
+        view.settings("defaults", model);
+        assertThat(render(model)).contains("Live · Block everywhere", "Live · 75%", "Live · Templates, rounds and photo text",
+                "Unsaved changes").doesNotContain("value=\"75\"");
+    }
+
+    @Test
+    void rulesEditorExplainsThatStoreBetaFlagsBlockBeforePublication() {
+        var moderation = mock(ModerationController.class);
+        var view = new ModerationWebController(moderation, new ObjectMapper(), null, null);
+        var state = new ModerationRulesState(1L, List.of()).counts7d(List.of()).starterRules(List.of());
+        when(moderation.getModerationRules(null)).thenReturn(org.springframework.http.ResponseEntity.ok(state));
+        var model = new org.springframework.ui.ExtendedModelMap();
+        view.rules(false, model);
+        assertThat(render(model)).contains("Send to review").doesNotContain("Block before sharing");
+        org.springframework.test.util.ReflectionTestUtils.setField(view, "prePublish", true);
+        view.rules(false, model);
+        assertThat(render(model)).contains("Block before sharing", "profile photos", "Beta settings").doesNotContain("Send to review");
     }
 
     @Test
