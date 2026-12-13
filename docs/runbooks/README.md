@@ -43,6 +43,27 @@ scripts/workstation-check public --admission closed --rehearsal-cert "$APK_SHA25
 5. Verify the [site inputs](application-chart.md#production-site-inputs) against the installed values. Carry the active Redis TLS settings, Secret name and Redis image pins into subsequent upgrades unless the rollout explicitly changes them. Migrate the direct primary, refresh grants, check Activity view access and start compatible [senders](android-push-release-check.md#sign-off) before new API writes.
 6. Repeat the cluster and applicable public checks. Verify [dashboard access](workstation-observability.md#cloudflare-access), worker metrics and [burst admission](workstation-production-tuning.md#api-burst-admission) after a fresh scrape. Record revision, outcomes and gaps in [release evidence](../adr/done/workstation-release-evidence.md). Keep private values, manifests and credentials off-repo.
 
+### Workstation tunnel replica
+
+The named tunnel uses two `cloudflared` containers on the Fedora host. Each has a reserved address on the k3d bridge and on Umami’s internal access network. Both use the same mounted tunnel token, origin CA and private origin hostname mapping. In the persistent k3d beta, include `tunnel-replica.values.yaml` from the private Kubernetes directory in Helm renders and upgrades. It sets `production.origin.connectorReplicaIP` to the second k3d bridge address. The chart allows the two exact peers on port 8443 and trusts their Cloudflare client-IP header on the API and identity hosts. [Umami TLS and connector addresses](umami.md#owner-dashboard-through-cloudflare)
+
+Recreate a connector with its original reserved addresses and the same pinned `cloudflared` image. Preserve the running connector while replacing its peer. For the Fedora replica, use the following command after confirming the primary’s image, mount paths and origin bridge address with `docker inspect`.
+
+```sh
+beta_state="$HOME/.local/share/howuliking-beta"
+connector_image=$(docker inspect howuliking-beta-cloudflared --format '{{.Config.Image}}')
+docker run -d --name howuliking-beta-cloudflared-replica --restart unless-stopped \
+  --network name=k3d-howuliking-beta,ip=172.21.0.251,gw-priority=1 \
+  --network name=howuliking-umami-beta-access,ip=172.24.0.250 \
+  --add-host howuliking-origin.internal:172.21.0.2 --read-only \
+  --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt no-new-privileges \
+  -v "$beta_state/kubernetes/pki/ca.crt:/etc/howuliking/origin-ca.pem:ro" \
+  -v "$beta_state/backend/cloudflared-token:/run/howuliking/tunnel-token:ro" \
+  "$connector_image" tunnel --no-autoupdate run --token-file /run/howuliking/tunnel-token
+```
+
+Confirm two connector IDs with active connections in Cloudflare. Check the public API and identity routes and the protected dashboards through each connector. The replicas share the Fedora host and its network connection. [Cloudflare tunnel replicas](https://developers.cloudflare.com/tunnel/configuration/#replicas)
+
 ### Cloudflare, tunnel and origin troubleshooting
 
 For k3d, run the two checks above. For native K3s, run `./workstation-check cluster --context "$APP_CONTEXT" --namespace howuliking-live` from the bundle. For closed admission, follow with `./workstation-check public --admission closed`. It reads the bundled signing fingerprint.

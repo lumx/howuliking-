@@ -90,6 +90,11 @@ http {
 
 {{- define "app.originConfig" -}}
 {{- $base := .Files.Get "origin.conf.template" -}}
+{{- $replica := .Values.production.origin.connectorReplicaIP -}}
+{{- with $replica -}}
+{{- $primary := "set_real_ip_from ${BETA_TUNNEL_ADDRESS};" -}}
+{{- $base = $base | replace $primary (printf "%s\n    set_real_ip_from %s;" $primary .) -}}
+{{- end -}}
 {{- if .Values.production.workstationMedia -}}
 {{- $upstream := printf "storage.%s.svc.%s:8333" .Release.Namespace .Values.clusterDomain -}}
 {{- $public := .Files.Get "files/media-public.conf" | replace "STORAGE_SERVICE" $upstream -}}
@@ -118,6 +123,10 @@ http {
 {{- $upstream := printf "%s.%s.svc.%s:%d" $host $.Release.Namespace $.Values.clusterDomain $port -}}
 {{- $login := ternary ($.Files.Get "files/glitchtip-access.conf") "location = /login { return 403; }" (eq $host "glitchtip") -}}
 {{- $server := $.Files.Get "files/observability-access.conf" | replace "OPERATOR_HOST" . | replace "# OPERATOR_LOGIN" $login -}}
+{{- with $replica -}}
+{{- $primary := "allow ${BETA_TUNNEL_ADDRESS};" -}}
+{{- $server = $server | replace $primary (printf "%s\n    allow %s;" $primary .) -}}
+{{- end -}}
 {{- $proxy := printf "location / {\n    set $operator_upstream %s;\n    proxy_pass http://$operator_upstream;\n}" $upstream -}}
 {{- $log := "beta_status" -}}
 {{- $cache := "\"private, no-store\"" -}}

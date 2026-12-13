@@ -16,6 +16,8 @@ Android runs on any supported test host and the iOS Simulator runs on Mac. Both 
 
 The invited beta runs in k3d on Fedora. The public API and identity hostnames reach Nginx through Cloudflare Tunnel. The moderator console and dashboards require private access. Check the [installed release](docs/runbooks/README.md#existing-persistent-k3d-beta) for replica counts, admission and sender mode.
 
+Two connectors on Fedora serve the same named tunnel. Both use verified HTTPS to reach the Kubernetes ingress and the standalone Umami dashboard proxy. The workstation and its network connection are shared dependencies. [Connector operation](docs/runbooks/README.md#workstation-tunnel-replica) · [Umami dashboard](docs/runbooks/umami.md#owner-dashboard-through-cloudflare)
+
 ### Follow a photo
 
 1. Kratos authenticates the user. Spring validates the session and authorizes the reservation on the primary.

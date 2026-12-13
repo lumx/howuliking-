@@ -11,6 +11,20 @@ Start with the view that answers your question. The [architecture review](../../
 
 In the Helm deployment view, the Secret synchronization step can stage the Redis TLS credential independently while the legacy Redis Secret remains available. [Workstation Redis](../configuration.md#workstation-redis)
 
+## Cloudflare origins
+
+```mermaid
+flowchart LR
+    Cloudflare[Cloudflare Tunnel] --> Primary[Primary Fedora connector]
+    Cloudflare --> Replica[Replica Fedora connector]
+    Primary -->|Verified HTTPS| Kubernetes[Kubernetes ingress]
+    Replica -->|Verified HTTPS| Kubernetes
+    Primary -->|Verified HTTPS| Umami[Umami dashboard proxy]
+    Replica -->|Verified HTTPS| Umami
+```
+
+The tunnel validates Cloudflare Access assertions for the owner routes before forwarding. [Workstation tunnel replica](../runbooks/README.md#workstation-tunnel-replica)
+
 ## Store beta photo publication
 
 ```mermaid

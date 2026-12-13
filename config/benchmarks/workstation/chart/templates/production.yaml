@@ -35,6 +35,8 @@
 {{- if not (regexMatch "^[0-9a-f]{64}$" $moderation.audience) }}{{ fail "Supply the Access application audience tag for production.moderationWeb.audience" }}{{ end }}
 {{- end }}
 {{- $peer := required "Supply production.origin.connectorIP" $origin.connectorIP }}
+{{- $replica := $origin.connectorReplicaIP | default "" }}
+{{- if eq $peer $replica }}{{ fail "Set distinct IPv4 addresses for the primary and replica tunnel connectors" }}{{ end }}
 {{- $backend := required "Supply production.origin.backendCIDR" $origin.backendCIDR }}
 {{- $fqdn := printf "%s.svc.%s" .Release.Namespace .Values.clusterDomain }}
 apiVersion: batch/v1
@@ -185,7 +187,11 @@ metadata: {name: origin}
 spec:
   podSelector: {matchLabels: {app: ingress}}
   ingress:
-    - from: [{ipBlock: {cidr: "{{ $peer }}/32"}}]
+    - from:
+        - ipBlock: {cidr: "{{ $peer }}/32"}
+        {{- if $replica }}
+        - ipBlock: {cidr: "{{ $replica }}/32"}
+        {{- end }}
       ports: [{port: 8443}]
     - from: [{podSelector: {matchLabels: {app: api}}}]
       ports: [{port: 9443}]

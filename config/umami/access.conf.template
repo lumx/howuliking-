@@ -1,11 +1,20 @@
+geo $umami_access_connector {
+    default 0;
+    ${UMAMI_ACCESS_CONNECTOR_IP} 1;
+    ${UMAMI_ACCESS_REPLICA_IP} 1;
+}
+
 server {
-    listen 8080;
+    listen 8443 ssl;
     server_name _;
+    ssl_certificate /etc/nginx/umami-tls/server.crt;
+    ssl_certificate_key /etc/nginx/umami-tls/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
     absolute_redirect off;
     access_log off;
     error_log /dev/stderr crit;
 
-    if ($remote_addr != "${UMAMI_ACCESS_CONNECTOR_IP}") { return 403; }
+    if ($umami_access_connector = 0) { return 403; }
     if ($http_cf_access_jwt_assertion = "") { return 403; }
     if ($request_method !~ ^(GET|HEAD)$) { return 405; }
 

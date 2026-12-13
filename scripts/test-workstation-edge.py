@@ -56,13 +56,26 @@ def render_origin():
         "--set-string", "production.moderationWeb.team=test-team",
         "--set-string", "production.moderationWeb.audience=" + "a" * 64,
         "--set-string", "production.origin.connectorIP=10.42.0.2",
+        "--set-string", "production.origin.connectorReplicaIP=10.42.0.3",
         "--set-string", "production.origin.backendCIDR=10.42.0.0/24",
         "--set-string", "production.playSigningSha256=" + ":".join(["AA"] * 32),
         release="edge-review",
         images=(*IMAGES, "glitchtip"),
     )
-    origin = resource(resources(rendered), "ConfigMap", "origin-template")
-    return engine, image, origin["data"]["nginx.conf"], origin["data"]["default.conf.template"]
+    manifests = resources(rendered)
+    origin = resource(manifests, "ConfigMap", "origin-template")["data"]
+    policy = resource(manifests, "NetworkPolicy", "origin")["spec"]["ingress"]
+    require(policy[0] == {"from": [{"ipBlock": {"cidr": "10.42.0.2/32"}},
+                                   {"ipBlock": {"cidr": "10.42.0.3/32"}}],
+                          "ports": [{"port": 8443}]}, "Expected two exact tunnel peers on port 8443")
+    require(all("ipBlock" not in peer for rule in policy[1:] for peer in rule["from"]),
+            "The tunnel peers must stay off the private listener")
+    template = origin["default.conf.template"]
+    require(template.count("set_real_ip_from 10.42.0.3;") == 2,
+            "Both public app origins must trust forwarding from the replica")
+    require("allow 10.42.0.3;" in template,
+            "The configured Grafana origin must allow the replica socket peer")
+    return engine, image, origin["nginx.conf"], template
 
 
 def fetch(engine, name, host, path, expected_status=None, method="GET", body=None, port=8443, request_headers=()):

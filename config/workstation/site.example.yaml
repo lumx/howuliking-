@@ -22,6 +22,7 @@ production:
   umamiHealthURL: ""  # Optional private Umami /api/heartbeat URL reachable from K3s
   origin:
     connectorIP: ""   # Private IPv4 socket peer observed by Nginx for cloudflared
+    # connectorReplicaIP: 10.42.0.2  # Set only when a second connector is installed.
     backendCIDR: ""   # Private source range used by API pods on the admin listener
 monitoring:
   # On the existing k3d beta use postgresDatabases: [howuliking, kratos].
