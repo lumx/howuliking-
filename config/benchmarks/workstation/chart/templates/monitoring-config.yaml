@@ -1,12 +1,42 @@
 {{- if eq .Values.environment "workstation" }}
 {{- if .Values.monitoring.enabled }}
+{{- $hiddenPanels := dict }}
+{{- if not .Values.monitoring.hostTargets }}
+{{- $_ := set $hiddenPanels "beta-reliability.json" (list 8 9 10 11) }}
+{{- end }}
+{{- $photoPanels := list }}
+{{- if not .Values.analytics.export }}
+{{- $photoPanels = concat $photoPanels (list 8 9) }}
+{{- end }}
+{{- $enforcement := and (not .Values.asyncModeration.enabled) .Values.moderationEnforcement.enabled }}
+{{- $shadow := and (not .Values.asyncModeration.enabled) .Values.moderationShadow.enabled }}
+{{- if not (or $shadow $enforcement) }}
+{{- $photoPanels = concat $photoPanels (list 11 12 13) }}
+{{- end }}
+{{- if not $enforcement }}
+{{- $photoPanels = append $photoPanels 14 }}
+{{- end }}
+{{- $_ := set $hiddenPanels "beta-photo-and-product.json" $photoPanels }}
+{{- if not .Values.sender.enqueue }}
+{{- $_ := set $hiddenPanels "push-delivery.json" (list 14) }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: bench-metrics}
 data:
 {{- range $path, $_ := .Files.Glob "metrics/*" }}
   {{ base $path }}: |
-{{- if eq (base $path) "prometheus.yaml" }}
+{{- if $hidden := get $hiddenPanels (base $path) }}
+{{- $dashboard := $.Files.Get $path | fromJson }}
+{{- $panels := list }}
+{{- range $panel := $dashboard.panels }}
+{{- if not (has (int $panel.id) $hidden) }}
+{{- $panels = append $panels $panel }}
+{{- end }}
+{{- end }}
+{{- $_ := set $dashboard "panels" $panels }}
+{{ $dashboard | toJson | indent 4 }}
+{{- else if eq (base $path) "prometheus.yaml" }}
 {{- $config := $.Files.Get $path }}
 {{- range $job, $port := dict "spring" 8080 "notifications" 8081 }}
 {{- $original := printf "file_sd_configs:\n      - files: [/etc/prometheus/targets/%s.json]\n        refresh_interval: 5s" $job }}

@@ -4,10 +4,11 @@ import contextlib
 import io
 import json
 import runpy
+import subprocess
 
 import yaml
 
-from workstation_test_fixture import ROOT, render_workstation, resource, resources
+from workstation_test_fixture import CHART, ROOT, helm_cli, render_workstation, resource, resources
 
 
 verifier = runpy.run_path(str(ROOT / "scripts/workstation-grafana"))
@@ -119,10 +120,39 @@ def check_verifier():
     assert "notifications push_batches_active" not in verifier["signal_checks"](["notifications"], False)
 
 
+def check_benchmark_panels():
+    def panels(*options):
+        render = subprocess.run(
+            [helm_cli(), "template", "bench", str(CHART), "-n", "howuliking-bench",
+             "--set", "monitoring.enabled=true", *options],
+            cwd=ROOT, capture_output=True, text=True, timeout=60,
+        )
+        files = resource(resources(render), "ConfigMap", "bench-metrics")["data"]
+        return {name: {p["id"] for p in json.loads(files[name])["panels"]}
+                for name in ("beta-reliability.json", "beta-photo-and-product.json", "push-delivery.json")}
+
+    defaults = panels()
+    assert defaults["beta-reliability.json"].isdisjoint({8, 9, 10, 11})
+    assert defaults["beta-photo-and-product.json"].isdisjoint({8, 9, 11, 12, 13, 14})
+    assert 14 not in defaults["push-delivery.json"]
+    assert 1 in defaults["beta-reliability.json"] and 10 in defaults["beta-photo-and-product.json"]
+
+    model_host = "moderationShadow.privateIP=192.168.50.30,moderationShadow.textURL=http://192.168.50.30"
+    shadow = panels("-f", str(CHART / "values-moderation-trial.yaml"), "--set-string", model_host + ":11434")
+    assert shadow["beta-photo-and-product.json"] - defaults["beta-photo-and-product.json"] == {11, 12, 13}
+    enabled = panels("-f", str(CHART / "values-moderation-enforcement.yaml"), "--set-string", model_host + ":19441",
+                     "--set", "moderation=model,sender.enqueue=true,analytics.enabled=true,analytics.export=true",
+                     "--set-string", "monitoring.hostTargets[0]=10.42.0.3:9100")
+    assert enabled["beta-reliability.json"] - defaults["beta-reliability.json"] == {8, 9, 10, 11}
+    assert enabled["beta-photo-and-product.json"] - defaults["beta-photo-and-product.json"] == {8, 9, 11, 12, 13, 14}
+    assert enabled["push-delivery.json"] - defaults["push-delivery.json"] == {14}
+
+
 def main():
     check_verifier()
     for path in (ROOT / "config/observability/dashboards").glob("*.json"):
         check_layout(json.loads(path.read_text()))
+    check_benchmark_panels()
 
     invited = render()
     assert "site-privacy" not in invited
