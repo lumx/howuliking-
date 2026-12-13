@@ -44,6 +44,7 @@ import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -82,7 +83,9 @@ class JwtVerificationTest {
             Instant expiry = now.plusSeconds(300);
             String original = token(current, issuer, "authenticated", subject, expiry);
             var jdbc = mock(JdbcClient.class, RETURNS_DEEP_STUBS);
-            when(jdbc.sql(anyString()).param(eq("account"), any(UUID.class)).param(eq("session"), any(UUID.class))
+            when(jdbc.sql(anyString()).param(eq("reviewGroup"), (String) isNull())
+                    .param(eq("requiresAccount"), eq(false))
+                    .param(eq("account"), any(UUID.class)).param(eq("session"), any(UUID.class))
                     .param(eq("deletion"), eq(false)).query(Boolean.class).single())
                     .thenReturn(true);
 

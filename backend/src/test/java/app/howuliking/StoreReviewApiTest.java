@@ -54,8 +54,10 @@ class StoreReviewApiTest extends ActivityApiFixture {
         String share = json.readTree(template.getResponse().getContentAsString()).get("shareId").asString();
         http.perform(get("/v1/public/templates/{id}", share).with(peer)).andExpect(status().isOk());
         http.perform(get("/v1/public/templates/{id}", share).with(ordinary)).andExpect(status().isNotFound());
-        performJson(patch("/v1/me").with(actor), Map.of("username", "scope_tester")).andExpect(status().isOk());
-        performJson(patch("/v1/me").with(peer), Map.of("username", "scope_tester")).andExpect(status().isConflict());
+        performJson(patch("/v1/me").with(actor), Map.of("username", "scope_tester", "displayName", "scope_host"))
+                .andExpect(status().isOk());
+        performJson(patch("/v1/me").with(peer), Map.of("username", "scope_tester", "displayName", "scope_voter"))
+                .andExpect(status().isConflict());
         jdbc.sql("update accounts set suspended_at=now() where id=:id").param("id",host).update();
         http.perform(get("/v1/me").with(actor)).andExpect(status().isForbidden());
     }
