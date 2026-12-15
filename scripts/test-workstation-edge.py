@@ -75,7 +75,38 @@ def render_origin():
             "Both public app origins must trust forwarding from the replica")
     require("allow 10.42.0.3;" in template,
             "The configured Grafana origin must allow the replica socket peer")
+    check_log_privacy(origin["nginx.conf"], template)
     return engine, image, origin["nginx.conf"], template
+
+
+def log_directives(config):
+    return [(kind, " ".join(value.split())) for kind, value in
+            re.findall(r"\b(access_log|error_log|log_format)\s+([^;]+);", config)]
+
+
+def check_log_privacy(nginx_conf, template):
+    # Check the emitted records before Alloy filtering. Container logs also persist locally.
+    nginx_conf, template = (re.sub(r"(?m)(?:^|[ \t])#.*$", "", text) for text in (nginx_conf, template))
+    require(log_directives(nginx_conf) == [("access_log", "off")] and
+            re.search(r"\bhttp\s*\{[^{}]*\baccess_log\s+off\s*;", nginx_conf),
+            "The origin must default to no access logging")
+    # Match the envelope location including its nested method guard.
+    envelope = re.search(r"location\s+[^{};]*/envelope/[^{};]*\{((?:[^{}]|\{[^{}]*\})*)\}", template)
+    require(envelope and log_directives(envelope[1]) == [("access_log", "off"), ("error_log", "/dev/null")],
+            "Crash intake must suppress access and error logs")
+    directives = log_directives(template)
+    allowed = {
+        "access_log": {"off", "/dev/stdout beta_status", "/dev/stdout grafana_status"},
+        "error_log": {"/dev/null", "/dev/stderr emerg"},
+        "log_format": {
+            "beta_status 'status=$status duration=$request_time upstream=$upstream_status'",
+            "grafana_status 'status=$status duration=$request_time upstream=$upstream_status ' "
+            "'service=grafana connect=$upstream_connect_time header=$upstream_header_time'",
+        },
+    }
+    for kind, expected in allowed.items():
+        actual = {value for name, value in directives if name == kind}
+        require(actual == expected, f"Unexpected origin {kind} configuration")
 
 
 def fetch(engine, name, host, path, expected_status=None, method="GET", body=None, port=8443, request_headers=()):
@@ -387,6 +418,9 @@ write-out = "%{{http_code}}\\n"
                     f"Expected the project crash intake limit across separate IPs, got {statuses}")
             fetch(engine, name, api, "/api/77/envelope/", 200, method="POST", body="fixture",
                   request_headers=("X-Sentry-Auth: Sentry sentry_key=fixture-native",))
+            logs = run([engine, "logs", name])
+            require("sentry_key=fixture" not in logs.stdout + logs.stderr,
+                    "Origin logs exposed the synthetic crash intake key")
         finally:
             subprocess.run([engine, "rm", "--force", name], capture_output=True, text=True)
 

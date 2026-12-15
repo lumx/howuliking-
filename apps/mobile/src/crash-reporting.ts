@@ -17,6 +17,8 @@ const native = config.dsn && !__DEV__ && Platform.OS !== 'web'
 export const crashReportingAvailable = Boolean(native);
 export const crashSmokeAvailable = crashReportingAvailable && config.smoke === true;
 let sending = false;
+// Invalidate pending starts and old SDK callbacks synchronously on withdrawal.
+let consentRevision = 0;
 let setting: Promise<unknown> = Promise.resolve();
 
 function serialize<T>(work: () => Promise<T>) {
@@ -25,26 +27,27 @@ function serialize<T>(work: () => Promise<T>) {
   return next;
 }
 
-function filename(value: string | undefined) {
-  if (value && !value.startsWith('/') && /^(app:\/\/\/)?[a-zA-Z0-9_./@-]{1,160}$/.test(value)) return value;
-  return undefined;
+const bundleName = /^(app:\/\/\/)?(index(\.android)?\.bundle|main\.jsbundle)$/;
+const debugId = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function matching(value: unknown, pattern: RegExp) {
+  return typeof value === 'string' && pattern.test(value) ? value : undefined;
 }
 
 function redactFrame(frame: Sentry.StackFrame): Sentry.StackFrame {
   return {
-    filename: filename(frame.filename),
-    abs_path: filename(frame.abs_path),
-    function: /^[a-zA-Z0-9_.<>$ -]{1,120}$/.test(frame.function ?? '') ? frame.function : undefined,
-    lineno: frame.lineno,
-    colno: frame.colno,
-    in_app: frame.in_app,
-    instruction_addr: frame.instruction_addr,
-    platform: frame.platform,
+    filename: matching(frame.filename, bundleName),
+    abs_path: matching(frame.abs_path, bundleName),
+    function: matching(frame.function, /^[a-zA-Z0-9_.<>$-]{1,120}$/),
+    lineno: Number.isSafeInteger(frame.lineno) ? frame.lineno : undefined,
+    colno: Number.isSafeInteger(frame.colno) ? frame.colno : undefined,
+    in_app: typeof frame.in_app === 'boolean' ? frame.in_app : undefined,
   };
 }
 
-function startJavaScript() {
-  if (sending) return;
+function startJavaScript(revision: number) {
+  if (revision !== consentRevision) return false;
+  if (sending) return true;
   Sentry.init({
     dsn: config.dsn,
     environment,
@@ -65,28 +68,37 @@ function startJavaScript() {
     ].includes(name)),
     beforeBreadcrumb: () => null,
     beforeSend: (event, hint) => {
-      if (!sending || !event.exception?.values?.length) return null;
+      if (!sending || revision !== consentRevision || !event.exception?.values?.length) return null;
       hint.attachments = [];
       const os = event.contexts?.os;
       const osName = Platform.OS === 'ios' ? 'iOS' : 'Android';
       const version = String(os?.version ?? Platform.Version);
       return {
-        type: event.type,
-        event_id: event.event_id,
-        timestamp: event.timestamp,
-        platform: event.platform,
-        level: event.level,
-        release: event.release,
-        dist: event.dist,
+        type: undefined,
+        event_id: matching(event.event_id, /^[0-9a-f]{32}$/i),
+        timestamp: Number.isFinite(event.timestamp) ? event.timestamp : undefined,
+        platform: 'javascript',
+        level: event.level === 'fatal' ? 'fatal' : 'error',
+        release: matching(event.release, /^[a-zA-Z0-9._-]{1,120}@[\d.]{1,30}\+[\d.]{1,30}$/),
+        dist: matching(event.dist, /^[\d.]{1,30}$/),
         environment,
-        debug_meta: event.debug_meta,
-        contexts: { os: { name: osName, version: /^[\d.]{1,20}$/.test(version) ? version : undefined } },
+        // Keep source-map identifiers without forwarding arbitrary debug paths or image metadata.
+        debug_meta: event.debug_meta && {
+          images: event.debug_meta.images?.flatMap(image => {
+            if (image?.type !== 'sourcemap') return [];
+            const file = matching(image.code_file, bundleName);
+            const id = matching(image.debug_id, debugId);
+            return file && id ? [{ type: 'sourcemap' as const, code_file: file, debug_id: id }] : [];
+          }),
+        },
+        contexts: { os: { name: osName, version: matching(version, /^[\d.]{1,20}$/) } },
         tags: crashCorrelation(),
         exception: {
           values: event.exception.values.map((exception) => ({
-            type: /^[a-zA-Z0-9_.$]{1,80}$/.test(exception.type ?? '') ? exception.type : 'Error',
+            type: matching(exception.type, /^[a-zA-Z0-9_.$]{1,80}$/) ?? 'Error',
             value: 'Unhandled JavaScript error',
-            mechanism: exception.mechanism && { type: exception.mechanism.type, handled: exception.mechanism.handled },
+            mechanism: typeof exception.mechanism?.handled === 'boolean'
+              ? { type: 'generic', handled: exception.mechanism.handled } : undefined,
             stacktrace: exception.stacktrace?.frames && { frames: exception.stacktrace.frames.map(redactFrame) },
           })),
         },
@@ -95,27 +107,38 @@ function startJavaScript() {
   });
   sending = true;
   setCrashCorrelationEnabled(true);
+  return true;
 }
 
 export function restoreCrashReporting() {
+  const revision = consentRevision;
   return serialize(async () => {
-    if (!native || !config.dsn || !(await native.isEnabled())) return false;
+    if (!native || !config.dsn || !(await native.isEnabled()) || revision !== consentRevision) return false;
     await native.start(config.dsn, environment);
-    startJavaScript();
-    return true;
+    return startJavaScript(revision);
   });
 }
 
 export function setCrashReporting(enabled: boolean) {
   if (!enabled) {
+    consentRevision++;
     sending = false;
     setCrashCorrelationEnabled(false);
   }
+  const revision = consentRevision;
   return serialize(async () => {
     if (!native || !config.dsn) return;
-    await native.setEnabled(enabled, config.dsn, environment);
-    if (enabled) startJavaScript();
-    else await Sentry.close();
+    if (enabled) {
+      if (revision !== consentRevision) return;
+      await native.setEnabled(true, config.dsn, environment);
+      startJavaScript(revision);
+    } else {
+      try {
+        await native.setEnabled(false, config.dsn, environment);
+      } finally {
+        await Sentry.close();
+      }
+    }
   });
 }
 
