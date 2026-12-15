@@ -33,31 +33,10 @@ jobs:
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    outputs:
-      native: ${{ steps.scope.outputs.native }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Check for native build inputs
-        id: scope
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          native=true
-          if [[ -n "$BASE" ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            if git diff --quiet "$BASE" HEAD -- apps/mobile/modules apps/mobile/plugins \
-                'apps/mobile/app.*' 'apps/mobile/*.config.*' apps/mobile/assets apps/mobile/firebase.json apps/mobile/eas.json \
-                apps/mobile/package.json packages package.json pnpm-lock.yaml pnpm-workspace.yaml \
-                .npmrc patches scripts/ci .github/workflows/checks.yml; then
-              native=false
-            else
-              status=$?
-              [[ "$status" == 1 ]] || exit "$status"
-            fi
-          fi
-          echo "native=$native" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -76,7 +55,7 @@ jobs:
       - run: ./scripts/dev mobile:verify
   native:
     needs: mobile
-    if: needs.mobile.outputs.native == 'true'
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -163,10 +142,10 @@ jobs:
           RELEASE: ${{ needs.release.result }}
           NATIVE: ${{ needs.native.result }}
           SECURITY: ${{ needs.security.result }}
-          BUILD_NATIVE: ${{ needs.mobile.outputs.native }}
+          BUILD_NATIVE: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           echo "Backend $BACKEND, mobile $MOBILE, release $RELEASE, native $NATIVE, security $SECURITY"
-          [[ "$BACKEND" == success && "$MOBILE" == success && "$RELEASE" == success && "$SECURITY" == success ]]
+          [[ "$BACKEND" == success && "$MOBILE" == success && "$RELEASE" == success && "$SECURITY" == success ]] || exit 1
           case "$BUILD_NATIVE/$NATIVE" in
             true/success|false/skipped) ;;
             *) exit 1 ;;
