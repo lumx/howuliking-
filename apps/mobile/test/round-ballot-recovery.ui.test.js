@@ -11,7 +11,7 @@ jest.doMock("react-native", () => {
       AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) },
       BackHandler = AppState, Platform = { OS: 'android' }, Share = {},
       View = ({children}) => children, ScrollView = View, Pressable = View, Text = ({ children }) => { if (typeof children === 'string') fixture.copy?.add(children); return null; }, Image = Text,
-      useWindowDimensions = () => ({height: 800});
+      useWindowDimensions = () => fixture.dimensions ?? {height: 800, width: 390, fontScale: 1};
   return { AccessibilityInfo, AppState, BackHandler, Platform, Share, View, ScrollView, Pressable, Text, Image, useWindowDimensions };
 });
 jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: true, default: {} }));
@@ -60,6 +60,7 @@ jest.doMock("@howuliking/api-client", () => {
 jest.doMock("@/api", () => ({ api: {}, createApiConfiguration: () => ({}), isApiSessionCurrent: () => true, newIdempotencyKey: () => "key" }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: error => error.response?.status, describeApiError: (error, message) => error.problem ?? ({ message }) }));
 jest.doMock("@/auth-return", () => ({ roundNotificationParams: () => ({}), roundReturnPath: id => `/r/${id}` }));
+jest.doMock("@/features/rounds/detail/round-photo", () => ({ RoundPhoto: props => { fixture.photo = props; return null; } }));
 jest.doMock("@/demo-photos", () => ({ demoRoundPhoto: () => 1 }));
 jest.doMock("@/features/rounds/pending-invites", () => ({ pendingInvites: () => ({ discard: async () => {} }) }));
 jest.doMock("@/features/voting/pending-ballot", () => ({ readPendingBallot: async () => {
@@ -117,7 +118,7 @@ function prepareRemoteBallot(overrides = {}) {
       id: '00000000-0000-0000-0000-000000000001', role: 'VOTER', status: 'OPEN', title: 'Test round',
       closesAt: new Date('2030-01-01'), host: { displayName: 'Host' }, questions: [{ id: 'question', label: 'How is it?' }],
     },
-    demoMode: false, demoStore: undefined, storageFailed: false, pending: undefined, reads: 0, writes: 0, submissions: [], announcements: [],
+    dimensions: undefined, photo: undefined, demoMode: false, demoStore: undefined, storageFailed: false, pending: undefined, reads: 0, writes: 0, submissions: [], announcements: [],
     resultReads: 0, resultError: new Error('Temporary outage'), submitError: undefined, roundError: undefined,
     navigation: [], signOut: async () => {},
     reminderCalls: 0, reminderError: undefined, reminderResult: undefined,
@@ -131,6 +132,8 @@ test('Android announces each changed ballot rating once, including zero', async 
   prepareRemoteBallot();
   await mountProvider(RoundScreen, () => undefined);
 
+  assert.equal(fixture.buttons.has('Review ratings'), false);
+  assert.equal(fixture.buttons.get('Submit rating').disabled, true);
   await act(async () => fixture.ballot.onScore('question', 0));
   await act(async () => fixture.ballot.onScore('question', 0));
   await act(async () => fixture.ballot.onScore('question', 4));
@@ -218,8 +221,7 @@ test('a confirmed zero-score receipt survives a results outage and reconnect, an
   await mountProvider(RoundScreen, () => undefined);
 
   await act(async () => fixture.ballot.onScore('question', 0));
-  await act(async () => fixture.buttons.get('Review ratings').onPress());
-  await act(async () => fixture.buttons.get('Submit ratings').onPress());
+  await act(async () => fixture.buttons.get('Submit rating').onPress());
 
   assert.equal(fixture.reads, 1);
   assert.equal(fixture.resultReads, 1);
@@ -252,8 +254,7 @@ test('a primary read confirms a lost receipt while results remain unavailable', 
   await mountProvider(RoundScreen, () => undefined);
 
   await act(async () => fixture.ballot.onScore('question', 0));
-  await act(async () => fixture.buttons.get('Review ratings').onPress());
-  await act(async () => fixture.buttons.get('Submit ratings').onPress());
+  await act(async () => fixture.buttons.get('Submit rating').onPress());
   assert.equal(fixture.notices.has('Your ratings are saved.'), false);
 
   await act(async () => fixture.buttons.get('Check submission').onPress());
@@ -291,8 +292,7 @@ test('a pre-submission overload preserves the ballot and waits before a manual r
   await mountProvider(RoundScreen, () => undefined);
 
   await act(async () => fixture.ballot.onScore('question', 0));
-  await act(async () => fixture.buttons.get('Review ratings').onPress());
-  await act(async () => fixture.buttons.get('Submit ratings').onPress());
+  await act(async () => fixture.buttons.get('Submit rating').onPress());
   assert.equal(fixture.buttons.get('Submit ratings again').disabled, true);
   await act(async () => fixture.buttons.get('Submit ratings again').onPress());
   await act(async () => jest.advanceTimersByTime(1_999));
@@ -344,8 +344,7 @@ test('a saved receipt clears when the last successful access check expires', asy
   await mountProvider(RoundScreen, () => undefined);
 
   await act(async () => fixture.ballot.onScore('question', 0));
-  await act(async () => fixture.buttons.get('Review ratings').onPress());
-  await act(async () => fixture.buttons.get('Submit ratings').onPress());
+  await act(async () => fixture.buttons.get('Submit rating').onPress());
   assert.equal(fixture.summary.ownBallot.scores[0].score, 0);
 
   fixture.summary = undefined;
@@ -363,8 +362,7 @@ test('a local ballot read failure leaves the round viewable and protects an unre
 
   assert.equal(fixture.ballot.reviewing, false);
   await act(async () => fixture.ballot.onScore('question', 5));
-  await act(async () => fixture.buttons.get('Review ratings').onPress());
-  const blocked = fixture.buttons.get('Submit ratings');
+  const blocked = fixture.buttons.get('Submit rating');
   assert.equal(blocked.disabled, true);
   await act(async () => blocked.onPress());
   assert.deepEqual(fixture.submissions, []);
@@ -422,6 +420,19 @@ test('a demo ballot retries a storage failure and shows its original receipt aft
   assert.equal(fixture.reads, 0);
   assert.equal(fixture.writes, 0);
   assert.deepEqual(fixture.submissions, []);
+});
+
+test.each([
+  [874, 1, false],
+  [740, 1, true],
+  [874, 1.4, true],
+])('three-question ballot at height %i and text scale %f chooses the fitting photo', async (height, fontScale, compact) => {
+  const demoRounds = seedDemoRounds();
+  const { round } = demoRounds[0];
+  assert.equal(round.questions.length, 3);
+  prepareRemoteBallot({ demoMode: true, demoRounds, round, dimensions: { height, width: 390, fontScale } });
+  await mountProvider(RoundScreen, () => undefined);
+  assert.equal(fixture.photo.compact, compact);
 });
 
 test('a missed closed demo invitation reaches the ended state with no ballot actions', async () => {

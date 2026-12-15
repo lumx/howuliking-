@@ -14,7 +14,7 @@ import { useFocusedReload } from '@/use-focused-reload';
 
 export default function SharedTemplate() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { sessionId, loading, user, sessionError, reloadProfile } = useSession();
+  const { sessionId, loading, user, demoMode, sessionError, reloadProfile } = useSession();
   const router = useRouter();
   if (!loading && !sessionError && sessionId && user && !user.username) {
     return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/t/' + id } }} />;
@@ -26,7 +26,9 @@ export default function SharedTemplate() {
     {signedOut && <IdentityPoster />}
     <Header banner={banner} title="Shared template" subtitle={signedOut ? 'Sign in to see the questions and use them in a round.' : undefined} />
     {loading ? <ActivityIndicator accessibilityLabel="Loading account" /> : sessionError ?
-      <ErrorState message="Couldn’t load your account." action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} /> : user && sessionId ?
+      <ErrorState message="Couldn’t load your account." action={{ label: 'Try again', onPress: () => { void reloadProfile(); } }} /> : demoMode ?
+      <ErrorState message="Shared links aren’t available in the demo."
+        action={{ label: 'Browse templates', onPress: () => router.replace('/templates') }} /> : user && sessionId ?
       <Detail key={JSON.stringify([sessionId, user.id, id])} sessionId={sessionId} owner={user.id} shareId={id} /> :
       <Button label="Continue with email" onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { redirect: '/t/' + id } })} />}
   </ScrollScreen>;

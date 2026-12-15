@@ -9,7 +9,7 @@ import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import type { NotificationContext, NotificationTap } from '@/push-open';
 import { AppDialog, Button, Notice } from '@/design-system/ui';
 import { useSession } from '@/state';
-import { themedStyles, typography } from '@/design-system/tokens';
+import { spacing, themedStyles, typography } from '@/design-system/tokens';
 
 type RecordStep = (name: ProductEvent['name'], roundId?: string, visitId?: string, notification?: NotificationContext, occurredAt?: Date) => void;
 const idle = () => {};
@@ -23,7 +23,18 @@ const initialStatus: AnalyticsStatus = { pending: false, busy: false, error: '' 
 const inactiveControls = { currentGrant: noGrant, decide: idle, record: idle, begin: () => idle, refresh: idle };
 const Context = createContext<Controls>({ currentGrant: noGrant, pending: false, busy: false, error: '', decide: idle, record: idle, begin: () => idle, refresh: idle });
 export const useProductAnalytics = () => useContext(Context);
-export const productNotice = 'Help improve creating rounds, voting speed and feature choices. We measure selected actions, app version, platform and completed rounds and votes using self-hosted Umami.\n\nAcross your phones we also measure which notification types the push service accepts and which you open, and whether an invite leads to a usable ballot or vote. A published round using a listed template also adds to its visible use count.\n\nWe keep your contribution total until you withdraw. Linked events last up to 90 days. Turn this off in Profile to erase linked analytics across your phones. You can use every feature either way.';
+const analyticsSections = [
+  ['What we measure', 'We use self-hosted Umami to measure selected actions, your app version and platform, completed rounds and votes. This helps us improve round creation, voting speed and feature choices.'],
+  ['Notifications and templates', 'Across your phones, we measure which notification types the push service accepts, which you open and whether invites lead to a usable ballot or vote. Publishing a round with a listed template adds to its public use count.'],
+  ['Your choice', 'Linked events last up to 90 days. We keep your contribution total until you withdraw. Turn off Product analytics in Settings and privacy to erase linked analytics across your phones. All features work either way.'],
+];
+
+export function AnalyticsNotice() {
+  const styles = useStyles();
+  return <>{analyticsSections.map(([title, copy]) => <Text key={title} style={styles.body}>
+    <Text style={styles.heading}>{title}</Text>{'\n'}{copy}
+  </Text>)}</>;
+}
 
 export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithChildren<{ tap?: NotificationTap; consumed: (tap: NotificationTap) => void }>) {
   const { sessionId, sessionAccountId, demoMode } = useSession();
@@ -40,7 +51,6 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
   const refresh = useCallback(() => {
     if (controls.current.identity === identity) controls.current.refresh();
   }, [identity]);
-  const styles = useStyles();
   useEffect(() => {
     if (!identity || !sessionAccountId || !sessionId) return;
     const show = (change: Partial<AnalyticsStatus>) => setStatus(previous => ({
@@ -172,10 +182,13 @@ export function ProductAnalyticsProvider({ children, tap, consumed }: PropsWithC
     {children}
     {choice?.available && !choice.decided && !pending && <AppDialog title="Share beta product analytics?"
       onClose={() => decide(false)} closeLabel="Continue without">
-      <Text style={styles.body}>{productNotice}</Text>
+      <AnalyticsNotice />
       <Notice message={error} />
       <Button variant="ghost" label="Allow analytics" disabled={busy} onPress={() => decide(true)} />
     </AppDialog>}
   </Context.Provider>;
 }
-const useStyles = themedStyles(colors => ({ body: { ...typography.body, color: colors.ink } }));
+const useStyles = themedStyles(colors => ({
+  body: { ...typography.body, color: colors.ink, marginBottom: spacing.md },
+  heading: { ...typography.item, color: colors.ink },
+}));

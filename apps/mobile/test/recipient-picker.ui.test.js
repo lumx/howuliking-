@@ -20,7 +20,7 @@ jest.doMock("@/design-system/ui", () => ({
     ChoiceRow: props => { fixture.rows.set(props.label, props); return null; },
     Button: () => null, Divider: () => null, SearchEmpty: () => null, SearchField: () => null }));
 jest.doMock("@/api", () => ({ api: {} }));
-jest.doMock("@/use-directory", () => ({ useDirectory: kind => ({ items: kind === "groups" ? fixture.groups : [] }), PageControls: () => null }));
+jest.doMock("@/use-directory", () => ({ useDirectory: kind => ({ items: kind === "groups" ? fixture.groups : fixture.friends ?? [] }), PageControls: () => null }));
 jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session" }), useData: () => ({}) }));
 jest.doMock("@/design-system/tokens", () => ({ spacing: {}, typography: {}, themedStyles: () => () => ({}), useColors: () => ({}) }));
 
@@ -65,6 +65,31 @@ test('a saved empty group can be deselected and cannot be selected again', async
     await act(async () => selected.onPress());
     assert.equal(fixture.rows.get('Friday crew').checked, false);
     assert.equal(fixture.rows.get('Friday crew').disabled, true);
+  } finally {
+    await page.close();
+    delete globalThis.fixture;
+  }
+});
+
+test('confirmed group members are marked without adding individual selections', async () => {
+  const fixture = globalThis.fixture = {
+    groups: [{ id: 'group', name: 'Crew', memberCount: 2 }],
+    friends: [{ id: 'a', displayName: 'Alex', username: 'alex' }, { id: 'b', displayName: 'Bo', username: 'bo' }],
+    rows: new Map(),
+  };
+  function Draft() {
+    const [groupIds, setGroupIds] = useState(['group']);
+    return createElement(RecipientPicker, { friendIds: ['b'], groupIds, setGroupIds, audience: fixture.friends });
+  }
+  const page = await mountProvider(Draft, () => {});
+  try {
+    assert.equal(fixture.rows.get('Alex').checked, true);
+    assert.equal(fixture.rows.get('Alex').disabled, true);
+    assert.match(fixture.rows.get('Alex').detail, /Included via group/);
+    assert.equal(fixture.rows.get('Bo').disabled, false);
+    await act(async () => fixture.rows.get('Crew').onPress());
+    assert.equal(fixture.rows.get('Alex').checked, false);
+    assert.equal(fixture.rows.get('Bo').checked, true);
   } finally {
     await page.close();
     delete globalThis.fixture;

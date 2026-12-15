@@ -1,15 +1,17 @@
 import { type ComponentRef, type ReactElement, type ReactNode, type Ref, type RefObject, useImperativeHandle, useRef, useState } from 'react';
-import { AccessibilityInfo, type FlatList, Keyboard, type LayoutChangeEvent, Platform, type Pressable, Text, type TextInput, View } from 'react-native';
+import { type FlatList, type LayoutChangeEvent, Text, type TextInput, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
-import ReorderableList, { reorderItems, useReorderableDrag } from 'react-native-reorderable-list';
+import ReorderableList from 'react-native-reorderable-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  ActionFooter, Button, Dialog, FieldError, FormField, IconButton, Input, KeyboardLayout,
+  ActionFooter, Button, FieldError, FormField, Input, KeyboardLayout,
   useFooterLayout,
 } from '@/design-system/ui';
 import type { Question } from '@/api';
 import { appendPendingQuestion, maxQuestionLength, maxQuestions, pendingQuestionError, questionCountError, type QuestionDraft } from '@/features/rounds/question-draft';
 import { themedStyles, spacing, typography } from '@/design-system/tokens';
+import { QuestionRow } from './questions/question-row';
+import { useQuestionActions } from './questions/use-question-actions';
 
 export type QuestionEditorFocus = { focusInvalid: () => void; revealHeader: () => void; revealFooter: () => void };
 
@@ -24,7 +26,7 @@ type Props = {
   onQuestionFocus?: () => void;
   headerInputRefs?: RefObject<ComponentRef<typeof TextInput> | null>[];
   afterQuestions?: ReactNode;
-  footer: ReactElement;
+  footer?: ReactElement;
   pinFooter?: boolean;
   selectStarter?: boolean;
 };
@@ -45,7 +47,7 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
 
   const inputs = useRef(new Map<string, ComponentRef<typeof TextInput>>());
   const pendingInput = useRef<ComponentRef<typeof TextInput>>(null);
-  const focusOnMount = useRef<string | null>(null);
+  const focusOnMountRef = useRef<string | null>(null);
   const [editingPending, setEditingPending] = useState(Boolean(pendingPrompt));
   useImperativeHandle(ref, () => ({
     revealHeader: () => list.current?.scrollToOffset({ offset: 0, animated: false }),
@@ -81,16 +83,12 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
     });
   }
 
-  function reorder(from: number, to: number) {
-    if (!disabled && from !== to && from >= 0 && from < questions.length && to >= 0 && to < questions.length) {
-      onChange({ questions: reorderItems(questions, from, to).map((question, position) => ({ ...question, position })) });
-    }
-  }
+  const actions = useQuestionActions(questions, disabled, onChange, inputs, focusOnMountRef, list);
 
   function addQuestion() {
     if (disabled || questions.length >= maxQuestions) return;
     const id = randomUUID();
-    focusOnMount.current = id;
+    focusOnMountRef.current = id;
     onChange({ questions: [...questions, { id, prompt: '', position: questions.length }] });
   }
 
@@ -150,148 +148,17 @@ export function QuestionEditor({ ref, showErrors = false, draft, onChange, heade
                 ? <Text style={styles.limit}>You can add up to {maxQuestions} questions.</Text> : null}
             </View>
             {afterQuestions && <View style={styles.afterQuestions}>{afterQuestions}</View>}
-            {!pinned && <ActionFooter>{footer}</ActionFooter>}
+            {!pinned && footer && <ActionFooter>{footer}</ActionFooter>}
           </View>}
-          onReorder={({ from, to }) => reorder(from, to)}
+          onReorder={({ from, to }) => actions.reorder(from, to)}
           renderItem={({ item, index }) => (
-            <QuestionRow selectStarter={selectStarter} onFocus={onQuestionFocus}
-              inputRef={node => {
-                if (!node) { inputs.current.delete(item.id); return; }
-                inputs.current.set(item.id, node);
-                if (focusOnMount.current === item.id) {
-                  focusOnMount.current = null;
-                  requestAnimationFrame(() => node.focus());
-                }
-              }}
-              showErrors={showErrors}
-              disabled={disabled}
-              question={item}
-              index={index}
-              count={questions.length}
-              focus={() => inputs.current.get(item.id)?.focus()}
-              move={(step) => {
-                const next = index + step;
-                reorder(index, next);
-                requestAnimationFrame(() => list.current?.scrollToIndex({ index: next, viewPosition: 0.5, animated: false }));
-              }}
-              update={(prompt) => onChange({ questions: questions.map((question) => question.id === item.id ? { ...question, prompt } : question) })}
-              remove={() => {
-                const remaining = questions.filter((question) => question.id !== item.id);
-                onChange({ questions: remaining.map((question, position) => ({ ...question, position })) });
-                const next = remaining[Math.min(index, remaining.length - 1)];
-                requestAnimationFrame(() => {
-                  const input = next && inputs.current.get(next.id);
-                  if (input) AccessibilityInfo.sendAccessibilityEvent(input, 'focus');
-                });
-              }}
-            />
+            <QuestionRow selectStarter={selectStarter} onFocus={onQuestionFocus} actions={actions}
+              showErrors={showErrors} disabled={disabled} question={item} index={index} count={questions.length} />
           )}
         />
-        {pinned && <View onLayout={measureFooter}><ActionFooter pinned>{footer}</ActionFooter></View>}
+        {pinned && footer && <View onLayout={measureFooter}><ActionFooter pinned>{footer}</ActionFooter></View>}
       </View>
     </KeyboardLayout>
-  );
-}
-
-function QuestionRow({ selectStarter, inputRef, onFocus, showErrors, question, index, count, focus, move, update, remove, disabled }: {
-  disabled: boolean;
-  selectStarter?: boolean;
-  question: Question;
-  inputRef: Ref<ComponentRef<typeof TextInput>>;
-  onFocus?: () => void;
-  showErrors: boolean;
-  index: number;
-  count: number;
-  focus: () => void;
-  move: (step: number) => void;
-  update: (prompt: string) => void;
-  remove: () => void;
-}) {
-  const styles = useStyles();
-  const drag = useReorderableDrag();
-  const label = `Question ${index + 1}`;
-  const canReorder = count > 1;
-  const length = question.prompt.trim().length;
-  const error = showErrors ? (!length ? 'Enter a question.' : length > maxQuestionLength
-    ? `Keep this question to ${maxQuestionLength} characters.` : undefined) : undefined;
-
-  const dragHandle = useRef<ComponentRef<typeof Pressable>>(null);
-  const afterDismiss = useRef<() => void>(undefined);
-  const [dialog, setDialog] = useState<'move' | 'remove'>();
-  const confirmingRemoval = dialog === 'remove' && !length;
-
-  function focusHandle() {
-    const button = dragHandle.current;
-    if (button) AccessibilityInfo.sendAccessibilityEvent(button, 'focus');
-  }
-
-  function completeDismissal() {
-    const next = afterDismiss.current;
-    afterDismiss.current = undefined;
-    next?.();
-  }
-
-  function dismiss(next = focusHandle) {
-    afterDismiss.current = next;
-    setDialog(undefined);
-    if (Platform.OS !== 'ios') requestAnimationFrame(completeDismissal);
-  }
-
-  function moveQuestion(step: number) {
-    dismiss(() => {
-      move(step);
-      requestAnimationFrame(focusHandle);
-    });
-  }
-
-  function keepEditing() {
-    dismiss(() => {
-      // Android must restore the main window before input focus can open the keyboard.
-      if (Platform.OS === 'android') setTimeout(focus, 150);
-      else focus();
-    });
-  }
-
-  function changePrompt(prompt: string) {
-    update(prompt);
-    if (!selectStarter && length && !prompt.trim()) {
-      Keyboard.dismiss();
-      setDialog('remove');
-    }
-  }
-
-  return (
-    <>
-      <FormField label={label} error={error} spaceAfter={index < count - 1}>
-        <View style={styles.inputRow}>
-          <Input
-            ref={inputRef} selectTextOnFocus={selectStarter} onFocus={onFocus}
-            accessibilityLabel={label} accessibilityHint={error} invalid={Boolean(error)}
-            value={question.prompt}
-            editable={!disabled}
-            onChangeText={changePrompt}
-            multiline
-            scrollEnabled={false}
-            style={styles.input}
-            placeholder="Question"
-            maxLength={maxQuestionLength}
-          />
-          {canReorder && <IconButton ref={dragHandle} icon="swap-vertical-outline" iconSize={18}
-            label={`Reorder question ${index + 1}`} accessibilityHint="Opens move actions. Touch and hold to drag."
-            disabled={disabled} onPress={() => setDialog('move')} onLongPress={drag} />}
-        </View>
-      </FormField>
-      <Dialog title={confirmingRemoval ? `Remove question ${index + 1}?` : label}
-        message={confirmingRemoval ? undefined : question.prompt}
-        visible={(confirmingRemoval || (dialog === 'move' && canReorder)) && !disabled}
-        closeLabel={confirmingRemoval ? 'Keep editing' : undefined}
-        onClose={confirmingRemoval ? keepEditing : () => dismiss()} onDismiss={completeDismissal}>
-        {confirmingRemoval ? <Button label="Remove question" icon="trash-outline" variant="danger" onPress={() => dismiss(remove)} /> : <>
-          {index > 0 ? <Button label="Move question up" icon="arrow-up-outline" variant="secondary" onPress={() => moveQuestion(-1)} /> : null}
-          {index + 1 < count ? <Button label="Move question down" icon="arrow-down-outline" variant="secondary" onPress={() => moveQuestion(1)} /> : null}
-        </>}
-      </Dialog>
-    </>
   );
 }
 
@@ -299,8 +166,6 @@ const useStyles = themedStyles((colors) => ({
   viewport: { flex: 1 },
   content: { paddingBottom: spacing.md },
   header: { paddingBottom: spacing.md },
-  inputRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
-  input: { flex: 1, minWidth: 0, minHeight: 48 },
   limit: { ...typography.caption, color: colors.muted },
   footer: { gap: spacing.sm },
   sectionedFooter: { gap: spacing.md },

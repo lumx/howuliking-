@@ -75,19 +75,20 @@ export default function DeleteAccount() {
           action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />
         : <>
           {!deletionStarted && <>
-            <Text style={styles.detail}>Deleting your account removes your profile, rounds, and ballots. We’ll verify your {review ? 'reviewer password' : 'email'} before asking you to confirm.</Text>
+            {session.demoMode ? <Text style={styles.detail}>This removes the demo profile, photos, rounds and ballots from this device. You’ll confirm before anything is deleted.</Text>
+              : <Text style={styles.detail}>Deleting your account removes your profile, rounds and ballots. You’ll verify your {review ? 'reviewer password' : 'email'} before you confirm deletion.</Text>}
             {dataExport?.state === 'READY' && <Text style={styles.detail}>
               Your download is ready. Use the link in your email to save it before deleting your account.
             </Text>}
             {dataExport?.state === 'PREPARING' && <Text style={styles.detail}>
               We’re preparing your download. Deleting your account will cancel it.
             </Text>}
-            {!review && dataExport?.state !== 'UNAVAILABLE' &&
+            {!session.demoMode && !review && dataExport?.state !== 'UNAVAILABLE' &&
               <Button label="Download my data first" variant="ghost" disabled={busy} onPress={() => router.push('/data-download')} />}
           </>}
           {deletionStarted ? (
             <FormSection divided={false}>
-              <Text style={styles.detail}>{review ? 'Re-enter your reviewer password.' : `Enter the verification code sent to ${session.email}.`}</Text>
+              <Text style={styles.detail}>{session.demoMode ? 'Enter any six digits to continue in the demo. No email will be sent.' : review ? 'Re-enter your reviewer password.' : `Enter the verification code sent to ${session.email}.`}</Text>
               <VerificationCodeField reviewPassword={review} ref={codeRef} autoFocus error={codeError} value={code}
                 onChangeText={(value) => { setCode(value); setCodeError(''); setError(undefined); }} editable={!busy && !codeAccepted} />
             </FormSection>
@@ -97,13 +98,13 @@ export default function DeleteAccount() {
             {deletionStarted && <Button label={busy ? 'Working…' : codeAccepted ? 'Retry deletion' : 'Delete account'} variant="danger"
               onPress={confirmDeletion} disabled={busy} />}
             <ButtonRow>
-              <Button label={review ? (deletionStarted ? 'Restart verification' : 'Verify password') : deletionStarted ? 'Resend code' : 'Send deletion code'} variant={deletionStarted ? 'ghost' : 'primary'}
+              {(!session.demoMode || !deletionStarted) && <Button label={session.demoMode ? 'Continue' : review ? (deletionStarted ? 'Restart verification' : 'Verify password') : deletionStarted ? 'Resend code' : 'Send deletion code'} variant={deletionStarted ? 'ghost' : 'primary'}
                 disabled={busy || codeAccepted} onPress={() => { void perform(async () => {
                   await session.requestDeletionCode();
                   setCode('');
                   setCodeError('');
                   setDeletionStarted(true);
-                }); }} />
+                }); }} />}
               <Button label="Keep account" variant="secondary" disabled={busy} onPress={back} />
             </ButtonRow>
           </ActionFooter>

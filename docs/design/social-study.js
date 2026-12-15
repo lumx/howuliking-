@@ -10,7 +10,7 @@ const packs=[
  {id:'6986dde7-62c6-4560-8431-67f2d9eaecf6',title:'Game night',art:'dice',color:'game',prompts:['First impressions','Fun with friends','Play again']}
 ];
 const directoryPack={id:'jules-game-night',title:'Game night',topic:'games',author:'jules',prompts:packs[2].prompts};
-const menu=[['Your activity','activity','time'],['Friends','friends','friends'],['Groups','groups','groups'],['Templates','templates','sheets'],['Notification settings','preferences','bell'],['Settings and privacy','settings','settings']];
+const menu=[['Voting history','activity','time'],['Friends','friends','friends'],['Groups','groups','groups'],['Templates','templates','sheets'],['Notification settings','preferences','bell'],['Settings and privacy','settings','settings']];
 const button=(label,action,cls='primary',attr='')=>'<button class="'+cls+'" data-act="'+action+'" '+attr+'>'+label+'</button>';
 const row=(label,detail,action,glyph='')=>'<button class="listbtn" data-act="'+action+'">'+(glyph?icon(glyph):'')+'<span><strong>'+esc(label)+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</span>'+icon('chev')+'</button>';
 const title=t=>'<h2 tabindex="-1">'+esc(t)+'</h2>';
@@ -20,11 +20,11 @@ const views=[make('personal','profile'),make('host','templates'),make('voter','r
 const phoneHeader=(v,screen)=>{
  const root=v.stack.length===1;
  if(v.gallery&&screen==='home')return '<div class="top homebrand"><span class="word">how u liking<b>?</b></span><span class="space"></span>'+button(icon('bell'),'bell','bellAction','aria-label="Notifications"')+'</div>';
- const titles={profile:'Profile',edit:'Edit profile',activity:'Your activity',result:'Round results',hostresult:'Host results',hostClosed:'Host results',templates:'Templates',preview:'Template preview',savedTemplate:'Template preview',home:'Home',draft:'New round',audience:'Send to',sent:'Round sent',friends:'Friends',groups:'Groups',members:'Group members',settings:'Settings and privacy',preferences:'Notification settings',bell:'Notifications',requests:'Friend requests'};
+ const titles={profile:'Profile',edit:'Edit profile',activity:'Voting history',result:'Round results',hostresult:'Host results',hostClosed:'Host results',templates:'Templates',preview:'Template preview',savedTemplate:'Template preview',home:'Home',draft:'New round',audience:'Send to',sent:'Round sent',friends:'Friends',groups:'Groups',members:'Group members',settings:'Settings and privacy',preferences:'Notification settings',bell:'Notifications',requests:'Friend requests'};
  const entryParent=root&&['templates','result'].includes(screen)?(screen==='templates'?'profile':'activity'):null;
  const templatePreview=['preview','savedTemplate'].includes(screen);
  const backLabel=templatePreview?'Back to Templates':['newTemplate','editTemplate'].includes(screen)?'Cancel editing':'Back';
- const left=entryParent?button(icon('back'),'entry-'+entryParent,'back','aria-label="Back to '+(entryParent==='profile'?'Profile':'Your activity')+'"'):root?'':button(icon('back'),'back','back','aria-label="'+backLabel+'"');
+ const left=entryParent?button(icon('back'),'entry-'+entryParent,'back','aria-label="Back to '+(entryParent==='profile'?'Profile':'Voting history')+'"'):root?'':button(icon('back'),'back','back','aria-label="'+backLabel+'"');
  const right=screen==='home'?button(icon('bell'),'bell','smallbtn','aria-label="Notifications"'):'';
  const named=templatePreview||['profile','result','hostresult','hostClosed','members'].includes(screen);
  if(!named&&!left&&!right)return '<div style="height:16px;flex:none"></div>';
@@ -47,7 +47,7 @@ const smallPack=(p,action='pick-'+p.id,detail='',attrs='')=>'<button class="temp
 function profile(v){
  if(v.baseline)return '<div class="current"><div class="identity">'+avatar(v.name)+'<div><strong>'+esc(v.name)+'</strong><p class="sub">@'+esc(v.username)+'</p></div><span class="space"></span>'+button('Edit','edit','smallbtn')+'</div>'+menu.map(([l,a,i])=>row(l,'',a,i)).join('')+'</div>';
  return '<div class="poster">'+avatar(v.name)+button('Edit','edit','edit','aria-label="Edit profile"')+'<span class="name">'+esc(v.name)+'</span><span>@'+esc(v.username)+'</span>'+sticker('star')+'</div>'+
-  '<div class="quick">'+[['Your activity','Votes you cast','time','activity'],['Templates','Saved questions','sheets','templates']].map(([l,s,i,a])=>button(icon(i)+'<span><strong>'+l+'</strong><small>'+s+'</small></span>',a,'')).join('')+'</div>'+
+  '<div class="quick">'+[['Voting history','Votes you cast','time','activity'],['Templates','Saved questions','sheets','templates']].map(([l,s,i,a])=>button(icon(i)+'<span><strong>'+l+'</strong><small>'+s+'</small></span>',a,'')).join('')+'</div>'+
   contentGroup('Your people',row('Friends','','friends','friends')+row('Groups','','groups','groups'),v.gallery)+
   contentGroup('Account',row('Notification settings','','preferences','bell')+row('Settings and privacy','','settings','settings'),v.gallery);
 }
@@ -123,14 +123,15 @@ function draft(v){
   '<p class="hint">Drag to move · Pinch to zoom</p>'+
   '<div class="draft-canvas-previews">'+[['Thumbnail','square'],['Home poster','wide']].map(([label,shape])=>
    '<figure><img src="'+photo+'" class="'+shape+'" alt=""><figcaption>'+label+'</figcaption></figure>').join('')+'</div>'+
-  '<span class="secondary draft-change-photo" aria-hidden="true">'+icon('photos')+'Change photo</span>'+
+  '<div class="draft-photo-sources" aria-hidden="true"><span class="secondary draft-change-photo">'+icon('photos')+'Change photo</span>'+
+  '<span class="ghost draft-change-photo">'+icon('camera')+'Take photo</span></div>'+
   '<div class="draft-compact"><img src="'+photo+'" alt="Selected karaoke microphone photo">'+button(icon('edit')+'Edit photo','editPhoto','secondary')+'</div></section>'
   :'<div class="hrow" style="gap:10px"><img src="'+photo+'" class="detailphoto" alt="Selected karaoke microphone photo"><strong>Round photo</strong></div>';
  return (v.gallery?banner('New round','new-round-sticker'):title('New round'))+photoSection+field('What are we rating?',v.draftTitle,'draftTitle')+
  '<div class="hrow spaced section section-break">Questions'+button('Templates','templates','ghost draft-templates')+'</div>'+
  questionFields(v,'q',v.draftPrompts)+button(v.draftPrompts.length?'Add another question':'Add a question','add','ghost',v.draftPrompts.length>=10?'disabled':'')+
  (v.gallery?button(icon('time')+(v.roundDeadline?'Closes ':'Closes in ')+esc(closingLabel(v).replace(' after publication','')),'openClosing','ghost closing-trigger section-break'):'')+
- '<div class="draft-next">'+button('Choose friends','audience','primary',validDraft(v)?'':'disabled')+'</div>';
+ '<div class="draft-next">'+button(v.chosen.size?'Review recipients':'Choose friends','audience','primary',validDraft(v)?'':'disabled')+'</div>';
 }
 const validDraft=v=>!!v.draftTitle.trim()&&v.draftPrompts.length>0&&v.draftPrompts.every(p=>p.trim());
 function audience(v){
@@ -138,13 +139,28 @@ function audience(v){
  return (v.gallery?banner('Send to','group-sticker'):title('Send to'))+'<div class="hrow draft-recipient-title"><img src="'+photo+'" alt=""><strong>'+esc(v.draftTitle)+'</strong></div><p class="'+section+'">Saved groups</p>'+groupsFor(v).map((g,i)=>pickRow('g'+i,g.name,g.members.length+' members',v.chosen.has('g'+i))).join('')+'<p class="'+section+'">Friends</p>'+eligiblePeople(v).map((p,i)=>pickRow('p'+i,p,'',v.chosen.has('p'+i))).join('')+'<div class="form-actions"><p class="hint" aria-live="polite" data-total></p>'+button(sendLabel(v),'confirm','primary',unique(v).size?'':'disabled')+'</div>';
 }
 function sendLabel(v){const n=unique(v).size;return n?'Send to '+n+(n===1?' friend':' friends'):'Send round';}
+function updateAudience(v){
+ const included=unique(v);
+ eligiblePeople(v).forEach((name,i)=>{
+  const key='p'+i, input=v.el.querySelector('[data-pick="'+key+'"]');
+  const viaGroup=included.has(name)&&!v.chosen.has(key);
+  input.checked=included.has(name);
+  input.disabled=viaGroup;
+  const label=input.parentElement.querySelector('span');
+  label.textContent=viaGroup?name+' · Included via group':name;
+ });
+ v.el.querySelector('[data-total]').textContent=total(v);
+ const send=v.el.querySelector('[data-act="confirm"]');
+ send.disabled=!included.size;
+ send.textContent=sendLabel(v);
+}
 function total(v){return 'Private · '+unique(v).size+' selected';}
 function screenContent(v,s){
  if(v.gallery){const extra=galleryScreen(v,s);if(extra!==undefined)return extra;}
  switch(s){
  case 'profile':return profile(v);
  case 'edit':return title('Edit profile')+avatar(v.name)+'<p class="hint">Profile photo · Optional. Visible to your friends.</p>'+(v.gallery?'<div class="form-break"></div>':'')+field('Display name',v.name,'editName')+field('Username',v.username,'editUsername')+'<div class="form-actions">'+button('Save changes','save-name')+'</div>';
- case 'activity':return title('Your activity')+'<p class="sub">Rounds you voted in</p>'+row('Friday night set','Jules · Your ratings saved','result','time');
+ case 'activity':return title('Voting history')+'<p class="sub">Rounds you voted in</p>'+row('Friday night set','Jules · Your ratings saved','result','time');
  case 'result':return result(v,false);
  case 'hostresult':return result(v,true);
  case 'templates':return templates(v);
@@ -161,7 +177,7 @@ function screenContent(v,s){
   contentGroup('Account categories','<p class="hint">These choices apply to all your subscribed devices.</p>'+
   [['Friend activity','Requests and accepted friends'],['Round invites','When someone invites you to vote'],['Round updates','The first vote and the end of voting']].map(([label,detail],i)=>
    '<label class="pick"><span>'+label+'<br><small class="sub">'+detail+'</small></span><input data-pref="'+i+'" type="checkbox" role="switch" '+(v.pref[i]?'checked':'')+'></label>').join(''),v.gallery);
- case 'home':return title('Home')+switcher(['To vote','My rounds'],v.homeTab,'hm-')+(v.homeTab?(v.committed?row(v.committed.title,'No ratings yet · 0 of '+v.committed.to.length+' voted','hostresult','time'):row('Friday night set','Hosted by you · 3 of 5 voted','hostresult','time')):notice('You’re all caught up. New invitations from your friends will appear here.'));
+ case 'home':return title('Home')+switcher(['To vote','My rounds'],v.homeTab,'hm-')+(v.homeTab?(v.committed?notice('Round sent.')+row(v.committed.title,'No ratings yet · 0 of '+v.committed.to.length+' voted','hostresult','time'):row('Friday night set','Hosted by you · 3 of 5 voted','hostresult','time')):notice('You’re all caught up. New invitations from your friends will appear here.'));
  case 'bell':return title('Notifications')+(v.request==='pending'?row('Friend request','River wants to be friends','requests','friends'):notice('You’re up to date.'));
  default:return '';
  }
@@ -177,7 +193,7 @@ function render(v,focus=false){
  v.el.innerHTML=phoneHeader(v,s)+homeSegments+'<div class="scroll" tabindex="-1" aria-label="Screen content">'+screenContent(v,s)+'</div>'+(['home','profile'].includes(s)?tabbar(s):'')+
    (v.gallery&&s==='draft'&&v.closingChoice?closingDialog(v):'')+
    (v.gallery&&s==='templates'?(v.templateOptions?templateOptions(v):v.templateSortOpen?templateSortDialog(v):''):'');
- if(s==='audience')v.el.querySelector('[data-total]').textContent=total(v);
+ if(s==='audience')updateAudience(v);
  if(focus)(v.el.querySelector('[data-preview-heading]')??v.el.querySelector('.scroll')).focus({preventScroll:true});
 }
 function go(v,s){if(v.stack.at(-1)!==s)v.stack.push(s);render(v,true);}
@@ -239,7 +255,7 @@ function handle(v,a){
  else if(a==='import')return importPrompts(v,v.pack);
  else if(a==='save-name'){const n=v.el.querySelector('[data-field="editName"]').value.trim();const username=v.el.querySelector('[data-field="editUsername"]').value.trim().replace(/^@/,'').toLowerCase();if(!n||!/^\w{3,24}$/.test(username))return;v.name=n;v.username=username;return handle(v,'back');}
  else if(a==='add'){v.untouchedStarter=false;if(v.draftPrompts.length<10)v.draftPrompts.push('');render(v);const inputs=v.el.querySelectorAll('[data-field^="q-"]');return inputs[inputs.length-1].focus();}
- else if(a==='confirm'){if(!validDraft(v)||!unique(v).size)return;v.committed={title:v.draftTitle,to:[...unique(v)]};v.stack=['sent'];return render(v,true);}
+ else if(a==='confirm'){if(!validDraft(v)||!unique(v).size)return;v.committed={title:v.draftTitle,to:[...unique(v)]};v.homeTab=1;v.stack=['home'];return render(v,true);}
  else if(a==='my-rounds'){v.homeTab=1;v.stack=['home'];return render(v,true);}
  else if(a==='requests'){v.friendsTab=1;return go(v,'friends');}
  else return go(v,a);
@@ -265,7 +281,7 @@ for(const v of views){
    }
    return;
   }
-  if(pick){e.target.checked?v.chosen.add(pick):v.chosen.delete(pick);v.el.querySelector('[data-total]').textContent=total(v);const send=v.el.querySelector('[data-act="confirm"]');send.disabled=!unique(v).size;send.textContent=sendLabel(v);}
+  if(pick){e.target.checked?v.chosen.add(pick):v.chosen.delete(pick);updateAudience(v);}
   if(pref!==undefined)v.pref[Number(pref)]=e.target.checked;
   if(field==='editName'||field==='editUsername'){v.el.querySelector('[data-act="save-name"]').disabled=!v.el.querySelector('[data-field="editName"]').value.trim()||!/^@?\w{3,24}$/.test(v.el.querySelector('[data-field="editUsername"]').value.trim());return;}
   if(field?.startsWith('q-'))v.untouchedStarter=false;

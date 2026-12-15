@@ -39,6 +39,8 @@ function SettingsContent() {
   const { emailStatus } = useLocalSearchParams<{ emailStatus?: string }>();
   const [showTerms, setShowTerms] = useState(false);
   const appDiagnosticsAvailable = !session.demoMode && Boolean(session.sessionId);
+  const showAnalytics = analytics.choice?.available || analytics.choice?.enabled || analytics.pending || analytics.error;
+  const showDiagnostics = appDiagnosticsAvailable || crashReportingAvailable;
   const emailNotice = emailStatus === 'verified' ? 'Email verified.' : emailStatus === 'changed' ? 'Email changed.' : '';
 
   function open(href: Href) {
@@ -74,18 +76,22 @@ function SettingsContent() {
         {hapticSettingsAvailable ? <ActionRow icon="vibrate" label="Haptic feedback" onPress={() => open('/settings/haptics')} /> : null}
       </RowGroup>
       <View style={layout.sectionBreak}><Divider /></View>
-      <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Privacy</Text>
+      <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Privacy and safety</Text>
       <RowGroup>
         <ActionRow icon="mail-outline" label="Download my data" onPress={() => open('/data-download')} />
-        <ActionRow icon="information-outline" label="Moderation decisions" onPress={() => open('/moderation-decisions')} />
+        <ActionRow icon="information-outline" label="Moderation decisions" detail="Review removals and appeals" onPress={() => open('/moderation-decisions')} />
         <ActionRow icon="ban-outline" label="Blocked accounts" onPress={() => open('/settings/blocked')} />
-        {appDiagnosticsAvailable || crashReportingAvailable
-          ? <ActionRow icon="pulse-outline" label="Diagnostic sharing" onPress={() => open('/settings/diagnostics')} /> : null}
-        {analytics.choice?.available || analytics.choice?.enabled || analytics.pending || analytics.error
-          ? <ActionRow icon="bar-chart-outline" label="Product analytics" onPress={() => open('/settings/analytics')} /> : null}
       </RowGroup>
+      {showDiagnostics || showAnalytics ? <>
+        <View style={layout.sectionBreak}><Divider /></View>
+        <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Data sharing</Text>
+        <RowGroup>
+          {showDiagnostics ? <ActionRow icon="pulse-outline" label="Diagnostic sharing" onPress={() => open('/settings/diagnostics')} /> : null}
+          {showAnalytics ? <ActionRow icon="bar-chart-outline" label="Product analytics" onPress={() => open('/settings/analytics')} /> : null}
+        </RowGroup>
+      </> : null}
       <View style={layout.sectionBreak}><Divider /></View>
-      <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Support</Text>
+      <Text accessibilityRole="header" style={[styles.section, layout.heading]}>Help and legal</Text>
       <RowGroup>
         <>
           <ActionRow external icon="information-outline" label="Help and support" disabled={supportLink.busy}

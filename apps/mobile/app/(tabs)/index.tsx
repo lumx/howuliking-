@@ -80,6 +80,7 @@ function HomeScreen({ accountId }: { accountId?: string }) {
 
   const feedList = (
     <FeedList
+      sentRoundId={showingRounds && !upload.pending ? upload.roundId : undefined}
       header={showingRounds ? <>
         {upload.pending || upload.progress?.error ? <View style={styles.sendStatus}>
           <Notice message={upload.progress?.error || upload.progress?.message || 'Checking delivery…'}
@@ -88,11 +89,14 @@ function HomeScreen({ accountId }: { accountId?: string }) {
           {photoProgress && <PhotoProgressBar {...photoProgress} showPercent />}
         </View> : null}
         {!upload.pending && upload.roundId ? (
-          <Notice message="Round sent." tone="success" action={{ label: 'View round', onPress: () => {
-            if (!upload.roundId) return;
-            router.push({ pathname: '/round/[id]', params: { id: upload.roundId } });
-            upload.clearResult();
-          } }} />
+          <View style={styles.sendStatus}>
+            <Notice message={feed.demoMode ? 'Demo round saved on this device.' : 'Round sent.'} tone="success"
+              action={{ label: 'View round', onPress: () => {
+                if (!upload.roundId) return;
+                router.push({ pathname: '/round/[id]', params: { id: upload.roundId } });
+                upload.clearResult();
+              } }} />
+          </View>
         ) : null}
       </> : undefined}
       feed={feed}
@@ -227,7 +231,7 @@ const useStyles = themedStyles((colors) => ({
   emptyTitle: { ...typography.heading, color: colors.ink },
   emptyDetail: { ...typography.body, color: colors.muted },
   emptyActions: { marginTop: spacing.xs },
-  sendStatus: { gap: spacing.xs },
+  sendStatus: { gap: spacing.xs, marginBottom: spacing.sm },
   feedPanels: { flex: 1 },
   feedPanel: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   suspendedFeed: { opacity: 0 },

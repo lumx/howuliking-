@@ -3,7 +3,7 @@ import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import Constants from 'expo-constants';
 import { Redirect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { AppState, Linking, Text, TextInput } from 'react-native';
-import { ActionFooter, Button, ErrorState, Header, Notice, ScrollScreen, TextField } from '@/design-system/ui';
+import { ActionFooter, Button, ButtonRow, ErrorState, Header, Notice, ScrollScreen, TextField } from '@/design-system/ui';
 import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
 import { GalleryBack, IdentityPoster } from '@/design-system/art';
 import { exitScreen } from '@/features/navigation/done-button';
@@ -18,7 +18,7 @@ export default function SignIn() {
   const navigation = useNavigation();
   const styles = useStyles();
   const { redirect } = useLocalSearchParams<{ redirect?: string }>();
-  const { codeRequestCoolingDown, loading, reloadProfile, requestCode, sessionError, signOut, user } = useSession();
+  const { demoMode, codeRequestCoolingDown, loading, reloadProfile, requestCode, sessionError, signOut, user } = useSession();
   const focused = useIsFocused();
   const [email, setEmail] = useState('');
   const serverAdmission = Constants.expoConfig?.extra?.serverAdmission === true;
@@ -100,16 +100,22 @@ export default function SignIn() {
       {redirect && <GalleryBack onPress={() => exitScreen(router)} />}
       <IdentityPoster />
       <Header title={mode === 'sign-in' ? 'Sign in' : 'Create an account'}
-        subtitle={review ? "Continue with the password supplied for store review." : "We’ll email you a code to verify your address."} />
-      <Button label="Privacy notice" variant="ghost" onPress={() => {
-        void Linking.openURL(apiBaseUrl + '/privacy').catch(() => setError('Couldn’t open the privacy notice. Visit ' + apiBaseUrl + '/privacy.'));
-      }} />
+        subtitle={demoMode ? "Use a sample email address. No email will be sent." : review ? "Continue with the password supplied for store review." : "We’ll email you a code to verify your address."} />
+      {mode === 'sign-up' && <Text style={styles.intro}>You must be 18 or older to create an account.</Text>}
+      <ButtonRow>
+        <Button label="Privacy notice" variant="ghost" onPress={() => {
+          void Linking.openURL(apiBaseUrl + '/privacy').catch(() => setError('Couldn’t open the privacy notice. Visit ' + apiBaseUrl + '/privacy.'));
+        }} />
+        {mode === 'sign-up' && <Button label="Terms of Use" variant="ghost" onPress={() => {
+          void Linking.openURL(apiBaseUrl + '/terms').catch(() => setError('Couldn’t open the Terms of Use. Visit ' + apiBaseUrl + '/terms.'));
+        }} />}
+      </ButtonRow>
       <TextField ref={emailRef} error={emailError} testID={testIds.auth.email} label="Email address" value={email} onChangeText={(value) => { setEmail(value); setError(''); setEmailError(''); }} autoCapitalize="none"
         autoCorrect={false} autoComplete="email" keyboardType="email-address" placeholder="you@example.com"
         returnKeyType="done" onSubmitEditing={continueWithEmail} editable={!sending} />
       <ActionFooter>
         <Notice message={codeRequestCoolingDown ? 'Wait before requesting another code.' : error} />
-        <Button testID={testIds.auth.requestCode} label={review ? 'Continue' : sending ? 'Sending…' : mode === 'sign-in' ? 'Email me a code' : 'Create account'}
+        <Button testID={testIds.auth.requestCode} label={demoMode || review ? 'Continue' : sending ? 'Sending…' : mode === 'sign-in' ? 'Email me a code' : 'Create account'}
           onPress={continueWithEmail} disabled={sending || codeRequestCoolingDown} />
         {registrationOpen ? <Button label={mode === 'sign-in' ? 'Create an account' : 'Sign in instead'} variant="secondary"
           onPress={() => { setMode(mode === 'sign-in' ? 'sign-up' : 'sign-in'); setError(''); }} disabled={sending} /> : <Text style={styles.intro}>Sign in with your invited email address.</Text>}

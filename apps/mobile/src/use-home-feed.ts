@@ -39,6 +39,10 @@ type FeedWindows = Partial<Record<FeedView, FeedWindow>>;
 export type FeedSection = { title: string; data: FeedItem[] };
 type FeedViewport = { key: string; visible: Set<string> };
 
+const activityOptions = {
+  includeAllVotesIn: true, includeRoundDelivery: true, includeApprovals: true, includeModeration: true,
+};
+
 const activityViews: Record<ActivityView, ActivityFeedView> = {
   active: 'ACTIVE_VOTING',
   notifications: 'NOTIFICATIONS',
@@ -54,7 +58,7 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
   const activeKey = useRef<string>(undefined);
   const recheckVisible = useRef(false);
   const [markedReadAt, setMarkedReadAt] = useState<string>();
-  const [, redrawVisibleRows] = useState(0);
+  const [rowRevision, redrawVisibleRows] = useState(0);
   const { sessionId, demoMode } = useSession();
   const { demoRounds, hideDemoRound } = useData();
   const { roundId } = useRoundUpload();
@@ -145,7 +149,7 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
             checkedInboxOpening.current = openInbox;
             if (release) {
               try {
-                const page = await clients.activity.openActivityInbox({ includeAllVotesIn: true, includeRoundDelivery: true, includeApprovals: true, includeModeration: true, includeDataExports: true }, { signal });
+                const page = await clients.activity.openActivityInbox({ ...activityOptions, includeDataExports: true }, { signal });
                 openingTimestamp = page.markedReadAt ?? undefined;
                 return { items: page.items, next: page.nextCursor ?? undefined };
               } catch (error) {
@@ -165,8 +169,8 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
           }
         }
         return fetchPage(() => clients.activity.listActivityFeedRaw({
-          view: activityViews[view], q, cursor, ifNoneMatch, includeAllVotesIn: true, includeRoundDelivery: true,
-          includeApprovals: true, includeModeration: true, includeDataExports: view === 'notifications' || undefined,
+          view: activityViews[view], q, cursor, ifNoneMatch, ...activityOptions,
+          includeDataExports: view === 'notifications' || undefined,
           ...(view === 'active' && votingQuery),
         }, { signal }));
       }, viewports.current[view]?.visible ?? new Set());
@@ -276,7 +280,7 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
     if (showingRounds && roundId) void load('refresh', focus.current?.signal);
   }, [load, roundId, showingRounds]);
 
-  const changeVisibility = async (round: FeedRound) => {
+  const changeVisibility = useCallback(async (round: FeedRound) => {
     const signal = focus.current?.signal;
     if (!signal || signal.aborted || updatingRound.current === signal) return;
     updatingRound.current = signal;
@@ -305,7 +309,7 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
         if (!signal.aborted) setVisibility(current => current?.error ? current : undefined);
       }
     }
-  };
+  }, [clients, demoMode, hideDemoRound, key, load, saveWindow]);
 
   const current = windows[view]?.key === key && !demoMode ? windows[view] : undefined;
   const retryAt = current?.error?.retryAt;
@@ -381,7 +385,7 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
   return {
     search, setSearch, viewChanged, verified, markedReadAt,
     scrollKey: showingActivity ? undefined : key,
-    accessRevision,
+    accessRevision, rowRevision,
     sections,
     error: current?.error?.reference
       ? `${current.error.message}\nSupport reference ${current.error.reference}.` : current?.error?.message,

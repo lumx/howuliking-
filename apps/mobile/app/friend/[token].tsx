@@ -66,7 +66,8 @@ function Invitation({ token, sessionId, viewer, demoMode, onHome }: {
       accepting.current = false;
       if (!foreground) return;
       if (demoMode) {
-        setSender(demoPeople[0]);
+        if (token === 'demo') setSender(demoPeople[0]);
+        else setLoadError('missing');
         return;
       }
       if (!sessionId) return;

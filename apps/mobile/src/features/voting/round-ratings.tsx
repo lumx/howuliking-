@@ -40,7 +40,8 @@ const BallotQuestion = memo(function BallotQuestion({ id, label, index, score, d
     <View style={styles.questionControls}>
       <View style={styles.questionHeading}>
         <Text accessibilityRole="header" style={[styles.label, styles.flex]}>{label}</Text>
-        {score === undefined ? <Text style={[styles.selection, styles.selectionColumn]}>Unanswered</Text> : null}
+        {score === undefined ? <Text style={[styles.selection, styles.selectionColumn]}>Unanswered</Text>
+          : <RatingValue score={score} label={`Your rating for ${label}`} />}
       </View>
       <StarPicker label={label} allowZero testID={value => testIds.ballot.score(index + 1, value)}
         value={score} disabled={disabled} onChange={value => onScore(id, value)} />
@@ -191,7 +192,7 @@ export function IndividualRating({ questions, ballot }: {
 
 const useStyles = themedStyles((colors) => ({
   highlight: { backgroundColor: colors.actionSoft, borderRadius: radius.surface, padding: spacing.md, gap: spacing.xs },
-  ballotQuestions: { gap: spacing.sm },
+  ballotQuestions: { gap: spacing.sm + spacing.xs },
   questionControls: { gap: spacing.sm },
   questionHeading: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
   label: { ...typography.item, fontSize: 16, lineHeight: 20, fontWeight: '700', color: colors.ink },

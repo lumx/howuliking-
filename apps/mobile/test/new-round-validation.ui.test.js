@@ -30,7 +30,7 @@ jest.doMock("react-native-svg", () => {
 jest.doMock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 24 }) }));
 jest.doMock("expo-router", () => {
   const { useEffect } = require("react");
-  const router = {};
+  const router = { dismissTo: route => { fixture.destination = route; } };
   return { useRouter: () => router, useLocalSearchParams: () => fixture.params ?? {}, Redirect: () => null, useFocusEffect: effect => useEffect(effect,[effect]) };
 });
 jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto").randomUUID }));
@@ -78,7 +78,7 @@ jest.doMock("@/round-upload", () => {
 jest.doMock("@/features/rounds/round-draft", () => ({ readRoundDraft: async () => fixture.draft, saveRoundDraft: async (_id, draft) => {
       await fixture.save?.(draft);
       fixture.saved = draft;
-    }, clearRoundDraft: async id => { fixture.clearedDraft = id; }, deleteDraftPhoto: photo => { if (photo) fixture.deletedPhotos.push(photo.uri); }, copyDraftPhoto: async (_id, uri) => ({name: 'picked.jpg', uri}), draftPhoto: (_id, name) => name && name !== 'missing.jpg' ? {uri:'file:///' + name} : undefined }));
+    }, clearRoundDraft: async id => { fixture.clearedDraft = id; }, deleteDraftPhoto: photo => { if (photo) fixture.deletedPhotos.push(photo.uri); }, copyDraftPhoto: async (_id, uri) => ({name: 'picked.jpg', uri}), draftPhoto: (_id, name) => name && name !== 'missing.jpg' && name !== fixture.deletedSource ? {uri:'file:///' + name} : undefined }));
 
 jest.doMock("@/design-system/icons/gallery-art", () => ({ Bulletin: () => null, GalleryBack: props => { fixture.back = props; return null; }, Sticker: () => null }));
 jest.doMock("@/features/account/account-loading-screen", () => ({ AccountLoadingScreen: () => null }));
@@ -154,7 +154,7 @@ async function openDraft(draft = {}, upload = {}, overrides = {}) {
     session: { user: { id: 'account', username: 'test' }, sessionId: 'session' },
     data: { templates: [] },
     analytics: { record() {}, currentGrant() {} },
-    upload: { start: async (...args) => fixture.uploads.push(args), ...upload },
+    upload: { rememberResult: async receipt => { fixture.receipt = receipt; }, start: async (...args) => fixture.uploads.push(args), ...upload },
     uploads: [],
     deletedPhotos: [],
     errors: [],
@@ -231,6 +231,21 @@ test('popping the sent-round screen dismisses its presentation without clearing 
   await app.close();
   assert.equal(dismissed, 1);
   assert.equal(cleared, 0);
+});
+
+test('typing keeps other question inputs stable and subsequent edits use the latest draft', async () => {
+  const questions = ['Flavor', 'Crust'].map((prompt, position) => ({ id: prompt, prompt, position }));
+  const app = await openDraft({ questions });
+  try {
+    const second = fixture.questionInputs.get('Question 2');
+    await act(async () => fixture.questionInputs.get('Question 1')('Taste'));
+    assert.equal(fixture.questionInputs.get('Question 2'), second);
+    await act(async () => second('Texture'));
+    await act(async () => fixture.questionList.onReorder({ from: 0, to: 1 }));
+    assert.deepEqual(fixture.saved.questions.map(q => q.prompt), ['Texture', 'Taste']);
+  } finally {
+    await app.close();
+  }
 });
 
 test('the drag handle supports dragging and accessible move actions while keeping the saved order', async () => {
@@ -355,6 +370,7 @@ test('a fresh round needs only a photo and title before choosing recipients', as
   await act(async () => fixture.fields.get('What are we rating?').onChangeText('Pizza'));
   assert.equal(fixture.saved.questions[0].prompt, 'Overall');
   await act(async () => fixture.buttons.get('Choose friends').onPress());
+  assert.equal(fixture.saved.step, 'moment');
   assert.deepEqual(fixture.picker.friendIds, []);
   assert.deepEqual(fixture.picker.groupIds, []);
   assert.equal(fixture.uploads.length, 0);
@@ -446,6 +462,7 @@ test('the draft preview shows one next step and opens the picker with the draft 
   assert.ok(fixture.buttons.has('Edit round details'));
   assert.ok(fixture.buttons.has('Edit questions'));
   await act(async () => fixture.footer.action.onPress());
+  assert.equal(fixture.saved, undefined);
   assert.deepEqual(fixture.picker.friendIds, []);
   assert.deepEqual(fixture.saved?.questions ?? fixture.draft.questions, [question]);
   assert.equal(fixture.uploads.length, 0);
@@ -635,6 +652,30 @@ test('opening the deadline or focusing a question collapses the photo controls',
   assert.equal(fixture.photoCollapses, 2);
 });
 
+test('undo replacement restores the photo and overlays while keeping later title edits', async () => {
+  const layers = [{ id: 'existing', kind: 'text', text: 'Keep', x: 0.5, y: 0.5, scale: 1, rotation: 0 }];
+  await openDraft({ photoName: 'previous.jpg', photoOverlays: layers });
+  await act(async () => fixture.framing.onChangePhoto());
+  assert.equal(fixture.saved.photoName, 'picked.jpg');
+  assert.deepEqual(fixture.deletedPhotos, []);
+  await act(async () => fixture.fields.get('What are we rating?').onChangeText('New title'));
+  await act(async () => fixture.framing.onRestorePhoto());
+  assert.equal(fixture.saved.title, 'New title');
+  assert.equal(fixture.saved.photoName, 'previous.jpg');
+  assert.deepEqual(fixture.saved.photoOverlays, layers);
+  assert.deepEqual(fixture.deletedPhotos, ['file:///picked.jpg']);
+});
+
+test('undo keeps the replacement if the original photo disappeared', async () => {
+  await openDraft({ photoName: 'previous.jpg' });
+  await act(async () => fixture.framing.onChangePhoto());
+  fixture.deletedSource = 'previous.jpg';
+  await act(async () => fixture.framing.onRestorePhoto());
+  assert.equal(fixture.saved.photoName, 'picked.jpg');
+  assert.deepEqual(fixture.deletedPhotos, []);
+  assert.equal(fixture.framing.onRestorePhoto, undefined);
+});
+
 test('an unreadable replacement leaves the saved source and its caption intact', async () => {
   const layers = [{ id: 'existing', kind: 'text', text: 'Keep', x: 0.5, y: 0.5, scale: 1, rotation: 0 }];
   await openDraft({ photoName: 'previous.jpg', photoOverlays: layers }, {}, { imageSize: { width: 0, height: 0 } });
@@ -666,7 +707,7 @@ test('the saved source, framing, drawing, and timer are passed to preparation on
   assert.deepEqual(fixture.saved.photoFrame, frame);
   assert.deepEqual(fixture.saved.photoOverlays, overlays);
   assert.equal(fixture.saved.votingDurationMinutes, 20);
-  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  await act(async () => fixture.buttons.get('Review recipients').onPress());
   assert.deepEqual(fixture.uploads, []);
   await act(async () => fixture.buttons.get('Send to 1 friend').onPress());
   assert.equal(fixture.uploads.length, 1);
@@ -681,7 +722,7 @@ test('legacy prepared drafts can send after audience review', async () => {
     title: 'Pizza', questions: [{ id: 'flavor', prompt: 'Flavor', position: 0 }], friendIds: ['friend'],
     photoName: 'missing.jpg', photoDetailName: 'first-detail.jpg', photoThumbnailName: 'first-thumbnail.jpg',
   });
-  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  await act(async () => fixture.buttons.get('Review recipients').onPress());
   assert.deepEqual(fixture.uploads, []);
   await act(async () => fixture.buttons.get('Send to 1 friend').onPress());
   assert.equal(fixture.uploads.length, 1);
@@ -704,7 +745,7 @@ test('leaving during photo selection preserves the source after a committed save
   }
 });
 
-test('sending from the demo composer saves a local round and displays its receipt without queuing a remote upload', async () => {
+test('sending from the demo composer saves a local round and returns to My rounds with a receipt without queuing a remote upload', async () => {
   const publications = [];
   await openDraft({
     title: 'Pizza tasting', photoName: 'pizza.jpg', idempotencyKey: 'pizza-draft',
@@ -719,12 +760,20 @@ test('sending from the demo composer saves a local round and displays its receip
       },
     },
   });
-  await act(async () => fixture.buttons.get('Choose friends').onPress());
+  await act(async () => fixture.buttons.get('Review recipients').onPress());
   await act(async () => fixture.buttons.get('Send to 2 friends').onPress());
   assert.deepEqual(publications, [{ key: 'pizza-draft', photo: 'pizza.jpg', friends: ['p-1', 'p-2'] }]);
   assert.deepEqual(fixture.uploads, []);
   assert.equal(fixture.clearedDraft, 'me');
-  assert.ok(fixture.buttons.has('Go to My rounds'));
-  assert.ok(fixture.buttons.has('View round'));
-  assert.match(fixture.text.join(' '), /demo friends selected.*Saved on this device/);
+  assert.deepEqual(fixture.receipt, { id: 'local-round', title: 'Pizza tasting' });
+  assert.deepEqual(fixture.destination, { pathname: '/(tabs)', params: { view: 'rounds' } });
+});
+
+test('an upload confirmed while the composer is open returns to My rounds once', async () => {
+  const app = await openDraft({}, { pending: true, progress: { message: 'Sending…' } });
+  assert.equal(fixture.destination, undefined);
+  Object.assign(fixture.upload, { pending: false, showReceipt: true, roundId: 'published' });
+  await act(async () => fixture.setUploadProgress(undefined));
+  assert.deepEqual(fixture.destination, { pathname: '/(tabs)', params: { view: 'rounds' } });
+  await app.close();
 });

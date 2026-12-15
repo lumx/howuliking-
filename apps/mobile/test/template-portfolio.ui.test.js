@@ -114,6 +114,7 @@ jest.doMock("../src/design-system/ui", () => {
       if (props.label === 'Set as my default') fixture.saveDefault = props;
       if (props.label === 'Use template') fixture.useTemplate = props.onPress;
       if (props.label === 'Save to phone to rate') fixture.saveToRate = props.onPress;
+      if (props.label === 'Save or customize') fixture.copyOptions = props.onPress;
       if (props.label === 'Customize a copy') fixture.customize = props.onPress;
       if (props.label === 'Remove rating') fixture.removeRating = props.onPress;
       if (props.label.startsWith('@')) fixture.authorLink = props;
@@ -431,6 +432,8 @@ test('customizing a Discover result preserves the template picker origin', async
   try {
     await settleSearch();
     await act(async () => fixture.expand());
+    assert.equal(fixture.customize, undefined);
+    await act(async () => fixture.copyOptions());
     await act(async () => fixture.customize());
     assert.deepEqual(routes, [{ pathname: '/templates', params: { editPhone: 'phone-a', picker: '1' } }]);
   } finally {

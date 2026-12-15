@@ -38,7 +38,7 @@ export default function HapticSettings() {
         back={{ onPress: () => exitScreen(router, '/settings') }} />
       <View style={rowStyles.groups}>
         {preferences ? <>
-          <ToggleRow label="In-app haptics" detail="These settings apply on this device." value={preferences.enabled}
+          <ToggleRow label="In-app haptics" detail="Only affects this device." value={preferences.enabled}
             style={listRowInsets} disabled={Boolean(saving) && saving !== 'enabled'} busy={saving === 'enabled'}
             onChange={value => { setPreviewed(undefined); void saveHapticPreference('enabled', value); }} />
           <View style={rowStyles.group}>

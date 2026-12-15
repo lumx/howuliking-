@@ -78,6 +78,7 @@ export type RoundDraft = QuestionDraft & {
 };
 
 const pending = new Map<string, Promise<void>>();
+const queuedEdits = new Map<string, { draft: RoundDraft; saved: Promise<void> }>();
 const legacyDefaults = ['Overall', 'Creativity', 'Would try again'];
 
 function draftPhotoPrefix(accountId: string) {
@@ -85,6 +86,8 @@ function draftPhotoPrefix(accountId: string) {
 }
 
 function withDraft<T>(accountId: string, operation: (key: string) => Promise<T>) {
+  // Reads, explicit commits and clears must never be overtaken by a later edit.
+  queuedEdits.delete(accountId);
   const result = (pending.get(accountId) ?? Promise.resolve()).then(() => operation('hul-round-draft-' + accountId));
   const settled = result.then(() => {}, () => {});
   pending.set(accountId, settled);
@@ -170,8 +173,21 @@ export function readRoundDraft(accountId: string): Promise<RoundDraft | undefine
   });
 }
 
-export function saveRoundDraft(accountId: string, draft: RoundDraft) {
-  return withDraft(accountId, (key) => encryptedStorage.setItem(key, JSON.stringify(draft)));
+export function saveRoundDraft(accountId: string, draft: RoundDraft, mode: 'edit' | 'commit' = 'commit') {
+  if (mode === 'commit') return withDraft(accountId, key => encryptedStorage.setItem(key, JSON.stringify(draft)));
+
+  // Replace only work that hasn't started. There is no timer or extra delay on the first write.
+  const queued = queuedEdits.get(accountId);
+  if (queued && queued.draft.idempotencyKey === draft.idempotencyKey) {
+    queued.draft = draft;
+    return queued.saved;
+  }
+  const edit = { draft, saved: withDraft(accountId, async key => {
+    if (queuedEdits.get(accountId) === edit) queuedEdits.delete(accountId);
+    await encryptedStorage.setItem(key, JSON.stringify(edit.draft));
+  }) };
+  queuedEdits.set(accountId, edit);
+  return edit.saved;
 }
 
 export function clearRoundDraft(accountId: string) {

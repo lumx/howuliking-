@@ -2,7 +2,7 @@ import { useProductAnalytics } from '@/product-analytics';
 import { randomUUID } from 'expo-crypto';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import type { MediaUploadInput, QueuedRoundInput } from '@howuliking/api-client';
+import type { MediaUploadInput } from '@howuliking/api-client';
 import { api, isApiSessionCurrent } from '@/api';
 import { beginDiagnostic } from '@/diagnostic-events';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
@@ -12,71 +12,14 @@ import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepare
 import { clearPendingRoundUpload, clearRoundDraft, draftPhoto, readRoundDraft, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/features/rounds/round-draft';
 import { encryptedStorage } from '@/secure-local-storage';
 import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/features/rounds/round-delivery';
-import type { PhotoFrame } from '@/photo-framing';
-import type { PhotoOverlay } from '@/photo-overlays';
-import type { RoundPhotoProgress } from '@/features/photos/photo-progress-bar';
+import { readPendingRoundUpload, type PendingRoundUpload, type SendReceipt } from '@/features/rounds/round-upload-journal';
+import { uploadProgress, type RoundUploadProgress } from '@/features/rounds/round-upload-progress';
 import { useSession } from '@/state';
 
-type Pending = {
-  key: string;
-  photoName?: string;
-  photoDetailName?: string;
-  photoThumbnailName?: string;
-  photoFrame?: PhotoFrame;
-  photoOverlays?: PhotoOverlay[];
-  round: QueuedRoundInput;
-  prepared?: MediaUploadInput;
-  id?: string;
-  audienceReviewRequired?: boolean;
-  cancelRequested?: boolean;
-};
-
-function readPending(value: string): Pending | undefined {
-  let pending: Pending;
-  try { pending = JSON.parse(value); } catch { return; }
-  const round = pending?.round;
-  const strings = (items: unknown) => Array.isArray(items) && items.every(item => typeof item === 'string');
-  if (!round || typeof pending.key !== 'string' || !/^[a-f0-9-]{36}$/i.test(pending.key)
-    || typeof round.publishKey !== 'string' || !round.publishKey || typeof round.title !== 'string'
-    || !strings(round.questions) || !strings(round.recipients?.friendIds) || !strings(round.recipients?.groupIds)
-    || (pending.id !== undefined && (typeof pending.id !== 'string' || !pending.id || !pending.prepared))
-    || (pending.cancelRequested !== undefined && typeof pending.cancelRequested !== 'boolean')
-    || (pending.audienceReviewRequired !== undefined && typeof pending.audienceReviewRequired !== 'boolean')
-    || [pending.photoName, pending.photoDetailName, pending.photoThumbnailName].some(name => name !== undefined && typeof name !== 'string')) return;
-  if (pending.prepared !== undefined && (pending.prepared?.kind !== 'ROUND'
-    || pending.prepared.round?.publishKey !== round.publishKey || !pending.prepared.detail)) return;
-  if (round.closesAt !== undefined) {
-    if (typeof round.closesAt !== 'string' || !Number.isFinite(Date.parse(round.closesAt))) return;
-    round.closesAt = new Date(round.closesAt);
-    if (pending.prepared?.round) pending.prepared.round.closesAt = round.closesAt;
-  }
-  return pending;
-}
-
-type Progress = {
-  message: string;
-  photoStage?: 'preparing' | 'uploading' | 'confirming' | 'checking';
-  percentUploaded?: number;
-  percentPrepared?: number;
-  error?: string;
-  code?: string;
-  terminal?: boolean;
-  cancelling?: boolean;
-  retryScheduled?: boolean;
-  recovery?: 'check-delivery' | 'resume-upload' | 'prepare';
-  outcome?: RoundDeliveryOutcome;
-};
-
-type SendReceipt = { id: string; title: string };
-
-export function roundPhotoProgress(progress?: Progress): RoundPhotoProgress | undefined {
-  if (!progress?.photoStage) return;
-  const { message: label, photoStage, percentPrepared, percentUploaded } = progress;
-  if (photoStage === 'preparing') return { label, stage: 'preparing', percent: percentPrepared, ringPercent: (percentPrepared ?? 0) / 2 };
-  if (photoStage === 'checking') return { label, stage: 'checking', ringPercent: 95 };
-  return { label, stage: 'sending', percent: percentUploaded,
-    ringPercent: photoStage === 'uploading' ? 50 + (percentUploaded ?? 0) * 0.45 : 95 };
-}
+type Pending = PendingRoundUpload;
+type Progress = RoundUploadProgress;
+export type { SendReceipt } from '@/features/rounds/round-upload-journal';
+export { roundPhotoProgress } from '@/features/rounds/round-upload-progress';
 
 type RoundUpload = {
   loading: boolean;
@@ -94,11 +37,7 @@ type RoundUpload = {
 };
 
 const Context = createContext<RoundUpload | undefined>(undefined);
-const preparing: Progress = { message: 'Preparing photo…', photoStage: 'preparing', percentPrepared: 0 };
-const transferring: Progress = { message: 'Uploading photo…', photoStage: 'uploading' };
-const confirming: Progress = { message: 'Waiting for upload confirmation…', photoStage: 'confirming' };
-const processing: Progress = { message: 'Checking photo before sharing…', photoStage: 'checking' };
-const cancellingSend = { message: 'Cancelling send…', cancelling: true };
+const { preparing, transferring, confirming, processing, cancelling: cancellingSend } = uploadProgress;
 
 export function RoundUploadProvider({ children }: PropsWithChildren) {
   const { user, sessionId, demoMode } = useSession();
@@ -131,7 +70,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
       encryptedStorage.getItem(receiptKey).then(value => value ? JSON.parse(value) as SendReceipt : undefined).catch(() => undefined),
     ]).then(async ([saved, savedReceipt]) => {
       if (!active) return;
-      const pending = saved === null ? undefined : readPending(saved);
+      const pending = saved === null ? undefined : readPendingRoundUpload(saved);
       let recovered = false;
       if (saved !== null && !pending) {
         // The draft is independent of the upload journal. A lost response may hide a successful send.
@@ -473,6 +412,7 @@ export function RoundUploadProvider({ children }: PropsWithChildren) {
   return <Context.Provider value={{
     loading, pending: Boolean(job), progress, roundId: receipt?.id, roundTitle: receipt?.title, showReceipt, dismissReceipt, start, cancel,
     rememberResult: async (sent) => {
+      if (demoMode) { setReceipt(sent); return; }
       if (!receiptKey || !sessionId || !isApiSessionCurrent(sessionId)) return;
       setReceipt(sent);
       await encryptedStorage.setItem(receiptKey, JSON.stringify(sent)).catch(() => {});

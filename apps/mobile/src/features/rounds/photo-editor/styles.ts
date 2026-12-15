@@ -13,7 +13,7 @@ export const useStyles = themedStyles(colors => ({
   hint: { ...typography.caption, color: colors.muted },
   panel: { gap: spacing.xs, paddingTop: spacing.xs },
   previews: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingVertical: spacing.xs },
-  preview: { flex: 1, minWidth: 112, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  preview: { flex: 1, minHeight: 48, minWidth: 112, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   previewStack: { flexDirection: 'column', alignItems: 'flex-start' },
   previewLabel: { ...typography.caption, flexShrink: 1, color: colors.muted },
   palette: { flexDirection: 'row', flexWrap: 'wrap' },

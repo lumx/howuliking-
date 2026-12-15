@@ -3,7 +3,7 @@ import { ActivityIndicator, Text } from 'react-native';
 import { AccountScreen } from '@/features/account/account-screen';
 import { exitScreen } from '@/features/navigation/done-button';
 import { ActionFooter, Button, ScreenHeader, Notice, ScrollScreen } from '@/design-system/ui';
-import { productNotice, useProductAnalytics } from '@/product-analytics';
+import { AnalyticsNotice, useProductAnalytics } from '@/product-analytics';
 import { useSettingsStyles } from '@/settings-action';
 import { useSession } from '@/state';
 
@@ -23,7 +23,7 @@ export default function AnalyticsSettings() {
           : available ? <Text accessibilityLiveRegion="polite" style={styles.name}>{analytics.choice?.enabled ? 'On for this account.' : 'Off for this account.'}</Text>
           : demoMode || analytics.choice ? <Text style={styles.detail}>Product analytics is unavailable for this account.</Text>
           : !analytics.error ? <ActivityIndicator accessibilityLabel="Checking analytics preference" /> : null}
-        <Text style={styles.detail}>{productNotice}</Text>
+        <AnalyticsNotice />
         {analytics.pending ? <ActionFooter>
           <Button label="Retry withdrawal" variant="secondary" disabled={analytics.busy} onPress={analytics.refresh} />
         </ActionFooter> : available ? <ActionFooter>

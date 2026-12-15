@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { ActionFooter, Button, Dialog, Divider, ErrorState, LoadingState, FieldError, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading } from '@/design-system/ui';
@@ -12,7 +13,7 @@ import { testIds } from '@/test-ids';
 import { RoundPhotoEditor } from '@/features/rounds/round-photo-editor';
 import { RoundDeadlineField } from '@/features/rounds/round-deadline-field';
 import { useStyles } from './styles';
-import { SentRound } from './sent-round';
+import { ReturnToRounds, SentRound } from './sent-round';
 import { MomentFields, MomentPreview, DraftPhotoPreview } from './moment';
 import { useRoundComposer } from './use-round-composer';
 import { reviewDraft } from './draft-review';
@@ -33,13 +34,14 @@ export default function NewRound() {
 function RoundComposer({ accountId }: { accountId: string }) {
   const styles = useStyles();
   const state = useRoundComposer(accountId);
+  const [editingPhoto, setEditingPhoto] = useState(false);
   const {
     router, selection, sessionId, demoMode, background, draft,
     choosingAudience, setChoosingAudience, audienceFooterLayout, showMomentErrors,
     deadlineError, setDeadlineError, showQuestionErrors, showAudienceError,
     setShowAudienceError, editor, titleField, captionField, audience, audienceState,
     audienceIssue, remaining, checkAudience, loadFailed, retryLoad, retrySave,
-    saveFailed, stage, sendError, directReceipt, setDirectReceipt, photoError, setPhotoError,
+    saveFailed, stage, sendError, sent, observedUpload, photoError, setPhotoError,
     unsavedPhoto, photoEditor, collapsePhoto, photoGesturing, setPhotoGesturing,
     preparingPhoto, returnFromQuestions,
     templateUnresolved, publishPending, update, closeAudience, updatePhotoEdits,
@@ -69,10 +71,10 @@ function RoundComposer({ accountId }: { accountId: string }) {
     finishBackgroundDraft,
   } = roundActions(draft, state, review);
 
-  const sentId = directReceipt?.id ?? (background.showReceipt ? background.roundId : undefined);
-  if (sentId) return <SentRound key={sentId} id={sentId} title={directReceipt?.title ?? background.roundTitle}
-    sessionId={demoMode ? undefined : sessionId} demoInvited={directReceipt?.demoInvited}
-    onExit={() => { setDirectReceipt(undefined); background.clearResult(); }} />;
+  const receipt = background.showReceipt && background.roundId;
+  if (sent || (receipt && observedUpload)) return <ReturnToRounds />;
+  if (receipt) return <SentRound key={receipt} id={receipt} title={background.roundTitle}
+    sessionId={demoMode ? undefined : sessionId} onExit={background.clearResult} />;
   if (background.pending) return <PendingSend draft={draft} state={state} review={review}
     finishBackgroundDraft={finishBackgroundDraft} />;
 
@@ -161,7 +163,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
       : retryUpload ? 'Your photo and draft are saved. You can retry here.' : undefined}
   /> : undefined;
 
-  if (step === 'moment') return (
+  if (step === 'moment' && !choosingAudience) return (
     <Screen accent="newRound" mainAccent>
       <QuestionEditor ref={editor} showErrors={showQuestionErrors} draft={draft} disabled={busy} scrollEnabled={!photoGesturing} onChange={update}
         pinFooter selectStarter={draft.untouchedStarter} headerInputRefs={[titleField, captionField]} onQuestionFocus={collapsePhoto}
@@ -173,6 +175,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
             <MomentFields title={title} image={displayedThumb}
               photoEditor={sourcePhoto && !publishPending ? <RoundPhotoEditor key={sourcePhoto.frame.sourceRevision}
                 ref={photoEditor} initiallyCollapsed uri={sourcePhoto.uri} initialFrame={sourcePhoto.frame} initialOverlays={sourcePhoto.overlays}
+                onToolChange={setEditingPhoto} onRestorePhoto={state.restorePhoto}
                 disabled={busy} onChange={updatePhotoEdits} onInteracting={setPhotoGesturing}
                 onChangePhoto={() => pickPhoto(false)} onTakePhoto={() => void pickPhoto(true)} captionRef={captionField} /> : undefined}
               uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback} preparing={preparingPhoto}
@@ -195,12 +198,12 @@ function RoundComposer({ accountId }: { accountId: string }) {
               update({ closesAt, votingDurationMinutes });
             }} />
         </View>}
-        footer={<>
-          <Button label="Choose friends" testID={testIds.draft.continue} disabled={busy || templateUnresolved}
+        footer={editingPhoto ? undefined : <>
+          <Button label={friendIds.length || groupIds.length ? 'Review recipients' : 'Choose friends'} testID={testIds.draft.continue} disabled={busy || templateUnresolved}
             onPress={() => {
               if (!validateMoment()) return;
-              finishEditingQuestions('send');
-              openAudience(true);
+              finishEditingQuestions('moment');
+              openAudience();
             }} />
         </>}
       />
@@ -225,7 +228,10 @@ function RoundComposer({ accountId }: { accountId: string }) {
                 if (!validateMoment()) { setChoosingAudience(false); return; }
               }
               setChoosingAudience(false);
-              if (!draft.publishPending) void publish(true);
+              if (!draft.publishPending) {
+                if (step === 'moment') update({ step: 'send' });
+                void publish(true);
+              }
             }} />
         </ActionFooter>
       </View>
@@ -233,7 +239,7 @@ function RoundComposer({ accountId }: { accountId: string }) {
     return <Screen accent="audience">
       <KeyboardLayout>
         <View style={styles.audienceLayout} onLayout={measureViewport}>
-          <RecipientPicker expanded friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
+          <RecipientPicker expanded audience={draft.publishPending ? undefined : audience} friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
             intro={<>
               <ScreenHeader banner="audience" title={draft.audienceReviewRequired ? 'Review audience' : 'Send to'}
                 back={{ onPress: closeAudience }} />

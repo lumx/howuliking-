@@ -25,10 +25,6 @@ const dateShortcutRows = [
   [{ label: '1 day', minutes: 24 * 60 }, { label: '7 days', minutes: 7 * 24 * 60 }],
 ] as const;
 const timerRangeMessage = 'Choose a timer from 1 minute to 14 days, with up to 23 hours and 59 minutes per day.';
-const webDateTimeStyle = {
-  borderRadius: radius.control, minHeight: 48, minWidth: 0, paddingInline: spacing.sm, font: 'inherit',
-};
-
 export function RoundDeadlineField({ value, durationMinutes, error, disabled, onOpen, onChange }: {
   value?: string;
   durationMinutes?: number;
@@ -38,8 +34,6 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
   onChange: (closesAt?: string, votingDurationMinutes?: number) => void;
 }) {
   const styles = useStyles();
-  const colors = useColors();
-  const colorScheme = useColorScheme();
   const { height } = useWindowDimensions();
   const { onLayout, availableWidth, textWidth } = useContentWidth();
   // Reserve room for the time and confirmation below the full iOS calendar.
@@ -83,9 +77,12 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
     setMode(value ? 'date' : 'timer');
   }
 
+  const keepDefault = !value && durationMinutes == null && units.every(unit => Number(duration[unit]) === 0);
+
   function save() {
     if (disabled) return;
     if (mode === 'timer') {
+      if (keepDefault) { setMode(undefined); return; }
       if (timer === undefined) {
         setPickerError(timerRangeMessage);
         return;
@@ -121,7 +118,7 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
   }
 
   const confirmation = mode === 'timer'
-    ? timer ? 'Set timer · ' + units.filter(unit => Number(duration[unit])).map(unit => Number(duration[unit]) + unit[0]).join(' ') : 'Set timer'
+    ? keepDefault ? 'Keep 14 days' : timer ? 'Set timer · ' + units.filter(unit => Number(duration[unit])).map(unit => Number(duration[unit]) + unit[0]).join(' ') : 'Set timer'
     : closingDate ? 'Set closing time · ' + formatDate.format(closingDate) + ' ' + formatTime.format(closingDate) : 'Set closing time';
   const shortcutRows = mode === 'timer' ? timerShortcutRows : dateShortcutRows;
   const rows = textWidth >= 320 ? [shortcutRows.flat()] : shortcutRows;
@@ -145,7 +142,7 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
           setPickerError(undefined);
         }} />
         {mode === 'timer' ? <>
-          <Text style={styles.hint}>The timer starts when the round is published.</Text>
+          <Text style={styles.hint}>{keepDefault ? 'Voting closes 14 days after publication. Add time below to set a different timer.' : 'The timer starts when the round is published.'}</Text>
           <View style={[styles.units, textWidth < 248 && styles.stackedUnits]}>
             {units.map(unit => <View key={unit} style={styles.unit}>
               <TextField label={unitLabels[unit]} value={duration[unit]} placeholder="0" keyboardType="number-pad" spaceAfter={false}
@@ -172,15 +169,10 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
                   variant="secondary" disabled={disabled} onPress={() => openAndroidPicker('time')} />
               </FormField>
             </View> : <FormField label="Local date and time" spaceAfter={false}>
-              <input type="datetime-local" aria-label="Local date and time" value={webInput} disabled={disabled}
-                min={localDateTimeValue(futureDeadlineMinute())} step={60} onChange={(event) => {
-                  setWebInput(event.currentTarget.value);
-                  setPickerError(undefined);
-                }} style={{
-                  ...webDateTimeStyle,
-                  colorScheme: colorScheme ?? 'light', backgroundColor: colors.paper, color: colors.ink,
-                  border: `1px solid ${colors.line}`,
-                }} />
+              <WebDeadlineInput value={webInput} disabled={disabled} onChange={next => {
+                setWebInput(next);
+                setPickerError(undefined);
+              }} />
             </FormField>}</FormSection>
         </>}
         {pickerError && <FieldError message={pickerError} />}
@@ -188,6 +180,16 @@ export function RoundDeadlineField({ value, durationMinutes, error, disabled, on
       </View>
     </Dialog>}
   </View>;
+}
+
+function WebDeadlineInput({ value, disabled, onChange }: { value: string; disabled?: boolean; onChange: (value: string) => void }) {
+  const colors = useColors();
+  const style = {
+    borderRadius: radius.control, minHeight: 48, minWidth: 0, paddingInline: spacing.sm, font: 'inherit',
+    colorScheme: useColorScheme() ?? 'light', backgroundColor: colors.paper, color: colors.ink, border: `1px solid ${colors.line}`,
+  };
+  return <input type="datetime-local" aria-label="Local date and time" value={value} disabled={disabled}
+    min={localDateTimeValue(futureDeadlineMinute())} step={60} onChange={event => onChange(event.currentTarget.value)} style={style} />;
 }
 
 const useStyles = themedStyles(colors => ({

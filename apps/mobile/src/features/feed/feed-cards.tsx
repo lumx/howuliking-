@@ -4,7 +4,7 @@ import {
   type SearchFilter,
 } from '@/design-system/ui';
 import { hasCurrentFeedAccess } from '@/feed-pages';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
   SectionList, Text, View,
 } from 'react-native';
@@ -24,12 +24,15 @@ import { FeedAdornment, FeedCell, FeedLayout } from './cards/geometry';
 import { RoundRow } from './cards/round-row';
 import { useStyles } from './cards/styles';
 
+const FeedActivityRow = memo(ActivityRow);
+const FeedInvitation = memo(FeaturedInvitation);
+
 export function ActivityFeedScreen({ view }: { view: 'notifications' | 'submitted' }) {
   const router = useRouter();
   const { user, sessionId, loading, sessionError, reloadProfile } = useSession();
   const { readNotificationId } = useLocalSearchParams<{ readNotificationId?: string }>();
   const notifications = view === 'notifications';
-  const title = notifications ? 'Notifications' : 'Your activity';
+  const title = notifications ? 'Notifications' : 'Voting history';
   const banner = notifications ? 'alerts' : 'activity';
   const fallback = notifications ? '/(tabs)' : '/(tabs)/profile';
   const redirect = notifications ? activityReturnPath(readNotificationId) : '/your-activity';
@@ -75,7 +78,7 @@ function ActivityFeed({ view }: { view: 'notifications' | 'submitted' }) {
   }, [feed, notifications, revision]);
   return (
     <FeedList feed={feed} view={view} openedNotificationId={openedNotificationId}
-      header={<ScreenHeader mainBanner banner={notifications ? 'alerts' : 'activity'} title={notifications ? 'Notifications' : 'Your activity'}
+      header={<ScreenHeader mainBanner banner={notifications ? 'alerts' : 'activity'} title={notifications ? 'Notifications' : 'Voting history'}
         back={{ onPress: () => exitScreen(router, notifications ? '/(tabs)' : '/(tabs)/profile') }}
         actions={<SearchToggleButton label={notifications ? 'Search notifications' : 'Search submitted votes'} open={searchOpen} onPress={() => {
           if (searchOpen) feed.setSearch('');
@@ -103,9 +106,10 @@ function notificationSections(feed: ReturnType<typeof useHomeFeed>) {
   return sections;
 }
 
-export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDetail, emptyAction, searchVisible, focusSearch, searchFilter, afterSearch, openedNotificationId, suspended = false }: {
+export function FeedList({ feed, view, sentRoundId, header, emptyContent, emptyTitle, emptyDetail, emptyAction, searchVisible, focusSearch, searchFilter, afterSearch, openedNotificationId, suspended = false }: {
   feed: ReturnType<typeof useHomeFeed>;
   view: ActivityView | 'rounds';
+  sentRoundId?: string;
   header?: ReactNode;
   emptyContent?: ReactElement;
   emptyTitle: string;
@@ -138,28 +142,42 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
     && firstItem.kind === 'ROUND_INVITE' && firstItem.pending ? firstItem.id : undefined;
   const activeSeparator = useCallback(({ leadingItem }: { leadingItem?: ActivityItem }) =>
     leadingItem?.id === featuredId ? null : <Divider />, [featuredId]);
-  const [visibleIds, setVisibleIds] = useState<Set<string>>(() => new Set());
-  const openedRowVisible = Boolean(openedNotificationId && visibleIds.has(openedNotificationId)
+  // Only the featured photo or a notification opened via a link needs visibility in React.
+  const watchedId = view === 'notifications' ? openedNotificationId : featuredId;
+  const viewportIds = useRef<string[]>([]);
+  const [visibleId, setVisibleId] = useState<string>();
+  useLayoutEffect(() => {
+    setVisibleId(watchedId && viewportIds.current.includes(watchedId) ? watchedId : undefined);
+  }, [watchedId]);
+  const openedRowVisible = Boolean(openedNotificationId && visibleId === openedNotificationId
     && hasCurrentFeedAccess(feed.verified.get(openedNotificationId)));
   useMarkActivityAfterLoad(openedNotificationId, openedRowVisible);
   const list = useRef<SectionList<FeedItem, FeedSection>>(null);
   const [heights] = useState(() => new Map<string, number>());
+  const lastReceipt = useRef(sentRoundId);
   const scope = useRef(feed.scrollKey);
   const searchFocused = useRef(focusSearch);
-  const latest = useRef({ suspended, viewChanged: feed.viewChanged });
+  const latest = useRef({ suspended, watchedId, viewChanged: feed.viewChanged });
   useLayoutEffect(() => {
-    latest.current = { suspended, viewChanged: feed.viewChanged };
+    latest.current = { suspended, watchedId, viewChanged: feed.viewChanged };
     if (scope.current !== feed.scrollKey) heights.clear();
-    if (!isActivity && (scope.current !== feed.scrollKey || (focusSearch && !searchFocused.current))) {
+    const newReceipt = sentRoundId && sentRoundId !== lastReceipt.current;
+    lastReceipt.current = sentRoundId;
+    if (!isActivity && (newReceipt || scope.current !== feed.scrollKey || (focusSearch && !searchFocused.current))) {
       list.current?.getScrollResponder()?.scrollTo({ y: 0, animated: false });
     }
     scope.current = feed.scrollKey;
     searchFocused.current = focusSearch;
-  }, [feed.scrollKey, feed.viewChanged, focusSearch, heights, isActivity, suspended]);
+  }, [feed.scrollKey, feed.viewChanged, focusSearch, heights, isActivity, sentRoundId, suspended, watchedId]);
   const onVisible = useCallback(({ viewableItems }: { viewableItems: { item: { id?: string } }[] }) => {
     if (latest.current.suspended) return;
     const ids = viewableItems.flatMap(({ item }) => item?.id ? [item.id] : []);
-    setVisibleIds(previous => previous.size === ids.length && ids.every(id => previous.has(id)) ? previous : new Set(ids));
+    const id = latest.current.watchedId;
+    if (id) {
+      const visible = ids.includes(id);
+      if (visible !== viewportIds.current.includes(id)) setVisibleId(visible ? id : undefined);
+    }
+    viewportIds.current = ids;
     latest.current.viewChanged(ids);
   }, []);
   const footer = pageError && feed.error ? (
@@ -192,24 +210,27 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
     if (view === 'rounds' && section.title) return <SectionHeading title={section.title} divided />;
     return view === 'rounds' || (view === 'active' && !featuredId) ? <Divider /> : null;
   }, [canView, featuredId, hasToday, styles, suspended, view]);
+  const { demoMode, sessionId, markedReadAt, visibility, changeVisibility } = feed;
   const renderItem = useCallback(({ item, section }: { item: FeedItem; section: FeedSection }) => {
     if (suspended) return null;
     if (!canView(item.id)) {
       return <View style={styles.pendingRow}><Text style={styles.caption}>Checking access…</Text></View>;
     }
-    const demoPhoto = feed.demoMode ? demoRoundPhoto('kind' in item ? item.roundAssetId ?? undefined : item.assetId, true) : undefined;
-    if (!('kind' in item)) return <RoundRow round={item} sessionId={feed.sessionId} demoPhoto={demoPhoto}
-      updatePending={Boolean(feed.visibility && !feed.visibility.error)}
-      updateError={feed.visibility?.id === item.id ? feed.visibility.error : undefined}
-      onChangeVisibility={() => feed.changeVisibility(item)} />;
-    if (item.id === featuredId) {
-      return <FeaturedInvitation item={item} sessionId={feed.sessionId} demoPhoto={demoPhoto} showPhoto={visibleIds.has(item.id)} />;
+    if (!('kind' in item)) return <RoundRow round={item} sessionId={sessionId}
+      demoPhoto={demoMode ? demoRoundPhoto(item.assetId, true) : undefined}
+      updatePending={Boolean(visibility && !visibility.error)}
+      updateError={visibility?.id === item.id ? visibility.error : undefined}
+      onChangeVisibility={() => changeVisibility(item)} />;
+    const featured = item.id === featuredId;
+    const demoPhoto = demoMode ? demoRoundPhoto(item.roundAssetId ?? undefined, !featured) : undefined;
+    if (featured) {
+      return <FeedInvitation item={item} sessionId={sessionId} demoPhoto={demoPhoto} showPhoto={visibleId === item.id} />;
     }
     const when = view === 'notifications'
       ? (section.title === 'Today' ? inboxTime : inboxDate).format(item.createdAt) : undefined;
-    return view === 'rounds' ? null : <ActivityRow item={item} view={view} sessionId={feed.sessionId}
-      when={when} markedReadAt={feed.markedReadAt} demoPhoto={demoPhoto} />;
-  }, [canView, featuredId, feed, styles, suspended, view, visibleIds]);
+    return view === 'rounds' ? null : <FeedActivityRow item={item} view={view} sessionId={sessionId}
+      when={when} markedReadAt={markedReadAt} demoPhoto={demoPhoto} />;
+  }, [canView, changeVisibility, demoMode, featuredId, markedReadAt, sessionId, styles, suspended, view, visibility, visibleId]);
   const content = (
       <SectionList<FeedItem, FeedSection>
         ref={list}
@@ -218,6 +239,7 @@ export function FeedList({ feed, view, header, emptyContent, emptyTitle, emptyDe
         onViewableItemsChanged={onVisible}
         key={view}
         sections={sections}
+        extraData={feed.rowRevision}
         keyExtractor={keyExtractor}
         ItemSeparatorComponent={view === 'active' ? activeSeparator : Divider}
         stickySectionHeadersEnabled={false}

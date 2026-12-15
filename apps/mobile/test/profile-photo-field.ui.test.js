@@ -34,7 +34,7 @@ jest.doMock("@/picker-recovery", () => ({ clearPicker: async () => {}, pickForEd
 jest.doMock("@/api", () => ({ isApiSessionCurrent: () => true }));
 jest.doMock("@/api-errors", () => ({ describeApiError: async (cause) => cause }));
 jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: null }));
-jest.doMock("@/features/photos/photo-framing-editor", () => ({ PhotoFramingEditor: null }));
+jest.doMock("@/features/photos/avatar-editor", () => ({ AvatarEditor: null }));
 jest.doMock("@/features/photos/crop-preview", () => ({ CropPreview: null, usePhotoSize: null }));
 jest.doMock("@/design-system/ui", () => ({ Button: null, ButtonRow: null, Notice: null, useContentWidth: () => ({}) }));
 jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => {}, typography: {}, spacing: {} }));
@@ -46,6 +46,9 @@ jest.doMock("@/photo-uploads", () => {
   class PhotoProcessingError extends Error {}
   return { PhotoPendingError: class extends Error {}, PhotoProcessingError, discardUploadFiles: () => {}, prepareUpload: globalThis.avatarFixture.prepare, processAvatar: globalThis.avatarFixture.process };
 });
+const saveDemoAvatar = jest.fn(async (_, key) => key);
+const deleteDemoAvatar = jest.fn();
+jest.doMock("@/demo-photos", () => ({ saveDemoAvatar, deleteDemoAvatar }));
 const { useProfilePhoto } = require('../src/features/profile/profile-photo-field.tsx');
 const draft = { name: 'Sample', username: 'sample' };
 const selected = uri => ({ canceled: false, assets: [{ uri }] });
@@ -61,6 +64,10 @@ test('choosing opens framing, cancel preserves the applied crop, and Save upload
   const applied = { ...photo.state.framing.frame, thumbY: 0.8 };
   await act(() => photo.state.applyFraming(applied));
   assert.equal(prepareCalls.length, 0);
+  assert.deepEqual(photo.state.selection.frame, applied);
+  await act(() => photo.state.reframe());
+  assert.deepEqual(photo.state.framing.frame, applied);
+  await act(() => photo.state.cancelFraming());
   assert.deepEqual(photo.state.selection.frame, applied);
 
   chosen = { canceled: true, assets: null };
@@ -83,6 +90,30 @@ test('choosing opens framing, cancel preserves the applied crop, and Save upload
   await act(() => photo.state.remove());
   assert.equal(photo.state.avatarId, null);
   assert.equal(await photo.state.upload(), null);
+});
+
+test('a failed demo profile write discards only the new avatar and retry renders it again', async () => {
+  const photo = await mountProvider(Fragment, () => useProfilePhoto('previous', 'demo:me', undefined, '/edit-profile', draft, () => {}));
+  chosen = selected('file:///demo.jpg');
+  await act(() => photo.state.choose());
+  await act(async () => photo.state.applyFraming(photo.state.framing.frame));
+  const key = photo.state.selection.key;
+  await act(async () => assert.equal(await photo.state.upload(), key));
+  await act(async () => { await photo.state.describeSaveError(new Error('Write failed'), 'Try again'); });
+  expect(deleteDemoAvatar.mock.calls).toEqual([[key]]);
+  await act(async () => assert.equal(await photo.state.upload(), key));
+  expect(saveDemoAvatar).toHaveBeenCalledTimes(2);
+  await photo.close();
+  expect(deleteDemoAvatar).toHaveBeenCalledTimes(1);
+});
+
+test('demo users can select and adjust a local avatar without a live account', async () => {
+  const photo = await mountProvider(Fragment, () => useProfilePhoto(undefined, 'demo:me', undefined, '/edit-profile', draft, () => {}));
+  chosen = selected('file:///demo.jpg');
+  await act(() => photo.state.choose());
+  assert.equal(photo.state.framing.uri, 'file:///demo.jpg');
+  await act(() => photo.state.applyFraming(photo.state.framing.frame));
+  assert.equal(photo.state.selection.uri, 'file:///demo.jpg');
 });
 
 test('recovery reopens a new photo for framing and restores the previous crop on cancel', async () => {

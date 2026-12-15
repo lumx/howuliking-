@@ -48,9 +48,27 @@ export async function saveDemoRoundPhotos(owner: string, draft: RoundDraft) {
   }
 }
 
+export async function saveDemoAvatar(uri: string, key: string, frame?: RoundDraft['photoFrame']) {
+  const rendered = await preparePhoto(uri, 'AVATAR', frame);
+  const target = new File(Paths.document, `hul-demo-avatar-${key}.jpg`);
+  try {
+    await rendered.file.copy(target);
+    return key;
+  } catch (error) {
+    deletePhotoFile(target);
+    throw error;
+  } finally {
+    deletePhotoFile(rendered.file);
+  }
+}
+
+export function deleteDemoAvatar(id: string) {
+  if (/^[0-9a-f-]{36}$/.test(id)) deletePhotoFile(new File(Paths.document, `hul-demo-avatar-${id}.jpg`));
+}
+
 export function clearDemoRoundPhotos() {
   const photo = /^hul-demo-round-[0-9a-f-]{36}-(?:detail|thumbnail)\.jpg$/;
   for (const file of Paths.document.list()) {
-    if (file instanceof File && photo.test(file.name)) deletePhotoFile(file);
+    if (file instanceof File && (photo.test(file.name) || /^hul-demo-avatar-[0-9a-f-]{36}\.jpg$/.test(file.name))) deletePhotoFile(file);
   }
 }

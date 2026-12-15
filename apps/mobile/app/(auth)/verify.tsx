@@ -19,8 +19,8 @@ function VerificationForm({ email, redirect, mode }: { email: string; redirect?:
   const router = useRouter();
   const navigation = useNavigation();
   const focused = useIsFocused();
-  const { cancelCode, codeRequestCoolingDown, loading, requestCode, sessionError, user, verifyCode } = useSession();
-  const review = isReviewAddress(email);
+  const { demoMode, cancelCode, codeRequestCoolingDown, loading, requestCode, sessionError, user, verifyCode } = useSession();
+  const review = !demoMode && isReviewAddress(email);
   const validEmail = typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   const flowActive = useRef(!loading && validEmail);
   useFocusEffect(useCallback(() => () => { if (flowActive.current) cancelCode(); }, [cancelCode]));
@@ -95,8 +95,8 @@ function VerificationForm({ email, redirect, mode }: { email: string; redirect?:
 
   return (
     <ScrollScreen keyboard accent="email">
-      <Header banner="email" title={review ? 'Store review' : 'Check your email'}
-        subtitle={review ? `Enter the password supplied for ${email}.` : `Enter the six-digit code sent to ${email}.`} />
+      <Header banner="email" title={demoMode ? 'Demo sign-in' : review ? 'Store review' : 'Check your email'}
+        subtitle={demoMode ? "Enter any six digits. No email was sent." : review ? `Enter the password supplied for ${email}.` : `Enter the six-digit code sent to ${email}.`} />
       <VerificationCodeField reviewPassword={review} ref={codeRef} error={fieldError} testID={testIds.auth.code} value={code} onChangeText={(value) => {
         setCode(value);
         setFieldError('');
@@ -104,9 +104,9 @@ function VerificationForm({ email, redirect, mode }: { email: string; redirect?:
       }} autoFocus editable={!pending && !codeVerified} />
       <ActionFooter>
         <Notice message={verificationError} />
-        <Button testID={testIds.auth.verify} label={pending === 'verify' ? 'Verifying…' : codeVerified ? 'Continue sign-in' : review ? 'Sign in' : 'Verify email'}
+        <Button testID={testIds.auth.verify} label={pending === 'verify' ? 'Verifying…' : codeVerified ? 'Continue sign-in' : demoMode || review ? 'Sign in' : 'Verify email'}
           onPress={verify} disabled={Boolean(pending)} />
-        {!review && <>
+        {!demoMode && !review && <>
           <Notice message={codeRequestCoolingDown ? `Wait before resending. ${previousCodeAction}` : resendFeedback?.message ?? ''}
             tone={codeRequestCoolingDown ? 'error' : resendFeedback?.tone} />
           <Button label={pending === 'resend' ? 'Sending…' : 'Resend code'} variant="secondary" onPress={resend}

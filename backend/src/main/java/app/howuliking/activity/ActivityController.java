@@ -31,12 +31,36 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class ActivityController implements ActivityApi {
+    private record ActivityFilters(boolean allVotesIn, boolean roundDelivery, boolean dataExports,
+            boolean moderation, boolean approvals) {
+        static ActivityFilters forFeed(ActivityFeedView view, Boolean allVotesIn, Boolean roundDelivery,
+                Boolean dataExports, Boolean moderation, Boolean approvals) {
+            boolean notifications = view == ActivityFeedView.NOTIFICATIONS;
+            return new ActivityFilters(Boolean.TRUE.equals(allVotesIn), Boolean.TRUE.equals(roundDelivery),
+                    notifications && Boolean.TRUE.equals(dataExports), notifications && Boolean.TRUE.equals(moderation),
+                    notifications && Boolean.TRUE.equals(approvals));
+        }
+
+        static ActivityFilters forInbox(Boolean allVotesIn, Boolean roundDelivery, Boolean dataExports,
+                Boolean moderation, Boolean approvals) {
+            return new ActivityFilters(Boolean.TRUE.equals(allVotesIn), Boolean.TRUE.equals(roundDelivery),
+                    Boolean.TRUE.equals(dataExports), Boolean.TRUE.equals(moderation), Boolean.TRUE.equals(approvals));
+        }
+
+        JdbcClient.StatementSpec bind(JdbcClient.StatementSpec query) {
+            return query.param("includeAllVotesIn", allVotesIn).param("includeRoundDelivery", roundDelivery)
+                    .param("includeDataExports", dataExports).param("includeModeration", moderation)
+                    .param("includeApprovals", approvals);
+        }
+    }
+
     private final JdbcClient jdbc;
     private final ConditionalResponse conditional;
 
@@ -52,7 +76,9 @@ class ActivityController implements ActivityApi {
     @Override
     public ResponseEntity<List<ActivityItem>> listActivity(Boolean includeAllVotesIn, Boolean includeRoundDelivery) {
         UUID owner = activeUser();
-        return ResponseEntity.ok(jdbc.sql("""
+        var filters = new ActivityFilters(Boolean.TRUE.equals(includeAllVotesIn), Boolean.TRUE.equals(includeRoundDelivery),
+                false, false, false);
+        return ResponseEntity.ok(filters.bind(jdbc.sql("""
                 select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name, submitted_at, read_at
                 from visible_activity where user_id = :owner
                     and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
@@ -60,8 +86,7 @@ class ActivityController implements ActivityApi {
                     and kind not in ('DATA_EXPORT_READY','ROUND_APPROVED','MODERATION_DECISION','MODERATION_APPEAL_RESULT')
                 order by created_at desc, id
                 limit 100
-                """).param("owner", owner).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
-                .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery))
+                """).param("owner", owner))
                 .query((result, row) -> activityItem(result)).list());
     }
 
@@ -92,12 +117,11 @@ class ActivityController implements ActivityApi {
         if (sort != null) {
             return conditional.of(votingInvitations(owner, status == null ? RoundStatusFilter.OPEN : status, sort, anchor, closed, q));
         }
+        var filters = ActivityFilters.forFeed(view, includeAllVotesIn, includeRoundDelivery, includeDataExports,
+                includeModeration, includeApprovals);
         return conditional.of(view == ActivityFeedView.SUBMITTED_VOTES
                 ? submittedVotes(owner, anchor, q) : feedPage(owner, view, anchor, q,
-                        Boolean.TRUE.equals(includeAllVotesIn), Boolean.TRUE.equals(includeRoundDelivery),
-                        view == ActivityFeedView.NOTIFICATIONS && Boolean.TRUE.equals(includeDataExports),
-                        view == ActivityFeedView.NOTIFICATIONS && Boolean.TRUE.equals(includeModeration),
-                        view == ActivityFeedView.NOTIFICATIONS && Boolean.TRUE.equals(includeApprovals)));
+                        filters));
     }
 
     private ActivityPage votingInvitations(UUID owner, RoundStatusFilter status, VotingSort sort, PageAnchor anchor,
@@ -134,8 +158,8 @@ class ActivityController implements ActivityApi {
     }
 
     private ActivityPage feedPage(UUID owner, ActivityFeedView view, PageAnchor anchor, String q,
-            boolean includeAllVotesIn, boolean includeRoundDelivery, boolean includeDataExports, boolean includeModeration, boolean includeApprovals) {
-        return jdbc.sql("""
+            ActivityFilters filters) {
+        var query = jdbc.sql("""
                 with feed as (
                     select id, kind, entity_id, created_at, label, pending, round_asset_id, round_host_name,
                         submitted_at, read_at, created_at as sort_at
@@ -168,14 +192,11 @@ class ActivityController implements ActivityApi {
                 where viewer.id = :owner and viewer.deleted_at is null and viewer.suspended_at is null
                 order by page.sort_at desc, page.id desc
                 """).param("q", DirectoryPage.search(q)).param("owner", owner).param("pending", view != ActivityFeedView.HISTORY)
-                .param("includeAllVotesIn", includeAllVotesIn).param("includeRoundDelivery", includeRoundDelivery)
-                .param("includeApprovals", Boolean.TRUE.equals(includeApprovals))
-                .param("includeModeration", Boolean.TRUE.equals(includeModeration))
-                .param("includeDataExports", includeDataExports)
-                .param("allStates", view == ActivityFeedView.NOTIFICATIONS)
+                .param("allStates", view == ActivityFeedView.NOTIFICATIONS);
+        query = filters.bind(query)
                 .param("time", anchor == null ? null : anchor.time())
-                .param("id", anchor == null ? null : anchor.id()).param("limit", PageSizes.ACTIVITY + 1)
-                .query(result -> { return readPage(result, false, null); });
+                .param("id", anchor == null ? null : anchor.id()).param("limit", PageSizes.ACTIVITY + 1);
+        return query.query((ResultSetExtractor<ActivityPage>) result -> readPage(result, false, null));
     }
 
     private ActivityPage submittedVotes(UUID owner, PageAnchor anchor, String q) {
@@ -250,9 +271,9 @@ class ActivityController implements ActivityApi {
     @Transactional
     public ResponseEntity<ActivityPage> openActivityInbox(Boolean includeAllVotesIn, Boolean includeRoundDelivery, Boolean includeDataExports, Boolean includeModeration, Boolean includeApprovals) {
         UUID owner = activeUser(true);
-        boolean includeCompletion = Boolean.TRUE.equals(includeAllVotesIn);
+        var filters = ActivityFilters.forInbox(includeAllVotesIn, includeRoundDelivery, includeDataExports, includeModeration, includeApprovals);
         // Both candidate scans use the unread predicate. The write sees one statement snapshot.
-        var markedAt = jdbc.sql("""
+        var markQuery = jdbc.sql("""
                 with opening as (select statement_timestamp() as read_at),
                 marked as (
                     update activity_items a set read_at = opening.read_at
@@ -266,31 +287,24 @@ class ActivityController implements ActivityApi {
                         and a.id in (select v.id from visible_activity v where v.user_id = :owner and v.read_at is null)
                 )
                 select read_at from opening
-                """).param("owner", owner).param("includeAllVotesIn", includeCompletion)
-                .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery))
-                .param("includeApprovals", Boolean.TRUE.equals(includeApprovals))
-                .param("includeModeration", Boolean.TRUE.equals(includeModeration))
-                .param("includeDataExports", Boolean.TRUE.equals(includeDataExports)).query(OffsetDateTime.class).single();
+                """).param("owner", owner);
+        var markedAt = filters.bind(markQuery).query(OffsetDateTime.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(feedPage(owner, ActivityFeedView.NOTIFICATIONS, null, null, includeCompletion,
-                        Boolean.TRUE.equals(includeRoundDelivery), Boolean.TRUE.equals(includeDataExports), Boolean.TRUE.equals(includeModeration), Boolean.TRUE.equals(includeApprovals))
+                .body(feedPage(owner, ActivityFeedView.NOTIFICATIONS, null, null, filters)
                         .markedReadAt(markedAt.toString()));
     }
 
     @Override
     public ResponseEntity<ActivityUnreadCount> getActivityUnreadCount(Boolean includeAllVotesIn, Boolean includeRoundDelivery, Boolean includeDataExports, Boolean includeModeration, Boolean includeApprovals) {
-        long count = jdbc.sql("""
+        var filters = ActivityFilters.forInbox(includeAllVotesIn, includeRoundDelivery, includeDataExports, includeModeration, includeApprovals);
+        long count = filters.bind(jdbc.sql("""
                 select count(*) from visible_activity where user_id = :owner and read_at is null
                     and (:includeAllVotesIn or kind <> 'ALL_VOTES_IN')
                     and (:includeRoundDelivery or kind not in ('ROUND_SENT', 'ROUND_REMINDER'))
                     and (:includeApprovals or kind <> 'ROUND_APPROVED')
                         and (:includeModeration or kind not in ('MODERATION_DECISION','MODERATION_APPEAL_RESULT'))
                         and (:includeDataExports or kind <> 'DATA_EXPORT_READY')
-                """).param("owner", activeUser()).param("includeAllVotesIn", Boolean.TRUE.equals(includeAllVotesIn))
-                .param("includeRoundDelivery", Boolean.TRUE.equals(includeRoundDelivery))
-                .param("includeApprovals", Boolean.TRUE.equals(includeApprovals))
-                .param("includeModeration", Boolean.TRUE.equals(includeModeration))
-                .param("includeDataExports", Boolean.TRUE.equals(includeDataExports))
+                """).param("owner", activeUser()))
                 .query(Long.class).single();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ActivityUnreadCount(count));
     }

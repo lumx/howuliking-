@@ -39,6 +39,7 @@ export function usePhotoGestures({
   atDrawingLimit, tool, color, penWidth, selected, setSelected, setEdits, onInteracting, editLayer, record, publish,
 }: GestureOptions) {
   const [previewStroke, setPreviewStroke] = useState<PhotoStroke>();
+  const inkPlacement = useRef<ReturnType<typeof photoPlacement>>(undefined);
   const ink = useRef<PhotoStroke>(undefined);
   const gestureBefore = useRef<Edits>(undefined);
   const gestureTarget = useRef<string>(undefined);
@@ -75,6 +76,7 @@ export function usePhotoGestures({
       gestureBefore.current = current.current;
       if (mode === 'draw' && dimensions && crops) {
         const placement = photoPlacement(dimensions, current.current.frame, crops.detail, { width: openingWidth, height: openingHeight });
+        inkPlacement.current = placement;
         const width = penWidth * (tool === 'highlighter' ? 3 : 1) / Math.max(placement.drawWidth, placement.drawHeight);
         ink.current = { tool, color, width, points: [photoInkPoint(at, placement)] };
         queueRedraw();
@@ -95,7 +97,13 @@ export function usePhotoGestures({
       const next = current.current;
       current.current = { ...next, frame: { ...next.frame, ink: [...(next.frame.ink ?? []), ink.current] } };
       ink.current = undefined;
+      inkPlacement.current = undefined;
       setPreviewStroke(undefined);
+    }
+    // Publishing the last transform or stroke replaces the queued preview.
+    if (redraw.current !== undefined) {
+      cancelAnimationFrame(redraw.current);
+      redraw.current = undefined;
     }
     const before = gestureBefore.current;
     gestureBefore.current = undefined;
@@ -107,8 +115,8 @@ export function usePhotoGestures({
   }
 
   function drawPoint(at: Point) {
-    if (!ink.current || !crops || !dimensions) return;
-    const placement = photoPlacement(dimensions, current.current.frame, crops.detail, { width: openingWidth, height: openingHeight });
+    const placement = inkPlacement.current;
+    if (!ink.current || !placement) return;
     const next = extendPhotoStroke(ink.current, photoInkPoint(at, placement));
     if (next === ink.current) return;
     ink.current = next;

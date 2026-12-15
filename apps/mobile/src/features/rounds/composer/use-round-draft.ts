@@ -25,10 +25,10 @@ export function useRoundDraft(accountId: string) {
   }, []);
 
   // Edits stay visible on failure. A commit must be durable before it replaces the draft.
-  const saveEdits = useCallback(async (next: RoundDraft) => {
+  const saveEdits = useCallback(async (next: RoundDraft, mode: 'edit' | 'commit' = 'commit') => {
     showDraft(next);
     try {
-      await saveRoundDraft(accountId, next);
+      await saveRoundDraft(accountId, next, mode);
       setSaveFailed(false);
       return true;
     } catch {

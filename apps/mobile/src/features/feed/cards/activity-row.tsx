@@ -54,9 +54,13 @@ export function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPho
   const readMessage = readStatus === 'pending' ? 'Marking as read…' : readStatus === 'failed' ? 'Couldn’t mark as read.' : undefined;
   const readNotificationId = unread ? item.id : undefined;
   let detail: string;
-  if (active) detail = [host, !item.pending ? 'Voting ended'
-    : item.roundClosesAt ? `Closes ${formatVotingDeadline(item.roundClosesAt)}` : 'Vote now'].filter(Boolean).join(' · ');
-  else if (item.submittedAt || view === 'submitted') detail = person ? `${person} · Your ratings saved` : 'Your ratings saved';
+  if (active) {
+    const count = item.roundQuestionCount;
+    const questions = count ? `${count} ${count === 1 ? 'question' : 'questions'}` : 'Open for voting';
+    const status = !item.pending ? 'Voting ended'
+      : item.roundClosesAt ? `Closes ${formatVotingDeadline(item.roundClosesAt)}` : questions;
+    detail = [host, status].filter(Boolean).join(' · ');
+  } else if (item.submittedAt || view === 'submitted') detail = person ? `${person} · Your ratings saved` : 'Your ratings saved';
   else if (item.kind === 'ROUND_INVITE' && !item.pending) detail = 'Voting ended';
   else if (item.kind === 'ROUND_REMINDER' && person) detail = `You still have time to vote on ${person}’s round`;
   else if (item.kind === 'ROUND_INVITE' && person) detail = `${person} invited you to vote`;
@@ -100,10 +104,7 @@ export function ActivityRow({ item, view, sessionId, when, markedReadAt, demoPho
             <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventTitle}>{title}</Text>
             {inbox && <View style={[styles.unreadDot, showDot && styles.visibleDot]} />}
           </View>
-          {active && item.pending && !item.roundClosesAt ? <>
-            {host && <Text style={styles.eventDetail}>{host}</Text>}
-            <Text style={styles.vote}>Vote now</Text>
-          </> : <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>}
+          <Text numberOfLines={lines === 1 ? 2 : undefined} style={styles.eventDetail}>{detail}</Text>
           {view === 'submitted' && item.submittedAt && <Text style={styles.eventDetail}>{inboxDate.format(item.submittedAt)}</Text>}
           {when && <Text style={styles.eventDetail}>{when}</Text>}
           {readMessage && <Text accessibilityLiveRegion="polite" style={styles.eventDetail}>{readMessage}</Text>}

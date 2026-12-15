@@ -40,8 +40,8 @@ export default function DiagnosticSharing() {
       <ScreenHeader banner="diagnostics" title="Diagnostic sharing"
         back={{ onPress: () => exitScreen(router, sessionId || demoMode ? '/settings' : '/(auth)/sign-in') }} />
       {appDiagnosticsAvailable ? <Card>
-        <ToggleRow style={{ alignItems: 'flex-start' }} label="App diagnostics" value={diagnostics.enabled} disabled={!diagnostics.ready} busy={diagnosticSave.busy}
-          detail="Share technical details about session, API, and photo transfer failures. Reports include timing, status codes, and identifiers that help us find the failure. We keep reports for up to 14 days."
+        <ToggleRow style={styles.diagnosticToggle} label="App diagnostics" value={diagnostics.enabled} disabled={!diagnostics.ready} busy={diagnosticSave.busy}
+          detail="Help us find problems with sessions, server requests and photo transfers. We keep timing, status codes and report identifiers for up to 14 days."
           onChange={value => { void diagnosticSave.perform(() => diagnostics.setEnabled(value)); }} />
         {diagnosticSave.error && <Notice message={diagnosticSave.error} />}
         {diagnostics.loadError ? <Notice message="Couldn’t check your app diagnostics preference."
@@ -51,8 +51,8 @@ export default function DiagnosticSharing() {
       {appDiagnosticsAvailable && crashReportingAvailable && <Divider />}
       {crashReportingAvailable ? (
         <Card>
-          <ToggleRow style={{ alignItems: 'flex-start' }} label="Crash reports" value={crashEnabled ?? false} disabled={crashEnabled === undefined} busy={crashSave.busy}
-            detail="Automatically share the app stack, build, and operating system if the app crashes. A report can be sent when you reopen the app. We keep reports for up to 14 days."
+          <ToggleRow style={styles.diagnosticToggle} label="Crash reports" value={crashEnabled ?? false} disabled={crashEnabled === undefined} busy={crashSave.busy}
+            detail="After a crash, the app may automatically send a stack trace, app build and operating system when you reopen it. We keep reports for up to 14 days."
             onChange={value => { void crashSave.perform(async () => {
               await setCrashReporting(value);
               setCrashEnabled(value);

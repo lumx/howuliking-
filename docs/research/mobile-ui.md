@@ -4,7 +4,7 @@ Use the [design guide](../design/README.md) for current controls and the [intera
 
 ## Notifications, feedback, friends and the launcher
 
-Keep **To vote** and **My rounds** separate. The bell opens Notifications. Submitted votes live in **Profile → Your activity**. Test whether a first-time voter can find an invitation and return to their ballot. Check whether a host understands what to do when delivery is uncertain. Verify the original attempt before retrying.
+Keep **To vote** and **My rounds** separate. The bell opens Notifications. Submitted votes live in **Profile → Voting history**. Test whether a first-time voter can find an invitation and return to their ballot. Check whether a host understands what to do when delivery is uncertain. Verify the original attempt before retrying.
 
 ## Verified changes
 

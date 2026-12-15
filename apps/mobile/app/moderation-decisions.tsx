@@ -15,11 +15,17 @@ const surfaces = { ROUND: 'Round', AVATAR: 'Profile photo', PHOTO: 'Round photo'
 const states = { REMOVED: 'Removed', PENDING: 'Appeal awaiting review', UPHELD: 'Removal upheld', OVERTURNED: 'Removal overturned' };
 
 export default function ModerationDecisions() {
-  const { sessionId, loading } = useSession();
+  const { sessionId, loading, demoMode } = useSession();
+  const router = useRouter();
+  const styles = useSettingsStyles();
   const { id, readNotificationId } = useLocalSearchParams<{ id?: string; readNotificationId?: string }>();
   if (loading) return <ActivityIndicator />;
   if (!sessionId) return <Redirect href={{ pathname: '/(auth)/sign-in',
     params: { redirect: moderationReturnPath(id, readNotificationId) } }} />;
+  if (demoMode) return <ScrollScreen accent="moderation">
+    <ScreenHeader banner="moderation" title="Moderation decisions" back={{ onPress: () => exitScreen(router, '/settings') }} />
+    <Text style={styles.detail}>There are no moderation decisions for this demo account.</Text>
+  </ScrollScreen>;
   return <Decisions key={sessionId + (id ?? '')} sessionId={sessionId} id={id} readNotificationId={readNotificationId} />;
 }
 
@@ -154,7 +160,7 @@ function Decisions({ sessionId, id, readNotificationId }: { sessionId: string; i
           onPress={() => router.push({ pathname: '/round/[id]', params: { id: item.roundId! } })} />}
         {item.resolution && <Text style={styles.detail}>{item.resolution}</Text>}
         {item.state === 'REMOVED' && (item.appealUntil.getTime() > now ? <>
-          <Text style={styles.detail}>Request a human review by {item.appealUntil.toLocaleDateString()}.</Text>
+          <Text style={styles.detail}>Request a human review by {item.appealUntil.toLocaleString()}.</Text>
           <TextField label="Explanation (optional)" multiline maxLength={1000} value={note} onChangeText={setNote} />
           <Button label="Request review" disabled={busy} onPress={appeal} />
         </> : <Text style={styles.detail}>The appeal window has ended.</Text>)}

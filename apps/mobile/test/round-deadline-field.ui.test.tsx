@@ -3,6 +3,15 @@ import { fireEvent } from '@testing-library/react-native';
 import { renderRouter, screen } from 'expo-router/testing-library';
 import { RoundDeadlineField } from '@/features/rounds/round-deadline-field';
 
+test('the default timer can be kept without saving an invalid zero duration', async () => {
+  const onChange = jest.fn();
+  await renderRouter({ index: () => <RoundDeadlineField onChange={onChange} /> });
+  await fireEvent.press(screen.getByRole('button', { name: 'Voting closes, 14 days after publication' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Keep 14 days' }));
+  expect(screen.queryByLabelText('Minutes')).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test('timer shortcuts start at zero on a new draft and add up across repeated taps', async () => {
   const onChange = jest.fn();
   await renderRouter({ index: () => <RoundDeadlineField onChange={onChange} /> });

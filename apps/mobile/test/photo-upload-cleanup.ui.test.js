@@ -4,7 +4,7 @@ jest.doMock("expo-file-system", () => {
   const {File, Paths} = globalThis.photoFixture
   return { File, Paths };
 });
-jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: true, default: globalThis.photoFixture.storage }));
+jest.doMock("@/secure-local-storage", () => ({ encryptedStorage: globalThis.photoFixture.storage }));
 jest.doMock("@/photo-uploads", () => ({ discardUploadFiles: () => {}, stopPhotoTransfer: () => {} }));
 jest.doMock("@/photo-framing", () => ({ isPhotoFrame: value => Boolean(value && typeof value.sourceRevision === "string" && typeof value.shape === "string") }));
 
@@ -15,7 +15,7 @@ class File {
 const Paths = { document: { list: () => [] }, cache: { list: () => [] } };
 const storage = {};
 globalThis.photoFixture = { File, Paths, storage };
-const { cleanInterruptedPhotoUploads, readRoundDraft, roundUploadStorageKey } = require('../src/features/rounds/round-draft.ts');
+const { cleanInterruptedPhotoUploads, readRoundDraft, saveRoundDraft, clearRoundDraft, roundUploadStorageKey } = require('../src/features/rounds/round-draft.ts');
 
 test('reopening an untouched legacy draft clears only the automatic questions', async () => {
   const defaults = ['Overall', 'Creativity', 'Would try again'].map((prompt, position) => ({ id: `default-${position}`, prompt, position }));
@@ -91,4 +91,35 @@ test('startup keeps the applied framing and removes sources and variants abandon
   await cleanInterruptedPhotoUploads();
   assert.ok(saved.every(file => file.exists));
   assert.ok(abandoned.every(file => !file.exists));
+});
+
+test('queued edits share the newest snapshot, but reads, commits and clears preserve ordering', async () => {
+  const writes = [];
+  const values = new Map();
+  storage.setItem = async (key, value) => { writes.push(JSON.parse(value).title); values.set(key, value); };
+  storage.getItem = async key => values.get(key);
+  storage.removeItem = async key => { writes.push('clear'); values.delete(key); };
+  Paths.document.list = Paths.cache.list = () => [];
+  const edit = (title, account = 'one', mode = 'edit') => saveRoundDraft(account, {
+    title, step: 'moment', idempotencyKey: 'draft', friendIds: [], groupIds: [], questions: [],
+  }, mode);
+  const first = edit('a');
+  const second = edit('ab');
+  assert.equal(first, second);
+  const read = readRoundDraft('one');
+  const more = [edit('abc'), edit('commit', 'one', 'commit'), edit('new'), clearRoundDraft('one'), edit('another', 'two')];
+  assert.equal((await read).title, 'ab');
+  await Promise.all([first, ...more]);
+  assert.deepEqual(writes.filter(title => title !== 'another'), ['ab', 'abc', 'commit', 'new', 'clear']);
+  assert.equal(await readRoundDraft('one'), undefined);
+  assert.equal((await readRoundDraft('two')).title, 'another');
+});
+
+test('a failed coalesced write rejects every caller and permits retry', async () => {
+  storage.setItem = async () => { throw new Error('Storage unavailable'); };
+  const draft = { idempotencyKey: 'same' };
+  const writes = [saveRoundDraft('one', draft, 'edit'), saveRoundDraft('one', draft, 'edit')];
+  await Promise.all(writes.map(write => assert.rejects(write, /Storage unavailable/)));
+  storage.setItem = async () => {};
+  await saveRoundDraft('one', draft, 'edit');
 });

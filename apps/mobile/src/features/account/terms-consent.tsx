@@ -10,7 +10,8 @@ export function TermsLink() {
   const [error, setError] = useState('');
   const styles = useStyles();
   return <>
-    <Text style={styles.copy}>By agreeing, you confirm you’re 18 or older. Ask friends to rate your looks only in a private round with a photo of yourself alone. Never rank people by their looks.</Text>
+    <Text style={styles.copy}>By agreeing, you confirm you’re 18 or older. Only share photos you have permission to use. Ask everyone shown before uploading.</Text>
+    <Text style={styles.copy}>When self-ratings are enabled, you can ask friends to rate your looks in a private round you host. Use a photo of yourself alone. Never rank people by their looks.</Text>
     <Button label="Read the Terms of Use" variant="ghost" onPress={() => {
       setError('');
       void Linking.openURL(`${apiBaseUrl}/terms`).catch(() => setError('Couldn’t open the Terms of Use. Try again.'));

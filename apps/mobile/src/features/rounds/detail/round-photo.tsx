@@ -1,11 +1,11 @@
 import { Button, GalleryIcon } from '@/design-system/ui';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Image, Pressable, Text, View, useWindowDimensions, type ImageProps } from 'react-native';
 import { AuthenticatedImage } from '@/media';
 import { mediaColors, useColors } from '@/design-system/tokens';
 import { useStyles } from './styles';
 
-export function RoundPhoto({ assetId, sessionId, compact, onOpen, demoPhoto }: {
+export const RoundPhoto = memo(function RoundPhoto({ assetId, sessionId, compact, onOpen, demoPhoto }: {
   assetId: string;
   sessionId?: string;
   compact?: boolean;
@@ -40,10 +40,10 @@ export function RoundPhoto({ assetId, sessionId, compact, onOpen, demoPhoto }: {
     )} />;
   if (!onOpen) return <View onLayout={({ nativeEvent }) => setViewerWidth(nativeEvent.layout.width)}>{image}</View>;
   return (
-    <Pressable style={compact ? styles.compactPhotoFrame : styles.photoFrame} onPress={onOpen}
+    <Pressable style={[styles.photoFrame, compact && styles.compactPreview]} onPress={onOpen}
       accessibilityRole="button" accessibilityLabel="Open full-size photo">
       {image}
       <View style={styles.viewPhoto}><GalleryIcon name="eye-outline" size={16} color={mediaColors.overlayFill} /></View>
     </Pressable>
   );
-}
+});

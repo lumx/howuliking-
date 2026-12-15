@@ -298,7 +298,7 @@ export function useFriendDirectory({ view, requestId, openLookup, readNotificati
 
   function openAddFriends() {
     invalidate();
-    setPeopleSearch('');
+    setPeopleSearch(view === 'friends' ? search.trim().slice(0, 80) : '');
     setRelationshipError(undefined);
     setShareError('');
     setAdding(true);

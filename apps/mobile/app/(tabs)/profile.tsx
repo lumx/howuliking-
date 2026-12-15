@@ -8,7 +8,7 @@ import { useSession } from '@/state';
 import { bannerFills, bannerInk, profileCardColors, spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
 
 const shortcuts = [
-  { label: 'Your activity', detail: 'Votes you cast', icon: 'time-outline', href: '/your-activity' },
+  { label: 'Voting history', detail: 'Votes you cast', icon: 'time-outline', href: '/your-activity' },
   { label: 'Templates', detail: 'Saved questions', icon: 'documents-outline', href: '/templates' },
 ] as const;
 

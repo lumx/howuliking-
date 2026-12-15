@@ -87,7 +87,7 @@ function GroupDirectory() {
             ? <LoadingState message="Loading groups" />
             : page.error ? undefined
             : search.trim() ? <SearchEmpty message="No matching groups." onClear={() => setSearch('')} />
-            : <EmptyState message="Create your first group." />}
+            : <EmptyState message="Group friends you often invite so you can select them together in a round." />}
         />
       </KeyboardLayout>
     </Screen>

@@ -78,17 +78,7 @@ class MediaUploads {
         if (hasThumbnail) PreparedJpeg.ROUND_THUMBNAIL.validateLength(input.getThumbnail().getByteLength());
         if (crop != null) RoundThumbnail.validateBounds(crop);
         normalizeRound(input.getRound());
-        // Preserve the fingerprint of queued reservations made by older clients.
-        var fingerprintInput = (ObjectNode) json.valueToTree(input);
-        if (crop == null) fingerprintInput.remove("thumbnailCrop");
-        if (fingerprintInput.get("round") instanceof ObjectNode roundNode) {
-            if (input.getRound().getSourceEditionId() == null) roundNode.remove("sourceEditionId");
-            if (input.getRound().getMeasurementRevision() == null) roundNode.remove("measurementRevision");
-            if (input.getRound().getClosesAt() == null) roundNode.remove("closesAt");
-            if (input.getRound().getVotingDurationMinutes() == null) roundNode.remove("votingDurationMinutes");
-            roundNode.remove("audienceConfirmed");
-        }
-        String fingerprint = replay.fingerprint(fingerprintInput);
+        String fingerprint = replay.fingerprint(fingerprintInput(json, input));
         var existing = find(owner, key, true);
         boolean resuming = existing != null;
         if (existing == null) {
@@ -164,6 +154,21 @@ class MediaUploads {
         round.setQuestions(text.questions());
         round.setRecipients(new RecipientSelection(selection.getFriendIds().stream().distinct().sorted().toList(),
                 selection.getGroupIds().stream().distinct().sorted().toList()));
+    }
+
+    // Preserve the fingerprint of queued reservations made by older clients.
+    static ObjectNode fingerprintInput(ObjectMapper json, MediaUploadInput input) {
+        var fingerprintInput = (ObjectNode) json.valueToTree(input);
+        if (input.getThumbnailCrop() == null) fingerprintInput.remove("thumbnailCrop");
+        if (fingerprintInput.get("round") instanceof ObjectNode roundNode) {
+            var round = input.getRound();
+            if (round.getSourceEditionId() == null) roundNode.remove("sourceEditionId");
+            if (round.getMeasurementRevision() == null) roundNode.remove("measurementRevision");
+            if (round.getClosesAt() == null) roundNode.remove("closesAt");
+            if (round.getVotingDurationMinutes() == null) roundNode.remove("votingDurationMinutes");
+            roundNode.remove("audienceConfirmed");
+        }
+        return fingerprintInput;
     }
 
     MediaUploadStatus get(UUID owner, UUID id) {

@@ -225,3 +225,15 @@ test('My rounds shows measured transfer progress while a send is pending', async
   home.actions.get('Open send status')();
   assert.deepEqual(home.links, ['/new-round']);
 });
+
+test('My rounds opens the confirmed round and clears its receipt', async () => {
+  let cleared = 0;
+  const app = await screen({ view: 'rounds', upload: { roundId: 'published', clearResult: () => { cleared++; } } });
+  try {
+    assert.equal(home.list.sentRoundId, 'published');
+    assert.equal(cleared, 0);
+    home.actions.get('View round')();
+    assert.deepEqual(home.links, [{ pathname: '/round/[id]', params: { id: 'published' } }]);
+    assert.equal(cleared, 1);
+  } finally { await app.close(); }
+});

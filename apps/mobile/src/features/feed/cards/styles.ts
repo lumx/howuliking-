@@ -27,8 +27,6 @@ export const useStyles = themedStyles((colors) => ({
     backgroundColor: avatarColors.surface, alignItems: 'center', justifyContent: 'center' },
   eventInitials: { fontSize: 15, color: avatarColors.ink, fontWeight: '800' },
   eventTitle: { flexShrink: 1, fontSize: 16, lineHeight: 21, fontWeight: '700', letterSpacing: -0.45, color: colors.ink },
-  vote: { ...typography.caption, color: colors.onGold, fontWeight: '700', alignSelf: 'flex-start',
-    backgroundColor: colors.goldSurface, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: 6 },
   eventDetail: { fontSize: 13, lineHeight: 18, color: colors.muted },
   roundForeground: { flexDirection: 'row', alignItems: 'center', ...listRowInsets,
     paddingVertical: spacing.sm, backgroundColor: colors.canvas },

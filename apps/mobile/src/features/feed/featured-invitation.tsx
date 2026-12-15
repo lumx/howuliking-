@@ -1,7 +1,7 @@
-import { Button, GalleryIcon } from '@/design-system/ui';
+import { Button, GalleryIcon, useContentWidth } from '@/design-system/ui';
 import type { ActivityItem } from '@howuliking/api-client';
 import { useRouter } from 'expo-router';
-import { Image, Platform, Text, View, type ImageSourcePropType } from 'react-native';
+import { Image, Platform, Pressable, Text, View, type ImageSourcePropType } from 'react-native';
 import { AuthenticatedImage } from '@/media';
 import { HOME_POSTER_HEIGHT } from '@/photo-framing';
 import { formatVotingDeadline } from '@/features/rounds/round-deadline';
@@ -35,6 +35,8 @@ export function InvitationCard({ item, image, demo, onVote }: {
   onVote: () => void;
 }) {
   const styles = useStyles();
+  const { onLayout, textWidth } = useContentWidth();
+  const inline = textWidth >= 326;
   const title = item.label || 'Round invitation';
   const byline = item.roundHostName ? `${item.roundHostName} invited you` : 'Invited to vote';
 
@@ -44,30 +46,41 @@ export function InvitationCard({ item, image, demo, onVote }: {
   ].filter(Boolean).join(' · ');
 
   return (
-    <View style={styles.card}>
+    <Pressable style={({ pressed }) => [styles.card, pressed && styles.pressed]} onPress={onVote} accessibilityRole="button"
+      accessibilityLabel={[`Vote now. ${title}. ${byline}.`, details].filter(Boolean).join(' ')}>
       <View style={styles.frame} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {image}
       </View>
-      <View style={styles.body}>
-        <Text style={styles.caption}>{byline}</Text>
+      <View style={styles.body} onLayout={onLayout}>
         <Text accessibilityRole="header" style={styles.title}>{title}</Text>
-        {details ? <Text style={styles.detail}>{details}</Text> : null}
-        <Button label="Vote now" accessibilityLabel={`Vote now. ${title}. ${byline}.`}
-          onPress={onVote} />
+        <View style={inline ? styles.inline : styles.stacked}>
+          <View style={[styles.copy, inline && styles.flex]}>
+            <Text style={styles.caption}>{byline}</Text>
+            {details ? <Text style={styles.detail}>{details}</Text> : null}
+          </View>
+          <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <Button label="Vote now" onPress={onVote} />
+          </View>
+        </View>
       </View>
-    </View>
+    </Pressable>
   );
 }
 
 const useStyles = themedStyles(colors => ({
   card: {
-    marginBottom: 15, borderRadius: radius.surface, overflow: 'hidden',
-    borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper,
+    marginBottom: spacing.md, borderRadius: radius.surface, overflow: 'hidden',
+    borderWidth: 1, borderColor: colors.line,
   },
+  pressed: { opacity: 0.72 },
   frame: { width: '100%', height: HOME_POSTER_HEIGHT, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.inset },
   photo: { width: '100%', height: '100%' },
-  body: { padding: 13, gap: spacing.xs },
-  caption: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.ink },
-  title: { ...typography.title, fontSize: 28, lineHeight: 31, letterSpacing: Platform.OS === 'android' ? 0 : -1.7, fontWeight: '800', color: colors.ink },
-  detail: { fontSize: 14, lineHeight: 20, color: colors.muted, marginBottom: spacing.xs },
+  body: { padding: spacing.md, gap: spacing.sm, backgroundColor: colors.paper },
+  inline: { gap: spacing.sm, flexDirection: 'row', alignItems: 'center' },
+  stacked: { gap: spacing.sm },
+  flex: { flex: 1 },
+  copy: { gap: spacing.xs },
+  caption: { ...typography.caption, fontWeight: '700', color: colors.ink },
+  title: { ...typography.title, fontSize: 24, lineHeight: 27, letterSpacing: Platform.OS === 'android' ? 0 : -1.1, fontWeight: '800', color: colors.ink },
+  detail: { ...typography.caption, color: colors.muted },
 }));

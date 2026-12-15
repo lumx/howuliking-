@@ -1,13 +1,12 @@
 import { isReviewAddress } from '@/store-review';
-import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Text, type TextInput } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { isAvailableAsync, shareAsync } from 'expo-sharing';
+import { downloadExport } from '@/features/account/download-export';
 import { api, apiBaseUrl, isApiSessionCurrent } from '@/api';
 import { dataExportLink } from '@/auth-return';
 import { ResponseError, type DataExportStatus } from '@howuliking/api-client';
 import { Button, ErrorState, Notice, ScreenHeader, ScrollScreen, VerificationCodeField } from '@/design-system/ui';
-import { withDataExportFile } from '@/data-export-cache';
 import { exitScreen } from '@/features/navigation/done-button';
 import { CodeVerificationError, useSession } from '@/state';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
@@ -17,6 +16,17 @@ import { useColors } from '@/design-system/tokens';
 const expiryDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const checkTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
+function DownloadLayout({ children, onBack, busy, keyboard }: {
+  children: ReactNode; onBack: () => void; busy?: boolean; keyboard?: boolean;
+}) {
+  return (
+    <ScrollScreen keyboard={keyboard} accent="download">
+      <ScreenHeader banner="download" title="Download my data" back={{ onPress: onBack, disabled: busy }} />
+      {children}
+    </ScrollScreen>
+  );
+}
+
 export default function DataDownload() {
   const session = useSession();
   const router = useRouter();
@@ -25,13 +35,12 @@ export default function DataDownload() {
   const back = () => exitScreen(router, session.user?.username ? '/settings' : '/(auth)/sign-in');
 
   if (session.sessionError) return (
-    <ScrollScreen accent="download">
-      <ScreenHeader banner="download" title="Download my data" back={{ onPress: back }} />
+    <DownloadLayout onBack={back}>
       <ErrorState message="Couldn’t load your account. Check your connection and try again."
         action={{ label: 'Try again', onPress: () => { void session.reloadProfile(); } }} />
-    </ScrollScreen>
+    </DownloadLayout>
   );
-  if (session.loading) return <ScrollScreen accent="download"><ScreenHeader banner="download" title="Download my data" back={{ onPress: back }} /><ActivityIndicator /></ScrollScreen>;
+  if (session.loading) return <DownloadLayout onBack={back}><ActivityIndicator /></DownloadLayout>;
   if (!session.user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect } }} />;
   if (!session.user.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect } }} />;
   return <ExportScreen key={session.sessionId ?? session.user.id} requestId={requestId} token={token} onBack={back} />;
@@ -144,31 +153,9 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
       const current = () => !controller.signal.aborted && isApiSessionCurrent(sessionId);
       transfer.current = controller;
       setDownloading(true);
-      let timedOut = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const sharingAvailable = await isAvailableAsync();
-        if (!current()) return;
-        if (!sharingAvailable) throw new Error('Open the app on your phone to save the ZIP.');
-        timer = setTimeout(() => {
-          timedOut = true;
-          controller.abort();
-        }, 120_000);
-        await withDataExportFile(async file => {
-          const response = await api.downloadDataExport(sessionId, id, token, controller.signal);
-          const body = response.body;
-          if (!body) throw new Error('Couldn’t open the download. Try again.');
-          await body.pipeTo(file.writableStream(), { signal: controller.signal });
-          clearTimeout(timer);
-          if (current()) {
-            await shareAsync(file.uri, { mimeType: 'application/zip', UTI: 'public.zip-archive', dialogTitle: 'Save your data ZIP' });
-          }
-        });
-      } catch (cause) {
-        if (timedOut && isApiSessionCurrent(sessionId)) throw new Error('The download timed out. Try again.');
-        if (current()) throw cause;
+        await downloadExport(sessionId, id, token, controller);
       } finally {
-        clearTimeout(timer);
         transfer.current = undefined;
         setDownloading(false);
         if (current()) void refresh();
@@ -176,20 +163,24 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
     });
   }
 
+  if (session.demoMode) return (
+    <DownloadLayout onBack={onBack}>
+      <Text style={styles.detail}>Demo data stays on this device. Email downloads are unavailable in the demo.</Text>
+    </DownloadLayout>
+  );
+
   if (isReviewAddress(session.email)) return (
-    <ScrollScreen accent="download">
-      <ScreenHeader banner="download" title="Download my data" back={{ onPress: onBack }} />
+    <DownloadLayout onBack={onBack}>
       <Text style={styles.detail}>Store review accounts use synthetic addresses and cannot receive email downloads.</Text>
       <Button label="Contact support" onPress={contactSupport} />
-    </ScrollScreen>
+    </DownloadLayout>
   );
 
   const statusButton = <Button label={checking ? 'Checking status…' : 'Check status'} variant="secondary"
     onPress={checkStatus} disabled={checking || busy} />;
 
   return (
-    <ScrollScreen keyboard accent="download">
-      <ScreenHeader banner="download" title="Download my data" back={{ onPress: onBack, disabled: busy }} />
+    <DownloadLayout keyboard onBack={onBack} busy={busy}>
       {oldLink ? <>
         <Text style={styles.detail}>This link belongs to an older request or a different account. Check your current downloads.</Text>
         <Button label="Check my downloads" onPress={() => router.replace('/data-download')} />
@@ -230,7 +221,7 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
       </> : state === 'NONE' || state === 'EXPIRED' ? <>
         {!codeSent && <Text style={styles.detail}>{exportFailed ? 'We couldn’t prepare your download. You can try requesting a new copy.' :
           state === 'EXPIRED' ? 'This download is no longer available. You can request a new copy.' :
-            'Get a ZIP with selected app records and photos you uploaded.'}</Text>}
+            'Verify your email to request a ZIP file with selected account records and photos you uploaded.'}</Text>}
         {session.needsEmailVerification ? <>
           <Text style={styles.detail}>Verify your email address first.</Text>
           <Button label="Verify email" onPress={() => router.push('/settings/email?verify=1')} />
@@ -252,6 +243,6 @@ function ExportScreen({ requestId, token, onBack }: { requestId?: string; token?
         <Text selectable style={styles.detail}>Request reference {status.id}</Text>
       )}
       <Notice message={error ?? ''} />
-    </ScrollScreen>
+    </DownloadLayout>
   );
 }

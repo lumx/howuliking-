@@ -5,11 +5,12 @@ import { randomUUID } from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams } from 'expo-router';
 import { clearPicker, pickForEditor, recoveredPhoto, type ProfilePickerDraft, type ProfilePickerScreen } from '@/picker-recovery';
+import { deleteDemoAvatar, saveDemoAvatar } from '@/demo-photos';
 import { apiBaseUrl, isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
 import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { CropPreview, usePhotoSize } from '@/features/photos/crop-preview';
-import { PhotoFramingEditor } from '@/features/photos/photo-framing-editor';
+import { AvatarEditor } from '@/features/photos/avatar-editor';
 import { Button, ButtonRow, Notice, ScreenModal, useContentWidth } from '@/design-system/ui';
 import { spacing, themedStyles, typography } from '@/design-system/tokens';
 import { PhotoPreparationError } from '@/prepare-photo';
@@ -23,8 +24,10 @@ function startFraming(uri: string): PendingAvatar {
   return { uri, frame: centeredPhotoFrame(randomUUID()) };
 }
 
-export function useProfilePhoto(existingId: string | null | undefined, sessionId: string | undefined, owner: string | undefined,
+export function useProfilePhoto(existingId: string | null | undefined, sessionId: string | undefined, accountId: string | undefined,
     screen: ProfilePickerScreen, draft: ProfilePickerDraft, restoreDraft: (restored: ProfilePickerDraft) => void) {
+  const demo = sessionId === 'demo:me';
+  const owner = demo ? 'me' : accountId;
   const [selection, setSelection] = useState<AvatarSelection | null>();
   const [framing, setFraming] = useState<PendingAvatar>();
   const [error, setError] = useState('');
@@ -52,7 +55,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     if (!restoring || !resumePicker || !owner || !sessionId) return;
     let current = true;
     void recoveredPhoto(resumePicker, owner, screen).then(intent => {
-      if (!current || !intent || !isApiSessionCurrent(sessionId)) return;
+      if (!current || !intent || (!demo && !isApiSessionCurrent(sessionId))) return;
       if (intent.profile) restoreDraft(intent.profile);
       const previousPhoto = intent.profile?.previousPhoto;
       if (previousPhoto) setSelection({ uri: previousPhoto, key: randomUUID(), frame: intent.profile?.previousFrame });
@@ -64,7 +67,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
       if (current) setHandledPicker(resumePicker);
     });
     return () => { current = false; };
-  }, [restoring, resumePicker, owner, screen, sessionId, restoreDraft]);
+  }, [restoring, resumePicker, owner, screen, sessionId, restoreDraft, demo]);
 
   function discardPrepared() {
     if (prepared.current) discardUploadFiles(prepared.current.key, 'AVATAR');
@@ -83,7 +86,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
       }, () => ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'], allowsEditing: false, quality: 1,
       }));
-      if (!result.canceled && isApiSessionCurrent(sessionId)) {
+      if (!result.canceled && (demo || isApiSessionCurrent(sessionId))) {
         setFraming(startFraming(result.assets[0].uri));
       }
     } catch {
@@ -99,7 +102,7 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   }
 
   function applyFraming(frame: PhotoFrame) {
-    if (!framing || !sessionId || !isApiSessionCurrent(sessionId)) return;
+    if (!framing || !sessionId || (!demo && !isApiSessionCurrent(sessionId))) return;
     discardPrepared();
     setSelection({ uri: framing.uri, key: randomUUID(), frame });
     setFraming(undefined);
@@ -117,6 +120,11 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
     setError('');
     if (uploaded.current?.key === selection.key) return uploaded.current.id;
     try {
+      if (demo) {
+        const id = await saveDemoAvatar(selection.uri, selection.key, selection.frame);
+        uploaded.current = { key: selection.key, id };
+        return id;
+      }
       if (prepared.current?.key !== selection.key) {
         const next = await prepareUpload(selection.uri, selection.key, undefined, selection.frame);
         if (activeKey.current !== next.key || !isApiSessionCurrent(sessionId)) {
@@ -135,6 +143,10 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
       discardPrepared();
       return id;
     } catch (cause) {
+      if (demo) {
+        setError('Couldn’t save this photo on your device. Try another photo.');
+        throw cause;
+      }
       if (activeKey.current !== selection.key || !isApiSessionCurrent(sessionId)) throw cause;
       if (cause instanceof PhotoProcessingError) {
         discardPrepared();
@@ -168,6 +180,12 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
   }
 
   async function describeSaveError(cause: unknown, fallback: string) {
+    // The local JPEG is durable only once the profile references it. A retry renders a fresh copy.
+    if (demo && selection && uploaded.current?.key === selection.key) {
+      const { id } = uploaded.current;
+      uploaded.current = undefined;
+      deleteDemoAvatar(id);
+    }
     const problem = await describeApiError(cause, fallback);
     if (problem.code === 'PHOTO_NOT_FOUND' && selection && uploaded.current?.key === selection.key) {
       uploaded.current = undefined;
@@ -179,7 +197,8 @@ export function useProfilePhoto(existingId: string | null | undefined, sessionId
 
   return { avatarId: selection === null ? null : existingId, selection, sessionId, framing,
     error, checking, flagged, contactSupport, choosing: choosing || restoring || Boolean(framing), choose, remove, upload, describeSaveError,
-    cancelFraming, applyFraming };
+    cancelFraming, applyFraming,
+    reframe: () => { if (selection?.frame) setFraming({ uri: selection.uri, frame: selection.frame }); } };
 }
 
 export function ProfilePhotoField({ label, photo, disabled }: {
@@ -212,6 +231,8 @@ export function ProfilePhotoField({ label, photo, disabled }: {
             {hasPhoto ? <Button label="Remove photo" variant="ghost" onPress={photo.remove}
               disabled={disabled || photo.choosing} /> : null}
           </ButtonRow>
+          {selection?.frame && <Button label="Adjust crop" variant="ghost" onPress={photo.reframe}
+            disabled={disabled || photo.choosing} />}
         </View>
       </View>
       {photo.checking ? <Text accessibilityLiveRegion="polite" style={styles.hint}>Checking photo before saving…</Text> : null}
@@ -219,8 +240,8 @@ export function ProfilePhotoField({ label, photo, disabled }: {
         action={photo.flagged ? { label: 'Contact support', onPress: photo.contactSupport } : undefined} /> : null}
       {framing ? <ScreenModal onRequestClose={photo.cancelFraming}>
         <GestureHandlerRootView>
-          <PhotoFramingEditor key={framing.frame.sourceRevision} mode="avatar" uri={framing.uri} initialFrame={framing.frame}
-            busy={false} onCancel={photo.cancelFraming} onApply={photo.applyFraming} />
+          <AvatarEditor key={framing.frame.sourceRevision} uri={framing.uri} initialFrame={framing.frame}
+            onCancel={photo.cancelFraming} onApply={photo.applyFraming} />
         </GestureHandlerRootView>
       </ScreenModal> : null}
     </>

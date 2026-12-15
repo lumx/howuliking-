@@ -93,6 +93,19 @@ export function frameRectangles(width: number, height: number, frame: PhotoFrame
   return { original, detail, thumb };
 }
 
+/** Rotate around the source point at the crop center, keeping the thumbnail within the same opening. */
+export function rotatePhotoFrame(frame: PhotoFrame, source: PhotoSize): PhotoFrame {
+  const size = photoSizeAfterRotation(source, frame.rotation);
+  const before = frameRectangles(size.width, size.height, frame).detail;
+  const rotation = ([90, 180, 270, 0] as const)[(frame.rotation ?? 0) / 90];
+  const next = { ...frame, rotation };
+  const after = frameRectangles(size.height, size.width, next).detail;
+  // Offsets are measured in crop units, which change when the source turns.
+  const x = (size.height / 2 - before.y - before.height / 2) / after.width;
+  const y = (before.x + before.width / 2 - size.width / 2) / after.height;
+  return { ...next, offset: { x, y } };
+}
+
 type Point = { x: number; y: number };
 const center = { x: 0.5, y: 0.5 };
 

@@ -5,7 +5,7 @@ import { centeredPhotoFrame } from '../src/photo-framing.ts';
 import { isPhotoInk } from '../src/photo-ink.ts';
 import { mountProvider } from './mount-provider';
 
-jest.doMock("react-native", () => ({ View: ({children}) => children, Text: () => null, StyleSheet: {hairlineWidth:1}, Pressable: () => null, Keyboard: {dismiss() {}} }));
+jest.doMock("react-native", () => ({ View: ({children}) => children, Text: () => null, StyleSheet: {hairlineWidth:1}, Pressable: ({children, onPress}) => { fixture.pressPreview = onPress; return children; }, Keyboard: {dismiss() {}} }));
 jest.doMock("react-native-gesture-handler", () => ({ GestureDetector: ({children}) => children, usePanGesture: handlers => { fixture.pan = handlers; }, usePinchGesture: handlers => { fixture.pinch = handlers; }, useRotationGesture: handlers => { fixture.twist = handlers; }, useTapGesture: handlers => { fixture.tap = handlers; }, useExclusiveGestures: () => ({}), useSimultaneousGestures: () => ({}) }));
 jest.doMock("@/design-system/ui", () => {
   const Button = props => { fixture.buttons.set(props.accessibilityLabel ?? props.label, props); return null; },
@@ -14,7 +14,7 @@ jest.doMock("@/design-system/ui", () => {
       Segments = ({options,onChange}) => { fixture.segments.set(options[0].key, onChange); return null; },
       useSelectionColors = () => ({}), useContentWidth = () => ({availableWidth:360,textWidth:360});
   return {
-    Dialog: ({children}) => children,
+    ButtonRow: RowGroup, ActionFooter: RowGroup, Dialog: ({children}) => children,
     ChoiceRow: () => null,
     useKeyboardVisible: () => false,
     Button, IconButton, Input, RowGroup, Segments, useSelectionColors, useContentWidth };
@@ -28,7 +28,7 @@ jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto"
 const { RoundPhotoEditor } = require('../src/features/rounds/round-photo-editor.tsx');
 const frame = centeredPhotoFrame('fixture', 'wide');
 
-async function open() {
+async function open(initiallyCollapsed = false, initialFrame = frame) {
   globalThis.fixture = { buttons: new Map(), segments: new Map(), previews: [], committed: [], interaction: [], photoChanges: 0 };
   const frames = new Map();
   let next = 0;
@@ -38,7 +38,7 @@ async function open() {
   });
   jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(id => frames.delete(id));
   await mountProvider(RoundPhotoEditor, () => null, {
-    uri: 'file:///fixture.jpg', initialFrame: frame,
+    uri: 'file:///fixture.jpg', initialFrame, initiallyCollapsed,
     onChange: (frame, layers) => fixture.committed.push({ frame, layers }),
     onInteracting: value => fixture.interaction.push(value),
     onChangePhoto: () => { fixture.photoChanges++; },
@@ -49,6 +49,7 @@ async function open() {
     const pending = [...frames.values()];
     frames.clear();
     pending.forEach(callback => callback());
+    return pending.length;
   };
 }
 
@@ -57,6 +58,13 @@ globalThis.cancelAnimationFrame ??= () => {};
 
 const click = name => act(async () => fixture.buttons.get(name).onPress());
 
+test('the collapsed photo opens the same editor as Edit photo', async () => {
+  await open(true);
+  assert.equal(fixture.pressPreview, fixture.buttons.get('Edit photo').onPress);
+  await act(async () => fixture.pressPreview());
+  assert.ok(fixture.buttons.has('Draw on photo'));
+});
+
 test('the preview editor offers a secondary action to replace its photo', async () => {
   await open();
   const change = fixture.buttons.get('Change photo');
@@ -64,6 +72,38 @@ test('the preview editor offers a secondary action to replace its photo', async 
   assert.equal(change.variant, 'secondary');
   await click('Change photo');
   assert.equal(fixture.photoChanges, 1);
+});
+
+test('four quarter turns preserve the edited crop, tilt and thumbnail', async () => {
+  const edited = { ...frame, zoom: 1.75, offset: { x: 0.13, y: -0.09 }, tilt: 9, thumbZoom: 1.4, thumbX: 0.35, thumbY: 0.45 };
+  await open(false, edited);
+  for (const rotation of [90, 180, 270, 0]) {
+    await click('More photo tools');
+    await click('Rotate photo 90°');
+    const { offset, ...actual } = fixture.committed.at(-1).frame;
+    assert.deepEqual({ ...actual, offset: edited.offset }, { ...edited, rotation });
+    if (rotation === 90) {
+      assert.ok(Math.abs(offset.x - 0.075) < 1e-8);
+      assert.ok(Math.abs(offset.y - 0.351) < 1e-8);
+    }
+    if (rotation === 0) {
+      assert.ok(Math.abs(offset.x - edited.offset.x) < 1e-8);
+      assert.ok(Math.abs(offset.y - edited.offset.y) < 1e-8);
+    }
+  }
+});
+
+test('rotate and reset are independent undo steps', async () => {
+  await open();
+  assert.ok(fixture.buttons.has('Take photo'));
+  await click('More photo tools');
+  await click('Rotate photo 90°');
+  assert.equal(fixture.committed.at(-1).frame.rotation, 90);
+  await click('More photo tools');
+  await click('Reset framing');
+  assert.equal(fixture.committed.at(-1).frame.rotation, undefined);
+  await click('Undo photo edit');
+  assert.equal(fixture.committed.at(-1).frame.rotation, 90);
 });
 
 test('tools return to the photo without a separate framing step', async () => {
@@ -109,6 +149,7 @@ test('a drawing gesture previews one source-relative stroke in all three crops, 
   assert.ok(recent.every(preview => preview.stroke?.tool === 'arrow' && preview.stroke.points.length === 2));
   assert.deepEqual(fixture.committed, []);
   await act(async () => fixture.pan.onFinalize({ x: 180, y: 120, canceled: false }));
+  assert.equal(redraw(), 0, 'the final stroke replaces the pending preview');
   const saved = fixture.committed.at(-1);
   assert.equal(fixture.committed.length, 1);
   assert.ok(isPhotoInk(saved.frame.ink));

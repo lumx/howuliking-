@@ -51,7 +51,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
 
   if (adding) return <ScrollScreen keyboard accent="friends">
     <ScreenHeader banner="friends" title="Add friends" back={{ onPress: closeAddFriends }} />
-    <SearchField label="Name or username" value={peopleSearch} onChangeText={value => {
+    <SearchField autoFocus={!canSearch} label="Name or username" value={peopleSearch} onChangeText={value => {
       setPeopleSearch(value);
       state.setRelationshipError(undefined);
     }} onSubmitEditing={Keyboard.dismiss} editable={!working} maxLength={80} />
@@ -120,7 +120,7 @@ function FriendDirectory({ view, requestId, openLookup, readNotificationId }: {
               </View>
               {!requestId && searching && <SearchField autoFocus label={view === 'friends' ? 'Search your friends' : 'Search requests'} value={search} onChangeText={setSearch} />}
               <View style={styles.addAction}>
-                <Button label="Add friends" icon="person-add-outline" onPress={openAddFriends} />
+                <Button label={view === 'friends' && search.trim() ? 'Search all people' : 'Add friends'} icon="person-add-outline" onPress={openAddFriends} />
               </View>
               {!!visibleNotice && <Text style={styles.status} accessibilityLiveRegion="polite">{visibleNotice}</Text>}
               <Notice message={noticeError} />

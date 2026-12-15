@@ -17,6 +17,11 @@ test('a voter can select zero and see it separately from an unanswered question 
   expect(screen.getAllByText('Unanswered')).toHaveLength(2);
   await user.press(screen.getByRole('radio', { name: '0 out of 5 for Flavor' }));
   expect(screen.getAllByText('Unanswered')).toHaveLength(1);
+  expect(screen.getByText('0 / 5')).toBeTruthy();
+  await user.press(screen.getByRole('radio', { name: '4 out of 5 for Flavor' }));
+  expect(screen.getByText('4 / 5')).toBeTruthy();
+  expect(screen.queryByText('0 / 5')).toBeNull();
+  await user.press(screen.getByRole('radio', { name: '0 out of 5 for Flavor' }));
   await view.rerender(<Ballot reviewing />);
   expect(screen.getByLabelText('Your rating for Flavor, 0 out of 5 stars')).toBeTruthy();
   expect(screen.getAllByText('Unanswered')).toHaveLength(1);

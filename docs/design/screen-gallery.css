@@ -23,9 +23,15 @@
 @media(max-width:980px){.gallery .home-switcher{padding-inline:12px}}
 .top .bellAction{border:1px solid var(--line);background:var(--card);color:var(--ink);min-width:48px;height:48px;display:grid;place-items:center;border-radius:50%}
 .photo-poster{position:relative;overflow:hidden;isolation:isolate;background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:15px}
+.photo-poster button[data-act="ballot"]::after{content:"";position:absolute;inset:0;z-index:1}
 .photo-poster>img{width:100%;height:150px;display:block;object-fit:cover;object-position:50% 58%}
 .photo-poster .sticker{position:absolute;top:103px;right:9px;width:64px;transform:rotate(8deg)}
-.poster-copy{padding:13px}.poster-copy h3{font-size:28px;line-height:1.02;letter-spacing:-1.7px;margin:5px 0}
+.poster-copy{padding:16px}.poster-copy h3{font-size:24px;line-height:27px;letter-spacing:-1.1px;margin:0 0 8px}
+.poster-meta,.result-context{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.poster-meta>div,.result-context>div{flex:1 1 190px}
+.poster-meta button{width:auto;margin:0;flex:auto}
+.result-context{gap:16px}.result-context .tinyphoto{width:84px;height:72px;border-radius:10px}
+@media(min-height:860px){.hrow.vote-context{flex-direction:column;align-items:stretch}.vote-context .tinyphoto{width:100%;height:156px}}
 .hosted-round{position:relative;display:flex;align-items:center;padding:8px}
 .hosted-round+.hosted-round{border-block-start:1px solid var(--line)}
 .hosted-link{position:absolute;inset:0;border:0;border-radius:10px;background:transparent}
@@ -202,7 +208,8 @@
 .gallery .scroll>h2{margin-top:8px}
 .joinposter{position:relative;background:var(--yellow);min-height:139px;border-radius:12px;border:1px solid #242029;overflow:hidden;padding:22px 15px;margin-bottom:18px;color:#211d13}
 .joinposter .sticker{width:80px;position:absolute;right:9px;bottom:-1px;transform:rotate(-11deg)}
-.draft-canvas-reference .draft-change-photo{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:0;color:var(--ink)}
+.draft-photo-sources{display:flex;flex-wrap:wrap;gap:8px}
+.draft-canvas-reference .draft-change-photo{display:flex;flex:1 1 144px;align-items:center;justify-content:center;gap:8px;margin-top:0;color:var(--ink)}
 .draft-compact,.draft-canvas-reference.compact>:not(.draft-compact){display:none}
 .compact .draft-compact{position:relative;display:flex;align-items:center;gap:16px}
 .compact .draft-compact img{width:100%;height:150px;aspect-ratio:auto}

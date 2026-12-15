@@ -214,8 +214,10 @@ test('a short viewport scrolls the footer and a taller viewport pins the same ac
   await mountProvider(ScrollScreen, () => null, { footer, keyboard: true });
   const measure = (name, height) => fixture.layouts.get(name).onLayout(layoutEvent({ height }));
   const footerInScroll = () => fixture.scrollChildren.some(child => child?.props?.children === footer);
+  const initialChildren = fixture.scrollChildren;
   await act(async () => { measure('measureViewport', 280); measure('measureFooter', 100); });
   assert.equal(footerInScroll(), false);
+  assert.strictEqual(fixture.scrollChildren, initialChildren, 'layout measurements that still fit preserve the screen');
   await act(async () => measure('measureViewport', 220));
   assert.equal(footerInScroll(), true);
   await act(async () => measure('measureFooter', 64));

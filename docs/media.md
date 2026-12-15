@@ -2,7 +2,7 @@
 
 ## Photo uploads and storage
 
-Drag a round photo to position it, pinch to resize it, or twist two fingers to rotate it. Zooming out leaves a black background around the photo. Use **Text**, **Emoji**, and **Layers** below the photo to add and edit overlays. Framing and overlays stay in the local draft. When you tap **Send round**, the app renders the main JPEG on the device and removes location metadata before upload. The app sends its thumbnail crop with the upload reservation. Small originals are accepted. The exported JPEG is at least 80 px per edge.
+Drag a round photo to position it, pinch to resize it, or twist two fingers to rotate it. Zooming out leaves a black background around the photo. Use **Edit photo** to draw or add text. Open **More photo tools** to add emoji, select layers, rotate, reset framing or undo the last replacement during this editing session. Tap **Thumbnail** or **Home poster** for a larger preview. Framing and overlays stay in the local draft. When you tap **Send round**, the app renders the main JPEG on the device and removes location metadata before upload. The app sends its thumbnail crop with the upload reservation. Small originals are accepted. The exported JPEG is at least 80 px per edge.
 
 | Image | Maximum dimensions | Maximum size | Used for |
 | --- | --- | --- | --- |

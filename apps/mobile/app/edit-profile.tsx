@@ -40,16 +40,17 @@ function ProfileForm() {
       const nextAvatar = await photo.upload();
       uploading = false;
       await completeProfile(name.trim(), handle, nextAvatar);
-      if (navigation.isFocused()) exitScreen(router, '/(tabs)/profile');
     } catch (cause) {
       if (uploading) return;
       const problem = await photo.describeSaveError(cause, 'Couldn’t save your profile. Try again.');
       if (problem.code === 'USERNAME_TAKEN') identity.showUsernameError(problem.message);
       else setError(problem.message);
+      return;
     } finally {
       savingNow.current = false;
       setSaving(false);
     }
+    if (navigation.isFocused()) exitScreen(router, '/(tabs)/profile');
   }
 
   return (

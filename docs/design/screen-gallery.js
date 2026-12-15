@@ -13,10 +13,10 @@ const journeys = [
   {name:'Create & send',start:['draft','audience','pendingSend'],screens:[
     ['draft','New round','Frame a photo in the draft and check the thumbnail before choosing friends.'],
     ['preview','Template preview','Read the prompts in order and return to an editable draft.'],
-    ['audience','Private audience','Select a saved group and one of its members. Count the unique friends before sending.'],
+    ['audience','Private audience','Select a friend and then their group. Check who is included and count the unique friends before sending.'],
     ['sending','Sending round','Compare the photo progress ring with the three send steps.'],
     ['pendingSend','Uncertain send','Check the existing attempt to recover its confirmed result.'],
-    ['sent','Round sent','The confirmation shows how many friends were invited. Reopen the round from My rounds.']]},
+    ['sent','Recovered send','Check a previously confirmed send and reopen the round from My rounds.']]},
   {name:'Friends & groups',start:['friends','groups','addFriend'],screens:[
     ['friends','Friends','Switch to Requests, accept River, then find River among your friends.'],
     ['groups','Groups','A named group has a headcount. Open it to review membership.'],
@@ -47,7 +47,7 @@ const journeys = [
     ['profile','Profile','Find a vote you cast or reopen a set of prompts.'],
     ['templates','Templates','Use an illustrated starter, preview a directory listing or create a question set.'],
     ['discover','Discover templates','Choose Rate template on a listing or filter the directory by minimum rating.'],
-    ['activity','Your activity','Open your private saved ballot, then return to the history list.'],
+    ['activity','Voting history','Open your private saved ballot, then return to the history list.'],
     ['newTemplate','New template','Name your question set, edit its prompts and choose where to save it.'],
     ['templateOptions','Template options','Favourite a listed template or open the editor from its management buttons.'],
     ['editTemplate','Edit template','Check the dividers between questions, save location, and description and tags.'],
@@ -88,7 +88,7 @@ const summaryCards = (v, host, state) => {
   const ballots=hostBallots.slice(0,count);
   const scores=prompts.map((_,i)=>mean(ballots.map(b=>b[i])));
   const subject=host?(closed?closedTitle:'Karaoke encore'):'Friday night set';
-  return '<article class="receipt"><div class="result-photo"><img class="photo" src="'+photo+'" alt="Microphone on a karaoke stage">'+sticker('tape')+'</div><p class="meta">'+(host?'Hosted by you':'Hosted by Jules')+'</p><div class="occasion">'+subject+'</div><p class="sub">'+(closed?'Voting ended':'2d 4h left')+'</p><div class="result-stats">'+
+  return '<article class="receipt"><div class="result-context"><img class="tinyphoto" src="'+photo+'" alt="Microphone on a karaoke stage"><div><p class="meta">'+(host?'Hosted by you':'Hosted by Jules')+'</p><div class="occasion">'+subject+'</div><p class="sub">'+(closed?'Voting ended':'2d 4h left')+'</p></div></div><div class="result-stats">'+
     (visible?'<div><div class="meta">Overall average</div><span class="score">'+roundAverage(ballots).toFixed(1)+'<small> / 5</small></span></div>':'<strong>Your ballot · Saved</strong>')+
     (visible?'<div><div class="meta">Participation</div>'+participation(count,5)+'</div>':'<strong>'+count+' of 5 voted</strong>')+'</div>'+
     (!visible?'<p class="hint">'+(state==='closed'?'Fewer than three friends voted. Group averages stay private.':'Group averages need three votes.')+'</p>':'')+
@@ -229,7 +229,7 @@ function stepList(steps,active){
       (detail?'<small>'+esc(detail)+'</small>':'')+'</span></li>';
   }).join('')+'</ol>';
 }
-function invite(v){return '<article class="photo-poster"><img src="'+photo+'" alt="A microphone on the karaoke stage">'+sticker('tape')+'<div class="poster-copy"><p class="meta">Jules invited you</p><h3>Friday night set</h3><p class="sub">3 questions · 2d 4h left</p>'+button('Vote now','ballot')+'</div></article>';}
+function invite(v){return '<article class="photo-poster"><img src="'+photo+'" alt="A microphone on the karaoke stage"><div class="poster-copy"><h3>Friday night set</h3><div class="poster-meta"><div><p class="meta">Jules invited you</p><p class="sub">3 questions · 2d 4h left</p></div>'+button('Vote now','ballot')+'</div></div></article>';}
 function hostedRound(title, count, invited, time, action, score){
   const average=score==null?'No ratings yet':'Average '+score.toFixed(1)+' / 5';
   return '<article class="hosted-round"><button class="hosted-link" data-act="'+action+'" aria-label="'+esc([title,time?'Open':'Closed',count+' of '+invited+' voted',time,average].filter(Boolean).join(', '))+'"></button>'+
@@ -312,7 +312,8 @@ function home(v){
     '<h3>'+label+'?</h3><p class="sub">'+esc(v.roundOptions==='hostClosed'?closedTitle:title)+(restore?' will appear in My rounds again.':' will be hidden from My rounds.')+'</p>'+
     button(label,'toggleHostedRound')+button('Cancel','cancelRoundOptions','ghost')+'</div></div>':'';
   const summary=homeFilterSummary(v);
-  return searchControls(v.homeTab?'Search rounds':'Search invitations','homeSearch',v.homeSearches[v.homeTab],
+  const receipt=v.homeTab&&v.committed?notice('Round sent.')+button('View round','hostresult','secondary'):'';
+  return receipt+searchControls(v.homeTab?'Search rounds':'Search invitations','homeSearch',v.homeSearches[v.homeTab],
     button(icon('settings'),'openHomeFilters','search-filter','aria-label="'+(summary?'Filters applied':'Filters')+'" aria-pressed="'+Boolean(summary)+'"'),
     summary?'<p class="search-summary">'+esc(summary)+'</p>':'')+
     '<div data-home-results>'+homeResults(v)+'</div>'+options+(v.homeFilterDraft?homeFilterDialog(v):'');
@@ -348,11 +349,11 @@ function showFieldErrors(v,errors){
 }
 function voting(v,review){
   const complete=v.votes.every(x=>x!==null);
-  return title(review?'Review your ratings':'Friday night set')+'<div class="hrow" style="gap:10px"><img class="tinyphoto" src="'+photo+'" alt="Microphone from the round"><p class="sub">'+(review?'Friday night set · ':'')+'Hosted by Jules</p></div><div class="form-break"></div>'+
+  return title(review?'Review your ratings':'Friday night set')+'<div class="hrow'+(review?'':' vote-context')+'" style="gap:10px"><img class="tinyphoto" src="'+photo+'" alt="Microphone from the round"><p class="sub">'+(review?'Friday night set · ':'')+'Hosted by Jules</p></div><div class="form-break"></div>'+
     prompts.map((q,i)=>{
       const val=v.votes[i];
       if(review)return read(q,val===null?'Unanswered':val+' / 5');
-      return '<section class="ballot-row"><div class="spaced"><h3>'+q+'</h3><span class="meta">'+(val===null?'Unanswered':'')+'</span></div><div class="scale" role="group" aria-label="'+q+'">'+[0,1,2,3,4,5].map(n=>button(n===0?'0':icon('star'),'vote-'+i+'-'+n,n===0?'zero':n<=val?'filled':'','aria-label="'+n+' out of 5 for '+q+'" aria-pressed="'+(val===n)+'"')).join('')+'</div></section>';
+      return '<section class="ballot-row"><div class="spaced"><h3>'+q+'</h3><span class="meta">'+(val===null?'Unanswered':val+' / 5')+'</span></div><div class="scale" role="group" aria-label="'+q+'">'+[0,1,2,3,4,5].map(n=>button(n===0?'0':icon('star'),'vote-'+i+'-'+n,n===0?'zero':n<=val?'filled':'','aria-label="'+n+' out of 5 for '+q+'" aria-pressed="'+(val===n)+'"')).join('')+'</div></section>';
     }).join('')+(review?'<p><strong>Jules</strong> can see your name and scores.</p>'+button('Submit ratings','submitSample','primary',complete?'':'disabled')+button('Edit ratings','editVotes','secondary'):'<p class="hint">'+v.votes.filter(x=>x!==null).length+' of '+v.votes.length+' rated</p>'+button('Review ratings','ballotreview',complete?'primary':'secondary',complete?'':'disabled'));
 }
 const identityCard=() => '<div class="joinposter"><span class="word">how u liking<b>?</b></span>'+sticker('star')+'<p>Rate things and experiences with friends.</p></div>';
@@ -447,6 +448,12 @@ function closingLabel(v){
  const duration=closingParts(v.roundTimer??defaultClosingMinutes);
  return duration.map((value,i)=>value?value+' '+['day','hour','minute'][i]+(value===1?'':'s'):'').filter(Boolean).join(' ')+' after publication';
 }
+function keepDefaultTimer(v){
+ return v.closingChoice==='timer'&&!v.roundDeadline&&v.roundTimer==null&&v.closingParts.every(n=>Number(n)===0);
+}
+function timerHint(v){
+ return keepDefaultTimer(v)?'Voting closes 14 days after publication. Add time below to set a different timer.':'The timer starts when the round is published.';
+}
 function closingDialog(v){
  const date=v.closingChoice==='date';
  return '<div class="template-overlay"><div class="template-dialog" role="dialog" aria-modal="true" aria-label="Voting closes">'+
@@ -454,12 +461,12 @@ function closingDialog(v){
   (date?'<p class="sub">From now</p><div class="closing-shortcuts">'+
    [[15,'15 min'],[60,'1 hour'],[1440,'1 day'],[10080,'7 days']].map(([n,label])=>button(label,'closingShortcut-'+n,'secondary')).join('')+'</div>'+
    '<label class="field filter-break">Local date and time<input type="datetime-local" data-closing-date value="'+esc(v.closingDate)+'" min="'+closingShortcut(0)+'" required></label>':
-   '<p class="sub">The timer starts when the round is published.</p><div class="closing-fields">'+
+   '<p class="sub" data-timer-hint>'+timerHint(v)+'</p><div class="closing-fields">'+
    v.closingParts.map((n,i)=>'<label class="field">'+['Days','Hours','Minutes'][i]+
     '<input type="number" min="0" max="'+[14,23,59][i]+'" step="1" value="'+esc(n)+'" data-closing-part="'+i+'"></label>').join('')+
    '</div><p class="sub">Add time</p><div class="closing-shortcuts">'+
    [[5,'5 min'],[15,'15 min'],[60,'1 hour'],[180,'3 hours']].map(([n,label])=>button('+'+label,'addClosingTime-'+n,'secondary')).join('')+'</div>')+
-  '<p class="sub" data-closing-error></p><div class="form-actions">'+button(date?'Set closing time':'Set timer','saveClosing')+'</div>'+button('Cancel','cancelClosing','ghost')+'</div></div>';
+  '<p class="sub" data-closing-error></p><div class="form-actions">'+button(date?'Set closing time':keepDefaultTimer(v)?'Keep 14 days':'Set timer','saveClosing')+'</div>'+button('Cancel','cancelClosing','ghost')+'</div></div>';
 }
 const patterns=['Photo uploads','Vote confirmations','In-app notifications','Round celebrations'];
 function preference(label,detail,attrs,on){
@@ -467,14 +474,14 @@ function preference(label,detail,attrs,on){
 }
 function phoneSettings(v){
  const categories=[
-  ['Friend activity','New requests and when someone accepts yours'],
-  ['Round invites','Invitations and reminders from the host to vote'],
+  ['Friend activity','New and accepted friend requests'],
+  ['Round invites','Invitations and voting reminders from hosts'],
   ['Round and moderation updates','Round delivery, voting milestones, moderation decisions, and appeal results']
  ];
  return banner('Notification settings','bell-sticker')+
-  '<p class="hint">Open the bell on Home to see friend requests, acceptances, and round updates in the app.</p>'+
+  '<p class="hint">The bell on Home shows friend requests, acceptances and round updates even when phone alerts are off.</p>'+
   contentGroup('This phone',preference('Phone alerts',v.alerts?'On for this account on this phone.':'Off on this phone.','data-alerts',v.alerts))+
-  contentGroup('Account preferences','<p class="hint">These choices apply to every phone where you turn on alerts for this account.</p>'+
+  contentGroup('Account preferences','<p class="hint">Applies to every phone with alerts turned on.</p>'+
     categories.map(([label,detail],i)=>preference(label,detail,'data-pref="'+i+'"',v.pref[i])).join(''),true);
 }
 function hapticSettings(v){
@@ -537,9 +544,10 @@ function galleryScreen(v,s){
  case 'settings':return glyphBanner('Settings and privacy','settings')+'<p class="sub">'+esc(v.email)+'</p>'+(v.emailChanged?notice('Email changed.'):'')+
   contentGroup('Account',row('Edit profile','','edit','person')+row('Change email','','changeEmail','mail')+
     row('Notification settings','','preferences','bell')+row('Haptic feedback','','haptics','haptics'))+
-  contentGroup('Privacy',row('Download my data','','download','mail')+row('Moderation decisions','','moderation','info')+
-    row('Blocked accounts','','blocked','blocked')+row('Diagnostic sharing','','diagnostics','diagnostics')+row('Product analytics','','analytics','analytics'),true)+
-  contentGroup('Support',['Help and support','Privacy policy','Terms of Use'].map(label=>'<div class="readrow">'+label+'</div>').join(''),true)+
+  contentGroup('Privacy and safety',row('Download my data','','download','mail')+row('Moderation decisions','Review removals and appeals','moderation','info')+
+    row('Blocked accounts','','blocked','blocked'),true)+
+  contentGroup('Data sharing',row('Diagnostic sharing','','diagnostics','diagnostics')+row('Product analytics','','analytics','analytics'),true)+
+  contentGroup('Help and legal',['Help and support','Privacy policy','Terms of Use'].map(label=>'<div class="readrow">'+label+'</div>').join(''),true)+
   '<div class="form-actions">'+button('Sign out','sampleSignOut','secondary')+button('Delete account','deleteAccount','warnBtn','data-danger')+'</div>';
  case 'preferences':return phoneSettings(v);
  case 'download':return dataDownload(v);
@@ -568,7 +576,7 @@ function galleryScreen(v,s){
   '<p class="sub">Linked events last up to 90 days. Your contribution total stays until you withdraw. Turning this off erases linked analytics across your phones.</p>'+
   '<div class="form-actions">'+button(v.analytics?'Turn off and erase analytics':'Allow analytics','toggleAnalytics','secondary')+'</div>';
  case 'deleteAccount':return glyphBanner('Delete account','delete')+notice('Deleting your account removes your profile, rounds and ratings. The app asks you to verify your identity first.')+button('Keep account','settings','secondary')+'<p class="hint">Identity verification and deletion are outside this sample.</p>';
- case 'activity':return glyphBanner('Your activity','time')+eventRow('Jules','Friday night set','Jules · Your ratings saved','result');
+ case 'activity':return glyphBanner('Voting history','time')+eventRow('Jules','Friday night set','Jules · Your ratings saved','result');
  default:return undefined;
  }
 }
@@ -591,7 +599,7 @@ function galleryAction(v,action){
    render(v);return true;
  }
  if(action==='saveClosing'){
-   const timer=closingTimer(v);
+   const timer=keepDefaultTimer(v)?defaultClosingMinutes:closingTimer(v);
    const error=v.closingChoice==='date'?(!(Date.parse(v.closingDate)>Date.now())?'Choose a closing date and time in the future.':''):
     (!(timer>=1&&timer<=defaultClosingMinutes)?timerRangeMessage:'');
    if(error){v.el.querySelector('[data-closing-error]').textContent=error;return true;}
@@ -835,7 +843,12 @@ function galleryInput(v,target){
  }
  if(target.dataset.homeSort!==undefined){v.homeFilterDraft.sort=Number(target.dataset.homeSort);return true;}
  if(target.dataset.homeHidden!==undefined){v.homeFilterDraft.hidden=target.checked;return true;}
- if(target.dataset.closingPart!==undefined){v.closingParts[Number(target.dataset.closingPart)]=target.value;return true;}
+ if(target.dataset.closingPart!==undefined){v.closingParts[Number(target.dataset.closingPart)]=target.value;
+   const submit=v.el.querySelector('[data-act="saveClosing"]');
+   const hint=v.el.querySelector('[data-timer-hint]');
+   if(hint)hint.textContent=timerHint(v);
+   if(submit)submit.textContent=keepDefaultTimer(v)?'Keep 14 days':'Set timer';
+   return true;}
  if(target.dataset.closingDate!==undefined){v.closingDate=target.value;return true;}
  if(field && v.fieldErrors[field]){
    delete v.fieldErrors[field];

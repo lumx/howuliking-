@@ -12,6 +12,7 @@ import { spacing, themedStyles, typography, useColors } from '@/design-system/to
 type Selection = { friendIds: string[]; groupIds: string[] };
 type Choice = Person | GroupSummary;
 type Props = Selection & {
+  audience?: readonly { id: string }[];
   intro?: ReactElement;
   header?: ReactElement;
   footer?: ReactElement;
@@ -26,11 +27,12 @@ export function useAudience({ friendIds, groupIds }: Selection, roundId?: string
   const { people, groups } = useData();
   const [result, setResult] = useState<{ key: string; value?: AudiencePreview; error?: string }>();
   const [revision, setRevision] = useState(0);
-  const key = JSON.stringify([sessionId, roundId, friendIds, groupIds, revision]);
+  const key = useMemo(() => demoMode ? '' : JSON.stringify([sessionId, roundId, friendIds, groupIds, revision]),
+    [demoMode, sessionId, roundId, friendIds, groupIds, revision]);
   const selected = useMemo(() => ({ friendIds, groupIds }), [friendIds, groupIds]);
   useFocusEffect(useCallback(() => {
-    const request = new AbortController();
     if (demoMode || !sessionId || (!previewEmpty && !selected.friendIds.length && !selected.groupIds.length)) return;
+    const request = new AbortController();
     setResult(undefined);
     const timer = setTimeout(() => {
       void api.clients(sessionId).rounds.previewAudience({ roundId, recipientSelection: selected }, { signal: request.signal })
@@ -40,11 +42,16 @@ export function useAudience({ friendIds, groupIds }: Selection, roundId?: string
     return () => { clearTimeout(timer); request.abort(); };
   }, [key, selected, roundId, sessionId, demoMode, previewEmpty]));
   const retry = () => setRevision(v => v + 1);
-  if (demoMode) {
+  const demoAudience = useMemo(() => {
+    if (!demoMode) return;
     const ids = new Set(friendIds);
-    groups.filter(g => groupIds.includes(g.id)).forEach(g => g.memberIds.forEach(id => ids.add(id)));
-    return { state: 'verified' as const, audience: people.filter(p => ids.has(p.id)), remaining: 100, retry };
-  }
+    const selectedGroups = new Set(groupIds);
+    for (const group of groups) {
+      if (selectedGroups.has(group.id)) group.memberIds.forEach(id => ids.add(id));
+    }
+    return people.filter(person => ids.has(person.id));
+  }, [demoMode, friendIds, groupIds, groups, people]);
+  if (demoAudience) return { state: 'verified' as const, audience: demoAudience, remaining: 100, retry };
   if (!previewEmpty && !friendIds.length && !groupIds.length) return { state: 'verified' as const, audience: [], retry };
   const current = result?.key === key ? result : undefined;
   if (current?.error) return { state: 'failed' as const, issue: current.error, retry };
@@ -67,7 +74,7 @@ export function AudienceCount({ count, remaining }: { count: number; remaining?:
   return <Text accessibilityLiveRegion="polite" style={styles.detail}>{message}</Text>;
 }
 
-export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds, disabled, intro, header, footer, expanded }: Props) {
+export function RecipientPicker({ audience, friendIds, groupIds, setFriendIds, setGroupIds, disabled, intro, header, footer, expanded }: Props) {
   const router = useRouter();
   const styles = useStyles();
   const colors = useColors();
@@ -76,6 +83,7 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
   const people = useDirectory('friends', search);
   const groups = useDirectory('groups', search);
   const searching = Boolean(search.trim());
+  const included = useMemo(() => new Set(groupIds.length ? audience?.map(person => person.id) : []), [audience, groupIds.length]);
   const noFriends = !people.loading && !people.error && !people.items.length && !people.hasMore;
   const noGroups = !groups.loading && !groups.error && !groups.items.length && !groups.hasMore;
   return (
@@ -117,9 +125,13 @@ export function RecipientPicker({ friendIds, groupIds, setFriendIds, setGroupIds
           </>}
       </>}
       renderItem={({ item }) => {
-        if ('username' in item) return <ChoiceRow label={item.displayName} detail={`@${item.username}`}
-          leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
-          checked={friendIds.includes(item.id)} disabled={disabled} onPress={() => setFriendIds(toggle(friendIds, item.id))} />;
+        if ('username' in item) {
+          const selected = friendIds.includes(item.id);
+          const viaGroup = !selected && included.has(item.id);
+          return <ChoiceRow label={item.displayName} detail={`@${item.username}${viaGroup ? ' · Included via group' : ''}`}
+            leading={<ProfileAvatar label={item.displayName} assetId={item.avatarId} sessionId={sessionId} />}
+            checked={selected || viaGroup} disabled={disabled || viaGroup} onPress={() => setFriendIds(toggle(friendIds, item.id))} />;
+        }
         const checked = groupIds.includes(item.id);
         return <ChoiceRow label={item.name} detail={`${item.memberCount} ${item.memberCount === 1 ? 'member' : 'members'}`}
           checked={checked} disabled={disabled || (!checked && item.memberCount === 0)} onPress={() => setGroupIds(toggle(groupIds, item.id))} />;

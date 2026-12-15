@@ -82,7 +82,7 @@ test('a rejected write keeps its saved value and shows a notice', async () => {
   };
   await mountProvider(Notifications, () => null);
   await act(async () => fixture.toggle.onChange(false));
-  assert.equal(fixture.toggle.detail, 'Invitations and reminders from the host to vote');
+  assert.equal(fixture.toggle.detail, 'Invitations and voting reminders from hosts');
   assert.equal(fixture.toggle.busy, true);
   assert.equal(fixture.toggle.value, false);
   await act(async () => rejectWrite({ status: 422, message: 'Couldn’t save that preference. Try the switch again.' }));

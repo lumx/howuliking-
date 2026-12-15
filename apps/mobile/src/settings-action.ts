@@ -29,6 +29,7 @@ export function useSettingsAction() {
 }
 
 export const useSettingsStyles = themedStyles((colors) => ({
+  diagnosticToggle: { alignItems: 'flex-start' },
   section: { ...typography.caption, fontWeight: '700', color: colors.ink, marginTop: spacing.md, marginBottom: spacing.xs },
   name: { ...typography.item, color: colors.ink },
   detail: { ...typography.body, color: colors.muted, marginBottom: spacing.md },

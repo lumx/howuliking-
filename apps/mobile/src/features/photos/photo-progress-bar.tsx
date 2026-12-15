@@ -25,7 +25,7 @@ export function PhotoProgressBar({ label, percent, stage, overlay, showPercent }
     accessibilityValue={percent === undefined ? undefined : { min: 0, max: 100, now: percent }}
     pointerEvents="none" style={[styles.row, overlay && styles.overlay]}>
     <View style={styles.bar}>
-      {segments.map((key, index) => <ProgressSegment key={key} overlay={overlay}
+      {segments.map((key, index) => <ProgressSegment key={index === active && percent === undefined ? 'sweep-' + key : key} overlay={overlay}
         percent={index === active ? percent : index < active ? 100 : 0} />)}
     </View>
     {showPercent && percent !== undefined && <Text accessible={false} style={styles.percent}>{percent}%</Text>}
@@ -63,28 +63,30 @@ export function RoundProgressRing({ label, percent, ringPercent, overlay }: Roun
   </View>;
 }
 
+const sweepWidth = 30;
+
 function ProgressSegment({ percent, overlay }: { percent?: number; overlay?: boolean }) {
   const styles = useStyles();
   const reducedMotion = useReducedMotion();
-  const fill = useSharedValue(0);
-  const position = useSharedValue(0);
+  const offset = useSharedValue(percent === undefined ? 0 : -100);
   useEffect(() => {
     if (percent === undefined) {
-      position.value = 0;
-      if (!reducedMotion) position.value = withRepeat(withTiming(70, {
+      offset.value = 0;
+      // Percentage translations are relative to the moving segment, not the track.
+      const travel = (100 - sweepWidth) * 100 / sweepWidth;
+      if (!reducedMotion) offset.value = withRepeat(withTiming(travel, {
         duration: motionDurations.indeterminate, easing: motionEasing.standard(),
       }), -1, true);
     } else {
-      fill.value = withTiming(percent, { duration: motionDuration(motionDurations.progress, reducedMotion) });
+      offset.value = withTiming(percent - 100, { duration: motionDuration(motionDurations.progress, reducedMotion) });
     }
-    return () => { cancelAnimation(position); cancelAnimation(fill); };
-  }, [fill, percent, position, reducedMotion]);
+    return () => cancelAnimation(offset);
+  }, [offset, percent, reducedMotion]);
   const animatedStyle = useAnimatedStyle(() => ({
-    left: percent === undefined ? `${position.value}%` : '0%',
-    width: percent === undefined ? '30%' : `${fill.value}%`,
+    transform: [{ translateX: `${offset.value}%` as const }],
   }));
   return <View style={[styles.track, overlay && styles.overlayTrack]}>
-    <Animated.View style={[styles.fill, overlay && styles.overlayFill, animatedStyle]} />
+    <Animated.View style={[styles.fill, percent === undefined && styles.sweep, overlay && styles.overlayFill, animatedStyle]} />
   </View>;
 }
 
@@ -95,7 +97,8 @@ const useStyles = themedStyles(colors => ({
   percent: { ...typography.caption, color: colors.muted },
   overlay: { width: '76%', maxWidth: 180, alignSelf: 'center', backgroundColor: mediaColors.overlay, borderRadius: 12, padding: spacing.sm },
   track: { flex: 1, height: 6, overflow: 'hidden', borderRadius: 3, backgroundColor: colors.line },
-  fill: { position: 'absolute', top: 0, bottom: 0, borderRadius: 3, backgroundColor: colors.action },
+  sweep: { width: `${sweepWidth}%` },
+  fill: { width: '100%', position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3, backgroundColor: colors.action },
   overlayTrack: { backgroundColor: mediaColors.overlayTrack },
   overlayFill: { backgroundColor: mediaColors.overlayFill },
   roundIndicator: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },

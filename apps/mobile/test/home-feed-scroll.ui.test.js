@@ -85,6 +85,7 @@ test('a suspended grouped feed keeps its native viewport and reserves row height
   }, () => undefined);
 
   const viewport = native.viewport;
+  const initialList = native.list;
   assert.deepEqual(native.list.sections.map(section => native.list.renderSectionHeader({ section }).props),
     [{ title: 'December', divided: true }, { title: 'November', divided: true }]);
   viewport.y = 8_819;
@@ -94,6 +95,7 @@ test('a suspended grouped feed keeps its native viewport and reserves row height
   });
   assert.ok(native.privateRows.has('round-3'));
   assert.deepEqual(reports, [['round-3']]);
+  assert.strictEqual(native.list, initialList, 'scrolling ordinary rows should not render the feed again');
 
   await act(async () => setScreen({ feed: makeFeed('all', 40_000), suspended: true }));
   assert.strictEqual(native.viewport, viewport);

@@ -34,7 +34,7 @@ export function ChoiceRow({ label, detail, onPress, checked, disabled, leading, 
     <Pressable accessibilityRole={role} accessibilityLabel={detail ? `${label}, ${detail}` : label}
       accessibilityState={{ checked, disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.choice, role === 'radio' && styles.radio,
-        checked && role === 'checkbox' && styles.checkedRow, pressed && styles.choicePressed, disabled && styles.disabled]}>
+        checked && role === 'checkbox' && styles.checkedRow, pressed && styles.choicePressed, disabled && !checked && styles.disabled]}>
       {leading}
       <RowLabel label={label} detail={detail} />
       <View style={[styles.indicator, role === 'radio' && styles.radioIndicator, active && { backgroundColor: selection.fill }]}>

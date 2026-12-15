@@ -118,6 +118,7 @@ public class RoundService {
             Boolean audienceConfirmed) {
         requireProfile(owner);
         screening.checkText(ModerationRuleSurface.ROUND, questions, title);
+        selection = normalizeSelection(selection);
         var confirmed = confirmedAudience(selection, audienceConfirmed);
         var recipients = eligible(owner, selection, null, null);
         requirePublicationAudience(recipients, confirmed);
@@ -130,10 +131,9 @@ public class RoundService {
         var text = new RoundText(request.getTitle(), request.getQuestions());
         String title = text.title();
         List<String> questions = text.questions();
-        var selection = request.getRecipients();
+        var selection = normalizeSelection(request.getRecipients());
         String fingerprint = replay.fingerprint(title, request.getAssetId(), questions,
-                sortedIds(selection.getFriendIds()),
-                sortedIds(selection.getGroupIds()));
+                selection.getFriendIds(), selection.getGroupIds());
         if (request.getSourceEditionId()!=null || request.getMeasurementRevision()!=null)
             fingerprint=replay.fingerprint(fingerprint,request.getSourceEditionId(),request.getMeasurementRevision());
         var requestedClose = request.getClosesAt();
@@ -231,7 +231,7 @@ public class RoundService {
         if (!selection.getGroupIds().isEmpty()) {
             throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_ROUND", "Use individual friends for a confirmed audience.");
         }
-        return Set.copyOf(sortedIds(selection.getFriendIds()));
+        return Set.copyOf(selection.getFriendIds());
     }
 
     private static void requirePublicationAudience(List<UUID> recipients, Set<UUID> confirmed) {
@@ -246,8 +246,8 @@ public class RoundService {
     public int sendInvites(UUID owner, UUID id, String key, RecipientSelection selection) {
         requireProfile(owner);
         requireKey(key);
-        String fingerprint = replay.fingerprint(sortedIds(selection.getFriendIds()),
-                sortedIds(selection.getGroupIds()));
+        selection = normalizeSelection(selection);
+        String fingerprint = replay.fingerprint(selection.getFriendIds(), selection.getGroupIds());
         if (!view(owner, id).host()) {
             throw missing();
         }
@@ -615,8 +615,7 @@ public class RoundService {
         beginPrimarySnapshot();
         if (round != null && !view(owner, round).host()) throw missing();
         int available = round == null ? AUDIENCE_LIMIT : remaining(round);
-        if (selection.getFriendIds().stream().anyMatch(Objects::isNull)
-                || selection.getGroupIds().stream().anyMatch(Objects::isNull)) throw recipientsRequired();
+        selection = normalizeSelection(selection);
         var recipients = audienceQuery("a.id, a.display_name, a.username",
                 " order by a.id limit " + (available + 1), owner, selection, round).query((row, n) ->
                     new Person(row.getObject(1, UUID.class), row.getString(2), row.getString(3))).list();
@@ -649,8 +648,13 @@ public class RoundService {
     }
 
     private static List<UUID> sortedIds(List<UUID> ids) {
-        if (ids.stream().anyMatch(Objects::isNull)) throw recipientsRequired();
+        if (ids == null || ids.stream().anyMatch(Objects::isNull)) throw recipientsRequired();
         return ids.stream().distinct().sorted().toList();
+    }
+
+    static RecipientSelection normalizeSelection(RecipientSelection selection) {
+        if (selection == null) throw recipientsRequired();
+        return new RecipientSelection(sortedIds(selection.getFriendIds()), sortedIds(selection.getGroupIds()));
     }
 
     private static void requireKey(String key) {

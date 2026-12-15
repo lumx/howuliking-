@@ -12,10 +12,10 @@ import { type DraftReview } from './draft-review';
 
 export function roundActions(draft: RoundDraft, state: ComposerState, review: DraftReview) {
   const {
-    router, publishDemoRound, sessionId, demoMode, background, record, currentGrant, fromComposer,
+    router, publishDemoRound, sessionId, demoMode, background, record, currentGrant,
     setChoosingAudience, setShowMomentErrors, deadlineError, setDeadlineError,
     setShowQuestionErrors, setShowAudienceError, editor, titleField, audience, checkAudience,
-    setSaveFailed, setStage, setSendError, setDirectReceipt, getCurrentDraft, finished,
+    setSaveFailed, setStage, setSendError, setSent, getCurrentDraft, finished,
     publishingNow, pickingPhoto, returnFromQuestions, photoBusy, templateUnresolved,
     saveEdits, commitDraft, update, accountId,
   } = state;
@@ -73,13 +73,12 @@ export function roundActions(draft: RoundDraft, state: ComposerState, review: Dr
 
   async function showPublished(round: Round) {
     finished.current = true;
-    await background.rememberResult(round);
+    await background.rememberResult({ id: round.id, title: round.title });
     await clearRoundDraft(accountId).catch(() => {});
-    if (sessionId && isApiSessionCurrent(sessionId)) setDirectReceipt(round);
+    if (sessionId && isApiSessionCurrent(sessionId)) setSent(true);
   }
 
-  function openAudience(direct = false) {
-    fromComposer.current = direct;
+  function openAudience() {
     setShowAudienceError(false);
     checkAudience();
     setChoosingAudience(true);
@@ -115,7 +114,8 @@ export function roundActions(draft: RoundDraft, state: ComposerState, review: Dr
         const saved = await publishDemoRound(attempt, recipients.friendIds);
         finished.current = true;
         await clearRoundDraft(accountId).catch(() => {});
-        setDirectReceipt({ id: saved.round.id, title: saved.round.title, demoInvited: saved.invitedCount });
+        await background.rememberResult({ id: saved.round.id, title: saved.round.title });
+        setSent(true);
         return;
       }
       if (!attempt.assetId && !attempt.publishPending) {

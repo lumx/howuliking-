@@ -16,14 +16,24 @@ const sentStar = new Keyframe({
   100: { transform: [{ scale: 1 }, { rotate: '0deg' }], easing: motionEasing.out() },
 }).duration(motionDurations.sentStar).reduceMotion(systemReduceMotion());
 
-export function SentRound({ id, title, sessionId, demoInvited, onExit }: {
-  id: string; title?: string; sessionId?: string | null; demoInvited?: number; onExit: () => void;
+export function ReturnToRounds() {
+  const router = useRouter();
+  const { dismissReceipt } = useRoundUpload();
+  useFocusEffect(useCallback(() => {
+    router.dismissTo({ pathname: '/(tabs)', params: { view: 'rounds' } });
+    return dismissReceipt;
+  }, [router, dismissReceipt]));
+  return null;
+}
+
+export function SentRound({ id, title, sessionId, onExit }: {
+  id: string; title?: string; sessionId?: string | null; onExit: () => void;
 }) {
   const router = useRouter();
   const styles = useStyles();
   const { dismissReceipt } = useRoundUpload();
   const [invited, setInvited] = useState<number>();
-  const receiptTitle = demoInvited === undefined ? 'Round sent' : 'Demo round saved';
+  const receiptTitle = 'Round sent';
   useEffect(() => { AccessibilityInfo.announceForAccessibility(receiptTitle); }, [receiptTitle]);
   useEffect(() => dismissReceipt, [dismissReceipt]);
   useFocusEffect(useCallback(() => {
@@ -43,8 +53,7 @@ export function SentRound({ id, title, sessionId, demoInvited, onExit }: {
       </Animated.View>
     } />
     {title ? <Text style={styles.heading}>{title}</Text> : null}
-    {demoInvited !== undefined ? <Text style={styles.note}>{demoInvited} {demoInvited === 1 ? 'demo friend selected' : 'demo friends selected'}. Saved on this device.</Text>
-      : invited !== undefined ? <Text style={styles.note}>{invited} {invited === 1 ? 'friend invited' : 'friends invited'}.</Text> : null}
+    {invited !== undefined ? <Text style={styles.note}>{invited} {invited === 1 ? 'friend invited' : 'friends invited'}.</Text> : null}
     <Button label="Go to My rounds" onPress={myRounds} />
     <Button label="View round" variant="secondary" onPress={() => {
       onExit(); router.replace({ pathname: '/round/[id]', params: { id } });

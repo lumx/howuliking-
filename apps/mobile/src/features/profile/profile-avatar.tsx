@@ -1,3 +1,4 @@
+import { File, Paths } from 'expo-file-system';
 import { Image, Text, View } from 'react-native';
 import { AuthenticatedImage } from '@/media';
 import { avatarColors, themedStyles } from '@/design-system/tokens';
@@ -10,6 +11,9 @@ export function ProfileAvatar({ label, assetId, sessionId, uri, size = 40 }: {
   size?: number;
 }) {
   const styles = useStyles();
+  if (!uri && sessionId === 'demo:me' && assetId && /^[0-9a-f-]{36}$/.test(assetId)) {
+    uri = new File(Paths.document, `hul-demo-avatar-${assetId}.jpg`).uri;
+  }
   const frame = { width: size, height: size, borderRadius: size / 2 };
   const fallback = <Text allowFontScaling={false} style={[styles.initial, { fontSize: size * 0.42 }]}>
     {Array.from(label.trim())[0]?.toLocaleUpperCase() ?? '?'}
