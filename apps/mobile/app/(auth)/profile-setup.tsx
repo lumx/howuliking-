@@ -1,11 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
 import { Redirect, useFocusEffect, useRouter, useLocalSearchParams, type Href } from 'expo-router';
-import { AccountLoadingScreen } from '@/components/account-loading-screen';
-import { ActionFooter, Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
-import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
-import { TermsLink } from '@/components/terms-consent';
+import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
+import { ActionFooter, Button, ErrorState, Header, Notice, ScrollScreen } from '@/design-system/ui';
+import { ProfilePhotoField, useProfilePhoto } from '@/features/profile/profile-photo-field';
+import { TermsLink } from '@/features/account/terms-consent';
 import { profileReturnPath } from '@/auth-return';
-import { ProfileIdentityFields, useProfileIdentity } from '@/components/profile-identity-fields';
+import { ProfileIdentityFields, useProfileIdentity } from '@/features/profile/profile-identity-fields';
 import { useSession } from '@/state';
 
 export default function ProfileSetup() {

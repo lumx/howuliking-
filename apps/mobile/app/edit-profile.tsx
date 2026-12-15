@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react';
 import { useNavigation, useRouter } from 'expo-router';
-import { AccountScreen } from '@/components/account-screen';
-import { exitScreen } from '@/components/done-button';
-import { ProfilePhotoField, useProfilePhoto } from '@/components/profile-photo-field';
-import { ActionFooter, Button, ScreenHeader, Notice, ScrollScreen } from '@/components/ui';
-import { ProfileIdentityFields, useProfileIdentity } from '@/components/profile-identity-fields';
+import { AccountScreen } from '@/features/account/account-screen';
+import { exitScreen } from '@/features/navigation/done-button';
+import { ProfilePhotoField, useProfilePhoto } from '@/features/profile/profile-photo-field';
+import { ActionFooter, Button, ScreenHeader, Notice, ScrollScreen } from '@/design-system/ui';
+import { ProfileIdentityFields, useProfileIdentity } from '@/features/profile/profile-identity-fields';
 import { useSession } from '@/state';
 
 export default function EditProfile() {

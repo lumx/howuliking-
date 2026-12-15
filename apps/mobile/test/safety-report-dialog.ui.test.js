@@ -8,14 +8,15 @@ jest.doMock("@/api", () => ({ apiBaseUrl: "" }));
 jest.doMock("@/api-errors", () => ({ describeApiError: () => ({}), writeOutcomeUncertain: () => true }));
 jest.doMock("@/report-submission", () => ({ submitSafetyReport: (...args) => fixture.send(...args) }));
 jest.doMock("@/state", () => ({ useSession: () => ({ user: {id: "viewer"}, sessionId: "session" }) }));
-jest.doMock("../src/components/dialog", () => ({ Dialog: ({children}) => children }));
-jest.doMock("../src/components/action-row", () => ({ ChoiceRow: props => { fixture.options.set(props.label, props); return null; } }));
-jest.doMock("../src/components/ui", () => {
+jest.doMock("../src/design-system/ui", () => {
   const Notice = () => null, ActionFooter = ({children}) => children, RowGroup = ActionFooter;
-  return { Button: props => { fixture.button = props; return null; }, TextField: props => { fixture.field = props; return null; }, Notice, ActionFooter, RowGroup, FormSection: ActionFooter };
+  return {
+    Dialog: ({children}) => children,
+    ChoiceRow: props => { fixture.options.set(props.label, props); return null; },
+    Button: props => { fixture.button = props; return null; }, TextField: props => { fixture.field = props; return null; }, Notice, ActionFooter, RowGroup, FormSection: ActionFooter };
 });
 
-const { SafetyReportDialog } = require('../src/components/safety-report-dialog.tsx');
+const { SafetyReportDialog } = require('../src/features/moderation/safety-report-dialog.tsx');
 
 test('template and photo reports preserve their specific surface and optional details', async () => {
   for (const [type, targetType, note, expected] of [

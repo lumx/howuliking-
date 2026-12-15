@@ -1,11 +1,11 @@
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { AccountLoadingScreen } from '@/components/account-loading-screen';
-import { exitScreen } from '@/components/done-button';
-import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
-import { RoundUnavailable } from '@/components/round-unavailable';
-import { Button, Header, ScrollScreen } from '@/components/ui';
+import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
+import { exitScreen } from '@/features/navigation/done-button';
+import { GalleryBack, IdentityPoster } from '@/design-system/art';
+import { RoundUnavailable } from '@/features/rounds/round-unavailable';
+import { Button, Header, ScrollScreen } from '@/design-system/ui';
 import { roundNotificationParams, roundReturnPath } from '@/auth-return';
-import { roundRouteId } from '@/round-access';
+import { roundRouteId } from '@/features/rounds/round-access';
 import { useSession } from '@/state';
 
 export default function RoundUniversalLink() {

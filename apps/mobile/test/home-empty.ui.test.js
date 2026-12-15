@@ -11,24 +11,25 @@ jest.doMock("expo-router", () => {
   const { useEffect } = require("react");
   return { useFocusEffect: effect => useEffect(effect, [effect]), useLocalSearchParams: () => home.params, useNavigation: () => home.navigation, useRouter: () => home.router };
 });
-jest.doMock("@/components/feed-cards", () => {
+jest.doMock("@/features/feed/feed-cards", () => {
   const { createElement, Fragment } = require("react");
   return { FeedList: props => { home.panes.set(props.view, props); if (props.suspended) return null; home.list = props; if (props.searchVisible && props.searchFilter) home.actions.set(props.searchFilter.label, props.searchFilter.onPress); return createElement(Fragment, null, props.header, props.afterSearch, props.emptyContent); } };
 });
-jest.doMock("@/components/action-row", () => ({ ActionRow: ({ label, onPress }) => { home.actions.set(label, onPress); return null; } }));
-jest.doMock("@/components/feed-filters", () => ({ FeedFilters: props => { home.filters = props; return null; } }));
-jest.doMock("@/components/gallery-art", () => ({ Bulletin: ({title}) => { home.text.push(title); return null; }, IconSticker: () => null, Wordmark: () => null }));
-jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/features/feed/feed-filters", () => ({ FeedFilters: props => { home.filters = props; return null; } }));
+jest.doMock("@/design-system/icons/gallery-art", () => ({ Bulletin: ({title}) => { home.text.push(title); return null; }, IconSticker: () => null, Wordmark: () => null }));
+jest.doMock("@/design-system/ui", () => {
   const container = ({children}) => children;
   const Button = ({ label, onPress }) => { home.actions.set(label, onPress); return null; };
-  return { Card: container, Screen: container, KeyboardLayout: container, Notice: props => { if (props.action) home.actions.set(props.action.label, props.action.onPress); return null; }, Segments: props => { home.segments = props; return null; }, Button, IconButton: Button, SearchToggleButton: ({ label, open, onPress }) => Button({ label: open ? 'Close search' : label, onPress }) };
+  return {
+    ActionRow: ({ label, onPress }) => { home.actions.set(label, onPress); return null; },
+    GalleryIcon: () => null,
+    Card: container, Screen: container, KeyboardLayout: container, Notice: props => { if (props.action) home.actions.set(props.action.label, props.action.onPress); return null; }, Segments: props => { home.segments = props; return null; }, Button, IconButton: Button, SearchToggleButton: ({ label, open, onPress }) => Button({ label: open ? 'Close search' : label, onPress }) };
 });
 jest.doMock("@/activity-read", () => ({ useActivityUnreadCount: () => home.unreadCount, useActivityRead: () => ({ beginInboxVisit: () => 'bell-visit' }) }));
 jest.doMock("@/product-analytics", () => ({ useProductAnalytics: () => { home.actions.clear(); return { record() {} }; } }));
 jest.doMock("@/round-upload", () => ({ useRoundUpload: () => home.upload, roundPhotoProgress: value => value }));
-jest.doMock("@/components/photo-progress-bar", () => ({ PhotoProgressBar: props => { home.progress = props; return null; } }));
-jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => home.draft }));
+jest.doMock("@/features/photos/photo-progress-bar", () => ({ PhotoProgressBar: props => { home.progress = props; return null; } }));
+jest.doMock("@/features/rounds/round-draft", () => ({ readRoundDraft: async () => home.draft }));
 jest.doMock("@/state", () => {
   const { useState } = require("react");
   function useSession() {
@@ -48,7 +49,7 @@ jest.doMock("@/use-home-feed", () => {
   return { useHomeFeed };
 });
 jest.doMock("@/use-directory", () => ({ useDirectory: (_kind, _search, enabled) => { home.readFriends = enabled; return home.friends; } }));
-jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), useColors: () => ({}), spacing: {}, typography: {}, radius: {} }));
+jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), useColors: () => ({}), spacing: {}, typography: {}, radius: {} }));
 jest.doMock("@/test-ids", () => ({ testIds: {home: {}} }));
 
 const { default: Home } = require('../app/(tabs)/index.tsx');

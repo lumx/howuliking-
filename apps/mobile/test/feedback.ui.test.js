@@ -13,9 +13,9 @@ jest.doMock("react-native-reanimated", () => {
   const transition = { duration: () => transition, reduceMotion: () => transition };
   return { __esModule: true, default: { View: props => { fixture.bubble = props; return props.children; } }, FadeInDown: transition, FadeOutUp: transition, ReduceMotion: { System: 'system' } };
 });
-jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: ({ name }) => { fixture.icons?.push(name); return null; } }));
-jest.doMock("@/components/button", () => ({ ButtonControl: props => { fixture.action = props; return null; } }));
-jest.doMock("@/components/icon-label", () => {
+jest.doMock("@/design-system/icons/gallery-icon", () => ({ GalleryIcon: ({ name }) => { fixture.icons?.push(name); return null; } }));
+jest.doMock("@/design-system/primitives/button", () => ({ ButtonControl: props => { fixture.action = props; return null; } }));
+jest.doMock("@/design-system/icons/icon-label", () => {
   const { useEffect } = require("react");
   function IconLabel({ label, accessibilityLiveRegion, labelStyle, icon }) {
       useEffect(() => {
@@ -27,9 +27,9 @@ jest.doMock("@/components/icon-label", () => {
     }
   return { IconLabel };
 });
-jest.doMock("@/theme", () => ({ bannerFills: { mint: {}, sky: {}, yellow: { main: '#FFDA31', detail: '#FFF0AE' } }, bannerInk: '#211B2B', typography: { item: { lineHeight: 22 }, body: { lineHeight: 22 }, caption: { lineHeight: 19 } }, spacing: { xs: 4, sm: 8, md: 16 }, useColors: () => fixture.colors ?? {} }));
+jest.doMock("@/design-system/tokens", () => ({ bannerFills: { mint: {}, sky: {}, yellow: { main: '#FFDA31', detail: '#FFF0AE' } }, bannerInk: '#211B2B', typography: { item: { lineHeight: 22 }, body: { lineHeight: 22 }, caption: { lineHeight: 19 } }, spacing: { xs: 4, sm: 8, md: 16 }, useColors: () => fixture.colors ?? {} }));
 
-const { FeedbackMessage, FeedbackScope, Notice } = require('../src/components/feedback.tsx');
+const { FeedbackMessage, FeedbackScope, Notice } = require('../src/design-system/feedback/feedback.tsx');
 
 test('all error layouts share a gold warning mark and keep inline and recovery text in theme ink', async () => {
   for (const colors of [

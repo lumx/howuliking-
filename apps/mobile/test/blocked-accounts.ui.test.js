@@ -23,15 +23,14 @@ jest.doMock("react-native", () => {
 jest.doMock("@howuliking/api-client", () => {
   class PeopleApi { unblockPerson() { return fixture.unblock(); } }
   class ResponseError extends Error {}
-  return { PeopleApi, ResponseError };
+  return { PeopleApi, ResponseError, FetchError: class FetchError extends Error {} };
 });
 jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}), api: { clients: () => ({ people: { pageBlocks: () => fixture.read() } }) } }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: async (_, message) => ({ message }), writeOutcomeUncertain: status => !status }));
-jest.doMock("@/components/account-screen", () => ({ AccountScreen: ({children}) => children }));
-jest.doMock("@/components/dialog", () => ({ Dialog: ({children}) => children }));
-jest.doMock("@/components/done-button", () => ({ exitScreen: () => {} }));
-jest.doMock("@/components/profile-avatar", () => ({ ProfileAvatar: () => null }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/features/account/account-screen", () => ({ AccountScreen: ({children}) => children }));
+jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
+jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: () => null }));
+jest.doMock("@/design-system/ui", () => {
   const { useEffect } = require("react");
   function Button(props) {
       const label = props.accessibilityLabel ?? props.label;
@@ -44,11 +43,13 @@ jest.doMock("@/components/ui", () => {
   const Card = ({children}) => children, Screen = Card, KeyboardLayout = Card,
       ScreenHeader = () => null, SearchEmpty = ScreenHeader, SearchField = ScreenHeader,
       Notice = ScreenHeader, ErrorState = ScreenHeader, Divider = ScreenHeader;
-  return { Button, Card, Screen, KeyboardLayout, ScreenHeader, SearchEmpty, SearchField, Notice, ErrorState, Divider };
+  return {
+    Dialog: ({children}) => children,
+    Button, Card, Screen, KeyboardLayout, ScreenHeader, SearchEmpty, SearchField, Notice, ErrorState, Divider };
 });
 jest.doMock("@/settings-action", () => ({ useSettingsStyles: () => ({}) }));
 jest.doMock("@/state", () => ({ useData: () => ({}), useSession: () => ({ sessionId: "session" }) }));
-jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), spacing: {}, typography: {}, listRowInsets: {}, useColors: () => ({}) }));
+jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}), spacing: {}, typography: {}, listRowInsets: {}, useColors: () => ({}) }));
 jest.doMock("@/use-focused-action-scope", () => ({ useFocusedActionScope: () => ({capture: () => () => true}) }));
 
 const { default: BlockedAccounts } = require('../app/settings/blocked.tsx');

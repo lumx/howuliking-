@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { ActivityIndicator, Text } from 'react-native';
-import { exitScreen } from '@/components/done-button';
-import { Button, Card, Divider, ScreenHeader, Notice, ScrollScreen, ToggleRow } from '@/components/ui';
+import { exitScreen } from '@/features/navigation/done-button';
+import { Button, Card, Divider, ScreenHeader, Notice, ScrollScreen, ToggleRow } from '@/design-system/ui';
 import { crashReportingAvailable, crashReportSmokeTest, crashSmokeAvailable,
   restoreCrashReporting, setCrashReporting } from '@/crash-reporting';
 import { useDiagnosticSettings } from '@/diagnostics-settings';

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AccessibilityInfo } from 'react-native';
 import { playHaptic } from '@/haptics';
-import { roundCelebrations } from '@/round-celebration';
+import { roundCelebrations } from '@/features/voting/round-celebration';
 
 export const localRoundCelebrations = roundCelebrations(AsyncStorage);
 

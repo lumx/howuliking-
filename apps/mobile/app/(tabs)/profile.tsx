@@ -1,13 +1,11 @@
-import { GalleryIcon } from '@/components/gallery-icon';
+import { ActionRow, Divider, GalleryIcon, RowGroup, ScrollScreen } from '@/design-system/ui';
 import { useRouter } from 'expo-router';
 import { Pressable, Text, View, useWindowDimensions } from 'react-native';
-import { AccountLoadingScreen } from '@/components/account-loading-screen';
-import { ActionRow } from '@/components/action-row';
-import { PosterHalftone, Sticker } from '@/components/gallery-art';
-import { ProfileAvatar } from '@/components/profile-avatar';
-import { Divider, RowGroup, ScrollScreen } from '@/components/ui';
+import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
+import { PosterHalftone, Sticker } from '@/design-system/art';
+import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { useSession } from '@/state';
-import { bannerFills, bannerInk, spacing, themedStyles, typography, useColors } from '@/theme';
+import { bannerFills, bannerInk, profileCardColors, spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
 
 const shortcuts = [
   { label: 'Your activity', detail: 'Votes you cast', icon: 'time-outline', href: '/your-activity' },
@@ -93,23 +91,23 @@ export default function Profile() {
 const useStyles = themedStyles(colors => ({
   title: { ...typography.item, color: colors.ink, fontWeight: '700', paddingVertical: 12, minHeight: 48 },
   identity: { marginRight: 3, marginBottom: 18 },
-  shadow: { position: 'absolute', top: 3, bottom: -3, left: 2, right: -2, borderRadius: 14, backgroundColor: '#262333' },
+  shadow: { position: 'absolute', top: 3, bottom: -3, left: 2, right: -2, borderRadius: 14, backgroundColor: profileCardColors.shadow },
   poster: {
     minHeight: 158, paddingHorizontal: 15, paddingBottom: 18, paddingTop: 15, borderRadius: 14, overflow: 'hidden',
-    borderColor: '#252430', borderWidth: 1, backgroundColor: bannerFills.profile.main,
+    borderColor: profileCardColors.line, borderWidth: 1, backgroundColor: bannerFills.profile.main,
   },
   identityTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm },
   star: { position: 'absolute', right: '8%', bottom: 13, transform: [{ rotate: '11deg' }] },
   compactStar: { right: 54, top: 11, bottom: undefined },
-  avatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#FCB6D1', borderWidth: 1, borderColor: '#262333',
+  avatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: profileCardColors.avatarSurface, borderWidth: 1, borderColor: profileCardColors.avatarLine,
     alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  initials: { color: '#211D31', fontSize: 16, fontWeight: '800' },
+  initials: { color: profileCardColors.avatarInk, fontSize: 16, fontWeight: '800' },
   profileCopy: { width: '68%', marginTop: 7 },
   stackedCopy: { width: '100%' },
   name: { color: bannerInk, fontSize: 38, fontWeight: '900', letterSpacing: -2.5 },
   username: { ...typography.body, color: bannerInk },
   editButton: { flexDirection: 'row', gap: spacing.xs, marginTop: -12, marginRight: -3, minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
-  edit: { ...typography.button, color: '#1E2457', fontWeight: '700' },
+  edit: { ...typography.button, color: profileCardColors.editInk, fontWeight: '700' },
   pressed: { opacity: 0.72 },
   shortcuts: { flexDirection: 'row', gap: spacing.sm },
   stackedShortcuts: { flexDirection: 'column' },

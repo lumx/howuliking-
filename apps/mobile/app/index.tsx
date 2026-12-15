@@ -1,4 +1,4 @@
-import { AccountLoadingScreen } from '@/components/account-loading-screen';
+import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
 import { Redirect } from 'expo-router';
 import { useSession } from '@/state';
 

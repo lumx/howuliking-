@@ -1,0 +1,31 @@
+import { Platform } from 'react-native';
+import { mediaColors, radius, themedStyles, spacing, typography } from '@/design-system/tokens';
+
+export const useStyles = themedStyles((colors) => ({
+  content: { gap: spacing.lg, paddingBottom: spacing.lg },
+  roundIntro: { gap: spacing.lg },
+  ballotIntro: { gap: spacing.md },
+  ballotBody: { gap: spacing.md },
+  ballotContext: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  contextText: { flex: 1, gap: spacing.xs },
+  receipt: { borderWidth: 1, borderColor: colors.line, borderRadius: radius.surface, backgroundColor: colors.paper,
+    padding: spacing.md, gap: spacing.md },
+  metadata: { gap: spacing.xs },
+  resultPhoto: { position: 'relative' },
+  occasion: { ...typography.title, fontSize: 27, lineHeight: 30, letterSpacing: Platform.OS === 'android' ? 0 : -1.5, color: colors.ink, fontWeight: '800' },
+  byline: { ...typography.caption, fontSize: 12, fontWeight: '700', color: colors.ink },
+  deadline: { ...typography.caption, color: colors.muted },
+  host: { fontWeight: '700' },
+  disclosure: { ...typography.body, color: colors.ink, marginBottom: spacing.sm },
+  progress: { ...typography.caption, color: colors.ink, fontWeight: '600', textAlign: 'center' },
+  preview: { width: '100%', height: 156 },
+  compactPreview: { width: 84, height: 72 },
+  photo: { width: '100%' },
+  photoFrame: { borderRadius: 6, overflow: 'hidden', backgroundColor: colors.inset },
+  viewPhoto: { position: 'absolute', right: 3, bottom: 3, borderRadius: 6, backgroundColor: mediaColors.viewerControl, padding: 3 },
+  compactPhotoFrame: { borderRadius: radius.control - spacing.xs, overflow: 'hidden', backgroundColor: colors.inset },
+  photoPlaceholder: { justifyContent: 'center', alignItems: 'center', padding: spacing.sm, backgroundColor: colors.inset },
+  fullPlaceholder: { minHeight: 160 },
+  title: { ...typography.title, fontSize: 32, lineHeight: 37, letterSpacing: Platform.OS === 'android' ? 0 : -1.1, fontWeight: '800', color: colors.ink },
+  note: { ...typography.caption, color: colors.muted, marginVertical: spacing.xs },
+}));

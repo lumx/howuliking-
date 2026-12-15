@@ -6,9 +6,17 @@ import { mountProvider } from './mount-provider';
 
 globalThis.__DEV__ = false;
 
-jest.doMock("../src/phone-templates", () => ({ clearPhoneTemplates: async () => {} }));
+jest.doMock("../src/features/templates/phone-templates", () => ({ clearPhoneTemplates: async () => {} }));
 jest.doMock("react-native-url-polyfill/auto", () => ({ ignored: () => {} }));
-jest.doMock("react-native", () => ({ AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "android" } }));
+jest.doMock("react-native", () => ({
+  AppState: {
+    addEventListener: (_, listener) => {
+      fixture.onState = listener;
+      return { remove() { fixture.onState = undefined; } };
+    },
+  },
+  Platform: { OS: "android" },
+}));
 jest.doMock("@howuliking/api-client", () => {
   class ResponseError extends Error {
     constructor(response) { super('Unexpected response'); this.response = response; }
@@ -35,11 +43,11 @@ jest.doMock("expo/fetch", () => ({ fetch: (...args) => fixture.fetch(...args) })
 jest.doMock("@/api", () => ({ termsVersion: 2, newIdempotencyKey: () => "", setApiAuthAdapter: () => () => {}, api: { me: () => fixture.profile, acceptTerms: () => fixture.acceptTerms(), deleteAccount: (...args) => fixture.deleteAccount(...args), requestDataExport: (...args) => fixture.requestDataExport(...args), revokeSession: async () => { fixture.revoked = true; }, revokePreviousSession: (...args) => fixture.recover(...args) } }));
 jest.doMock("@/media", () => ({ clearAuthenticatedImageCache: () => {} }));
 jest.doMock("@/push", () => ({ clearDeletedPushDevices: async () => {}, unregisterPushDevice: async () => fixture.pushCleanup }));
-jest.doMock("@/pending-invites", () => ({ inviteStoragePrefix: () => "" }));
-jest.doMock("@/pending-ballot", () => ({ clearPendingBallots: async () => {} }));
+jest.doMock("@/features/rounds/pending-invites", () => ({ inviteStoragePrefix: () => "" }));
+jest.doMock("@/features/voting/pending-ballot", () => ({ clearPendingBallots: async () => {} }));
 jest.doMock("@/group-attempt", () => ({ pendingGroupAttempts: { clear: async () => {} } }));
 jest.doMock("@/report-submission", () => ({ reportStoragePrefix: () => "" }));
-jest.doMock("@/round-draft", () => ({ cleanInterruptedPhotoUploads: async () => {}, clearPendingRoundUpload: async () => {}, roundReceiptStorageKey: id => "receipt:" + id, clearRoundDraft: async () => {} }));
+jest.doMock("@/features/rounds/round-draft", () => ({ cleanInterruptedPhotoUploads: async () => {}, clearPendingRoundUpload: async () => {}, roundReceiptStorageKey: id => "receipt:" + id, clearRoundDraft: async () => {} }));
 jest.doMock("@/client-policy", () => ({ requestDeadlines: { authMs: 1000, signOutStepMs: 1000 } }));
 jest.doMock("@/crash-correlation", () => ({ clearCrashCorrelation: () => {} }));
 jest.doMock("@/diagnostic-events", () => ({ beginDiagnostic: () => undefined, stopDiagnosticSharing: () => {} }));
@@ -305,6 +313,16 @@ test('lost recovery response preserves the marker and the next session', async (
   assert.equal(app.state.signOutUnconfirmed, true);
   assert.equal(fixture.opaqueToken, freshToken);
   assert.ok(fixture.secure.has('howuliking.auth.pending-sign-out'));
+
+  await act(async () => {
+    fixture.onState('active');
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(fixture.recover).toHaveBeenCalledTimes(2);
+  expect(fixture.recover).toHaveBeenLastCalledWith(app.state.sessionId, originalId);
+  assert.equal(app.state.signOutUnconfirmed, false);
+  assert.equal(fixture.opaqueToken, freshToken);
+  assert.ok(!fixture.secure.has('howuliking.auth.pending-sign-out'));
 });
 
 test('a stalled push cleanup does not delay revocation or leave a pending marker', async () => {

@@ -9,12 +9,12 @@ import { accessDenialStatus, describeApiError } from '@/api-errors';
 import { PhotoPreparationError } from '@/prepare-photo';
 import { discardUploadFiles, failedPhotoTransfers, PhotoProcessingError, prepareUpload, prepareUploadFromFiles, RoundPhotoTransfers,
   stopPhotoTransfer, uploadPending } from '@/photo-uploads';
-import { clearPendingRoundUpload, clearRoundDraft, draftPhoto, readRoundDraft, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/round-draft';
+import { clearPendingRoundUpload, clearRoundDraft, draftPhoto, readRoundDraft, roundReceiptStorageKey, roundUploadStorageKey, saveRoundDraft, type RoundDraft } from '@/features/rounds/round-draft';
 import { encryptedStorage } from '@/secure-local-storage';
-import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/round-delivery';
+import { audienceChanged, deliveryOutcome, deliveryUnconfirmed, requiresAudienceReview, type RoundDeliveryOutcome } from '@/features/rounds/round-delivery';
 import type { PhotoFrame } from '@/photo-framing';
 import type { PhotoOverlay } from '@/photo-overlays';
-import type { RoundPhotoProgress } from '@/components/photo-progress-bar';
+import type { RoundPhotoProgress } from '@/features/photos/photo-progress-bar';
 import { useSession } from '@/state';
 
 type Pending = {

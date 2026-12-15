@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appendPendingQuestion, maxQuestionLength, maxQuestions, questionDraftError } from '../src/question-draft.ts';
+import { appendPendingQuestion, maxQuestionLength, maxQuestions, questionDraftError } from '../src/features/rounds/question-draft.ts';
 
 const question = (prompt, position) => ({ id: `q-${prompt}`, prompt, position });
 const createId = () => 'pending';

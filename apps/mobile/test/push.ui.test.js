@@ -1,3 +1,4 @@
+/* global jest, test, expect, beforeEach */
 import { memoryStorage } from './memory-storage';
 import assert from 'node:assert/strict';
 
@@ -38,7 +39,7 @@ jest.doMock("@/push-platform", () => {
   const {pushToken, pushPermission, invalidatePushToken} = fixture
   return { pushEnabled: true, pushToken, pushPermission, invalidatePushToken };
 });
-const { phoneSubscription } = require('../src/push.ts');
+const { phoneSubscription, unregisterPushDevice } = require('../src/push.ts');
 
 beforeEach(() => {
   saved.clear(); devices.clear();
@@ -228,4 +229,36 @@ test('a grant returned after account switching cannot subscribe the departing ac
   await phone().sync(true);
   assert.equal(devices.size, 0);
   assert.equal(tokenReads, 0);
+});
+
+test('stalled unregister aborts at the deadline and retires only the departing token', async () => {
+  jest.useFakeTimers();
+  const first = phone();
+  await first.sync(true);
+  first.close();
+  const [id] = devices.keys();
+  const unregister = jest.fn((device, credential, signal) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+  }));
+  fixture.api.unregisterDevice = unregister;
+  try {
+    const cleanup = unregisterPushDevice('owner', current, 'departing');
+    await jest.advanceTimersByTimeAsync(4999);
+    expect(unregister).toHaveBeenCalledWith(id, 'departing', expect.anything());
+    const signal = unregister.mock.calls[0][2];
+    assert.equal(signal.aborted, false);
+    current = 'next-session';
+    const next = phone('next-owner');
+    const sync = next.sync();
+    await jest.advanceTimersByTimeAsync(1);
+    await Promise.all([cleanup, sync]);
+    assert.equal(signal.aborted, true);
+    assert.equal(invalidations, 1);
+    assert.equal(tokenReads, 1);
+    assert.equal(next.state, 'off');
+    assert.equal(uploads, 1);
+    next.close();
+  } finally {
+    delete fixture.api.unregisterDevice;
+  }
 });

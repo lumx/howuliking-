@@ -33,10 +33,11 @@ jest.doMock("expo-router", () => ({ useLocalSearchParams: globalThis.avatarFixtu
 jest.doMock("@/picker-recovery", () => ({ clearPicker: async () => {}, pickForEditor: (owner, target, launch) => launch(), recoveredPhoto: globalThis.avatarFixture.recover }));
 jest.doMock("@/api", () => ({ isApiSessionCurrent: () => true }));
 jest.doMock("@/api-errors", () => ({ describeApiError: async (cause) => cause }));
-jest.doMock("@/components/profile-avatar", () => ({ ProfileAvatar: null }));
-jest.doMock("@/components/photo-framing-editor", () => ({ CropPreview: null, PhotoFramingEditor: null, usePhotoSize: null }));
-jest.doMock("@/components/ui", () => ({ Button: null, ButtonRow: null, Notice: null, useContentWidth: () => ({}) }));
-jest.doMock("@/theme", () => ({ themedStyles: () => {}, typography: {}, spacing: {} }));
+jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: null }));
+jest.doMock("@/features/photos/photo-framing-editor", () => ({ PhotoFramingEditor: null }));
+jest.doMock("@/features/photos/crop-preview", () => ({ CropPreview: null, usePhotoSize: null }));
+jest.doMock("@/design-system/ui", () => ({ Button: null, ButtonRow: null, Notice: null, useContentWidth: () => ({}) }));
+jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => {}, typography: {}, spacing: {} }));
 jest.doMock("@/prepare-photo", () => {
   class PhotoPreparationError extends Error {}
   return { PhotoPreparationError };
@@ -45,7 +46,7 @@ jest.doMock("@/photo-uploads", () => {
   class PhotoProcessingError extends Error {}
   return { PhotoPendingError: class extends Error {}, PhotoProcessingError, discardUploadFiles: () => {}, prepareUpload: globalThis.avatarFixture.prepare, processAvatar: globalThis.avatarFixture.process };
 });
-const { useProfilePhoto } = require('../src/components/profile-photo-field.tsx');
+const { useProfilePhoto } = require('../src/features/profile/profile-photo-field.tsx');
 const draft = { name: 'Sample', username: 'sample' };
 const selected = uri => ({ canceled: false, assets: [{ uri }] });
 

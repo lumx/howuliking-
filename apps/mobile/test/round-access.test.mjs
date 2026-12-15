@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RoundAccess, roundRouteId } from '../src/round-access.ts';
+import { RoundAccess, roundRouteId } from '../src/features/rounds/round-access.ts';
 
 test('round links accept either UUID case and reject invalid or ambiguous route parameters', () => {
   const id = '26378554-336d-4902-a98b-1bd68b28e61d';

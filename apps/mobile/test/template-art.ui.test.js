@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { mountProvider } from './mount-provider';
 
 jest.doMock("react-native", () => ({ Text: () => null, Pressable: ({ children }) => children, View: ({ children }) => children, StyleSheet: { create: styles => styles }, useWindowDimensions: () => ({ width: 402, fontScale: 1 }) }));
-jest.doMock("@/components/gallery-art", () => ({ PosterHalftone: () => null, Sticker: ({ kind }) => { globalThis.templateArtwork.push(kind); return null; } }));
-jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: ({ name }) => { globalThis.templateArtwork.push(name); return null; }, TopicIcon: ({ id }) => { globalThis.templateArtwork.push(id); return null; } }));
-jest.doMock("@/theme", () => ({ ...jest.requireActual("@/theme"), useColors: () => ({ rose: '#FFC1D3', lavender: '#D8C5F9' }) }));
+jest.doMock("@/design-system/icons/gallery-art", () => ({ PosterHalftone: () => null, Sticker: ({ kind }) => { globalThis.templateArtwork.push(kind); return null; } }));
+jest.doMock("@/design-system/ui", () => ({ GalleryIcon: ({ name }) => { globalThis.templateArtwork.push(name); return null; }, TopicIcon: ({ id }) => { globalThis.templateArtwork.push(id); return null; } }));
+jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens"), useColors: () => ({ rose: '#FFC1D3', lavender: '#D8C5F9' }) }));
 
-const { TemplateCover, TemplateThumbnail, isFeaturedStarter } = require('../src/components/template-art.tsx');
+const { TemplateCover, TemplateThumbnail, isFeaturedStarter } = require('../src/features/templates/template-art.tsx');
 
 test('covers and thumbnails use template identity or an explicit topic across title collisions', async () => {
   const karaoke = '3ab566dd-2267-4b81-8cc6-324241ac64ab';

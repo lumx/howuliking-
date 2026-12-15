@@ -1,8 +1,7 @@
 import { addNetworkStateListener } from 'expo-network';
 import { createContext, useContext, useEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { AppState } from 'react-native';
-import { Button } from '@/components/ui';
-import { AppDialog } from '@/components/dialog';
+import { AppDialog, Button } from '@/design-system/ui';
 import { useSession } from '@/state';
 import { cleanSignedOutPhone, phoneSubscription, type PhoneState } from '@/push';
 import { firebasePush, pushEnabled } from '@/push-platform';

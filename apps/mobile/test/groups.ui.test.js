@@ -13,26 +13,27 @@ jest.doMock("react-native", () => {
       createElement(Fragment, null, ListHeaderComponent, data.map((item, index) =>
         createElement(Fragment, { key: item.id }, renderItem({ item, index }))), ListFooterComponent) };
 });
-jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
-jest.doMock("@/components/gallery-art", () => ({ GalleryBack: () => null }));
-jest.doMock("@/components/account-screen", () => ({ AccountScreen: ({ children }) => children }));
-jest.doMock("@/components/action-row", () => ({ ChoiceRow: () => null }));
-jest.doMock("@/components/dialog", () => ({ Dialog: ({ children }) => children }));
-jest.doMock("@/components/done-button", () => ({ exitScreen: () => {} }));
-jest.doMock("@/components/profile-avatar", () => ({ ProfileAvatar: () => null }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/design-system/icons/gallery-art", () => ({ GalleryBack: () => null }));
+jest.doMock("@/features/account/account-screen", () => ({ AccountScreen: ({ children }) => children }));
+jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
+jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: () => null }));
+jest.doMock("@/design-system/ui", () => {
   const Notice = props => { if (props.message) fixture.notices.push(props); return null; };
   const ActionFooter = ({ children }) => children, KeyboardLayout = ActionFooter, Screen = ActionFooter;
   const Header = () => null, ScreenHeader = Header, SearchField = Header, SearchEmpty = Header,
       SearchToggleButton = Header, TextField = Header;
-  return { useFooterLayout: () => ({ scrollFooter: false }), Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice, ErrorState: Notice, ActionFooter, KeyboardLayout, Screen, Divider: () => null, FormSection: ActionFooter, Header, ScreenHeader, SearchField, SearchEmpty, SearchToggleButton, TextField };
+  return {
+    GalleryIcon: () => null,
+    ChoiceRow: () => null,
+    Dialog: ({ children }) => children,
+    LoadingState: Header, EmptyState: Header, useFooterLayout: () => ({ scrollFooter: false }), Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice, ErrorState: Notice, ActionFooter, KeyboardLayout, Screen, Divider: () => null, FormSection: ActionFooter, Header, ScreenHeader, SearchField, SearchEmpty, SearchToggleButton, TextField };
 });
 jest.doMock("@/use-directory", () => ({ useDirectory: (kind, _q, enabled) => ({ items: kind === 'groups' && enabled ? fixture.groups : [] }), PageControls: () => null }));
 jest.doMock("@/api", () => ({ api: { clients: () => ({ groups: { getGroup: params => fixture.read(params.id) } }) }, isApiSessionCurrent: id => id === fixture.session.sessionId }));
 jest.doMock("@/api-errors", () => ({ describeApiError: async error => ({ message: error.message, status: error.status }), writeOutcomeUncertain: status => !status || status >= 500 }));
 jest.doMock("@/group-attempt", () => ({ pendingGroupAttempts: { read: async () => undefined } }));
 jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => fixture.data }));
-jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), listRowInsets: {}, spacing: {}, typography: {}, useColors: () => ({}) }));
+jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}), listRowInsets: {}, spacing: {}, typography: {}, useColors: () => ({}) }));
 const { default: Groups } = require('../app/groups.tsx');
 
 test('a lost delete response is reconciled with a read-only check before any retry', async () => {

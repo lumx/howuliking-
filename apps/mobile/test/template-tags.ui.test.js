@@ -19,15 +19,16 @@ jest.doMock("@howuliking/api-client", () => {
   return { DiscoveryApi };
 });
 jest.doMock("@/api", () => ({ createApiConfiguration: () => ({}), isApiSessionCurrent: () => true }));
-jest.doMock("@/theme", () => ({ themedStyles: factory => () => factory({}), useColors: () => ({}), spacing: {}, radius: { control: 10 }, typography: { caption: { lineHeight: 19 } } }));
-jest.doMock("@/components/icon-label", () => ({ IconLabel: () => null }));
-jest.doMock("@/components/ui", () => ({ useSelectionColors: () => ({ fill: '#D5E9FF', ink: '#211B2B' }), Divider: () => { ++fixture.dividers; return null; }, Button: props => { fixture.open = props.onPress; return null; }, Notice: props => { fixture.retry = props.action.onPress; return null; } }));
-jest.doMock("../src/components/dialog", () => ({ Dialog: props => { fixture.dialog = props; return props.children; } }));
-jest.doMock("../src/components/gallery-icon", () => ({ GalleryIcon: () => null, TopicIcon: () => null }));
-jest.doMock("../src/components/icon-label", () => ({ IconLabel: () => null }));
-jest.doMock("../src/components/ui", () => ({ useSelectionColors: () => ({ fill: '#D5E9FF', ink: '#211B2B' }), Divider: () => { ++fixture.dividers; return null; }, Button: props => { fixture.open = props.onPress; return null; }, Notice: props => { fixture.retry = props.action.onPress; return null; } }));
+jest.doMock("@/design-system/tokens", () => ({ themedStyles: factory => () => factory({}), useColors: () => ({ actionSoft: '#D5E9FF', action: '#211B2B' }), spacing: {}, radius: { control: 10 }, typography: { caption: { lineHeight: 19 } } }));
+jest.doMock("@/design-system/icons/icon-label", () => ({ IconLabel: () => null }));
+jest.doMock("@/design-system/ui", () => ({
+    ...jest.requireActual("@/design-system/primitives/filter-chip"),
+    IconLabel: () => null,
+    Dialog: props => { fixture.dialog = props; return props.children; },
+    GalleryIcon: () => null, TopicIcon: () => null,
+    Divider: () => { ++fixture.dividers; return null; }, Button: props => { fixture.open = props.onPress; return null; }, Notice: props => { fixture.retry = props.action.onPress; return null; } }));
 
-const { TagPicker } = require('../src/components/template-tags.tsx');
+const { TagPicker } = require('../src/features/templates/template-tags.tsx');
 
 test('the picker groups loaded tags and lets a retired selection be replaced at the limit', async () => {
   const tags = [

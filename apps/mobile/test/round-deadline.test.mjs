@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   deadlineIssue, deadlineLabel, deadlinePassedMessage, defaultVotingDurationMinutes, formatVotingDeadline, futureDeadlineMinute, isVotingDurationMinutes,
   localDateTimeValue, parseLocalDateTime, splitVotingDuration, votingDurationFromParts, votingTimeLeft,
-} from '../src/round-deadline.ts';
+} from '../src/features/rounds/round-deadline.ts';
 
 test('voting timers preserve minute precision and the 14-day default', () => {
   assert.equal(defaultVotingDurationMinutes, 20160);

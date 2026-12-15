@@ -37,21 +37,22 @@ jest.doMock("@/api", () => ({ api: {
     }, isApiSessionCurrent: session => session === people.currentSession }));
 jest.doMock("@/api-errors", () => ({ describeApiError: async (failure, fallback) => failure?.problem ?? { message: fallback }, writeOutcomeUncertain: status => !status || status === 408 || status >= 500 }));
 jest.doMock("@/state", () => ({ useSession: () => people.session, useData: () => ({people: []}) }));
-jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), useColors: () => ({}), spacing: {}, listRowInsets: {}, typography: {} }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}), useColors: () => ({}), spacing: {}, listRowInsets: {}, typography: {} }));
+jest.doMock("@/design-system/ui", () => {
   const container = ({ children }) => children ?? null;
-  return { ActionFooter: container, Button: ({ label, accessibilityLabel, onPress }) => {
+  return {
+    Dialog: ({ children, ...props }) => { people.confirmation = props; return children; },
+    ActionFooter: container, Button: ({ label, accessibilityLabel, onPress }) => {
       people.buttons.set(label, onPress);
       people.buttonLabels.set(label, accessibilityLabel);
       return null;
-    }, ErrorState: ({ message, action }) => { people.error = { message, action }; return null; }, ButtonRow: container, KeyboardLayout: container, Screen: container, ScrollScreen: container, Divider: () => { ++people.dividers; return null; }, Header: () => null, ScreenHeader: ({ actions }) => actions ?? null, SearchToggleButton: () => null, OptionsButton: ({ label, onPress, children }) => { people.buttons.set(label, onPress); return children; }, Notice: props => { people.notices.push(props); return null; }, FieldError: ({ message }) => { people.inline.push(message); return null; }, SearchEmpty: ({ message, onClear }) => { people.text.push(message); people.buttons.set('Clear search', onClear); return null; }, SearchField: props => { people.field = props; return null; }, SectionHeading: () => null, Segments: () => null };
+    }, LoadingState: () => null, ErrorState: ({ message, action }) => { people.error = { message, action }; return null; }, ButtonRow: container, KeyboardLayout: container, Screen: container, ScrollScreen: container, Divider: () => { ++people.dividers; return null; }, Header: () => null, ScreenHeader: ({ actions }) => actions ?? null, SearchToggleButton: () => null, OptionsButton: ({ label, onPress, children }) => { people.buttons.set(label, onPress); return children; }, Notice: props => { people.notices.push(props); return null; }, FieldError: ({ message }) => { people.inline.push(message); return null; }, SearchEmpty: ({ message, onClear }) => { people.text.push(message); people.buttons.set('Clear search', onClear); return null; }, SearchField: props => { people.field = props; return null; }, SectionHeading: () => null, Segments: () => null };
 });
-jest.doMock("@/components/account-screen", () => ({ AccountScreen: ({ children }) => children }));
-jest.doMock("@/components/done-button", () => ({ exitScreen: () => {} }));
-jest.doMock("@/components/gallery-art", () => ({ IconSticker: () => null, Bulletin: () => null, GalleryBack: () => null, IdentityPoster: () => null }));
-jest.doMock("@/components/profile-avatar", () => ({ ProfileAvatar: () => null }));
-jest.doMock("@/components/dialog", () => ({ Dialog: ({ children, ...props }) => { people.confirmation = props; return children; } }));
-jest.doMock("@/components/safety-report-dialog", () => ({ SafetyReportDialog: () => null }));
+jest.doMock("@/features/account/account-screen", () => ({ AccountScreen: ({ children }) => children }));
+jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
+jest.doMock("@/design-system/icons/gallery-art", () => ({ IconSticker: () => null, Bulletin: () => null, GalleryBack: () => null, IdentityPoster: () => null }));
+jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: () => null }));
+jest.doMock("@/features/moderation/safety-report-dialog", () => ({ SafetyReportDialog: () => null }));
 jest.doMock("@/push-open", () => ({ isNotificationId: id => id === 'pending' }));
 const { default: Friends } = require('../app/friends.tsx');
 const { default: FriendLink } = require('../app/friend/[token].tsx');

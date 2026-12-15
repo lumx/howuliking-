@@ -8,7 +8,7 @@ process.env.EXPO_PUBLIC_DEMO_MODE = 'true';
 const profile = { id: 'me', username: 'test', displayName: 'Existing demo profile' };
 const storage = new Map([['hul-user', JSON.stringify(profile)]]);
 
-jest.doMock("../src/phone-templates", () => ({ clearPhoneTemplates: async () => {} }));
+jest.doMock("../src/features/templates/phone-templates", () => ({ clearPhoneTemplates: async () => {} }));
 jest.doMock("react-native-url-polyfill/auto", () => ({  }));
 jest.doMock("react-native", () => ({ AppState: {}, Platform: { OS: "android" } }));
 jest.doMock("@howuliking/api-client", () => {
@@ -27,12 +27,12 @@ jest.doMock("expo/fetch", () => ({ fetch: () => { throw new Error("Demo touched 
 jest.doMock("@/api", () => ({ termsVersion: 1, newIdempotencyKey: () => "", setApiAuthAdapter: () => {}, api: {} }));
 jest.doMock("@/media", () => ({ clearAuthenticatedImageCache: () => {} }));
 jest.doMock("@/push", () => ({ clearDeletedPushDevices: async () => {}, unregisterPushDevice: async () => {} }));
-jest.doMock("@/pending-invites", () => ({ inviteStoragePrefix: () => "" }));
-jest.doMock("@/round-celebration", () => ({ roundCelebrationStoragePrefix: () => "" }));
-jest.doMock("@/pending-ballot", () => ({ clearPendingBallots: async () => {} }));
+jest.doMock("@/features/rounds/pending-invites", () => ({ inviteStoragePrefix: () => "" }));
+jest.doMock("@/features/voting/round-celebration", () => ({ roundCelebrationStoragePrefix: () => "" }));
+jest.doMock("@/features/voting/pending-ballot", () => ({ clearPendingBallots: async () => {} }));
 jest.doMock("@/group-attempt", () => ({ pendingGroupAttempts: {} }));
 jest.doMock("@/report-submission", () => ({ reportStoragePrefix: () => "" }));
-jest.doMock("@/round-draft", () => ({ cleanInterruptedPhotoUploads: async () => {}, clearPendingRoundUpload: async () => {}, roundReceiptStorageKey: () => "", clearRoundDraft: async () => {} }));
+jest.doMock("@/features/rounds/round-draft", () => ({ cleanInterruptedPhotoUploads: async () => {}, clearPendingRoundUpload: async () => {}, roundReceiptStorageKey: () => "", clearRoundDraft: async () => {} }));
 jest.doMock("@/client-policy", () => ({ requestDeadlines: {} }));
 jest.doMock("@/crash-correlation", () => ({ clearCrashCorrelation: () => {} }));
 jest.doMock("@/diagnostic-events", () => ({ beginDiagnostic: () => undefined, stopDiagnosticSharing: () => {} }));

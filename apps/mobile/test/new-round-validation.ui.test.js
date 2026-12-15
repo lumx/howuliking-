@@ -20,7 +20,7 @@ jest.doMock("react-native", () => {
 });
 jest.doMock("react-native-reanimated", () => {
   class Keyframe {duration(){return this;} reduceMotion(){return this;}}
-  return { __esModule: true, default: { View: ({children}) => children }, Easing: {ease:{},out:()=>{}}, ReduceMotion: {}, cancelAnimation: null, useAnimatedStyle: null, useReducedMotion: null, useSharedValue: null, withRepeat: null, withTiming: null, Keyframe };
+  return { __esModule: true, default: { View: ({children}) => children }, Easing: {ease:{},out:()=>{},inOut:()=>{}}, ReduceMotion: {}, cancelAnimation: null, useAnimatedStyle: null, useReducedMotion: null, useSharedValue: null, withRepeat: null, withTiming: null, Keyframe };
 });
 jest.doMock("react-native-svg", () => {
   function Svg() { return null; }
@@ -59,7 +59,7 @@ jest.doMock("@howuliking/api-client", () => {
 jest.doMock("@/api", () => ({ api: {}, createApiConfiguration: () => ({}), isApiSessionCurrent: id => id === "session", newIdempotencyKey: () => "draft" }));
 jest.doMock("@/api-errors", () => ({ describeApiError: (cause, fallback) => ({message: cause.message || fallback}) }));
 jest.doMock("@/picker-recovery", () => ({ clearPicker: null, recoveredPhoto: null, pickForEditor: (_id, _intent, pick) => pick() }));
-jest.doMock("@/phone-templates", () => ({ phoneTemplate: null }));
+jest.doMock("@/features/templates/phone-templates", () => ({ phoneTemplate: null }));
 jest.doMock("@/use-directory", () => ({ templateRow: null }));
 jest.doMock("@/state", () => ({ useSession: () => fixture.session, useData: () => fixture.data }));
 jest.doMock("@/product-analytics", () => ({ useProductAnalytics: () => fixture.analytics }));
@@ -75,31 +75,18 @@ jest.doMock("@/round-upload", () => {
       stage: progress.photoStage === 'checking' ? 'checking' : progress.photoStage === 'preparing' ? 'preparing' : 'sending',
     }), useRoundUpload };
 });
-jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => fixture.draft, saveRoundDraft: async (_id, draft) => {
+jest.doMock("@/features/rounds/round-draft", () => ({ readRoundDraft: async () => fixture.draft, saveRoundDraft: async (_id, draft) => {
       await fixture.save?.(draft);
       fixture.saved = draft;
     }, clearRoundDraft: async id => { fixture.clearedDraft = id; }, deleteDraftPhoto: photo => { if (photo) fixture.deletedPhotos.push(photo.uri); }, copyDraftPhoto: async (_id, uri) => ({name: 'picked.jpg', uri}), draftPhoto: (_id, name) => name && name !== 'missing.jpg' ? {uri:'file:///' + name} : undefined }));
-jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
 
-jest.doMock("@/components/gallery-art", () => ({ Bulletin: () => null, GalleryBack: props => { fixture.back = props; return null; }, Sticker: () => null }));
-jest.doMock("@/components/account-loading-screen", () => ({ AccountLoadingScreen: () => null }));
-jest.doMock("@/components/done-button", () => ({ DoneButton: () => null, exitScreen: null }));
-jest.doMock("@/components/dialog", () => {
-  const { useEffect } = require("react");
-  function Dialog({visible, title, closeLabel, onClose, children}) {
-      useEffect(() => {
-        if (!visible) return;
-        fixture.openDialog = { title, closeLabel, onClose };
-        return () => { fixture.openDialog = undefined; };
-      }, [visible, title, closeLabel, onClose]);
-      return visible ? children : null;
-    }
-  return { Dialog };
-});
-jest.doMock("@/components/photo-framing-editor", () => ({ CropPreview: () => null, usePhotoSize: () => ({}) }));
-jest.doMock("@/components/round-photo-editor", () => ({ RoundPhotoEditor: props => { fixture.framing = props; props.ref.current = { collapse() { fixture.photoCollapses++; } }; return null; } }));
-jest.doMock("@/components/photo-progress-bar", () => ({ PhotoProgressBar: () => null, RoundProgressRing: () => null, PhotoProgressSummary: jest.requireActual("../src/components/photo-progress-bar.tsx").PhotoProgressSummary }));
-jest.doMock("@/components/recipient-picker", () => {
+jest.doMock("@/design-system/icons/gallery-art", () => ({ Bulletin: () => null, GalleryBack: props => { fixture.back = props; return null; }, Sticker: () => null }));
+jest.doMock("@/features/account/account-loading-screen", () => ({ AccountLoadingScreen: () => null }));
+jest.doMock("@/features/navigation/done-button", () => ({ DoneButton: () => null, exitScreen: null }));
+jest.doMock("@/features/photos/crop-preview", () => ({ CropPreview: () => null, usePhotoSize: () => ({}) }));
+jest.doMock("@/features/rounds/round-photo-editor", () => ({ RoundPhotoEditor: props => { fixture.framing = props; props.ref.current = { collapse() { fixture.photoCollapses++; } }; return null; } }));
+jest.doMock("@/features/photos/photo-progress-bar", () => ({ PhotoProgressBar: () => null, RoundProgressRing: () => null, PhotoProgressSummary: jest.requireActual("../src/features/photos/photo-progress-bar.tsx").PhotoProgressSummary }));
+jest.doMock("@/features/rounds/recipient-picker", () => {
   const { createElement, Fragment } = require("react");
   return { AudienceCount: () => null, RecipientPicker: props => {
       fixture.picker = props;
@@ -108,8 +95,8 @@ jest.doMock("@/components/recipient-picker", () => {
       ...(friendIds.includes('unchecked') && fixture.audienceIssue)
     }) };
 });
-jest.doMock("@/components/round-send-footer", () => ({ RoundSendFooter: props => { fixture.footer = props; return props.audience; } }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/features/rounds/round-send-footer", () => ({ RoundSendFooter: props => { fixture.footer = props; return props.audience; } }));
+jest.doMock("@/design-system/ui", () => {
   const { createElement, Fragment, useEffect, useImperativeHandle, useState } = require("react");
   const container = ({children}) => children;
   const Screen=container, ActionFooter=container, FormSection=container, ButtonRow=container, ErrorState=()=>null, Header=()=>null, ScreenHeader=props=>{ if (props.title === 'Send to') fixture.back = props.back; return null; };
@@ -134,15 +121,26 @@ jest.doMock("@/components/ui", () => {
       return null;
     }
   const FieldError = ({message}) => { fixture.errors.push(message); return null; };
-  return { Screen, ActionFooter, FormSection, ButtonRow, Divider: () => { fixture.text.push("divider"); return null; }, ErrorState, Header, ScreenHeader, KeyboardLayout: ({children, keyboardVerticalOffset}) => { fixture.keyboardOffset = keyboardVerticalOffset; return children; }, Notice: ({message, action}) => { if (action) fixture.noticeAction = action; if (message) fixture.errors.push(message); return null; }, useFooterLayout, ScrollScreen: ({children, footer}) => createElement(Fragment, null, children, footer), SectionHeading: ({title, divided, action}) => { if (title === "Questions") fixture.questionsDivided = divided; return action ?? null; }, Input, IconButton: props => { fixture.buttons.set(props.label, props); return null; }, FormField: ({children, error}) => createElement(Fragment, null, children, error && createElement(FieldError, {message:error})), TextField: props => {
+  function Dialog({visible = true, title, closeLabel, onClose, children}) {
+      useEffect(() => {
+        if (!visible) return;
+        fixture.openDialog = { title, closeLabel, onClose };
+        return () => { fixture.openDialog = undefined; };
+      }, [visible, title, closeLabel, onClose]);
+      return visible ? children : null;
+    }
+  return {
+    Dialog, GalleryIcon: () => null,
+    ...jest.requireActual("@/design-system/primitives/step-list"),
+    LoadingState: () => null, Screen, ActionFooter, FormSection, ButtonRow, Divider: () => { fixture.text.push("divider"); return null; }, ErrorState, Header, ScreenHeader, KeyboardLayout: ({children, keyboardVerticalOffset}) => { fixture.keyboardOffset = keyboardVerticalOffset; return children; }, Notice: ({message, action}) => { if (action) fixture.noticeAction = action; if (message) fixture.errors.push(message); return null; }, useFooterLayout, ScrollScreen: ({children, footer}) => createElement(Fragment, null, children, footer), SectionHeading: ({title, divided, action}) => { if (title === "Questions") fixture.questionsDivided = divided; return action ?? null; }, Input, IconButton: props => { fixture.buttons.set(props.label, props); return null; }, FormField: ({children, error}) => createElement(Fragment, null, children, error && createElement(FieldError, {message:error})), TextField: props => {
       useImperativeHandle(props.ref, () => fixture.titleInput);
       fixture.fields.set(props.label,props);
       return props.error ? createElement(FieldError, {message:props.error}) : null;
     }, FieldError, Button: props => { fixture.buttons.set(props.label,props); return null; } };
 });
-jest.doMock("@/theme", () => ({ bannerFills: {newRound:{main:"coral"}}, themedStyles: create => () => create({}), useColors: () => ({}), spacing: { md: 16 }, typography: { body: { lineHeight: 22 }, caption: { lineHeight: 19 } }, radius: {}, roundPhotoAspectRatio: 1.8 }));
+jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), bannerFills: {newRound:{main:"coral"}}, themedStyles: create => () => create({}), useColors: () => ({}), spacing: { md: 16 }, typography: { body: { lineHeight: 22 }, caption: { lineHeight: 19 } }, radius: {} }));
 jest.doMock("@/test-ids", () => ({ testIds: {draft:{}} }));
-jest.doMock("@/components/round-deadline-field", () => ({ RoundDeadlineField: props => {
+jest.doMock("@/features/rounds/round-deadline-field", () => ({ RoundDeadlineField: props => {
   fixture.deadline = props;
   fixture.buttons.set('Voting closes', props);
   return null;
@@ -552,6 +550,62 @@ test('choosing a demo starter applies its questions without a live API session',
   });
   assert.equal(fixture.saved?.selectedTemplateId, 't-1');
   assert.deepEqual(fixture.saved.questions, questions);
+});
+
+test('a starter only replaces draft questions and an unfinished prompt after confirmation', async () => {
+  const questions = [{ id: 'song', prompt: 'Song choice', position: 0 }];
+  await openDraft({
+    questions: [{ id: 'own', prompt: 'My question', position: 0 }],
+    pendingPrompt: 'Draft note',
+  }, {}, {
+    params: { templateId: 't-1' },
+    session: { user: { id: 'account', username: 'test' }, sessionId: 'demo:me', demoMode: true },
+    data: { templates: [{ id: 't-1', title: 'Karaoke', questions }] },
+  });
+  assert.equal(fixture.openDialog?.title, 'Replace questions?');
+  assert.equal(fixture.saved, undefined);
+  await act(async () => fixture.buttons.get('Replace questions').onPress());
+  assert.deepEqual(fixture.saved.questions, questions);
+  assert.equal(fixture.saved.pendingPrompt, undefined);
+  assert.equal(fixture.saved.selectedTemplateId, 't-1');
+  assert.equal(fixture.openDialog, undefined);
+});
+
+test('a failed new selection dismisses the previous template and retries only the current one', async () => {
+  const first = { id: 'first', title: 'First', questions: [{ id: 'a', prompt: 'First question', position: 0 }] };
+  await openDraft({ pendingPrompt: 'Still writing' }, {}, {
+    params: { templateId: first.id, selection: '1' },
+    session: { user: { id: 'account', username: 'test' }, sessionId: 'demo:me', demoMode: true },
+    data: { templates: [first] },
+  });
+  assert.equal(fixture.openDialog?.title, 'Replace questions?');
+  fixture.params = { templateId: 'second', selection: '2' };
+  await act(async () => fixture.setUploadProgress({}));
+  assert.equal(fixture.openDialog, undefined);
+  assert.equal(fixture.noticeAction.label, 'Retry');
+  assert.equal(fixture.saved, undefined);
+
+  const second = { id: 'second', title: 'Second', questions: [{ id: 'b', prompt: 'Second question', position: 0 }] };
+  fixture.data.templates = [first, second];
+  await act(async () => fixture.noticeAction.onPress());
+  assert.equal(fixture.openDialog?.title, 'Replace questions?');
+  await act(async () => fixture.buttons.get('Replace questions').onPress());
+  assert.equal(fixture.saved.selectedTemplateId, second.id);
+  assert.deepEqual(fixture.saved.questions, second.questions);
+});
+
+test('retrying a failed draft save keeps the most recent edits', async () => {
+  await openDraft({}, {}, { save() { throw new Error('Storage unavailable'); } });
+  const title = () => fixture.fields.get('What are we rating?');
+  await act(async () => title().onChangeText('First edit'));
+  assert.equal(fixture.noticeAction.label, 'Retry saving draft');
+  assert.equal(fixture.saved, undefined);
+  const retry = fixture.noticeAction.onPress;
+  await act(async () => title().onChangeText('Latest edit'));
+  assert.equal(title().value, 'Latest edit');
+  fixture.save = undefined;
+  await act(async () => retry());
+  assert.equal(fixture.saved.title, 'Latest edit');
 });
 
 test('a demo account can choose and save a framed photo locally', async () => {

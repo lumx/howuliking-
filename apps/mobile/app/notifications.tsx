@@ -1,15 +1,15 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { AppState, Text, View } from 'react-native';
-import { AccountScreen } from '@/components/account-screen';
-import { exitScreen } from '@/components/done-button';
-import { Button, Divider, Notice, RowGroup, ScreenHeader, ScrollScreen, ToggleRow } from '@/components/ui';
+import { AccountScreen } from '@/features/account/account-screen';
+import { exitScreen } from '@/features/navigation/done-button';
+import { Button, Divider, Notice, RowGroup, ScreenHeader, ScrollScreen, ToggleRow } from '@/design-system/ui';
 import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/api-errors';
 import { api } from '@/api';
 import { openPushSettings, pushEnabled } from '@/push-platform';
 import { usePushSettings } from '@/push-settings';
 import { useData, useSession } from '@/state';
-import { listRowInsets, themedStyles, spacing, typography } from '@/theme';
+import { listRowInsets, themedStyles, spacing, typography } from '@/design-system/tokens';
 
 const choices = [
   { key: 'friendActivity', label: 'Friend activity', detail: 'New requests and when someone accepts yours' },

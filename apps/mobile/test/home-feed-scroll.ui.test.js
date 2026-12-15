@@ -34,25 +34,26 @@ jest.doMock("react-native", () => {
 });
 jest.doMock("expo-router", () => ({ Redirect: () => null, useFocusEffect: () => {}, useLocalSearchParams: () => ({}), useRouter: () => ({}) }));
 jest.doMock("react-native-gesture-handler/ReanimatedSwipeable", () => ({ __esModule: true, default: ({ children }) => children }));
-jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
-jest.doMock("@/components/done-button", () => ({ exitScreen: () => {} }));
-jest.doMock("@/components/dialog", () => ({ Dialog: () => null }));
-jest.doMock("@/components/featured-invitation", () => ({ FeaturedInvitation: () => null }));
+jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
+jest.doMock("@/features/feed/featured-invitation", () => ({ FeaturedInvitation: () => null }));
 jest.doMock("@/demo-photos", () => ({ demoRoundPhoto: () => undefined }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/design-system/ui", () => {
   const noop = () => null;
-  return { KeyboardLayout: ({ children }) => children, Button: noop, ErrorState: noop, Divider: noop, IconButton: noop, iconButtonSize: 44, Notice: noop, OptionsButton: noop, Screen: noop, ScreenHeader: noop, SearchField: noop, SearchToggleButton: noop, SectionHeading: noop };
+  return {
+    GalleryIcon: () => null,
+    Dialog: () => null,
+    KeyboardLayout: ({ children }) => children, Button: noop, ErrorState: noop, LoadingState: noop, Divider: noop, IconButton: noop, iconButtonSize: 44, Notice: noop, OptionsButton: noop, Screen: noop, ScreenHeader: noop, SearchField: noop, SearchToggleButton: noop, SectionHeading: noop };
 });
 jest.doMock("@/media", () => ({ AuthenticatedImage: () => null }));
-jest.doMock("@/round-deadline", () => ({ votingTimeLeft: () => undefined }));
+jest.doMock("@/features/rounds/round-deadline", () => ({ votingTimeLeft: () => undefined }));
 jest.doMock("@/state", () => ({ useSession: () => ({}) }));
-jest.doMock("@/theme", () => ({ listRowInsets: {}, radius: {}, spacing: {}, typography: {}, themedStyles: () => () => ({}), useColors: () => ({}) }));
+jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), listRowInsets: {}, radius: {}, spacing: {}, typography: {}, themedStyles: () => () => ({}), useColors: () => ({}) }));
 jest.doMock("@/use-home-feed", () => ({ useHomeFeed: () => ({}) }));
 jest.doMock("@/activity-read", () => ({ useActivityRead: () => ({}), useMarkActivityAfterLoad: () => {} }));
 jest.doMock("@/push-open", () => ({ isNotificationId: () => false }));
 jest.doMock("@/auth-return", () => ({ activityReturnPath: () => "" }));
 
-const { FeedList } = require('../src/components/feed-cards.tsx');
+const { FeedList } = require('../src/features/feed/feed-cards.tsx');
 const layout = (y, height = 68) => ({ nativeEvent: { layout: { y, height } } });
 const rows = [
   { title: 'December', data: [{ id: 'round-1' }, { id: 'round-2' }] },

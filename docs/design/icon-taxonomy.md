@@ -49,7 +49,7 @@ magick -background none -density 192 RSVG:apps/mobile/assets/vectors/poster-half
 
 The [directory seed](../../db-migrations/src/main/resources/db/migration/V38__template_directory.sql) and [beta tag expansion](../../db-migrations/src/main/resources/db/migration/V54__expand_template_tags.sql) define the topics. When the directory adds a tag, check the existing vocabulary before commissioning another glyph.
 
-`GalleryIcon` accepts only the mapped `GalleryIconName` union; an isolated TypeScript check assigning `not-a-gallery-icon` to that type failed with `TS2322`, as intended. Add a name by editing the SVG source, regenerating both registries, and mapping the name before using it in a screen. [Native renderer](../../apps/mobile/src/components/gallery-icon.tsx)
+`GalleryIcon` accepts only the mapped `GalleryIconName` union; an isolated TypeScript check assigning `not-a-gallery-icon` to that type failed with `TS2322`, as intended. Add a name by editing the SVG source, regenerating both registries, and mapping the name before using it in a screen. [Native renderer](../../apps/mobile/src/design-system/icons/gallery-icon.tsx)
 
 ## Launcher mark
 

@@ -7,6 +7,7 @@ module.exports = {
   __esModule: true,
   default: { View, createAnimatedComponent },
   createAnimatedComponent,
+  Easing: { ease: t => t, inOut: fn => fn, out: fn => fn },
   FadeInDown: transition,
   FadeOutUp: transition,
   ReduceMotion: { System: 'system' },

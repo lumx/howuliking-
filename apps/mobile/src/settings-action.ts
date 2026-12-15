@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { describeApiError } from '@/api-errors';
 import { AuthError, CodeVerificationError } from '@/state';
-import { spacing, themedStyles, typography } from '@/theme';
+import { spacing, themedStyles, typography } from '@/design-system/tokens';
 
 export function useSettingsAction() {
   const [busy, setBusy] = useState(false);

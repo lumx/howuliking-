@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allVotesIn, confirmRoundCompletion, justReceivedAllVotes, roundCelebrations, roundCelebrationStoragePrefix } from '../src/round-celebration.ts';
+import { allVotesIn, confirmRoundCompletion, justReceivedAllVotes, roundCelebrations, roundCelebrationStoragePrefix } from '../src/features/voting/round-celebration.ts';
 
 const votes = (votedCount, invitedCount) => ({ votedCount, invitedCount });
 

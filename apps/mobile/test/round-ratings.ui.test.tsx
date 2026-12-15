@@ -1,7 +1,7 @@
 import { expect, test } from '@jest/globals';
 import { render, screen, userEvent } from '@testing-library/react-native';
 import { useState } from 'react';
-import { RatingScoreboard, RoundBallot } from '@/components/round-ratings';
+import { RatingScoreboard, RoundBallot } from '@/features/voting/round-ratings';
 
 test('a voter can select zero and see it separately from an unanswered question on review', async () => {
   const questions = [{ id: 'flavor', label: 'Flavor' }, { id: 'crust', label: 'Crust' }];

@@ -1,3 +1,4 @@
+import { failedOffline, offlineMessage } from '@/load-feedback';
 import { backgroundRetryAt, searchDebounceMs, staggeredPollMs } from '@/client-policy';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -7,7 +8,7 @@ import type { FriendRequest, GroupSummary, Person as ApiPerson, PersonLookup, Te
 import { api, type Template } from '@/api';
 import { useData, useSession } from '@/state';
 import { accessDenialStatus, describeApiError } from '@/api-errors';
-import { Button, ErrorState, Notice } from '@/components/ui';
+import { Button, ErrorState, Notice } from '@/design-system/ui';
 import { foregroundPush } from '@/foreground-notifications';
 
 type Page<T> = { items: T[]; nextCursor?: string | null };
@@ -95,11 +96,13 @@ export function useDirectory<K extends keyof Rows>(kind: K, search: string, enab
       const denied = accessDenialStatus(failure);
       if (denied) save({ key, items: [], loading: true });
       const error = await describeApiError(failure, 'Couldn’t load this list.');
+      const offline = !denied && await failedOffline(failure);
       if (request.signal.aborted) return false;
       const items = denied ? [] : cached?.items ?? [];
       const errorKind = !items.length ? 'initial' : cursor ? 'more' : 'refresh';
       save({ key, items, pageCount: denied ? undefined : cached?.pageCount,
-        nextCursor: denied ? undefined : cursor ?? cached?.nextCursor, error: error.message, errorKind,
+        nextCursor: denied ? undefined : cursor ?? cached?.nextCursor, errorKind,
+        error: offline ? offlineMessage('this list') : error.message,
         retryAt: error.retryAfterSeconds ? backgroundRetryAt(error.retryAfterSeconds) : undefined });
       return false;
     } finally {

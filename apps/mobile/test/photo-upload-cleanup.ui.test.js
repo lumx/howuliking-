@@ -15,7 +15,7 @@ class File {
 const Paths = { document: { list: () => [] }, cache: { list: () => [] } };
 const storage = {};
 globalThis.photoFixture = { File, Paths, storage };
-const { cleanInterruptedPhotoUploads, readRoundDraft, roundUploadStorageKey } = require('../src/round-draft.ts');
+const { cleanInterruptedPhotoUploads, readRoundDraft, roundUploadStorageKey } = require('../src/features/rounds/round-draft.ts');
 
 test('reopening an untouched legacy draft clears only the automatic questions', async () => {
   const defaults = ['Overall', 'Creativity', 'Would try again'].map((prompt, position) => ({ id: `default-${position}`, prompt, position }));

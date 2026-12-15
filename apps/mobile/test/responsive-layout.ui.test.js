@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { mountProvider } from './mount-provider';
 
-jest.doMock("@/components/gallery-art", () => ({ SectionBanner: () => null, GalleryBack: props => { fixture.back = props; return null; }, PosterHalftone: () => null, Sticker: ({kind}) => { fixture.sticker = kind; return null; }, sectionFill: (section, main) => ({ friends: main ? '#FF8EB6' : '#FFD6E5', haptics: '#E4D9FA' })[section] }));
-jest.doMock("@/components/template-art", () => ({ TemplateThumbnail: () => { fixture.thumbnail = true; return null; } }));
-jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
-jest.doMock("@/components/star-score", () => ({ maxScore: 5, StarPicker: () => null }));
-jest.doMock("@/components/feedback", () => ({ FeedbackScope: ({ children }) => children, FeedbackMessage: () => null, Notice: () => null, useNoticeAnnouncement: () => {} }));
+jest.doMock("@/design-system/icons/gallery-art", () => ({ SectionBanner: () => null, GalleryBack: props => { fixture.back = props; return null; }, PosterHalftone: () => null, Sticker: ({kind}) => { fixture.sticker = kind; return null; }, sectionFill: (section, main) => ({ friends: main ? '#FF8EB6' : '#FFD6E5', haptics: '#E4D9FA' })[section] }));
+jest.doMock("@/features/templates/template-art", () => ({ TemplateThumbnail: () => { fixture.thumbnail = true; return null; } }));
+jest.doMock("@/design-system/icons/gallery-icon", () => ({ GalleryIcon: () => null }));
+jest.doMock("@/design-system/primitives/star-score", () => ({ maxScore: 5, StarPicker: () => null }));
+jest.doMock("@/design-system/feedback/feedback", () => ({ FeedbackScope: ({ children }) => children, FeedbackMessage: () => null, Notice: () => null, useNoticeAnnouncement: () => {} }));
 jest.doMock("@/test-ids", () => ({ testIds: { home: { applyFilters: "apply" } } }));
 jest.doMock("expo-router", () => ({ useIsFocused: () => true }));
 jest.doMock("react-native", () => {
@@ -47,22 +47,22 @@ jest.doMock("react-native-safe-area-context", () => ({
   SafeAreaView: ({ children, edges }) => { fixture.nativeEdges = edges; return children; },
   useSafeAreaInsets: () => fixture.insets ?? { top: 0, bottom: 0, left: 0, right: 0 },
 }));
-jest.doMock("@/theme", () => {
+jest.doMock("@/design-system/tokens", () => {
   const bannerInk = "#211B2B", themedStyles = factory => () => factory(useColors()),
     useColors = () => ({ goldSurface: '#FFDF28', action: '#BBC4FF', actionSoft: '#253958', onAction: '#171D44', ink: '#FBF9EE',
       muted: '#C3C2CA', paper: '#282832', line: '#51505B', danger: '#FFADB6', dangerSoft: '#492C34' }),
     listRowInsets = { paddingHorizontal: 8 }, radius = {control: 10, surface: 12}, spacing = {xs: 4, sm: 8, md: 16, lg: 24},
     typography = { button: { fontSize: 15, lineHeight: 20 }, item: { lineHeight: 22 }, caption: { lineHeight: 19 } };
-  return { bannerInk, themedStyles, useColors, listRowInsets, radius, spacing, typography };
+  return { ...jest.requireActual("@/design-system/tokens/semantic"), bannerInk, themedStyles, useColors, listRowInsets, radius, spacing, typography };
 });
 
-const { Button, ButtonRow, IconButton, Input, OptionsButton, RowGroup, Screen, ScreenHeader, ScreenModal, ScrollScreen, SearchField, SearchToggleButton, SectionHeading, Segments } = require('../src/components/ui.tsx');
+const { Button, ButtonRow, IconButton, Input, OptionsButton, RowGroup, Screen, ScreenHeader, ScreenModal, ScrollScreen, SearchField, SearchToggleButton, SectionHeading, Segments } = require('../src/design-system/ui.ts');
 
-const { TemplateHighlight } = require('../src/components/listing-podium.tsx');
+const { TemplateHighlight } = require('../src/features/templates/listing-podium.tsx');
 
-const { FeedFilters } = require('../src/components/feed-filters.tsx');
+const { FeedFilters } = require('../src/features/feed/feed-filters.tsx');
 const { defaultRoundFilters } = require('../src/home-filters.ts');
-const { ActionRow, ChoiceRow } = require('../src/components/action-row.tsx');
+const { ActionRow, ChoiceRow } = require('../src/design-system/primitives/action-row.tsx');
 const layoutEvent = (layout) => ({ nativeEvent: { layout } });
 const init = (fontScale = 1) => {
   globalThis.fixture = { dimensions: { width: 400, fontScale }, buttons: new Map(), layouts: new Map(), keyboard: new Map() };

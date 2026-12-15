@@ -1,8 +1,8 @@
 import { useRouter } from 'expo-router';
 import { ActivityIndicator, Text } from 'react-native';
-import { AccountScreen } from '@/components/account-screen';
-import { exitScreen } from '@/components/done-button';
-import { ActionFooter, Button, ScreenHeader, Notice, ScrollScreen } from '@/components/ui';
+import { AccountScreen } from '@/features/account/account-screen';
+import { exitScreen } from '@/features/navigation/done-button';
+import { ActionFooter, Button, ScreenHeader, Notice, ScrollScreen } from '@/design-system/ui';
 import { productNotice, useProductAnalytics } from '@/product-analytics';
 import { useSettingsStyles } from '@/settings-action';
 import { useSession } from '@/state';

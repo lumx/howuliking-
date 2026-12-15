@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, Stack, useRootNavigationState } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
+import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
 import { AppState, Linking, Platform, StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { createApiConfiguration, isApiSessionCurrent, termsVersion } from '@/api';
 import { VotingApi } from '@howuliking/api-client';
-import { TermsConsent } from '@/components/terms-consent';
-import { AppDialog } from '@/components/dialog';
+import { TermsConsent } from '@/features/account/terms-consent';
+import { AppDialog } from '@/design-system/ui';
 import { randomUUID } from 'expo-crypto';
 import { nativeNotificationVisits, type NotificationTap } from '@/push-open';
 import { firebasePush } from '@/push-platform';
@@ -15,7 +16,7 @@ import { PushSettingsProvider, usePushSettings } from '@/push-settings';
 import { foregroundPush } from '@/foreground-notifications';
 import { playHaptic } from '@/haptics';
 import { celebrateRound, localRoundCelebrations } from '@/local-round-celebrations';
-import { confirmRoundCompletion } from '@/round-celebration';
+import { confirmRoundCompletion } from '@/features/voting/round-celebration';
 import { DataProvider, SessionProvider, useSession } from '@/state';
 import { restoreCrashReporting } from '@/crash-reporting';
 import { cleanInterruptedDataExports } from '@/data-export-cache';
@@ -24,8 +25,8 @@ import { DiagnosticsProvider } from '@/diagnostics-settings';
 import { clearPicker, hasExplicitLaunchPath, interruptedPicker, recoveredPhoto } from '@/picker-recovery';
 import { RoundUploadProvider } from '@/round-upload';
 import { addNetworkStateListener } from 'expo-network';
-import { loadPhoneLibrary, syncReceipt } from '@/phone-templates';
-import { useColors } from '@/theme';
+import { loadPhoneLibrary, syncReceipt } from '@/features/templates/phone-templates';
+import { useColors } from '@/design-system/tokens';
 import { ActivityReadProvider } from '@/activity-read';
 
 function PushNavigation({ onTap }: { onTap: (tap: NotificationTap) => void }) {
@@ -196,7 +197,21 @@ function AppNavigation({ dark, backgroundColor }: { dark: boolean; backgroundCol
   );
 }
 
+const Gallery = __DEV__ && process.env.EXPO_PUBLIC_COMPONENT_GALLERY === 'true'
+  && Constants.expoConfig?.extra?.profile === 'local'
+  ? lazy(() => import('../dev/component-gallery'))
+  : null;
+
 export default function RootLayout() {
+  if (Gallery) {
+    return <GestureHandlerRootView style={styles.root}>
+      <Suspense fallback={null}><Gallery /></Suspense>
+    </GestureHandlerRootView>;
+  }
+  return <AppRoot />;
+}
+
+function AppRoot() {
   useEffect(cleanInterruptedDataExports, []);
   useEffect(() => { void restoreCrashReporting().catch(() => {}); }, []);
   const dark = useColorScheme() === 'dark';

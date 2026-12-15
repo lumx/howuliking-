@@ -16,12 +16,12 @@ jest.doMock('expo-router', () => ({
 jest.doMock('@/activity-read', () => ({ useMarkActivityAfterLoad: () => {} }));
 jest.doMock('@/api', () => ({ createApiConfiguration: () => ({}), isApiSessionCurrent: () => true }));
 jest.doMock('@/state', () => ({ useSession: () => ({ sessionId: fixture.signedOut ? undefined : 'owner' }) }));
-jest.doMock('@/components/done-button', () => ({ exitScreen: () => {} }));
+jest.doMock('@/features/navigation/done-button', () => ({ exitScreen: () => {} }));
 jest.doMock('@/settings-action', () => ({
   useSettingsAction: () => ({ perform: action => action() }), useSettingsStyles: () => ({}),
 }));
-jest.doMock('@/components/action-row', () => ({ ActionRow: props => { fixture.row = props; return null; } }));
-jest.doMock('@/components/ui', () => ({
+jest.doMock('@/design-system/ui', () => ({
+  ActionRow: props => { fixture.row = props; return null; },
   Notice: ({ message }) => { fixture.text.push(message); return null; },
   RowGroup: ({ children }) => children,
   ScrollScreen: ({ children }) => children, ScreenHeader: () => null,

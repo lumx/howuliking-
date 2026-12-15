@@ -29,7 +29,7 @@ jest.doMock("@/prepare-photo", () => {
   class PhotoPreparationError extends Error {}
   return { PhotoPreparationError };
 });
-jest.doMock("@/round-draft", () => ({ readRoundDraft: async () => JSON.parse(saved.get('draft') ?? 'null'), roundReceiptStorageKey: () => 'receipt', roundUploadStorageKey: () => 'job', draftPhoto: (id, name) => name && ({uri:'file:///' + name}), saveRoundDraft: (id, draft) => fixture.storage.setItem('draft', JSON.stringify(draft)), clearRoundDraft: () => fixture.storage.removeItem('draft'), clearPendingRoundUpload: () => fixture.storage.removeItem('job') }));
+jest.doMock("@/features/rounds/round-draft", () => ({ readRoundDraft: async () => JSON.parse(saved.get('draft') ?? 'null'), roundReceiptStorageKey: () => 'receipt', roundUploadStorageKey: () => 'job', draftPhoto: (id, name) => name && ({uri:'file:///' + name}), saveRoundDraft: (id, draft) => fixture.storage.setItem('draft', JSON.stringify(draft)), clearRoundDraft: () => fixture.storage.removeItem('draft'), clearPendingRoundUpload: () => fixture.storage.removeItem('job') }));
 jest.doMock("@/photo-uploads", () => {
   class PhotoProcessingError extends Error {}
   class RoundPhotoTransfers {

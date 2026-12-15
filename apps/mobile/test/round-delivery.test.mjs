@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deliveryOutcome, recipientsForRoundSend, sendRoundDraft } from '../src/round-delivery.ts';
+import { deliveryOutcome, recipientsForRoundSend, sendRoundDraft } from '../src/features/rounds/round-delivery.ts';
 
 const original = {
   photoName: 'saved-photo.jpg',

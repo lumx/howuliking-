@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import { useRouter } from 'expo-router';
 import { ActivityIndicator, Platform, Text, View } from 'react-native';
-import { ActionRow } from '@/components/action-row';
-import { exitScreen } from '@/components/done-button';
-import { Button, Divider, Notice, RowGroup, ScreenHeader, ScrollScreen, Segments, ToggleRow } from '@/components/ui';
+import { ActionRow, Button, Divider, Notice, RowGroup, ScreenHeader, ScrollScreen, Segments, ToggleRow } from '@/design-system/ui';
+import { exitScreen } from '@/features/navigation/done-button';
 import {
   hapticSettingsAvailable, loadHapticPreferences, previewHaptic, saveHapticPreference, useHapticPreferences,
   type HapticKind, type HapticStrength,
 } from '@/haptics';
 import { openPushSettings } from '@/push-platform';
 import { useSettingsStyles } from '@/settings-action';
-import { listRowInsets, spacing, themedStyles, typography } from '@/theme';
+import { listRowInsets, spacing, themedStyles, typography } from '@/design-system/tokens';
 
 const categories: readonly { key: HapticKind; label: string; tryLabel: string; preview: string }[] = [
   { key: 'upload', label: 'Photo uploads', tryLabel: 'Try upload haptic', preview: 'Photo upload preview' },

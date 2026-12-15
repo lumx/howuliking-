@@ -30,7 +30,7 @@ jest.doMock("expo-file-system", () => {
       list() { return [...fixture.files.keys()].filter(uri => uri.startsWith('file:///document/')).map(uri => new File(uri)); },
     } } };
 });
-jest.doMock("@/round-draft", () => {
+jest.doMock("@/features/rounds/round-draft", () => {
   function draftPhoto(owner, name) {
     if (!name) return;
     const file = new fixture.File('file:///document', 'round-' + owner + '-' + name);

@@ -1,0 +1,53 @@
+import { StyleSheet } from 'react-native';
+import { avatarColors, listRowInsets, radius, spacing, themedStyles, typography } from '@/design-system/tokens';
+import { iconButtonSize } from '@/design-system/ui';
+
+const eventRowGap = 10;
+
+export const useStyles = themedStyles((colors) => ({
+  pendingRow: { minHeight: 64, justifyContent: 'center' },
+  list: { flexGrow: 1, paddingBottom: spacing.md },
+  afterSearch: { marginBottom: spacing.sm },
+  daySection: { gap: spacing.sm },
+  dayHeading: { ...typography.caption, fontWeight: '700', color: colors.ink, marginBottom: spacing.xs },
+  pageFooter: { marginTop: spacing.md },
+  empty: { alignItems: 'center', gap: spacing.sm, padding: spacing.lg, backgroundColor: colors.paper, borderRadius: radius.surface },
+  emptyIcon: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.goldSurface, borderRadius: 28, marginBottom: spacing.xs },
+  emptyDetail: { ...typography.body, color: colors.muted, textAlign: 'center' },
+  emptyTitle: { ...typography.item, color: colors.ink, fontWeight: '600', textAlign: 'center' },
+  eventContainer: { flexDirection: 'row', alignItems: 'center' },
+  eventRow: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 68, paddingVertical: spacing.sm, ...listRowInsets, gap: eventRowGap },
+  eventRowWithAction: { paddingEnd: eventRowGap },
+  eventIndicator: { width: iconButtonSize, alignItems: 'center' },
+  eventAction: { marginEnd: listRowInsets.paddingHorizontal },
+  eventHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  unreadDot: { width: 7, height: 7, borderRadius: 4 },
+  visibleDot: { backgroundColor: colors.action },
+  eventAvatar: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: avatarColors.line,
+    backgroundColor: avatarColors.surface, alignItems: 'center', justifyContent: 'center' },
+  eventInitials: { fontSize: 15, color: avatarColors.ink, fontWeight: '800' },
+  eventTitle: { flexShrink: 1, fontSize: 16, lineHeight: 21, fontWeight: '700', letterSpacing: -0.45, color: colors.ink },
+  vote: { ...typography.caption, color: colors.onGold, fontWeight: '700', alignSelf: 'flex-start',
+    backgroundColor: colors.goldSurface, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: 6 },
+  eventDetail: { fontSize: 13, lineHeight: 18, color: colors.muted },
+  roundForeground: { flexDirection: 'row', alignItems: 'center', ...listRowInsets,
+    paddingVertical: spacing.sm, backgroundColor: colors.canvas },
+  roundLink: { ...StyleSheet.absoluteFill, borderRadius: radius.control },
+  roundHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm, rowGap: spacing.xs },
+  badge: { ...typography.caption, fontWeight: '600', color: colors.muted, backgroundColor: colors.inset,
+    marginStart: 'auto', overflow: 'hidden', borderRadius: radius.control, paddingHorizontal: spacing.sm, paddingVertical: 2 },
+  open: { color: colors.action, backgroundColor: colors.actionSoft },
+  average: { ...typography.caption, color: colors.brandGold, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  pressed: { backgroundColor: colors.actionSoft },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
+  title: { ...typography.item, color: colors.ink, flexShrink: 1 },
+  caption: { ...typography.caption, color: colors.muted },
+  count: { color: colors.ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  action: { ...typography.caption, color: colors.action, fontWeight: '600' },
+  thumbnail: {
+    width: 48, height: 48, borderRadius: radius.control, backgroundColor: colors.inset, overflow: 'hidden',
+    justifyContent: 'center', alignItems: 'center',
+  },
+  photo: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
+  swipe: { width: 84, gap: 4, alignItems: 'center', justifyContent: 'center', marginRight: spacing.xs, backgroundColor: colors.actionSoft },
+}));

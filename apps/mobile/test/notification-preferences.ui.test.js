@@ -16,10 +16,10 @@ jest.doMock("react-native", () => ({ AppState: { addEventListener: (_, listener)
       fixture.appState = listener;
       return { remove() { if (fixture.appState === listener) delete fixture.appState; } };
     }}, Text: ({children}) => { fixture.text?.push(children); return null; }, View: ({children}) => children, StyleSheet: { hairlineWidth: 1 } }));
-jest.doMock("@/components/account-screen", () => ({ AccountScreen: ({children}) => children }));
-jest.doMock("@/components/done-button", () => ({ exitScreen: () => {} }));
-jest.doMock("@/components/gallery-art", () => ({ GalleryBack: () => null }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/features/account/account-screen", () => ({ AccountScreen: ({children}) => children }));
+jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
+jest.doMock("@/design-system/icons/gallery-art", () => ({ GalleryBack: () => null }));
+jest.doMock("@/design-system/ui", () => {
   const { useEffect } = require("react");
   function useCaptured(key, props) {
       useEffect(() => {
@@ -43,7 +43,7 @@ jest.doMock("@/api", () => ({ api: {notificationPreferences: () => fixture.read(
 jest.doMock("@/push-platform", () => ({ openPushSettings: () => {}, pushEnabled: false }));
 jest.doMock("@/push-settings", () => ({ usePushSettings: () => ({state: fixture.phoneState ?? 'unavailable', sync: fixture.sync}) }));
 jest.doMock("@/state", () => ({ useSession: () => ({sessionId: 'session'}), useData: () => ({}) }));
-jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), spacing: {}, listRowInsets: {}, typography: {} }));
+jest.doMock("@/design-system/tokens", () => ({ themedStyles: () => () => ({}), spacing: {}, listRowInsets: {}, typography: {} }));
 const { default: Notifications } = require('../app/notifications.tsx');
 const defaults = { friendActivity: true, roundInvites: true, roundUpdates: true };
 

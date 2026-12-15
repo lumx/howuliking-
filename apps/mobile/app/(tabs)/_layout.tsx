@@ -1,7 +1,7 @@
 import { Redirect, Tabs, usePathname } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { MainTabBar } from '@/components/main-tab-bar';
-import { AccountLoadingScreen } from '@/components/account-loading-screen';
+import { MainTabBar } from '@/features/navigation/main-tab-bar';
+import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
 import { useSession } from '@/state';
 
 const screenOptions = { headerShown: false };

@@ -10,7 +10,7 @@ jest.doMock("@react-native-async-storage/async-storage", () => ({ __esModule: tr
       fixture.storage.set(key, value);
     },
   } }));
-jest.doMock("../src/components/safety-report-dialog", () => ({ SafetyReportDialog: props => { fixture.reportDialog = props; return null; } }));
+jest.doMock("../src/features/moderation/safety-report-dialog", () => ({ SafetyReportDialog: props => { fixture.reportDialog = props; return null; } }));
 jest.doMock("expo-router", () => {
   const { useEffect } = require("react");
   return { useFocusEffect: cb => useEffect(cb, [cb]), useRouter: () => fixture.router ?? {} };
@@ -71,25 +71,46 @@ jest.doMock("@howuliking/api-client", () => {
 });
 jest.doMock("@/api", () => ({ apiBaseUrl: "", createApiConfiguration: () => ({}), isApiSessionCurrent: () => fixture.currentSession !== false }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: () => undefined, describeApiError: error => ({ message: error.message, status: error.status }) }));
-jest.doMock("@/phone-templates", () => ({
+jest.doMock("@/features/templates/phone-templates", () => ({
   matchesPublicSnapshot: () => false,
   savePhoneCopy: (...args) => fixture.savePhoneCopy(...args),
   savePhoneSnapshot: (...args) => fixture.savePhoneSnapshot(...args),
   syncReceipt: (...args) => fixture.syncReceipt(...args),
 }));
 jest.doMock("@/use-directory", () => ({ templateRow: row => row }));
-jest.doMock("@/save-template", () => ({ copyOrRetryTemplate: () => {} }));
-jest.doMock("../src/components/ui", () => {
+jest.doMock("@/features/templates/save-template", () => ({ copyOrRetryTemplate: () => {} }));
+jest.doMock("../src/design-system/ui", () => {
   const { createElement } = require('react');
   const ButtonRow = ({ children }) => children, KeyboardLayout = ButtonRow, RowGroup = ButtonRow;
-  return { SearchField: ({ onChangeText, filter }) => {
+  return {
+    Dialog: ({children, onClose}) => {
+    fixture.done = onClose;
+    fixture.filterControls = children;
+    fixture.sorts?.clear();
+    return children;
+  },
+    ChoiceRow: ({label, onPress, disabled}) => {
+    fixture.sorts?.set(label, onPress);
+    fixture.sortAvailability?.set(label, !disabled);
+    return null;
+  },
+    FilterChipGroup: ({ inline, children }) => createElement(Fragment, null, inline, children), FilterChip: props => {
+    fixture.ratingChoices?.set(props.label, props);
+    return null;
+  },
+    TopicIcon: () => null, GalleryIcon: ({ name }) => {
+  fixture.icons?.add(name);
+  return null;
+},
+    StarPicker: ({ onChange, value }) => { fixture.rateTemplate = onChange; fixture.myRating = value; return null; },
+    SearchField: ({ onChangeText, filter }) => {
     fixture.query = onChangeText;
     fixture.filterSummary = filter?.summary;
     fixture.filter = filter?.onPress;
     fixture.filterButton = filter;
     return null;
     }, Divider: () => null, SectionHeading: ({ title }) => createElement(require('react-native').Text,
-      { accessibilityRole: 'header', dynamicTypeRamp: 'title3' }, title), ErrorState: () => null, Button: props => {
+      { accessibilityRole: 'header', dynamicTypeRamp: 'title3' }, title), ErrorState: () => null, LoadingState: () => null, Button: props => {
       if (props.label === 'Set as my default') fixture.saveDefault = props;
       if (props.label === 'Use template') fixture.useTemplate = props.onPress;
       if (props.label === 'Save to phone to rate') fixture.saveToRate = props.onPress;
@@ -113,12 +134,12 @@ jest.doMock("../src/components/ui", () => {
     }, useSelectionColors: () => ({}) };
 });
 jest.doMock("@/client-policy", () => ({ searchDebounceMs: 1 }));
-jest.doMock("../src/components/template-tags", () => ({ TagPicker: ({ onChange }) => { fixture.changeTags = onChange; return null; }, TemplateTags: () => null, templateTagLabel: id => id }));
-jest.doMock("../src/components/template-art", () => ({ TemplateCover: () => null, TemplateThumbnail: ({ template }) => {
+jest.doMock("../src/features/templates/template-tags", () => ({ TagPicker: ({ onChange }) => { fixture.changeTags = onChange; return null; }, TemplateTags: () => null, templateTagLabel: id => id }));
+jest.doMock("../src/features/templates/template-art", () => ({ TemplateCover: () => null, TemplateThumbnail: ({ template }) => {
     fixture.thumbnails?.add(template.id);
     return null;
   } }));
-jest.doMock("../src/components/listing-podium", () => {
+jest.doMock("../src/features/templates/listing-podium", () => {
   const { createElement, Fragment, useLayoutEffect } = require("react");
   function TemplateHighlight({template, position, detail, expanded, useCount, discovery, preview, children}) {
       if (preview) {
@@ -135,35 +156,13 @@ jest.doMock("../src/components/listing-podium", () => {
   return { templatePositions: [1, 2, 3], TemplatePreviewChevron: () => null, TemplateHighlight,
     templatePosterInk: (position, useCount) => position && (position !== 3 || useCount !== undefined) ? '#211E28' : undefined };
 });
-jest.doMock("../src/components/dialog", () => ({ Dialog: ({children, onClose}) => {
-    fixture.done = onClose;
-    fixture.filterControls = children;
-    fixture.sorts?.clear();
-    return children;
-  } }));
-jest.doMock("../src/components/action-row", () => ({ ChoiceRow: ({label, onPress, disabled}) => {
-    fixture.sorts?.set(label, onPress);
-    fixture.sortAvailability?.set(label, !disabled);
-    return null;
-  } }));
-jest.doMock("../src/components/filter-chip", () => ({
-  FilterChipGroup: ({ inline, children }) => createElement(Fragment, null, inline, children),
-  FilterChip: props => {
-    fixture.ratingChoices?.set(props.label, props);
-    return null;
-  } }));
-jest.doMock("../src/components/gallery-icon", () => ({ TopicIcon: () => null, GalleryIcon: ({ name }) => {
-  fixture.icons?.add(name);
-  return null;
-} }));
-jest.doMock("../src/components/star-score", () => ({ StarPicker: ({ onChange, value }) => { fixture.rateTemplate = onChange; fixture.myRating = value; return null; } }));
-jest.doMock("@/theme", () => {
+jest.doMock("@/design-system/tokens", () => {
   const bannerInk = '#211b2b', spacing = { sm: 8, md: 16, lg: 24 }, listRowInsets = { paddingHorizontal: spacing.sm },
     radius = { control: 10 }, typography = { caption: { lineHeight: 19 } }, useColors = () => ({}), themedStyles = factory => () => factory(useColors());
   return { bannerInk, spacing, listRowInsets, radius, typography, useColors, themedStyles };
 });
 
-const { DirectoryBrowser, ListingCard } = require('../src/components/template-discovery.tsx');
+const { DirectoryBrowser, ListingCard } = require('../src/features/templates/template-discovery.tsx');
 const listing = { id: 'a', shareId: 'a', name: 'Karaoke', author: 'singer', questionCount: 1,
   ratingCount: 0, starSum: 0, useCount: 0, tagIds: [], saved: true, listed: true };
 const template = { listing, questions: ['Sound?'] };

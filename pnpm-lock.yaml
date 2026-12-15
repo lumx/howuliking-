@@ -179,7 +179,11 @@ overrides:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      pngjs:
+        specifier: 3.4.0
+        version: 3.4.0
 
   apps/mobile:
     dependencies:

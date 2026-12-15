@@ -73,6 +73,7 @@ moderation_verify() {
 
 mobile_verify() {
     python3 scripts/export-ui-icons.py --check
+    node --test scripts/mobile-visual.test.mjs
     pnpm typecheck
     pnpm --filter @howuliking/mobile lint
     pnpm --filter @howuliking/mobile test

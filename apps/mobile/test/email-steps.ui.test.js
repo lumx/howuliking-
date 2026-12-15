@@ -8,11 +8,12 @@ jest.doMock("expo-router", () => {
   return { useRouter: () => router, useNavigation: () => ({ isFocused: () => true }), useLocalSearchParams: () => fixture.params };
 });
 jest.doMock("react-native", () => ({ Text: () => null, TextInput: null }));
-jest.doMock("@/components/account-screen", () => ({ AccountScreen: ({ children }) => children }));
-jest.doMock("@/components/done-button", () => ({ exitScreen: () => {} }));
-jest.doMock("@/components/gallery-art", () => ({ GalleryBack: () => null }));
-jest.doMock("@/components/step-list", () => ({ StepList: props => { fixture.progress = props; return null; } }));
-jest.doMock("@/components/ui", () => ({ ActionFooter: ({ children }) => children, ScrollScreen: ({ children }) => children, ScreenHeader: () => null, Notice: () => null, TextField: props => { fixture.address = props; return null; }, VerificationCodeField: props => { fixture.code = props; return null; }, Button: props => { fixture.actions.set(props.label, props.onPress); return null; } }));
+jest.doMock("@/features/account/account-screen", () => ({ AccountScreen: ({ children }) => children }));
+jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => {} }));
+jest.doMock("@/design-system/icons/gallery-art", () => ({ GalleryBack: () => null }));
+jest.doMock("@/design-system/ui", () => ({
+    StepList: props => { fixture.progress = props; return null; },
+    ActionFooter: ({ children }) => children, ScrollScreen: ({ children }) => children, ScreenHeader: () => null, Notice: () => null, TextField: props => { fixture.address = props; return null; }, VerificationCodeField: props => { fixture.code = props; return null; }, Button: props => { fixture.actions.set(props.label, props.onPress); return null; } }));
 jest.doMock("@/api-errors", () => ({ describeApiError: async error => ({ message: error.message }) }));
 jest.doMock("@/state", () => {
   class CodeVerificationError extends Error {}
@@ -21,7 +22,7 @@ jest.doMock("@/state", () => {
   ;
   return { useSession: () => fixture.session, CodeVerificationError, AuthError };
 });
-jest.doMock("@/theme", () => ({ spacing: {}, typography: {}, themedStyles: () => () => ({}) }));
+jest.doMock("@/design-system/tokens", () => ({ spacing: {}, typography: {}, themedStyles: () => () => ({}) }));
 
 const { default: EmailSettings } = require('../app/settings/email.tsx');
 

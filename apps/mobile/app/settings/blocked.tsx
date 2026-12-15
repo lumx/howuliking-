@@ -5,14 +5,16 @@ import { addNetworkStateListener } from 'expo-network';
 import { PeopleApi, ResponseError } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
 import { accessDenialStatus, describeApiError, writeOutcomeUncertain } from '@/api-errors';
-import { AccountScreen } from '@/components/account-screen';
-import { Dialog } from '@/components/dialog';
-import { exitScreen } from '@/components/done-button';
-import { ProfileAvatar } from '@/components/profile-avatar';
-import { Button, Card, Divider, KeyboardLayout, Notice, Screen, ScreenHeader, SearchEmpty, SearchField } from '@/components/ui';
+import { AccountScreen } from '@/features/account/account-screen';
+import {
+  Button, Card, Dialog, Divider, KeyboardLayout, Notice, Screen, ScreenHeader, SearchEmpty,
+  SearchField,
+} from '@/design-system/ui';
+import { exitScreen } from '@/features/navigation/done-button';
+import { ProfileAvatar } from '@/features/profile/profile-avatar';
 import { useSettingsStyles } from '@/settings-action';
 import { useSession } from '@/state';
-import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/theme';
+import { listRowInsets, spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
 import { PageControls, useDirectory } from '@/use-directory';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 

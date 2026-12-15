@@ -15,15 +15,16 @@ jest.doMock("react-native", () => {
         sections.flatMap(({ data }) => data.map(item => createElement(Fragment, { key: item.id }, renderItem({ item })))));
     } };
 });
-jest.doMock("@/components/action-row", () => ({ ChoiceRow: props => { fixture.rows.set(props.label, props); return null; } }));
-jest.doMock("@/components/profile-avatar", () => ({ ProfileAvatar: () => null }));
-jest.doMock("@/components/ui", () => ({ Button: () => null, Divider: () => null, SearchEmpty: () => null, SearchField: () => null }));
+jest.doMock("@/features/profile/profile-avatar", () => ({ ProfileAvatar: () => null }));
+jest.doMock("@/design-system/ui", () => ({
+    ChoiceRow: props => { fixture.rows.set(props.label, props); return null; },
+    Button: () => null, Divider: () => null, SearchEmpty: () => null, SearchField: () => null }));
 jest.doMock("@/api", () => ({ api: {} }));
 jest.doMock("@/use-directory", () => ({ useDirectory: kind => ({ items: kind === "groups" ? fixture.groups : [] }), PageControls: () => null }));
 jest.doMock("@/state", () => ({ useSession: () => ({ sessionId: "session" }), useData: () => ({}) }));
-jest.doMock("@/theme", () => ({ spacing: {}, typography: {}, themedStyles: () => () => ({}), useColors: () => ({}) }));
+jest.doMock("@/design-system/tokens", () => ({ spacing: {}, typography: {}, themedStyles: () => () => ({}), useColors: () => ({}) }));
 
-const { AudienceCount, RecipientPicker } = require('../src/components/recipient-picker.tsx');
+const { AudienceCount, RecipientPicker } = require('../src/features/rounds/recipient-picker.tsx');
 
 test('the audience count shows available room whenever it is known', async () => {
   const cases = [

@@ -1,7 +1,7 @@
 import { expect, test } from '@jest/globals';
 import { MediaApi, ResponseError, VotingApi } from '@howuliking/api-client';
 import { describeApiError } from '@/api-errors';
-import { requiresAudienceReview } from '@/round-delivery';
+import { requiresAudienceReview } from '@/features/rounds/round-delivery';
 import examples from '../../../scripts/fixtures/round-api.json';
 import { scriptedApi } from './scripted-fetch';
 

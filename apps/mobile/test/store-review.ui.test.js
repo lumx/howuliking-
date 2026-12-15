@@ -9,8 +9,8 @@ jest.doMock('expo-router', () => ({
   useFocusEffect: () => {},
   useLocalSearchParams: () => fixture.params,
 }));
-jest.doMock('@/components/account-loading-screen', () => ({}));
-jest.doMock('@/components/ui', () => ({
+jest.doMock('@/features/account/account-loading-screen', () => ({}));
+jest.doMock('@/design-system/ui', () => ({
   ActionFooter: ({ children }) => children,
   ScrollScreen: ({ children }) => children,
   Header: props => { fixture.title = props.title; return null; },

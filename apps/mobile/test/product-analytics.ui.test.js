@@ -16,9 +16,10 @@ jest.doMock("@howuliking/api-client", () => {
 });
 jest.doMock("@/api", () => ({ createApiConfiguration: ()=>({}), isApiSessionCurrent: ()=>true }));
 jest.doMock("@/state", () => ({ useSession: ()=>({sessionId:"session",sessionAccountId:"voter"}) }));
-jest.doMock("@/components/ui", () => ({ Button: ()=>null, Notice: ()=>null }));
-jest.doMock("@/components/dialog", () => ({ AppDialog: ()=>null }));
-jest.doMock("@/theme", () => ({ themedStyles: ()=>()=>({}), typography: {} }));
+jest.doMock("@/design-system/ui", () => ({
+    AppDialog: ()=>null,
+    Button: ()=>null, Notice: ()=>null }));
+jest.doMock("@/design-system/tokens", () => ({ themedStyles: ()=>()=>({}), typography: {} }));
 const fixture = { api: {}, storage: {} };
 const { ProductAnalyticsProvider, useProductAnalytics } = require('../src/product-analytics.tsx');
 const mount = () => mountProvider(ProductAnalyticsProvider, useProductAnalytics);

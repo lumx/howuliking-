@@ -1,10 +1,11 @@
 import { type ComponentRef, useRef, useState } from 'react';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Text, TextInput } from 'react-native';
-import { AccountScreen } from '@/components/account-screen';
-import { exitScreen } from '@/components/done-button';
-import { StepList } from '@/components/step-list';
-import { ActionFooter, Button, ScreenHeader, Notice, ScrollScreen, TextField, VerificationCodeField } from '@/components/ui';
+import { AccountScreen } from '@/features/account/account-screen';
+import { exitScreen } from '@/features/navigation/done-button';
+import {
+  ActionFooter, Button, Notice, ScreenHeader, ScrollScreen, StepList, TextField, VerificationCodeField,
+} from '@/design-system/ui';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
 

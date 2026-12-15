@@ -36,12 +36,12 @@ jest.mock('@/settings-action', () => ({
   useSettingsAction: () => ({ busy: false, perform: action => action() }),
   useSettingsStyles: () => ({ detail: {} }),
 }));
-jest.mock('@/theme', () => ({ useColors: () => ({}) }));
+jest.mock('@/design-system/tokens', () => ({ useColors: () => ({}) }));
 jest.mock('@/data-export-cache', () => ({
   withDataExportFile: callback => callback({ uri: 'cache://data.zip', writableStream: () => ({}) }),
 }));
-jest.mock('@/components/done-button', () => ({}));
-jest.mock('@/components/ui', () => {
+jest.mock('@/features/navigation/done-button', () => ({}));
+jest.mock('@/design-system/ui', () => {
   const { createElement } = require('react');
   const { Pressable, Text } = require('react-native');
   return {

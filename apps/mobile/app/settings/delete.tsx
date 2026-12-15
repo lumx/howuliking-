@@ -2,12 +2,14 @@ import { isReviewAddress, validReviewPassword } from '@/store-review';
 import { type ComponentRef, useCallback, useRef, useState } from 'react';
 import { Redirect, useNavigation, useRouter } from 'expo-router';
 import { ActivityIndicator, Keyboard, Text, type TextInput } from 'react-native';
-import { Dialog } from '@/components/dialog';
-import { exitScreen } from '@/components/done-button';
-import { ActionFooter, Button, ButtonRow, ErrorState, FormSection, ScreenHeader, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
+import {
+  ActionFooter, Button, ButtonRow, Dialog, ErrorState, FormSection, Notice, ScreenHeader, ScrollScreen,
+  VerificationCodeField,
+} from '@/design-system/ui';
+import { exitScreen } from '@/features/navigation/done-button';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { CodeVerificationError, useSession } from '@/state';
-import { useColors } from '@/theme';
+import { useColors } from '@/design-system/tokens';
 import { useDataExport } from '@/use-data-export';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 

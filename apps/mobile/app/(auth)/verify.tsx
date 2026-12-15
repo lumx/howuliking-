@@ -2,8 +2,8 @@ import { isReviewAddress, validReviewPassword } from '@/store-review';
 import type { TextInput } from 'react-native';
 import { type ComponentRef, useCallback, useRef, useState } from 'react';
 import { Redirect, useRouter, useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
-import { AccountLoadingScreen } from '@/components/account-loading-screen';
-import { ActionFooter, Button, Header, Notice, ScrollScreen, VerificationCodeField } from '@/components/ui';
+import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
+import { ActionFooter, Button, Header, Notice, ScrollScreen, VerificationCodeField } from '@/design-system/ui';
 import { CodeVerificationError, isAuthRateLimit, type AuthMode, useSession } from '@/state';
 import { testIds } from '@/test-ids';
 

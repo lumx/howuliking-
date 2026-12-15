@@ -4,7 +4,7 @@ import { randomUUID } from 'expo-crypto';
 import type { Score } from '@howuliking/api-client';
 import { api, newIdempotencyKey, type Group, type Person, type Template } from '@/api';
 import { pendingGroupAttempts } from '@/group-attempt';
-import type { RoundDraft } from '@/round-draft';
+import type { RoundDraft } from '@/features/rounds/round-draft';
 import { createDemoPublishedRound, currentDemoRound, demoPeople, submitDemoBallot, type DemoRoundEntry } from './demo-data.ts';
 import { initialDemoPreferences, type DemoPreference } from './demo-store.ts';
 import { demoMode, demoStore } from './demo-runtime';

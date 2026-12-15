@@ -4,16 +4,15 @@ import { useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-
 import { CommonActions } from 'expo-router/react-navigation';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { apiBaseUrl, termsVersion } from '@/api';
-import { AccountScreen } from '@/components/account-screen';
-import { ActionRow } from '@/components/action-row';
-import { TermsConsent } from '@/components/terms-consent';
-import { ActionFooter, Button, Divider, Notice, RowGroup, ScreenHeader, ScrollScreen } from '@/components/ui';
+import { AccountScreen } from '@/features/account/account-screen';
+import { ActionFooter, ActionRow, Button, Divider, Notice, RowGroup, ScreenHeader, ScrollScreen } from '@/design-system/ui';
+import { TermsConsent } from '@/features/account/terms-consent';
 import { crashReportingAvailable } from '@/crash-reporting';
 import { hapticSettingsAvailable } from '@/haptics';
 import { useProductAnalytics } from '@/product-analytics';
 import { useSession } from '@/state';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
-import { spacing } from '@/theme';
+import { spacing } from '@/design-system/tokens';
 import { useFocusedActionScope } from '@/use-focused-action-scope';
 
 export default function Settings() {

@@ -13,7 +13,7 @@ jest.doMock("@howuliking/api-client", () => {
   class ResponseError extends Error {}
   return { ResponseError };
 });
-const { createOrRetryTemplate, copyOrRetryTemplate } = require('../src/save-template.ts');
+const { createOrRetryTemplate, copyOrRetryTemplate } = require('../src/features/templates/save-template.ts');
 const { ResponseError } = require('@howuliking/api-client');
 
 test('an edited retry recovers the original create and updates it once', async () => {
@@ -95,7 +95,7 @@ test('an edited retry keeps a second phone’s committed edit when the first cre
   const client = { async createTemplate() {
     return { id: 'first', editRevision: 2, name: 'Other phone', questions: ['Sound'] };
   }, async saveTemplate() { assert.fail('attempted to overwrite a newer edit'); } };
-  const { TemplateEditConflict } = require('../src/save-template.ts');
+  const { TemplateEditConflict } = require('../src/features/templates/save-template.ts');
   const attempt = { current: { input: first, key: 'lost-response' } };
   await assert.rejects(createOrRetryTemplate(client, { ...first, name: 'My edit' }, attempt), TemplateEditConflict);
   assert.equal(attempt.current.id, 'first');

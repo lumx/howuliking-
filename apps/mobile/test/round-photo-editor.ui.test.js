@@ -7,23 +7,25 @@ import { mountProvider } from './mount-provider';
 
 jest.doMock("react-native", () => ({ View: ({children}) => children, Text: () => null, StyleSheet: {hairlineWidth:1}, Pressable: () => null, Keyboard: {dismiss() {}} }));
 jest.doMock("react-native-gesture-handler", () => ({ GestureDetector: ({children}) => children, usePanGesture: handlers => { fixture.pan = handlers; }, usePinchGesture: handlers => { fixture.pinch = handlers; }, useRotationGesture: handlers => { fixture.twist = handlers; }, useTapGesture: handlers => { fixture.tap = handlers; }, useExclusiveGestures: () => ({}), useSimultaneousGestures: () => ({}) }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/design-system/ui", () => {
   const Button = props => { fixture.buttons.set(props.accessibilityLabel ?? props.label, props); return null; },
       IconButton = Button, Input = props => { fixture.input = props; return null; },
       RowGroup = ({children}) => children,
       Segments = ({options,onChange}) => { fixture.segments.set(options[0].key, onChange); return null; },
       useSelectionColors = () => ({}), useContentWidth = () => ({availableWidth:360,textWidth:360});
-  return { Button, IconButton, Input, RowGroup, Segments, useSelectionColors, useContentWidth };
+  return {
+    Dialog: ({children}) => children,
+    ChoiceRow: () => null,
+    useKeyboardVisible: () => false,
+    Button, IconButton, Input, RowGroup, Segments, useSelectionColors, useContentWidth };
 });
-jest.doMock("@/components/photo-framing-editor", () => ({ usePhotoSize: () => ({dimensions: {width:1200,height:800}}), CropPreview: props => { fixture.previews.push(props); return null; } }));
-jest.doMock("@/components/dialog", () => ({ Dialog: ({children}) => children }));
-jest.doMock("@/components/action-row", () => ({ ChoiceRow: () => null }));
+jest.doMock("@/features/photos/crop-preview", () => ({ usePhotoSize: () => ({dimensions: {width:1200,height:800}}), CropPreview: props => { fixture.previews.push(props); return null; } }));
 jest.doMock("@/render-photo-overlays", () => ({ photoOverlayAt: (layers, _, point) => layers.findLast(layer =>
       Math.hypot(layer.x - point.x, layer.y - point.y) < 0.06) }));
-jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), spacing: {}, radius: {}, typography: {} }));
+jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), spacing: {}, radius: {}, typography: {} }));
 jest.doMock("expo-crypto", () => ({ randomUUID: jest.requireActual("node:crypto").randomUUID }));
 
-const { RoundPhotoEditor } = require('../src/components/round-photo-editor.tsx');
+const { RoundPhotoEditor } = require('../src/features/rounds/round-photo-editor.tsx');
 const frame = centeredPhotoFrame('fixture', 'wide');
 
 async function open() {
@@ -146,4 +148,18 @@ test('caption changes save inline and a pinch, twist and drag manipulate the sel
   assert.equal(changed.layers[0].scale, 1.5);
   assert.equal(changed.layers[0].rotation, 30);
   assert.deepEqual(fixture.interaction, [true, false]);
+});
+
+test('Undo appears when caption editing makes a change and reverts the entire edit', async () => {
+  await open();
+  await click('Add text to photo');
+  assert.equal(fixture.buttons.has('Undo photo edit'), false);
+  await act(async () => fixture.input.onChangeText('One'));
+  assert.ok(fixture.buttons.has('Undo photo edit'));
+  await act(async () => fixture.input.onChangeText('One more'));
+  const undo = fixture.buttons.get('Undo photo edit');
+  fixture.buttons.clear();
+  await act(async () => undo.onPress());
+  assert.deepEqual(fixture.committed.at(-1).layers, []);
+  assert.equal(fixture.buttons.has('Undo photo edit'), false);
 });

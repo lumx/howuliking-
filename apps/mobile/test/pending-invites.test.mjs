@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pendingInvites } from '../src/pending-invites.ts';
+import { pendingInvites } from '../src/features/rounds/pending-invites.ts';
 
 function device() {
   const values = new Map();

@@ -24,24 +24,25 @@ jest.doMock("react-native-gesture-handler", () => {
 });
 jest.doMock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({left: 0, right: 0}) }));
 jest.doMock("react-native-svg", () => ({ __esModule: true, default: ({children}) => children, Path: ({d, stroke}) => { if (stroke) fixture.outline = d; return null; } }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/design-system/ui", () => {
   const Screen = ({children}) => children, ActionFooter = Screen, ButtonRow = Screen, RowGroup = Screen,
       Header = () => null, Notice = () => null,
       Segments = ({options, onChange}) => { fixture.segments.set(options[0].key, onChange); return null; },
       useContentWidth = () => ({availableWidth: 358}), useFooterLayout = () => ({scrollFooter: false}),
       useSelectionColors = () => ({fill: '#FFF'});
-  return { Screen, ActionFooter, ButtonRow, RowGroup, Header, Notice, Segments, useContentWidth, useFooterLayout, useSelectionColors, Button: props => { fixture.buttons.set(props.label, props); return null; } };
+  return {
+    ChoiceRow: () => null,
+    Dialog: ({children}) => children, DialogPrompt: props => { fixture.prompt = props; return null; },
+    Screen, ActionFooter, ButtonRow, RowGroup, Header, Notice, Segments, useContentWidth, useFooterLayout, useSelectionColors, Button: props => { fixture.buttons.set(props.label, props); return null; } };
 });
 jest.doMock("@shopify/react-native-skia", () => ({ Canvas: ({children}) => children, Picture: () => null }));
 jest.doMock("expo-crypto", () => ({ randomUUID: () => "layer" }));
-jest.doMock("@/components/action-row", () => ({ ChoiceRow: () => null }));
-jest.doMock("@/components/dialog", () => ({ Dialog: ({children}) => children, DialogPrompt: props => { fixture.prompt = props; return null; } }));
-jest.doMock("@/components/gallery-art", () => ({ GalleryBack: () => null, Sticker: () => null }));
+jest.doMock("@/design-system/icons/gallery-art", () => ({ GalleryBack: () => null, Sticker: () => null }));
 jest.doMock("@/render-photo-overlays", () => ({ photoOverlayPicture: () => ({dispose() {}}), photoOverlayAt: (layers, _, point) => layers.find(l => Math.hypot(l.x - point.x, l.y - point.y) < 0.02) }));
-jest.doMock("@/components/photo-progress-bar", () => ({ PhotoProgressBar: () => null }));
-jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), radius: {}, spacing: {md: 16}, typography: {} }));
+jest.doMock("@/features/photos/photo-progress-bar", () => ({ PhotoProgressBar: () => null }));
+jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), radius: {}, spacing: {md: 16}, typography: {} }));
 
-const { PhotoFramingEditor } = require('../src/components/photo-framing-editor.tsx');
+const { PhotoFramingEditor } = require('../src/features/photos/photo-framing-editor.tsx');
 const initialFrame = centeredPhotoFrame('fixture', 'wide');
 const twist = Math.PI / 18;
 globalThis.requestAnimationFrame = () => { throw new Error('Expected the test frame scheduler'); };

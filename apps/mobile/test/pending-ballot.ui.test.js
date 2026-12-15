@@ -15,7 +15,7 @@ jest.doMock("expo-secure-store", () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1, get
 jest.doMock("../src/ballot-erasure", () => ({ eraseAccountBallots: globalThis.ballotFixture.erase }));
 
 const { clearPendingBallot, clearPendingBallots, pendingBallotStorageKey, readPendingBallot, savePendingBallot } =
-  require('../src/pending-ballot.ts');
+  require('../src/features/voting/pending-ballot.ts');
 
 const scores = [{ questionId: 'question', score: 0 }];
 

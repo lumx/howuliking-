@@ -3,20 +3,18 @@ import { cloneElement, memo, useCallback, useState, type ComponentProps, type Re
 import { Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { CommonActions } from 'expo-router/react-navigation';
-import { FeedList } from '@/components/feed-cards';
-import { FeedFilters } from '@/components/feed-filters';
+import { FeedList } from '@/features/feed/feed-cards';
+import { FeedFilters } from '@/features/feed/feed-filters';
 import { defaultHomeFilters, feedViews, homeFilterSummary, type HomeFilters, type HomeView } from '@/home-filters';
-import { Bulletin, IconSticker, Wordmark } from '@/components/gallery-art';
-import { GalleryIcon } from '@/components/gallery-icon';
-import { ActionRow } from '@/components/action-row';
-import { Button, Card, IconButton, KeyboardLayout, Notice, Screen, Segments } from '@/components/ui';
+import { Bulletin, IconSticker, Wordmark } from '@/design-system/art';
+import { ActionRow, Button, Card, GalleryIcon, IconButton, KeyboardLayout, Notice, Screen, Segments } from '@/design-system/ui';
 import { roundPhotoProgress, useRoundUpload } from '@/round-upload';
-import { PhotoProgressBar } from '@/components/photo-progress-bar';
-import { readRoundDraft, type RoundDraft } from '@/round-draft';
+import { PhotoProgressBar } from '@/features/photos/photo-progress-bar';
+import { readRoundDraft, type RoundDraft } from '@/features/rounds/round-draft';
 import { useSession } from '@/state';
 import { useHomeFeed } from '@/use-home-feed';
 import { useDirectory } from '@/use-directory';
-import { radius, spacing, themedStyles, typography, useColors } from '@/theme';
+import { radius, spacing, themedStyles, typography, useColors } from '@/design-system/tokens';
 import { testIds } from '@/test-ids';
 import { useActivityRead, useActivityUnreadCount } from '@/activity-read';
 

@@ -3,13 +3,13 @@ import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import Constants from 'expo-constants';
 import { Redirect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { AppState, Linking, Text, TextInput } from 'react-native';
-import { ActionFooter, Button, ErrorState, Header, Notice, ScrollScreen, TextField } from '@/components/ui';
-import { AccountLoadingScreen } from '@/components/account-loading-screen';
-import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
-import { exitScreen } from '@/components/done-button';
+import { ActionFooter, Button, ErrorState, Header, Notice, ScrollScreen, TextField } from '@/design-system/ui';
+import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
+import { GalleryBack, IdentityPoster } from '@/design-system/art';
+import { exitScreen } from '@/features/navigation/done-button';
 import { crashReportingAvailable } from '@/crash-reporting';
 import { isAuthRateLimit, registrationAvailable, type AuthMode, useSession } from '@/state';
-import { themedStyles, spacing, typography } from '@/theme';
+import { themedStyles, spacing, typography } from '@/design-system/tokens';
 import { apiBaseUrl } from '@/api';
 import { testIds } from '@/test-ids';
 

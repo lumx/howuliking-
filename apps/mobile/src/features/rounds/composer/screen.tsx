@@ -1,0 +1,283 @@
+import { Linking, Text, View } from 'react-native';
+import { Redirect } from 'expo-router';
+import { ActionFooter, Button, Dialog, Divider, ErrorState, LoadingState, FieldError, Header, KeyboardLayout, Notice, Screen, ScreenHeader, ScrollScreen, SectionHeading } from '@/design-system/ui';
+import { AccountLoadingScreen } from '@/features/account/account-loading-screen';
+import { DoneButton, exitScreen } from '@/features/navigation/done-button';
+import { QuestionEditor } from '@/features/rounds/question-editor';
+import { AudienceCount, RecipientPicker } from '@/features/rounds/recipient-picker';
+import { RoundSendFooter } from '@/features/rounds/round-send-footer';
+import { useSession } from '@/state';
+import { audienceChanged, deliveryUnconfirmed } from '@/features/rounds/round-delivery';
+import { testIds } from '@/test-ids';
+import { RoundPhotoEditor } from '@/features/rounds/round-photo-editor';
+import { RoundDeadlineField } from '@/features/rounds/round-deadline-field';
+import { useStyles } from './styles';
+import { SentRound } from './sent-round';
+import { MomentFields, MomentPreview, DraftPhotoPreview } from './moment';
+import { useRoundComposer } from './use-round-composer';
+import { reviewDraft } from './draft-review';
+import { roundActions } from './round-actions';
+import { PendingSend } from './pending-send';
+
+const rejectedTextMessage = 'Edit the title or questions. Avoid threats, abuse and ranking people by their looks.';
+
+export default function NewRound() {
+  const { user, loading, sessionError } = useSession();
+  if (loading) return <AccountLoadingScreen />;
+  if (sessionError) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/new-round' } }} />;
+  if (!user) return <Redirect href={{ pathname: '/(auth)/sign-in', params: { redirect: '/new-round' } }} />;
+  if (!user.username) return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { redirect: '/new-round' } }} />;
+  return <RoundComposer key={user.id} accountId={user.id} />;
+}
+
+function RoundComposer({ accountId }: { accountId: string }) {
+  const styles = useStyles();
+  const state = useRoundComposer(accountId);
+  const {
+    router, selection, sessionId, demoMode, background, draft,
+    choosingAudience, setChoosingAudience, audienceFooterLayout, showMomentErrors,
+    deadlineError, setDeadlineError, showQuestionErrors, showAudienceError,
+    setShowAudienceError, editor, titleField, captionField, audience, audienceState,
+    audienceIssue, remaining, checkAudience, loadFailed, retryLoad, retrySave,
+    saveFailed, stage, sendError, directReceipt, setDirectReceipt, photoError, setPhotoError,
+    unsavedPhoto, photoEditor, collapsePhoto, photoGesturing, setPhotoGesturing,
+    preparingPhoto, returnFromQuestions,
+    templateUnresolved, publishPending, update, closeAudience, updatePhotoEdits,
+    pickPhoto,
+  } = state;
+
+  if (!draft || background.loading) {
+    return (
+      <ScrollScreen accent="newRound" mainAccent>
+        <Header mainBanner banner="newRound" title="New round" right={<DoneButton label="Close" />} />
+        {background.loading && background.progress?.error ? <ErrorState message={background.progress.error}
+          action={{ label: 'Retry loading upload', onPress: background.retry }} />
+          : loadFailed ? <ErrorState message="Couldn’t open the saved draft."
+          action={{ label: 'Retry loading draft', onPress: retryLoad }} /> : <LoadingState message="Loading draft…" />}
+      </ScrollScreen>
+    );
+  }
+
+  const review = reviewDraft(draft, state);
+  const {
+    title, questions, friendIds, groupIds, step, sourcePhoto, displayedPhoto, displayedThumb,
+    missingSavedPhoto, photoIssue, titleIssue, closingIssue, canPreview, busy, replacePhoto,
+    retryUpload, hasRecipients,
+  } = review;
+  const {
+    validateMoment, editQuestions, finishEditingQuestions, editAsTemplate, openAudience, publish,
+    finishBackgroundDraft,
+  } = roundActions(draft, state, review);
+
+  const sentId = directReceipt?.id ?? (background.showReceipt ? background.roundId : undefined);
+  if (sentId) return <SentRound key={sentId} id={sentId} title={directReceipt?.title ?? background.roundTitle}
+    sessionId={demoMode ? undefined : sessionId} demoInvited={directReceipt?.demoInvited}
+    onExit={() => { setDirectReceipt(undefined); background.clearResult(); }} />;
+  if (background.pending) return <PendingSend draft={draft} state={state} review={review}
+    finishBackgroundDraft={finishBackgroundDraft} />;
+
+  const header = <ScreenHeader mainBanner={step === 'moment'} banner={draft.publishPending ? undefined : 'newRound'}
+    title={draft.publishPending ? 'Delivery unconfirmed' : step === 'send' ? title : 'New round'}
+    back={{ disabled: busy, onPress: () => exitScreen(router) }} />;
+  const retryPhotoSave = photoError?.next === 'retry' ? unsavedPhoto : undefined;
+  const photoNoticeAction = retryPhotoSave ? { label: 'Retry saving photo', onPress: () => pickPhoto(false, retryPhotoSave) }
+    : photoError?.next === 'settings' ? { label: 'Open Settings', onPress: () => {
+      void Linking.openSettings().catch(() => {
+        setPhotoError({ message: 'Couldn’t open Settings. Open your device settings or choose a photo from your library.', next: 'settings' });
+      });
+    } } : undefined;
+  const photoFeedback = preparingPhoto
+    ? <Text accessibilityLiveRegion="polite" style={styles.note}>Saving photo to draft…</Text>
+    : photoError ? <Notice message={photoError.message} action={photoNoticeAction} /> : null;
+  const saveWarning = saveFailed ? <Notice message="Couldn’t save your latest edits. Keep this screen open and try again."
+    action={busy ? undefined : { label: 'Retry saving draft', onPress: retrySave }} /> : null;
+  const { dialog, keepQuestions, replaceQuestions, retryTemplate, templateFailed } = selection;
+  const templateDialog = dialog && (
+    <Dialog title="Replace questions?" onClose={keepQuestions}>
+      <Text style={styles.note}>Use the questions from {dialog.title} in this draft?</Text>
+      <Button label="Replace questions" onPress={replaceQuestions} />
+      <Button label="Keep draft questions" variant="secondary" onPress={keepQuestions} />
+    </Dialog>
+  );
+  const templateStatus = templateUnresolved && !draft.publishPending ? templateFailed ? <>
+    <Notice message="Couldn’t open this template."
+      action={busy ? undefined : { label: 'Retry', onPress: retryTemplate }} />
+    <Button label="Keep draft questions" variant="secondary" disabled={busy} onPress={keepQuestions} />
+  </> : <LoadingState message="Loading template…" /> : null;
+
+  if (step === 'questions') {
+    return <Screen accent="newRound">
+      <QuestionEditor ref={editor} showErrors={showQuestionErrors} draft={draft} disabled={busy} onChange={update}
+        header={<>
+          {header}
+          {saveWarning}
+          <View style={styles.questionsSection}>
+            <Text accessibilityRole="header" style={styles.heading}>Questions</Text>
+            {draft.textRejected ? <Notice message={rejectedTextMessage} /> : null}
+            {templateStatus}
+            <Button label="Use a template" icon="documents-outline" variant="secondary" disabled={busy} onPress={() => router.push({ pathname: '/templates', params: { picker: '1' } })} />
+          </View>
+        </>}
+        footer={<>
+          {canPreview
+            ? <Button label="Preview and send" disabled={busy} onPress={() => finishEditingQuestions('send')} />
+            : <Button label="Back to moment" disabled={busy} onPress={() => finishEditingQuestions('moment')} />}
+          {canPreview && returnFromQuestions.current === 'moment' && <Button label="Back to round details"
+            variant="ghost" disabled={busy} onPress={() => finishEditingQuestions('moment')} />}
+          <Button label="Save as template" variant="secondary" disabled={busy || !sessionId} onPress={editAsTemplate} />
+        </>}
+      />
+      {templateDialog}
+    </Screen>;
+  }
+
+  const sendLabel = draft.publishPending ? 'Check delivery' : draft.audienceReviewRequired ? 'Review audience'
+    : hasRecipients ? 'Review recipients' : 'Choose friends';
+  const sendFromPreview = () => {
+    if (draft.publishPending) void publish();
+    else if (validateMoment()) openAudience();
+  };
+  const audienceDetail = !audience ? 'Audience unverified'
+    : hasRecipients ? `${audience.length} ${audience.length === 1 ? 'friend' : 'friends'} selected`
+      : 'No friends selected';
+  const canReplacePhoto = (retryPhotoSave || (retryUpload && !replacePhoto)) && !draft.publishPending && !busy;
+  const photoAction = retryPhotoSave
+    ? { label: 'Retry saving photo', testID: testIds.draft.choosePhoto, onPress: () => pickPhoto(false, retryPhotoSave) }
+    : { label: 'Choose a replacement photo', testID: testIds.draft.choosePhoto, onPress: () => pickPhoto(false) };
+  const footer = step === 'send' ? <RoundSendFooter
+    audience={draft.publishPending
+      ? <Button label="View audience" icon="lock-closed-outline" variant="ghost" disabled={busy} onPress={() => openAudience()} />
+      : <Text style={styles.caption}>Private · {audienceDetail}</Text>}
+    action={draft.textRejected ? { label: 'Edit title or questions', testID: testIds.draft.editMoment, onPress: () => update({ step: 'moment' }) }
+      : replacePhoto || retryPhotoSave ? photoAction : { label: sendLabel, testID: testIds.draft.send, onPress: sendFromPreview }}
+    disabled={busy || (!draft.textRejected && !replacePhoto && !retryPhotoSave && !draft.publishPending && templateUnresolved)}
+    stage={stage} savingPhoto={preparingPhoto}
+    error={draft.textRejected ? rejectedTextMessage
+      : photoError?.message || sendError?.message || (draft.publishPending ? deliveryUnconfirmed : draft.photoRejected ? 'This photo couldn’t be used. Choose a different photo.'
+        : draft.audienceReviewRequired ? audienceChanged : undefined)}
+    outcome={sendError ? sendError.outcome : draft.publishPending ? 'unknown' : undefined}
+    hint={draft.publishPending ? 'Your photo is uploaded. Check whether your round was sent.'
+      : replacePhoto ? 'Your questions and recipients are saved.'
+      : retryUpload ? 'Your photo and draft are saved. You can retry here.' : undefined}
+  /> : undefined;
+
+  if (step === 'moment') return (
+    <Screen accent="newRound" mainAccent>
+      <QuestionEditor ref={editor} showErrors={showQuestionErrors} draft={draft} disabled={busy} scrollEnabled={!photoGesturing} onChange={update}
+        pinFooter selectStarter={draft.untouchedStarter} headerInputRefs={[titleField, captionField]} onQuestionFocus={collapsePhoto}
+        header={<>
+          {header}
+          {saveWarning}
+          {templateStatus}
+          <View style={styles.momentSections}>
+            <MomentFields title={title} image={displayedThumb}
+              photoEditor={sourcePhoto && !publishPending ? <RoundPhotoEditor key={sourcePhoto.frame.sourceRevision}
+                ref={photoEditor} initiallyCollapsed uri={sourcePhoto.uri} initialFrame={sourcePhoto.frame} initialOverlays={sourcePhoto.overlays}
+                disabled={busy} onChange={updatePhotoEdits} onInteracting={setPhotoGesturing}
+                onChangePhoto={() => pickPhoto(false)} onTakePhoto={() => void pickPhoto(true)} captionRef={captionField} /> : undefined}
+              uploaded={Boolean(draft.assetId)} photoFeedback={photoFeedback} preparing={preparingPhoto}
+              titleRef={titleField} onTitleFocus={collapsePhoto} photoRequiredError={!preparingPhoto && !photoError && (showMomentErrors || missingSavedPhoto)
+                ? photoIssue : undefined}
+              titleFeedback={draft.textRejected ? rejectedTextMessage : showMomentErrors ? titleIssue : undefined} busy={busy}
+              setTitle={(value) => update({ title: value })} pickPhoto={pickPhoto} />
+          </View>
+          <SectionHeading title="Questions" divided action={
+            <Button label="Templates" variant="ghost" disabled={busy || publishPending}
+              onPress={() => { collapsePhoto(); router.push({ pathname: '/templates', params: { picker: '1' } }); }} />
+          } />
+        </>}
+        afterQuestions={<View>
+          <Divider />
+          <RoundDeadlineField onOpen={collapsePhoto} value={draft.closesAt} durationMinutes={draft.votingDurationMinutes}
+            error={deadlineError ?? (showMomentErrors ? closingIssue : undefined)}
+            disabled={busy || publishPending} onChange={(closesAt, votingDurationMinutes) => {
+              setDeadlineError(undefined);
+              update({ closesAt, votingDurationMinutes });
+            }} />
+        </View>}
+        footer={<>
+          <Button label="Choose friends" testID={testIds.draft.continue} disabled={busy || templateUnresolved}
+            onPress={() => {
+              if (!validateMoment()) return;
+              finishEditingQuestions('send');
+              openAudience(true);
+            }} />
+        </>}
+      />
+      {templateDialog}
+    </Screen>
+  );
+
+  if (choosingAudience) {
+    const { scrollFooter, measureViewport, measureFooter } = audienceFooterLayout;
+    const actions = (
+      <View onLayout={measureFooter} style={styles.measuredFooter}>
+        <ActionFooter pinned>
+          {audience ? <AudienceCount count={audience.length} remaining={remaining} /> : audienceState === 'checking'
+            ? <Text accessibilityLiveRegion="polite" style={styles.caption}>Checking audience…</Text> : null}
+          {showAudienceError && !audienceIssue && !hasRecipients && <FieldError message="Choose at least one friend." />}
+          <Button label={draft.publishPending ? 'Back to delivery' : audience?.length
+            ? `Send to ${audience.length} ${audience.length === 1 ? 'friend' : 'friends'}` : 'Send round'} testID={testIds.draft.send}
+            disabled={busy || (!draft.publishPending && (audienceState === 'checking' || Boolean(audienceIssue) || templateUnresolved || draft.textRejected))}
+            onPress={() => {
+              if (!draft.publishPending) {
+                if (audienceIssue || !hasRecipients) { setShowAudienceError(true); return; }
+                if (!validateMoment()) { setChoosingAudience(false); return; }
+              }
+              setChoosingAudience(false);
+              if (!draft.publishPending) void publish(true);
+            }} />
+        </ActionFooter>
+      </View>
+    );
+    return <Screen accent="audience">
+      <KeyboardLayout>
+        <View style={styles.audienceLayout} onLayout={measureViewport}>
+          <RecipientPicker expanded friendIds={friendIds} groupIds={groupIds} disabled={busy || draft.publishPending}
+            intro={<>
+              <ScreenHeader banner="audience" title={draft.audienceReviewRequired ? 'Review audience' : 'Send to'}
+                back={{ onPress: closeAudience }} />
+              <View style={[styles.photoChoice, styles.audiencePhoto]}>
+                {displayedThumb && <DraftPhotoPreview photo={displayedThumb} compact label="Selected round photo" />}
+                <Text style={styles.audienceTitle}>{title}</Text>
+              </View>
+            </>}
+            header={<>
+              {audienceIssue && <Notice message={audienceIssue}
+                action={audienceState === 'failed' ? { label: 'Check audience', onPress: checkAudience } : undefined} />}
+              {draft.audienceReviewRequired && audience ? <>
+                {audience.length ? <Text accessibilityRole="header" style={styles.audienceHeading}>Friends who can receive invites</Text>
+                  : <Text style={styles.note}>Choose at least one friend who can still receive invites.</Text>}
+                {audience.map((friend) => <Text key={friend.id} style={styles.note}>{friend.displayName} · @{friend.username}</Text>)}
+              </> : null}
+            </>}
+            footer={scrollFooter ? actions : undefined}
+            setFriendIds={value => update({ friendIds: value })} setGroupIds={value => update({ groupIds: value })} />
+          {scrollFooter ? null : actions}
+        </View>
+      </KeyboardLayout>
+    </Screen>;
+  }
+
+  return (
+    <ScrollScreen accent="newRound" keyboard footer={footer}>
+      {header}
+      {saveWarning}
+      {templateStatus}
+      <MomentPreview title={title} image={displayedPhoto} questions={questions}
+        closesAt={draft.closesAt} votingDurationMinutes={draft.votingDurationMinutes}
+        uploaded={Boolean(draft.assetId)} progress={preparingPhoto ? { label: 'Saving photo to draft…' } : undefined}
+        sendProgress={stage && stage !== 'saving' ? { label: demoMode ? 'Saving demo round…'
+          : stage === 'checking' ? 'Checking delivery…' : 'Sending round…',
+          stage: 'checking', ringPercent: 95 } : undefined}
+        momentActions={<View style={styles.previewMediaActions}>
+          {!draft.textRejected ? <Button testID={testIds.draft.editMoment} label="Edit round details" icon="pencil-outline" variant="ghost"
+            onPress={() => update({ step: 'moment' })} disabled={busy || draft.publishPending} /> : null}
+          {canReplacePhoto ? <Button label="Replace photo" variant="secondary" onPress={() => pickPhoto(false)} /> : null}
+        </View>}
+        questionsAction={<Button label="Edit questions" icon="list-outline" variant="ghost"
+          disabled={busy || draft.publishPending} onPress={() => editQuestions('send')} />} />
+      {templateDialog}
+    </ScrollScreen>
+  );
+}

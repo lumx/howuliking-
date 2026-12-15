@@ -1,13 +1,13 @@
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Text, View } from 'react-native';
 import { Redirect, useRouter, useLocalSearchParams } from 'expo-router';
-import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/components/ui';
-import { ProfileAvatar } from '@/components/profile-avatar';
-import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
-import { exitScreen } from '@/components/done-button';
+import { Button, ErrorState, Header, Notice, ScrollScreen } from '@/design-system/ui';
+import { ProfileAvatar } from '@/features/profile/profile-avatar';
+import { GalleryBack, IdentityPoster } from '@/design-system/art';
+import { exitScreen } from '@/features/navigation/done-button';
 import { api, isApiSessionCurrent, type Person } from '@/api';
 import { describeApiError } from '@/api-errors';
-import { themedStyles, spacing, typography, useColors } from '@/theme';
+import { themedStyles, spacing, typography, useColors } from '@/design-system/tokens';
 import { demoPeople } from '@/demo-data';
 import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';

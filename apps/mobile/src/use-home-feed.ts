@@ -1,10 +1,11 @@
+import { failedOffline, offlineMessage } from '@/load-feedback';
 import { backgroundRetryAt, privateViewTiming, searchDebounceMs } from '@/client-policy';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { addNetworkStateListener, getNetworkStateAsync } from 'expo-network';
 import {
-  ActivityApi, FetchError, ResponseError, RoundsApi, type ActivityFeedView, type ActivityItem, type ActivityPage,
+  ActivityApi, ResponseError, RoundsApi, type ActivityFeedView, type ActivityItem, type ActivityPage,
   type ApiResponse, type ListActivityFeedRequest, type ListRoundsRequest, type RoundCard, type RoundPage,
 } from '@howuliking/api-client';
 import { createApiConfiguration } from '@/api';
@@ -189,13 +190,11 @@ export function useHomeFeed(view: FeedView, homeFilters?: HomeFilters, claimInbo
       const fallback = showingActivity && denied ? `You can’t open ${label} with this account.`
         : `Couldn’t ${operation} ${page}${label}.`;
       const error = await describeApiError(failure, fallback);
-      const offline = showingActivity && !denied && failure instanceof FetchError
-        && (await getNetworkStateAsync().catch(() => undefined))?.isConnected === false;
+      const offline = !denied && await failedOffline(failure);
       if (!isCurrent()) return;
-      let message = error.message;
-      if (showingActivity) {
-        if (offline) message = `You’re offline. Reconnect to load ${label}.`;
-        else if (error.status === 429) message = error.retryAfterSeconds ? error.message : 'Try again in a little while.';
+      let message = offline ? offlineMessage(label) : error.message;
+      if (showingActivity && !offline) {
+        if (error.status === 429) message = error.retryAfterSeconds ? error.message : 'Try again in a little while.';
         else if (error.code === 'API_BUSY') message = 'The app is busy. Try again shortly.';
         else message = fallback;
       }

@@ -7,10 +7,9 @@ import { addNetworkStateListener } from 'expo-network';
 import { ProductAnalyticsApi, ResponseError, type ProductChoice, type ProductEvent } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import type { NotificationContext, NotificationTap } from '@/push-open';
-import { Button, Notice } from '@/components/ui';
-import { AppDialog } from '@/components/dialog';
+import { AppDialog, Button, Notice } from '@/design-system/ui';
 import { useSession } from '@/state';
-import { themedStyles, typography } from '@/theme';
+import { themedStyles, typography } from '@/design-system/tokens';
 
 type RecordStep = (name: ProductEvent['name'], roundId?: string, visitId?: string, notification?: NotificationContext, occurredAt?: Date) => void;
 const idle = () => {};

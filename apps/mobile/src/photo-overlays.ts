@@ -73,3 +73,7 @@ export function adjustPhotoOverlay(layer: PhotoOverlay, dx: number, dy: number, 
     rotation: ((layer.rotation + degrees + 540) % 360) - 180,
   };
 }
+
+export function layerLabel(layer: PhotoOverlay) {
+  return layer.kind === 'text' ? layer.text : layer.kind === 'emoji' ? photoEmojis[layer.emoji] : photoStickers[layer.sticker];
+}

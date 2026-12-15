@@ -5,10 +5,10 @@ import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { TemplatesApi, type PublicTemplate } from '@howuliking/api-client';
 import { createApiConfiguration, isApiSessionCurrent } from '@/api';
 import { describeApiError } from '@/api-errors';
-import { GalleryBack, IdentityPoster } from '@/components/gallery-art';
-import { exitScreen } from '@/components/done-button';
-import { ListingCard, publicTemplateUnavailable } from '@/components/template-discovery';
-import { Button, ErrorState, Header, ScrollScreen } from '@/components/ui';
+import { GalleryBack, IdentityPoster } from '@/design-system/art';
+import { exitScreen } from '@/features/navigation/done-button';
+import { ListingCard, publicTemplateUnavailable } from '@/features/templates/template-discovery';
+import { Button, ErrorState, Header, ScrollScreen } from '@/design-system/ui';
 import { useSession } from '@/state';
 import { useFocusedReload } from '@/use-focused-reload';
 

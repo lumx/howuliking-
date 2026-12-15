@@ -34,7 +34,7 @@ jest.doMock("expo-file-system", () => {
   return { Paths: { document: root }, Directory, File };
 });
 const { phoneTemplate, savePhoneCopy, syncReceipt, readPhoneLibrary, loadPhoneLibrary, clearPhoneTemplates } =
-  require('../src/phone-templates.ts');
+  require('../src/features/templates/phone-templates.ts');
 
 test('two offline saves retain one ordered account-scoped snapshot and recover a pending receipt', async () => {
   afterTest(() => rmSync(root, { recursive: true, force: true }));

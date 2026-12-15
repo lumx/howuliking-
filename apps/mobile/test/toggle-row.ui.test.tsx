@@ -1,8 +1,8 @@
 import { expect, jest, test } from '@jest/globals';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
-import { Button, Screen, ToggleRow } from '@/components/ui';
-import { bannerFills, bannerInk, useColors } from '@/theme';
+import { Button, Screen, ToggleRow } from '@/design-system/ui';
+import { bannerFills, bannerInk, useColors } from '@/design-system/tokens';
 
 test.each([
   { value: false, busy: false, disabled: false, accented: false },

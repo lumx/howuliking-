@@ -6,13 +6,13 @@ import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { api, apiBaseUrl, isApiSessionCurrent } from '@/api';
 import { dataExportLink } from '@/auth-return';
 import { ResponseError, type DataExportStatus } from '@howuliking/api-client';
-import { Button, ErrorState, Notice, ScreenHeader, ScrollScreen, VerificationCodeField } from '@/components/ui';
+import { Button, ErrorState, Notice, ScreenHeader, ScrollScreen, VerificationCodeField } from '@/design-system/ui';
 import { withDataExportFile } from '@/data-export-cache';
-import { exitScreen } from '@/components/done-button';
+import { exitScreen } from '@/features/navigation/done-button';
 import { CodeVerificationError, useSession } from '@/state';
 import { useSettingsAction, useSettingsStyles } from '@/settings-action';
 import { useDataExport } from '@/use-data-export';
-import { useColors } from '@/theme';
+import { useColors } from '@/design-system/tokens';
 
 const expiryDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const checkTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });

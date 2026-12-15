@@ -6,7 +6,8 @@ import { mountProvider } from './mount-provider';
 jest.doMock("@/client-policy", () => ({ ...jest.requireActual('@/client-policy'), searchDebounceMs: 0, staggeredPollMs: ms => ms }));
 const appStateListeners = [];
 const networkListeners = new Set();
-jest.doMock('expo-network', () => ({ addNetworkStateListener: listener => {
+jest.doMock('@howuliking/api-client', () => ({ FetchError: class FetchError extends Error {} }));
+jest.doMock('expo-network', () => ({ getNetworkStateAsync: async () => ({ isConnected: fixture.connected }), addNetworkStateListener: listener => {
   networkListeners.add(listener);
   return { remove: () => networkListeners.delete(listener) };
 } }));
@@ -35,7 +36,7 @@ jest.doMock("@/api", () => ({ api: { clients: () => ({
 }) } }));
 jest.doMock("@/state", () => ({ useData: () => ({}), useSession: () => ({ sessionId: "session" }) }));
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: cause => cause.status, describeApiError: async cause => ({ message: cause.message }) }));
-jest.doMock("@/components/ui", () => ({ Button: () => null, ErrorState: props => { fixture.feedback.push({ type: 'screen', ...props }); return null; }, Notice: props => { fixture.feedback.push({ type: 'banner', ...props }); return null; } }));
+jest.doMock("@/design-system/ui", () => ({ Button: () => null, ErrorState: props => { fixture.feedback.push({ type: 'screen', ...props }); return null; }, Notice: props => { fixture.feedback.push({ type: 'banner', ...props }); return null; } }));
 const { PageControls, useDirectory } = require('../src/use-directory.tsx');
 
 test('only the right placement renders a recovery action for each list failure', async () => {
@@ -59,6 +60,29 @@ test('only the right placement renders a recovery action for each list failure',
       } finally { await screen.close(); }
     }
   }
+});
+
+test('only confirmed disconnection replaces the list failure and retry restores the rows', async () => {
+  const { FetchError } = require('@howuliking/api-client');
+  const fixture = globalThis.fixture = {
+    connected: false, read: async () => { throw new FetchError('Connection failed.'); },
+  };
+  function Directory() {
+    fixture.page = useDirectory('friends', '');
+    return null;
+  }
+  const screen = await mountProvider(Directory, () => {});
+  try {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    assert.equal(fixture.page.error, 'You’re offline. Reconnect to load this list.');
+    fixture.connected = true;
+    await act(async () => fixture.page.retry());
+    assert.equal(fixture.page.error, 'Connection failed.');
+    fixture.read = async () => ({ items: [{ id: 'restored' }] });
+    await act(async () => fixture.page.retry());
+    assert.equal(fixture.page.error, undefined);
+    assert.deepEqual(fixture.page.items, [{ id: 'restored' }]);
+  } finally { await screen.close(); }
 });
 
 test('retry checks the failed cursor for pagination and the first page for refresh', async () => {

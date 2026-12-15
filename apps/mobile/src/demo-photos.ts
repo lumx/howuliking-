@@ -3,7 +3,7 @@ import { File, Paths } from 'expo-file-system';
 import type { ImageSourcePropType } from 'react-native';
 import { demoFixtureAssetId } from './demo-data.ts';
 import { deletePhotoFile, PhotoPreparationError, preparePhoto } from '@/prepare-photo';
-import { draftPhoto, type RoundDraft } from '@/round-draft';
+import { draftPhoto, type RoundDraft } from '@/features/rounds/round-draft';
 
 function demoPhotoFile(assetId: string, thumbnail: boolean) {
   return new File(Paths.document, `hul-demo-round-${assetId}-${thumbnail ? 'thumbnail' : 'detail'}.jpg`);

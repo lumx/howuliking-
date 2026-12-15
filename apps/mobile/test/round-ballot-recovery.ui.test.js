@@ -48,7 +48,8 @@ jest.doMock("@howuliking/api-client", () => {
         return { scores: input.ballotInput.scores, submittedAt: new Date('2026-12-03T19:00:00Z'),
           summary: { invitedCount: 2, votedCount: 1, average: null, questions: [] } };
       }
-      getRoundResultsRaw() {
+      getRoundResultsRaw(_input, { signal }) {
+        fixture.resultsSignal = signal;
         fixture.resultReads++;
         if (fixture.resultError) return Promise.reject(fixture.resultError);
         return new Promise(() => {});
@@ -60,8 +61,8 @@ jest.doMock("@/api", () => ({ api: {}, createApiConfiguration: () => ({}), isApi
 jest.doMock("@/api-errors", () => ({ accessDenialStatus: error => error.response?.status, describeApiError: (error, message) => error.problem ?? ({ message }) }));
 jest.doMock("@/auth-return", () => ({ roundNotificationParams: () => ({}), roundReturnPath: id => `/r/${id}` }));
 jest.doMock("@/demo-photos", () => ({ demoRoundPhoto: () => 1 }));
-jest.doMock("@/pending-invites", () => ({ pendingInvites: () => ({ discard: async () => {} }) }));
-jest.doMock("@/pending-ballot", () => ({ readPendingBallot: async () => {
+jest.doMock("@/features/rounds/pending-invites", () => ({ pendingInvites: () => ({ discard: async () => {} }) }));
+jest.doMock("@/features/voting/pending-ballot", () => ({ readPendingBallot: async () => {
       if (fixture.storageFailed) throw new Error('Storage unavailable');
       return fixture.pending;
     }, clearPendingBallot: async () => {}, savePendingBallot: async () => { fixture.writes++; } }));
@@ -69,7 +70,7 @@ jest.doMock("@/push-open", () => ({ nativeNotificationVisits: { invite: () => un
 jest.doMock("@/product-analytics", () => ({ useProductAnalytics: () => fixture.analytics }));
 jest.doMock("@/activity-read", () => ({ useMarkActivityAfterLoad: () => {} }));
 jest.doMock("@/foreground-notifications", () => ({ foregroundPush: { subscribe: () => () => {} } }));
-jest.doMock("@/round-celebration", () => ({ allVotesIn: () => false, justReceivedAllVotes: () => false }));
+jest.doMock("@/features/voting/round-celebration", () => ({ allVotesIn: () => false, justReceivedAllVotes: () => false }));
 jest.doMock("@/local-round-celebrations", () => ({ celebrateRound: () => {}, onRoundCelebrated: () => () => {} }));
 jest.doMock("@/haptics", () => ({ playHaptic: () => {} }));
 jest.doMock("@/state", () => {
@@ -86,23 +87,24 @@ jest.doMock("@/state", () => {
   return { useSession: () => ({ user: { id: 'voter', username: 'test' }, sessionId: 'session',
       demoMode: fixture.demoMode, signOut: fixture.signOut }), useData };
 });
-jest.doMock("@/theme", () => ({ themedStyles: () => () => ({}), radius: {}, spacing: {}, typography: {}, useColors: () => ({}), roundPhotoAspectRatio: 1 }));
+jest.doMock("@/design-system/tokens", () => ({ ...jest.requireActual("@/design-system/tokens/semantic"), themedStyles: () => () => ({}), radius: {}, spacing: {}, typography: {}, useColors: () => ({}) }));
 jest.doMock("@/media", () => ({ AuthenticatedImage: () => null }));
-jest.doMock("@/components/gallery-icon", () => ({ GalleryIcon: () => null }));
-jest.doMock("@/components/done-button", () => ({ exitScreen: () => fixture.navigation.push('back') }));
-jest.doMock("@/components/gallery-art", () => ({ GalleryBack: () => null }));
-jest.doMock("@/components/submitted-ballots", () => ({ SubmittedBallots: () => null }));
-jest.doMock("@/components/star-score", () => ({ maxScore: 5 }));
-jest.doMock("@/components/round-ratings", () => ({ RatingScoreboard: () => null, RatingSummary: props => { fixture.summary = props; return null; }, RoundHighlight: () => null, RoundBallot: props => { fixture.ballot = props; return null; } }));
-jest.doMock("@/components/all-votes-sticker", () => ({ AllVotesSticker: () => null }));
-jest.doMock("@/components/round-unavailable", () => ({ RoundUnavailable: () => { fixture.unavailable = true; return null; } }));
-jest.doMock("@/components/dialog", () => ({ Dialog: ({children}) => children }));
-jest.doMock("@/components/safety-report-dialog", () => ({ SafetyReportDialog: () => null }));
-jest.doMock("@/components/recipient-picker", () => ({ AudienceCount: () => null, RecipientPicker: () => null, useAudience: () => ({}) }));
-jest.doMock("@/components/ui", () => {
+jest.doMock("@/features/navigation/done-button", () => ({ exitScreen: () => fixture.navigation.push('back') }));
+jest.doMock("@/design-system/icons/gallery-art", () => ({ GalleryBack: () => null }));
+jest.doMock("@/features/voting/submitted-ballots", () => ({ SubmittedBallots: () => null }));
+jest.doMock("@/features/voting/round-ratings", () => ({ RatingScoreboard: () => null, RatingSummary: props => { fixture.summary = props; return null; }, RoundHighlight: () => null, RoundBallot: props => { fixture.ballot = props; return null; } }));
+jest.doMock("@/features/voting/all-votes-sticker", () => ({ AllVotesSticker: () => null }));
+jest.doMock("@/features/rounds/round-unavailable", () => ({ RoundUnavailable: () => { fixture.unavailable = true; return null; } }));
+jest.doMock("@/features/moderation/safety-report-dialog", () => ({ SafetyReportDialog: props => { fixture.report = props; return null; } }));
+jest.doMock("@/features/rounds/recipient-picker", () => ({ AudienceCount: () => null, RecipientPicker: () => null, useAudience: () => ({}) }));
+jest.doMock("@/design-system/ui", () => {
   const container = ({children}) => children;
   const empty = () => null;
-  return { Screen: container, ScrollScreen: container, KeyboardLayout: container, ActionFooter: container, Divider: empty, IconButton: empty, FieldError: empty, Header: empty, ScreenHeader: empty, ScreenToolbar: ({actions}) => actions, OptionsButton: props => { fixture.buttons.set(props.label, props); return null; }, ErrorState: props => { fixture.errorState = props; return null; }, Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice: ({message, action}) => { if (message) fixture.notices.set(message, action); return null; } };
+  return {
+    GalleryIcon: () => null,
+    maxScore: 5,
+    Dialog: ({children}) => children,
+    LoadingState: () => null, Screen: container, ScrollScreen: container, KeyboardLayout: container, ActionFooter: container, Divider: empty, IconButton: empty, FieldError: empty, Header: empty, ScreenHeader: empty, ScreenToolbar: ({actions}) => actions, OptionsButton: props => { fixture.buttons.set(props.label, props); return null; }, ErrorState: props => { fixture.errorState = props; return null; }, Button: props => { fixture.buttons.set(props.label, props); return null; }, Notice: ({message, action}) => { if (message) fixture.notices.set(message, action); return null; } };
 });
 
 const { default: RoundScreen } = require('../app/round/[id].tsx');
@@ -137,6 +139,19 @@ test('Android announces each changed ballot rating once, including zero', async 
   assert.equal(fixture.ballot.scores.question, 4);
 });
 
+test('rapid ballot edits keep the final choice even when it returns to zero before rendering', async () => {
+  prepareRemoteBallot();
+  await mountProvider(RoundScreen, () => undefined);
+  await act(async () => fixture.ballot.onScore('question', 0));
+  await act(async () => {
+    fixture.ballot.onScore('question', 4);
+    fixture.ballot.onScore('question', 4);
+    fixture.ballot.onScore('question', 0);
+  });
+  assert.equal(fixture.ballot.scores.question, 0);
+  assert.deepEqual(fixture.announcements, [0, 4, 0].map(score => `Selected ${score} out of 5 for How is it?`));
+});
+
 test('a late decline response does not navigate away from the next screen', async () => {
   const response = Promise.withResolvers();
   const declineRound = jest.fn(() => response.promise);
@@ -151,6 +166,21 @@ test('a late decline response does not navigate away from the next screen', asyn
   await act(async () => response.resolve());
 
   assert.deepEqual(fixture.navigation, []);
+});
+
+test('a report rejecting the session stops in-flight results and reconnect reads until sign-in', async () => {
+  prepareRemoteBallot({ resultError: undefined });
+  fixture.round.voted = true;
+  const screen = await mountProvider(RoundScreen, () => undefined);
+  try {
+    const pending = fixture.resultsSignal;
+    assert.equal(pending.aborted, false);
+    await act(async () => fixture.buttons.get('Report').onPress());
+    await act(async () => fixture.report.onUnavailable(401));
+    assert.equal(fixture.errorState.message, 'Sign in again to continue.');
+    assert.equal(pending.aborted, true);
+    assert.equal(fixture.network, undefined);
+  } finally { await screen.close(); }
 });
 
 test('a rejected round session clears its local sign-in before returning to the invitation', async () => {

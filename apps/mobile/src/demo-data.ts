@@ -1,7 +1,7 @@
 import type { ActivityItem, Ballot, BallotDetails, Round, RoundCard, RoundResults, Score } from '@howuliking/api-client';
 import type { Group, Person, Question, Template } from './api';
 import { defaultRoundFilters, defaultVotingFilters, type HomeFilters } from './home-filters.ts';
-import { defaultVotingDurationMinutes, deadlineIssue } from './round-deadline.ts';
+import { defaultVotingDurationMinutes, deadlineIssue } from './features/rounds/round-deadline.ts';
 
 export const demoPeople = [
   { id: 'p-1', username: 'maria', displayName: 'Maria', initials: 'M' },

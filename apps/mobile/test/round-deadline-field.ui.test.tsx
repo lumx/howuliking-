@@ -1,7 +1,7 @@
 import { expect, jest, test } from '@jest/globals';
 import { fireEvent } from '@testing-library/react-native';
 import { renderRouter, screen } from 'expo-router/testing-library';
-import { RoundDeadlineField } from '@/components/round-deadline-field';
+import { RoundDeadlineField } from '@/features/rounds/round-deadline-field';
 
 test('timer shortcuts start at zero on a new draft and add up across repeated taps', async () => {
   const onChange = jest.fn();
